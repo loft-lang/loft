@@ -2868,6 +2868,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     sunk = el_ex_bind::sink_arms(e, vars, v, x);
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);
   }
+  ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
+  if ux != null {
+    x = ux!;
+  }
   // `parse_declared`: `if !narrow_store_checks(…) { convert(…) }` — a `??` the narrow slot guards
   // inside is not converted again, so its subject takes one checked cast.
   pre = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x.code, declared!) };
@@ -2881,6 +2885,23 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         c = el_ex_closure::tuple_declared(e, vars, x, want);
         if c != null && !e.first_pass {
           el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
+        }
+      },
+      _ => {}
+    }
+  }
+  // `@FR-T-Absent`: an in-flight `(τ₁, τ₂)?` into a declared tuple slot lands member by member.
+  opt_tuple_conv = false;
+  if c == null && x.tp is TyOptional && (el_types::base(x.tp) is TyTuple) {
+    match declared! {
+      TyTuple { elems: owant } => {
+        oxe = match el_types::base(x.tp) { TyTuple { elems: oe0 } => oe0, _ => [] };
+        if len(oxe) == len(owant) && len([for ow in owant if !el_types::is_equal(e, el_types::without_deps(el_types::base(ow)), el_types::without_deps(el_types::base(oxe[ow#index]!))) { 1 }]) == 0 {
+          c = x.code;
+          opt_tuple_conv = true;
+          if !e.first_pass && len([for ow2 in owant if !(ow2 is TyOptional) { 1 }]) == 0 {
+            el_vars::change_var_type(e, vars, v, ir::TyTuple { elems: [for oxm in oxe { if (oxm is TyOptional) { oxm } else { ir::TyOptional { inner: oxm } } }] });
+          }
         }
       },
       _ => {}
@@ -2904,7 +2925,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // `parse_assign_op`'s `change_var`: the local borrows what the value borrows — a declared
   // local bound from a call clears its first-pass borrows first, as a plain bind does.
   el_ex_bind::rebuild_call_deps(e, vars, v, "=", x);
-  if el_types::is_equal(e, declared!, x.tp) || (declared! is TyOptional && el_types::is_equal(e, el_types::base(declared!), el_types::base(x.tp))) {
+  if !opt_tuple_conv && (el_types::is_equal(e, declared!, x.tp) || (declared! is TyOptional && el_types::is_equal(e, el_types::base(declared!), el_types::base(x.tp)))) {
     el_vars::change_var_type(e, vars, v, x.tp);
   } else if x.tp is TyOptional && !(declared! is TyOptional) && el_types::is_heap_record(el_types::base(declared!)) && el_types::is_equal(e, declared!, el_types::base(x.tp)) {
     // A nullable record stored into its dense declared twin (`k: K = h.all[3]`) keeps the

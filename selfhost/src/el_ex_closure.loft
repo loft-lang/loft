@@ -428,7 +428,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // its closure record, `<name>__clos` — whose lambda is a run-time fact, `__fn_record`.
         // A local's, whose lambda the bind may know, is not carried yet.)
         fn_cap = el_types::base(ct) is TyFunction;
-        if !heap && !scalar_cap && !fn_cap {
+        tuple_cap = match ct {
+          TyTuple { elems: tce } => !written.contains(c) && len([for tcm in tce if !(el_convert::plain_scalar(tcm) || tcm is TyText || (tcm is TyReference && struct_ref(e, tcm) >= 0 && el_ex_object::literal_def(e, struct_ref(e, tcm)))) { 1 }]) == 0,
+          _ => false
+        };
+        if !heap && !scalar_cap && !fn_cap && !tuple_cap {
           return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: of this type {type_kind(ct)}", ret: if short { null } else { ret });
         }
         caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
@@ -647,6 +651,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   rd = el::add_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   for c in caps {
+    ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { closure_attr_type(e, c.tp) };
     // A text capture's field keeps the borrows of the local it was captured from.
     if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::var(vars, c.name) >= 0 {
@@ -796,6 +801,17 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         continue;
       }
       ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdVar { n: cv }])];
+      continue;
+    }
+    if c.tp is TyTuple && cv >= 0 {
+      cte = match c.tp { TyTuple { elems: ce0 } => ce0, _ => [] };
+      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, c.name), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
+      if twr == null {
+        el::refuse(e, "a lambda capture written into its closure record");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      el_vars::in_use(vars, cv, true);
+      ops += [twr!];
       continue;
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });

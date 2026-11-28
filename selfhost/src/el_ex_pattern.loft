@@ -2518,7 +2518,15 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } });
           vars.comp_place = [];
         } else {
+          if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
+            vars.expect_node = fe!;
+            vars.expect = at;
+          }
           el_ex_assign::expression(e, vars, fe!);
+          if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
+            vars.expect_node = -1;
+            vars.expect = ir::TyVoid;
+          }
           // A function-valued field's `__fn_ref_tmp` is minted on this pass too
           // (`fn_ref_slot_dnr`), so the variables number alike.
           if el_types::base(at) is TyFunction {

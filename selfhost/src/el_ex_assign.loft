@@ -3152,6 +3152,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       x.code = c!;
     }
   }
+  if !declaring && !e.first_pass && op == "=" {
+    tsnap = el_ex_tuple::snapshot_tuple_self_read(e, vars, v, x.code);
+    if tsnap != null {
+      return ex(tsnap!, ir::TyVoid);
+    }
+  }
   ex(el_ir::v_set(v, x.code), ir::TyVoid)
 }
 

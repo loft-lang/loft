@@ -57,7 +57,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       ab = block[0];
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -108,12 +108,13 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       ops += [el_ir::cl(e, "OpAppendVector", [vplace, m, ir::NdInt { n: vrow }])];
       continue;
     }
-    // (A nullable plain scalar is set as its value is, its null the scalar's own sentinel.)
-    if (full is TyOptional && !el_convert::plain_scalar(mt)) || !(el_convert::plain_scalar(mt) || mt is TyText || struct_ref(e, mt) >= 0) {
+    // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
+    if (full is TyOptional && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || mt is TyText || struct_ref(e, mt) >= 0) {
       el::refuse(e, "a boxed tuple with a member that is no plain scalar, text or record");
       return null;
     }
-    ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, m)];
+    mval = if (el_ir::unspan(m) is NdNull) && (mt is TyText) { el_ir::cl(e, "OpConvTextFromNull", []) } else { m };
+    ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, mval)];
   }
   ops += [ir::NdVar { n: w }];
   el_ir::v_block(ops, owned, "synthetic_tuple_return")
@@ -385,6 +386,22 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   boxed_bad = false;
   if btd >= 0 {
+    // An element of a vector of tuples at the tail (`v[i]`) unboxes into a stack tuple first,
+    // reserving its cursor on both passes before the return record's `__ref_N`.
+    match code {
+      NdBlock { block: ubb } => {
+        ubl = ubb[0];
+        if len(ubl.operators) > 0 && (el_types::base(b.tp) is TyTuple) {
+          ublast = ubl.operators[-1]!;
+          ubx = el_ex_tuple::unbox_tuple_element(e, vars, ex(el_ir::unspan(ublast), b.tp));
+          if ubx != null {
+            ubl.operators[len(ubl.operators) - 1] = el_ir::respan(ublast, ubx!.code);
+            code = ir::NdBlock { block: [ubl] };
+          }
+        }
+      },
+      _ => {}
+    }
     // (Minted on the second pass alone, after the body's own work refs.)
     bw = if e.first_pass { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
     match code {
@@ -1166,7 +1183,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
     if len(epd) > 0 {
-      return el_ex_null::block_typed(fin, el_types::with_deps(el_types::without_deps(result), epd));
+      fdeps = match fin { NdBlock { block: fb0 } => el_types::deps(fb0[0].result[0] ?? ir::TyVoid), _ => [] };
+      merged_epd = fdeps;
+      for ep0 in epd {
+        if !merged_epd.contains(ep0) {
+          merged_epd += [ep0];
+        }
+      }
+      return el_ex_null::block_typed(fin, el_types::with_deps(el_types::without_deps(result), merged_epd));
     }
   }
   fin
@@ -2464,7 +2488,7 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
     return null;
   }
   tail = el_ir::unspan(el_ir::last(bl.operators));
-  jt = match tail { NdBlock { block: tb } => if tb[0].name == "scalar_match" { tb[0].result[0] ?? ir::TyVoid } else { return null }, _ => return null };
+  jt = match tail { NdBlock { block: tb } => if tb[0].name == "scalar_match" || tb[0].name == "block" { tb[0].result[0] ?? ir::TyVoid } else { return null }, _ => return null };
   // (Every borrow a local of the body: a join that also hands back a parameter is answered
   // through the parameters' own route.)
   local_view = len(el_types::deps(jt)) > 0 && len([for jd in el_types::deps(jt) if jd >= len(vars.vars) || vars.vars[jd].argument { jd }]) == 0;
@@ -2491,10 +2515,26 @@ pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb:
   } else {
     bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
   }
-  bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  cur_ret = el::def(e, e.context).returned[0] ?? result;
+  vis_attr_deps: vector<integer> = [];
+  vis_var_deps: vector<integer> = [rb];
+  for rpa in el_types::deps(cur_ret) {
+    rpat = el::def(e, e.context).attributes[rpa];
+    if rpat != null && !rpat!.hidden {
+      if !vis_attr_deps.contains(rpa) {
+        vis_attr_deps += [rpa];
+      }
+      rpv = el_vars::var(vars, rpat!.name);
+      if rpv >= 0 && !vis_var_deps.contains(rpv) {
+        vis_var_deps += [rpv];
+      }
+    }
+  }
+  bl_owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), vis_var_deps);
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: bl_owned } } else { bl_owned }];
   rba = attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {
-    e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(cur_ret, [rba] + vis_attr_deps)];
   }
   ir::NdBlock { block: [bl] }
 }
@@ -3159,7 +3199,9 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       _ => {}
     }
   }
-  if len(bl.operators) == 0 || !(el_ir::unspan(el_ir::last(bl.operators)) is NdIf) {
+  tail_op = if len(bl.operators) > 0 { el_ir::unspan(el_ir::last(bl.operators)) } else { ir::NdNull };
+  p1_block_join = e.first_pass && match tail_op { NdBlock { block: bjb } => bjb[0].name == "block" && tail_is_join(tail_op) && el_ex_copy::returns_in([tail_op]) > 0, _ => false };
+  if len(bl.operators) == 0 || (!(tail_op is NdIf) && !p1_block_join) {
     return null;
   }
   ret = el::def(e, d).returned[0];

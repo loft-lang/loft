@@ -301,8 +301,14 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 }
 
 // port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
-pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>) -> Ex? {
-  if e.first_pass || (el_ir::unspan(dbref) is NdNull) {
+pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false) -> Ex? {
+  if e.first_pass {
+    if force_p1 {
+      _ = unbox_cursor(e, vars, td, dbref);
+    }
+    return ex(dbref, ir::TyTuple { elems: elems });
+  }
+  if el_ir::unspan(dbref) is NdNull {
     return ex(dbref, ir::TyTuple { elems: elems });
   }
   tmp = unbox_cursor(e, vars, td, dbref);
@@ -461,6 +467,40 @@ pub fn tuple_whole_bind_copy(e: el::El, vars: el_vars::Vars, src: integer, elems
     tps += [c!.tp];
   }
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// port: expressions.rs snapshot_tuple_self_read (`@FR-O-Detach`)
+pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> ir::Node? {
+  if e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v].argument || !el_ir::reads_var(code, v) {
+    return null;
+  }
+  elems = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: te } => te, _ => return null };
+  if len([for em in elems if !is_scalar(el_types::base(em)) { 1 }]) == 0 {
+    return null;
+  }
+  tps: vector<ir::TypeT> = [];
+  members: vector<ir::Node> = [];
+  for t in elems {
+    m = ir::NdTupleGet { var: v, idx: t#index };
+    b = el_types::base(t);
+    if b is TyText {
+      w = el_vars::work_text_p2(vars);
+      owned = ir::TyText { dep: [w] };
+      members += [el_ir::v_block([el_ir::v_set(w, m), ir::NdVar { n: w }], owned, "tuple_member_copy")];
+      tps += [if (t is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
+    } else {
+      mc = member_owned_copy(e, vars, v, m, t);
+      if mc == null {
+        return null;
+      }
+      members += [mc!.code];
+      tps += [mc!.tp];
+    }
+  }
+  snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: tps });
+  el_vars::set_defined(vars, snap);
+  renamed = el_ex_base::rename_var(code, v, snap);
+  ir::NdInsert { items: [el_ir::v_set(snap, ir::NdTuple { items: members }), el_ir::v_set(v, renamed)] }
 }
 
 // `tuple_member_owned_copy` for member `m` (of type `t`) read off the tuple local `base`: a
@@ -690,10 +730,11 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             rec = struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt)) && !(mt is TyOptional);
             // (…and so is a vector member: its field, `OpGetField(t, pos, vector)`, a view of the
             // tuple's local.)
-            if mt is TyVector {
+            if el_types::base(mt) is TyVector {
               rec = true;
             }
-            if !(mt is TyText || el_convert::plain_scalar(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
+            opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
+            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
@@ -701,7 +742,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             if got == null {
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
-            return ex(got!, if mt is TyText { ir::TyText { dep: [tv] } } else if rec { el_types::with_deps(mt, [tv]) } else { mt });
+            return ex(got!, if mt is TyText { ir::TyText { dep: [tv] } } else if opt_text { ir::TyOptional { inner: ir::TyText { dep: [tv] } } } else if rec { el_types::with_deps(mt, [tv]) } else { mt });
           }
         },
         _ => {}

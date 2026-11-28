@@ -3048,7 +3048,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
         tpp = vars.promoted_params[tsh#index] ?? -1;
         match el_vars::tp(vars, tpp) {
           TyTuple { elems: tpe } => {
-            if len([for tm in tpe if (el_types::base(tm) is TyReference) { tm }]) > 0 {
+            if len([for tm in tpe if (el_types::base(tm) is TyReference) || (el_types::base(tm) is TyVector) { tm }]) > 0 {
               tpc = el_ex_tuple::tuple_whole_bind_copy(e, vars, tpp, tpe);
               if tpc != null {
                 vars.tp_seed_shadows += [tsh];

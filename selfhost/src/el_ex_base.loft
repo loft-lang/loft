@@ -685,6 +685,7 @@ pub fn rename_var(n: ir::Node, from: integer, to: integer) -> ir::Node {
     NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: rename_list(args, from, to) },
     NdCallRef { var, args } => ir::NdCallRef { var: var, args: rename_list(args, from, to) },
     NdSet { var, inner } => ir::NdSet { var: if var == from { to } else { var }, inner: rename_var(inner, from, to) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
     NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: rename_var(inner, from, to) },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rename_var(inner, from, to) },
     NdReturn { inner } => ir::NdReturn { inner: rename_var(inner, from, to) },
@@ -1228,6 +1229,14 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
               items += [el_ir::cl(e, "OpGet{msl.kind}", [r, mpos, ir::NdInt { n: msl.min }])];
             } else {
               items += [el_ir::cl(e, "OpGet{msl.kind}", [r, mpos])];
+            }
+          },
+          TyReference { n: mrd } => {
+            if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+              items += [el_ir::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
+            } else {
+              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+              return null;
             }
           },
           _ => {
@@ -2442,8 +2451,8 @@ pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
   psd = struct_ref(e, el_types::base(elm));
-  place = if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
-  if (el_types::struct_enum_def(elm) >= 0 || psd >= 0) && place >= 0 && place != el_schema::NO_TYPE {
+  place = if psd >= 0 { el::def(e, psd).known_type } else if el_types::base(elm) is TyVector { if e.first_pass { 1 } else { el_schema::vector_type(e, el_schema::NO_TYPE) } } else { element_place_type(e, elm) };
+  if (el_types::struct_enum_def(elm) >= 0 || psd >= 0 || (el_types::base(elm) is TyVector)) && place >= 0 && place != el_schema::NO_TYPE {
     return el_ir::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: place }]);
   }
   elem_read(e, elm, at)
@@ -2914,6 +2923,7 @@ pub fn elem_size(t: ir::TypeT) -> integer {
   match t {
     TyReference { n: _ } => -2,
     TyTuple { elems: _ } => -2,
+    TyVector { inner: _ } => 4,
     TyInteger { spec } => if el_types::narrow_width(spec) > 0 { el_types::narrow_width(spec) } else if el_types::int4(spec) || el_types::uint4(spec) { 4 } else { 8 },
     TyFloat => 8,
     TySingle => 4,

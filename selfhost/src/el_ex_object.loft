@@ -931,7 +931,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   for m in elems {
     mt = el_types::base(m);
     ht = el_types::base(vts[m#index]!);
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter);
+    rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit;
     item = items[m#index]!;
     // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
     plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
@@ -943,7 +944,13 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       return null;
     }
     ta = el::def(e, td).attributes[m#index]!;
-    ops += [write_at(e, ta, r, ir::NdInt { n: base + field_position(e, td, ta.name) }, item)];
+    mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
+    if rec_fit {
+      rkt = ir::NdInt { n: el::def(e, struct_ref(e, mt)).known_type };
+      ops += [el_ir::cl(e, "OpCopyRecord", [item, el_ir::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+    } else {
+      ops += [write_at(e, ta, r, mpos, item)];
+    }
   }
   el_ir::v_block(ops, ir::TyVoid, name)
 }

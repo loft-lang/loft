@@ -869,7 +869,7 @@ pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   if x.tp is TyOptional && !(xc is NdVar || calls(e, xc, "OpGetField")) {
     return -1;
   }
-  if xc is NdVar || calls(e, xc, "OpGetField") {
+  if xc is NdVar || calls(e, xc, "OpGetField") || xc is NdIf || xc is NdBlock {
     return 0;
   }
   match xc {
@@ -1064,7 +1064,11 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // place deep-copied, a fresh call's store given away (the type's 32768 bit) — or the
         // vector's elements filled in.
         if kd >= 0 && !(at is TyOptional) && !group.contains(field_position(e, d, fname)) {
+          vars.expect_node = fe!;
+          vars.expect = at;
           kx = el_ex_assign::expression(e, vars, fe!);
+          vars.expect_node = -1;
+          vars.expect = ir::TyVoid;
           if e.first_pass {
             found += [fname];
             continue;

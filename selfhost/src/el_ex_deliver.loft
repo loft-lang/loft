@@ -582,6 +582,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   local = match tail { NdVar { n } => if !vars.vars[n].argument && el_vars::tp(vars, n) is TyVector && (!e.first_pass || el_ex_copy::child_allocs(e, vars, code, n) >= 2) { n } else { -1 }, _ => -1 };
   // A vector field of a local record is copied into the buffer at the tail, as such a local is.
   field_tail = calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && !vars.vars[place_root(e, tail)]!.argument;
+  // (So is a vector member of a local tuple shadow, `__tp_p.0`, `@FR-F-ParamTuple`.)
+  tuple_tail = match tail { NdTupleGet { var: tgv } => if tgv >= 0 && !vars.vars[tgv]!.argument { tgv } else { -1 }, _ => -1 };
   // (So is an element of a local vector, `vv[0]`: `Bind` on the first pass, the buffer named.)
   elem_tail = !field_tail && match tail { NdCall { def_nr: etd } => projection_op(el::def(e, etd).name) && place_root(e, tail) >= 0 && !vars.vars[place_root(e, tail)]!.argument, _ => false };
   // A top-level vector constant's view (`{ NUMS }`, `is_const_view`): `Bind` on its anchor, the
@@ -617,6 +619,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     if field_tail && local < 0 {
       el_trace::retpromo(e, vars, place_root(e, tail), "Bind");
     }
+    if tuple_tail >= 0 && local < 0 {
+      el_trace::retpromo(e, vars, tuple_tail, "Bind");
+    }
     // (A literal tail publishes no buffer on the first pass — Rust's pass-1 result of
     // `fn f() -> vector<T> { [..] }` borrows nothing, so a caller's bind borrows nothing there.)
     // (A `return` of a call beside it — `if c { return items(…); } []` — names the buffer
@@ -629,7 +634,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     if tsubj >= 0 {
       el_trace::retpromo(e, vars, tsubj, "Bind");
     }
-    if (lexit || local >= 0 || field_tail || elem_tail || cview || tsubj >= 0) && !el_types::deps(ret).contains(ba) {
+    if (lexit || local >= 0 || field_tail || tuple_tail >= 0 || elem_tail || cview || tsubj >= 0) && !el_types::deps(ret).contains(ba) {
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
     } else if !literal && local < 0 && el_ex_copy::returned_local(vars, tail) >= 0 {
       // A trailing `return v` is delivered in the buffer, renamed onto `v`'s literal backing on
@@ -753,7 +758,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     rename_onto(e, vars, rb, db[0]);
     buf = db[0];
     bl.result = [el_types::without_deps(el_types::base(result))];
-  } else if local >= 0 || field_tail || cview || tsubj >= 0 {
+  } else if local >= 0 || field_tail || tuple_tail >= 0 || cview || tsubj >= 0 {
     nm = el_types::elem_name(e, elem);
     // A record element's own row; any other's content type (a narrow integer is stored at its
     // width, `byte` for `u8`, which its name does not say).
@@ -766,7 +771,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     b = ir::NdVar { n: rb };
     src = if local >= 0 { ir::NdVar { n: local } } else { tail };
     if !cview {
-      el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else { place_root(e, tail) }, "Bind");
+      el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else { place_root(e, tail) }, "Bind");
     }
     bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
     bl.result = [if tsubj >= 0 && !had_ba { el_types::without_deps(own) } else { own }];
@@ -839,6 +844,9 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
         e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
       }
       return ir::NdBlock { block: [bl] };
+    }
+    if otail is NdIf {
+      el::refuse(e, "a function returning a nullable vector from this tail: if");
     }
     return code;
   }
@@ -1553,6 +1561,7 @@ pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
     // own (`__ref_N`) builds into the function's instead.)
     // (…and a lambda's vector capture, read off its closure record, is copied in as a projection is.)
     NdCall { def_nr, args } => (len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel") || projection_op(el::def(e, def_nr).name) || len(hidden_ref_args(e, vars, n)) > 0 || calls_into_buffer(e, vars, args) || (el::def(e, def_nr).name == "OpGetDbRef" && e.closure_var >= 0 && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var }),
+    NdTupleGet { var: tgv } => tgv >= 0 && !vars.vars[tgv]!.argument,
     _ => false
   }
 }
@@ -1766,6 +1775,7 @@ fn branch_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<intege
         }
       }
     },
+    NdTupleGet { var: tgv } => { if tgv >= 0 && !vars.vars[tgv].argument && !r.contains(tgv) { r += [tgv]; } },
     _ => {}
   }
   r
@@ -1841,6 +1851,7 @@ fn built_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     // (…and a call the buffer was renamed onto: it builds there already — the first leaf
     // `Rename` took, `n_deps(inner, __ref_1)`.)
     NdCall { def_nr, args } => projection_op(el::def(e, def_nr).name) || len(hidden_ref_args(e, vars, n)) > 0 || calls_into_buffer(e, vars, args),
+    NdTupleGet { var: tgv } => tgv >= 0 && !vars.vars[tgv]!.argument,
     _ => false
   }
 }
@@ -2048,6 +2059,10 @@ pub fn deliver_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, re
         return ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] };
       }
       n
+    },
+    NdTupleGet { var: _ } => {
+      b = ir::NdVar { n: rb };
+      ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }]), b] }
     },
     // A parameter an arm answers is copied into the buffer; it keeps its own store.  A local of
     // the body (`Bind` beside the renamed one) is copied in too, and the literal store it was
