@@ -741,7 +741,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SChar { c } => ex(el_ir::cl(e, "OpConvCharacterFromInt", [ir::NdInt { n: c }]), ir::TyCharacter),
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
-    SName { name, member } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into)),
+    SName { name, member } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 })),
     SAssign { at, fixed, op, target, e: rhs } => {
       // `parts = [] as vector<text>` where it first binds the local: the empty literal
       // declared at that type (a store of its own), as `parts: vector<text> = []` is.
@@ -2534,11 +2534,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.bind_rhs = op == "=";
   outer_target = vars.assign_target;
   vars.assign_target = v;
+  outer_copy = vars.copy_into;
+  vars.copy_into = if op == "=" { bind_copy_leaf(e, rhs!) } else { -1 };
   // A boxed tuple a call answers is bound as the record it is (`a = mk(3)`).
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = if op == "=" { match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 } } else { -1 };
   x = expression(e, vars, rhs!);
   vars.boxed_tuple_at = outer_boxed;
+  vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
   // loft#1840 — `(B-Copy)`: a whole-value bind of a text or a collection read out of a place
   // (`is_copied_place`) leaves the local holding a COPY — a `+=` into it that nothing reads is a

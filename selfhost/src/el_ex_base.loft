@@ -893,6 +893,19 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
+// port: objects.rs parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
+pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
+  n = n0;
+  for _step in 0..64 {
+    match e.p.nodes[n] {
+      SBin { l } => { n = l; },
+      SPostfix { e: pe } => { if pe == null { return n; } n = pe!; },
+      _ => { return n; }
+    }
+  }
+  n
+}
+
 // Is `n` a read of a field of a field … of a variable (`OpGetField` all the way down)?
 pub fn field_path(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
@@ -1695,11 +1708,93 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   for c in el::possible(e, fname) {
     cd = el::def(e, c);
-    if len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, arg) {
-      return if len(cd.attributes) == want { c } else { -1 };
+    if len(cd.attributes) == want && len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, arg) {
+      return c;
     }
   }
   -1
+}
+
+// port: data.rs operator_form_of_member with data.rs operator_member_with (`@FR-Op-Bound`, `@FR-G-Sat`)
+// The concrete `operator` method answering bound stub `d` at `[h ↦ bound]`, or -1.
+pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
+  sd = el::def(e, d);
+  fname = key_rest(sd.name);
+  vis = visible_count(sd);
+  form = if fname == "OpAdd" && vis == 2 { "plus" } else if fname == "OpMin" && vis == 2 { "minus" } else if fname == "OpMul" && vis == 2 { "times" } else if fname == "OpDiv" && vis == 2 { "divided_by" } else if fname == "OpRem" && vis == 2 { "remainder" } else if fname == "OpMin" && vis == 1 { "negate" } else { "" };
+  if form == "" {
+    return -1;
+  }
+  params: vector<ir::TypeT> = [];
+  for a in sd.attributes {
+    if !a.hidden {
+      params += [substitute(a.typedef[0] ?? ir::TyVoid, h, bound)];
+    }
+  }
+  if len(params) == 0 {
+    return -1;
+  }
+  first = el_types::base(params[0]!);
+  if !(first is TyReference || first is TyEnum) {
+    return -1;
+  }
+  receiver = type_def_nr(e, first);
+  if receiver < 0 {
+    return -1;
+  }
+  ret = substitute(sd.returned[0] ?? ir::TyVoid, h, bound);
+  candidates: vector<integer> = [];
+  set = el::def_nr(e, form);
+  if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
+    for ma in el::def(e, set).attributes {
+      match ma.typedef[0] ?? ir::TyVoid {
+        TyRoutine { n: rn } => {
+          rvis = [for ra in el::def(e, rn).attributes if !ra.hidden { ra.typedef[0] ?? ir::TyVoid }];
+          rh = if len(rvis) > 0 { type_def_nr(e, rvis[0]!) } else { -1 };
+          if rh >= 0 && (rh == receiver || variant_of_enum(e, rh, receiver) || variant_of_enum(e, receiver, rh)) {
+            candidates += [rn];
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  rdef = el::def(e, receiver);
+  rbase = if rdef.def_type == el::DT_ENUM_VALUE && rdef.parent >= 0 { el::def(e, rdef.parent).name } else { rdef.name };
+  for sp in [rdef.name, "{rdef.name}?", rbase, "{rbase}?"] {
+    fn_d = el::def_nr(e, "t_{len(sp)}{sp}_{form}");
+    if fn_d >= 0 && !candidates.contains(fn_d) {
+      candidates += [fn_d];
+    }
+  }
+  for cand in candidates {
+    cd = el::def(e, cand);
+    cvis = [for ca in cd.attributes if !ca.hidden { ca.typedef[0] ?? ir::TyVoid }];
+    if cd.operator_form && cd.def_type != el::DT_GENERIC && len(cvis) == len(params) && op_params_fit(e, cvis, params) && el_types::is_same(el_types::base(cd.returned[0] ?? ir::TyVoid), el_types::base(ret)) {
+      return cand;
+    }
+  }
+  -1
+}
+
+fn variant_of_enum(e: el::El, v: integer, en: integer) -> boolean {
+  v >= 0 && el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == en
+}
+
+fn op_params_fit(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>) -> boolean {
+  for hp in have {
+    wp = want[hp#index] ?? ir::TyVoid;
+    hn = type_def_nr(e, hp);
+    wn = type_def_nr(e, wp);
+    if hn < 0 || wn < 0 {
+      if !el_types::is_same(el_types::base(hp), el_types::base(wp)) {
+        return false;
+      }
+    } else if hn != wn && !variant_of_enum(e, hn, wn) && !variant_of_enum(e, wn, hn) {
+      return false;
+    }
+  }
+  true
 }
 
 // `Type::contains_def` for a placeholder: does `t` name definition `h` anywhere?
@@ -1783,6 +1878,12 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         // (A record or a vector element is the element itself: no value read around it.)
         by_ref = bound is TyReference || el_types::base(bound) is TyVector;
         return if by_ref { read } else { elem_read(e, bound, read) };
+      }
+      if stub_call(e, def_nr, h) {
+        om = bound_op_member(e, def_nr, h, bound);
+        if om >= 0 && len(el::def(e, om).attributes) == len(sa) {
+          return ir::NdCall { def_nr: om, args: sa };
+        }
       }
       r = if stub_call(e, def_nr, h) { re_resolve_stub(e, def_nr, h, bound) } else { -1 };
       if r >= 0 {
@@ -3136,7 +3237,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
 // `OpEqInt` / `OpNeInt` not for an enum beside an integer.
 pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   def = el::def(e, d);
-  if len(def.attributes) != len(list) {
+  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name == "__retbuf";
+  if len(def.attributes) != len(list) && !has_retbuf {
     return null;
   }
   if len(types) >= 2 {
@@ -3155,6 +3257,9 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
   }
   args: vector<ir::Node> = [];
   for a in def.attributes {
+    if a.hidden {
+      continue;
+    }
     pt = a.typedef[0];
     at = types[a#index] ?? ir::TyUnknown { n: 0 };
     arg = list[a#index] ?? ir::NdNull;
@@ -3167,6 +3272,14 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
       return null;
     }
     args += [c!];
+  }
+  if has_retbuf {
+    buf = el_vars::work_ref(vars, el_types::without_deps(def.attributes[-1]!.typedef[0] ?? ir::TyVoid));
+    el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
+    args += [ir::NdVar { n: buf }];
+    ret0 = def.returned[0] ?? ir::TyVoid;
+    rbase = el_types::without_deps(el_types::base(ret0));
+    return ex(ir::NdCall { def_nr: d, args: args }, if ret0 is TyOptional { ir::TyOptional { inner: rbase } } else { rbase });
   }
   ex(ir::NdCall { def_nr: d, args: args }, def.returned[0])
 }

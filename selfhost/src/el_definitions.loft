@@ -3430,7 +3430,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         continue;
       }
       for a in 1..10 {
-        if a != len(c.attributes) && el::def_nr(e, el_ex_base::bound_stub_name(hname, method, a)) >= 0 {
+        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_base::bound_stub_name(hname, method, a)) >= 0 {
           el::refuse(e, "two bounds requiring one method at two arities");
           return false;
         }

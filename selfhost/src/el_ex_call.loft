@@ -509,7 +509,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // `resolve_content_eq` (`@FR-G-Sat-Eq`): a bound `==` over the variable becomes the concrete
   // `a == b` for the bound type — `call_op`, the one lowering a concrete site gets.
   if rows_known {
-    heap_bound = el_types::base(bound) is TyReference || el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound));
+    val_struct = match el_types::base(bound) { TyReference { n: vsn } => e.value_structs.contains(vsn), _ => false };
+    heap_bound = (el_types::base(bound) is TyReference && !val_struct) || el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound));
     iv = el_vars::load(f);
     code = resolve_content_eq(e, iv, code, stale_row, bound, heap_bound);
     f = el_vars::stored(iv);
@@ -725,7 +726,11 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
       nm = el::def(e, def_nr).name;
       a2: vector<ir::Node> = [for a in args { resolve_content_eq(e, vars, a, stale, bound, heap) }];
       if (nm == "OpEqContent" || nm == "OpNeContent") && len(a2) == 3 && a2[2]! == ir::NdInt { n: stale } {
-        eq = if heap { el_ir::cl(e, "OpEqContent", [a2[0]!, a2[1]!, a2[2]!]) } else if el_types::base(bound) is TyTuple {
+        vsn = match el_types::base(bound) { TyReference { n: vn } => if e.value_structs.contains(vn) { vn } else { -1 }, _ => -1 };
+        eq = if heap { el_ir::cl(e, "OpEqContent", [a2[0]!, a2[1]!, a2[2]!]) } else if vsn >= 0 {
+          vx = el_ex_null::value_struct_eq(e, vars, "==", vsn, ex(a2[0]!, bound), ex(a2[1]!, bound));
+          if vx != null && vx!.tp is TyBoolean { vx!.code } else { ir::NdNull }
+        } else if el_types::base(bound) is TyTuple {
           // (A tuple compares member by member, as its concrete `==` does.)
           tx = el_compare::tuple_compare(e, vars, "==", [a2[0]!, a2[1]!], [bound, bound]);
           if tx != null && tx!.tp is TyBoolean { tx!.code } else { ir::NdNull }
@@ -1661,7 +1666,7 @@ pub fn text_instance_carried(e: el::El, g: integer, tmpl: ir::Definition, f: ir:
       if why != "" {
         return why;
       }
-      if len(answer_borrows(e, f, code, [g])) == 0 {
+      if len(answer_borrows(e, f, code, [g])) == 0 && !fresh_record_tail(e, f, code, tail) {
         return "an answer whose leaves do not all view a parameter";
       }
       return "";
@@ -1696,6 +1701,43 @@ pub fn has_return(n: ir::Node) -> boolean {
   }
   for c in el_ir::children(n) {
     if has_return(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// A record instance whose body has no `return` and whose tail is a non-projection call (`a + b`)
+// or an owned non-argument local (`r = z; for e in v { r = r + e; }; r`) owns its result as built
+// (`Own::Owned`, `adopts_fresh` = 1): `derive_monomorph_return_deps` adds no borrow.
+fn fresh_record_tail(e: el::El, f: ir::Function, code: ir::Node, tail: ir::Node) -> boolean {
+  if has_return(code) {
+    return false;
+  }
+  match tail {
+    NdCall { def_nr } => {
+      nm = el::def(e, def_nr).name;
+      !projection_op(nm) && nm != "OpGetText"
+    },
+    NdVar { n: lv } => !f.variables[lv]!.argument && !sets_from_projection(e, code, lv),
+    _ => false
+  }
+}
+
+fn sets_from_projection(e: el::El, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => {
+      if var == v {
+        in0 = el_ir::unspan(inner);
+        if match in0 { NdCall { def_nr } => projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpGetText", _ => false } {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if sets_from_projection(e, c, v) {
       return true;
     }
   }
@@ -2255,7 +2297,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     for i in el_types::deps(rp) {
       if i < len(list) && !refused_callee {
         match el_ir::unspan(list[i]) {
-          NdVar { n: av } => { if !ds.contains(av) { ds += [av]; } },
+          NdVar { n: _ } => {
+            for x in el_types::deps(types[i] ?? ir::TyVoid) {
+              if !ds.contains(x) {
+                ds += [x];
+              }
+            }
+          },
           // (Of such a value's borrows a `τ?` result still keeps the user's own locals — a
           // `c ?? Rec {..}` argument lends `c` — and drops the compiler's stores.)
           // (A literal built for the argument is transient: the callee copies what it answers

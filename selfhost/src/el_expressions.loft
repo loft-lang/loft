@@ -1122,7 +1122,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           // (A literal tail is built into the buffer and borrows nothing: the body then keeps
           // the result as the pass met it, whatever an earlier `return` merged.)
           lit_tail = match body_tail(code) { NdBlock { block: ltb } => ltb[0].name == "Object", _ => false };
-          if extra > 0 && visible && !lit_tail {
+          if extra > 0 && visible && !lit_tail && el_ex_copy::returns_in(bl.operators) > 0 {
             rt0 = now;
           }
         }
@@ -2883,6 +2883,7 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     dep += [ba];
   }
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
+  el_trace::retpromo(e, vars, v, "Bind");
   if e.first_pass {
     return code;
   }

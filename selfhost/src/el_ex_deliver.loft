@@ -623,7 +623,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     // there, as Rust's exit delivering into it does.  Read off the syntax: the first pass's `if`
     // is a placeholder, and a `return` of a literal or a local names nothing.)
     lexit = literal && value_return_syntax(e, vars.body);
-    if literal && !lexit {
+    if (literal && !lexit) || (tsubj < 0 && temp_subject_any(e, vars, tail) >= 0) {
       if !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
     }
     if tsubj >= 0 {
@@ -712,9 +712,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
-  // (A literal tail, or a trailing `return v`, names the buffer on the second pass alone: the
-  // first publishes nothing for it, as Rust's does not.)
-  if (literal || el_ex_copy::returned_local(vars, tail) >= 0) && ba >= 0 && !el_types::deps(ret).contains(ba) {
+  // (A literal tail, a trailing `return v`, or a temporary-subject call whose callee had not
+  // published its buffer on the first pass names the buffer on the second pass alone.)
+  had_ba = el_types::deps(ret).contains(ba);
+  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || tsubj >= 0) && ba >= 0 && !had_ba {
     ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
     e.b.data.definitions[d].returned = [ret];
   }
@@ -768,7 +769,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else { place_root(e, tail) }, "Bind");
     }
     bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
-    bl.result = [own];
+    bl.result = [if tsubj >= 0 && !had_ba { el_types::without_deps(own) } else { own }];
   } else {
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
@@ -1640,28 +1641,67 @@ fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: inte
   -1
 }
 
-// `tail_call_borrows_temp_subject`: the hidden buffer of a tail call (through blocks and
-// returns) answering a vector, one of whose visible record, vector or struct-enum arguments is
-// no plain variable; else -1.
-fn temp_subject_call(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => temp_subject_call(e, vars, inner),
-    NdBlock { block } => if len(block[0].operators) > 0 { temp_subject_call(e, vars, el_ir::unspan(block[0].operators[-1]!)) } else { -1 },
-    NdInsert { items } => if len(items) > 0 { temp_subject_call(e, vars, el_ir::unspan(items[-1]!)) } else { -1 },
-    NdReturn { inner } => temp_subject_call(e, vars, el_ir::unspan(inner)),
+// port: control.rs tail_call_borrows_temp_subject
+// Peel spans, blocks, inserts and returns to the tail expression, as `control.rs` loops.
+fn peel_tail_call(n0: ir::Node) -> ir::Node {
+  cur = n0;
+  for _step in 0..64 {
+    match cur {
+      NdSpan { inner } => { cur = inner; },
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 { return ir::NdNull; }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 { return ir::NdNull; }
+        cur = items[-1]!;
+      },
+      NdReturn { inner } => { cur = inner; },
+      _ => return cur
+    }
+  }
+  cur
+}
+
+// The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of
+// whose visible record, vector or struct-enum arguments is no plain variable; else -1.
+fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  hr = hidden_ref_args(e, vars, peel_tail_call(n));
+  if len(hr) == 0 {
+    return -1;
+  }
+  match peel_tail_call(n) {
     NdCall { def_nr, args } => {
-      hr = hidden_ref_args(e, vars, n);
       cd = el::def(e, def_nr);
-      if len(hr) == 0 || !(el_types::base(cd.returned[0] ?? ir::TyVoid) is TyVector) {
+      if !((cd.returned[0] ?? ir::TyVoid) is TyVector) {
         return -1;
       }
       for a in args {
         at = cd.attributes[a#index];
-        // (On the first pass a plain struct's literal argument is read as the variable it builds
-        // in — measured: `gb(Box { items: v })` takes no `Bind` there, `g(Filled { items: v })`
-        // does — so only a struct enum's or a vector's temporary counts on that pass.)
-        if at != null && !at!.hidden && match el_types::base(at!.typedef[0] ?? ir::TyVoid) { TyReference { n: an } => !e.first_pass || el::def(e, an).def_type != el::DT_STRUCT, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false } && !(el_ir::unspan(a) is NdVar) {
+        if at != null && !at!.hidden && match at!.typedef[0] ?? ir::TyVoid { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false } && !(el_ir::unspan(a) is NdVar) {
           return hr[0]!;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// On the first pass `ref_return` classifies `w` only when `resolve_deps` put `w` in `ls` — that
+// is, when the callee's first-pass return already names the hidden buffer attribute at `w`'s
+// slot (`t_4File_lines`, `g(Filled { … })`; not `gb(Box { … })` whose pass-1 return names `b`).
+fn temp_subject_call(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  w = temp_subject_any(e, vars, n);
+  if w < 0 || !e.first_pass {
+    return w;
+  }
+  match peel_tail_call(n) {
+    NdCall { def_nr, args } => {
+      rdeps = el_types::deps(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid));
+      for a in args {
+        if el_ir::unspan(a) == ir::NdVar { n: w } && rdeps.contains(a#index) {
+          return w;
         }
       }
       -1

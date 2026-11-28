@@ -518,7 +518,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
 }
 
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
-pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean) -> Ex {
+pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1) -> Ex {
   if member != "" {
     // An enum-qualified value (`Color::Red`, `Ch::Alpha`) is that enum's — as the lexer resolves
     // it for Rust: read as the plain name with the qualifier's enum preferred (`enum_hint`).
@@ -633,6 +633,16 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A local a guard proved present reads as its base (`narrowed_non_null`).
   if vars.present.contains(v) {
     t = el_types::base(t);
+  }
+  // port: objects.rs parse_var_inner (`Value::Var(into)` copy arm)
+  if copy_into >= 0 {
+    dd = heap_def(el_vars::tp(vars, copy_into));
+    vd = heap_def(el_vars::tp(vars, v));
+    if dd >= 0 && vd >= 0 && el_ex_bind::copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
+      el_vars::make_independent(vars, copy_into, v);
+      bare = el_types::without_deps(el_types::base(el_vars::tp(vars, copy_into)));
+      return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
+    }
   }
   ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) })
 }

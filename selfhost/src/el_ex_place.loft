@@ -2807,6 +2807,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.slice_node = if declared! is TyVector { el_ex_vector::slice_target(e, rhs!) } else { -1 };
   outer_into = vars.read_into;
   vars.read_into = leftmost(e, rhs!);
+  outer_copy = vars.copy_into;
+  vars.copy_into = bind_copy_leaf(e, rhs!);
+  outer_target = vars.assign_target;
+  vars.assign_target = v;
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
   vars.expect_node = rhs!;
@@ -2814,6 +2818,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.expect_node = outer_expect_node;
   vars.expect = outer_expect.tp;
+  vars.assign_target = outer_target;
+  vars.copy_into = outer_copy;
   vars.read_into = outer_into;
   vars.slice_node = outer_slice;
   // `(C-Never)`: a declared local bound to a value that never arrives is typed so, as an

@@ -1271,7 +1271,7 @@ pub fn content_enum(e: el::El, t: ir::TypeT) -> integer {
 // `OpNot` around the fold.  An operand that runs a call is held once in a `___veq_N` (the fold
 // and the holds in a `value_eq` block); any other is read in place per field.  Null where a
 // field's `==` does not resolve.
-fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a: Ex, b: Ex) -> Ex? {
+pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a: Ex, b: Ex) -> Ex? {
   pre: vector<ir::Node> = [];
   ac = a.code;
   bc = b.code;
