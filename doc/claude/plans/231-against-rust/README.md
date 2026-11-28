@@ -11,9 +11,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 | Stage | Status |
 |---|---|
-| A — Which restrictions bite | 🟡 the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 bites, the rest show no consumer evidence yet |
-| B — Cause and lift per biting restriction | 🟡 R10 feasible (probes 20–30); `map`/`filter`/`reduce` feasible (R5); the others carry a first reading |
-| C — Out of the plan | 🟡 R10 → loft#2659 + D-call-32; R5 → loft#2658 + D-iter-18.  The rest stay verdicts here until the owner picks one |
+| A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
+| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–60) |
+| C — Spinoffs and open work | 🟡 R10 shipped (`@PLN232` / loft#2659, `@FR-B-RefType-Return`); R5 shipped on `main` (loft#2658 / #2666, leaving `D-iter-19`); R11 pass specified (`doc/claude/CONSUMER_REVIEW.md` on `laptop-superinstructions`); remaining items tracked in [§ Open work](#open-work) |
 
 ## Goal
 
@@ -94,10 +94,10 @@ runtime's representation.  A restriction is lifted differently depending on wher
 
 | ID | Where it lives | What that means for the lift |
 |---|---|---|
-| R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | the representation half is done (the return records its borrow); the lift is the call site's binding |
-| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | the source check goes; fusion is a candidate `R-` rule for pure lambdas |
+| R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed) |
+| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | **shipped on `main`** (loft#2658 / #2666, `D-iter-18` closed; `D-iter-19` remains for non-vector collection-accumulator `reduce`); fusion stays deferred |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` names no collection) for a REPRESENTATION reason — one element layout per collection | liftable by the representation (the `fn`-field struct of probe 09, made by the compiler) — but it reopens @C116, so the owner's call |
-| R6 `par` and a struct argument | **probably representation, and possibly a deviation**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | `(C-Det)` admits context arguments ("its element + context args"); the scalar-only refusal (`src/parser/builtins.rs`) predates @PLN226 and its reason is out of date.  The loop ELEMENT may already be a struct read from the starter's stores, which is the path a struct argument needs.  Representation; no consumer evidence, so recorded, not filed |
+| R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
 | R6 no write through a captured `&` scalar | semantic (@C115, @C38 copy-at-definition) | a capture that carries the BINDING would change the meaning |
 | R1 `both(a, a)` | semantic — no rule says what it answers | the rule comes first; the `restrict` idea is cost and needs that rule |
@@ -152,15 +152,57 @@ the same output on both backends, so no verdict moved; the timings above name th
 The cause, the measurements and the lift of each restriction are in
 [restrictions.md](restrictions.md), one section per ID.
 
+## Open work
+
+Work through these items in order, run a final pass for any remaining high-value lifts, and
+then close `@PLN231` cleanly under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
+[`_INVESTIGATION_TEMPLATE.md`](../_INVESTIGATION_TEMPLATE.md#closing-an-investigation-plan-required).
+
+### W1 — Documentation and comparison-page accuracy (`XS`–`S`)
+
+- [ ] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) against shipped work:**
+  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only the eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
+  - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
+  - Row 1 ("What loft lacks"): replace pre-`@PLN226` *"each reads an isolated clone"* with shared read-only starter stores (`@FR-C-Shared`), and repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
+- [ ] **W1b (`S`) — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
+  - § 3 (`parameters`): cover `-> &T` / `-> const &T` place-returning accessors alongside `&` parameters.
+  - § 12 (`generics`): remove the false *"no associated types"* claim (associated types shipped in `@PLN125`).
+  - § 14 (`parallel`): replace *"each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's"* with `@FR-C-Shared` read-only store sharing and the actual context-argument rule.
+  - Keep `python3 scripts/rule_tags.py fences` and `wrap::comparisons` green.
+- [ ] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
+  - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model.
+  - [INTERFACES.md](../../INTERFACES.md) header note: verify and re-enable `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` on both backends.
+
+### W2 — Formal rules, deviations and probe graduation (`XS`–`S`)
+
+- [ ] **W2a (`XS`) — R1 (`both(a, a)`) rule + guard:** State same-place heap parameter aliasing explicitly in [formal/calls.md](../../formal/calls.md) `(F-ParamHeap)` (noting that C `restrict` on heap parameters is unsound without a static disjointness proof over parameters and reachable fields), and graduate [`probes/16-twice.loft`](probes/16-twice.loft) into `loft-suite/rules/calls/F-ParamHeap/`.
+- [ ] **W2b (`XS`) — Open-set dispatch idiom guard:** Verify whether [`probes/09-vtable.loft`](probes/09-vtable.loft) (a `vector` of structs holding capturing `fn` fields, `@C116`'s idiomatic wrapper) is already guarded in `loft-suite`; if not, graduate a cell under `formal/closures.md`.
+- [ ] **W2c (`XS` or `S`) — Settle `D-iter-19` in [formal/iteration.md](../../formal/iteration.md):** `D-iter-19` (collection accumulator in `reduce` over a non-vector source) currently cites closed `loft#2658`; either lift that remaining refusal (`S`) or give it a live tracking issue / `@C` decision (`XS`).
+
+### W3 — Design decisions and owner calls (`XS`–`M`)
+
+- [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn`, and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
+- [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Spun out to [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5).
+- [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Folded into [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of the 733-line unwired `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
+- [ ] **W3d (`XS` or `S`) — R3 (Interfaces — default method bodies and interface values):** Decide whether default method bodies ([`probes/06-defmeth.loft`](probes/06-defmeth.loft), zero-runtime-cost monomorphization fallback) go into [INTERFACES.md](../../INTERFACES.md) `## Open work` (or are lifted now, `S`) vs. declined with a `@C` entry alongside static-only interfaces ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
+
+### W4 — R11 consumer follow-through (`XS`–`S`)
+
+- [ ] **W4a (`XS`–`S`) — Retire stale consumer gotchas:** Land `doc/claude/CONSUMER_REVIEW.md` (from `origin/laptop-superinstructions`) and produce the initial consumer hand-off report from R11's verified table (all 13 cited dryopea issues — including `#876`, `#935`, `#962`, `#969` via their existing CI guards — plus crawler's 3 issues and the stale `FlowField` / index-loop speed notes).
+
+### W5 — Final value pass and clean closure (`XS`)
+
+- [ ] **W5a (`XS`) — Last value pass:** Re-scan R1–R11 and `probes/01`–`60` once W1–W4 are done to check if any small, high-leverage lift or missing regression guard remains.
+- [ ] **W5b (`XS`) — Clean plan closure:** Mark every [§ Documentation](#documentation) line with its commit, verify zero incoming design/check links point to un-run probes in `plans/231-against-rust/`, trim `README.md` and `restrictions.md` to closure-record shape, remove `@PLN231` from [ROADMAP.md](../../ROADMAP.md), run `check_doc_drift.sh` + `doc_lint.py --gate`, and swap `loft-lang/plans#231` from `status:active` to `status:finished` + close.
+
 ## Documentation
 
-- [VS_RUST.md](../../VS_RUST.md) — every verdict that moves a row, in the same commit.
-- [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 12 says there are no associated
-  types (they shipped, @PLN125); § 14's "no println" is right (`@FR-C-Impure`).
-- [SUBJECTS.md](../../SUBJECTS.md) — a row for metaprogramming once R4 has a decision.
-- [INTERFACES.md](../../INTERFACES.md) § What is out of scope — if R3's default bodies are taken.
-- [STDLIB.md](../../STDLIB.md) — if R5's lazy adapters are added.
-- DESIGN_DECISIONS — a new `@C` entry for each restriction the owner keeps on purpose.
+- [ ] [VS_RUST.md](../../VS_RUST.md) — rows 1, 5 and 6 updated with CI-backed checks (W1a).
+- [ ] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`), § 12 (associated types shipped, `@PLN125`), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
+- [ ] [SUBJECTS.md](../../SUBJECTS.md) — `metaprogramming` row added once R4 has its `@C` decision (W3a), and `ecosystem` row brought in line with `@C170` (W1c).
+- [ ] [INTERFACES.md](../../INTERFACES.md) — default method bodies recorded in `## Open work` or declined via `@C` (W3d); `86-interfaces.loft` note resolved (W1c).
+- [ ] [STDLIB.md](../../STDLIB.md) — N/A unless lazy iterator adapters are added (R5 settled on eager comprehensions/combinators).
+- [ ] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) — `@C` entries recorded for restrictions kept on purpose (R4 in W3a; R3 if declined in W3d).
 
 ## See also
 

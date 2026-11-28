@@ -58,9 +58,10 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
      is on BOTH parameters, so the caller's reshape check must hold both arguments.
   4. The rule text: `(F-Ret)` says "an addressable input" — the lift above is that rule, so the
      rule needs no change; LOFT_DECLARATIONS.md's "no `&T` return type" does.
-- **Verdict.** Liftable, narrowly, and the formal rule already describes it.  Out of the plan as
-  [loft#2659](https://github.com/loft-lang/loft/issues/2659) (the probe table and the four
-  questions) and the deviation **D-call-32** in `formal/calls.md`.
+- **Verdict.** Liftable, narrowly, and the formal rule already describes it.  **Shipped** via
+  `@PLN232` / [loft#2659](https://github.com/loft-lang/loft/issues/2659) (`@FR-B-RefType-Return`
+  in `formal/binding.md`, closing **D-call-32** in `formal/calls.md`); `VS_RUST.md` and
+  `00-vs-rust.html` § 3 updates are tracked under W1a/W1b.
 
 ### R11 — restrictions consumers still work around, which loft has lifted
 
@@ -94,10 +95,11 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
 - **Can we lift it?**  The restrictions are already lifted; what is left is the consumers'
   notes.  Their trees are read-only to this stream, so the report lands here, for their agents:
   each row above is a line in their notes to retire, and the probe beside it is the evidence.
-  Nine of the thirteen issues are re-measured, and every one holds.  Four are closed and not yet
-  re-run, because their shapes need more than one file: #935 (a very large function), #962 (a
-  const read through an aggregator module), #969 (two library functions over one field), and
-  #876's JSON-cast half.
+  Nine of the thirteen issues are re-measured here, and every one holds.  The other four multi-file
+  issues already carry active CI guards in the tree (`876-declared-field-default-in-cast.loft`,
+  `935-stack-store-growth.loft`, `962-const-initialised-from-a-later-name.loft`, and
+  `tests/loop_binding_view.rs` for #969).  The recurring monthly pass is specified in
+  `doc/claude/CONSUMER_REVIEW.md` (W4a).
 
 ### R1 — aliasing and data races
 
@@ -207,9 +209,10 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   natural form owes its speed, probes 59–60), but goal F owes speed only to a natural spelling,
   and in loft the natural one is the comprehension — written about 56 times across the
   libraries and consumers, `map`/`filter` never (the owner's ruling).
-- **Verdict.**  Liftable, and the rules already say how.  Out of the plan as
-  [loft#2658](https://github.com/loft-lang/loft/issues/2658) and the deviation **D-iter-18** in
-  `formal/iteration.md`.
+- **Verdict.**  Liftable, and the rules already say how.  **Shipped on `main`** via
+  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18** in
+  `formal/iteration.md` and leaving **D-iter-19** for collection-accumulator `reduce` over a
+  non-vector source, tracked in W2c; `VS_RUST.md` row 5 update tracked in W1a).
 
 ### R6 — closure limits
 
@@ -226,12 +229,15 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   that reaches I/O, or keep it a documented programmer obligation.
 - **What we could do.** For collections: let the compiler box a capturing closure into the
   wrapper struct by itself (the shape probe 09 builds by hand).  That is cheap if @C116's
-  layout argument is the whole cause, and it needs the owner's call.  For `par`: no copy is
-  needed.  `(C-Shared)` gives a worker its starter's stores shared and read-only, and
-  `(C-Det)` admits context arguments; the refusal's reason, *"a par worker runs on an isolated
-  store clone"*, predates @PLN226, which made the stores shared.  The loop element is already a
-  struct read that way.  A struct context argument is the same read — a representation-layer
-  refusal with an out-of-date reason, recorded here and not filed, for want of a consumer.
+  layout argument is the whole cause, and it needs the owner's call.  For `par`: `(C-Shared)`
+  gives a worker its starter's stores shared and read-only, and `(C-Det)` admits context
+  arguments; the refusal's reason (*"a par worker runs on an isolated store clone"*) predates
+  @PLN226.  Probing the implementation exposed five shared defects (extra arguments `1..n` not
+  type-checked, `&T`/`tuple`/`fn` crashing or silently miscomputing through the `&[u64]` stack
+  ABI, `par_writes.rs` falsely rejecting mutating helpers on worker-local structs, the interpreter
+  popping 8-byte `u64` words while C already threads `CType::Ref`, and 733 lines of dead
+  `par_safety.rs`) — spun out to [`@PLN234`](../234-par-worker-calls.md)
+  ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234)).
 
 ### R7 — speed
 

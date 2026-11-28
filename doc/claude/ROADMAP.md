@@ -164,6 +164,7 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | Plan | status | What it is |
 |---|---|---|
 | [@PLN231](plans/231-against-rust/README.md) | active | Restrictions that bite — which ones real programs run into, what causes each, and whether we can lift it |
+| [@PLN234](plans/234-par-worker-calls.md) | next | `par` worker calls obey `(C-Det)` — ordinary argument typing, taint-aware `@C93` write checks, and read-only struct/collection/text/tuple context arguments |
 | [@PLN192](https://github.com/loft-lang/plans/issues/192) | future | Regex captures, find-all and replace — a `Match` whose texts the compiler can keep a view of the subject ([plan](plans/192-regex-captures-as-spans.md)) |
 | [@PLN171](https://github.com/loft-lang/plans/issues/171) | future | LSP / DAP follow-ups |
 | [@PLN66](https://github.com/loft-lang/plans/issues/66) | future | Viewer ↔ LSP bridge |
