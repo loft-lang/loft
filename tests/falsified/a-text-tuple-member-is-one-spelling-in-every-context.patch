@@ -1,102 +1,28 @@
-diff --git a/src/codegen_runtime.rs b/src/codegen_runtime.rs
---- a/src/codegen_runtime.rs
-+++ b/src/codegen_runtime.rs
-@@ -53,38 +53,6 @@ pub use crate::live_control::n_live_flip;
- #[cfg(not(target_arch = "wasm32"))]
- pub use crate::live_rebuild::{n_kernel_rebuild_artifact, n_rebuild_start, n_rebuild_status};
- 
--/// A tuple's `text` member in a `&str` slot (an argument, an `if` arm, a pre-bound block),
--/// whatever its source spelled: a `String` local or work text (`&String`), a literal or a
--/// `&str` parameter (`&str`), or a call's result (`Str`, whose text lives in the store).
--/// Rust reconciles `&String` with `&str` inside a tuple only where the expected type is in
--/// view, so the emitter asks this one spelling of every such member (loft#1740).
--pub trait TupleText<'a> {
--    fn tuple_text(self) -> &'a str;
--}
--
--impl<'a> TupleText<'a> for &'a String {
--    fn tuple_text(self) -> &'a str {
--        self.as_str()
--    }
--}
--
--impl<'a> TupleText<'a> for &'a str {
--    fn tuple_text(self) -> &'a str {
--        self
--    }
--}
--
--impl<'a> TupleText<'a> for crate::keys::Str {
--    fn tuple_text(self) -> &'a str {
--        self.str()
--    }
--}
--
--#[inline]
--pub fn tuple_text<'a, T: TupleText<'a>>(v: T) -> &'a str {
--    v.tuple_text()
--}
--
- /// Convert a DbRef to a loft_ffi::LoftRef for passing to native C-ABI functions.
- /// Both types have identical layout (u16 + u32 + u32).
- #[must_use]
-diff --git a/src/generation/emit.rs b/src/generation/emit.rs
---- a/src/generation/emit.rs
-+++ b/src/generation/emit.rs
-@@ -680,14 +680,6 @@ impl Output<'_> {
-                     // block that binds it — is a statement list with a value tail, which
-                     // inside a tuple is legal Rust only as a block expression.
-                     let as_block = e.unspan().kind() == ValueType::Insert;
--                    // loft#1740 — a text member in a `&str` slot is spelled `&String`, `&str`
--                    // or `Str` depending on its source, and rustc reconciles those inside a
--                    // tuple only where the expected type is in view: an `if` join's two arms
--                    // and a pre-bound block argument were refused.  One spelling for all.
--                    let as_str = elem_is_text && !self.tuple_text_to_string;
--                    if as_str {
--                        write!(w, "tuple_text(")?;
--                    }
-                     if as_block {
-                         write!(w, "{{ ")?;
-                     }
-@@ -704,9 +696,6 @@ impl Output<'_> {
-                     if as_block {
-                         write!(w, " }}")?;
-                     }
--                    if as_str {
--                        write!(w, ")")?;
--                    }
-                     if elem_is_bool {
-                         write!(w, ") as u8)")?;
-                     }
 diff --git a/src/parser/control.rs b/src/parser/control.rs
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -2608,15 +2608,6 @@ impl Parser {
-             // the same carve-outs — the sibling-variant join, the statement-position discard,
-             // the honest nullability.  Gated on a KNOWN expected type exactly as `if` is: the
-             // first concrete arm has nothing to agree with and names the type instead.
--            let unboxed_tail;
--            let t = if context == "return from block"
+@@ -2676,11 +2676,6 @@ impl Parser {
+             {
+                 unboxed_tail = tt;
+                 &unboxed_tail
+-            } else if context == "return from block"
 -                && let Some(tt) = self.unbox_stored_tuple_tail(t, result, &mut l[last])
 -            {
 -                unboxed_tail = tt;
 -                &unboxed_tail
--            } else {
--                t
--            };
-             let arm_of_sibling = context == "else"
-                 || ((context == "if" || context == "match_arm") && !result.is_unknown());
+             } else {
+                 t
+             };
+@@ -15645,8 +15640,7 @@ impl Parser {
+             {
+                 tt
+             } else {
+-                self.unbox_stored_tuple_tail(&t, &r_type, &mut v)
+-                    .unwrap_or(t)
++                t
+             };
              let tuple_rewritten = !self.first_pass
-@@ -22579,9 +22570,6 @@ impl Parser {
-             // "expected __tuple<…>, got (…)" even though the SAME tuple as a
-             // function's final expression compiles.  parse_return is the statement
-             // path; block_result is the tail path — they must agree.
--            let t = self
--                .unbox_stored_tuple_tail(&t, &r_type, &mut v)
--                .unwrap_or(t);
-             let tuple_rewritten = !self.first_pass
-                 // Through `base()`, exactly as `block_result`'s twin above: the statement path
-                 // and the tail path must agree about what a tuple is, and an absent tuple is one
+                 && !self.data.def(self.context).returned_ref
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs

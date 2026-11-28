@@ -79,22 +79,22 @@ index 3869f82d4..a4165d170 100644
              result.append(&mut ls);
              result.push(Value::Return(Box::new(Value::Var(tmp))));
              return result;
-@@ -1290,7 +1290,7 @@ impl Scopes<'_> {
-                     self.ret_temp_counter += 1;
+@@ -1393,7 +1393,7 @@ impl Scopes<'_> {
                      let name = format!("__ret_tail_{}", self.ret_temp_counter);
                      let tmp = function.add_temp_var(&name, tp);
+                     let wrapped = wrap_ret_var(tmp, function);
 -                    ls.splice(0..1, self.bind_return_temp(tmp, expr, function, data));
 +                    ls.splice(0..1, bind_return_temp(tmp, expr));
-                     ls.push(Value::Return(Box::new(Value::Var(tmp))));
+                     ls.push(Value::Return(Box::new(wrapped)));
                  } else if ret_var != u16::MAX {
-                     ls.push(Value::Return(Box::new(Value::Var(ret_var))));
-@@ -1358,7 +1358,7 @@ impl Scopes<'_> {
-                     self.ret_temp_counter += 1;
+                     ls.push(Value::Return(Box::new(wrap_ret_var(ret_var, function))));
+@@ -1462,7 +1462,7 @@ impl Scopes<'_> {
                      let name = format!("__ret_tail_{}", self.ret_temp_counter);
                      let tmp = function.add_temp_var(&name, tp);
+                     let wrapped = wrap_ret_var(tmp, function);
 -                    ls.splice(0..1, self.bind_return_temp(tmp, expr, function, data));
 +                    ls.splice(0..1, bind_return_temp(tmp, expr));
-                     ls.push(Value::Return(Box::new(Value::Var(tmp))));
+                     ls.push(Value::Return(Box::new(wrapped)));
                  } else {
                      ls.push(Value::Return(Box::new(Value::Null)));
 @@ -1439,165 +1439,33 @@ pub(super) struct Delivered {

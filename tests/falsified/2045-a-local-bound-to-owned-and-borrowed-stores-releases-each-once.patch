@@ -126,8 +126,9 @@ diff --git a/src/scopes/scan_set.rs b/src/scopes/scan_set.rs
 index 6e335acdb..e0e0387a6 100644
 --- a/src/scopes/scan_set.rs
 +++ b/src/scopes/scan_set.rs
-@@ -205,34 +205,6 @@ impl Scopes<'_> {
-                 if per_path_stops(function, data, v, *src) == Some(v))
+@@ -240,35 +240,7 @@ impl Scopes<'_> {
+             WitnessSet::Mint | WitnessSet::MintReading
+         )
      }
  
 -    /// `@FR-O-Owner`, `@FR-O-Witness` — a witnessed local that MINTS by reading a field of a

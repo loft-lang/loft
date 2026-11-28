@@ -2,7 +2,7 @@ diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
 index d0223434d..7cfa7c922 100644
 --- b/src/parser/expressions.rs
 +++ a/src/parser/expressions.rs
-@@ -8035,35 +8035,23 @@ use a separate collection or add after the loop"
+@@ -12792,38 +12792,26 @@ use a separate collection or add after the loop"
                  Some(code.unspan().clone())
              }
              Value::Call(g, gargs) if self.data.def(*g).name().starts_with("OpGet") => {
@@ -16,7 +16,10 @@ index d0223434d..7cfa7c922 100644
 -                let fld_zero = matches!(gargs.get(1).map(Value::unspan), Some(Value::Int(0)));
                  if gargs.first().is_some_and(|a| {
                      matches!(a.unspan(), Value::Call(d, _)
-                         if matches!(self.data.def(*d).name(), "OpGetVector" | "OpVectorRef"))
+                         if matches!(
+                             self.data.def(*d).name(),
+                             "OpGetVector" | "OpVectorRef" | "OpVarRef"
+                         ) || self.data.def(*d).returned_ref)
                  }) {
 -                    // A read THROUGH an element accessor.  The element is the place only when
 -                    // the field operand is zero, where the element's base address and the
