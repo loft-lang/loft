@@ -844,9 +844,27 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SAs { at, e: ae, tp: at_tp, checked } => {
       // (Whether the cast is a bind's value, read into its destination: `cast_bind_read`.)
       vars.cast_bind_read = n == vars.read_into && vars.bind_rhs;
-      el_ex_cast::cast_expr(e, vars, ae, at_tp)
+      outer_aen = vars.expect_node;
+      if vars.expect_node == n && ae != null && el_ex_call::interpolation_target(e, vars.expect) >= 0 {
+        vars.expect_node = ae!;
+      }
+      ax = el_ex_cast::cast_expr(e, vars, ae, at_tp);
+      vars.expect_node = outer_aen;
+      ax
     },
-    SParen { e: pe } => if pe == null { ex(ir::NdNull, ir::TyUnknown { n: 0 }) } else { expression(e, vars, pe!) },
+    SParen { e: pe } => {
+      if pe == null {
+        ex(ir::NdNull, ir::TyUnknown { n: 0 })
+      } else {
+        outer_pen = vars.expect_node;
+        if vars.expect_node == n && el_ex_call::interpolation_target(e, vars.expect) >= 0 {
+          vars.expect_node = pe!;
+        }
+        px = expression(e, vars, pe!);
+        vars.expect_node = outer_pen;
+        px
+      }
+    },
     SSizeof { kind, tp: st, e: se } => if kind == "sizeof" { el_ex_name::sizeof_of(e, vars, st, se) } else if kind == "type_name" { el_ex_name::type_name_of(e, vars, st, se) } else { el_ex_name::sizeof_expr(e, vars, kind, st) },
     STupleLit { elems } => el_ex_tuple::tuple_lit(e, vars, elems),
     // `wrap_chain`: the member read wrapped in its `.`'s position on the second pass, as a
@@ -1727,10 +1745,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
           sv = stored(e, vars, tx, mt);
           if sv != null {
-            put = ir::NdTuplePut { var: tvar, idx: tix, inner: el_convert::guard_range(e, sv!, mt, tx.tp, false) };
             // `@FR-O-Detach` (`snapshot_tuple_self_read`): a member write whose value reads the
             // tuple it writes, a tuple with a heap member, reads a snapshot taken first.
             snap_needed = len([for sm in members if !is_scalar(el_types::base(sm)) { sm }]) > 0 && el_ir::reads_var(sv!, tvar);
+            pre_ops: vector<ir::Node> = [];
+            rhs_val = sv!;
             if snap_needed {
               sitems: vector<ir::Node> = [];
               stypes: vector<ir::TypeT> = [];
@@ -1744,10 +1763,33 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
               }
               snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: stypes });
               el_vars::set_defined(vars, snap);
-              put = ir::NdTuplePut { var: tvar, idx: tix, inner: rename_reads(el_convert::guard_range(e, sv!, mt, tx.tp, false), tvar, snap) };
-              return ex(ir::NdInsert { items: [el_ir::v_set(snap, ir::NdTuple { items: sitems }), put] }, ir::TyVoid);
+              pre_ops += [el_ir::v_set(snap, ir::NdTuple { items: sitems })];
+              rhs_val = rename_reads(rhs_val, tvar, snap);
             }
-            return ex(put, ir::TyVoid);
+            // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
+            if mt is TyText {
+              rhs_val = el_ex_tuple::text_member_owned_copy(e, vars, ex(rhs_val, mt)).code;
+            }
+            rhs_val = el_convert::guard_range(e, rhs_val, mt, tx.tp, false);
+            match el_ir::unspan(rhs_val) {
+              NdBlock { block: cbl } => {
+                if cbl[0].name == "tuple_member_copy" && (el_types::base(cbl[0].result[0] ?? ir::TyVoid) is TyText) && len(cbl[0].operators) == 2 {
+                  match cbl[0].operators[1]! {
+                    NdVar { n: cw } => {
+                      pre_ops += [cbl[0].operators[0]!];
+                      rhs_val = ir::NdVar { n: cw };
+                    },
+                    _ => {}
+                  }
+                }
+              },
+              _ => {}
+            }
+            put = ir::NdTuplePut { var: tvar, idx: tix, inner: rhs_val };
+            if len(pre_ops) == 0 {
+              return ex(put, ir::TyVoid);
+            }
+            return ex(ir::NdInsert { items: pre_ops + [put] }, ir::TyVoid);
           }
         }
         if op != "=" && el_convert::plain_scalar(mt) {

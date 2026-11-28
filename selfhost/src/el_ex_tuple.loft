@@ -21,6 +21,7 @@ use el_length;
 use el_par;
 use el_definitions;
 use el_dispatch;
+use el_expressions;
 use el_trace;
 use own;
 use binds;
@@ -149,30 +150,37 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    // `tuple_member_copy`: a text member that reads a local is copied into a work text of the
-    // tuple's own (the second pass), so the tuple does not borrow the local.  A literal and a
-    // parameter stand as they are; any other text member is refused by name.
-    if x.tp is TyText {
-      match el_ir::unspan(x.code) {
-        NdText { s: _ } => {},
-        // A text member of another tuple (`(t.1, t.0)`) is held as that read, a view of it.
-        NdTupleGet { var: _ } => {},
-        NdVar { n: tv } => {
-          if !vars.vars[tv].argument && !e.first_pass && !in_boxed_tail {
-            w = el_vars::work_text_p2(vars);
-            owned = ir::TyText { dep: [w] };
-            x = ex(el_ir::v_block([el_ir::v_set(w, x.code), ir::NdVar { n: w }], owned, "tuple_member_copy"), owned);
-          }
-        },
-        // (Any other text — a call's answer, a concatenation into a work text — is the member as
-        // it stands, `(text["__work_1"], integer)`; a boxed return's tail writes it into its record.)
-        _ => {}
-      }
+    // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
+    if x.tp is TyText && !in_boxed_tail {
+      x = text_member_owned_copy(e, vars, x);
     }
     items += [x.code];
     tps += [x.tp];
   }
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// port: vectors.rs tuple_member_owned_copy (Type::Text leg)
+pub fn text_member_owned_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if e.first_pass || !(el_types::base(x.tp) is TyText) {
+    return x;
+  }
+  borrows_a_place = len([for d in el_types::deps(el_types::base(x.tp)) if d >= 0 && d < len(vars.vars) && !vars.work_texts.contains(d) && !vars.vars[d].argument { d }]) > 0;
+  ux = el_ir::unspan(x.code);
+  discharge_temp = match ux { NdBlock { block } => block[0].name == "ncc", _ => false };
+  branch = (ux is NdIf) || match ux { NdBlock { block } => block[0].name == "block", _ => false };
+  if !borrows_a_place && !discharge_temp && !branch {
+    return x;
+  }
+  w = el_vars::work_text_p2(vars);
+  owned = ir::TyText { dep: [w] };
+  arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
+  fill = if arms && !el_ir::reads_var(ux, w) {
+    push_text_arms(e, ux, w)
+  } else {
+    el_ir::v_set(w, ux)
+  };
+  ex(el_ir::respan(x.code, el_ir::v_block([fill, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned)
 }
 
 // A chain of tuple members (`w[0].1.1`) whose innermost subject is an index or a field.
@@ -290,6 +298,28 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   // (The block's members borrow nothing — the local keeps the read's borrows.)
   ltp = if len(local_tp_members) > 0 && match el_types::base(x.tp) { TyTuple { elems: _ } => true, _ => false } { if x.tp is TyOptional { ir::TyOptional { inner: ir::TyTuple { elems: local_tp_members } } } else { ir::TyTuple { elems: local_tp_members } } } else { x.tp };
   ex(el_ir::v_block([el_ir::v_set(tmp, dense), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ltp)
+}
+
+// port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
+pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>) -> Ex? {
+  if e.first_pass || (el_ir::unspan(dbref) is NdNull) {
+    return ex(dbref, ir::TyTuple { elems: elems });
+  }
+  tmp = unbox_cursor(e, vars, td, dbref);
+  items: vector<ir::Node> = [];
+  mtps: vector<ir::TypeT> = [];
+  for m in elems {
+    if m is TyOptional && struct_ref(e, el_types::base(m)) >= 0 {
+      return null;
+    }
+    g = field_get(e, td, m#index, ir::NdVar { n: tmp });
+    if g == null {
+      return null;
+    }
+    items += [g!];
+    mtps += [if heap_def(m) >= 0 { el_types::with_deps(m, [tmp]) } else { m }];
+  }
+  ex(el_ir::v_block([el_ir::v_set(tmp, dbref), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ir::TyTuple { elems: mtps })
 }
 
 pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {

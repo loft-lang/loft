@@ -1575,7 +1575,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     i = pl#index;
     et = elems[i] ?? ir::TyVoid;
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
-    if nm == "" || !el_convert::plain_scalar(el_types::base(et)) {
+    if nm == "" || !(el_convert::plain_scalar(el_types::base(et)) || el_types::base(et) is TyText) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1586,7 +1586,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     // A declared local takes the member as its `=` does — converted, a narrow one checked
     // (`convert`: `a: u8? = …` reads the member through its `dn4cast`), the local keeping the
     // type its author declared.
-    if vars.annotated.contains(v) && !(el_vars::tp(vars, v) == et) {
+    if vars.annotated.contains(v) && !(el_vars::tp(vars, v) == et) && !(el_types::base(et) is TyText && el_types::is_equal(e, el_vars::tp(vars, v), et)) {
       dt = el_vars::tp(vars, v);
       if !el_convert::plain_scalar(el_types::base(dt)) {
         el::refuse(e, "a destructure into a declared local of another type");
@@ -2006,6 +2006,27 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
     if e.p.nodes[node] is SVecLit {
       vars.bare_literal = node;
+    }
+    hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    if el_ex_call::interpolation_target(e, hpt) >= 0 {
+      outer_en = vars.expect_node;
+      outer_ex = ex(ir::NdNull, vars.expect);
+      vars.expect_node = node;
+      vars.expect = hpt;
+      sx = el_ex_assign::expression(e, vars, node);
+      vars.expect_node = outer_en;
+      vars.expect = outer_ex.tp;
+      return sx;
+    }
+    if el_types::base(hpt) is TyTuple {
+      bca = match e.p.nodes[node] { SCall { at: ca } => ca, _ => -1 };
+      if bca >= 0 {
+        outer_bt = vars.boxed_tuple_at;
+        vars.boxed_tuple_at = bca;
+        bx = el_ex_assign::expression(e, vars, node);
+        vars.boxed_tuple_at = outer_bt;
+        return bx;
+      }
     }
     return el_ex_assign::expression(e, vars, node);
   }

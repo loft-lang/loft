@@ -2223,6 +2223,19 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [wa!];
       continue;
     }
+    // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
+    ubtd = match at { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
+    if ubtd >= 0 && pt is TyTuple {
+      dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
+      if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
+        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
+        if ub != null {
+          conv += [ub!.code];
+          types[a#index] = ub!.tp;
+          continue;
+        }
+      }
+    }
     c = el_convert::convert_store(e, vars, arg, at, pt);
     if c != null {
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
@@ -3288,6 +3301,11 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       list += [el_ir::cl(e, "{start}Database", [w, val, ir::NdInt { n: vk }, ir::NdInt { n: db }])];
     },
     TyReference { n } => {
+      // port: objects.rs parse_object_inner + collections.rs append_data — on pass 1 a fresh
+      // literal answers Type::Rewritten, so append_data skips its Reference arm.
+      if e.first_pass && (el_ir::unspan(val) is NdNull) {
+        return;
+      }
       d = el::def(e, n);
       if d.def_type != el::DT_STRUCT && d.def_type != el::DT_ENUM_VALUE {
         el::refuse(e, "a formatted record of this kind");

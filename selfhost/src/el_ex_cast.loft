@@ -90,6 +90,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       return ucr!;
     }
   }
+  // port: operators.rs parse_cast (`convert` identity arm + source dep graft)
+  if !(x.tp is TyOptional && !(to is TyOptional)) && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), el_types::without_deps(el_types::base(to))) && (to is TyReference || (to is TyOptional && el_types::base(to) is TyReference)) {
+    return ex(x.code, el_types::with_deps(to, el_types::deps(x.tp)));
+  }
   // `as τ?` that narrows nothing: the cast to the base, typed `τ?`.  A checked narrowing (the
   // `dn4cast` guard and the store's range default) is refused by name.
   // A text to a plain enum (`bad as Direction`, `bad as Direction?`): the value its variant name
