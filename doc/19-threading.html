@@ -46,7 +46,7 @@
 <p>The compiler holds two of these for you, and you hold the third:</p>
 <ul>
 <li><strong>The loop element may be a reference</strong> — a struct, say.  Marking it <code>const</code> documents that the worker only reads it.  For a plain number the <code>const</code> has nothing to freeze and the compiler says so, so leave it off.</li>
-<li><strong>Every OTHER argument must be a scalar.</strong> A worker runs on its own copy of the heap, so it cannot reach a struct or vector from the calling scope.  Read what you need into a number before the loop and forward that.</li>
+<li><strong>Extra arguments are shared read-only.</strong> Numbers, <code>text</code>, tuples, structs, collections and non-capturing <code>fn</code> values from the calling scope may be passed after the element (<code>par(b = func(a, cfg), 4)</code>).  Workers share the caller's stores read-only: mutating a worker's own local struct or vector is fine, while mutating a parameter or declaring a <code>&amp;</code> write-back parameter is a compile error.</li>
 <li><strong>The worker must not touch anything shared</strong> — no global state, no <code>println</code>, no file access.  This one is yours to keep: a worker that writes shared state is a program loft does not define, and it will not stop you.  Three workers appending to one file leave one line, and which line survives changes from run to run.</li>
 </ul>
 <p>The compiler does refuse the case it can see: a worker that writes to state captured from around the loop.</p>
@@ -63,11 +63,18 @@
   label: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   doubled: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">ScoreRule</span> {
+  mult: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
+  unit: <span class="ty"><a href="stdlib-types.html">text</a></span>
+}</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">double_score</span>(thr_r: const <span class="en">Score</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   thr_r.value * <span class="nm">2</span>
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">scale_score</span>(thr_r: const <span class="en">Score</span>, thr_factor: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   thr_r.value * thr_factor
+}</code></pre>
+<pre><code><span class="kw">fn</span> <span class="fn-call">format_with_rule</span>(thr_r: const <span class="en">Score</span>, thr_rule: <span class="en">ScoreRule</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  <span class="st">"{thr_r.value * thr_rule.mult}{thr_rule.unit}"</span>
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">make_doubled</span>(thr_r: const <span class="en">Score</span>) -&gt; <span class="en">DoubledScore</span> {
   <span class="en">DoubledScore</span> { label: <span class="st">"v{thr_r.value}"</span>, doubled: thr_r.value * <span class="nm">2</span> }
@@ -91,7 +98,7 @@
 <p>10*2 + 20*2 + 30*2 = 120</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">120</span>, <span class="st">"parallel double: sum == 120"</span>);</code></pre>
 <h2 id="extra-arguments">Extra Arguments</h2>
-<p>The worker function can take extra arguments from the calling scope, as long as each is a number, a boolean or a character.  Here <code>scale_score(a, factor)</code> passes <code>factor=3</code> to every worker.</p>
+<p>The worker function can take extra read-only arguments from the calling scope — numbers, text, tuples, structs or collections.  Here <code>scale_score(a, factor)</code> forwards a scalar and <code>format_with_rule(a, rule)</code> forwards a <code>ScoreRule</code> struct shared across all 4 threads.</p>
 <pre><code>  q1b = <span class="fn-call">make_scores</span>();
   factor = <span class="nm">3</span>;
   scaled_sum = <span class="nm">0</span>;
@@ -100,6 +107,12 @@
   }</code></pre>
 <p>10*3 + 20*3 + 30*3 = 180</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(scaled_sum == <span class="nm">180</span>, <span class="st">"extra arg: scaled sum == 180"</span>);</code></pre>
+<pre><code>  rule = <span class="en">ScoreRule</span> { mult: <span class="nm">2</span>, unit: <span class="st">"pt"</span> };
+  summary = <span class="st">""</span>;
+  <span class="kw">for</span> thr_a <span class="kw">in</span> q1b.items <span class="fn-call">par</span>(thr_tag = <span class="fn-call">format_with_rule</span>(thr_a, rule), <span class="nm">4</span>) {
+    summary += <span class="st">"{thr_tag},"</span>;
+  }
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(summary == <span class="st">"20pt,40pt,60pt,"</span>, <span class="st">"struct context arg: {summary}"</span>);</code></pre>
 <h2 id="struct-return">Struct Return</h2>
 <p>A worker returns whatever its own type says: a number, a boolean, a character, a text, a struct, or a vector.  Text and struct results are deep-copied, so they stay valid after the worker thread exits.</p>
 <pre><code>  q2 = <span class="fn-call">make_scores</span>();
@@ -200,9 +213,12 @@
 // * **The loop element may be a reference** — a struct, say.  Marking it
 //   `const` documents that the worker only reads it.  For a plain number the
 //   `const` has nothing to freeze and the compiler says so, so leave it off.
-// * **Every OTHER argument must be a scalar.** A worker runs on its own copy
-//   of the heap, so it cannot reach a struct or vector from the calling
-//   scope.  Read what you need into a number before the loop and forward that.
+// * **Extra arguments are shared read-only.** Numbers, `text`, tuples, structs,
+//   collections and non-capturing `fn` values from the calling scope may be
+//   passed after the element (`par(b = func(a, cfg), 4)`).  Workers share the
+//   caller's stores read-only: mutating a worker's own local struct or vector is
+//   fine, while mutating a parameter or declaring a `&amp;` write-back parameter is
+//   a compile error.
 // * **The worker must not touch anything shared** — no global state, no
 //   `println`, no file access.  This one is yours to keep: a worker that
 //   writes shared state is a program loft does not define, and it will not
@@ -236,12 +252,21 @@ struct DoubledScore {
   doubled: integer
 }
 
+struct ScoreRule {
+  mult: integer,
+  unit: text
+}
+
 fn double_score(thr_r: const Score) -&gt; integer {
   thr_r.value * 2
 }
 
 fn scale_score(thr_r: const Score, thr_factor: integer) -&gt; integer {
   thr_r.value * thr_factor
+}
+
+fn format_with_rule(thr_r: const Score, thr_rule: ScoreRule) -&gt; text {
+  "{thr_r.value * thr_rule.mult}{thr_rule.unit}"
 }
 
 fn make_doubled(thr_r: const Score) -&gt; DoubledScore {
@@ -273,9 +298,10 @@ fn main() {
   assert(sum == 120, "parallel double: sum == 120");
 
   // ## Extra Arguments
-  // The worker function can take extra arguments from the calling scope, as
-  // long as each is a number, a boolean or a character.  Here
-  // `scale_score(a, factor)` passes `factor=3` to every worker.
+  // The worker function can take extra read-only arguments from the calling
+  // scope — numbers, text, tuples, structs or collections.  Here
+  // `scale_score(a, factor)` forwards a scalar and `format_with_rule(a, rule)`
+  // forwards a `ScoreRule` struct shared across all 4 threads.
   q1b = make_scores();
   factor = 3;
   scaled_sum = 0;
@@ -284,6 +310,13 @@ fn main() {
   }
   // 10*3 + 20*3 + 30*3 = 180
   assert(scaled_sum == 180, "extra arg: scaled sum == 180");
+
+  rule = ScoreRule { mult: 2, unit: "pt" };
+  summary = "";
+  for thr_a in q1b.items par(thr_tag = format_with_rule(thr_a, rule), 4) {
+    summary += "{thr_tag},";
+  }
+  assert(summary == "20pt,40pt,60pt,", "struct context arg: {summary}");
 
   // ## Struct Return
   // A worker returns whatever its own type says: a number, a boolean, a

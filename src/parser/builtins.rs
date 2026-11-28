@@ -91,7 +91,7 @@ impl Parser {
         // `Value::Parallel` (not `Null`) — the block parser's `;`-exemption
         // keys on that, so an unresolved nullable worker otherwise tripped a
         // spurious "Expect token ;" on the statement after the loop.
-        let (type_name, nullable_ctx) = match elem_tp {
+        let (type_name, nullable_ctx) = match elem_tp.base() {
             Type::Enum(d, _, _) if self.data.def(*d).name().starts_with("__nullable<") => {
                 let nm = self.data.def(*d).name().to_string();
                 let sname = nm["__nullable<".len()..nm.len() - 1].to_string();
@@ -147,7 +147,7 @@ impl Parser {
         // Worker threads do not have access to the main thread's coroutines table.
         // Return u32::MAX + Unknown in both passes so build_parallel_for_ir doesn't
         // type `b` as iterator<T> and downstream body code doesn't produce cascaded errors.
-        if matches!(ret_type, Type::Iterator(_, _)) {
+        if matches!(ret_type.base(), Type::Iterator(_, _)) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -241,7 +241,7 @@ impl Parser {
         // (`t_<len><Type>_<name>`) — the dense struct's for a nullable element, as the
         // method form resolves it — and not under the bare name this lookup asked.
         if d_nr == u32::MAX {
-            let type_name = match elem_tp {
+            let type_name = match elem_tp.base() {
                 Type::Enum(d, _, _) if self.data.def(*d).name().starts_with("__nullable<") => {
                     let nm = self.data.def(*d).name();
                     Some(nm["__nullable<".len()..nm.len() - 1].to_string())
@@ -469,7 +469,8 @@ impl Parser {
                     // other site resolves that def by, rather than a second spelling to keep in
                     // step.
                     let boxes_the_same_tuple = |data: &crate::data::Data, t: &Type, r: &Type| {
-                        let (Type::Tuple(elems), Type::Reference(d, _)) = (t, r) else {
+                        let (Type::Tuple(elems), Type::Reference(d, _)) = (t.base(), r.base())
+                        else {
                             return false;
                         };
                         let inner: Vec<String> = elems.iter().map(|e| e.name(data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
@@ -535,7 +536,9 @@ impl Parser {
                             arg_tp.source_name(&self.data)
                         );
                     } else if matches!(tp.base(), Type::Function(..)) {
-                        if !is_non_capturing_fn_arg(&self.data, arg_val) {
+                        if is_non_capturing_fn_arg(&self.data, arg_val) {
+                            crate::parser::widen_bare_fn_ref(arg_val, &tp);
+                        } else {
                             diagnostic!(
                                 self.lexer,
                                 Level::Error,
@@ -544,8 +547,6 @@ impl Parser {
                                  variable may capture mutable parent state",
                                 self.data.attr_name(d_nr, a)
                             );
-                        } else {
-                            crate::parser::widen_bare_fn_ref(arg_val, &tp);
                         }
                     }
                 }
@@ -605,7 +606,7 @@ impl Parser {
             && let Some(enum_d) = elem_enum_d
             && self.data.attributes(d_nr) > 0
             && let Type::Reference(struct_d, _) =
-                self.data.def(d_nr).attributes()[0].typedef.clone()
+                self.data.def(d_nr).attributes()[0].typedef.base().clone()
             && self.data.def(enum_d).name
                 == format!("__nullable<{}>", self.data.def(struct_d).name())
             && self.data.attributes(struct_d) > 0
@@ -618,7 +619,7 @@ impl Parser {
         // Worker threads do not have access to the main thread's coroutines table.
         // Return u32::MAX + Unknown in both passes so build_parallel_for_ir doesn't
         // type `b` as iterator<T> and downstream body code doesn't produce cascaded errors.
-        if matches!(ret_type, Type::Iterator(_, _)) {
+        if matches!(ret_type.base(), Type::Iterator(_, _)) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -885,18 +886,19 @@ impl Parser {
             );
             return Type::Unknown(0);
         }
-        let (worker_arg_types, worker_ret_type) = if let Type::Function(args, ret, ..) = &types[0] {
-            (args.clone(), (**ret).clone())
-        } else {
-            self.refuse_function_argument(
-                "parallel_for: first argument",
-                list.first(),
-                false,
-                "parallel_for: first argument must be a function — pass its name",
-            );
-            return Type::Unknown(0);
-        };
-        let elem_tp = if let Type::Vector(elem, _) = &types[1] {
+        let (worker_arg_types, worker_ret_type) =
+            if let Type::Function(args, ret, ..) = types[0].base() {
+                (args.clone(), (**ret).clone())
+            } else {
+                self.refuse_function_argument(
+                    "parallel_for: first argument",
+                    list.first(),
+                    false,
+                    "parallel_for: first argument must be a function — pass its name",
+                );
+                return Type::Unknown(0);
+            };
+        let elem_tp = if let Type::Vector(elem, _) = types[1].base() {
             (**elem).clone()
         } else {
             diagnostic!(
@@ -908,7 +910,7 @@ impl Parser {
         };
         // Compute element size from the return type.
         // return_size = 0 signals text mode to n_parallel_for.
-        let return_size: u32 = if matches!(&worker_ret_type, Type::Text(_)) {
+        let return_size: u32 = if matches!(worker_ret_type.base(), Type::Text(_)) {
             0
         } else {
             let sz = u32::from(var_size(&worker_ret_type, &Context::Argument));
@@ -1047,7 +1049,7 @@ impl Parser {
             return Type::Unknown(0);
         }
         // V1: items must be vector<integer>.
-        let elem_tp = if let Type::Vector(elem, _) = &types[0] {
+        let elem_tp = if let Type::Vector(elem, _) = types[0].base() {
             (**elem).clone()
         } else {
             diagnostic!(
@@ -1057,7 +1059,8 @@ impl Parser {
             );
             return Type::Unknown(0);
         };
-        if !matches!(elem_tp, Type::Integer(_)) {
+        let is_plain_int = |t: &Type| !t.is_optional() && matches!(t.base(), Type::Integer(_));
+        if !is_plain_int(&elem_tp) {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -1067,7 +1070,7 @@ impl Parser {
             return Type::Unknown(0);
         }
         // V1: init must be integer.
-        if !matches!(types[1], Type::Integer(_)) {
+        if !is_plain_int(&types[1]) {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -1077,7 +1080,9 @@ impl Parser {
             return Type::Unknown(0);
         }
         // V1: fold must be fn(integer, integer) -> integer.
-        let (fn_args, fn_ret) = if let Type::Function(args, ret, ..) = &types[2] {
+        let (fn_args, fn_ret) = if !types[2].is_optional()
+            && let Type::Function(args, ret, ..) = types[2].base()
+        {
             (args.clone(), (**ret).clone())
         } else {
             self.refuse_function_argument(
@@ -1089,9 +1094,9 @@ impl Parser {
             return Type::Unknown(0);
         };
         if fn_args.len() != 2
-            || !matches!(fn_args[0], Type::Integer(_))
-            || !matches!(fn_args[1], Type::Integer(_))
-            || !matches!(fn_ret, Type::Integer(_))
+            || !is_plain_int(&fn_args[0])
+            || !is_plain_int(&fn_args[1])
+            || !is_plain_int(&fn_ret)
         {
             diagnostic!(
                 self.lexer,
@@ -1104,7 +1109,7 @@ impl Parser {
             return Type::Unknown(0);
         }
         // threads must be integer.
-        if !matches!(types[3], Type::Integer(_)) {
+        if !is_plain_int(&types[3]) {
             diagnostic!(
                 self.lexer,
                 Level::Error,

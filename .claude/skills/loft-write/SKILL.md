@@ -531,6 +531,14 @@ for i in rev(0..n) { }    // reverse range
 
 `v#index`, `v#count`, `v#first`, `v#next` and `v#remove` (filtered loops) inside a `for`:
 [references/program-shape.md](references/program-shape.md).
+
+### Parallel for-loops (`par`)
+
+`for a in src par(b = f(a, ctx…), N) { … }` runs named function `f` across `N` threads and
+delivers `b` in `src` order (`a.method()` also works when `a` is the receiver).  Extra arguments
+`ctx…` may be scalars, `text`, tuples, read-only structs/collections, or non-capturing `fn`
+values; `&` parameters and capturing closures are refused, while worker-allocated locals may be
+mutated freely inside `f` and its helpers.
 ---
 
 ## Match

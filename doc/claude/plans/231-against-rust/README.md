@@ -182,8 +182,8 @@ then close `@PLN231` cleanly under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 ### W3 — Design decisions and owner calls (`XS`–`M`)
 
 - [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn`, and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
-- [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Spun out to [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5).
-- [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Folded into [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of the 733-line unwired `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
+- [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
+- [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
 - [ ] **W3d (`XS` or `S`) — R3 (Interfaces — default method bodies and interface values):** Decide whether default method bodies ([`probes/06-defmeth.loft`](probes/06-defmeth.loft), zero-runtime-cost monomorphization fallback) go into [INTERFACES.md](../../INTERFACES.md) `## Open work` (or are lifted now, `S`) vs. declined with a `@C` entry alongside static-only interfaces ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
 
 ### W4 — R11 consumer follow-through (`XS`–`S`)

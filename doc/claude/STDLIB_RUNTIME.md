@@ -13,7 +13,7 @@ Function references (a function's bare name, type `fn(T) -> R`) are first-class 
 ### `par(...)` Parallel For-Loop
 
 ```grammar
-for a in <vector> par(b=<worker_call>, <threads>) {
+for a in <source> par(b=<worker_call>, <threads>) {
     // body — b holds the worker result for this element
 }
 ```
@@ -22,12 +22,12 @@ Two worker call forms:
 
 | Form | Example | Description |
 |---|---|---|
-| Form 1 | `func(a)` | Global function called with the loop element |
+| Form 1 | `func(a, ctx…)` | Named function called with the loop element first and optional read-only context arguments |
 | Form 2 | `a.method()` | Method on the element type |
 
-Supported return types: `integer`, `float`, `single`, `boolean`, inline `enum`, `text`.
-Extra context arguments are forwarded: `par(b=scale(a, mult), N)`.
-Input must be a `vector<T>`.
+`<source>` may be any `for` iterable (vector, range, `text`, iterator, or keyed collection).
+Supported return types: scalars, inline or struct `enum`, `text`, structs, collections, `fn(...)`, and `τ?` of each.
+Extra context arguments (`ctx…` — scalars, `text`, `tuple`, read-only structs/collections, or non-capturing `fn` values) are type-checked and forwarded to every worker (`@FR-C-Det`, `@FR-C-Shared`).
 
 <!-- from tests/reference/par-loop.loft -->
 ```loft
@@ -59,14 +59,10 @@ for a in q.items par(b=a.get_value(), 1) {
 ```
 
 **Worker function rules:**
-- Accept a single `const` reference as the first parameter.
-- Do not name the first parameter `self` (this makes it a method, looked up differently).
-- Workers receive a read-only store snapshot; writing to input data panics.
-- No nested parallelism.
-
-**Limitations:**
-- Float/integer result accumulation in the loop body: if `b` is float/integer, using it in arithmetic with a pre-declared float/integer variable can trigger a first-pass type-inference conflict. Workaround: use `b` only in boolean comparisons or cast (`sum += b as integer`).
-- Implementation: `src/parallel.rs`; see [THREADING.md](THREADING.md) for internals.
+- The first parameter receives the loop element; `self` on the first parameter supports both `func(a)` and `a.func()`.
+- `&` write-back parameters and capturing closures are refused at compile time.
+- Workers share starter stores read-only (`@FR-C-Shared`) and may freely allocate and mutate their own local structs and collections; mutating a worker parameter directly or through a helper is a compile error (`@C93`).
+- Nested `par` loops are supported; implementation: `src/parallel.rs` and [THREADING.md](THREADING.md).
 
 ---
 

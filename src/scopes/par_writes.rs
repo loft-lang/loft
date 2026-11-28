@@ -21,10 +21,21 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
         return None;
     }
     let def = &data.definitions[worker_d_nr as usize];
-    let root_taint = all_visible_param_bits(def);
+    let write_taint = visible_param_bits(def, 0);
+    // Root parameter 0 is an element of the `par` source collection, where `@C116` (`loft#247`
+    // and `#318`) already prohibits capturing closures and structs carrying them; standalone
+    // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
+    let closure_taint = visible_param_bits(def, 1);
     let mut visited = HashSet::default();
     let worker_name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();
-    walk_deep_parent_write(&def.code, data, worker_d_nr, root_taint, &mut visited).map(|chain| {
+    walk_deep_parent_write(
+        &def.code,
+        data,
+        worker_d_nr,
+        (write_taint, closure_taint),
+        &mut visited,
+    )
+    .map(|chain| {
         if chain == worker_name {
             chain
         } else {
@@ -33,18 +44,25 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     })
 }
 
-/// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` of `def` that can carry
-/// starter-owned store state (`param_can_alias_store`, excluding root `Type::Function` parameters
-/// because `parse_parallel_worker_fn` admits only non-capturing functions with no closure record;
+/// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` (skipping the first
+/// `skip_visible` visible attributes) of `def` that can carry starter-owned store state
+/// (`param_can_alias_store`, excluding root `Type::Function` parameters because
+/// `parse_parallel_worker_fn` admits only non-capturing functions with no closure record;
 /// `u64::MAX` when `def` declares no attributes yet, e.g. synthetic unit-test definitions whose
 /// argument slots live only in `def.variables`).
-fn all_visible_param_bits(def: &Definition) -> u64 {
+fn visible_param_bits(def: &Definition, skip_visible: usize) -> u64 {
     if def.attributes.is_empty() {
         return u64::MAX;
     }
     let mut mask = 0u64;
+    let mut vis_idx = 0usize;
     for (i, a) in def.attributes.iter().enumerate() {
-        if !a.hidden
+        if a.hidden || a.name.starts_with("__") {
+            continue;
+        }
+        let include = vis_idx >= skip_visible;
+        vis_idx += 1;
+        if include
             && param_can_alias_store(&a.typedef)
             && !matches!(a.typedef.base(), Type::Function(..))
         {
@@ -81,24 +99,22 @@ fn walk_deep_parent_write(
     value: &Value,
     data: &Data,
     current_fn: u32,
-    tainted_attrs: u64,
-    visited: &mut HashSet<(u32, u64)>,
+    taint: (u64, u64),
+    visited: &mut HashSet<(u32, u64, u64)>,
 ) -> Option<String> {
+    let (write_taint, closure_taint) = taint;
     match value {
         Value::Call(callee, args) => {
-            if let Some(var) = raw_write_to_captured(*callee, args, current_fn, data, tainted_attrs)
-            {
+            if let Some(var) = raw_write_to_captured(*callee, args, current_fn, data, write_taint) {
                 return Some(format!(" writes captured `{var}`"));
             }
             if let Some(chain) =
-                call_deep_parent_write(*callee, args, data, current_fn, tainted_attrs, visited)
+                call_deep_parent_write(*callee, args, data, current_fn, taint, visited)
             {
                 return Some(chain);
             }
             for a in args {
-                if let Some(chain) =
-                    walk_deep_parent_write(a, data, current_fn, tainted_attrs, visited)
-                {
+                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, taint, visited) {
                     return Some(chain);
                 }
             }
@@ -120,18 +136,16 @@ fn walk_deep_parent_write(
                     let can_alias = param_tps
                         .and_then(|ps| ps.get(i))
                         .is_none_or(param_can_alias_store);
-                    if can_alias && arg_may_alias_tainted(a, def, data, tainted_attrs) {
+                    if can_alias && arg_may_alias_tainted(a, def, data, write_taint) {
                         return Some(" calls a function value with captured state".to_string());
                     }
                 }
-                if captured_param_viewed_by(def, *target, tainted_attrs).is_some() {
+                if captured_param_viewed_by(def, *target, closure_taint).is_some() {
                     return Some(" calls a captured function value".to_string());
                 }
             }
             for a in args {
-                if let Some(chain) =
-                    walk_deep_parent_write(a, data, current_fn, tainted_attrs, visited)
-                {
+                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, taint, visited) {
                     return Some(chain);
                 }
             }
@@ -139,9 +153,7 @@ fn walk_deep_parent_write(
         }
         Value::Block(b) => {
             for v in &b.operators {
-                if let Some(chain) =
-                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
-                {
+                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
                     return Some(chain);
                 }
             }
@@ -149,34 +161,30 @@ fn walk_deep_parent_write(
         }
         Value::Insert(vs) => {
             for v in vs {
-                if let Some(chain) =
-                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
-                {
+                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, tainted_attrs, visited)
-            .or_else(|| walk_deep_parent_write(t, data, current_fn, tainted_attrs, visited))
-            .or_else(|| walk_deep_parent_write(e, data, current_fn, tainted_attrs, visited)),
+        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, taint, visited)
+            .or_else(|| walk_deep_parent_write(t, data, current_fn, taint, visited))
+            .or_else(|| walk_deep_parent_write(e, data, current_fn, taint, visited)),
         Value::Loop(body) => {
             for v in &body.operators {
-                if let Some(chain) =
-                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
-                {
+                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::Set(_, rhs) => walk_deep_parent_write(rhs, data, current_fn, tainted_attrs, visited),
-        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, tainted_attrs, visited),
+        Value::Set(_, rhs) => walk_deep_parent_write(rhs, data, current_fn, taint, visited),
+        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, taint, visited),
         other => {
             let mut found = None;
             other.for_each_child(&mut |c| {
                 if found.is_none() {
-                    found = walk_deep_parent_write(c, data, current_fn, tainted_attrs, visited);
+                    found = walk_deep_parent_write(c, data, current_fn, taint, visited);
                 }
             });
             found
@@ -321,9 +329,10 @@ fn call_deep_parent_write(
     args: &[Value],
     data: &Data,
     current_fn: u32,
-    tainted_attrs: u64,
-    visited: &mut HashSet<(u32, u64)>,
+    taint: (u64, u64),
+    visited: &mut HashSet<(u32, u64, u64)>,
 ) -> Option<String> {
+    let (write_taint, closure_taint) = taint;
     if callee == u32::MAX || (callee as usize) >= data.definitions.len() {
         return None;
     }
@@ -337,7 +346,7 @@ fn call_deep_parent_write(
             | ImpureCategory::ParCall,
         ) => None,
         Purity::Impure(ImpureCategory::ParentWrite) => {
-            if first_arg_is_untainted(args, current_fn, data, tainted_attrs) {
+            if first_arg_is_untainted(args, current_fn, data, write_taint) {
                 None
             } else if callee_def.name.starts_with("Op")
                 && current_fn != u32::MAX
@@ -363,28 +372,31 @@ fn call_deep_parent_write(
                     && (current_fn as usize) < data.definitions.len()
                     && !callee_def.attributes.is_empty()
                 {
-                    let caller_def = &data.definitions[current_fn as usize];
-                    let mut mask = 0u64;
+                    let from_def = &data.definitions[current_fn as usize];
+                    let mut w_mask = 0u64;
+                    let mut c_mask = 0u64;
                     for (i, attr) in callee_def.attributes.iter().enumerate() {
-                        if !attr.hidden
-                            && param_can_alias_store(&attr.typedef)
-                            && args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, caller_def, data, tainted_attrs)
-                            })
-                        {
-                            mask |= 1u64 << i.min(63);
+                        if !attr.hidden && param_can_alias_store(&attr.typedef) {
+                            if args.get(i).is_some_and(|a| {
+                                arg_may_alias_tainted(a, from_def, data, write_taint)
+                            }) {
+                                w_mask |= 1u64 << i.min(63);
+                            }
+                            if args.get(i).is_some_and(|a| {
+                                arg_may_alias_tainted(a, from_def, data, closure_taint)
+                            }) {
+                                c_mask |= 1u64 << i.min(63);
+                            }
                         }
                     }
-                    mask
+                    (w_mask, c_mask)
                 } else if args.is_empty() && callee_def.attributes.is_empty() {
                     // Synthetic test definitions without attributes inherit the caller's taint.
-                    tainted_attrs
+                    taint
                 } else {
-                    0
+                    (0, 0)
                 };
-                if !visited.insert((callee, next_taint)) {
-                    None
-                } else {
+                if visited.insert((callee, next_taint.0, next_taint.1)) {
                     walk_deep_parent_write(&callee_def.code, data, callee, next_taint, visited).map(
                         |chain| {
                             format!(
@@ -397,6 +409,8 @@ fn call_deep_parent_write(
                             )
                         },
                     )
+                } else {
+                    None
                 }
             }
         }

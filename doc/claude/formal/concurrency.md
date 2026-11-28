@@ -208,6 +208,13 @@ OPEN: **0**.  The closed entries are in [concurrency-history.md](concurrency-his
 - **Deep-copied struct results (`C-Par` + `H-Copy`)** — `par(b = make(a), N)` where `make`
   returns a struct: each `b` is an independent copy; field access on `b` in the body works and no
   worker store leaks.
+- **Typed read-only context arguments and taint-aware helper writes (`C-Det` + `C-Shared`)** —
+  `for a in xs par(b = worker(a, extra…), N)` type-checks and converts extra arguments as an
+  ordinary call does, forwards read-only `struct`, collection, struct-`enum`, `text`, `tuple`,
+  scalar and non-capturing `fn` arguments across both backends (`par_facts::worker_extra_kinds`),
+  allows mutating worker-owned locals through helper functions while refusing direct or transitive
+  writes to shared starter state (`@C93`), and keeps borrowed returns from extra arguments live
+  across the loop body.
 - **Arms at once (`C-Arms`)** — an arm that waits (bounded) for a file a LATER arm writes sees
   it; a chain of three arms each waiting for the next; arms opening, writing and reading files
   at the same time; an arm building a `vector<text>`, running a `par` loop or a nested `parallel`

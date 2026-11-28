@@ -264,7 +264,7 @@ pub fn rebase_walk_record(
     if !visited.insert(key) {
         return;
     }
-    let elem_types: Vec<Type> = match record_type {
+    let elem_types: Vec<Type> = match record_type.base() {
         Type::Reference(struct_d, _) | Type::Enum(struct_d, true, _) => data
             .def(*struct_d)
             .attributes
@@ -792,7 +792,7 @@ fn revive_record_chain(
     // never walked as 12-byte `DbRef`s at their STACK offsets: that reads past a collection
     // field into whatever follows it, and revives a store the record does not own.  Only a
     // stack-laid tuple carries whole `DbRef`s that may name other stores.
-    let elem_types: Vec<Type> = match record_type {
+    let elem_types: Vec<Type> = match record_type.base() {
         Type::Tuple(elems) => elems.clone(),
         _ => return,
     };

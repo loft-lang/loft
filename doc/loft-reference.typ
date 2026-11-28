@@ -559,7 +559,7 @@ let sum: i32 = scores.par_iter()
 
 Upside Built into the language — no external crate, no Cargo.toml edit. The compiler validates the worker function signature at the call site. Results are delivered in the original vector order. The thread count is set per call, making it easy to tune for the hardware at hand.
 
-Downside A worker is a named function, not a closure: context from the calling scope reaches it only as extra scalar arguments, because each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's. Nor may it touch shared state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — each stage allocates a new intermediate vector.
+Downside A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing fn values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — each stage allocates a new intermediate vector.
 
 === Tree slots — &Tree? instead of &mut Option\<Box\<Tree\>\>
 
@@ -4314,11 +4314,14 @@ The compiler holds two of these for you, and you hold the third:
 `const` has nothing to freeze and the compiler says so, so leave it off.
 ```
 
-- \*\*Every OTHER argument must be a scalar.\*\* A worker runs on its own copy
+- \*\*Extra arguments are shared read-only.\*\* Numbers, `text`, tuples, structs,
 
 ```
-of the heap, so it cannot reach a struct or vector from the calling
-scope.  Read what you need into a number before the loop and forward that.
+collections and non-capturing `fn` values from the calling scope may be
+passed after the element (`par(b = func(a, cfg), 4)`).  Workers share the
+caller's stores read-only: mutating a worker's own local struct or vector is
+fine, while mutating a parameter or declaring a `&` write-back parameter is
+a compile error.
 ```
 
 - \*\*The worker must not touch anything shared\*\* — no global state, no
@@ -4358,6 +4361,13 @@ struct DoubledScore {
 ```
 
 ```rust
+struct ScoreRule {
+  mult: integer,
+  unit: text
+}
+```
+
+```rust
 fn double_score(thr_r: const Score) -> integer {
   thr_r.value * 2
 }
@@ -4366,6 +4376,12 @@ fn double_score(thr_r: const Score) -> integer {
 ```rust
 fn scale_score(thr_r: const Score, thr_factor: integer) -> integer {
   thr_r.value * thr_factor
+}
+```
+
+```rust
+fn format_with_rule(thr_r: const Score, thr_rule: ScoreRule) -> text {
+  "{thr_r.value * thr_rule.mult}{thr_rule.unit}"
 }
 ```
 
@@ -4413,7 +4429,7 @@ Each Score's value is doubled by `double\_score` across 4 threads. The loop body
 
 === Extra Arguments
 
-The worker function can take extra arguments from the calling scope, as long as each is a number, a boolean or a character.  Here `scale\_score(a, factor)` passes `factor=3` to every worker.
+The worker function can take extra read-only arguments from the calling scope — numbers, text, tuples, structs or collections.  Here `scale\_score(a, factor)` forwards a scalar and `format\_with\_rule(a, rule)` forwards a `ScoreRule` struct shared across all 4 threads.
 
 ```rust
   q1b = make_scores();
@@ -4428,6 +4444,15 @@ The worker function can take extra arguments from the calling scope, as long as 
 
 ```rust
   assert(scaled_sum == 180, "extra arg: scaled sum == 180");
+```
+
+```rust
+  rule = ScoreRule { mult: 2, unit: "pt" };
+  summary = "";
+  for thr_a in q1b.items par(thr_tag = format_with_rule(thr_a, rule), 4) {
+    summary += "{thr_tag},";
+  }
+  assert(summary == "20pt,40pt,60pt,", "struct context arg: {summary}");
 ```
 
 === Struct Return

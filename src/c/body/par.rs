@@ -241,7 +241,6 @@ impl FnWriter<'_> {
                 ind,
             );
         }
-        let mut extra = extra;
         let mut store = store;
         if !cx.vr_ptr_params(d).is_empty() {
             for (i, c) in shapes.iter().take(extra.len()).enumerate() {

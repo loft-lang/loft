@@ -43,9 +43,12 @@
 // * **The loop element may be a reference** — a struct, say.  Marking it
 //   `const` documents that the worker only reads it.  For a plain number the
 //   `const` has nothing to freeze and the compiler says so, so leave it off.
-// * **Every OTHER argument must be a scalar.** A worker runs on its own copy
-//   of the heap, so it cannot reach a struct or vector from the calling
-//   scope.  Read what you need into a number before the loop and forward that.
+// * **Extra arguments are shared read-only.** Numbers, `text`, tuples, structs,
+//   collections and non-capturing `fn` values from the calling scope may be
+//   passed after the element (`par(b = func(a, cfg), 4)`).  Workers share the
+//   caller's stores read-only: mutating a worker's own local struct or vector is
+//   fine, while mutating a parameter or declaring a `&` write-back parameter is
+//   a compile error.
 // * **The worker must not touch anything shared** — no global state, no
 //   `println`, no file access.  This one is yours to keep: a worker that
 //   writes shared state is a program loft does not define, and it will not
@@ -79,12 +82,21 @@ struct DoubledScore {
   doubled: integer
 }
 
+struct ScoreRule {
+  mult: integer,
+  unit: text
+}
+
 fn double_score(thr_r: const Score) -> integer {
   thr_r.value * 2
 }
 
 fn scale_score(thr_r: const Score, thr_factor: integer) -> integer {
   thr_r.value * thr_factor
+}
+
+fn format_with_rule(thr_r: const Score, thr_rule: ScoreRule) -> text {
+  "{thr_r.value * thr_rule.mult}{thr_rule.unit}"
 }
 
 fn make_doubled(thr_r: const Score) -> DoubledScore {
@@ -116,9 +128,10 @@ fn main() {
   assert(sum == 120, "parallel double: sum == 120");
 
   // ## Extra Arguments
-  // The worker function can take extra arguments from the calling scope, as
-  // long as each is a number, a boolean or a character.  Here
-  // `scale_score(a, factor)` passes `factor=3` to every worker.
+  // The worker function can take extra read-only arguments from the calling
+  // scope — numbers, text, tuples, structs or collections.  Here
+  // `scale_score(a, factor)` forwards a scalar and `format_with_rule(a, rule)`
+  // forwards a `ScoreRule` struct shared across all 4 threads.
   q1b = make_scores();
   factor = 3;
   scaled_sum = 0;
@@ -127,6 +140,13 @@ fn main() {
   }
   // 10*3 + 20*3 + 30*3 = 180
   assert(scaled_sum == 180, "extra arg: scaled sum == 180");
+
+  rule = ScoreRule { mult: 2, unit: "pt" };
+  summary = "";
+  for thr_a in q1b.items par(thr_tag = format_with_rule(thr_a, rule), 4) {
+    summary += "{thr_tag},";
+  }
+  assert(summary == "20pt,40pt,60pt,", "struct context arg: {summary}");
 
   // ## Struct Return
   // A worker returns whatever its own type says: a number, a boolean, a

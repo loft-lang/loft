@@ -411,7 +411,7 @@ let sum: i32 = scores.par_iter()
 </div>
 <div class="verdict">
 <p class="up"><strong>Upside</strong> Built into the language — no external crate, no <code>Cargo.toml</code> edit. The compiler validates the worker function signature at the call site. Results are delivered in the original vector order. The thread count is set per call, making it easy to tune for the hardware at hand.</p>
-<p class="down"><strong>Downside</strong> A worker is a named function, not a closure: context from the calling scope reaches it only as extra <em>scalar</em> arguments, because each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's. Nor may it touch shared state (no <code>println</code>, no file access) — a rule the compiler does not check. For multi-stage transformations, use <code>map()</code> / <code>filter()</code> / <code>reduce()</code> sequentially — each stage allocates a new intermediate vector.</p>
+<p class="down"><strong>Downside</strong> A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing <code>fn</code> values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no <code>println</code>, no file access) — a rule the compiler does not check. For multi-stage transformations, use <code>map()</code> / <code>filter()</code> / <code>reduce()</code> sequentially — each stage allocates a new intermediate vector.</p>
 </div>
 
 <h2 id="slots">15. Tree slots — <code>&amp;Tree?</code> instead of <code>&amp;mut Option&lt;Box&lt;Tree&gt;&gt;</code></h2>

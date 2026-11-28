@@ -229,15 +229,12 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   that reaches I/O, or keep it a documented programmer obligation.
 - **What we could do.** For collections: let the compiler box a capturing closure into the
   wrapper struct by itself (the shape probe 09 builds by hand).  That is cheap if @C116's
-  layout argument is the whole cause, and it needs the owner's call.  For `par`: `(C-Shared)`
-  gives a worker its starter's stores shared and read-only, and `(C-Det)` admits context
-  arguments; the refusal's reason (*"a par worker runs on an isolated store clone"*) predates
-  @PLN226.  Probing the implementation exposed five shared defects (extra arguments `1..n` not
-  type-checked, `&T`/`tuple`/`fn` crashing or silently miscomputing through the `&[u64]` stack
-  ABI, `par_writes.rs` falsely rejecting mutating helpers on worker-local structs, the interpreter
-  popping 8-byte `u64` words while C already threads `CType::Ref`, and 733 lines of dead
-  `par_safety.rs`) — spun out to [`@PLN234`](../234-par-worker-calls.md)
-  ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234)).
+  layout argument is the whole cause, and it needs the owner's call.  For `par`: shipped in
+  [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234))
+  — `par` worker calls now type-check and convert extra arguments, refuse `&T` and
+  parent-mutating closures, allow mutating helpers on worker-owned locals, and forward read-only
+  structs, collections, `text`, tuples and non-capturing `fn` values across both backends and
+  selfhost.
 
 ### R7 — speed
 
