@@ -908,10 +908,13 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
 // the reason in `why[0]` for a worker the runner does not call.
 pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pbufs: vector<ParBuf>, io: vector<integer>, why: vector<text>) -> integer {
   sp = regs[0] ?? 0;
-  next = get(stk, sp - 8) ?? 0;
+  hdr = get(stk, sp - 8) ?? 0;
   sp -= 8;
+  ebytes = (hdr >> 32) & 4294967295;
+  n_ex = hdr & 4294967295;
+  ewords = if ebytes > 0 { ebytes / 8 } else { n_ex };
   ex: vector<integer> = [];
-  for _ in 0..next {
+  for _ in 0..ewords {
     ex += [get(stk, sp - 8) ?? 0];
     sp -= 8;
   }

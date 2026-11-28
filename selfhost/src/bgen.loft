@@ -1212,18 +1212,31 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
       }
     }
   }
-  // A `par` call's arguments past the declared ones are written after them, a word each.
+  // A `par` call's arguments past the declared ones are written after them, and when there
+  // are extra context arguments the trailing count carries `(real_extra_bytes << 32) | n_extra`.
   par_call = def.name == "n_parallel_for" || def.name == "n_parallel_for_light" || def.name == "n_parallel_discard"
     || def.name == "n_parallel_queue" || def.name == "n_parallel_queue_text" || def.name == "n_parallel_queue_ref"
     || def.name == "n_parallel_queue_narrow" || def.name == "n_parallel_queue_fn" || def.name == "n_parallel_fold";
-  extras = 0;
+  extra_stack = 0;
   if par_call {
-    for a in args {
-      if a#index >= len(def.attributes) {
-        generate(g, a, false);
-        extras += 1;
+    n_decl = len(def.attributes);
+    before_ex = g.position;
+    if len(args) > n_decl {
+      for k in n_decl..len(args) - 1 {
+        generate(g, args[k]!, false);
+      }
+      real_ex_bytes = g.position - before_ex;
+      last_a = args[len(args) - 1]!;
+      match last_a {
+        NdInt { n } => if n > 0 {
+          generate(g, ir::NdLong { n: (real_ex_bytes << 32) | n }, false);
+        } else {
+          generate(g, last_a, false);
+        },
+        _ => { generate(g, last_a, false); }
       }
     }
+    extra_stack = g.position - before_ex;
   }
   if operator_def {
     // The keyed calls take their key values after their declared arguments (`gather_key`),
@@ -1306,7 +1319,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
   if lib >= 0 {
     add_op(g, "OpStaticCall");
     put_u16(g.o, lib);
-    size += extras * 8;
+    size += extra_stack;
   } else {
     add_op(g, if generator { "OpCoroutineCreate" } else { "OpCall" });
     put_i64(g.o, op);

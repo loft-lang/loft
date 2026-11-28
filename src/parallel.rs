@@ -330,7 +330,7 @@ pub fn run_parallel_raw(
     element_size: u32,
     return_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
 ) -> Vec<u64> {
     let n_rows = vector::length_vector(input, &stores.allocations) as usize;
     if n_rows == 0 {
@@ -349,7 +349,12 @@ pub fn run_parallel_raw(
                 row_idx as i64,
                 &state.database.allocations,
             );
-            batch.push(state.execute_at_raw(fn_pos, &row_ref, &extras, return_size));
+            batch.push(state.execute_at_raw_worker_arg(
+                fn_pos,
+                crate::state::WorkerArg::Ref(row_ref),
+                &extras,
+                return_size,
+            ));
         }
         (start, batch)
     });
@@ -373,7 +378,7 @@ pub fn run_parallel_text(
     input: &DbRef,
     element_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
     n_rows: usize,
     n_hidden_text: usize,
     primitive_input_size: u32,
@@ -531,7 +536,7 @@ pub fn run_parallel_queue_ref(
     input: &DbRef,
     element_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
     n_rows: usize,
     ret_type: &crate::data::Type,
     data: &crate::data::Data,
@@ -901,7 +906,7 @@ pub fn run_parallel_fold(
     element_size: u32,
     init: i64,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
 ) -> i64 {
     let n_rows = vector::length_vector(input, &stores.allocations) as usize;
     if n_rows == 0 {
@@ -922,54 +927,44 @@ pub fn run_parallel_fold(
                     row_idx as i64,
                     &state.database.allocations,
                 );
-                // Read the row's i64 value.  V1 restricts row type to
-                // integer; future extensions read other widths via the
-                // existing read_primitive_at* family.
                 let row_val = read_primitive_at(&state.database, &row_ref, element_size);
-                // Build the extras vector for this call: [row, ...callsite_extras].
-                // The fold fn's parameter list is `(acc, row, ...extras)` so
-                // `row` slots in as the first "extra" after the primary `acc` arg.
                 let mut call_extras = Vec::with_capacity(1 + extras.len());
-                call_extras.push(row_val);
+                call_extras.push(crate::state::WorkerExtra::Primitive {
+                    value: row_val,
+                    size: 8,
+                });
                 call_extras.extend_from_slice(&extras);
-                // execute_at_raw_primitive_input pushes (acc, ...extras) onto
-                // the worker's stack frame; the fold fn reads acc as param 0,
-                // row as param 1.  Returns the new acc as u64.
-                let new_acc = state.execute_at_raw_primitive_input(
+                let new_acc = state.execute_at_raw_worker_arg(
                     fold_fn_pos,
-                    acc as u64,
-                    8, // acc is i64
+                    crate::state::WorkerArg::Primitive {
+                        value: acc as u64,
+                        size: 8,
+                    },
                     &call_extras,
-                    8, // result is i64
+                    8,
                 );
                 acc = new_acc as i64;
             }
             (start, acc)
         });
-    // Combine partials in worker-completion order.  Use a single-threaded
-    // State borrowed back from the parent; for the v1 we do this on the
-    // main thread (no `parallel_workers` indirection — small N).
-    //
-    // The combine call uses the SAME fold fn, with `partial_acc` as the
-    // row argument.  Per the monoid contract, fold(a, b) == fold(b, a)
-    // shouldn't matter (associative + identity), but the runtime
-    // preserves left-to-right ordering for users who care.
     let mut sorted_partials: Vec<(usize, i64)> = partials;
     sorted_partials.sort_by_key(|(start, _)| *start);
-    // Build a transient main-thread State for the combine pass.  The
-    // worker programs already hold a reference to the bytecode + library
-    // we need; reuse one.
     if sorted_partials.is_empty() {
         return init;
     }
     let mut combine_state = prog.new_state(unsafe { stores.clone_for_light_worker() });
     let mut acc = init;
     for (_, partial) in sorted_partials {
-        let new_acc = combine_state.execute_at_raw_primitive_input(
+        let new_acc = combine_state.execute_at_raw_worker_arg(
             fold_fn_pos,
-            acc as u64,
-            8,
-            &[partial as u64],
+            crate::state::WorkerArg::Primitive {
+                value: acc as u64,
+                size: 8,
+            },
+            &[crate::state::WorkerExtra::Primitive {
+                value: partial as u64,
+                size: 8,
+            }],
             8,
         );
         acc = new_acc as i64;
@@ -1018,7 +1013,7 @@ pub fn run_parallel_discard(
     input: &DbRef,
     element_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
     return_size: u32,
     primitive_input_size: u32,
     tuple_input_types: Option<Vec<crate::data::Type>>,
@@ -1157,7 +1152,7 @@ pub fn run_parallel_queue(
     input: &DbRef,
     element_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
     return_size: u32,
     primitive_input_size: u32,
     tuple_input_types: Option<Vec<crate::data::Type>>,
@@ -1236,7 +1231,7 @@ pub fn run_parallel_queue_fn(
     input: &DbRef,
     element_size: u32,
     n_threads: usize,
-    extra_args: &[u64],
+    extra_args: &[crate::state::WorkerExtra],
     primitive_input_size: u32,
     tuple_input_types: Option<&[crate::data::Type]>,
 ) -> Vec<u8> {

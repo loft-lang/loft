@@ -4738,8 +4738,10 @@ impl State {
             }
         }
         // push extra Call args beyond the declared parameter count.
-        // Only for n_parallel_for / n_parallel_for_light / n_parallel_discard —
-        // each forwards extra context args + n_extra count.
+        // For `n_parallel_*`, record the exact stepped stack bytes of `extra_0 .. extra_{k-1}`
+        // in the upper 32 bits of the trailing count word when `n_extra > 0` (`@PLN234` P3),
+        // so the queue native can read `func` below `extras` and pop non-8-byte extras cleanly.
+        let mut par_extra_stack = 0u16;
         if stack.data.def(op).name() == "n_parallel_for"
             || stack.data.def(op).name() == "n_parallel_for_light"
             || stack.data.def(op).name() == "n_parallel_discard"
@@ -4751,9 +4753,23 @@ impl State {
             || stack.data.def(op).name() == "n_parallel_fold"
         {
             let n_declared = stack.data.def(op).attributes().len();
-            for extra in parameters.iter().skip(n_declared) {
-                self.generate(extra, stack, false);
+            let before_extras = stack.position;
+            let extras_slice = &parameters[n_declared..];
+            if let Some((last_count, real_extras)) = extras_slice.split_last() {
+                for extra in real_extras {
+                    self.generate(extra, stack, false);
+                }
+                let real_extra_bytes = u32::from(stack.position - before_extras);
+                if let Value::Int(n_ex) = last_count
+                    && *n_ex > 0
+                {
+                    let hdr = (i64::from(real_extra_bytes) << 32) | i64::from(*n_ex);
+                    self.generate(&Value::Long(hdr), stack, false);
+                } else {
+                    self.generate(last_count, stack, false);
+                }
             }
+            par_extra_stack = stack.position - before_extras;
         }
         match stack.data.def(op).name() {
             "OpGetRecord" => {
@@ -5015,23 +5031,7 @@ impl State {
                 stack.position -= stack.step(size(&a.typedef, &Context::Argument));
             }
             // also subtract the extra args pushed beyond declared params.
-            if stack.data.def(op).name() == "n_parallel_for"
-                || stack.data.def(op).name() == "n_parallel_for_light"
-                || stack.data.def(op).name() == "n_parallel_discard"
-                || stack.data.def(op).name() == "n_parallel_queue"
-                || stack.data.def(op).name() == "n_parallel_queue_text"
-                || stack.data.def(op).name() == "n_parallel_queue_ref"
-                || stack.data.def(op).name() == "n_parallel_queue_narrow"
-                || stack.data.def(op).name() == "n_parallel_queue_fn"
-                || stack.data.def(op).name() == "n_parallel_fold"
-            {
-                let n_declared = stack.data.def(op).attributes().len();
-                for extra in parameters.iter().skip(n_declared) {
-                    // Extra args are always integer (8 bytes post-2c).
-                    let _ = extra;
-                    stack.position -= stack.step(8);
-                }
-            }
+            stack.position -= par_extra_stack;
             // add the result to the stack
             stack.grow(stack.step(size(stack.data.def(op).returned(), &Context::Argument)));
             stack.data.def(op).returned().clone()

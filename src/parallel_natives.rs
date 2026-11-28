@@ -7,10 +7,96 @@
 //! through its own generated workers, so none of this is in the runtime it links (@PLN191).
 #![allow(non_snake_case)]
 use crate::database::{Call, Stores};
-use crate::keys::DbRef;
+use crate::keys::{DbRef, Str};
 use crate::parallel::{WorkerProgram, run_parallel_text};
+use crate::state::WorkerExtra;
 use crate::vector;
 use std::sync::Arc;
+
+/// Pop the trailing `(extra_bytes << 32) | n_extra` header and `n_extra` context arguments
+/// from `stack` in reverse declaration order (`@PLN234` P3).
+///
+/// `func_offset_below_extras` is the byte distance from the bottom of `extra_0` down to the
+/// `v_func` (`i64`) slot (`8` for `n_parallel_queue*`/`n_parallel_discard`, where `v_func` is
+/// the last declared param; `16` for `n_parallel_fold`, where `v_threads` sits between `v_func`
+/// and `extra_0`).
+fn pop_worker_extras(
+    stores: &mut Stores,
+    stack: &mut DbRef,
+    func_offset_below_extras: u32,
+) -> Vec<WorkerExtra> {
+    let hdr = stores.get::<i64>(stack) as u64;
+    let n_extra = (hdr & 0xFFFF_FFFF) as usize;
+    if n_extra == 0 {
+        return Vec::new();
+    }
+    let extra_bytes = {
+        let hi = (hdr >> 32) as u32;
+        if hi > 0 { hi } else { (n_extra as u32) * 8 }
+    };
+    let func_pos = stack.pos - extra_bytes - func_offset_below_extras;
+    let v_func = stores.store(stack).read::<i64>(stack.rec, func_pos);
+    let kinds = {
+        let ctx = crate::parallel::ParallelCtx::of(stores)
+            .expect("par native called outside State::execute()");
+        assert!(
+            v_func >= 0,
+            "par native: invalid function reference {v_func}"
+        );
+        crate::par_facts::worker_extra_kinds(ctx.data().def(v_func as u32))
+    };
+    assert_eq!(
+        kinds.len(),
+        n_extra,
+        "par worker {v_func}: expected {} extra kinds, got {n_extra}",
+        kinds.len()
+    );
+    let mut extras = Vec::with_capacity(n_extra);
+    for kind in kinds.into_iter().rev() {
+        let item = match kind {
+            crate::par_facts::InputKind::Ref => WorkerExtra::Ref(stores.get::<DbRef>(stack)),
+            crate::par_facts::InputKind::Text => {
+                let s = stores.get::<Str>(stack);
+                if s.is_null() {
+                    WorkerExtra::Text(None)
+                } else {
+                    WorkerExtra::Text(Some(Arc::from(s.str())))
+                }
+            }
+            crate::par_facts::InputKind::Primitive { size: 1 } => WorkerExtra::Primitive {
+                value: u64::from(stores.get::<u8>(stack)),
+                size: 1,
+            },
+            crate::par_facts::InputKind::Primitive { size: 4 } => WorkerExtra::Primitive {
+                value: u64::from(stores.get::<u32>(stack)),
+                size: 4,
+            },
+            crate::par_facts::InputKind::Primitive { size } if size <= 8 => {
+                WorkerExtra::Primitive {
+                    value: stores.get::<i64>(stack) as u64,
+                    size: u32::from(size),
+                }
+            }
+            crate::par_facts::InputKind::Primitive { size } => {
+                let step = crate::call_frames::aligned_stack_step(u32::from(size));
+                stack.pos -= step;
+                let mut buf = [0u8; 64];
+                let n = usize::from(size);
+                let src = stores.store(stack).addr::<u8>(stack.rec, stack.pos);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), n);
+                }
+                WorkerExtra::Wide {
+                    buf,
+                    size: u32::from(size),
+                }
+            }
+        };
+        extras.push(item);
+    }
+    extras.reverse();
+    extras
+}
 
 /// The `par` natives, registered after `native::FUNCTIONS`.
 pub const FUNCTIONS: &[(&str, Call)] = &[
@@ -79,13 +165,7 @@ fn n_parallel_for_light(_stores: &mut Stores, _stack: &mut DbRef) {
 /// whose result is consumed single-pass without random access lowers
 /// here.
 fn n_parallel_discard(stores: &mut Stores, stack: &mut DbRef) {
-    // Same stack layout / pop order as n_parallel_for.
-    let n_extra = stores.get::<i64>(stack) as usize;
-    let mut extra_args: Vec<u64> = Vec::with_capacity(n_extra);
-    for _ in 0..n_extra {
-        extra_args.push(stores.get::<i64>(stack) as u64);
-    }
-    extra_args.reverse();
+    let extra_args = pop_worker_extras(stores, stack, 8);
 
     let v_func = stores.get::<i64>(stack) as i32;
     let v_threads = stores.get::<i64>(stack) as i32;
@@ -224,12 +304,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
     };
 
     // Pop common args (same layout as legacy n_parallel_for).
-    let n_extra = stores.get::<i64>(stack) as usize;
-    let mut extra_args: Vec<u64> = Vec::with_capacity(n_extra);
-    for _ in 0..n_extra {
-        extra_args.push(stores.get::<i64>(stack) as u64);
-    }
-    extra_args.reverse();
+    let extra_args = pop_worker_extras(stores, stack, 8);
 
     let v_func = stores.get::<i64>(stack) as i32;
     let v_threads = stores.get::<i64>(stack) as i32;
@@ -467,12 +542,7 @@ fn n_parallel_queue(stores: &mut Stores, stack: &mut DbRef) {
 /// Restricts to `vector<integer>` input — see ARC.md A5 for the future
 /// extension story.
 fn n_parallel_fold(stores: &mut Stores, stack: &mut DbRef) {
-    let n_extra = stores.get::<i64>(stack) as usize;
-    let mut extra_args: Vec<u64> = Vec::with_capacity(n_extra);
-    for _ in 0..n_extra {
-        extra_args.push(stores.get::<i64>(stack) as u64);
-    }
-    extra_args.reverse();
+    let extra_args = pop_worker_extras(stores, stack, 16);
 
     let v_threads = stores.get::<i64>(stack) as i32;
     let v_func = stores.get::<i64>(stack) as i32;
