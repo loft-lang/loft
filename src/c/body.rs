@@ -6226,9 +6226,17 @@ impl<'a> FnWriter<'a> {
         }
         if data.def(f).returned_ref {
             // @FR-B-RefType-Return — a first bind keeping its deps views the place directly;
-            // stripped deps (materialised view or temporary arg) copy into `v`'s own store.
+            // stripped deps (materialised view or temporary arg) copy into `v`'s own store —
+            // through `element_copy` when `first_arm` classifies the call as a container
+            // projection (`F4`), and `call_copy` otherwise.
             // @FR-O-Proxy asks copy — chooses direct place view vs copy into `v`'s store.
-            if first && !self.vars.tp(v).depend().is_empty() {
+            if first
+                && (!self.vars.tp(v).depend().is_empty()
+                    || matches!(
+                        crate::bind_lowering::first_arm(data, self.d, self.vars, v, x),
+                        crate::bind_lowering::FirstArm::ElementCopy { .. }
+                    ))
+            {
                 return None;
             }
             return Some((data.def(d).known_type(), false));
