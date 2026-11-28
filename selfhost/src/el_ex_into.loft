@@ -68,10 +68,47 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   match e.p.nodes[n] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
       if um == "" && ub != null {
-        // A FRESH local binds its base as a view and copies it (`__ref_p2_N = base; d =
-        // __ref_p2_N`), then writes the fields — carried where the base is a local (`assignment`),
-        // not for any other base: refused by name.
-        if !e.first_pass && vars.bind_declares {
+        // port: objects.rs parse_object_update (dest = Some(v))
+        if vars.bind_declares {
+          ud = el::def_nr(e, un);
+          if ud < 0 || el::def(e, ud).def_type != el::DT_STRUCT {
+            el::refuse(e, "an update of something other than a plain struct");
+            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          }
+          uret = ir::TyReference { n: ud, dep: [] };
+          if e.first_pass {
+            el_ex_pattern::first_pass_fields(e, vars, ud, ufs);
+            _ = el_ex_assign::expression(e, vars, ub!);
+            _ = el_vars::change_var_type(e, vars, v, uret);
+            return ex(ir::NdNull, ir::TyRewritten { inner: uret });
+          }
+          _ = el_vars::change_var_type(e, vars, v, uret);
+          uwrites = el_ex_object::update_writes(e, vars, ir::NdVar { n: v }, ud, ufs);
+          bx = el_ex_assign::expression(e, vars, ub!);
+          if uwrites == null || struct_ref(e, el_types::base(bx.tp)) != ud || (bx.tp is TyOptional) {
+            refuse_known(e, bx.tp, "an update over a base of another type");
+            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          }
+          reads_dest = false;
+          for uw0 in uwrites! {
+            if el_ir::reads_var(uw0, v) { reads_dest = true; }
+          }
+          if !reads_dest && !(el_ir::unspan(bx.code) is NdVar) && len(el_types::deps(bx.tp)) > 0 {
+            vw = el_vars::work_ref_p2(vars, bx.tp);
+            el_vars::set_defined(vars, vw);
+            uproj = match el_ir::unspan(bx.code) {
+              NdCall { def_nr: upd } => {
+                upnm = el::def(e, upd).name;
+                upnm == "OpGetField" || upnm == "OpGetVector" || upnm == "OpVectorRef" || upnm == "OpGetDbRef"
+              },
+              _ => false
+            };
+            if uproj {
+              el_vars::set_skip_free(vars, vw, "parse_object_update");
+            }
+            uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
+            return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
+          }
           el::refuse(e, "an update binding a fresh local from a base that is not a local");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }

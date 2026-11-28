@@ -782,11 +782,22 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       nm = el::def(e, def_nr).name;
       // `resolve_pending_formats`: a format hole over the variable is the bound type's
       // (`append_data`, the lowering a concrete hole gets).
-      if (nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase") && len(a2) == 4 && a2[2]! == ir::NdInt { n: stale } {
+      if (nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase") && (len(a2) == 4 || len(a2) == 12) && a2[2]! == ir::NdInt { n: stale } {
         wv = match el_ir::unspan(a2[0]!) { NdVar { n: fw } => fw, _ => -1 };
         if wv >= 0 {
+          pf = plain_fmt();
+          if len(a2) == 12 {
+            pf.width = a2[4]!;
+            pf.pad = match el_ir::unspan(a2[5]!) { NdInt { n: pp } => pp, _ => 32 };
+            pf.radix = match el_ir::unspan(a2[6]!) { NdInt { n: pr } => pr, _ => 10 };
+            pf.dir = match el_ir::unspan(a2[7]!) { NdInt { n: pd } => pd, _ => 2 };
+            pf.plus = match el_ir::unspan(a2[8]!) { NdBoolean { b: pb } => pb, _ => false };
+            pf.note = match el_ir::unspan(a2[9]!) { NdBoolean { b: pn } => pn, _ => false };
+            pf.float = match el_ir::unspan(a2[10]!) { NdBoolean { b: pfl } => pfl, _ => false };
+            pf.spec = match el_ir::unspan(a2[11]!) { NdText { s: ps } => ps, _ => "" };
+          }
           list: vector<ir::Node> = [];
-          append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", plain_fmt());
+          append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", pf);
           return ir::NdInsert { items: list };
         }
       }
@@ -3210,9 +3221,12 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   // `@FR-F-Spec` composed with `@FR-F-Render`: a width on a value that renders through no padded
   // op (a character, a record, a vector, an enum) renders into a scratch work text with the
   // padding removed, then that text is formatted with it — the second pass's composition.
-  // (A type variable's value is the instance's to compose — it pads at its bound type: refused.)
-  if f.width != ir::NdInt { n: 0 } && el_types::type_var(e, b) >= 0 {
-    el::refuse(e, "a padded value of this type: {type_kind(b)}");
+  // (A type variable's value is the instance's to compose — `resolve_pending_formats` lowers it
+  // at each monomorph's bound type with the hole's full spec, `@FR-G-Mono`.)
+  if el_types::type_var(e, b) >= 0 {
+    tv_db = (if f.note { 1 } else { 0 }) + (if f.radix < 0 { 2 } else { 0 });
+    tv_kt = el::def(e, el_types::type_var(e, b)).known_type;
+    list += [el_ir::cl(e, "{start}Database", [w, val, ir::NdInt { n: tv_kt }, ir::NdInt { n: tv_db }, f.width, ir::NdInt { n: f.pad }, ir::NdInt { n: f.radix }, ir::NdInt { n: f.dir }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdBoolean { b: f.float }, ir::NdText { s: f.spec }])];
     return;
   }
   if !e.first_pass && f.width != ir::NdInt { n: 0 } && (b is TyCharacter || b is TyVector || b is TyReference || b is TyEnum) {

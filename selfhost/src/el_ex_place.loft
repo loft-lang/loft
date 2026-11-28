@@ -36,6 +36,7 @@ use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
 use el_ex_append;
+use el_ex_name;
 
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
@@ -895,6 +896,18 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if fsed >= 0 && x.tp is TyNull {
         return ex(el_ir::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), ir::TyVoid);
       }
+      if fsed >= 0 && (x.tp is TyOptional) && (el_ir::unspan(x.code) is NdVar) {
+        fxbase = el_types::base(x.tp);
+        f_is_enum = el_types::struct_enum_def(fxbase) == fsed;
+        f_is_var = match fxbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == fsed, _ => false };
+        if f_is_enum || f_is_var {
+          if e.first_pass {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          fabsent = if f_is_var { el_ir::cl(e, "OpRefIsNull", [x.code]) } else { el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [x.code]), ir::NdBoolean { b: true }, el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }])) };
+          return ex(el_ir::v_if(fabsent, el_ir::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpCopyRecord", [x.code, rd_place, ir::NdInt { n: el::def(e, fsed).known_type }])), ir::TyVoid);
+        }
+      }
       if pb is TyVector && x.tp is TyNull {
         return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [rd_place]), el_ir::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: -1 }])] }, ir::TyVoid);
       }
@@ -953,6 +966,24 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return ex(ir::NdNull, ir::TyVoid);
       }
       return ex(el_ir::cl(e, "OpCopyRecord", [x.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type + (if fresh { 32768 } else { 0 }) }]), ir::TyVoid);
+    }
+  }
+  // port: expressions.rs parse_assign_inner (@FR-N-Store, @C163) — a nullable struct-enum or
+  // variant value written into a dense struct-enum field takes the slot's default where absent.
+  if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyOptional) && (el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false }) && calls(e, el_ir::unspan(p.code), "OpGetField") {
+    sfirst = -1;
+    for svdef in e.b.data.definitions {
+      if sfirst < 0 && svdef.def_type == el::DT_ENUM_VALUE && svdef.parent == sed {
+        sfirst = svdef#index;
+      }
+    }
+    if sfirst >= 0 {
+      sx_enum = ex(x.code, ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(pt)), el_types::deps(el_types::base(x.tp))) });
+      sxd = el_ex_call::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
+      if e.first_pass || el_types::is_unknown(sxd.tp) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(el_ir::cl(e, "OpCopyRecord", [sxd.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
     }
   }
   // A keyed FIELD written whole from a keyed value (`b.h = h`, `b.h = mk_h(3)`): replaced in,
@@ -2640,13 +2671,6 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if value_const {
     el_vars::set_value_const(vars, v, "parse_assign_inner");
   }
-  // A literal bound to a local declared as a nullable VARIANT (`p: Fireball? = Fireball { … }`)
-  // is built in the local itself in Rust (`parse_object` into the declared slot), where one
-  // declared as the enum's `?` or as the dense variant is built apart: not carried.
-  if declared! is TyOptional && e.p.nodes[rhs!] is SStructLit && match el_types::base(declared!) { TyReference { n: dvn } => el::def(e, dvn).def_type == el::DT_ENUM_VALUE, _ => false } {
-    el::refuse(e, "a literal bound to a local declared as a nullable variant");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   match declared! {
     TyTuple { elems: dte } => {
       for dm in dte {
@@ -2725,10 +2749,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       return ex(ir::NdInsert { items: list }, ir::TyVoid);
     }
   }
-  // A local declared as a VARIANT (`ice: KIce = KIce { … }`) is built in place as a struct
-  // local is: the literal is of the declared record itself.
+  // A local declared as a VARIANT (`ice: KIce = KIce { … }`, `p: Fireball? = Fireball { … }`) is
+  // built in place as a struct local is: the literal is of the declared record itself.
   dvd = match el_types::base(declared!) { TyReference { n } => n, _ => -1 };
-  if e.p.nodes[rhs!] is SStructLit && dvd >= 0 && el::def(e, dvd).def_type == el::DT_ENUM_VALUE && literal_names(e, rhs!) == el::def(e, dvd).name && !vars.vars[v].argument && !(declared! is TyOptional) {
+  if e.p.nodes[rhs!] is SStructLit && dvd >= 0 && el::def(e, dvd).def_type == el::DT_ENUM_VALUE && literal_names(e, rhs!) == el::def(e, dvd).name && !vars.vars[v].argument {
     vars.bind_declares = true;
     o = el_ex_into::object_into(e, vars, v, rhs!);
     vars.bind_declares = false;

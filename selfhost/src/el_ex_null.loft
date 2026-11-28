@@ -42,6 +42,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
       if el_convert::plain_scalar(el_types::base(li)) {
         return coalesce_with(e, vars, ex(x.code, li), d);
       }
+      lsd = struct_ref(e, el_types::base(li));
+      if lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
+        lcv = match el_ir::unspan(x.code) { NdVar { n: lv } => lv, _ => -1 };
+        li_ref = if lcv >= 0 { el_types::with_deps(li, [lcv]) } else { li };
+        return coalesce_with(e, vars, ex(x.code, li_ref), d);
+      }
     },
     _ => {}
   }
@@ -173,7 +179,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     }
     if !(x.code is NdVar) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
-      el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
       ht = el_types::with_deps(el_types::without_deps(lhs), [held]);
       // (A loft call whose result borrows nothing — not even the buffer it was handed — is a
       // fresh store as a native's is: `owned_vector` with no deps, the holder nulled before the
@@ -194,6 +199,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
       if owned_vector {
         vars.vars[held].skip_free = false;
         el_vars::mark_inline(vars, held, "build_null_coalesce_default_inner");
+      } else {
+        el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
       }
       if fresh {
         el_vars::register_work_ref(vars, held);
@@ -3126,6 +3133,9 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     // `return n_note(0)`.)
     if result is TyVoid && v.tp is TyVoid {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+    if v.tp is TyNull && (result is TyOptional) && keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) {
+      return ex(ir::NdReturn { inner: el_ir::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
     }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {
       el::refuse(e, "a `return` with a value of this type: {type_kind(result)}");

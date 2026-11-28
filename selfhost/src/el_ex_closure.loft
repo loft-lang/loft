@@ -1281,6 +1281,20 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
         r += [name];
       }
     },
+    SFor { binds: fbs, source: fsrc, par: fpar, filter: fflt, body: fbody } => {
+      r = captured_names(e, vars, fsrc, own);
+      inner_own = own + fbs;
+      if fpar != null {
+        for xp in captured_names(e, vars, fpar!, inner_own) { if !r.contains(xp) { r += [xp]; } }
+      }
+      if fflt != null {
+        for xf in captured_names(e, vars, fflt!, inner_own) { if !r.contains(xf) { r += [xf]; } }
+      }
+      if fbody != null {
+        for xb in captured_names(e, vars, fbody!, inner_own) { if !r.contains(xb) { r += [xb]; } }
+      }
+      return r;
+    },
     _ => {}
   }
   for c in el_length::children(e, n) {

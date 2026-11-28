@@ -651,7 +651,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A body whose type borrows nothing — a fresh call, a join of one and a null — answers the
   // collection as it is.)
   if !e.first_pass && keyed_kind(el_types::base(result)) && !kparam && !kcopied && len(el_types::deps(b.tp)) > 0 {
-    kv = match body_tail(code) { NdVar { n } => if !vars.vars[n].argument && keyed_kind(el_types::base(el_vars::tp(vars, n))) && !(result is TyOptional) { n } else { -1 }, _ => -1 };
+    kv = match body_tail(code) { NdVar { n } => if !vars.vars[n].argument && keyed_kind(el_types::base(el_vars::tp(vars, n))) { n } else { -1 }, _ => -1 };
     // (…and a join whose every leaf is such a local or a keyed literal: each arm hands up its own
     // store, the body typed without a borrow and each arm keeping its own.)
     if kv < 0 && !(result is TyOptional) && body_tail(code) is NdIf && keyed_owned_leaves(e, vars, body_tail(code)) {
@@ -666,7 +666,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       match code {
         NdBlock { block } => {
           kb = block[0];
-          kb.result = [el_types::without_deps(el_types::base(result))];
+          kb_base = el_types::without_deps(el_types::base(result));
+          kb.result = [if (result is TyOptional) { ir::TyOptional { inner: kb_base } } else { kb_base }];
           code = ir::NdBlock { block: [kb] };
         },
         _ => {}
