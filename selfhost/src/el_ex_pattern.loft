@@ -1321,12 +1321,15 @@ pub fn branch_yields_null(e: el::El, v: ir::Node) -> boolean {
   }
 }
 
-// `behind_a_halt`: an operator before the block's last is an `exit` or a `panic`.
+// port: control.rs behind_a_halt (`@FR-C-Never`, loft#2682)
 fn behind_a_halt(e: el::El, ops: vector<ir::Node>) -> boolean {
   for o in ops {
     if o#index < len(ops) - 1 {
       match el_ir::unspan(o) {
         NdCall { def_nr } => if el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic" { return true; },
+        NdReturn { inner: _ } => { return true; },
+        NdBreak { n: _ } => { return true; },
+        NdContinue { n: _ } => { return true; },
         _ => {}
       }
     }

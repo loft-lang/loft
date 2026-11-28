@@ -309,6 +309,20 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   vars.capture_ok = false;
   captures = len(caps) > 0 || has_caps;
   x = el_ex_assign::expression(e, vars, ie!);
+  if e.first_pass && el_types::is_unknown(x.tp) {
+    // port: control.rs parse_is_variant (`bind_forward_capture_list`, loft#2326)
+    if captures && capture_ok {
+      for bf in caps {
+        if bf != "_" {
+          bmv = el_vars::create_unique(vars, "mv_{bf}", ir::TyUnknown { n: 0 });
+          el_vars::set_defined(vars, bmv);
+          vars.is_aliases += [el_vars::CaptureAlias { name: bf, nr: el_vars::var(vars, bf) }];
+          el_vars::set_name(vars, bf, bmv);
+        }
+      }
+    }
+    return ex(ir::NdNull, ir::TyBoolean);
+  }
   sd = el_ex_match::struct_enum_of(e, x.tp);
   en = if sd >= 0 { sd } else if el_convert::plain_enum(x.tp) { match x.tp { TyEnum { n } => n, _ => -1 } } else { -1 };
   if en < 0 || (captures && (sd < 0 || !capture_ok || len(caps) == 0)) {

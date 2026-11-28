@@ -877,23 +877,42 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
     SParallel { items } => el_ex_pattern::parallel_expr(e, vars, items),
-    // `parse_vector_parse` (`vector<T>.parse(text)`): refused, but its text is read and the
-    // element's `vector<T>` / `main_vector<T>` registered past the `)` first, as Rust's
-    // `vector_def` does on both passes — every later definition keeps Rust's number.
+    // port: objects.rs parse_vector_parse (`vector<T>.parse(text)`)
     SVectorParse { at: vpa, elem: vpe, args: vpargs } => {
+      vpxs: vector<Ex> = [];
       for vpx in vpargs {
-        _ = expression(e, vars, vpx);
-      }
-      vpd = el::def_nr(e, vpe);
-      if vpd >= 0 {
-        vpt = if el::def(e, vpd).def_type == el::DT_STRUCT { ir::TyReference { n: vpd, dep: [] } } else { el_types::without_deps(el::def(e, vpd).returned[0] ?? ir::TyUnknown { n: 0 }) };
-        vpn = el_types::elem_name(e, vpt);
-        if vpn != "" && el_schema::wants_vector_def(e, vpn) {
-          el_schema::make_vector_def(e, vpt, vpn, el::pos_at(e, el::past_call(e, vpa)), true);
+        vpae = match e.p.nodes[vpx] { SArg { name: vpan, e: vpe0 } => if vpan == "" { vpe0 } else { null }, _ => vpx };
+        if vpae != null {
+          vpxs += [expression(e, vars, vpae!)];
         }
       }
-      el::refuse(e, "an expression form: {syn_kind(e, n)}");
-      ex(ir::NdNull, ir::TyUnknown { n: 0 })
+      vpd = el::def_nr(e, vpe);
+      if vpd < 0 || len(vpxs) != 1 {
+        el::refuse(e, "an expression form: {syn_kind(e, n)}");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      vpt = if el::def(e, vpd).def_type == el::DT_STRUCT { ir::TyReference { n: vpd, dep: [] } } else { el_types::without_deps(el::def(e, vpd).returned[0] ?? ir::TyUnknown { n: 0 }) };
+      vpvec = ir::TyVector { inner: vpt, dep: [] };
+      vpcode = ir::NdNull;
+      if !e.first_pass {
+        vptxt = vpxs[0]!.code;
+        if !(vpxs[0]!.tp is TyText) {
+          vpc = el_convert::convert(e, vars, vptxt, vpxs[0]!.tp, ir::TyText { dep: [] }, false);
+          if vpc == null {
+            el::refuse(e, "a `vector<{vpe}>.parse` argument that converts to no text");
+            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          }
+          vptxt = vpc!;
+        }
+        vp_elem_kt = el::def(e, vpd).known_type;
+        vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
+        vpcode = el_ir::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }]);
+      }
+      vpn = el_types::elem_name(e, vpt);
+      if vpn != "" && el_schema::wants_vector_def(e, vpn) {
+        el_schema::make_vector_def(e, vpt, vpn, el::pos_at(e, el::past_call(e, vpa)), true);
+      }
+      ex(vpcode, vpvec)
     },
     // `$` in a struct's own declaration — a field's computed value or default — is the record
     // (`parse_var`: `Var(0)`, a reference to the struct).
@@ -2140,19 +2159,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     // `cur = null` clears the child in its slot (`OpSetChildRec` of the null sentinel).
     srd = match el_types::base(el_vars::tp(vars, if wsv >= 0 { wsv } else { v })) { TyReference { n: sn } => sn, _ => -1 };
-    if wsv >= 0 && srd >= 0 && e.p.nodes[rhs!] is SNull {
-      return ex(ir::NdInsert { items: [el_ir::cl(e, "OpSetChildRec", [ir::NdVar { n: wsv }, el_ir::cl(e, "OpNullRefSentinel", []), ir::NdInt { n: el::def(e, srd).known_type }]), el_ir::v_set(v, el_ir::cl(e, "OpRefFromChildRec", [ir::NdVar { n: wsv }]))] }, ir::TyVoid);
-    }
-    wx = expression(e, vars, rhs!);
-    winner = match el_ir::unspan(wx.code) { NdCall { def_nr: wd, args: wa } => if el::def(e, wd).name == "OpRefFromChildRec" && len(wa) == 1 { wa[0]! } else { ir::NdNull }, _ => ir::NdNull };
-    wkt = match el_ir::unspan(winner) { NdCall { args: ga } => ga[2] ?? ir::NdNull, _ => ir::NdNull };
-    // A fresh call's record is MOVED into the slot (the known type with its move bit).
-    fresh_call = match el_ir::unspan(wx.code) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "n_"), _ => false };
-    if wsv >= 0 && srd >= 0 && fresh_call && match el_types::base(wx.tp) { TyReference { n: wn } => wn == srd, _ => false } {
-      return ex(ir::NdInsert { items: [el_ir::cl(e, "OpSetChildRec", [ir::NdVar { n: wsv }, wx.code, ir::NdInt { n: el::def(e, srd).known_type + 32768 }]), el_ir::v_set(v, el_ir::cl(e, "OpRefFromChildRec", [ir::NdVar { n: wsv }]))] }, ir::TyVoid);
-    }
-    if wsv >= 0 && !(winner is NdNull) && !(wkt is NdNull) {
-      return ex(ir::NdInsert { items: [el_ir::cl(e, "OpMoveChildRec", [ir::NdVar { n: wsv }, winner, wkt]), el_ir::v_set(v, el_ir::cl(e, "OpRefFromChildRec", [ir::NdVar { n: wsv }]))] }, ir::TyVoid);
+    if wsv >= 0 && srd >= 0 {
+      // port: expressions.rs slot_link_whole_write (`out_of_line_set` + `OpRefFromChildRec`)
+      wset = el_ex_into::out_of_line_set(e, vars, ir::NdVar { n: wsv }, el::def(e, srd).known_type, srd, rhs!);
+      if wset != null {
+        return ex(ir::NdInsert { items: [wset!, el_ir::v_set(v, el_ir::cl(e, "OpRefFromChildRec", [ir::NdVar { n: wsv }]))] }, ir::TyVoid);
+      }
+      return ex(ir::NdNull, ir::TyVoid);
     }
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);

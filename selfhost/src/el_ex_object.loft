@@ -102,9 +102,9 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     vars.allocs += [v];
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
-    el_ex_pattern::vector_of(e, inner);
+    el_ex_pattern::vector_of(e, el_types::adopted(e, inner));
   }
-  ird = struct_ref(e, inner);
+  ird = struct_ref(e, el_types::adopted(e, inner));
   // `parse_vector`'s items, each read in order (a literal item built into the element temp).
   xs: vector<Ex> = [];
   built: vector<boolean> = [];
@@ -180,7 +180,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     }
     // A variant literal of a struct-enum element (`PRaw { start: 7 }`) is built in the element
     // as a struct literal is, its `enum` field taking the variant's ordinal.
-    sen = el_types::struct_enum_def(inner);
+    sen = el_types::struct_enum_def(el_types::adopted(e, inner));
     if sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
       vfs: vector<integer> = [];
       vd = -1;

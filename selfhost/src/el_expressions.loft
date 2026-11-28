@@ -1058,9 +1058,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                 // (`RetPromotion::Bind` for a named local: it keeps its own store and is copied
                 // into the buffer at the return — one that views a local, and one that owns
                 // its record, alike.  A parameter at the tail merges its borrow: not carried.)
-                copy = if !vars.vars[tv].argument { el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result) } else { null };
+                is_mv = el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result);
+                may_alias = !is_mv && el_vars::name_of(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                copy = if !vars.vars[tv].argument { el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result, may_alias: may_alias) } else { null };
                 // (One viewing a local is the selector's `MaterializeView`, as on the first pass.)
-                if copy != null && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result) {
+                if copy != null && is_mv {
                   materialize_view_route(e, vars);
                   vars.mv_tail = true;
                 }
@@ -3431,8 +3433,8 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // the earlier places stay where they were found.
       nulls: vector<el_ex_assign::InlineNull> = [];
       for r in vars.inline_refs {
-        // Only a ref that borrows nothing: one viewing a local holds no store of its own.
-        if vars.vars[r].argument || len(el_types::deps(el_vars::tp(vars, r))) > 0 {
+        // Only a ref that borrows nothing and is named in this body (`@FR-O-Borrow-Final`).
+        if vars.vars[r].argument || len(el_types::deps(el_vars::tp(vars, r))) > 0 || len([for irop in bl.operators if el_ir::reads_var(irop, r) { 1 }]) == 0 {
           continue;
         }
         at = -1;

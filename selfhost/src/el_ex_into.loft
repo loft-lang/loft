@@ -200,7 +200,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       viewed_before = true;
     }
   }
-  if !e.first_pass && !vars.vars[v].argument && (len(el_types::deps(vt)) > 0 || viewed_before) {
+  viewed_later = el_vars::viewed_in_pass_one(vars, v) && !el_vars::is_compiler_generated(vars, v);
+  if !e.first_pass && !vars.vars[v].argument && (len(el_types::deps(vt)) > 0 || viewed_before || viewed_later) {
     el_vars::mark_built(vars, v);
     // A variant's buffer is typed as its enum (`object_expr`'s `wt`), the record as the variant.
     wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
@@ -1891,7 +1892,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
     // `move_child`: a read of a child rooted at this field's own child (`t.left = t.left.right`)
     // installs that child's record by its number (`OpMoveChildRec`).
-    src = child_chain_of(e, field, xc);
+    src = child_chain_of(e, vars, field, xc);
     if src != null {
       return el_ir::cl(e, "OpMoveChildRec", [field, src!, k]);
     }
@@ -1971,30 +1972,52 @@ fn write_back_call(e: el::El, vars: el_vars::Vars, field: ir::Node, k: ir::Node,
   el_ir::v_block([el_ir::v_set(r, call), el_ir::cl(e, "OpSetChildRec", [field, rv, k]), release], ir::TyVoid, "write_back_call")
 }
 
+fn slot_keeps_field(vars: el_vars::Vars, bv: integer, ufield: ir::Node) -> boolean {
+  slot = match ufield { NdVar { n: sn } => sn, _ => -1 };
+  if slot < 0 {
+    return false;
+  }
+  for so in vars.slot_of {
+    if so == bv && (vars.slot_vars[so#index] ?? -1) == slot {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::child_chain_of`: the field address the value's own child sits in, where the value
 // is a chain of child reads (`OpRefFromChildRec(OpGetField(…))`) walked down to the child
 // `field` itself holds; null for any other value.
-fn child_chain_of(e: el::El, field: ir::Node, val: ir::Node) -> ir::Node? {
+fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node) -> ir::Node? {
   if !calls(e, val, "OpRefFromChildRec") {
     return null;
   }
   src = match val { NdCall { args } => el_ir::unspan(args[0] ?? ir::NdNull), _ => ir::NdNull };
   cur = src;
+  hit = false;
+  ufield = el_ir::unspan(field);
   for _step in 0..64 {
     if !calls(e, cur, "OpGetField") {
-      return null;
+      break;
     }
     base = match cur { NdCall { args } => if len(args) == 3 && el_ir::unspan(args[1]!) is NdInt { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+    // port: members.rs child_chain_of — a field link that keeps `field` itself.
+    bv = match base { NdVar { n: vn } => vn, _ => -1 };
+    if bv >= 0 {
+      hit = slot_keeps_field(vars, bv, ufield);
+      break;
+    }
     if !calls(e, base, "OpRefFromChildRec") {
-      return null;
+      break;
     }
     inner = match base { NdCall { args } => el_ir::unspan(args[0] ?? ir::NdNull), _ => ir::NdNull };
-    if inner == field {
-      return src;
+    if inner == ufield {
+      hit = true;
+      break;
     }
     cur = inner;
   }
-  null
+  if hit { src } else { null }
 }
 
 // A literal's out-of-line field `a` of record `d` at `r`, given the value at `fe`.

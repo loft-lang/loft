@@ -773,7 +773,17 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     if !cview {
       el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else { place_root(e, tail) }, "Bind");
     }
-    bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
+    // port: control.rs materialize_vector_return_into (loft#2694, @FR-F-Ret)
+    vclear = el_ir::cl(e, "OpClearVector", [b]);
+    vappend = el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]);
+    ldeps = if local >= 0 { el_types::deps(el_vars::tp(vars, local)) } else { [] };
+    single_lit = local >= 0 && !vars.vars[local].argument && count_var_sets(bl.operators, local) == 1 && len(ldeps) > 0 && len([for ld in ldeps if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::name_of(vars, ld), "__vdb") { 1 }]) == 0;
+    vcopy_ops: vector<ir::Node> = if local >= 0 && local != rb && !single_lit {
+      [el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [src, b]), ir::NdInsert { items: [vclear, vappend] }, ir::NdNull), b]
+    } else {
+      [vclear, vappend, b]
+    };
+    bl.operators[-1] = el_ir::v_block(vcopy_ops, own, "one_buffer_vec_copy");
     bl.result = [if tsubj >= 0 && !had_ba { el_types::without_deps(own) } else { own }];
   } else {
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
@@ -781,6 +791,25 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   }
   bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
   ir::NdBlock { block: [bl] }
+}
+
+fn count_var_sets(ops: vector<ir::Node>, v: integer) -> integer {
+  n = 0;
+  for op in ops {
+    n += count_node_sets(op, v);
+  }
+  n
+}
+
+fn count_node_sets(node: ir::Node, v: integer) -> integer {
+  n = match node {
+    NdSet { var } => if var == v { 1 } else { 0 },
+    _ => 0
+  };
+  for c in el_ir::children(node) {
+    n += count_node_sets(c, v);
+  }
+  n
 }
 
 // A lambda's tail call of a function that builds into the buffer it is handed, with the

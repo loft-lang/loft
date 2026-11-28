@@ -116,6 +116,8 @@ pub struct Vars {
   pub names: hash<VarName[name]>,
   // `Variable::defined`, per variable
   pub defined: vector<boolean>,
+  // `Variable::pass1_deps` (`@FR-O-Borrow-Final`): each local's final pass-1 borrows, stripped on pass 2
+  pub pass1_deps: vector<vector<integer>> = [],
   // `Function::work_texts`: the `__work_N` text buffers this body minted, in order
   pub work_texts: vector<integer>,
   pub work_text: integer = 0,
@@ -526,6 +528,7 @@ pub fn new_var(v: Vars, name: text, tp: ir::TypeT) -> integer {
   }
   v.vars += [fresh_variable(name, tp)];
   v.defined += [false];
+  v.pass1_deps += [[]];
   v.viewed += [[]];
   if len(v.active_loops) > 0 || v.whiles > 0 {
     v.loop_made += [nr];
@@ -539,6 +542,7 @@ pub fn copy_variable(v: Vars, nr: integer) -> integer {
   c = len(v.vars);
   v.vars += [v.vars[nr]!];
   v.defined += [v.defined[nr] ?? false];
+  v.pass1_deps += [v.pass1_deps[nr] ?? []];
   v.viewed += [[]];
   c
 }
@@ -1033,16 +1037,22 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
   v.defined = [];
+  v.pass1_deps = [];
   for x in kept.variables {
     y = x;
     y.uses = 0;
-    // (A vector local's pass-1 self-borrow — an untyped `v = []` — is the first pass's alone:
-    // the second starts without it and re-adds it only where its own rebind says so, the
-    // return buffer emptied in place.)
+    // port: variables/mod.rs strip_carried_deps (`@FR-O-Borrow-Final`) — pass 2 starts with clean
+    // dep lists on every non-argument local, keeping pass 1's final deps in `pass1_deps` as lookahead.
     xt = x.type_def[0] ?? ir::TyVoid;
-    xi = len(v.vars);
-    if xt is TyVector && el_types::deps(xt).contains(xi) {
-      y.type_def = [el_types::with_deps(xt, [for xd in el_types::deps(xt) if xd != xi { xd }])];
+    if !x.argument {
+      p1d = el_types::deps(xt);
+      v.pass1_deps += [p1d];
+      stripped = el_types::without_deps(xt);
+      if stripped != xt {
+        y.type_def = [stripped];
+      }
+    } else {
+      v.pass1_deps += [[]];
     }
     v.vars += [y];
     v.defined += [false];
@@ -1236,7 +1246,27 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
       set_type(v, old!.nr, el_types::with_deps(tp(v, old!.nr), el_types::deps(t)));
     }
   }
+  adopt_remint_deps(v, "_{name}_{n}", t);
   add_variable(v, "_{name}_{n}", t)
+}
+
+// port: variables/mod.rs viewed_in_pass_one (`@FR-O-Borrow-Final`)
+pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
+  if nr < 0 || nr >= len(v.vars) {
+    return false;
+  }
+  d = v.pass1_deps[nr] ?? [];
+  tb = el_types::base(tp(v, nr));
+  rec = tb is TyReference || match tb { TyEnum { is_ref } => is_ref, _ => false };
+  !(len(d) == 0 || (len(d) == 1 && d[0] == nr && !rec))
+}
+
+// port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)
+pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT) {
+  e = v.names[full];
+  if e != null && !is_unknown(t) && tp(v, e!.nr) != t && el_types::without_deps(tp(v, e!.nr)) == el_types::without_deps(t) {
+    set_type(v, e!.nr, t);
+  }
 }
 
 // A type without its borrows, for comparing shapes.

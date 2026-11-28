@@ -4174,7 +4174,7 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
 
 // `materialize_return_into` for a record local `v`: `{ buf = null; OpDatabase(buf, tp);
 // OpCopyRecord(x, buf, tp); buf }`, behind a null test where the local may be absent.
-pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer, buf: integer, ret: ir::TypeT) -> ir::Node? {
+pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer, buf: integer, ret: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
   td = heap_def(ret);
   if td < 0 {
     return null;
@@ -4183,6 +4183,10 @@ pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer,
   b = ir::NdVar { n: buf };
   owned = el_types::with_deps(el_types::without_deps(el_types::base(ret)), [buf]);
   copy = el_ir::v_block([el_ir::v_set(buf, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [x, b, kt]), b], owned, "materialized_view_return");
+  // port: control.rs unless_source_is_buffer (loft#2673)
+  if may_alias && (el_ir::unspan(x) is NdVar) {
+    copy = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [ir::NdVar { n: v }, b]), copy, b);
+  }
   if v != vars.copy_present && el_ex_copy::record_may_be_absent(vars, v, []) {
     copy = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
   }

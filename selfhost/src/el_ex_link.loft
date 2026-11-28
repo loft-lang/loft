@@ -381,9 +381,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
   }
   match el_types::base(vt) {
     TyInteger { spec } => {
-      if spec.forced_size > 0 {
-        el::refuse(e, "a narrow local handed to a `&` parameter");
-        return null;
+      // port: convert.rs (@PLN167 decision 1): a narrow local handed to a `&` parameter holds its field encoding.
+      if el_types::narrow_width(spec) > 0 || spec.forced_size > 0 && spec.forced_size < 8 {
+        vars.vars[v].linked_narrow = true;
       }
     },
     _ => {}
