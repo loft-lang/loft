@@ -252,7 +252,7 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
                 slot.field_child(stores, ds::TYFUNC_RESULT),
             )),
             read_deps(stores, slot, ds::TYFUNC_DEP),
-            crate::data::ConstParams::from_bits(slot.field_int(stores, ds::TYFUNC_CONSTS) as u32),
+            crate::data::ConstParams::decode_i64(slot.field_int(stores, ds::TYFUNC_CONSTS)),
         ),
         TypeKind::Rewritten => Type::Rewritten(Box::new(read_type(
             stores,
@@ -811,6 +811,9 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_fact: crate::data::AliasFact::decode(r.field_str(stores, ds::DEF_RETURNED_FACT)),
         no_prefill: crate::data::NoPrefill::decode(r.field_str(stores, ds::DEF_NO_PREFILL)),
         returned_const: r.field_bool(stores, ds::DEF_RETURNED_CONST), // @FR-Const-Foreign
+        returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
+        returned_ref_param: u16::MAX,
+        returned_ref_ool: false,
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,
         mutated_captures: read_name_list(
             stores,
@@ -921,6 +924,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut place_buffers = Vec::new();
     let mut ref_homes = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
+    let mut join_owners: Vec<Vec<u16>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
         if vr.field_bool(stores, ds::VAR_ARM_CONSUMED) {
@@ -936,6 +940,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
             ref_homes.push(i as u16);
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
+        join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
         vars.push(RestoredVar {
             name: vr.field_str(stores, ds::VAR_NAME).to_string(),
             type_def: read_type_child(stores, vr.field_recvec(ds::VAR_TYPE_DEF, ds::TYPET_STRIDE)),
@@ -987,6 +992,11 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     }
     for (v, list) in viewed.into_iter().enumerate() {
         f.set_viewed(v as u16, list);
+    }
+    for (v, list) in join_owners.into_iter().enumerate() {
+        if !list.is_empty() {
+            f.add_join_owners(v as u16, &list);
+        }
     }
     f
 }

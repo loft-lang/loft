@@ -714,6 +714,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "ref_home", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
+    let vec_join_owners = db.vector(t0);
+    db.field(t77, "join_owners", vec_join_owners);
     db.field(t77, "owner_witness", 0);
     db.field(t77, "rebind_orig", 0);
     db.field(t77, "scope", 0);
@@ -788,6 +790,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     let vec_ref_evacuations = db.vector(t0);
     db.field(t80, "ref_evacuations", vec_ref_evacuations);
     db.field(t80, "const_linked", t4);
+    db.field(t80, "returned_ref", t4);
     let t134 = db.vector(t76);
     let _ = t134; // may be unused
     let t135 = db.vector(t79);

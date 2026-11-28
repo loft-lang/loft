@@ -327,7 +327,10 @@ impl Scopes<'_> {
                 // left that argument's buffer freed beside the binding (loft#2638).
                 // A rebind keeps it: its displaced store is released against the value it reads
                 // (a loop's `s = me(Bx { … })` leaked one record split apart).
-                // `LOFT_NO_SET_PREAMBLE_HOIST=1` keeps the `Insert` as the value.
+                // `LOFT_NO_SET_PREAMBLE_HOIST=1` keeps the `Insert` as the value.  Since loft#2674
+                // this arm is reached only under `LOFT_NO_DELIVERED_FIRST_ADOPT=1`: `scan_set`
+                // already flattens a bind no argument is delivered through, and a delivered one
+                // keeps its preamble and adopts (`delivered` above).
                 let set = match set {
                     Value::Set(v, val)
                         if first
@@ -382,6 +385,11 @@ impl Scopes<'_> {
                     let early = collect_drop_transferred(op, function, data, &self.per_path_pairs);
                     self.drop_transferred.extend(early);
                 }
+                // `@FR-O-Buffer`, `@FR-H-FreeTwice`, loft#2693 — a rebind inside the loop that
+                // adopts a literal buffer into a binding already live on entry leaves both
+                // names pointing at that store on the next pass, so an exit ahead of the
+                // rebind needs the pairing before the body's statements are scanned.
+                self.pre_arm_loop_literal_buffers(lp, function, data);
                 let ls = self.convert(lp, function, data, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the

@@ -15,7 +15,8 @@ whatever the elaborator carries.
 
   scope_survey.py [--part P] [--jobs N] [--show N] [--check B | --write-baseline B] [FILE…]
 """
-import argparse, collections, concurrent.futures as cf, os, re, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures as cf, os, re, subprocess, sys
+import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -140,7 +141,7 @@ def main():
     else:
         files = elab_gate.corpus(ROOT, suite)
         todo = [(p, os.path.realpath(f)) for p in (o.part or elab_gate.PARTS) for f in files[p]]
-    tmp = tempfile.mkdtemp(prefix="loft-scope-")
+    tmp = scratch.run_dir("loft-scope-")
     empty = os.path.join(tmp, "empty.loft")
     with open(empty, "w", encoding="utf-8") as fh:
         fh.write("fn main() {}\n")

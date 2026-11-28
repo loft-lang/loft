@@ -1,8 +1,8 @@
-diff --git b/src/parser/generics.rs a/src/parser/generics.rs
-index 4f081701f..fefb0055c 100644
---- b/src/parser/generics.rs
-+++ a/src/parser/generics.rs
-@@ -977,14 +977,6 @@ impl Parser {
+diff --git a/src/parser/generics.rs b/src/parser/generics.rs
+index caac704e..1bc99f31 100644
+--- a/src/parser/generics.rs
++++ b/src/parser/generics.rs
+@@ -1055,14 +1055,6 @@ impl Parser {
              concrete,
              new_returned,
          );
@@ -17,9 +17,9 @@ index 4f081701f..fefb0055c 100644
          self.fill_monomorph_body(d_nr, new_code, &tmpl_vars, &bindings);
          self.derive_monomorph_return_deps(d_nr, g_nr);
          // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
-@@ -1010,6 +1002,13 @@ impl Parser {
-         if self.data.def(d_nr).text_work_buffers() == 0 {
-             self.promote_monomorph_text_return(d_nr);
+@@ -1084,6 +1076,13 @@ impl Parser {
+                 self.promote_monomorph_text_return(d_nr);
+             }
          }
 +        // I6: verify the concrete type satisfies every declared bound.
 +        // Emit a diagnostic and return u32::MAX if any required method is missing.

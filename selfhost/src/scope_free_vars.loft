@@ -18,15 +18,30 @@ use scope_inline_returns;
 use binds;
 use own;
 use opt_names;
+use ir_pass_tree;
+use scope_capture_adoption;
 
-// port: free_vars.rs struct Delivered — the return's sources (`arm_dropped` and `moved_out`
-// are facts of records, never set here).
+// port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
+// already placed (`arm_dropped`); the holders whose record it may be handing out
+// (`moved_out`: the returned local `moved_x`, -1 for none, and its `moved_holders`).
 pub struct Delivered {
-  pub sources: vector<integer>
+  pub sources: vector<integer>,
+  pub arm_dropped: vector<integer>,
+  pub moved_x: integer,
+  pub moved_holders: vector<integer>
 }
 
 pub fn no_delivery() -> Delivered {
-  Delivered { sources: [] }
+  Delivered { sources: [], arm_dropped: [], moved_x: -1, moved_holders: [] }
+}
+
+// port: get_free_vars.rs `unless_moved` — a holder's hook runs only where it holds a record
+// other than the one this return hands out (loft#1628).
+pub fn unless_moved(s: scope_scan::Scopes, b: ir::Bundle, d: Delivered, h: integer, hook: ir::Node?) -> ir::Node? {
+  if hook == null || d.moved_x < 0 || !scope_fn::has(d.moved_holders, h) {
+    return hook;
+  }
+  ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpNeRef"), args: [ir::NdVar { n: h }, ir::NdVar { n: d.moved_x }] }, t: hook!, f: ir::NdNull }
 }
 
 // port: free_vars.rs fn text_buffer_in_frame — `tp` with a dep on the hidden TEXT buffer
@@ -90,47 +105,110 @@ fn renumber_text_buffer(tp: ir::TypeT, bufs: vector<integer>, args: vector<integ
   scope_inline_returns::with_deps(tp, frame)
 }
 
+// port: free_vars.rs fn record_capture_slots — the capture slots closure record `record`'s builds
+// write (`OpSetDbRef(record, offset, capture)`), as byte offsets in walk order.
+fn record_capture_slots(code: ir::Node, record: integer, set_dbref: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  capture_slots_walk(code, record, set_dbref, out);
+  out
+}
+
+fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 1 {
+      r = ir_pass_tree::var_of(args[0]!);
+      off = ir_pass_tree::int_of(args[1]!);
+      if r != null && r! == record && off != null && !scope_fn::has(out, off!) {
+        out += [off!];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    capture_slots_walk(c, record, set_dbref, out);
+  }
+}
+
 // port: free_vars.rs fn free_vars
 pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
   def = b.data.definitions[s.d_nr]!;
   def_ret = def.returned[0] ?? ir::TyVoid;
   tp = if to_scope == 1 && "{tp0}" == "{def_ret}" { text_buffer_in_frame(def, tp0, f) } else { tp0 };
   if is_return {
-    // loft#1476 — the closure records a return delivers on some path.
+    // loft#1476 — a closure record the return delivers on SOME path is released INSIDE the arms
+    // that do not hand it out: the arm is the path.  A record that shares its store with another
+    // adopter nulls its capture slots first, so its cascade reaches no capture the delivered one
+    // still holds.  A record handed out through a `&fn(…)` link is never in the tail, so no arm
+    // speaks for it.
+    adopters = scope_capture_adoption::capture_store_adopters(b, f, s.capture_build_backing).groups;
+    link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
     for v in 0..scope_fn::count(f) {
       if scope_fn::is_argument(f, v) {
         continue;
       }
-      match scope_fn::tp(f, v) {
-        TyReference { n: rec } => if scope_args::def_name(b, rec).starts_with("__closure_") {
-          scope_scan::refuse(s, "capture_adoption::free_record_in_omitting_arms: a closure record at a return");
-        },
-        _ => {}
+      rec = match scope_fn::tp(f, v) {
+        TyReference { n } => n,
+        _ => -1
+      };
+      if rec < 0 || !scope_args::def_name(b, rec).starts_with("__closure_") || !scope_capture_adoption::record_store_leaves_frame(s, b, f, v) || scope_fn::has(link_delivered, v) {
+        continue;
       }
-    }
-    // `move_join_hooks_into_arms`, `return_copies_whole_local`, `return_copies_view_holders`,
-    // `return_moved_holders`: the hooks of a returned record.
-    // `move_join_hooks_into_arms` moves the HOOKS of a join's sources into its arms, and
-    // `return_copies_whole_local`, `return_copies_view_holders`, `return_moved_holders` take a
-    // hook away from the sweep: for a record return no source has one (the phase refuses a
-    // record type with a cascade, and a vector source's elements are asked here).  A VECTOR
-    // return's sources are vectors and records, none with a cascade (the phase refuses both).
-    // A keyed, fn-ref, tuple or generator return builds no `materialized_view_return` copy,
-    // which all four read, so none of them applies to it.
-    if (scope_fn::is_record(tp) || scope_fn::base(tp) is TyVector) && !(scope_fn::base(tp) is TyRefVar) {
-      for v in 0..scope_fn::count(f) {
-        match scope_fn::base(scope_fn::tp(f, v)) {
-          TyVector { inner } => {
-            rec = own::heap_def_nr(inner);
-            if rec != null && opt_names::drop_cascade_nr(b, rec!) != opt_names::NONE {
-              scope_scan::refuse(s, "returns::move_join_hooks_into_arms: a vector of droppable records beside a record return");
-            }
-          },
-          _ => {}
+      shared = false;
+      for g in adopters {
+        if len(g.locals) > 1 && scope_fn::has(g.locals, v) {
+          shared = true;
         }
       }
-    } else if !scope_fn::is_plain(tp) && !scope_fn::is_text(tp) && !(scope_fn::base(tp) is TyFunction) && !scope_fn::is_keyed(tp) && !(scope_fn::base(tp) is TyTuple) && !(scope_fn::base(tp) is TyIterator) {
+      release: vector<ir::Node> = [];
+      if shared {
+        for off in record_capture_slots(s.def_code, v, s.ops.set_dbref) {
+          release += [ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: v }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }];
+        }
+      }
+      release += [ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] }];
+      expr = scope_capture_adoption::free_record_in_omitting_arms(expr, v, f, tp, release);
+      scope_scan::set_add(s.arm_released_records, v);
+    }
+    // `move_join_hooks_into_arms`, `return_copies_whole_local`, `return_copies_view_holders`,
+    // `return_moved_holders` read a `materialized_view_return` copy, which a record or vector
+    // return builds (carried below); a keyed, fn-ref, tuple or generator return builds none.
+    // Any other return refuses.
+    record_or_vector = (scope_fn::is_record(tp) || scope_fn::base(tp) is TyVector) && !(scope_fn::base(tp) is TyRefVar);
+    if !record_or_vector && !scope_fn::is_plain(tp) && !scope_fn::is_text(tp) && !(scope_fn::base(tp) is TyFunction) && !scope_fn::is_keyed(tp) && !(scope_fn::base(tp) is TyTuple) && !(scope_fn::base(tp) is TyIterator) {
       scope_scan::refuse(s, "returns::move_join_hooks_into_arms: a {scope_fn::kind_name(tp)} return");
+    }
+  }
+  // loft#1515 shape 2 — a join-return's source HOOKS move into its arms, where the arm is the
+  // path (`move_join_hooks_into_arms`); D-heap-7 a return copying a whole local moves its
+  // release (`return_copies_whole_local`); loft#1623 the temps a joined binding borrows
+  // (`return_copies_view_holders`); loft#1628 the holders of a witnessed local's record
+  // (`return_moved_holders`).
+  arm_dropped: vector<integer> = [];
+  moved_x = -1;
+  moved_holders: vector<integer> = [];
+  if is_return {
+    armed = move_join_hooks_into_arms(s, b, expr, f, arm_dropped);
+    if len(arm_dropped) > 0 {
+      expr = armed;
+    }
+    whole = return_copies_whole_local(s, b, expr, f);
+    if whole >= 0 && !scope_fn::has(arm_dropped, whole) {
+      arm_dropped += [whole];
+    }
+    copied = return_copied_local(s, expr, f);
+    if copied >= 0 {
+      for w in scope_scan::list_of(s.join_holders, copied) {
+        if !scope_fn::has(arm_dropped, w) {
+          arm_dropped += [w];
+        }
+      }
+      ow = scope_scan::get(s.owner_witness, copied);
+      if ow >= 0 {
+        moved_x = copied;
+        moved_holders = [ow];
+        moved_holders += scope_scan::list_of(s.witness_aliases, copied);
+      }
     }
   }
   ret_var = returned_var_null_unified(expr, s.ops.null_ref_sentinel);
@@ -235,7 +313,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       }
     }
   }
-  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources });
+  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders });
+  s.arm_released_records = [];
   // loft#2671 — a backing the sweep already releases is that free's; and a buffer guarded against
   // a source that owns nothing needs the join leg's temp to be re-keyed on.
   if len(join_backings) > 0 {
@@ -250,10 +329,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     }
   }
   // @PLN85 P4-records — at a RETURN, any record local's store may BE the returned store: its
-  // free is conditional on not being it.  (`hooks_follow_returned_frees` moves no hook: none is
-  // placed for a record without a cascade.)
+  // free is conditional on not being it, and so is the hook ahead of it
+  // (`hooks_follow_returned_frees`).
   if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
     distinct_frees(s, f, ls, ret_var, false);
+    hooks_follow_returned_frees(s, ls, ret_var);
   }
   expr_is_terminal = expr_ends_in_return(expr);
   // @PLN85 P4-records — a null-arm or joined record return: hoist the value to `__ret_N`, run
@@ -272,10 +352,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       for k in 0..len(ls) {
         ls[k] = rekey_guard(ls[k]!, view_sources, tmp, s.ops.free_if_distinct);
       }
+      hooks_follow_returned_frees(s, ls, tmp);
     }
     result += ls;
     for src in null_arm {
-      hook = scope_drops::scope_end_drop(s, b, f, src);
+      hook = if scope_fn::has(arm_dropped, src) { null } else { scope_drops::scope_end_drop(s, b, f, src) };
       if hook != null {
         result += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: src }, ir::NdVar { n: tmp }] }, t: hook!, f: ir::NdNull }];
       }
@@ -372,6 +453,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
         _ => {}
       }
     }
+    hooks_follow_returned_frees(s, ls, tmp);
     result = bind_return_temp(s, b, tmp, expr, f);
     result += ls;
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
@@ -649,6 +731,48 @@ fn distinct_frees(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, 
   }
 }
 
+// port: free_vars.rs fn hooks_follow_returned_frees — a hook just ahead of an
+// `OpFreeRefIfDistinct(w, ret)` is made conditional the same way (`@FR-H-Drop`, loft#2552).
+// `LOFT_NO_RETURNED_HOOK_GUARD=1` leaves it bare.
+fn hooks_follow_returned_frees(s: scope_scan::Scopes, ls: vector<ir::Node>, ret: integer) {
+  if env_variable("LOFT_NO_RETURNED_HOOK_GUARD") != null {
+    return;
+  }
+  for i in 1..len(ls) {
+    match ls[i]! {
+      NdCall { def_nr, args } => if def_nr == s.ops.free_if_distinct && len(args) == 2 {
+        w = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        r = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+        if w >= 0 && r == ret && w != ret && hook_of(s, ls[i - 1]!, w) {
+          ls[i - 1] = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, ir::NdVar { n: ret }] }, t: ls[i - 1]!, f: ir::NdNull };
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// Is `n` the scope-end hook of `w` (`if OpConvBoolFromRef(w) <cascade>(w)`), bare or under the
+// guards the sweep wraps it in?
+fn hook_of(s: scope_scan::Scopes, n: ir::Node, w: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if def_nr == s.ops.conv_bool_from_ref && names_var0(args, w) {
+          return match scope_fn::unspan(t) { NdCall { args: ha } => names_var0(ha, w), _ => false };
+        },
+        _ => {}
+      }
+      (scope_fn::unspan(f) is NdNull && hook_of(s, t, w)) || (scope_fn::unspan(t) is NdNull && hook_of(s, f, w))
+    },
+    _ => false
+  }
+}
+
+fn names_var0(args: vector<ir::Node>, w: integer) -> boolean {
+  len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n } => n == w, _ => false }
+}
+
 // port: free_vars.rs fn return_borrows_closure
 fn return_borrows_closure(d: ir::Definition) -> boolean {
   for a in d.attributes {
@@ -657,6 +781,286 @@ fn return_borrows_closure(d: ir::Definition) -> boolean {
     }
   }
   false
+}
+
+// The name a `materialized_view_return` block takes once its join's hooks moved into the arms:
+// the marker that keeps the rewrite idempotent across the scan's phases.
+ARMED_VIEW_RETURN = "materialized_view_return_armed";
+
+// port: returns.rs fn is_presence_tested_copy — `if <test> { absent } else { copy }`, the
+// present-only delivery of a local that may hold nothing.
+fn is_presence_tested_copy(absent: ir::Node, copy: ir::Node) -> boolean {
+  null_leaf = match scope_fn::unspan(absent) {
+    NdNull => true,
+    NdCall { args } => len(args) == 0,
+    _ => false
+  };
+  null_leaf && match scope_fn::unspan(copy) {
+    NdBlock { block } => block[0].name == "materialized_view_return" || block[0].name == ARMED_VIEW_RETURN,
+    _ => false
+  }
+}
+
+// port: returns.rs fn return_tail — the value a return yields.
+fn return_tail(v: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { inner } => return_tail(inner),
+    NdReturn { inner } => return_tail(inner),
+    NdInsert { items } => if len(items) > 0 { return_tail(items[len(items) - 1]!) } else { v },
+    NdIf { t, f } => if is_presence_tested_copy(t, f) { return_tail(f) } else { v },
+    _ => v
+  }
+}
+
+// port: returns.rs fn return_copied_local — the frame's own local a return COPIES onto the
+// return buffer (the source of the first `OpCopyRecord` that qualifies), -1 for none.
+fn return_copied_local(s: scope_scan::Scopes, expr: ir::Node, f: ir::Function) -> integer {
+  ops: vector<ir::Node> = [];
+  match return_tail(expr) {
+    NdBlock { block } => {
+      if block[0].name != "materialized_view_return" && block[0].name != ARMED_VIEW_RETURN {
+        return -1;
+      }
+      ops = block[0].operators;
+    },
+    _ => { return -1; }
+  }
+  for op in ops {
+    match scope_fn::unspan(op) {
+      NdCall { def_nr, args } => if def_nr == s.ops.copy_record && len(args) >= 2 {
+        src = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        dest = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+        if src >= 0 && dest >= 0 && src != dest && !scope_fn::is_argument(f, src) {
+          return src;
+        }
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+// port: returns.rs fn return_copies_whole_local — D-heap-7, the whole LOCAL a return copies
+// onto the return buffer when the copy owns that local's release; -1 for none.
+fn return_copies_whole_local(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function) -> integer {
+  ops: vector<ir::Node> = [];
+  match return_tail(expr) {
+    NdBlock { block } => {
+      if block[0].name != "materialized_view_return" && block[0].name != ARMED_VIEW_RETURN {
+        return -1;
+      }
+      ops = block[0].operators;
+    },
+    _ => { return -1; }
+  }
+  for op in ops {
+    match scope_fn::unspan(op) {
+      NdCall { def_nr, args } => if def_nr == s.ops.copy_record && len(args) >= 2 {
+        src = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        dest = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+        if src >= 0 && dest >= 0 && src != dest && !scope_fn::is_argument(f, src) && scope_scan::get(s.view_backing, src) < 0
+          && scope_fn::proxy_says_owned(f, src) && scope_drops::drop_hook(s, b, f, src) != null {
+          return src;
+        }
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+// What ONE arm of a join-return hands out (`ArmHandOff`): `v * 2` a MEMBER of local `v`,
+// `v * 2 + 1` the whole local `v`, -1 nothing a local owns.
+fn arm_hand_off(s: scope_scan::Scopes, arm: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(arm) {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k == 0 { -1 } else { arm_hand_off(s, block[0].operators[k - 1]!, f) }
+    },
+    NdInsert { items } => if len(items) == 0 { -1 } else { arm_hand_off(s, items[len(items) - 1]!, f) },
+    NdVar { n: v } => if scope_fn::is_argument(f, v) { -1 } else { v * 2 + 1 },
+    NdCall { def_nr } => if def_nr == s.ops.get_field {
+      pr = scope_scan_set::field_projection_root(arm, s.ops.get_field);
+      src = if pr >= 0 { pr / 4294967296 } else { -1 };
+      if src >= 0 && !scope_fn::is_argument(f, src) { src * 2 } else { -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+// port: returns.rs fn join_arm_hand_offs — every arm of a join, in order; false where the value
+// is not a join.
+fn join_arm_hand_offs(s: scope_scan::Scopes, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
+  match scope_fn::unspan(value) {
+    NdIf { t, f: e } => {
+      join_arm_hand_offs(s, t, f, out);
+      join_arm_hand_offs(s, e, f, out);
+      true
+    },
+    _ => {
+      out += [arm_hand_off(s, value, f)];
+      false
+    }
+  }
+}
+
+// The join a `materialized_view_return`'s copy reads (`materialised_join_mut`), null where the
+// return has no such shape.
+fn materialised_join(s: scope_scan::Scopes, expr: ir::Node) -> ir::Node? {
+  match return_tail(expr) {
+    NdBlock { block } => {
+      if block[0].name != "materialized_view_return" && block[0].name != ARMED_VIEW_RETURN {
+        return null;
+      }
+      for op in block[0].operators {
+        match op {
+          NdCall { def_nr, args } => if def_nr == s.ops.copy_record && len(args) > 0 {
+            return args[0]!;
+          },
+          _ => {}
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// `materialised_join_mut`'s rewrite: the block renamed to the armed name, and its copy's source
+// replaced by `join` (`return_tail`'s walk, rebuilt).
+fn rearm_return(s: scope_scan::Scopes, v: ir::Node, join: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rearm_return(s, inner, join) },
+    NdReturn { inner } => ir::NdReturn { inner: rearm_return(s, inner, join) },
+    NdInsert { items } => if len(items) > 0 {
+      k = len(items);
+      out: vector<ir::Node> = [for x in items[0..k - 1] { x }];
+      out += [rearm_return(s, items[k - 1]!, join)];
+      ir::NdInsert { items: out }
+    } else {
+      v
+    },
+    NdIf { cond, t, f } => if is_presence_tested_copy(t, f) { ir::NdIf { cond: cond, t: t, f: rearm_return(s, f, join) } } else { v },
+    NdBlock { block } => {
+      bl = block[0];
+      done = false;
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        nop = op;
+        if !done {
+          match op {
+            NdCall { def_nr, args } => if def_nr == s.ops.copy_record && len(args) > 0 {
+              nargs: vector<ir::Node> = [join];
+              nargs += args[1..];
+              nop = ir::NdCall { def_nr: def_nr, args: nargs };
+              done = true;
+            },
+            _ => {}
+          }
+        }
+        ops += [nop];
+      }
+      ir::NdBlock { block: [ir::Block { name: ARMED_VIEW_RETURN, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => v
+  }
+}
+
+// port: returns.rs fn inject_per_arm — each arm of the join given the hooks its own path owes.
+fn inject_per_arm(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::Function, sources: vector<integer>) -> ir::Node {
+  match value {
+    NdSpan { pos, inner } => if scope_fn::unspan(inner) is NdIf {
+      return ir::NdSpan { pos: pos, inner: inject_per_arm(s, b, inner, f, sources) };
+    },
+    NdIf { cond, t, f: e } => {
+      return ir::NdIf { cond: cond, t: inject_per_arm(s, b, t, f, sources), f: inject_per_arm(s, b, e, f, sources) };
+    },
+    _ => {}
+  }
+  mine = arm_hand_off(s, value, f);
+  ops: vector<ir::Node> = [];
+  for v in sources {
+    // An arm handing the whole record out MOVED it: this arm owes nothing for it.
+    if mine == v * 2 + 1 {
+      continue;
+    }
+    hook = scope_drops::drop_hook(s, b, f, v);
+    if hook != null {
+      ops += [hook!];
+    }
+  }
+  inject_before_arm_value(value, ops)
+}
+
+// port: returns.rs fn inject_before_arm_value — `ops` as statements before the value an arm
+// yields.
+fn inject_before_arm_value(arm: ir::Node, ops: vector<ir::Node>) -> ir::Node {
+  if len(ops) == 0 {
+    return arm;
+  }
+  match arm {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: inject_before_arm_value(inner, ops) },
+    NdBlock { block } => {
+      bl = block[0];
+      k = len(bl.operators);
+      if k == 0 {
+        all = ops;
+        all += [arm];
+        return ir::NdInsert { items: all };
+      }
+      out: vector<ir::Node> = [for x in bl.operators[0..k - 1] { x }];
+      out += ops;
+      out += [bl.operators[k - 1]!];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k == 0 {
+        all = ops;
+        all += [arm];
+        return ir::NdInsert { items: all };
+      }
+      out: vector<ir::Node> = [for x in items[0..k - 1] { x }];
+      out += ops;
+      out += [items[k - 1]!];
+      ir::NdInsert { items: out }
+    },
+    _ => {
+      all = ops;
+      all += [arm];
+      ir::NdInsert { items: all }
+    }
+  }
+}
+
+// port: returns.rs fn move_join_hooks_into_arms — loft#1515 shape 2: the locals whose hook moved
+// into the arms of a join-return, into `done`; the rewritten return (`expr` itself where
+// `done` stays empty).
+fn move_join_hooks_into_arms(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function, done: vector<integer>) -> ir::Node {
+  join = materialised_join(s, expr);
+  if join == null {
+    return expr;
+  }
+  armed = match return_tail(expr) { NdBlock { block } => block[0].name == ARMED_VIEW_RETURN, _ => false };
+  arms: vector<integer> = [];
+  if !join_arm_hand_offs(s, join!, f, arms) {
+    return expr;
+  }
+  sources: vector<integer> = [];
+  for a in arms {
+    if a >= 0 {
+      scope_scan::set_add(sources, a / 2);
+    }
+  }
+  kept: vector<integer> = [for v in sources if scope_drops::drop_hook(s, b, f, v) != null { v }];
+  if len(kept) == 0 {
+    return expr;
+  }
+  new_join = if armed { join! } else { inject_per_arm(s, b, join!, f, kept) };
+  done += kept;
+  rearm_return(s, expr, new_join)
 }
 
 // port: returns.rs fn return_has_null_arm
@@ -969,7 +1373,7 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
 }
 
 // port: returns.rs fn last_non_free_result — its index, -1 for none.
-fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
+pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
   k = len(ops);
   i = k - 1;
   while i >= 0 {

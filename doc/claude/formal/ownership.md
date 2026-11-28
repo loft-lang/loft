@@ -458,7 +458,11 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 place — the slot may hold a view.  A store a COMPILER TEMP holds — an
                 element of a call's result held by the call's work-ref, a `??` result held
                 by its subject or its default's work-ref — is such a view too: the temp
-                releases it.  A store the witness adopts has no other owner (O-Owner): the
+                releases it.  Its release must not precede a read of the view: a `??` subject
+                temp a LOOP re-enters releases at the head of the next pass, before that
+                pass's value reads a local that outlives the pass, so such a local is
+                witnessed and the temp hands the witness the store on the run the local took
+                it.  A store the witness adopts has no other owner (O-Owner): the
                 temp a call is lifted into hands it over when the local reads a field of
                 the call's result, and a call whose result a witnessed local adopts never
                 takes a pooled return buffer.  A CAPTURED such local — and one assigned
@@ -851,6 +855,50 @@ analysis directly (the certifier sidesteps it).
   at every rebind, and only a callee whose EVERY return hands its parameter back is read as
   delivering it; `if p.v > 3 { return P { … }; } p` copies its answer and the literal keeps its
   own free.  Guard `loft-suite/rules/ownership/O-Move/2674-…`.
+
+- **A witnessed local that adopts a delivered literal is its one owner (`O-Witness`, `O-Move`,
+  loft#2689)** — where that local's ownership is MIXED (`x = alt(x) ?? x` beside <!-- doc-lint: ok -->
+  `x = id(P { … })`), its owner witness releases every store it holds, and the witness takes the
+  literal's store at the delivered bind.  So the store moves as an un-witnessed local's does: the
+  literal's buffer is reset to null behind the bind and keeps no exit free.  A bind the witness
+  does not take keeps the buffer's free.  Guard `loft-suite/rules/ownership/O-Witness/2689-…`.
+
+- **A literal's store moves into a binding bound twice, not a name (`O-Buffer`, `B-Scope`,
+  loft#2688)** — the delivered-literal move applies to a local REBOUND after it adopted the <!-- doc-lint: ok -->
+  literal.  A bind after the local's binding ended (`for … { x = P { … }; }  x = id(p)`) is
+  another binding, not a rebind: counted as one, the loop's binding would take the store while the
+  later bind types the name as a view of `p`, which frees nothing.  The move counts the first
+  binding's binds; the loop's literal keeps the pairing, rebuilt in place each pass and freed
+  once.  Guard `loft-suite/rules/ownership/O-Buffer/2688-…`.
+
+- **A returned adopter of a delivered literal releases it once (`O-Buffer`, `O-Owner`)** — an
+  owning local assigned more than once releases every store it adopts, at its rebind or at
+  its own release, so the literal's buffer takes no exit free.  A local the exit RETURNS is
+  released by the return (handed out, or freed by identity against the value returned), not
+  by the scope sweep, and counts as releasing it: without that, `x = id(P { … }); x = mk(…); alt(x) ?? x`
+  would keep the buffer's free guarded against `x`, which the rebind makes distinct.  Guard
+  `loft-suite/rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-…`.
+
+- **A renamed buffer bound from a handed-back lift is its one owner (`O-Move`, `O-Buffer`,
+  loft#2697)** — `x = id(mk(n))` with `x` renamed onto the return buffer lowers to <!-- doc-lint: ok -->
+  `__lift_1 = mk(n); x = id(__lift_1, x)`, and `id` answers the lift's store, so `x` names it.
+  The store moves as a delivered literal's does: the lift is reset to null behind the bind and
+  keeps no exit free beside the buffer's release.  Guard
+  `loft-suite/rules/ownership/O-Move/2697-…`.
+
+- **A store a compiler temp holds is never the local's (`O-Witness`, loft#2698)** — the rule <!-- doc-lint: ok -->
+  above names a `??` result held by its subject or its default's work-ref as a view; the scope
+  pass's record of the latest assignment's ownership reads such a `??` so too (a literal
+  bound directly stays owned: its tracked work-ref is disarmed where it is released).
+  Recorded as owned, `x = alt(x) ?? P { … }` followed by a bind of a view would free the temp's
+  store as the displaced one.  Guard `loft-suite/rules/ownership/O-Witness/2698-…`.
+
+- **A `??` temp in a loop hands its store to the witness (`O-Witness`, `O-Detach`, loft#2699)** — <!-- doc-lint: ok -->
+  the subject temp releases its store at its re-entry, before the next pass's value is computed,
+  so a local that outlives the pass and views it (`for … { x = alt(x) ?? x }`) would read it
+  released.  Such a local is witnessed, and on the run that takes the temp's store the temp hands
+  it to the witness and is reset; the witness releases it after the value displacing it is
+  computed.  Guard `loft-suite/rules/ownership/O-Witness/2699-…`.
 
 This area's "falsifying programs" are the store-lifetime bugs themselves — each is a
 program where the derived-free invariant (O-Derived) or completeness (O-Complete) fails

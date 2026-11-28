@@ -62,7 +62,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   if lhs is TyText {
     match x.code {
       NdVar { n: tv } => {
-        if !(el_types::base(d.tp) is TyText) {
+        // (A default that never finishes, a labelled `i#break`, fits too.)
+        if !(el_types::base(d.tp) is TyText) && !(d.tp is TyNever) {
           refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -76,7 +77,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         // Anything else is held in a `__ncc_N` that borrows what the subject borrows, never
         // freed, minted on both passes as the Rust mints it; the "ncc" block answers it or the
         // default.
-        if !(el_types::base(d.tp) is TyText) || d.tp is TyOptional {
+        if (!(el_types::base(d.tp) is TyText) || d.tp is TyOptional) && !(d.tp is TyNever) {
           refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -280,7 +281,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !el_convert::value_fits(e, vars, d.code, lhs) {
     result = ir::TyInteger { spec: wide_spec() };
   }
-  dc = el_convert::convert_admitting(e, vars, d.code, d.tp, result);
+  dc = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, result) };
   if dc == null {
     el::refuse(e, "a `??` default of another type: {type_kind(d.tp)} for {type_kind(result)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -291,11 +292,15 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // `__ncc_N` keeps its number.
   subject = x.code;
   held = -1;
+  no_holder = vars.p1_no_holder;
+  vars.p1_no_holder = false;
   match x.code {
     NdVar { n: _ } => {},
     _ => {
-      held = el_vars::create_unique(vars, "_ncc", lhs);
-      subject = ir::NdVar { n: held };
+      if !(e.first_pass && no_holder) {
+        held = el_vars::create_unique(vars, "_ncc", lhs);
+        subject = ir::NdVar { n: held };
+      }
     }
   }
   if e.first_pass {
@@ -723,6 +728,26 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     if el_ir::unspan(coll) is NdVar && !vars.reversed.contains(lv) && el_types::base(el_vars::tp(vars, match el_ir::unspan(coll) { NdVar { n } => n, _ => 0 })) is TyVector && idx >= 0 && row >= 0 && !(el_types::base(elem) is TyIterator) {
       el_vars::in_use(vars, idx, true);
       return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: idx }, el_ir::unspan(coll), ir::NdInt { n: 0 }, ir::NdInt { n: row }]), ir::TyVoid);
+    }
+    // (A walk of an ORDERED keyed local — `sorted`, `index` — removes through the walk's state:
+    // `OpRemove(x#iter_state, c, <on>, <record>)`, `on` the walk's flags as `OpIterate` took
+    // them.  A hash walks a scratch copy: not carried.)
+    kcv = match el_ir::unspan(coll) { NdVar { n: kcn } => kcn, _ => -1 };
+    kct = if kcv >= 0 { el_types::base(el_vars::tp(vars, kcv)) } else { ir::TyVoid };
+    if kcv >= 0 && !vars.reversed.contains(lv) && (kct is TySorted || kct is TyIndex) {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kst = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#iter_state");
+      krd = el_types::keyed_elem(kct);
+      if kst >= 0 && krd >= 0 {
+        kkn = el_schema::keyed_type(e, kct);
+        kon = 128 + (if kct is TyIndex { 1 } else if (e.b.types[kkn]!.parts[0] ?? ir::PtBase) is PtOrdered { 3 } else { 2 });
+        el_vars::in_use(vars, kst, true);
+        // (An index names its own store type, a sorted one its record's.)
+        karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
+        return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]), ir::TyVoid);
+      }
     }
     el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
     return ex(ir::NdNull, ir::TyVoid);
@@ -2767,6 +2792,18 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
     }
+    // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
+    if el::def(e, e.context).returned_ref {
+      if result is TyRefVar {
+        el::refuse(e, "a `&` scalar, text or tuple return");
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
+      if v.tp is TyNull {
+        return ex(ir::NdReturn { inner: el_ir::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
+      }
+      rc = el_convert::convert_store(e, vars, v.code, v.tp, result);
+      return ex(ir::NdReturn { inner: rc ?? v.code }, ir::TyNever);
+    }
     // A struct enum is a record as well: a variant is built into the buffer as a struct is.
     if el_types::base(result) is TyReference || (el_types::struct_enum_def(result) >= 0 && !(result is TyOptional)) || (el_types::struct_enum_def(result) >= 0 && !(v.tp is TyNull)) {
       return record_return(e, vars, v, result);
@@ -2946,6 +2983,14 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
             if fnt >= 0 && e.p.nodes[fnt] is SNull && fpa >= 0 && !el_types::deps(fpr).contains(fpa) {
               e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::base(fpr), el_types::deps(fpr) + [fpa])];
             }
+          }
+          // `parse_return`: the buffer renamed `__ref_1` (an argument) takes any vector local
+          // not already backed by it — copied in, `clear + append + Return(__ref_1)`.
+          lr1 = el_vars::var(vars, "__ref_1");
+          lrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+          if !e.first_pass && !vars.vars[n].argument && el_types::base(el_vars::tp(vars, n)) is TyVector && lr1 >= 0 && vars.vars[lr1].argument && !el_types::deps(el_vars::tp(vars, n)).contains(lr1) && lrow >= 0 {
+            lb = ir::NdVar { n: lr1 };
+            return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [lb]), el_ir::cl(e, "OpAppendVector", [lb, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb }] }, ir::TyNever);
           }
           if (!vars.vars[n].argument || e.first_pass) && el_types::base(el_vars::tp(vars, n)) is TyVector {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
@@ -4176,4 +4221,9 @@ fn match_subject_var(n: ir::Node) -> integer {
       -1
     }
   }
+}
+
+// A node as an optional node.
+fn ex_node(n: ir::Node) -> ir::Node? {
+  n
 }

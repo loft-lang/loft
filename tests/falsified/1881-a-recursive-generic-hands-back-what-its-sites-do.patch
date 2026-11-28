@@ -72,16 +72,22 @@ diff --git a/src/data.rs b/src/data.rs
                  continue;
              }
              match site.unspan() {
-@@ -5369,7 +5361,7 @@ impl Definition {
+@@ -5542,21 +5534,21 @@ impl Definition {
      }
  
      #[must_use]
 -    pub fn monomorph_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
 +    pub fn monomorph_return_is_fresh(&self, null_ref: u32) -> bool {
+         if self.returned_ref {
+             return false;
+         }
          let vars = &self.variables;
          let buf = self.value_return_buffer_var();
          let mut seen_return = false;
-@@ -5380,7 +5372,7 @@ impl Definition {
+         let mut all_fresh = true;
+         let sites = self.return_sites();
+         for inner in &sites {
+             seen_return = true;
              let inner = inner.unspan();
              // A bare `Var` is the shape both the owned and the borrowed monomorph end
              // with after the scope pass, and it is the one the answer turns on.
@@ -90,22 +96,6 @@ diff --git a/src/data.rs b/src/data.rs
                  all_fresh = false;
              }
          }
-diff --git a/src/generation/dispatch.rs b/src/generation/dispatch.rs
---- a/src/generation/dispatch.rs
-+++ b/src/generation/dispatch.rs
-@@ -1599,11 +1599,7 @@ impl Output<'_> {
-             crate::use_analysis::callee_of(self.data, self.def_nr, to),
-         ) && matches!(to_unspanned, Value::Call(_, _) | Value::CallRef(_, _))
-             && self.data.def(fn_nr).is_loft_defined()
--            // An empty return dep reads "fresh, adopt"; an instance's is empty whatever it
--            // returns, so the oracle is asked too — a `Join` instance adopted plainly freed the
--            // caller's record on the path that answered the parameter (loft#1881).
--            && (!self.data.def(fn_nr).return_adopts_fresh_store()
--                || crate::use_analysis::may_hand_back_a_caller_store(self.data, fn_nr))
-+            && !self.data.def(fn_nr).return_adopts_fresh_store()
-             // @PLN157 § V-aa/§ V-ah (`@FR-R-ValueRecord`) — an admitted callee answers a
-             // tuple: nothing to adopt, copy, protect or displace, so its binding is the
-             // plain assignment below, and the buffer argument is dropped there.
 diff --git a/src/ownership_cfg.rs b/src/ownership_cfg.rs
 --- a/src/ownership_cfg.rs
 +++ b/src/ownership_cfg.rs

@@ -67,6 +67,12 @@ const CELLS: &[(&str, &str, &str)] = &[
     ("  for i in 0..3 { }", "..", "op:range"),
     ("fn grow(v: &vector<integer>) { }", "&", "param:&"),
     ("  r = &v;", "&", "bind:&"),
+    ("fn side(p: Pair) -> &Point { p.left }", "&", "return:&"),
+    (
+        "fn side(p: const Pair) -> const &Point { p.left }",
+        "&",
+        "return:&",
+    ),
     ("  w = map(v, |x| x * 2);", "|", "lambda:short"),
     ("  f = fn(x: integer) -> integer { x };", "fn", "lambda:fn"),
     ("fn area(w: integer) -> integer { w }", "fn", "decl:fn"),

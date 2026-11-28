@@ -2,7 +2,7 @@ diff --git a/src/parser/places.rs b/src/parser/places.rs
 index 90844d50f..36f8acdd2 100644
 --- a/src/parser/places.rs
 +++ b/src/parser/places.rs
-@@ -81,9 +81,7 @@ impl Parser {
+@@ -95,9 +95,7 @@ impl Parser {
              return dbref.is_place_read(data);
          }
          match val.unspan() {
@@ -10,6 +10,6 @@ index 90844d50f..36f8acdd2 100644
 -            // member types it can link, and refuses the rest by name.
 -            Value::Var(_) | Value::TupleGet(_, _) => true,
 +            Value::Var(_) => true,
-             Value::Call(d_nr, args) => {
-                 let name = data.def(*d_nr).name();
-                 let listed = matches!(
+             Value::Block(bl) if bl.name == "place_ref_call" || bl.name == "place_ref_ret" => bl
+                 .operators
+                 .len()

@@ -308,6 +308,38 @@ paired with the binding — one leaked record per first bind.  Only a callee who
 hands the parameter back delivers it; **`LOFT_NO_DELIVERED_EVERY_RETURN=1`** reads the tail
 alone, so a rebind from `if p.v > 3 { return P { … }; } p` adopts plainly and the run answering
 the fresh record leaves the literal to nobody.  Guards `loft-suite/rules/ownership/O-Move/`.
+Where that binding is a WITNESSED local (another bind mixes its ownership: `x = alt(x) ?? x`),
+its owner witness takes the delivered store, so the store moves and the literal's buffer is
+reset to null behind the bind (`@FR-O-Witness`, loft#2689); <!-- doc-lint: ok -->
+**`LOFT_NO_WITNESS_DELIVERED_MOVE=1`** leaves the buffer its exit free, and the buffer and the
+witness both release the literal's store.  Guards `loft-suite/rules/ownership/O-Witness/2689-…`.
+The delivered-literal move counts the binds of a local's FIRST BINDING, not of its name (`@FR-O-Buffer`,
+`(B-Scope)`, loft#2688): a bind after that binding's block ended starts another binding <!-- doc-lint: ok -->
+(`for … { x = P { … }; }  x = id(p)`), so the loop's literal is bound once and keeps the
+pairing; **`LOFT_NO_MOVE_PER_BINDING=1`** counts every bind of the name again, the store moves
+into the loop's binding, which the later bind typed as a view, and each pass's record leaks.
+Guards `loft-suite/rules/ownership/O-Buffer/2688-…`.
+An owning local assigned more than once that adopted a literal's store releases it on every
+path, so the literal's buffer takes no exit free (`@FR-H-FreeTwice`), also where the exit
+RETURNS that local — `x = id(P { … }); x = mk(…); alt(x) ?? x`, whose release is the return's
+(`Scopes::pair_literal_buffers`); **`LOFT_NO_RETURNED_ADOPTER_DISARM=1`** keeps the buffer's
+free guarded against the local, and after the rebind the two release the literal's store twice.
+Guards `loft-suite/rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-…`.
+A renamed return buffer handed to a call as its buffer, where the call answers a LIFTED argument
+whole (`x = id(mk(n))`), takes the lift's store, which moves: the lift is reset to null behind
+the bind (`@FR-O-Move`, loft#2697); **`LOFT_NO_LIFT_DELIVERED_MOVE=1`** leaves the lift its exit <!-- doc-lint: ok -->
+free, and after a rebind of the buffer both release the store.  Guards
+`loft-suite/rules/ownership/O-Move/2697-…`.
+A `??` bind whose every store a compiler temp holds (`x = alt(x) ?? P { … }`: the subject, the
+default's work-ref) is recorded as a VIEW, not as the local's own (`@FR-O-Witness`, loft#2698); <!-- doc-lint: ok -->
+**`LOFT_NO_TEMP_HELD_VIEW=1`** records it as owned, and a later bind of a view frees that store
+as the displaced one while the temp frees it at exit.  Guards
+`loft-suite/rules/ownership/O-Witness/2698-…`.
+A local that outlives a loop pass, rebound in it from a `??` that reads it
+(`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
+the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->
+**`LOFT_NO_NCC_WITNESS_HANDOVER=1`** leaves it the temp's, which frees it at its re-entry before
+the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/2699-…`.
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
@@ -421,6 +453,23 @@ with it off, the literal is built in the element, as `v += [T { … }]` is — a
 bisect step for a wrong field in an element appended from a bound literal.
 `LOFT_TRACE_LITERAL_APPEND=1` names each rewrite.  **`LOFT_NO_RET_ARM_COPY=1`** (`@FR-O-Complete`, default-ON, parse time, BOTH backends) copies a tail branch that can `return` from inside an arm WHOLE through a `_ret_src_N` local again, where each arm is otherwise copied into the return buffer where it ends: the first bisect step for a record freed twice, or left unfreed, at the exit of a function whose tail `match` has an early `return`.  **`LOFT_NO_NESTED_RETURN_DELIVERY=1`** (`@FR-F-Return`, default-ON, parse time, BOTH backends) delivers only a vector `return` that stands as a statement into the caller's buffer again, where a `return` inside an expression — a bind's value (`h = { if c { return []; } … }`, `h = x ?? return []`), a call's or a tuple's operand — is delivered the same way: the first bisect step for a vector store left unfreed by an early return from inside an expression.  **`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-View`, default-ON, scope pass, BOTH backends) leaves a local bound from a declared view of a call's result (`json_parse(t).field("a")`, a `-> T[self]` native) typed an owner, beside the lifted temporary that holds the call's answer: the first bisect step for a store freed twice at such a bind.  **`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a closure built as a call's argument inside a loop adopt what it captured, where it otherwise borrows (the callee only calls it, so its record ends with the statement): the first bisect step for a captured vector or record freed twice in a loop that passes a lambda.  **`LOFT_NO_RELAY_CAPTURE_BORROW=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a record that a nested lambda builds adopt a capture its enclosing lambda relays out of its own closure (asking the variable a write through the capture leaves behind, which the enclosing lambda never binds), where it otherwise borrows: the first bisect step for a captured store freed twice when a lambda that writes its capture builds an inner lambda over it.  **`LOFT_NO_ARGUMENT_BUILD_SHARE=1`** (`@FR-L-CapKeep`, default-ON, scope pass, BOTH backends) leaves a fn-ref set from a call whose argument builds a closure (`g = pass(fn(x) {…})`) out of the store-identity release that `g = pass(f)` takes, so the record the argument built and the fn-ref the callee hands back both release it: the first bisect step for a closure record freed twice where a callee returns the lambda it was given.  **`LOFT_NO_RETURNED_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) reads a fn-ref, or a closure built in the argument, that a loop pass hands to a callee returning it to a holder of the pass (`g = pass(f)`) as a value read, so its record adopts what it captured from outside the loop where it otherwise borrows: the first bisect step for a captured store freed twice in a loop that passes a lambda through a callee that hands it back.
 
+**`LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE=1`** (`@FR-O-Buffer`, default-ON, scope pass, BOTH
+backends) withholds again, at an exit, the free of a local the returned argument names in its
+deps — the local pass 1 renamed onto the caller's return buffer collects the deps of every bind
+of it, so at an exit AHEAD of the bind that makes it view the local it names a store it does not
+hold; with the switch off that local is released by store identity there
+(`OpFreeRefIfDistinct(local, buffer)`, loft#2684).  The first bisect step for a double free at <!-- doc-lint: ok -->
+an exit of a function that renames its buffer onto a local; guards
+`loft-suite/rules/ownership/O-Buffer/2684-…` (`@catches:`).
+
+**`LOFT_NO_LOOP_RECORD_RETURN_FREE=1`** (`@FR-R-LoopRecord`'s return paths, default-ON, the IR
+phase, BOTH backends) leaves a `return` inside the nest of a kept loop record without its free,
+where it otherwise frees the record first (loft#2681): a `return` written ahead of the record's <!-- doc-lint: ok -->
+declaration — the head of a later pass, an outer loop of the nest — leaks the store an earlier
+pass kept again.  It is the first bisect step for a double free at such a `return`, and the
+cure switch of `loft-suite/rules/rewrites/R-LoopRecord/2681-…` (`@catches:`).  The family's
+other switches are in [NATIVE_SWITCHES.md](NATIVE_SWITCHES.md) (`LOFT_NO_LOOP_RECORD`).
+
 ## Lowering: adopting and minting call buffers
 
 **`LOFT_NO_NULLABLE_RETBUF=1`** (`@FR-N-Road`, default-ON, parse time,
@@ -455,7 +504,11 @@ the record the callee made leaks.  **`LOFT_NO_JOIN_ARG_LIFT=1`** leaves a `??`
 argument whose default the caller builds in a buffer unbound: an answer that is that default is
 adopted and freed again by the buffer.  **`LOFT_NO_SET_PREAMBLE_HOIST=1`** binds a
 call whose literal arguments were hoisted through its preamble (`o = { INSERT …; f(…) }`) instead
-of as the call: the bind adopts, and a second argument the callee answers is freed twice.
+of as the call: the bind adopts, and a second argument the callee answers is freed twice.  The
+hoist is reached only under `LOFT_NO_DELIVERED_FIRST_ADOPT=1`: a call no argument is
+delivered through is flattened by the bind itself (`scan_set`), and one that delivers adopts.  The
+2638 cell's double free (`s2_join`, which answers its second argument on an early `return`) is
+re-created by `LOFT_NO_DELIVERED_EVERY_RETURN=1` instead, which reads that callee as delivering.
 
 **`LOFT_NO_SHADOW_CELL_OWNER=1`** (`@FR-L-CapOwn`, scope pass, BOTH backends) stops naming the
 closure record that takes a mutated parameter's cell (`__bx_<name>`, whose record attribute keeps
@@ -504,6 +557,13 @@ again (`heap/H-Free/2650-…`).
 literal's argument-block locals to the enclosing scope only for a vector literal: a struct
 literal's vector field then leaves its element records at a scope no emitted code opens, which
 the store records read as `out-of-scope`.
+
+**`LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE=1`** (`@FR-B-Scope`, scope pass, BOTH backends) records a
+join that starts a new binding of an ended name (`{ x = … } x = if c { lit } else { p }`) for the
+rescan's per-arm rewrite again: the rescan reads the written-out arms as the author's own
+`if c { x = a } else { x = b }`, splits the name inside each arm, and the read after the
+statement finds the arm's released store — null on the interpreter, a crash natively
+(`binding/B-Scope/2687-…`).
 
 **`LOFT_NO_HANDLE_RETAIN=1`** (`(G-Hold)`, default-ON, scope pass, BOTH backends) takes no
 hold for a generator handle a second holder takes while its source keeps one

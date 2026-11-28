@@ -1156,6 +1156,10 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 ft = el_types::with_deps(ft, if sroot >= 0 { [sroot] } else { [] });
               } else if ft is TyText {
                 ft = el_types::without_deps(ft);
+              } else if keyed_kind(ft) && !(ft is TyOptional) {
+                // (A keyed field binds as the collection the field holds, read in place — a view
+                // the binding never frees, its type borrowing nothing.)
+                ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) {
                 el::refuse(e, "a variant field binding of this type: {type_kind(ft)}");
                 return null;
@@ -1200,6 +1204,11 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 }
                 r.aliases += [el_vars::VarName { name: bname, nr: el_vars::var(vars, bname) }];
                 el_vars::set_name(vars, bname, mv);
+              }
+              if !e.first_pass && !vars.mv_origins.contains(mv) {
+                vars.mv_origins += [mv];
+                vars.mv_origin_reads += [field_get(e, vd, fa, subj) ?? ir::NdNull];
+                vars.mv_origin_defs += [vd];
               }
               ab += [el_ir::v_set(mv, read!)];
               anames += [bname];
@@ -2754,6 +2763,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if !e.unbacked.contains(key) {
       e.unbacked += [key];
     }
+    // (…on the local's type too: `vector<T>["v"]`.)
+    ubt = el_vars::tp(vars, v);
+    if el_types::base(ubt) is TyVector && !el_types::deps(ubt).contains(v) {
+      el_vars::set_var_type(vars, v, el_types::with_deps(ubt, el_types::deps(ubt) + [v]));
+    }
+  }
+  // (…and the return buffer renamed onto the local, emptied by `v = []`, borrows itself on the
+  // first pass too: `vector<T>["v"]`.)
+  if e.first_pass && !append && !value && !typed && v >= 0 && vars.vars[v].argument && len(items) == 0 && el_types::base(el_vars::tp(vars, v)) is TyVector && hidden_param(e, vars, v) {
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
   }
   xs: vector<Ex> = [];
   // A struct literal item is built into the element itself (`parse_item` with `elm`): typed here,
@@ -3305,6 +3324,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     ls += [el_ir::cl(e, "OpFreeRefIfDistinct", [w, ir::NdVar { n: orig }])] + literal_store(e, vars, v, r, rebind: true);
   } else if !append && vars.vars[v].argument {
     ls += [el_ir::cl(e, "OpClearVector", [w])];
+    // (The return buffer renamed onto the local, emptied by `v = []`, keeps the store it is: the
+    // local borrows itself from here on, `vector<T>["v"]`.)
+    if len(items) == 0 && !typed && el_types::base(el_vars::tp(vars, v)) is TyVector && hidden_param(e, vars, v) {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
+    }
   } else if !append && !late_store && len(borrows) == 0 {
     ls += literal_store(e, vars, v, r);
   }
@@ -3315,6 +3339,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     size = elem_size(in_t);
     if size == -2 && senum >= 0 && len(recs) == 0 {
       size = record_size(e, ir::TyEnum { n: senum, is_ref: true, dep: [] });
+      // (A linked struct enum, `reference<…>` over it somewhere, is held by its four-byte id.)
+      if !e.first_pass && linked_record(e, ir::TyEnum { n: senum, is_ref: true, dep: [] }) {
+        size = 4;
+      }
     }
     if size == -2 && (len(recs) > 0 || struct_ref(e, in_t) >= 0 || in_t is TyTuple) {
       size = if !e.first_pass && linked_record(e, in_t) { 4 } else { record_size(e, in_t) };

@@ -313,8 +313,15 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     cgen_tables::copy_type(x, bytes);
     line(w, ind + 1, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
     line(w, ind, "}} else {{ {name} = {r}; }}");
-    if rebind_owned {
+    // loft#2686 — a promoted return buffer (an argument) frees what it displaces only with its
+    // entry witness, never the store its caller handed (`join_stmt`, `@FR-O-Buffer`).
+    entry_guard = (env_variable("LOFT_NO_C_JOIN_ENTRY_GUARD") ?? "") == "" && own::is_argument(f, var);
+    entry = if entry_guard { binds::entry_witness(f, var) } else { null };
+    if rebind_owned && !(entry_guard && entry == null) {
       keep = "{old}.store_nr != {name}.store_nr";
+      if entry != null {
+        keep += " && {old}.store_nr != {w.names[entry!]!}.store_nr";
+      }
       buf = binds::displaced_buffer_witness(b, f, var, value);
       if buf != null {
         keep += " && {old}.store_nr != {w.names[buf!]!}.store_nr";
@@ -374,8 +381,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     flush(w, ind);
     return;
   }
-  // `call_copy`.
-  if (first || arm == "R2b" || arm == "R1") && record >= 0 && callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) && !(binds::return_adopts_fresh_store(b.data.definitions[callee!]!) || v.view_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
+  // `call_copy` (`@FR-B-RefType-Return`: skipped for `-> &Record` place-returning calls).
+  if (first || arm == "R2b" || arm == "R1") && record >= 0 && callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) && !(b.data.definitions[callee!]!.returned_ref || binds::return_adopts_fresh_store(b.data.definitions[callee!]!) || v.view_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
     bytes = b.data.definitions[record]!.known_type;
     frees = binds::call_return_frees_source(b, x.ops, d, w.defs, value);
     e = cgen_fn::expr(x, w, value, ind);

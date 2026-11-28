@@ -277,6 +277,11 @@ pub struct Vars {
   pub clos_w: vector<integer>,
   // the cast being read is the left side of a `??`, which makes a narrowing one checked
   pub dn4_coalesce: boolean = false,
+  // A `??`'s subject that is a text parse to an enum built nothing on the first pass: Rust's
+  // first pass mints no holder for it.
+  pub p1_no_holder: boolean = false,
+  // The cast being read is a bind's value (`n == read_into` while a bind's value is read).
+  pub cast_bind_read: boolean = false,
   // A destructure's right-hand call may answer a BOXED tuple (`boxed_tuple_return`): its record.
   pub boxed_tuple_at: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
@@ -329,6 +334,14 @@ pub struct Vars {
   pub empty_tail: integer = -1,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
+  // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
+  // variant — a write through the binding to a member of a linked group is spelled against the
+  // field (`resolved_group_write`).  Second pass only.
+  pub mv_origins: vector<integer> = [],
+  pub mv_origin_reads: vector<ir::Node> = [],
+  pub mv_origin_defs: vector<integer> = [],
+  // (The binding whose append is being re-spelled now, so the inner build takes the plain road.)
+  pub group_write: integer = -1,
   // `Function::fn_lambda_map`'s question on both passes: the locals a capturing lambda was
   // bound to (`closure_made` is the pending build, taken by the bind).
   pub closure_bound: vector<integer> = [],
@@ -564,8 +577,10 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT) -> integer {
   if e != null {
     nr = e.nr;
     // A work ref's counter can name another site on each pass: there the second pass's type
-    // wins (`add_variable(reuse)`; Rust's other `__` families come through paths of their own).
-    if is_unknown(tp(v, nr)) || (starts_with(name, "__ref_") && !is_unknown(t) && tp(v, nr) != t) {
+    // wins (`add_variable(reuse)`), and so it does for a discharge hoist (`is_discharge_hoist_name`:
+    // `__ncc_N`, `_ncr_N`), whose holder a pass-2-only `??` site mints.  (Rust's other `__`
+    // families come through paths of their own.)
+    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
       v.vars[nr].type_def = [t];
     }
     return nr;
@@ -1020,6 +1035,14 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   for x in kept.variables {
     y = x;
     y.uses = 0;
+    // (A vector local's pass-1 self-borrow — an untyped `v = []` — is the first pass's alone:
+    // the second starts without it and re-adds it only where its own rebind says so, the
+    // return buffer emptied in place.)
+    xt = x.type_def[0] ?? ir::TyVoid;
+    xi = len(v.vars);
+    if xt is TyVector && el_types::deps(xt).contains(xi) {
+      y.type_def = [el_types::with_deps(xt, [for xd in el_types::deps(xt) if xd != xi { xd }])];
+    }
     v.vars += [y];
     v.defined += [false];
   }

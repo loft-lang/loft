@@ -67,6 +67,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   coalesced = vars.dn4_coalesce;
   vars.dn4_coalesce = false;
+  bind_read = vars.cast_bind_read;
+  vars.cast_bind_read = false;
   x = el_ex_assign::expression(e, vars, ae!);
   t = el_types::parse_type(e, tn!);
   if t == null {
@@ -95,7 +97,27 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // as the enum itself.
   ten = match el_types::base(to) { TyEnum { n: tn0, is_ref: tr0 } => if tr0 { -1 } else { tn0 }, _ => -1 };
   if ten >= 0 && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
-    return ex(if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, ten).known_type }]) }, el_types::base(to));
+    // (The parse reads the text: its value borrows what the text does — a local text, that local.)
+    // (A bind's value reads it borrowing nothing — `parse_var`'s `into` arm — so the read's own
+    // type says.)
+    tdeps: vector<integer> = match el_ir::unspan(x.code) { NdVar { n: tdv } => if bind_read { [] } else { [tdv] }, _ => el_types::deps(x.tp) };
+    tto = el_types::with_deps(el_types::base(to), tdeps);
+    if e.first_pass && coalesced && !(to is TyOptional) {
+      vars.p1_no_holder = true;
+    }
+    // (The UNCHECKED parse is `subparse_default`'s `(s as E?) ?? <first variant>`: held in
+    // `__ncc_N`, the first variant where it names none — unless a `??` is its fallback.)
+    // (A second-pass holder: Rust's first pass mints none.)
+    if !(to is TyOptional) && !coalesced && !(el_ir::unspan(x.code) is NdText) {
+      if e.first_pass {
+        return ex(ir::NdNull, el_types::base(to));
+      }
+      th = el_vars::create_unique(vars, "_ncc", tto);
+      thv = ir::NdVar { n: th };
+      tparse = el_ir::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, ten).known_type }]);
+      return ex(el_ir::v_block([el_ir::v_set(th, tparse), el_ir::v_if(el_ir::cl(e, "OpConvBoolFromEnum", [thv]), thv, ir::NdEnum { ord: 1, tp: el::def(e, ten).known_type })], el_types::base(to), "ncc"), el_types::base(to));
+    }
+    return ex(if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, ten).known_type }]) }, if coalesced { tto } else { el_types::base(to) });
   }
   // A text to a vector (`"[1.0, 2.0]" as vector<float>`): `Parser::cast`'s two-parameter
   // `OpCast`, `OpCastVectorFromText(text, <the vector's known type>)` — the vector definition
@@ -253,6 +275,11 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     if sn != "" && vn != "" && el_ir::unspan(x.code) is NdVar {
       return ex_some(spelled_variant_cast(e, vars, sn, vn, tn));
     }
+    // (Of a field or an element it is `(x as V?)?`: the checked cast, the variant's default
+    // record on a miss.)
+    if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => el::def(e, sxd).name == "OpGetField" || el::def(e, sxd).name == "OpGetVector", _ => false } {
+      return ex_some(defaulted_variant_cast(e, vars, ae, tn));
+    }
     if !e.first_pass {
       el::refuse(e, "a variant cast no `is` test proves");
     }
@@ -266,7 +293,10 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
   }
   // (A variable's cast is built on the first pass too: a tail reading it sees the parameter it
   // hands back, `MergeAttr`.)
-  if e.first_pass && !(el_ir::unspan(x.code) is NdVar) {
+  // (…and so is a field's or an element's: a `??` / `?` around it holds the read in its
+  // `__ncc_N` from the first pass on, as Rust numbers it.)
+  slot_read = match el_ir::unspan(x.code) { NdCall { def_nr: srd } => el::def(e, srd).name == "OpGetField" || el::def(e, srd).name == "OpGetVector", _ => false };
+  if e.first_pass && !(el_ir::unspan(x.code) is NdVar) && !slot_read {
     return ex(ir::NdNull, rt);
   }
   test = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [x.code, ir::NdInt { n: 0 }])]), ir::NdInt { n: disc }]);
@@ -328,6 +358,21 @@ fn spelled_variant_cast(e: el::El, vars: el_vars::Vars, sn: text, vn: text, tn: 
   e.p.nodes += [SBlock { at: at, stmts: [len(e.p.nodes) - 1], end: at }];
   miss = len(e.p.nodes) - 1;
   e.p.nodes += [SIf { at: at, cond: cond, then: hit, other: miss }];
+  el_ex_assign::expression(e, vars, len(e.p.nodes) - 1)
+}
+
+// `(<subject> as V?)?`, as syntax: the checked cast with the `?` default fallback.
+fn defaulted_variant_cast(e: el::El, vars: el_vars::Vars, ae: integer, tn: integer) -> Ex {
+  at = match e.p.nodes[tn] { STy { at: ta } => ta, _ => 0 };
+  qt = match e.p.nodes[tn] {
+    STy { at: q0, name: q1, member: q2, args: q3, elem_null: q4, keys: q5, deps: q6, limit: q7, not_null: q8, assoc: q9 } => STy { at: q0, name: q1, member: q2, args: q3, elem_null: q4, keys: q5, deps: q6, limit: q7, not_null: q8, assoc: q9, nullable: true },
+    _ => e.p.nodes[tn]
+  };
+  e.p.nodes += [qt];
+  tq = len(e.p.nodes) - 1;
+  e.p.nodes += [SAs { at: at, e: ae, tp: tq, checked: false }];
+  e.p.nodes += [SParen { at: at, e: len(e.p.nodes) - 1 }];
+  e.p.nodes += [SPostfix { at: at, op: "?", e: len(e.p.nodes) - 1 }];
   el_ex_assign::expression(e, vars, len(e.p.nodes) - 1)
 }
 

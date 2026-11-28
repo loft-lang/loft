@@ -2,16 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/drops.rs` transcribed for record locals (scope-pass-port.md step 2): the
-// hook a record's release runs, the release a reassignment owes for the record it displaces, and
-// the in-place rebuild.  A record type WITH a cascade is refused by the phase
-// (`pre_scan_refusals`), so `drop_hook` answers none for every record the scan carries; where it
-// would answer one anyway the function is refused here by name.  The vector arms
-// (`vector_rebind_release`, `vector_call_rebind`, `promoted_vector_refill`) are carried for a
-// vector whose element has no collection cascade, where each releases nothing but the displaced
-// backings' stores; a vector of droppable elements is refused by the phase, and where its
-// release is reached anyway, here by name.  `adopted_backing_detach` acts on a frame's own
-// closure records, which the phase refuses.
+// @PLN91 — `src/scopes/drops.rs` transcribed (scope-pass-port.md steps 2, 14 and 15): the hook a
+// record's or a collection's release runs, the release a reassignment owes for what it
+// displaces (a record's snapshot, a vector's displaced literal backings, a call-delivered
+// vector, a promoted vector's refill), and the in-place rebuild.  A closure record's rebuild
+// (`rebuild_releases_displaced`) and `adopted_backing_detach` act on a frame's own closure
+// records, which the phase refuses; a keyed collection's generator walk refuses by name.
 
 use ir;
 use own;
@@ -39,7 +35,6 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       if subject < 0 {
         return null;
       }
-      scope_scan::refuse(s, "drops::drop_hook: a vector of droppable elements (handoff, collection_handoffs)");
       live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: subject }] };
       return ir::NdIf { cond: live, t: ir::NdCall { def_nr: cnr, args: [ir::NdVar { n: subject }] }, f: ir::NdNull };
     },
@@ -55,9 +50,6 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   if nr == opt_names::NONE {
     return null;
   }
-  // The phase refuses every record type with a cascade; reaching one here is a type it did not
-  // see (a temp's), refused by name.
-  scope_scan::refuse(s, "drops::drop_hook: a record type with a drop cascade");
   live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
   ir::NdIf { cond: live, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
 }
@@ -105,21 +97,39 @@ fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> b
   false
 }
 
+// port: drops.rs fn witness_hook — the hook a release through witness `w` runs for witnessed
+// local `v`: the cascade over the record `w` names, unless a copy off a parameter (`v`'s
+// `__hoff_` flag) made that record's release the caller's.
+// Spelled so the hook local is never returned on one path and copied into a field on another:
+// that shape leaks the local's store on the copying path (w15/repro/p6.loft, both backends).
+pub fn witness_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, w: integer) -> ir::Node? {
+  flag = scope_scan::get(s.handed_off, v);
+  if flag < 0 {
+    return drop_hook(s, b, f, w);
+  }
+  hook = drop_hook(s, b, f, w);
+  if hook == null {
+    return null;
+  }
+  ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook! }
+}
+
 // port: drops.rs fn scope_end_drop — the hook unless a move-copy took it; guarded on the
 // per-path hand-off flag.
 pub fn scope_end_drop(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> ir::Node? {
   if scope_fn::has(s.drop_transferred, v) {
     return null;
   }
+  // The hook local is only ever copied (`witness_hook` says why).
+  flag = scope_scan::get(s.handed_off, v);
+  if flag < 0 {
+    return drop_hook(s, b, f, v);
+  }
   d = drop_hook(s, b, f, v);
   if d == null {
     return null;
   }
-  flag = scope_scan::get(s.handed_off, v);
-  if flag >= 0 {
-    return ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: d! };
-  }
-  d
+  ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: d! }
 }
 
 // port: drops.rs fn scope_end_hook — `arm_dropped` is the per-arm hook placement of a returned
@@ -177,6 +187,36 @@ pub fn is_promoted_ret_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   false
 }
 
+// port: drops.rs fn closure_cascade_has_hooks — does the drop cascade of closure record `d`
+// do more than release (a call outside the release ops, or a loop)?
+fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
+  cascade = opt_names::drop_cascade_nr(b, d);
+  if cascade == opt_names::NONE {
+    return false;
+  }
+  release_only: vector<integer> = [];
+  for nm in ["OpFreeRef", "OpGetDbRef", "OpConvBoolFromRef", "OpStoreLive"] {
+    release_only += [scope_fn::def_nr(b, nm)];
+  }
+  code = b.data.definitions[cascade]!.code;
+  len(code) > 0 && runs_hooks(code[0]!, release_only)
+}
+
+fn runs_hooks(n: ir::Node, release_only: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr } => if !scope_fn::has(release_only, def_nr) { return true; },
+    NdLoop => { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if runs_hooks(c, release_only) {
+      return true;
+    }
+  }
+  false
+}
+
 // port: drops.rs fn displaced_drop — the snapshot and release of the droppable record `v`
 // displaces.  Without a cascade there is nothing to release; with one the function is refused.
 pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owned: boolean, f: ir::Function) -> PrePost {
@@ -194,8 +234,45 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
   if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
     return no_pre_post();
   }
-  scope_scan::refuse(s, "drops::displaced_drop: a droppable record displaced");
-  no_pre_post()
+  // `rebuild_releases_displaced`: a closure record's displaced store is released only where its
+  // cascade runs a hook.
+  if scope_fn::name(f, v).starts_with("___clos_") && !closure_cascade_has_hooks(b, d!) {
+    return no_pre_post();
+  }
+  kt = b.data.definitions[d!]!.known_type;
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  s.lift_counter += 1;
+  disp = scope_fn::add_temp_var(f, "__disp_{s.lift_counter}", tp);
+  if !scope_fn::has(f.inline_refs, disp) {
+    f.inline_refs += [disp];
+  }
+  // A CLOSURE record's snapshot is homed at the FUNCTION body (1), its null-init hoisted there
+  // (`lift_vars`): the record is rebuilt inside its lambda's `fn_ref_with_closure` block, whose
+  // value is the `FnRef` it ends in (loft#1606).  Every other snapshot keeps its statement's scope.
+  closure_record = scope_fn::name(f, v).starts_with("___clos_");
+  scope_scan::set_scope_of(s, disp, if closure_record { 1 } else { s.scope });
+  s.var_order += [disp];
+  if closure_record {
+    s.lift_vars += [disp];
+  }
+  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
+  snapshot = ir::NdInsert { items: [
+    ir::NdCall { def_nr: s.ops.database, args: [ir::NdVar { n: disp }, ir::NdInt { n: kt }] },
+    ir::NdCall { def_nr: s.ops.copy_record, args: [ir::NdVar { n: v }, ir::NdVar { n: disp }, ir::NdInt { n: kt }] }
+  ] };
+  take = ir::NdIf { cond: live, t: snapshot, f: ir::NdNull };
+  flag = scope_scan::get(s.handed_off, v);
+  if flag >= 0 {
+    take = ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: take };
+  }
+  post: vector<ir::Node> = [];
+  hook = drop_hook(s, b, f, disp);
+  if hook != null {
+    post += [hook!];
+  }
+  post += [ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: disp }] }];
+  post += [scope_fn::v_set(disp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+  PrePost { some: true, pre: [scope_fn::v_set(disp, ir::NdNull), take], post: post, waits: false }
 }
 
 // port: drops.rs fn in_place_rebuild — `OpDatabase(v, tp)` on a local already in scope (also
@@ -342,8 +419,45 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   if len(scope_scan::list_of(s.vector_call_buffers, ov)) == 0 {
     return no_pre_post();
   }
-  scope_scan::refuse(s, "drops::vector_call_rebind: a vector of droppable elements rebound from a call");
-  no_pre_post()
+  // The value can live in any call buffer of its type (a call that reads its own destination
+  // rotates two, `OpPutRef`), so every one of them is asked.
+  want = "{scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)))}";
+  buffers: vector<integer> = [];
+  for x in 0..scope_fn::count(f) {
+    if scope_fn::name(f, x).starts_with("__ref_") && scope_scan::in_scope(s, x) && "{scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, x)))}" == want {
+      buffers += [x];
+    }
+  }
+  if len(buffers) == 0 {
+    return no_pre_post();
+  }
+  rhs = match scope_fn::unspan(stmt) { NdSet { inner } => inner, _ => ir::NdNull };
+  incoming = scope_backings::call_buffer_of(rhs, f);
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__vdisp_{s.lift_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  s.var_order += [tmp];
+  pre: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+  for bf in buffers {
+    take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
+    if bf == incoming {
+      take += [scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+    }
+    pre += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: bf }] }, t: ir::NdNull, f: ir::NdInsert { items: take } }];
+  }
+  post: vector<ir::Node> = [];
+  // A detached buffer is handed back the store its callee minted instead.
+  if incoming >= 0 {
+    post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: incoming }] }, t: scope_fn::v_set(incoming, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] }), f: ir::NdNull }];
+  }
+  post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: tmp }] }, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: tmp }] }, f: ir::NdNull }];
+  for bf in buffers {
+    post += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bf }, ir::NdVar { n: tmp }] }, t: ir::NdNull, f: scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }];
+  }
+  post += [free_ref(s, tmp)];
+  post += [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+  PrePost { some: true, pre: pre, post: post, waits: false }
 }
 
 // port: drops.rs fn promoted_vector_refill — `@FR-H-Drop` for a vector local promoted onto the
@@ -352,11 +466,15 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
 // set where the statement is a clear its literal fills after.
 pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
   v = -1;
+  waits = false;
   match scope_fn::unspan(stmt) {
     NdSet { var } => { v = scope_scan::mapped(s, var); },
     NdCall { def_nr, args } => if def_nr == s.ops.clear_vector && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
-        NdVar { n } => { v = n; },
+        NdVar { n } => {
+          v = n;
+          waits = true;
+        },
         _ => { return no_pre_post(); }
       }
     },
@@ -376,6 +494,24 @@ pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::No
     s.promoted_filled += [v];
     return no_pre_post();
   }
-  scope_scan::refuse(s, "drops::promoted_vector_refill: a promoted vector of droppable elements refilled");
-  no_pre_post()
+  elem = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner } => own::heap_def_nr(inner), _ => null };
+  if elem == null {
+    return no_pre_post();
+  }
+  elem_kt = b.data.definitions[elem!]!.known_type;
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__vsnap_{s.lift_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  s.var_order += [tmp];
+  pre: vector<ir::Node> = [
+    scope_fn::v_set(tmp, ir::NdNull),
+    ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] }, t: ir::NdCall { def_nr: s.ops.append_vector, args: [ir::NdVar { n: tmp }, ir::NdVar { n: v }, ir::NdInt { n: elem_kt }] }, f: ir::NdNull }
+  ];
+  post: vector<ir::Node> = [
+    ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: tmp }] }, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: tmp }] }, f: ir::NdNull },
+    free_ref(s, tmp),
+    scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+  ];
+  PrePost { some: true, pre: pre, post: post, waits: waits }
 }

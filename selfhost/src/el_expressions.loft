@@ -122,8 +122,9 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
 pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   vars.body = body;
   result = el::def(e, e.context).returned[0];
+  place_ret = el::def(e, e.context).returned_ref;
   vars.boxed_tail = -1;
-  if match el_types::base(result) { TyReference { n: rn } => starts_with(el::def(e, rn).name, "__tuple<"), _ => false } {
+  if !place_ret && match el_types::base(result) { TyReference { n: rn } => starts_with(el::def(e, rn).name, "__tuple<"), _ => false } {
     match e.p.nodes[body] {
       SBlock { stmts } => {
         if len(stmts) > 0 {
@@ -234,7 +235,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // pass 2 binds only where pass 1 did (the attribute it minted).
   // The `___tret_N` a `return` at the tail was bound to: what the body then answers.
   ret_bound = -1;
-  if el_types::base(result) is TyText && el::def(e, e.context).def_type != el::DT_GENERIC && (e.first_pass || def_has_tret_attr(el::def(e, e.context))) {
+  if !place_ret && el_types::base(result) is TyText && el::def(e, e.context).def_type != el::DT_GENERIC && (e.first_pass || def_has_tret_attr(el::def(e, e.context))) {
     match b.code {
       NdBlock { block } => {
         bl = block[0];
@@ -265,7 +266,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   tret_made = false;
   match b.code { NdBlock { block } => { tret_made = len(block[0].operators) > 0 && match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => starts_with(el_vars::name_of(vars, n), "___tret_"), _ => false }; }, _ => {} }
   dd = el::def(e, e.context);
-  if !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && !starts_with(dd.name, "n___lambda_") && (e.first_pass || def_has_attr_prefix(dd, "___acc")) {
+  if !place_ret && !tret_made && el_types::base(result) is TyText && dd.def_type != el::DT_GENERIC && (e.first_pass || def_has_attr_prefix(dd, "___acc")) {
     match b.code {
       NdBlock { block } => {
         bl = block[0];
@@ -344,7 +345,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     },
     _ => {}
   }
-  text_return(e, vars, tt);
+  if !place_ret {
+    text_return(e, vars, tt);
+  }
   code = b.code;
   // `block_result` converts the tail to `result`, the declared return as this pass met it —
   // on the second pass the borrows the first gathered, by number (a promoted local's by its
@@ -372,7 +375,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `rewrite_tail_tuple_with_work_ref`: a function answering a boxed tuple builds its tail's
   // tuple literal into a work ref of the `__tuple<…>` record (`synthetic_tuple_return`): a
   // record member copied into its slot, a scalar set.  Any other tail is refused by name.
-  btd = match el_types::base(result) { TyReference { n: bn } => if starts_with(el::def(e, bn).name, "__tuple<") { bn } else { -1 }, _ => -1 };
+  btd = if place_ret { -1 } else { match el_types::base(result) { TyReference { n: bn } => if starts_with(el::def(e, bn).name, "__tuple<") { bn } else { -1 }, _ => -1 } };
   // (A tail CALL answering the same boxed tuple is delivered as a record's tail call is: the
   // buffer renamed onto the one handed to it, `ref_return`'s `Rename`.)
   btail_syn = el_ex_deliver::tail_syntax(e, vars.body);
@@ -411,7 +414,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   rb = if btd >= 0 { -1 } else { el_vars::var(vars, "__retbuf") };
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
-  lambda = starts_with(el::def(e, e.context).name, "n___lambda_");
+  lambda = !place_ret && starts_with(el::def(e, e.context).name, "n___lambda_");
   if rb < 0 && e.first_pass && el_types::base(result) is TyReference && lambda {
     r0 = el::def(e, e.context).returned[0];
     ds = el_types::deps(r0);
@@ -506,6 +509,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if lambda && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector && !(result is TyOptional) {
     chained = el_ex_deliver::lambda_call_chain(e, vars, code, rb, result);
     code = if chained != null { chained! } else { el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result) };
+  } else if lambda && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector && result is TyOptional {
+    // (A `vector<T>?` lambda's literal tail is copied into its late buffer the same way.)
+    code = el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result);
   }
   // A nullable vector a CALL answers at the tail (`fn(k) -> vector<integer>? { g(k) }`): Rust
   // renames the buffer onto the call's work ref (`__ref_N` the hidden parameter, the result
@@ -653,9 +659,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // A lambda with no buffer yet whose vector tail is a buffered call grows one (`Grow`).  Not
   // for a `vector<T>?` result: Rust's ladder answers `AwaitReservedBuffer` there, the call left
   // building into its own `__ref_N`.
-  if rb < 0 && e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) {
+  if !place_ret && rb < 0 && e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) {
     el_ex_deliver::lambda_grow(e, vars, code, result);
-  } else if rb < 0 && !e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) && e.declared_lambdas.contains(el::def(e, e.context).name) {
+  } else if !place_ret && rb < 0 && !e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) && e.declared_lambdas.contains(el::def(e, e.context).name) {
     code = el_ex_deliver::grown_tail(e, vars, code);
   }
   // A vector result has its own delivery; the record delivery below does not apply to it.
@@ -1985,6 +1991,12 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       if len([for ec in e.captures if ec.name == nm { 1 }]) > 0 {
         continue;
       }
+      // `@FR-L-CapWrite` (`classify_text_dep`, loft#2297): a text LOCAL a closure writes is boxed
+      // into a cell, the one place both the frame and the closure write; as the hidden `&text`
+      // buffer it would stay unboxed, so it stays a local, delivered by copy (`SkipOwnedLocal`).
+      if !vars.vars[v].argument && len([for sb in el::def(e, d).scalars_to_box if sb.name == nm { 1 }]) > 0 {
+        continue;
+      }
       // `@FR-R-TextBorrow` (`classify_text_dep`'s loop arm): a `for` loop's own variable stays a
       // local, delivered by copy — promoted to the caller's buffer it would be copied into on
       // every turn, where left a local it borrows each element of the walked vector.
@@ -1998,6 +2010,11 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       // first pass promoted it — its number follows the pool, not the role — and another
       // compiler temp only where the first pass published no hidden text buffer.)
       if !e.first_pass && (starts_with(nm, "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && ((pa.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa }]) > 0) {
+        continue;
+      }
+      // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
+      // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
+      if e.first_pass && starts_with(el::def(e, d).name, "n___lambda_") && starts_with(nm, "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
         continue;
       }
       na = el::attribute(nm, stack);
@@ -3405,6 +3422,23 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
         }
         bl.operators = ops;
       }
+      // `Parser::own_fresh_binds`, last: each owner a fresh bind takes declared null at the top.
+      // (Done here, on the block's operators: rebinding `code` from a call over it is a native
+      // double free, loft#2680's class.)
+      if !e.first_pass && has_fresh_bind_site(e, vars, ir::NdBlock { block: [bl] }) {
+        fowners: vector<integer> = [];
+        fops: vector<ir::Node> = [];
+        for fop in bl.operators {
+          fops += [fresh_bind_sites(e, vars, fop, fowners)];
+        }
+        // (Inserted at the front in reverse: the first owner's null comes first.)
+        for fwi in 0..len(fowners) {
+          fw = fowners[len(fowners) - 1 - fwi]!;
+          el_vars::mark_inline(vars, fw, "own_fresh_binds");
+          fops = [el_ir::v_set(fw, ir::NdNull)] + fops;
+        }
+        bl.operators = fops;
+      }
       ir::NdBlock { block: [bl] }
     },
     _ => code
@@ -3500,5 +3534,82 @@ fn tail_view_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
   tw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
   if !senum && tw != el_ex_null::return_buffer(e, vars) {
     el_vars::unregister_work_ref(vars, tw);
+  }
+}
+
+// `Parser::own_fresh_binds`' rewrite (run at the end of `finish_body`): each bind of a vector
+// local that borrows a store to a call whose vector answer borrows nothing (a native's fresh
+// vector) is given an owner, a `__ref_p2_N` the call is held in (`owned_fresh_bind`), declared
+// null and inline at the frame's top — numbered after every variable the body made.  A call
+// handed a caller's hidden buffer delivers into it and is no such site.
+fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<integer>) -> ir::Node {
+  match n {
+    NdSet { var: p, inner } => {
+      match el_ir::unspan(inner) {
+        NdCall { def_nr: d, args: cargs } => {
+          hidden = len([for a in cargs if match el_ir::unspan(a) { NdVar { n: b } => b >= 0 && b < len(vars.vars) && vars.vars[b].caller_hidden_buf, _ => false } { 1 }]) > 0;
+          pt = el_vars::tp(vars, p);
+          rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
+            elm = match el_types::base(rt) { TyVector { inner: ri } => ri, _ => ir::TyVoid };
+            w = el_vars::work_ref_p2(vars, ir::TyVector { inner: elm, dep: [] });
+            owners += [w];
+            return ir::NdSet { var: p, inner: el_ir::v_block([el_ir::v_set(w, inner), ir::NdVar { n: w }], el_types::with_deps(rt, [w]), "owned_fresh_bind") };
+          }
+        },
+        _ => {}
+      }
+      ir::NdSet { var: p, inner: fresh_bind_sites(e, vars, inner, owners) }
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fresh_bind_sites(e, vars, inner, owners) },
+    NdIf { cond, t, f } => ir::NdIf { cond: fresh_bind_sites(e, vars, cond, owners), t: fresh_bind_sites(e, vars, t, owners), f: fresh_bind_sites(e, vars, f, owners) },
+    NdBlock { block } => {
+      bl = block[0];
+      bops: vector<ir::Node> = [];
+      for o in block[0].operators {
+        bops += [fresh_bind_sites(e, vars, o, owners)];
+      }
+      bl.operators = bops;
+      bl.result = [for br in block[0].result { br }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      lops: vector<ir::Node> = [];
+      for o in block[0].operators {
+        lops += [fresh_bind_sites(e, vars, o, owners)];
+      }
+      bl.operators = lops;
+      bl.result = [for lr in block[0].result { lr }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { fresh_bind_sites(e, vars, it, owners) }] },
+    _ => n
+  }
+}
+
+// Does the body hold a bind `own_fresh_binds` gives an owner?
+fn has_fresh_bind_site(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSet { var: p, inner } => {
+      match el_ir::unspan(inner) {
+        NdCall { def_nr: d, args: cargs } => {
+          hidden = len([for a in cargs if match el_ir::unspan(a) { NdVar { n: b } => b >= 0 && b < len(vars.vars) && vars.vars[b].caller_hidden_buf, _ => false } { 1 }]) > 0;
+          pt = el_vars::tp(vars, p);
+          rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
+            return true;
+          }
+        },
+        _ => {}
+      }
+      has_fresh_bind_site(e, vars, inner)
+    },
+    NdSpan { inner } => has_fresh_bind_site(e, vars, inner),
+    NdIf { cond, t, f } => has_fresh_bind_site(e, vars, cond) || has_fresh_bind_site(e, vars, t) || has_fresh_bind_site(e, vars, f),
+    NdBlock { block } => { for o in block[0].operators { if has_fresh_bind_site(e, vars, o) { return true; } } false },
+    NdLoop { block } => { for o in block[0].operators { if has_fresh_bind_site(e, vars, o) { return true; } } false },
+    NdInsert { items } => { for it in items { if has_fresh_bind_site(e, vars, it) { return true; } } false },
+    _ => false
   }
 }

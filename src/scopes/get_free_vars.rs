@@ -545,12 +545,32 @@ impl Scopes<'_> {
                 // A record whose link delivery the frame decides at run time
                 // (`@FR-L-CapKeep`) stands down above where the caller holds it, and is
                 // released here on the runs that did not deliver it.
+                // A returned ARGUMENT — the local renamed onto the caller's return buffer —
+                // collects the deps of every value the body ever binds to it, so at an exit
+                // ahead of the bind that made it view `v` it names `v` without holding it.
+                // There the store identity decides: `v` is freed unless it is what the buffer
+                // holds now (loft#2684: `return w` copied `w` into the buffer the tail later
+                // rebinds from `with_children(w, …)`, and `w`'s copy leaked on that exit).
+                let promoted_holds_v = ret_var != u16::MAX
+                    && function.tp(ret_var).depend().contains(&v)
+                    && !owns_text_copy(function, ret_var);
+                // The return sources that name `v` in their deps: when every one is such an
+                // argument (and the returned variable is one too, or names nothing), the
+                // returned store is told from `v`'s by identity at the exit.
+                let backing_sources: Vec<u16> = return_sources
+                    .iter()
+                    .copied()
+                    .filter(|&src| src != v && function.tp(src).depend().contains(&v))
+                    .collect();
+                let promoted_by_identity = crate::keys::promoted_return_identity_free()
+                    && ret_var != u16::MAX
+                    && function.is_argument(ret_var)
+                    && (promoted_holds_v || backing_sources.contains(&ret_var))
+                    && backing_sources.iter().all(|&src| src == ret_var);
                 let leaves_frame = ret_borrows_v
-                    || backs_return_source
+                    || backs_return_source && !promoted_by_identity
                     || (link_delivered.contains(&v) && !self.closure_keep.decides_link(v))
-                    || ret_var != u16::MAX
-                        && function.tp(ret_var).depend().contains(&v)
-                        && !owns_text_copy(function, ret_var)
+                    || promoted_holds_v && !promoted_by_identity
                     // …and a CLOSURE RECORD this return delivers.  `ret_borrows_v` decodes the
                     // declared return's `CalleeFrame` note, and that note is published once per
                     // lambda and OVERWRITTEN — so where a function builds more than one it names
@@ -702,6 +722,21 @@ impl Scopes<'_> {
                     && !function.is_skip_free(v)
                     && !self.free_transferred.contains(&v)
                     && !captured_ref;
+                // The identity-decided release of a local the returned argument may hold
+                // (`promoted_by_identity` above): `OpFreeRefIfDistinct(v, ret)` frees it on the
+                // exits where the buffer holds another store.  @FR-O-Buffer @FR-H-FreeAll
+                // A work-ref the returned argument names keeps the suppression it had.
+                let emit = if emit && promoted_by_identity {
+                    if !is_work_ref {
+                        ls.push(Value::Call(
+                            data.def_nr("OpFreeRefIfDistinct"),
+                            vec![Value::Var(v), Value::Var(ret_var)],
+                        ));
+                    }
+                    false
+                } else {
+                    emit
+                };
                 // @FR-L-CapOwn, loft#1464 — the release the frame just gave up is taken over by
                 // a cascade that runs only if the closure BUILD executes.  The suppression is a
                 // static fact about the function; the cascade is a per-RUN one, and where the
@@ -1452,7 +1487,7 @@ impl Scopes<'_> {
             guarded.append(&mut ls);
             ls = guarded;
         }
-        self.pair_literal_buffers(&mut ls, data, function);
+        self.pair_literal_buffers(&mut ls, data, function, return_sources);
         ls
     }
 
@@ -1464,7 +1499,18 @@ impl Scopes<'_> {
     /// sweep does not free keeps the buffer's plain free: that is then the store's only release
     /// (a captured local, one with no free of its own — loft#1317's measurements).
     /// `LOFT_NO_LITERAL_BUFFER_PAIR=1` keeps every buffer's plain free.
-    fn pair_literal_buffers(&mut self, ls: &mut Vec<Value>, data: &Data, function: &Function) {
+    ///
+    /// `returned` is this exit's return sources: a local among them is released by the return
+    /// itself — handed to the caller, or freed by identity against the value returned after
+    /// this sweep (`free_vars`' join leg) — so it holds no free in `ls` and still releases
+    /// what it names on this path.
+    fn pair_literal_buffers(
+        &mut self,
+        ls: &mut Vec<Value>,
+        data: &Data,
+        function: &Function,
+        returned: &HashSet<u16>,
+    ) {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *OFF.get_or_init(|| std::env::var("LOFT_NO_LITERAL_BUFFER_PAIR").is_ok_and(|v| v != "0"))
             || self.literal_buffer.is_empty()
@@ -1516,11 +1562,7 @@ impl Scopes<'_> {
                         Some(Value::Var(b)) if *d == free || guarded_by_adopter(args, *b) => self
                             .literal_buffer
                             .get(b)
-                            .filter(|&&w| {
-                                w != *b
-                                    && (ls.iter().any(|op| frees(op, w))
-                                        || rebound_params.contains(&w))
-                            })
+                            .filter(|&&w| w != *b)
                             .map(|&w| (*b, w)),
                         _ => None,
                     }
@@ -1531,7 +1573,22 @@ impl Scopes<'_> {
                 i += 1;
                 continue;
             };
-            ls.remove(i);
+            let released_here = ls.iter().any(|op| frees(op, w)) || rebound_params.contains(&w);
+            // `@FR-H-FreeTwice`, `@FR-O-Owner` — a RETURN SOURCE of this exit is released by
+            // the return, not by this sweep, so it holds no free here; it still releases on
+            // every path what it names, and only the disarm below applies to it.  Read as
+            // unreleased, `x = id(P { … }); x = mk(…); alt(x) ?? x` kept the buffer's guarded
+            // free keyed on `x`, and the rebind and the buffer both released the literal's store
+            // (a double free on `--native`; the interpreter's early displaced free let the next
+            // mint reuse the number, so its guard declined by luck).
+            // `LOFT_NO_RETURNED_ADOPTER_DISARM=1` keeps that buffer's free.
+            let returned_adopter = !released_here
+                && returned.contains(&w)
+                && !crate::keys::returned_adopter_disarm_off();
+            if !released_here && !returned_adopter {
+                i += 1;
+                continue;
+            }
             // `@FR-H-FreeTwice` — an OWNING local assigned more than once releases the
             // buffer's store on every path: its rebind's displaced free where it moved on, its
             // own free here where it did not.  Paired, the buffer freed it a second time once
@@ -1556,9 +1613,16 @@ impl Scopes<'_> {
                 || (function.is_argument(w) && rebound_params.contains(&w))
                 || (self.late_owners.contains(&w) && !crate::keys::late_owner_disarm_off());
             if multi && owner && !rebound_adopter_disarm_off() {
+                ls.remove(i);
                 self.adopter_released.insert(b);
                 continue;
             }
+            if returned_adopter {
+                // Not disarmed: the buffer's guard against the returned local stands as it was.
+                i += 1;
+                continue;
+            }
+            ls.remove(i);
             let mentions = |op: &Value| {
                 let mut hit = false;
                 op.walk(&mut |n| {

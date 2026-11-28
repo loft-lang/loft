@@ -205,7 +205,7 @@ fn write_type(stores: &mut Stores, slot: &Record, ty: &Type) {
             type_list(stores, slot, ds::TYFUNC_ARGS, args);
             type_child_rec(stores, slot, ds::TYFUNC_RESULT, result);
             dep_list(stores, slot, ds::TYFUNC_DEP, dep);
-            slot.set_field_int(stores, ds::TYFUNC_CONSTS, i64::from(consts.bits()));
+            slot.set_field_int(stores, ds::TYFUNC_CONSTS, consts.encode_i64());
         }
         Type::Rewritten(inner) => {
             slot.set_discriminant(stores, ds::TY_REWRITTEN);
@@ -406,6 +406,10 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
         }
+        let owners = r.field_recvec(ds::VAR_JOIN_OWNERS, ds::INT_STRIDE);
+        for d in f.join_owners(i as u16) {
+            owners.push(stores).set_field_int(stores, 0, i64::from(*d));
+        }
     }
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
     // into a HashMap and the JSON oracle re-sorts on emit.
@@ -492,6 +496,7 @@ fn write_definition(
     r.set_field_str(stores, ds::DEF_RETURNED_FACT, &d.returned_fact.encode()); // @PLN187
     r.set_field_str(stores, ds::DEF_NO_PREFILL, &d.no_prefill.encode()); // @FR-R-CompleteWrite
     r.set_field_bool(stores, ds::DEF_RETURNED_CONST, d.returned_const); // @FR-Const-Foreign
+    r.set_field_bool(stores, ds::DEF_RETURNED_REF, d.returned_ref); // @FR-B-RefType-Return
     r.set_field_int(stores, ds::DEF_CLOSURE_RECORD, i64::from(d.closure_record));
     name_list(stores, r, ds::DEF_MUTATED_CAPTURES, &d.mutated_captures);
     name_list(stores, r, ds::DEF_SCALARS_TO_BOX, &d.scalars_to_box);

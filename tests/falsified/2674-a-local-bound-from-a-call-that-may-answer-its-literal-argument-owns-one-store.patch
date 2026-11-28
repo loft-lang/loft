@@ -2,8 +2,8 @@ diff --git a/src/keys.rs b/src/keys.rs
 index 2e7d80e650..bf9fcca7a9 100644
 --- a/src/keys.rs
 +++ b/src/keys.rs
-@@ -3341,24 +3341,6 @@ pub fn arm_frees_param_deps() -> bool {
-     *ON.get_or_init(|| env_set("LOFT_ARM_FREES_PARAM_DEPS"))
+@@ -3405,24 +3405,6 @@ pub fn split_join_statement_scope() -> bool {
+     *ON.get_or_init(|| !env_set("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE"))
  }
  
 -/// `LOFT_NO_DELIVERED_EVERY_RETURN=1` — a callee whose TAIL hands its parameter back counts as
@@ -31,33 +31,33 @@ diff --git a/src/scopes/backings.rs b/src/scopes/backings.rs
 index 4e86da5986..ad09f8fdbd 100644
 --- a/src/scopes/backings.rs
 +++ b/src/scopes/backings.rs
-@@ -252,26 +252,6 @@ pub(super) fn delivered_work_ref(rhs: &Value, function: &Function, data: &Data)
-         let Value::Var(returned) = body else {
-             return None;
-         };
--        // loft#2674 — and EVERY return hands that parameter back.  A callee whose tail does but
--        // which leaves earlier with a record of its own (`if p.v > 3 { return P { … }; } p`)
--        // answers the construction on some runs only, so the binding cannot adopt the
--        // construction's store: read as delivered, the bind stayed the plain adopt, the run
--        // that answered the fresh record left the construction's store to nobody, and the
--        // interpreter read the other run's answer out of a released store (`0`).
--        // `LOFT_NO_DELIVERED_EVERY_RETURN=1` reads the tail alone again.
--        if crate::keys::delivered_every_return() {
--            let mut other_return = false;
--            def.code.walk(&mut |n| {
--                if let Value::Return(r) = n
--                    && !matches!(r.unspan(), Value::Var(x) if x == returned)
--                {
--                    other_return = true;
--                }
--            });
--            if other_return {
--                return None;
+@@ -298,26 +298,6 @@ pub(super) fn handed_back_arg<'a>(rhs: &'a Value, data: &Data) -> Option<&'a Val
+     let Value::Var(returned) = body else {
+         return None;
+     };
+-    // loft#2674 — and EVERY return hands that parameter back.  A callee whose tail does but
+-    // which leaves earlier with a record of its own (`if p.v > 3 { return P { … }; } p`)
+-    // answers the construction on some runs only, so the binding cannot adopt the
+-    // construction's store: read as delivered, the bind stayed the plain adopt, the run
+-    // that answered the fresh record left the construction's store to nobody, and the
+-    // interpreter read the other run's answer out of a released store (`0`).
+-    // `LOFT_NO_DELIVERED_EVERY_RETURN=1` reads the tail alone again.
+-    if crate::keys::delivered_every_return() {
+-        let mut other_return = false;
+-        def.code.walk(&mut |n| {
+-            if let Value::Return(r) = n
+-                && !matches!(r.unspan(), Value::Var(x) if x == returned)
+-            {
+-                other_return = true;
 -            }
+-        });
+-        if other_return {
+-            return None;
 -        }
-         // The argument is the construction itself while the scan reads it — its block, whose
-         // tail is the work-ref — or, once lifted, that work-ref by name.
-         def.returned.depend().iter().find_map(|&k| {
+-    }
+     def.returned.depend().iter().find_map(|&k| {
+         if k != *returned
+             || def
 diff --git a/src/scopes/scan.rs b/src/scopes/scan.rs
 index 9a19baef3c..5e4d5b619c 100644
 --- a/src/scopes/scan.rs

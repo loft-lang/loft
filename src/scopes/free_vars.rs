@@ -667,7 +667,7 @@ impl Scopes<'_> {
             tp,
             ret_var,
             &Delivered {
-                sources: return_sources,
+                sources: return_sources.clone(),
                 arm_dropped,
                 moved_out,
             },
@@ -842,6 +842,27 @@ impl Scopes<'_> {
                     ),
                     _ => free,
                 });
+            }
+            // `@FR-O-Witness`, loft#2691 — a WITNESSED source of the join is never freed through
+            // itself, so the suppression above skipped its release wholesale, as if it were what
+            // the return hands out on every run: `alt(x) ?? x` answering `alt`'s fresh record left
+            // `x`'s own copy owned by nobody.  Its witness releases it wherever the value
+            // returned is another store.
+            let mut witnessed: Vec<(u16, u16)> = return_sources
+                .iter()
+                .filter_map(|&s| self.owner_witness.get(&s).map(|&w| (s, w)))
+                .collect();
+            witnessed.sort_unstable();
+            for (src, w) in witnessed {
+                result.push(v_if(
+                    Value::Call(distinct, vec![Value::Var(w), Value::Var(tmp)]),
+                    super::witness::release_witness(
+                        w,
+                        self.witness_hook(function, data, src, w),
+                        data,
+                    ),
+                    Value::Null,
+                ));
             }
             // A rebound parameter's own store (distinct from the one the caller handed, which
             // its entry witness names) is released unless it is the value returned.
@@ -1357,14 +1378,25 @@ impl Scopes<'_> {
                     && (crate::parser::vectors::is_collection(function.tp(ret_var))
                         || function.is_argument(ret_var))
                     && return_has_null_arm(expr, data.def_nr("OpNullRefSentinel"));
+                let wrap_ret_var = |v: u16, func: &Function| -> Value {
+                    if data.def(self.d_nr).returned_ref
+                        && (v as usize) < func.count() as usize
+                        && matches!(func.tp(v).base(), Type::RefVar(_))
+                    {
+                        Value::Call(data.def_nr("OpVarRef"), vec![Value::Var(v)])
+                    } else {
+                        Value::Var(v)
+                    }
+                };
                 if null_arm_needs_the_value {
                     self.ret_temp_counter += 1;
                     let name = format!("__ret_tail_{}", self.ret_temp_counter);
                     let tmp = function.add_temp_var(&name, tp);
+                    let wrapped = wrap_ret_var(tmp, function);
                     ls.splice(0..1, self.bind_return_temp(tmp, expr, function, data));
-                    ls.push(Value::Return(Box::new(Value::Var(tmp))));
+                    ls.push(Value::Return(Box::new(wrapped)));
                 } else if ret_var != u16::MAX {
-                    ls.push(Value::Return(Box::new(Value::Var(ret_var))));
+                    ls.push(Value::Return(Box::new(wrap_ret_var(ret_var, function))));
                 } else if frees_follow
                     && *tp != Type::Void
                     && !expr_is_terminal
@@ -1429,8 +1461,9 @@ impl Scopes<'_> {
                     self.ret_temp_counter += 1;
                     let name = format!("__ret_tail_{}", self.ret_temp_counter);
                     let tmp = function.add_temp_var(&name, tp);
+                    let wrapped = wrap_ret_var(tmp, function);
                     ls.splice(0..1, self.bind_return_temp(tmp, expr, function, data));
-                    ls.push(Value::Return(Box::new(Value::Var(tmp))));
+                    ls.push(Value::Return(Box::new(wrapped)));
                 } else {
                     ls.push(Value::Return(Box::new(Value::Null)));
                 }

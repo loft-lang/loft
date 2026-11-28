@@ -2,10 +2,10 @@ diff --git a/src/opt/loop_record.rs b/src/opt/loop_record.rs
 index 45d140e7a..cd707e80f 100644
 --- a/src/opt/loop_record.rs
 +++ b/src/opt/loop_record.rs
-@@ -278,7 +278,7 @@ fn rewrite(
-                 hoisted.insert(*r, scope);
+@@ -286,7 +286,7 @@ fn rewrite(
+             if !mine.is_empty() {
+                 kept.push((out.len() - 1, mine.clone()));
              }
-             statement(stmt, scope, recs, ops, &mut out);
 -            for r in &mine {
 +            for r in mine.iter().filter(|_| false) {
                  out.push(Value::Call(ops.free_ref, vec![Value::Var(*r)]));

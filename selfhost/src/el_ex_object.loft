@@ -252,6 +252,17 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   // `build_vector_list`: each element made once every item is read — a record item's copy minted
   // here, after the items' own buffers (a call's), as Rust numbers them.
   if e.first_pass {
+    // (A named function item mints its `__fn_ref_tmp` on this pass too, as Rust's
+    // `fn_ref_slot_dnr` does: numbered before what follows the literal.)
+    if el_types::base(inner) is TyFunction {
+      for fx in xs {
+        if !built[fx#index] && el_ir::unspan(fx.code) is NdInt {
+          ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(inner), []));
+          el_vars::set_defined(vars, ftmp);
+          el_vars::set_skip_free(vars, ftmp, "fn_ref_slot_dnr");
+        }
+      }
+    }
     xs = [];
   }
   for x in xs {
@@ -299,6 +310,25 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         return null;
       }
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + fill!;
+      out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyFunction && match el_ir::unspan(x.code) { NdVar { n: fpv } => el_types::base(el_vars::tp(vars, fpv)) is TyFunction, _ => false } {
+      // A function-value local is pushed as its own projection (`OpPushInt4`, `FnRefDnr`).
+      fpn = match el_ir::unspan(x.code) { NdVar { n: fpv2 } => fpv2, _ => -1 };
+      out += [el_ir::cl(e, "OpPushInt4", [el_ir::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), ir::NdFnRefDnr { n: fpn }])];
+    } else if el_types::base(inner) is TyFunction {
+      // A named function item is its four-byte number in the element made for it, bound to a
+      // `__fn_ref_tmp` first (`fn_number_write`).
+      at = ir::NdVar { n: elm };
+      fw = fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, inner);
+      if fw == null {
+        el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
+        return null;
+      }
+      out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+      match fw! {
+        NdBlock { block: fwb } => { out += fwb[0].operators; },
+        _ => { out += [fw!]; }
+      }
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else {
       el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
@@ -1275,8 +1305,34 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   match place {
     NdVar { n } => { t = el_types::with_deps(t, [n]); },
     _ => {
-      el::refuse(e, "a field of a struct enum read off something other than a local");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      // (A field's or an element's value — `v[0].x` — is read where it lies when every variant
+      // lays the field out at one offset: one read of the place, a view of its root.  A field
+      // only some variants declare, or at several offsets, reads the place again per test: not
+      // carried.)
+      proot = place_root(e, place);
+      // `(N-Chain)`'s per-link `?` (`e?.n`) is `(N-Default)`: the value, or the type's empty record
+      // where it is absent — no place, so it is read once, at the first declaring variant's
+      // offset, its tag unchecked (`advice[variant-field-unchecked]` says so).
+      // (On the first pass the discharge is not built yet: its receiver reads as no code.)
+      ndefault = match place { NdIf { f: ndf } => match el_ir::unspan(ndf) { NdBlock { block: ndb } => ndb[0].name == "EnumUnitLit", _ => false }, NdNull => e.first_pass, _ => false };
+      if ndefault {
+        if e.first_pass {
+          return ex(ir::NdNull, t);
+        }
+        // (The value read borrows the record the present arm names.)
+        nroot = match place { NdIf { t: ndt } => place_root(e, el_ir::unspan(ndt)), _ => -1 };
+        if nroot >= 0 {
+          t = el_types::with_deps(t, [nroot]);
+        }
+        return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
+      }
+      uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
+      slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
+      if proot < 0 || !uniform || !slot_read {
+        el::refuse(e, "a field of a struct enum read off something other than a local");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      t = el_types::with_deps(t, [proot]);
     }
   }
   if e.first_pass {
@@ -1675,7 +1731,15 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     if el_trace::on() {
       el_trace::state(e, vars, "arg", aat, ae!);
     }
+    // (A short lambda handed to a function value takes the parameter's `fn(…)` type, as one
+    // handed to a function does — `hint_lambda`.)
+    lpt = el_types::base(pts[len(given)] ?? ir::TyVoid);
+    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, _ => false } {
+      vars.lambda_node = ae!;
+      vars.lambda_hint = lpt;
+    }
     x = el_ex_assign::expression(e, vars, ae!);
+    vars.lambda_node = -1;
     given += [x];
     if e.first_pass {
       continue;
@@ -3725,7 +3789,18 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
 pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1) -> integer {
   // A standard-library operator called by its name (`OpAbsInt(x)`) is registered under it
   // (`Data::add_op`).
+  // (…unless the receiver's type declares a method of that name, `fn OpNot(self: D)`: that is
+  // `t_1D_OpNot`, which `OpNot(a)` and `a.OpNot()` both reach — `Data::candidates`.)
   if len(name) >= 3 && starts_with(name, "Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z" {
+    ofirst = match receiver { TyRefVar { inner } => inner, _ => receiver };
+    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { type_def_nr(e, ofirst) };
+    if otn >= 0 {
+      otd = el::def(e, otn).name;
+      om = look(e, source, "t_{len(otd)}{otd}_{name}");
+      if om >= 0 && receives(e, om, otn) {
+        return om;
+      }
+    }
     op = look(e, source, name);
     if op >= 0 {
       return op;

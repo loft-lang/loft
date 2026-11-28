@@ -1805,6 +1805,41 @@ pub fn arm_scope_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
 }
 
+/// `@FR-O-Buffer` in the C writer's joined rebind (loft#2686): a promoted return buffer — an
+/// argument — frees the store it displaces only with its entry witness and never the store the
+/// caller handed, as the bytecode writer's `re_bind` and the C writer's `displacing_rebind` do —
+/// **DEFAULT ON**, `--native`.  Opt OUT with `LOFT_NO_C_JOIN_ENTRY_GUARD`: the joined rebind
+/// frees it bare again and a buffer rebound from a call that may answer its argument releases
+/// the caller's store, which the caller frees a second time (`LOFT_STRICT_STORES=1`).
+pub fn c_join_entry_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_C_JOIN_ENTRY_GUARD"))
+}
+
+/// `@FR-O-Buffer` at an exit that answers the promoted local (loft#2684): a local the
+/// returned ARGUMENT — the local renamed onto the caller's return buffer — names in its deps
+/// is released by store identity, `OpFreeRefIfDistinct(local, buffer)`, where the deps alone
+/// withheld its free — **DEFAULT ON**, both backends (scope pass).  Opt OUT with
+/// `LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE`: such a local is never released at that exit again,
+/// and a copy the exit made of it leaks — the first bisect step for a double free at an exit
+/// of a function that renames its return buffer onto a local.
+pub fn promoted_return_identity_free() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE"))
+}
+
+/// `@FR-R-LoopRecord`'s return paths (loft#2681): a `return` inside the loop nest of a kept
+/// loop record frees the record first unless its own block already does — **DEFAULT ON**,
+/// both backends (an IR rewrite in `opt::loop_record`).  Opt OUT with
+/// `LOFT_NO_LOOP_RECORD_RETURN_FREE`: a `return` the source wrote ahead of the record's
+/// declaration leaves the store an earlier pass kept live again — the first bisect step for a
+/// double free at such a `return`, and the switch the suite cell's `@catches:` names.
+/// `LOFT_NATIVE_LEAK_CHECK=1` and `LOFT_OWN_ORACLE=check-records` are the falsifiers.
+pub fn loop_record_return_free_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RECORD_RETURN_FREE"))
+}
+
 /// @PLN164 B1b (`@FR-O-Buffer`, `@FR-R-Reuse`): the buffer of a call whose result a local
 /// adopts at its first bind is POOLED — minted once per activation and handed to every call,
 /// so a callee that promotes a local onto its buffer fills the caller's store instead of
@@ -3341,6 +3376,35 @@ pub fn arm_frees_param_deps() -> bool {
     *ON.get_or_init(|| env_set("LOFT_ARM_FREES_PARAM_DEPS"))
 }
 
+/// `LOFT_NO_MOVE_PER_BINDING=1` — loft#2594's move counts every bind of a NAME, as before
+/// loft#2688: a loop body's literal whose name is bound again after the loop (another binding)
+/// was moved into the loop's binding, which the later bind typed as a view, and each pass's
+/// record leaked.
+#[must_use]
+pub fn move_per_binding() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_PER_BINDING"))
+}
+
+/// `LOFT_NO_WITNESS_DELIVERED_MOVE=1` — a witnessed local that adopts the store a call delivers
+/// (`x = id(P { … })`, the callee handing its literal argument back) leaves the literal's buffer
+/// its exit free, as before loft#2689: the witness took the store too, and both released it.
+#[must_use]
+pub fn witness_delivered_move() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_WITNESS_DELIVERED_MOVE"))
+}
+
+/// `LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE=1` — a join written out per arm that starts a NEW binding
+/// of a name whose earlier binding has ended is recorded for the rescan's rewrite and declared by
+/// its arms again, as before loft#2687: the rescan split the name inside each arm, and the read
+/// after the statement found a released store (null on the interpreter, a crash natively).
+#[must_use]
+pub fn split_join_statement_scope() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE"))
+}
+
 /// `LOFT_NO_DELIVERED_EVERY_RETURN=1` — a callee whose TAIL hands its parameter back counts as
 /// delivering the construction it was handed even where an earlier `return` answers a record of
 /// its own, as before loft#2674.
@@ -3710,6 +3774,43 @@ pub fn tail_jump_frees_buffer() -> bool {
 pub fn lift_temp_view_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_LIFT_TEMP_VIEW"))
+}
+
+/// `LOFT_NO_LIFT_DELIVERED_MOVE=1` — a renamed return buffer bound from a call that hands a lifted
+/// argument back whole (`x = id(mk(n))`) leaves the lift its exit free, as before loft#2697: the
+/// buffer's rebind and the lift both release the lifted store.
+#[must_use]
+pub fn lift_delivered_move() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_DELIVERED_MOVE"))
+}
+
+/// `LOFT_NO_TEMP_HELD_VIEW=1` — a local bound from a value whose every store a compiler temp
+/// holds (`alt(x) ?? P { … }`: the `??` subject and the default's work-ref) is recorded as
+/// owning it again, as before loft#2698: a later bind of a view frees it as the displaced store
+/// and the temp frees it at exit.
+#[must_use]
+pub fn temp_held_view() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TEMP_HELD_VIEW"))
+}
+
+/// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
+/// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
+/// next pass's value reads the local (`for … { x = alt(x) ?? x }`).
+#[must_use]
+pub fn ncc_witness_handover() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_NCC_WITNESS_HANDOVER"))
+}
+
+/// `LOFT_NO_RETURNED_ADOPTER_DISARM=1` — a literal buffer whose adopter is a RETURN SOURCE of the
+/// exit, an owner assigned more than once, keeps its exit free guarded against that adopter
+/// (`Scopes::pair_literal_buffers`): the adopter's rebind and the buffer both release the store.
+#[must_use]
+pub fn returned_adopter_disarm_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RETURNED_ADOPTER_DISARM"))
 }
 
 /// `LOFT_C_NULL_FREES_ENTRY=1` — the C writer's call copy into a promoted return buffer frees the

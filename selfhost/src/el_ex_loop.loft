@@ -584,7 +584,8 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // as the inner vector's.
   pk = element_place_type(e, elem);
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
-  if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) {
+  // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself.)
+  if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
     get = el_ir::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
@@ -1936,8 +1937,15 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
       el_vars::set_var_type(vars, lv, elem);
     }
   }
+  // (`x#iter_state` is a second-pass mint: numbered after every first-pass variable, made with
+  // the walk's head — before its body, whose `x#remove` names it.)
+  state = -1;
+  if !e.first_pass {
+    state = el_vars::add_variable(vars, "{base}#iter_state", count_type(e));
+    el_vars::set_defined(vars, state);
+  }
   vars.active_loops += [lv];
-  vars.active_values += [ir::NdNull];
+  vars.active_values += [if ct is TySorted || ct is TyIndex { x.code } else { ir::NdNull }];
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
@@ -1945,9 +1953,6 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // (`x#iter_state` is a second-pass mint: numbered after every first-pass variable.)
-  state = el_vars::add_variable(vars, "{base}#iter_state", count_type(e));
-  el_vars::set_defined(vars, state);
   known = el_schema::keyed_type(e, ct);
   on = 128;
   arg = 4;

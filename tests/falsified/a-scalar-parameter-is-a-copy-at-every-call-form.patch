@@ -92,7 +92,7 @@ diff --git a/src/parser/generics.rs b/src/parser/generics.rs
 index f7d88c016b..20a3e1594f 100644
 --- a/src/parser/generics.rs
 +++ b/src/parser/generics.rs
-@@ -1439,91 +1439,6 @@ impl Parser {
+@@ -1509,91 +1509,6 @@ impl Parser {
          code.for_each_child_mut(&mut |c| self.resolve_content_eq(c, bindings));
      }
  
@@ -181,10 +181,10 @@ index f7d88c016b..20a3e1594f 100644
 -        }
 -    }
 -
-     pub(super) fn fill_monomorph_body(
-         &mut self,
-         d_nr: u32,
-@@ -1651,8 +1566,6 @@ impl Parser {
+     #[expect(
+         clippy::too_many_lines,
+         reason = "runs full monomorph body substitution and return finalisation"
+@@ -1725,8 +1640,6 @@ impl Parser {
                  }
              }
          }
@@ -226,9 +226,9 @@ index 6b21977d53..6fbbfdf47f 100644
          {
              self.ret_temp_counter += 1;
              let name = format!("__ret_{}", self.ret_temp_counter);
-@@ -843,18 +830,6 @@ impl Scopes<'_> {
-                     _ => free,
-                 });
+@@ -864,18 +851,6 @@ impl Scopes<'_> {
+                     Value::Null,
+                 ));
              }
 -            // A rebound parameter's own store (distinct from the one the caller handed, which
 -            // its entry witness names) is released unless it is the value returned.

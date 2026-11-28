@@ -107,6 +107,7 @@ scripts/script_twins.sh	--list
 scripts/scripts_named.py	--help
 scripts/skills-review.py	--help
 scripts/slot_matrix.py	check
+scripts/slot_sequence.py	--help
 scripts/smoke-components.sh	--help
 scripts/stability_read.py	--help
 scripts/steering_rate.py	--help
@@ -152,6 +153,7 @@ selfhost/bench/run_image_bytecode.py	--help
 selfhost/bench/run_image_libtests.py	--help
 selfhost/bench/run_image_survey.py	--help
 selfhost/bench/scope_survey.py	--help
+selfhost/bench/scratch.py	--help
 selfhost/bench/slowest.py	--help
 selfhost/compare/compare.py	--help
 selfhost/cover/census.py	--help

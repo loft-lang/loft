@@ -1,10 +1,10 @@
 diff --git a/src/parser/call_args.rs b/src/parser/call_args.rs
-index 8fa684eb1..4fa5cb45f 100644
+index 5d73ec34..e32b92ae 100644
 --- a/src/parser/call_args.rs
 +++ b/src/parser/call_args.rs
-@@ -180,8 +180,6 @@ impl Parser {
-                 && !matches!(&actual_code, Value::Var(_))
+@@ -229,8 +229,6 @@ impl Parser {
                  && !scalar_place
+                 && !callref_place
                  && !Self::is_addressable(&actual_code, &self.data)
 -                && !Self::stored_tuple_dest(&actual_code)
 -                    .is_some_and(|d| d.is_place_read(&self.data))
@@ -12,10 +12,10 @@ index 8fa684eb1..4fa5cb45f 100644
                  && !(self.out_of_line_place(&actual_code).is_some()
                      && self.data.slot_link_def(&tp).is_some())
 diff --git a/src/parser/convert.rs b/src/parser/convert.rs
-index 1d78e5416..7a0886eeb 100644
+index f4e4c2ea..0e254306 100644
 --- a/src/parser/convert.rs
 +++ b/src/parser/convert.rs
-@@ -1040,28 +1040,6 @@ impl Parser {
+@@ -1085,28 +1085,6 @@ impl Parser {
              && let Type::Tuple(elems) = is_type
              && crate::data::ref_tuple_is_record(elems)
          {
@@ -45,10 +45,10 @@ index 1d78e5416..7a0886eeb 100644
                  self.ref_linked_tuple_locals
                      .insert((self.context, self.vars.name(*v).to_string()));
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
-index a3b302781..e9217cdb7 100644
+index fd3fb4bc..c9b897d5 100644
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
-@@ -5853,7 +5853,7 @@ use a separate collection or add after the loop"
+@@ -6433,7 +6433,7 @@ use a separate collection or add after the loop"
          // names that record (`@FR-T-Ref-Src`, loft#1883).
          let mut place_linked = false;
          if amp_unlowered {
@@ -58,10 +58,10 @@ index a3b302781..e9217cdb7 100644
                  (Type::RefVar(inner), _)
                      if var_nr != u16::MAX
 diff --git a/src/parser/places.rs b/src/parser/places.rs
-index 66666e061..c4a157c95 100644
+index 47738e51..286df138 100644
 --- a/src/parser/places.rs
 +++ b/src/parser/places.rs
-@@ -74,12 +74,6 @@ impl Parser {
+@@ -88,12 +88,6 @@ impl Parser {
      /// allowlist (place-GETTERS only) keeps temporary-builders like `OpGetTextSub`
      /// and every arithmetic / `n_*` op out.
      pub(super) fn is_amp_place(val: &Value, data: &Data) -> bool {

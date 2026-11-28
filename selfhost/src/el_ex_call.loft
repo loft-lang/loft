@@ -207,6 +207,15 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       why = "a generic result over the type variable in another shape";
     }
   }
+  if tmpl.returned_ref && why == "" {
+    for bh2 in b!.vars {
+      btt2 = b!.types[bh2#index] ?? ir::TyVoid;
+      rb2 = el_types::base(btt2);
+      if type_mentions(tmpl.returned[0] ?? ir::TyVoid, bh2) && (el_convert::plain_scalar(rb2) || rb2 is TyText || rb2 is TyTuple || match rb2 { TyEnum { is_ref } => !is_ref, _ => false }) {
+        why = "a `&` scalar, text or tuple return";
+      }
+    }
+  }
   if why != "" {
     if nm != "" && el::def_nr(e, nm) < 0 {
       e.refused_instances += [signature_instance(e, g, b!, nm)];
@@ -258,6 +267,14 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
   for hv in b.vars {
     rt = substitute(rt, hv, b.types[hv#index] ?? ir::TyVoid);
   }
+  if el::def(e, g).returned_ref {
+    rb = el_types::base(rt);
+    if el_convert::plain_scalar(rb) || rb is TyText || match rb { TyEnum { is_ref } => !is_ref, _ => false } {
+      rt = ir::TyRefVar { inner: rt };
+    }
+  }
+  e.b.data.definitions[d].returned_const = el::def(e, g).returned_const;
+  e.b.data.definitions[d].returned_ref = el::def(e, g).returned_ref;
   el::set_returned(e, d, rt);
   d
 }
@@ -2267,6 +2284,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // callee answering a borrow of an argument, a native answering a store of its own: each
   // declared dep, an attribute number, names what that argument's type borrows
   // (`resolve_deps`); a record's hidden attributes are left out.  A `τ?` is peeled and put back.
+  if el_types::base(ret) is TyRefVar {
+    el::refuse(e, "a call of a `&` scalar or text function");
+    return null;
+  }
   rb = el_types::base(ret);
   ref_enum = match rb { TyEnum { is_ref } => is_ref, _ => false };
   record = rb is TyReference || ref_enum;
@@ -2674,7 +2695,9 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           el::refuse(e, "a formatted slice");
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
-        f = hole_spec(e, vars, spec, spec_end);
+        // (A value whose struct has an `operator to_text` owns its spec: read RAW, one token,
+        // instead of the width/radix grammar.)
+        f = if custom_format(e, x.tp) { raw_spec(e, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
         if f == null {
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
@@ -2752,7 +2775,10 @@ pub struct Fmt {
   pub plus: boolean,
   pub note: boolean,
   pub dir: integer,
-  pub float: boolean
+  pub float: boolean,
+  // @PLN99 Arc B: the raw `{x:spec}` token for a value whose own `operator to_text(self, spec)`
+  // renders it (`""` for a bare `{x}` or a built-in).
+  pub spec: text = ""
 }
 
 // `OUTPUT_DEFAULT`.
@@ -3225,6 +3251,10 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
               twv = el_vars::work_text(vars);
               targs += [el_ir::v_block([el_ir::v_set(twv, ir::NdText { s: "" }), el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [twv] }, "p242_to_text_work")];
             },
+            TyText { dep: _ } => {
+              // The user's `spec: text`: the hole's raw spec.
+              targs += [ir::NdText { s: f.spec }];
+            },
             _ => {
               el::refuse(e, "a formatted record whose `to_text` takes a spec");
               return;
@@ -3484,7 +3514,8 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op: text, l: integer, r:
   // as it is.)
   at = el_types::base(match a.tp { TyRefVar { inner } => inner, _ => a.tp });
   bt = el_types::base(match b.tp { TyRefVar { inner } => inner, _ => b.tp });
-  if !places || !(at is TyReference || at is TyVector || keyed_kind(at)) || !el_types::is_equal(e, at, bt) {
+  // (A struct enum's record is a heap record as a struct's is.)
+  if !places || !(at is TyReference || at is TyVector || keyed_kind(at) || el_types::struct_enum_def(at) >= 0) || !el_types::is_equal(e, at, bt) {
     el::refuse(e, "an identity comparison of something other than two places of one heap type");
     return ex(ir::NdNull, ir::TyBoolean);
   }
@@ -4284,6 +4315,12 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // variant or a value of its enum: `(n as Bin?)?`'s `EnumUnitLit`.)
   variant = rd > 0 && el::def(e, rd).def_type == el::DT_ENUM_VALUE;
   variant_fits = variant && (dd == rd || el_types::struct_enum_def(el_types::base(d.tp)) == el::def(e, rd).parent);
+  // (A default that never finishes — a labelled `i#break` / `k#continue` — fits any subject: the
+  // `??` answers the subject where it is present.)
+  never_d = d.tp is TyNever;
+  if never_d && rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT {
+    dd = rd;
+  }
   if rd <= 0 || (!variant_fits && (el::def(e, rd).def_type != el::DT_STRUCT || dd != rd)) {
     refuse_known(e, d.tp, "a `??` on a record with a default of another type: {type_kind(d.tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4324,8 +4361,11 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_ex_null::own_join_arm(e, vars, d.code, rjt) } else { d.code };
     return ex(el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [x.code]), x.code, rdc), if d.tp is TyOptional { ir::TyOptional { inner: lhs } } else { lhs });
   }
-  // (A variant subject's holder is the second pass's alone: Rust's first pass mints none.)
-  if variant && e.first_pass {
+  // (A variant subject's holder is the second pass's alone: Rust's first pass mints none — for
+  // a VARIABLE's cast, `(n as Bin?)?`; a field's or an element's, `(v[0] as Circle?)?`, holds the
+  // read from the first pass on.)
+  var_cast = match el_ir::unspan(x.code) { NdIf { t: vct } => el_ir::unspan(vct) is NdVar, NdNull => true, _ => false };
+  if variant && e.first_pass && var_cast {
     return ex(ir::NdNull, lhs);
   }
   // (In a RECORD-answering lambda, whose `??` tail is materialised into its late buffer, the
@@ -4546,7 +4586,7 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
           wds = el_types::deps(el_vars::tp(vars, w));
           bk = if el_vars::tp(vars, w) is TyVector && len(wds) > 0 { wds[0] } else { -1 };
           el_vars::set_var_type(vars, w, el_types::with_deps(el_vars::tp(vars, w), []));
-          if lhs is TyVector && len(el_types::deps(lhs)) == 0 && !borrows {
+          if lhs is TyVector && len(el_types::deps(lhs)) == 0 {
             el_vars::set_skip_free(vars, w, "build_null_coalesce_default_inner");
           } else if backed {
             el_vars::mark_inline(vars, w, "build_null_coalesce_default_inner");
@@ -4601,4 +4641,28 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// `custom_fmt` (@PLN99 Arc B, `@FR-Op-Mark`): a struct whose `to_text` is an operator owns the
+// `{x:spec}` of its holes.
+fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyReference { n } => {
+      if el::def(e, n).def_type != el::DT_STRUCT {
+        return false;
+      }
+      tts = el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_to_text");
+      tts >= 0 && el::def(e, tts).operator_form
+    },
+    _ => false
+  }
+}
+
+// The raw spec of a custom-format hole: its first token, as written.
+fn raw_spec(e: el::El, from: integer, to: integer) -> Fmt? {
+  f = plain_fmt();
+  if from < to {
+    f.spec = match e.p.src[from]! { Ident { name: sn } => sn, _ => lex::spell(e.p.src[from]!) };
+  }
+  f
 }

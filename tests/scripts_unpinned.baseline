@@ -2,11 +2,8 @@
 # language suite as cells (TESTING.md § tests/scripts/).  A RATCHET: it only shrinks.
 # `scripts/scripts_named.py check` gates it; `bless` rewrites it after a move.
 tests/scripts/138-vector-of-vector-single.loft
-tests/scripts/2016-a-chain-site-whose-callee-returns-its-parameter-copies-what-it-hands-up.loft
-tests/scripts/2017-a-nullable-local-rebound-from-its-own-field-frees-the-store-it-built.loft
 tests/scripts/2021-a-returned-branch-arm-that-borrows-a-lifted-argument-copies-what-it-hands-up.loft
 tests/scripts/2028-both-parse-forms-name-every-mismatch-on-the-record.loft
-tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft
 tests/scripts/2090-a-passing-assert-builds-no-message.loft
 tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft
 tests/scripts/2112-a-parallel-arm-stops-at-its-own-frame.loft
@@ -43,7 +40,6 @@ tests/scripts/a-hash-walked-unordered-repeats-its-order.loft
 tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
 tests/scripts/a-keyed-insert-stages-its-values-before-the-entry-is-found.loft
 tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft
-tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft
 tests/scripts/a-loop-reads-and-cuts-its-pushed-vector-through-the-header.loft
 tests/scripts/a-loop-that-returns-from-inside-keeps-its-holders.loft
 tests/scripts/a-loop-whose-one-growth-is-its-push-writes-through-the-record.loft
@@ -65,7 +61,6 @@ tests/scripts/a-transient-sites-text-local-keeps-a-write-after-its-bind.loft
 tests/scripts/a-vector-of-scalars-clears-without-a-release-walk.loft
 tests/scripts/a-vector-prepended-to-is-rebuilt-in-place.loft
 tests/scripts/an-early-exit-that-builds-a-text-is-written-as-a-cold-helper.loft
-tests/scripts/an-index-a-passed-test-keeps-below-the-length-is-read-in-range.loft
 tests/scripts/an-index-walk-steps-from-its-hint-only-while-it-holds.loft
 tests/scripts/an-operand-is-copied-only-when-a-later-operand-can-write-it.loft
 tests/scripts/sort-places-null-first-and-keeps-equal-floats-in-order.loft

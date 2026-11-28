@@ -14,8 +14,10 @@ loft-written toolchain (@PLN91, doc/claude/plans/91-self-host/scope-pass-port.md
                writer writes, byte for byte, and that unit builds and runs as the interpreter
                does (`cgen_survey.py --run`).
 
-  lil_check.py [--jobs N]                       check every listed program: exit 1 on any that
-                                                no longer passes both, naming the half it fails
+  lil_check.py [--jobs N] [--shard K/N]         check listed programs (or shard K of N): exit 1 on
+                                                any that no longer passes both, naming the half
+  lil_check.py --build-tool {runner,cgen} [--out DIR]
+                                                build one self-host tool into DIR and exit
   lil_check.py --discover [--write] [--jobs N]  run the whole corpus: the programs that pass both
                                                 and are not listed, and listed ones that fail;
                                                 --write re-pins the list to what passes
@@ -24,7 +26,8 @@ The list only grows: a program leaves it in the commit whose change makes it fai
 reason in the message, as every baseline here moves.  `LOFT_LIL_RUNNER=<exe>` and
 `LOFT_LIL_CGEN=<exe>` take tools built before (the builds are minutes each).
 """
-import argparse, concurrent.futures as cf, os, subprocess, sys, tempfile
+import argparse, concurrent.futures as cf, os, subprocess, sys
+import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -85,17 +88,44 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout):
     return front, comp
 
 
+def parse_shard(spec):
+    k_str, sep, n_str = spec.partition("/")
+    if sep != "/":
+        sys.exit(f"--shard expects K/N, got {spec!r}")
+    try:
+        k, n = int(k_str), int(n_str)
+    except ValueError:
+        sys.exit(f"--shard expects integer K/N, got {spec!r}")
+    if n < 1 or not (0 <= k < n):
+        sys.exit(f"--shard K/N requires 0 <= K < N and N >= 1, got {spec!r}")
+    return k, n
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--shard", default=None, help="K/N: check every N-th listed program from offset K")
+    ap.add_argument("--build-tool", choices=("runner", "cgen"), default=None,
+                    help="build only one self-host tool into --out and exit")
+    ap.add_argument("--out", default=None, help="output directory for --build-tool")
     ap.add_argument("--discover", action="store_true", help="run the whole corpus, not only the list")
     ap.add_argument("--write", action="store_true", help="with --discover: re-pin the list")
     o = ap.parse_args()
+    if o.shard and o.discover:
+        sys.exit("--shard cannot be combined with --discover")
+    shard = parse_shard(o.shard) if o.shard else None
     suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(ROOT), "loft-suite")))
     env = {**os.environ, "LOFT_NO_WARNINGS": "1"}
-    tmp = tempfile.mkdtemp(prefix="loft-lil-", dir=os.environ.get("TMPDIR"))
+    if o.build_tool:
+        out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))
+        if o.build_tool == "runner":
+            print(build(o.loft, os.path.join(HERE, "run_front.loft"), out, env, False))
+        else:
+            print(build(o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), out, env, True))
+        return 0
+    tmp = scratch.run_dir("loft-lil-")
     # The interpreter path holds the elaborator, which an optimised build compiles past a CI
     # runner's memory (`elab-gate.yml`); the C generator builds optimised, as its survey does.
     runner = os.environ.get("LOFT_LIL_RUNNER") or build(
@@ -116,7 +146,7 @@ def main():
     else:
         if not listed:
             sys.exit(f"{os.path.relpath(LIST, ROOT)} lists no program: take it with --discover --write")
-        names = listed
+        names = [n for i, n in enumerate(listed) if i % shard[1] == shard[0]] if shard else listed
     results = {}
     with cf.ThreadPoolExecutor(o.jobs) as ex:
         futs = {ex.submit(check, os.path.abspath(path_of(n, suite)), o.loft, runner, cgen, std, tmp, env,
@@ -124,7 +154,8 @@ def main():
         for fut in cf.as_completed(futs):
             results[futs[fut]] = fut.result()
     passing = {n for n, (fr, co) in results.items() if fr == "agree" and co == "pass"}
-    failing = sorted(n for n in listed if n in results and n not in passing)
+    checked_listed = names if shard else listed
+    failing = sorted(n for n in checked_listed if n in results and n not in passing)
     for n in failing:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
@@ -138,7 +169,8 @@ def main():
             write_list(passing | (set(listed) - set(results)))
             print(f"{os.path.relpath(LIST, ROOT)}: {len(passing)} programs")
     else:
-        print(f"{len(listed) - len(failing)} of {len(listed)} listed programs pass both halves")
+        suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""
+        print(f"{len(checked_listed) - len(failing)} of {len(checked_listed)} listed programs pass both halves{suffix}")
     return 1 if failing else 0
 
 

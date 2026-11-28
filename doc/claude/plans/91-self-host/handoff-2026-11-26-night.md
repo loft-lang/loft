@@ -45,6 +45,19 @@ Read this first.  The method, the traps and the earlier states are in `handoff-2
 
 ## Open, measured (next)
 
+- **2026-11-28 state:** loft30-gate 62e5ceddce (1797/2284, 486 refused, 0 differ).  Try
+  af532a1896 (tn4 + 153-p4) is with the tester.  Next refusal families: the tester's list in
+  `single-family-worklist.md` (scratchpad) — 2500 `reference<…>` of an enum, 1274 an operator on
+  a type variable, 1328 a fn-ref rebind, 2256 a text member branch, 1160 a variant binding write.
+- **A literal early `return` beside a constant exit, a parameter exit or a local tail** (probes
+  `nm3`, `lr2`, `lr3`, older DIFFs): Rust's `parse_return` copies the literal into the buffer
+  at the `return` (`clear + append + Return(buf)`) whenever `return_buffer()` finds the buffer
+  under the name its attribute had as pass 2 began and the signature names it; the port copies
+  it at the body's end (`mid_deliver`).  Mirroring the rule broke `lr1` (literal exits, literal
+  tail): there Rust renamed the attribute onto the tail literal's `__vdb_N` on PASS 1, so the
+  lookup found nothing, while the port keeps `__retbuf` until pass 2's end (`rename_onto`).  The
+  cure wants the pass-1 rename (or its verdict) visible on pass 2, not an undo at the end.
+
 - **2026-11-27 state:** loft30-gate 12d1c0290 (1666/2277, 0 differ).  `tuxedo-pln204-next` now
   MERGES loft30-gate (a force-push after a rebase was refused by the session's classifier); a
   try is its `selfhost/` diff from loft30-gate, or the listed commits.  Gating: 0d3a4a6e8 +
@@ -70,7 +83,10 @@ Read this first.  The method, the traps and the earlier states are in `handoff-2
   (c035ae98 scratchpad) counts the differing `#N` headers, `defbody.py BASE NEW FILE…` the
   definitions whose BODY equals Rust's on BASE but not on NEW.  `score_par.sh BASE NEW LIST [J]`
   is the same check on J workers (12 → ~1 min for 600 programs, the serial `score.sh` an hour
-  or more).  `score.sh BASE NEW LIST` runs
+  or more).  None of these reads the STATE layer (`v2.sh`'s `st=`) or the pass-1 rows (`p1=`):
+  `st3.sh BASE NEW FILE` (xargs -P8 over the list) prints both per program, and a try is clean
+  only where neither count rises — a pass-1 type fact leaking into pass 2's final state (via
+  `take_over`) passed score_par and turned 141 programs UNALIGNED.  `score.sh BASE NEW LIST` runs
   both and prints `CLEAN` only where no verdict worsens (refused → differ included), no program
   gains differing headers and no body is lost — proven on 1990's `n_j20` (a body, 2026-11-27)
   and H-Free/a-discharged-call-answer's refused → differ (a verdict).  Build the base from a detached worktree of
@@ -108,28 +124,22 @@ Read this first.  The method, the traps and the earlier states are in `handoff-2
   (`t_4hash_len(OpGetField(b, …))`, `OpNewRecord(b, B, field)`) — the port has no link-place
   substitution.  Refused by name today; 1433's last function, 1836, a-null-written-….  A
   nullable keyed local's link (`h: hash<…>? ; a = &h`) is refused too.
-- `g([], [Q { a: 1 }])`: the port builds the non-empty literal argument before the empty one.
 - A keyed field returned off a local bound to a parameter (`b = x; b.fr_h`): Rust's body keeps
   `["x"]`, the port's derivation is not found — refused by name (2562's `fr2562_alias`).
-- A struct literal's empty `[]` vector field in `main` (`S { h: [], w: [] }`): `vector<E>` made
-  at another position and `main_vector<E>` left untyped (`al_2` in the session's `p/`).
 - The N-Join deviation mirrored in `el_ex_match.loft` (`null_arm && !enum_subject && sd < 0`):
   drop the clause once Rust is fixed.
 - `t += 8` through a `t: &text?` link (1827's `add_q`): Rust wraps the append in one more
   destination test, `if OpConvBoolFromText(t) { <the append> } else null`, whose source was not
   found; widening the port's `stack` to `&text?` alone gives a silent differ, so it stays refused.
-- `"{for _ in 0..2 {1}}"` at a text function's TAIL: Rust appends `[`/`,`/`]` with
-  `OpAppendText` into a work text, the port with `OpAppendStackText` (probe `us2`); bound to a
-  local both agree.
 - A record-answering function whose tail is `t as Mix` (a text cast, probe `ca2`) and the
   record-return family in general (`a function returning a record from something other than a
   literal`, `a return of a record that is not a literal`): R-HostStore's recursive struct-enum
   with early variant returns is the deep case.
 - `fn ret_vec(h: H4) -> vector<integer> { h.v }` with `struct H4` declared BELOW it (probe
-  `rv6`): Rust types the body block `vector<integer>`, with `H4` above `vector<integer>["h"]` —
-  a declaration-order dependence reported to the tester as a Rust deviation candidate, not
-  mirrored.  It holds back `t.0 = null` on a nullable vector tuple member
-  (`t.0 = OpNullRefSentinel()`, probe `tn4`), which would expose it in 153-p4.
+  `rv6`): MIRRORED on the owner's ruling (2026-11-28, Rust unchanged) — the body block keeps the
+  deps pass 1 gave its tail, none where pass 1 typed it `Unknown` outright (`El.p1_untyped_tail`;
+  a typed local of a struct declared below, 2497's `n_base`, is no such tail).  `t.0 = null` on
+  a nullable vector tuple member (tn4) and 153-p4 went with it.
 - A generic instance at TEXT whose tail is an `if`/`match` of text arms (`pick<T>(a, b, c) ->
   T { if c { a } else { b } }` at `text`, probe `gt1`): the port has `promote_monomorph_text_return`'s
   accumulator leg, but `text_instance_carried` refuses first.  Lifting that guard (an
@@ -166,6 +176,44 @@ Read this first.  The method, the traps and the earlier states are in `handoff-2
   probe fr7) or a struct-enum result through a LOCAL fn value (`g = mks; g(n)`, fr9): both
   differ (older than the fn-value tail roads, unchanged by them) — the copy into the buffer
   (`materialize_whole_tail`) is not Rust's shape; read `ref_return`'s classify for each.
+- **A loft compiler defect the port's own build meets (main's compiler, `src/` unchanged on this
+  branch):** in `el_ex_match.loft`'s arm loop (after 89545d722's parent), writing
+  `atp = if enum_arm { el_types::with_deps(el_types::without_deps(b.tp), outside_deps(e, b.code, el_types::deps(b.tp))) } else { arm_own_tp(e, b) };`
+  in place of the two statements now there makes the `--native-c` elaborator stop with "a store
+  was freed twice" on a plain struct-enum match (probe rv6b: `match e { Num { v } => Num { v: v },
+  Mul { l, r } => { … }, _ => e }`); `arm_own_tp` may answer `b.tp` itself, the other arm a fresh
+  call.  A 15-line reduction (an `Ex { code, tp: Ty }` record, the same `if`) does NOT reproduce
+  on either backend — the reduction is open; start from the elaborator build with that one line.
+- `null` into a plain enum's `Col?` field (`H { c: null }` → `OpSetEnum(h, 8,
+  OpConvEnumFromNull(<type>))`): ported, agreeing on probes cn1/cn2, held (patch
+  held-null-enum-field.patch in the c035ae98 scratchpad): F-FaultSafe/a-hole-whose-value-faults-…
+  then meets an older silent differ — a caller buffer `__work_cN` (a call of `shown(T { id: 4 })`)
+  beside an `operator to_text` hook's `p242_to_text_work` `__work_N` in one function are numbered
+  apart from Rust's (probes th12–th14).  Minting the hook's work text on the second pass only
+  fixes th12–th14 but breaks th5 and adds pass-1 rows: Rust mints it on the first pass in some
+  shapes — read `try_bound_to_text_call`'s pass condition before the next attempt.
+- `fn nt(q: (vector<integer>, integer)) -> vector<integer>? { if q.1 > 0 { q.0 } else { null } }`
+  (F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-…, probe nt2): Rust copies `__tp_q.0`
+  into the buffer in the then arm, both arms typed `["__tp_q"]`, and takes `Bind` on `__tp_q` on
+  the FIRST pass (the result names `__retbuf` there).  A pass-2 branch is in the c035ae98
+  scratchpad (held-tuple-shadow-vector-tail.patch); its pass-1 half does not fire — the first
+  pass's tail is not the `__tp_` shadow read — and the program then goes refused → DIFF: held.
+- A format hole over a HASH a call answers (`"{for p in mkh() {p.k}}"`, probe fk2): Rust holds
+  no `_vector_N` — `_hash_scratch_N = n_hash_sorted(n_mkh(), <known>)`, the scratch typed without
+  borrows and the loop variable borrowing it, a `__lift_N: hash` minted last (inlineref).  Not
+  ported; it is refused on its old route (2579, a-for-ends-where-its-source-ends-…).
+- The elaborator's native build met "a store was freed twice" (loft#2675's class, a NEW trigger)
+  on fk8 with `format_for`'s call branch written as `if keyed { … } else if !(cb is TyVector) {
+  refuse; return null }` followed by `if cb is TyVector { sv = …; st = …; lt = …; init = … }`
+  (assignments to the function's locals inside a nested `if`).  The one `if / else if / else`
+  chain builds clean.  Trigger copy: double-free-trigger-el_ex_loop.loft, c035ae98 scratchpad.
+- An unproven variant cast of a field or an element (`g = v[0] as Circle`, no `is` test): Rust
+  reads it as `(v[0] as Circle?)?` — the checked cast, the variant's default record (an
+  `EnumUnitLit`) on a miss.  A syntax rewrite in `variant_cast` (`defaulted_variant_cast`, kept in
+  el_ex_cast.withrewrite in the c035ae98 scratchpad) agrees on probes vc1/vc8, but is held:
+  B-Copy/c131-a-cast-to-a-variant-answers-the-variant goes refused → DIFF through a pass-2-only
+  `__ncc_N` that reuses a pass-1 holder of the same name at another type, the `__ncc` /
+  `__ref_p2` null-init order, and the numbering shift after them.
 - A write through an `is` capture of a heap payload: Rust routes it back to the field
   (`mv_field_origin`, loft#1160); the port binds the view only.
 

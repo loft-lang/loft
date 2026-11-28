@@ -49,6 +49,7 @@ pub const CONSTRUCTS: &[&str] = &[
     "op:range",
     "param:&",
     "bind:&",
+    "return:&",
     "lambda:short",
     "lambda:fn",
     "decl:fn",
@@ -317,12 +318,14 @@ pub fn keyword_construct(word: &str) -> Option<&'static str> {
 
 const OPERATOR_CHARS: &str = "?=!<>+-*/%&|^.";
 
-/// The construct an operator names.  `|x|` is a lambda, `&` after `:` a reference parameter
-/// and after `=` a reference binding; `..` is a range, or a slice inside `[ ]` (decided by the
-/// caller, which knows the operand's type).
+/// The construct an operator names.  `|x|` is a lambda, `&` after `:` a reference parameter,
+/// after `=` a reference binding, and after `->` (or `-> const`) a reference return; `..` is a
+/// range, or a slice inside `[ ]` (decided by the caller, which knows the operand's type).
 fn operator_construct(chars: &[char], start: usize, end: usize) -> Option<&'static str> {
     let op: String = chars[start..end].iter().collect();
     let before = prev_char(chars, start);
+    let head: String = chars[..start].iter().collect();
+    let head_trimmed = head.trim_end();
     Some(match op.as_str() {
         "??" if matches!(
             next_word(chars, end).as_str(),
@@ -339,6 +342,7 @@ fn operator_construct(chars: &[char], start: usize, end: usize) -> Option<&'stat
         "+" | "-" | "*" | "/" | "%" => "op:arith",
         "+=" | "-=" | "*=" | "/=" | "%=" => "op:compound",
         "&&" | "||" | "!" => "op:logic",
+        "&" if head_trimmed.ends_with("->") || head_trimmed.ends_with("-> const") => "return:&",
         "&" if before == Some(':') => "param:&",
         "&" if before == Some('=') => "bind:&",
         "|" if matches!(before, Some('(' | ',' | '=')) || before.is_none() => "lambda:short",
