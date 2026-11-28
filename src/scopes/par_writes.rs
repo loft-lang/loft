@@ -33,16 +33,21 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     })
 }
 
-/// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` of `def` (or `u64::MAX`
-/// when `def` declares no attributes yet, e.g. synthetic unit-test definitions whose argument
-/// slots live only in `def.variables`).
+/// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` of `def` that can carry
+/// starter-owned store state (`param_can_alias_store`, excluding root `Type::Function` parameters
+/// because `parse_parallel_worker_fn` admits only non-capturing functions with no closure record;
+/// `u64::MAX` when `def` declares no attributes yet, e.g. synthetic unit-test definitions whose
+/// argument slots live only in `def.variables`).
 fn all_visible_param_bits(def: &Definition) -> u64 {
     if def.attributes.is_empty() {
         return u64::MAX;
     }
     let mut mask = 0u64;
     for (i, a) in def.attributes.iter().enumerate() {
-        if !a.hidden {
+        if !a.hidden
+            && param_can_alias_store(&a.typedef)
+            && !matches!(a.typedef.base(), Type::Function(..))
+        {
             mask |= 1u64 << i.min(63);
         }
     }
@@ -104,8 +109,18 @@ fn walk_deep_parent_write(
         Value::CallRef(target, args) => {
             if current_fn != u32::MAX && (current_fn as usize) < data.definitions.len() {
                 let def = &data.definitions[current_fn as usize];
-                for a in args {
-                    if arg_may_alias_tainted(a, def, data, tainted_attrs) {
+                let param_tps = if *target < def.variables.count()
+                    && let Type::Function(ps, ..) = def.variables.tp(*target).base()
+                {
+                    Some(ps.as_slice())
+                } else {
+                    None
+                };
+                for (i, a) in args.iter().enumerate() {
+                    let can_alias = param_tps
+                        .and_then(|ps| ps.get(i))
+                        .is_none_or(param_can_alias_store);
+                    if can_alias && arg_may_alias_tainted(a, def, data, tainted_attrs) {
                         return Some(" calls a function value with captured state".to_string());
                     }
                 }
@@ -333,7 +348,10 @@ fn call_deep_parent_write(
             } else {
                 Some(format!(
                     " → {}",
-                    callee_def.name.strip_prefix("n_").unwrap_or(&callee_def.name)
+                    callee_def
+                        .name
+                        .strip_prefix("n_")
+                        .unwrap_or(&callee_def.name)
                 ))
             }
         }
@@ -350,9 +368,9 @@ fn call_deep_parent_write(
                     for (i, attr) in callee_def.attributes.iter().enumerate() {
                         if !attr.hidden
                             && param_can_alias_store(&attr.typedef)
-                            && args
-                                .get(i)
-                                .is_some_and(|a| arg_may_alias_tainted(a, caller_def, data, tainted_attrs))
+                            && args.get(i).is_some_and(|a| {
+                                arg_may_alias_tainted(a, caller_def, data, tainted_attrs)
+                            })
                         {
                             mask |= 1u64 << i.min(63);
                         }
@@ -371,7 +389,10 @@ fn call_deep_parent_write(
                         |chain| {
                             format!(
                                 " → {}{}",
-                                callee_def.name.strip_prefix("n_").unwrap_or(&callee_def.name),
+                                callee_def
+                                    .name
+                                    .strip_prefix("n_")
+                                    .unwrap_or(&callee_def.name),
                                 chain
                             )
                         },
@@ -460,9 +481,11 @@ mod par_deep_tests {
         let bad = d.add_def("OpAppendVector", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        let v = d.definitions[worker as usize]
-            .variables
-            .add_variable("local_v", &Type::Boolean, &mut lex);
+        let v = d.definitions[worker as usize].variables.add_variable(
+            "local_v",
+            &Type::Boolean,
+            &mut lex,
+        );
         d.definitions[worker as usize].code = Value::Call(bad, vec![Value::Var(v)]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
@@ -480,9 +503,13 @@ mod par_deep_tests {
         let h_self = d.definitions[helper as usize]
             .variables
             .add_variable("self", &ref_tp, &mut lex);
-        d.definitions[helper as usize].variables.become_argument(h_self);
-        d.definitions[helper as usize].code =
-            Value::Call(set_op, vec![Value::Var(h_self), Value::Int(0), Value::Int(9)]);
+        d.definitions[helper as usize]
+            .variables
+            .become_argument(h_self);
+        d.definitions[helper as usize].code = Value::Call(
+            set_op,
+            vec![Value::Var(h_self), Value::Int(0), Value::Int(9)],
+        );
 
         // Worker 1 calls helper(local_box): untainted -> None.
         let w_ok = d.add_def("w_local", &pos(), DefType::Function);
@@ -490,7 +517,9 @@ mod par_deep_tests {
         let w_ok_e = d.definitions[w_ok as usize]
             .variables
             .add_variable("e", &ref_tp, &mut lex);
-        d.definitions[w_ok as usize].variables.become_argument(w_ok_e);
+        d.definitions[w_ok as usize]
+            .variables
+            .become_argument(w_ok_e);
         let w_ok_local = d.definitions[w_ok as usize]
             .variables
             .add_variable("b", &ref_tp, &mut lex);
@@ -503,9 +532,14 @@ mod par_deep_tests {
         let w_bad_e = d.definitions[w_bad as usize]
             .variables
             .add_variable("e", &ref_tp, &mut lex);
-        d.definitions[w_bad as usize].variables.become_argument(w_bad_e);
+        d.definitions[w_bad as usize]
+            .variables
+            .become_argument(w_bad_e);
         d.definitions[w_bad as usize].code = Value::Call(helper, vec![Value::Var(w_bad_e)]);
         let got = worker_calls_parent_write_deep(&d, w_bad);
-        assert_eq!(got.as_deref(), Some("w_param → set_n writes captured `self`"));
+        assert_eq!(
+            got.as_deref(),
+            Some("w_param → set_n writes captured `self`")
+        );
     }
 }

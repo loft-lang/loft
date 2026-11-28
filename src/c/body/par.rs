@@ -221,6 +221,9 @@ impl FnWriter<'_> {
                         | CType::Float
                         | CType::Single
                         | CType::Ref
+                        | CType::Text
+                        | CType::Fn
+                        | CType::Tuple(_)
                 )
             });
         if threaded {
@@ -237,6 +240,33 @@ impl FnWriter<'_> {
                 record,
                 ind,
             );
+        }
+        let mut extra = extra;
+        let mut store = store;
+        if !cx.vr_ptr_params(d).is_empty() {
+            for (i, c) in shapes.iter().take(extra.len()).enumerate() {
+                if matches!(c, CType::Tuple(_)) {
+                    let t = self.temp(*c);
+                    self.line(ind, &format!("{t} = {};", extra[i]));
+                    extra[i] = t;
+                }
+            }
+            let WorkerCall {
+                args: call_args, ..
+            } = Self::worker_call(cx, d, esz, &extra)?;
+            let call = format!("{}({})", c_name(cx.data, d), crate::c::cx_args(&call_args));
+            store = match result_shape {
+                _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
+                _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
+                CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
+                CType::Text => format!("loft_b[loft_i].t = {call};"),
+                CType::Ref => format!(
+                    "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \
+                     loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}"
+                ),
+                CType::Fn => format!("loft_b[loft_i].fn = {call};"),
+                _ => format!("{call};"),
+            };
         }
         let n = self.temp(CType::Int);
         self.line(ind, &format!("{n} = loft_vec_len(cx, {input});"));
@@ -377,7 +407,7 @@ impl FnWriter<'_> {
         let (row_c, push) = dense.unwrap_or(("loft_par_slot", "loft_par_push"));
         let mut decl = format!("typedef struct {{\n    loft_ref in;\n    {row_c} *b;\n");
         for (i, c) in shapes.iter().take(extra.len()).enumerate() {
-            let _ = writeln!(decl, "    {} x{i};", crate::c::held(self.cx, *c));
+            let _ = writeln!(decl, "    {} x{i};", crate::c::passed(self.cx, *c));
         }
         let _ = writeln!(
             decl,
@@ -583,12 +613,15 @@ impl FnWriter<'_> {
                     CType::Void => return Err("a par worker over rows of nothing".into()),
                 });
             } else {
-                call_args.push(
-                    extra
-                        .get(visible - 1)
-                        .cloned()
-                        .ok_or("a par worker with more parameters than extras")?,
-                );
+                let x = extra
+                    .get(visible - 1)
+                    .cloned()
+                    .ok_or("a par worker with more parameters than extras")?;
+                call_args.push(if by_ptr.contains(&i) {
+                    format!("&{x}")
+                } else {
+                    x
+                });
             }
             visible += 1;
         }

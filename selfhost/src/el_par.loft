@@ -12,6 +12,7 @@ use el_convert;
 use el_expressions;
 use el_ex_base;
 use el_ex_assign;
+use el_ex_match;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -116,8 +117,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         el::refuse(e, "a `par` worker with a `&` parameter");
         return void;
       }
-      if !scalar_extra_type(pt) {
-        el::refuse(e, "a `par` worker with a non-scalar extra argument: {el_ex_base::type_kind(pt)}");
+      if !supported_extra_type(e, pt) {
+        el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(pt)}");
         return void;
       }
       at = extra_tps[k - 1] ?? ir::TyVoid;
@@ -128,6 +129,26 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
           return void;
         }
         extras[k - 1] = c!;
+      }
+      if !el_types::is_unknown(at) && (el_types::base(pt) is TyFunction) {
+        if !non_capturing_fn_arg(e, extras[k - 1]!) {
+          el::refuse(e, "a `par` worker with a closure or function-variable extra argument");
+          return void;
+        }
+        extras[k - 1] = el_ex_match::widen_bare_fn_ref(extras[k - 1]!, el_types::base(pt));
+      }
+    }
+  }
+  ex_inits: vector<ir::Node> = [];
+  if !e.first_pass {
+    for j in 0..len(extras) {
+      at = extra_tps[j] ?? ir::TyVoid;
+      if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
+        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::name_of(vars, dep_v), "__ref_p2_") { dep_v }];
+        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept));
+        el_vars::set_defined(vars, ex_v);
+        ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
+        extras[j] = ir::NdVar { n: ex_v };
       }
     }
   }
@@ -145,7 +166,11 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   len_var = el_vars::create_unique(vars, "par_len", int_t);
   el_vars::set_defined(vars, len_var);
   // (A text answer, `text?` alike, borrows nothing of the worker's frame.)
-  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret });
+  b_tp = if (el_types::base(ret) is TyText) || e.first_pass { el_types::with_deps(ret, []) } else { par_result_borrows(vars, ret, lv, extras) };
+  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp);
+  if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
+    el_vars::set_type(vars, bv, b_tp);
+  }
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
   el_vars::set_name(vars, result, bv);
@@ -162,10 +187,11 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   }
   v = ir::NdVar { n: vec };
   // (A materialised source's fill is its own statements, `materialise_iter_for_par`.)
-  fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
+  base_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
+  fill = if len(ex_inits) == 0 { base_fill } else { ir::NdInsert { items: [base_fill] + ex_inits } };
   fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: d }];
-  if empty_body(b.code) && len(extras) == 0 {
-    discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + [ir::NdInt { n: 0 }] };
+  if empty_body(b.code) {
+    discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
     return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
@@ -407,14 +433,132 @@ fn visible_params(e: el::El, d: integer) -> vector<integer> {
   out
 }
 
-fn scalar_extra_type(tp: ir::TypeT) -> boolean {
-  match el_types::base(tp) {
+fn supported_extra_type(e: el::El, tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  match b {
     TyInteger { spec: _ } => true,
     TyFloat => true,
     TySingle => true,
     TyBoolean => true,
     TyCharacter => true,
-    TyEnum { n: _, is_ref } => !is_ref,
-    _ => false
+    TyEnum { n: _, is_ref: _ } => true,
+    TyText { dep: _ } => true,
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyFunction { args: _ } => true,
+    TyTuple { elems: _ } => extra_arg_bytes(b) <= 64,
+    _ => el_ex_base::keyed_kind(b)
   }
+}
+
+fn extra_arg_bytes(tp: ir::TypeT) -> integer {
+  b = el_types::base(tp);
+  match b {
+    TyInteger { spec } => el_ex_base::byte_width(spec, true),
+    TyFloat => 8,
+    TySingle => 4,
+    TyCharacter => 4,
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref } => if is_ref { 12 } else { 1 },
+    TyText { dep: _ } => 16,
+    TyFunction { args: _ } => 20,
+    TyTuple { elems } => {
+      total = 0;
+      for m in elems {
+        total += extra_arg_bytes(m);
+      }
+      total
+    },
+    _ => 12
+  }
+}
+
+fn is_dbref_extra(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => el_ex_base::keyed_kind(tp)
+  }
+}
+
+fn non_capturing_fn_arg(e: el::El, n: ir::Node) -> boolean {
+  cur = n;
+  for _ in 0..64 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdInt { n: d } => return d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record == el::NONE,
+      NdLong { n: d } => return d != null && d! >= 0 && d! < len(e.b.data.definitions) && el::def(e, d!).closure_record == el::NONE,
+      NdFnRef { def_nr: d, var, t: _ } => return var == el::NO_TYPE && d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record == el::NONE,
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return false;
+        }
+        cur = items[-1]!;
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
+fn arg_root_var(n: ir::Node) -> integer {
+  cur = n;
+  for _ in 0..64 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => return v,
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return -1;
+        }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return -1;
+        }
+        cur = items[-1]!;
+      },
+      _ => return -1
+    }
+  }
+  -1
+}
+
+fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer, extras: vector<ir::Node>) -> ir::TypeT {
+  deps = el_types::deps(b_type);
+  if len(deps) == 0 {
+    return b_type;
+  }
+  roots: vector<integer> = [];
+  for d in deps {
+    if d == 0 {
+      viewed = el_types::deps(el_vars::tp(vars, elem_var));
+      here = if len(viewed) == 0 { [elem_var] } else { viewed };
+      for r in here {
+        if !roots.contains(r) {
+          roots += [r];
+        }
+      }
+    } else if d - 1 >= 0 && d - 1 < len(extras) {
+      rv = arg_root_var(extras[d - 1]!);
+      if rv >= 0 {
+        viewed = el_types::deps(el_vars::tp(vars, rv));
+        here = if len(viewed) == 0 { [rv] } else { viewed };
+        for r in here {
+          if !roots.contains(r) {
+            roots += [r];
+          }
+        }
+      }
+    }
+  }
+  el_types::with_deps(el_types::without_deps(b_type), roots)
 }

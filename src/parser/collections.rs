@@ -5617,12 +5617,35 @@ use #count instead"
         };
 
         // Resolve worker function: consumes the worker call tokens up to the ','.
-        let (fn_d_nr, ret_type, extra_vals, _extra_types) =
+        let (fn_d_nr, ret_type, mut extra_vals, extra_types) =
             if let Some(d_var_nrs) = destructure_var_nrs.as_ref() {
                 self.parse_destructure_par_worker(&elem_tp, d_var_nrs)
             } else {
                 self.parse_parallel_worker(src_elem_var, elem_var_nr, &elem_tp)
             };
+        // Keep temporary heap context arguments (`Cfg { … }`, `make_pool()`) live across the
+        // entire `par` block so a worker return borrowing `extra_vals[j]` (`par_result_borrows`)
+        // views a frame variable that outlives the loop body.
+        let mut fill = fill;
+        if !self.first_pass {
+            for (j, (val, tp)) in extra_vals.iter_mut().zip(extra_types.iter()).enumerate() {
+                if !tp.is_unknown()
+                    && crate::data::is_dbref(tp.base())
+                    && !matches!(val.unspan(), Value::Var(_))
+                {
+                    let ex_name = format!("_par_ex{loop_nr}_{j}");
+                    let ex_var = self.vars.add_variable(&ex_name, tp, &mut self.lexer);
+                    self.vars.defined(ex_var);
+                    let rhs = std::mem::replace(val, Value::Var(ex_var));
+                    let set_ex = v_set(ex_var, rhs);
+                    fill = if fill == Value::Null {
+                        set_ex
+                    } else {
+                        Value::Insert(vec![fill, set_ex])
+                    };
+                }
+            }
+        }
         // loft#808 — the one place BOTH worker-resolution shapes converge, so it is
         // where "this def is a par worker" is recorded.  A pure-value tuple return
         // keeps Rust's tuple ABI everywhere else; only a worker's still needs the
@@ -5947,12 +5970,11 @@ use #count instead"
                 } else {
                     viewed
                 }
+            } else if let Some(r) = extra_args.get(d as usize - 1).and_then(Self::arg_root_var) {
+                let viewed = self.vars.tp(r).depend();
+                if viewed.is_empty() { vec![r] } else { viewed }
             } else {
-                extra_args
-                    .get(d as usize - 1)
-                    .and_then(Self::arg_root_var)
-                    .into_iter()
-                    .collect()
+                Vec::new()
             };
             for r in here {
                 if !roots.contains(&r) {
@@ -6296,25 +6318,27 @@ use #count instead"
             || matches!(&block, Value::Block(bl) if bl.operators.is_empty())
             || matches!(&block, Value::Insert(ops) if ops.is_empty());
         let discard_d_nr = self.data.def_nr("n_parallel_discard");
-        if !self.first_pass && body_is_empty && discard_d_nr != u32::MAX && extra_args.is_empty() {
+        if !self.first_pass && body_is_empty && discard_d_nr != u32::MAX {
             // Build a Discard call with the same arg layout as
             // n_parallel_for (so the native fn pops in the same order).
             // The body and per-element accessor (b/a inline aliases)
             // are not needed — workers run, results dropped.
-            let n_extra_v = Value::Int(0);
-            let pf_args = vec![
+            let n_extra = extra_args.len();
+            let mut pf_args = vec![
                 vec_expr.clone(),
                 Value::Int(elem_size),
                 Value::Int(return_size),
                 threads_expr,
                 Value::Int(fn_d_nr as i32),
-                n_extra_v,
             ];
-            *code = v_block(
-                vec![fill, Value::Call(discard_d_nr, pf_args)],
-                Type::Void,
-                "par_discard",
-            );
+            pf_args.extend(extra_args);
+            pf_args.push(Value::Int(n_extra as i32));
+            let ops = if fill == Value::Null {
+                vec![Value::Call(discard_d_nr, pf_args)]
+            } else {
+                vec![fill, Value::Call(discard_d_nr, pf_args)]
+            };
+            *code = v_block(ops, Type::Void, "par_discard");
             // Loop-counter accounting from the empty body.
             let _ = count;
             return;

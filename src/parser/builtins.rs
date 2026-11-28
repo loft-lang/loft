@@ -347,21 +347,60 @@ impl Parser {
             }
         }
         // `@FR-C-Det`, `@FR-C-Shared`, @C93 — a par worker shares its starter's stores
-        // read-only, so `&` write-back parameters are refused on every slot, and every extra
-        // argument is type-checked and converted against its declared parameter just as an
+        // read-only, so `&` write-back parameters and capturing closures are refused, and every
+        // extra argument is type-checked and converted against its declared parameter just as an
         // ordinary call converts its arguments.
         if !self.first_pass {
-            let is_scalar_extra = |tp: &Type| {
-                matches!(
-                    tp.base(),
-                    Type::Integer(_)
-                        | Type::Float
-                        | Type::Single
-                        | Type::Boolean
-                        | Type::Character
-                        | Type::Enum(_, false, _)
-                )
+            let is_supported_extra = |tp: &Type| match tp.base() {
+                Type::Integer(_)
+                | Type::Float
+                | Type::Single
+                | Type::Boolean
+                | Type::Character
+                | Type::Enum(_, _, _)
+                | Type::Text(_)
+                | Type::Reference(_, _)
+                | Type::Vector(_, _)
+                | Type::Hash(_, _, _)
+                | Type::Sorted(_, _, _)
+                | Type::Index(_, _, _)
+                | Type::Radix(_, _, _)
+                | Type::Trie(_, _, _)
+                | Type::Function(..) => true,
+                Type::Tuple(_) => {
+                    usize::from(crate::variables::size(tp.base(), &super::Context::Argument))
+                        <= crate::par_facts::INPUT_PRIMITIVE_MAX_BYTES
+                }
+                _ => false,
             };
+            fn is_non_capturing_fn_arg(data: &crate::data::Data, v: &Value) -> bool {
+                match v.unspan() {
+                    Value::Int(d) => {
+                        *d >= 0
+                            && (*d as usize) < data.definitions.len()
+                            && data.def(*d as u32).closure_record() == u32::MAX
+                    }
+                    Value::Long(d) => {
+                        *d >= 0
+                            && (*d as usize) < data.definitions.len()
+                            && data.def(*d as u32).closure_record() == u32::MAX
+                    }
+                    Value::FnRef(d, w, _) => {
+                        *w == u16::MAX
+                            && *d >= 0
+                            && (*d as usize) < data.definitions.len()
+                            && data.def(*d as u32).closure_record() == u32::MAX
+                    }
+                    Value::Block(bl) => bl
+                        .operators
+                        .last()
+                        .is_some_and(|t| is_non_capturing_fn_arg(data, t)),
+                    Value::Insert(ops) => {
+                        ops.last().is_some_and(|t| is_non_capturing_fn_arg(data, t))
+                    }
+                    _ => false,
+                }
+            }
             let real_params: Vec<usize> = (0..self.data.attributes(d_nr))
                 .filter(|&a| {
                     !self.data.attr_name(d_nr, a).starts_with("__")
@@ -446,7 +485,10 @@ impl Parser {
                     // the declared parameter carries none — `can_convert`'s `!=` gate reads that
                     // as two different types and refuses `Num` against `Num`.  `can_convert` then
                     // covers the conversions an ordinary argument gets.
-                    if !boxed_tuple && !elem_tp.is_equal(&p0_tp) && !self.can_convert(elem_tp, &p0_tp) {
+                    if !boxed_tuple
+                        && !elem_tp.is_equal(&p0_tp)
+                        && !self.can_convert(elem_tp, &p0_tp)
+                    {
                         diagnostic!(
                             self.lexer,
                             Level::Error,
@@ -471,31 +513,41 @@ impl Parser {
                         self.data.attr_name(d_nr, a),
                         tp.source_name(&self.data)
                     );
-                } else if !is_scalar_extra(&tp) {
+                } else if !is_supported_extra(&tp) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "par worker '{first_id}': captured argument '{}' is a reference ({}); a \
-                         par worker runs on an isolated store clone and cannot read a captured \
-                         reference.  Pass a scalar, or read the value into a scalar before the \
-                         loop (only the loop element may be a reference).",
+                        "par worker '{first_id}': unsupported context parameter '{}' ({})",
                         self.data.attr_name(d_nr, a),
                         tp.source_name(&self.data)
                     );
                 } else if let (Some(arg_val), Some(arg_tp)) =
                     (extra_vals.get_mut(j), extra_types.get(j))
                     && !arg_tp.is_unknown()
-                    && !arg_tp.is_equal(&tp)
-                    && !self.convert(arg_val, arg_tp, &tp)
                 {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "par worker '{first_id}': argument for '{}' expected {}, got {}",
-                        self.data.attr_name(d_nr, a),
-                        tp.source_name(&self.data),
-                        arg_tp.source_name(&self.data)
-                    );
+                    if !arg_tp.is_equal(&tp) && !self.convert(arg_val, arg_tp, &tp) {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "par worker '{first_id}': argument for '{}' expected {}, got {}",
+                            self.data.attr_name(d_nr, a),
+                            tp.source_name(&self.data),
+                            arg_tp.source_name(&self.data)
+                        );
+                    } else if matches!(tp.base(), Type::Function(..)) {
+                        if !is_non_capturing_fn_arg(&self.data, arg_val) {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "par worker '{first_id}': function argument for '{}' must be a \
+                                 named function or non-capturing fn(...) — a closure or function \
+                                 variable may capture mutable parent state",
+                                self.data.attr_name(d_nr, a)
+                            );
+                        } else {
+                            crate::parser::widen_bare_fn_ref(arg_val, &tp);
+                        }
+                    }
                 }
             }
         }

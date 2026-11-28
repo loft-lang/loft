@@ -762,12 +762,13 @@ PAR_BUF_GET_REF = 15;
 PAR_BUF_DROP_REF = 16;
 PAR_BUF_GET_FN = 17;
 PAR_BUF_DROP_FN = 18;
+PAR_DISCARD = 19;
 
 // Per native: which `par` entry it is, 0 for none.
 // Does the native of par kind `pk` start a job (a queue or a fold), where every other kind
 // reads or drops a buffer?
 pub fn par_is_job(pk: integer) -> boolean {
-  pk == PAR_QUEUE || pk == PAR_QUEUE_NARROW || pk == PAR_QUEUE_TEXT || pk == PAR_QUEUE_REF || pk == PAR_QUEUE_FN || pk == PAR_FOLD
+  pk == PAR_QUEUE || pk == PAR_QUEUE_NARROW || pk == PAR_QUEUE_TEXT || pk == PAR_QUEUE_REF || pk == PAR_QUEUE_FN || pk == PAR_FOLD || pk == PAR_DISCARD
 }
 
 pub fn par_natives(img: ir::RunImage) -> vector<integer> {
@@ -779,6 +780,7 @@ pub fn par_natives(img: ir::RunImage) -> vector<integer> {
       "n_parallel_queue_ref" => PAR_QUEUE_REF,
       "n_parallel_queue_fn" => PAR_QUEUE_FN,
       "n_parallel_fold" => PAR_FOLD,
+      "n_parallel_discard" => PAR_DISCARD,
       "n_parallel_buf_get" => PAR_BUF_GET,
       "n_parallel_buf_drop" => PAR_BUF_DROP,
       "n_parallel_buf_get_narrow" => PAR_BUF_GET_NARROW,
@@ -859,7 +861,7 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
       set(stk, at, job.parts[job.row]);
       at += 8;
     }
-  } else if job.kind == PAR_QUEUE_TEXT {
+  } else if job.kind == PAR_QUEUE_TEXT || (job.kind == PAR_DISCARD && job.wtexts > 0) {
     pjobs[k].wbase = at;
     for w in 0..job.wtexts {
       crt::slot_text_init(stk, at + w * 24);
@@ -874,8 +876,12 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
       crt::set_slot_ref(stk, at, stk, 1, 8 + job.wbase + w * 24);
       at += 16;
     }
-  } else if job.kind == PAR_QUEUE_REF {
+  } else if job.kind == PAR_QUEUE_REF || (job.kind == PAR_DISCARD && job.dests > 0) {
     at = par_row_arg(stk, at, job, io);
+    for e in job.extras {
+      set(stk, at, e);
+      at += 8;
+    }
     pjobs[k].held.clear();
     for _ in 0..job.dests {
       io[0] = NULL_STORE;
@@ -885,10 +891,6 @@ fn par_call(stk: integer, sp: integer, pjobs: vector<ParJob>, k: integer, io: ve
       pjobs[k].held += [io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0];
       crt::set_slot_ref(stk, at, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
       at += 16;
-    }
-    for e in job.extras {
-      set(stk, at, e);
-      at += 8;
     }
   } else {
     at = par_row_arg(stk, at, job, io);
@@ -957,6 +959,10 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
   nth = if threads < 1 { 1 } else if threads > n { n } else { threads };
   job = ParJob { plan: w.row, kind: pk, depth: (regs[2] ?? 0) + 1, back: regs[1] ?? 0, start: img.starts[wdef] ?? 0, input: w.input, ret: if pk == PAR_QUEUE_NARROW { w.ret } else { wret }, stride: rsize, in_s: io[0] ?? NULL_STORE, in_r: io[1] ?? 0, in_p: io[2] ?? 0, esize: esize, extras: extras, row: 0, n: n, res: [], texts: [], bytes: [], refs: [], wtexts: w.texts, wbase: 0, dests: w.dests, held: [], init: init, threads: nth, t: 0, rend: if nth > 0 { (n / nth) ?? 0 } else { 0 }, acc: init, parts: [], phase: 0 };
   if n == 0 {
+    if pk == PAR_DISCARD {
+      regs[0] = sp;
+      return 0;
+    }
     if pk == PAR_FOLD {
       set(stk, sp, init);
     } else {
@@ -983,22 +989,26 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
   sp = regs[0] ?? 0;
   k = len(pjobs) - 1;
   kind = pjobs[k]!.kind;
-  if kind == PAR_QUEUE_TEXT {
-    pjobs[k].texts += [crt::stack_str_in(tb, stk, sp - 16)];
+  if kind == PAR_QUEUE_TEXT || (kind == PAR_DISCARD && pjobs[k]!.wtexts > 0) {
+    if kind == PAR_QUEUE_TEXT {
+      pjobs[k].texts += [crt::stack_str_in(tb, stk, sp - 16)];
+    }
     sp -= 16;
     for w in 0..pjobs[k]!.wtexts {
       crt::slot_text_free(stk, pjobs[k]!.wbase + w * 24);
     }
     sp = pjobs[k]!.wbase;
-  } else if kind == PAR_QUEUE_REF {
+  } else if kind == PAR_QUEUE_REF || (kind == PAR_DISCARD && pjobs[k]!.dests > 0) {
     crt::slot_ref(io, stk, sp - 16);
     sp -= 16;
     rs = io[0] ?? NULL_STORE;
-    pjobs[k].refs += [rs, io[1] ?? 0, io[2] ?? 0];
+    if kind == PAR_QUEUE_REF {
+      pjobs[k].refs += [rs, io[1] ?? 0, io[2] ?? 0];
+    }
     h = pjobs[k]!.held;
     j = 0;
     while j + 2 < len(h) {
-      if (h[j] ?? -1) != rs && crt::store_live(h[j] ?? NULL_STORE) {
+      if (kind == PAR_DISCARD || (h[j] ?? -1) != rs) && crt::store_live(h[j] ?? NULL_STORE) {
         crt::free_ref(h[j] ?? NULL_STORE, h[j + 1] ?? 0, h[j + 2] ?? 0);
       }
       j += 3;
@@ -1074,6 +1084,11 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
       }
       j += 3;
     }
+  }
+  if kind == PAR_DISCARD {
+    regs[0] = sp;
+    pjobs.remove(k);
+    return false;
   }
   pbufs += [ParBuf { kind: par_buf_kind(kind), res: pjobs[k]!.res, stride: pjobs[k]!.stride, texts: pjobs[k]!.texts, bytes: pjobs[k]!.bytes, refs: pjobs[k]!.refs, adopted: ad }];
   set(stk, sp, pjobs[k]!.n);

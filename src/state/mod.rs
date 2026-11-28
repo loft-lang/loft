@@ -9862,10 +9862,10 @@ impl State {
         });
         self.stack_pos = entry;
         self.push_worker_arg(arg);
+        self.push_worker_extras(extra_args);
         for &dest in hidden_dests {
             self.put_stack(dest);
         }
-        self.push_worker_extras(extra_args);
         self.put_stack(u32::MAX);
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
