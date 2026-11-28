@@ -1,4 +1,5 @@
 diff --git a/src/keys.rs b/src/keys.rs
+index d13cb5d2..80d68158 100644
 --- a/src/keys.rs
 +++ b/src/keys.rs
 @@ -3386,15 +3386,6 @@ pub fn move_per_binding() -> bool {
@@ -18,6 +19,7 @@ diff --git a/src/keys.rs b/src/keys.rs
  /// of a name whose earlier binding has ended is recorded for the rescan's rewrite and declared by
  /// its arms again, as before loft#2687: the rescan split the name inside each arm, and the read
 diff --git a/src/scopes/scan_set.rs b/src/scopes/scan_set.rs
+index e02a0574..93f50e4a 100644
 --- a/src/scopes/scan_set.rs
 +++ b/src/scopes/scan_set.rs
 @@ -206,41 +206,6 @@ impl Scopes<'_> {
@@ -62,8 +64,8 @@ diff --git a/src/scopes/scan_set.rs b/src/scopes/scan_set.rs
      /// `@FR-O-Owner`, `@FR-O-Witness` — a witnessed local that MINTS by reading a field of a
      /// call's result (`pv = mkw(i).x`) holds a view into the store the scan lifted that call
      /// into, and its witness adopts that store.  The lift then owns nothing: its scope-exit
-@@ -2556,7 +2521,15 @@ impl Scopes<'_> {
-             }
+@@ -2589,7 +2554,15 @@ impl Scopes<'_> {
+             self.moved_buffer = Some((ov, lift));
          }
          if let Some(&w) = self.owner_witness.get(&v) {
 -            let kind = self.witness_kind(value, v, ov, function, data);
@@ -79,7 +81,7 @@ diff --git a/src/scopes/scan_set.rs b/src/scopes/scan_set.rs
              let guarded_release = v_if(
                  Value::Call(
                      data.def_nr("OpDistinctStore"),
-@@ -3184,25 +3157,6 @@ impl Scopes<'_> {
+@@ -3258,25 +3231,6 @@ impl Scopes<'_> {
              if av == v {
                  continue;
              }

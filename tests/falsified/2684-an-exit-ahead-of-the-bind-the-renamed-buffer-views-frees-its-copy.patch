@@ -1,9 +1,9 @@
-diff --git b/src/keys.rs a/src/keys.rs
-index 9699fd865..03c0c0c74 100644
---- b/src/keys.rs
-+++ a/src/keys.rs
-@@ -1797,18 +1797,6 @@ pub fn arm_scope_enabled() -> bool {
-     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
+diff --git a/src/keys.rs b/src/keys.rs
+index d13cb5d2..68e60317 100644
+--- a/src/keys.rs
++++ b/src/keys.rs
+@@ -1816,18 +1816,6 @@ pub fn c_join_entry_guard() -> bool {
+     *ON.get_or_init(|| !env_set("LOFT_NO_C_JOIN_ENTRY_GUARD"))
  }
  
 -/// `@FR-O-Buffer` at an exit that answers the promoted local (loft#2684): a local the
@@ -21,10 +21,10 @@ index 9699fd865..03c0c0c74 100644
  /// `@FR-R-LoopRecord`'s return paths (loft#2681): a `return` inside the loop nest of a kept
  /// loop record frees the record first unless its own block already does — **DEFAULT ON**,
  /// both backends (an IR rewrite in `opt::loop_record`).  Opt OUT with
-diff --git b/src/scopes/get_free_vars.rs a/src/scopes/get_free_vars.rs
-index e4ac8c1c3..663612f04 100644
---- b/src/scopes/get_free_vars.rs
-+++ a/src/scopes/get_free_vars.rs
+diff --git a/src/scopes/get_free_vars.rs b/src/scopes/get_free_vars.rs
+index f796b56b..a57b01e9 100644
+--- a/src/scopes/get_free_vars.rs
++++ b/src/scopes/get_free_vars.rs
 @@ -545,32 +545,12 @@ impl Scopes<'_> {
                  // A record whose link delivery the frame decides at run time
                  // (`@FR-L-CapKeep`) stands down above where the caller holds it, and is
@@ -84,8 +84,11 @@ index e4ac8c1c3..663612f04 100644
                  // @FR-L-CapOwn, loft#1464 — the release the frame just gave up is taken over by
                  // a cascade that runs only if the closure BUILD executes.  The suppression is a
                  // static fact about the function; the cascade is a per-RUN one, and where the
-@@ -1883,4 +1848,3 @@ fn work_ref_view_frees() -> bool {
- fn rebound_adopter_disarm_off() -> bool {
-     crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_ADOPTER_DISARM").is_some())
+@@ -1898,7 +1863,6 @@ fn captured_view_stand_down(guarded: &mut Vec<Value>, function: &Function, data:
+         guarded.remove(i);
+     }
  }
 -
+ /// `LOFT_WORK_REF_VIEW_FREES=1` (STORE_RECORDS.md § The checks): a work-ref that only views
+ /// other bindings is freed at the scope's end as if it owned — the re-free the store records
+ /// must then report.

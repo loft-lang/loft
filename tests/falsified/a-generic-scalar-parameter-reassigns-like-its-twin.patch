@@ -1,8 +1,8 @@
 diff --git a/src/parser/generics.rs b/src/parser/generics.rs
-index 348b7ee9a..51232ff9d 100644
+index caac704e..3c5aeb30 100644
 --- a/src/parser/generics.rs
 +++ b/src/parser/generics.rs
-@@ -1252,90 +1252,6 @@ impl Parser {
+@@ -1509,90 +1509,6 @@ impl Parser {
          code.for_each_child_mut(&mut |c| self.resolve_content_eq(c, bindings));
      }
  
@@ -91,9 +91,9 @@ index 348b7ee9a..51232ff9d 100644
 -        }
 -    }
  
-     pub(super) fn fill_monomorph_body(
-         &mut self,
-@@ -1452,8 +1368,6 @@ impl Parser {
+     #[expect(
+         clippy::too_many_lines,
+@@ -1725,8 +1641,6 @@ impl Parser {
                  }
              }
          }
@@ -103,10 +103,10 @@ index 348b7ee9a..51232ff9d 100644
          self.context = outer_context;
          self.data.definitions[d_nr as usize].code = code;
 diff --git a/src/variables/mod.rs b/src/variables/mod.rs
-index 7b8711baf..6845a386c 100644
+index 9b2025f0..57712370 100644
 --- a/src/variables/mod.rs
 +++ b/src/variables/mod.rs
-@@ -4406,12 +4406,6 @@ impl Function {
+@@ -5009,12 +5009,6 @@ impl Function {
      /// @PLN87 P2.1 — record that visible heap parameter `param` is
      /// whole-binding-reassigned in the body and `orig` is its caller-store
      /// witness (see [`Function::rebind_orig`]).  Idempotent — keyed on `param`.
