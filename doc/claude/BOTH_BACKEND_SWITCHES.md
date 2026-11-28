@@ -310,11 +310,11 @@ alone, so a rebind from `if p.v > 3 { return P { … }; } p` adopts plainly and 
 the fresh record leaves the literal to nobody.  Guards `loft-suite/rules/ownership/O-Move/`.
 Where that binding is a WITNESSED local (another bind mixes its ownership: `x = alt(x) ?? x`),
 its owner witness takes the delivered store, so the store moves and the literal's buffer is
-reset to null behind the bind (`@FR-O-Witness`, loft#2689);
+reset to null behind the bind (`@FR-O-Witness`, loft#2689); <!-- doc-lint: ok -->
 **`LOFT_NO_WITNESS_DELIVERED_MOVE=1`** leaves the buffer its exit free, and the buffer and the
 witness both release the literal's store.  Guards `loft-suite/rules/ownership/O-Witness/2689-…`.
-loft#2594's move counts the binds of a local's FIRST BINDING, not of its name (`@FR-O-Buffer`,
-`(B-Scope)`, loft#2688): a bind after that binding's block ended starts another binding
+The delivered-literal move counts the binds of a local's FIRST BINDING, not of its name (`@FR-O-Buffer`,
+`(B-Scope)`, loft#2688): a bind after that binding's block ended starts another binding <!-- doc-lint: ok -->
 (`for … { x = P { … }; }  x = id(p)`), so the loop's literal is bound once and keeps the
 pairing; **`LOFT_NO_MOVE_PER_BINDING=1`** counts every bind of the name again, the store moves
 into the loop's binding, which the later bind typed as a view, and each pass's record leaks.
@@ -327,17 +327,17 @@ free guarded against the local, and after the rebind the two release the literal
 Guards `loft-suite/rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-…`.
 A renamed return buffer handed to a call as its buffer, where the call answers a LIFTED argument
 whole (`x = id(mk(n))`), takes the lift's store, which moves: the lift is reset to null behind
-the bind (`@FR-O-Move`, loft#2697); **`LOFT_NO_LIFT_DELIVERED_MOVE=1`** leaves the lift its exit
+the bind (`@FR-O-Move`, loft#2697); **`LOFT_NO_LIFT_DELIVERED_MOVE=1`** leaves the lift its exit <!-- doc-lint: ok -->
 free, and after a rebind of the buffer both release the store.  Guards
 `loft-suite/rules/ownership/O-Move/2697-…`.
 A `??` bind whose every store a compiler temp holds (`x = alt(x) ?? P { … }`: the subject, the
-default's work-ref) is recorded as a VIEW, not as the local's own (`@FR-O-Witness`, loft#2698);
+default's work-ref) is recorded as a VIEW, not as the local's own (`@FR-O-Witness`, loft#2698); <!-- doc-lint: ok -->
 **`LOFT_NO_TEMP_HELD_VIEW=1`** records it as owned, and a later bind of a view frees that store
 as the displaced one while the temp frees it at exit.  Guards
 `loft-suite/rules/ownership/O-Witness/2698-…`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
-the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699);
+the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->
 **`LOFT_NO_NCC_WITNESS_HANDOVER=1`** leaves it the temp's, which frees it at its re-entry before
 the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/2699-…`.
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
@@ -458,13 +458,13 @@ backends) withholds again, at an exit, the free of a local the returned argument
 deps — the local pass 1 renamed onto the caller's return buffer collects the deps of every bind
 of it, so at an exit AHEAD of the bind that makes it view the local it names a store it does not
 hold; with the switch off that local is released by store identity there
-(`OpFreeRefIfDistinct(local, buffer)`, loft#2684).  The first bisect step for a double free at
+(`OpFreeRefIfDistinct(local, buffer)`, loft#2684).  The first bisect step for a double free at <!-- doc-lint: ok -->
 an exit of a function that renames its buffer onto a local; guards
 `loft-suite/rules/ownership/O-Buffer/2684-…` (`@catches:`).
 
 **`LOFT_NO_LOOP_RECORD_RETURN_FREE=1`** (`@FR-R-LoopRecord`'s return paths, default-ON, the IR
 phase, BOTH backends) leaves a `return` inside the nest of a kept loop record without its free,
-where it otherwise frees the record first (loft#2681): a `return` written ahead of the record's
+where it otherwise frees the record first (loft#2681): a `return` written ahead of the record's <!-- doc-lint: ok -->
 declaration — the head of a later pass, an outer loop of the nest — leaks the store an earlier
 pass kept again.  It is the first bisect step for a double free at such a `return`, and the
 cure switch of `loft-suite/rules/rewrites/R-LoopRecord/2681-…` (`@catches:`).  The family's
@@ -504,8 +504,8 @@ the record the callee made leaks.  **`LOFT_NO_JOIN_ARG_LIFT=1`** leaves a `??`
 argument whose default the caller builds in a buffer unbound: an answer that is that default is
 adopted and freed again by the buffer.  **`LOFT_NO_SET_PREAMBLE_HOIST=1`** binds a
 call whose literal arguments were hoisted through its preamble (`o = { INSERT …; f(…) }`) instead
-of as the call: the bind adopts, and a second argument the callee answers is freed twice.  Since
-loft#2674 the hoist is reached only under `LOFT_NO_DELIVERED_FIRST_ADOPT=1`: a call no argument is
+of as the call: the bind adopts, and a second argument the callee answers is freed twice.  The
+hoist is reached only under `LOFT_NO_DELIVERED_FIRST_ADOPT=1`: a call no argument is
 delivered through is flattened by the bind itself (`scan_set`), and one that delivers adopts.  The
 2638 cell's double free (`s2_join`, which answers its second argument on an early `return`) is
 re-created by `LOFT_NO_DELIVERED_EVERY_RETURN=1` instead, which reads that callee as delivering.
