@@ -8,6 +8,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
+use el_convert;
 use el_expressions;
 use el_ex_base;
 use el_ex_assign;
@@ -77,12 +78,15 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return void;
   }
   extras: vector<ir::Node> = [];
+  extra_tps: vector<ir::TypeT> = [];
   given = lv;
   if !is_method {
     first = el_ex_assign::expression(e, vars, args[0]!);
     for a in args {
       if a#index > 0 {
-        extras += [el_ex_assign::expression(e, vars, a).code];
+        ex_a = el_ex_assign::expression(e, vars, a);
+        extras += [ex_a.code];
+        extra_tps += [ex_a.tp];
       }
     }
     given = match el_ir::unspan(first.code) { NdVar { n } => n, _ => -1 };
@@ -90,6 +94,42 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && given != lv {
     el::refuse(e, "a `par` worker whose first argument is not the element");
     return void;
+  }
+  if !e.first_pass && d >= 0 {
+    vis = visible_params(e, d);
+    if len(vis) == 0 {
+      el::refuse(e, "a `par` worker with no parameters");
+      return void;
+    }
+    if !is_method && len(extras) != len(vis) - 1 {
+      el::refuse(e, "a `par` worker called with the wrong number of extra arguments");
+      return void;
+    }
+    p0_tp = el::def(e, d).attributes[vis[0]!]!.typedef[0] ?? ir::TyVoid;
+    if el_types::base(p0_tp) is TyRefVar {
+      el::refuse(e, "a `par` worker with a `&` parameter");
+      return void;
+    }
+    for k in 1..len(vis) {
+      pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
+      if el_types::base(pt) is TyRefVar {
+        el::refuse(e, "a `par` worker with a `&` parameter");
+        return void;
+      }
+      if !scalar_extra_type(pt) {
+        el::refuse(e, "a `par` worker with a non-scalar extra argument: {el_ex_base::type_kind(pt)}");
+        return void;
+      }
+      at = extra_tps[k - 1] ?? ir::TyVoid;
+      if !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
+        c = el_convert::convert_store(e, vars, extras[k - 1]!, at, pt);
+        if c == null {
+          el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(at)} to {el_ex_base::type_kind(pt)}");
+          return void;
+        }
+        extras[k - 1] = c!;
+      }
+    }
   }
   th = el_ex_assign::expression(e, vars, threads).code;
   ret = if d < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
@@ -353,6 +393,28 @@ fn empty_body(n: ir::Node) -> boolean {
     NdNull => true,
     NdBlock { block } => len(block[0].operators) == 0,
     NdInsert { items } => len(items) == 0,
+    _ => false
+  }
+}
+
+fn visible_params(e: el::El, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    if !starts_with(a.name, "__") && !a.hidden {
+      out += [a#index];
+    }
+  }
+  out
+}
+
+fn scalar_extra_type(tp: ir::TypeT) -> boolean {
+  match el_types::base(tp) {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyEnum { n: _, is_ref } => !is_ref,
     _ => false
   }
 }

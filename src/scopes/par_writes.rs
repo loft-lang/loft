@@ -3,63 +3,28 @@
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! PAR worker writes: whether a `par` worker writes state its parent owns, directly or through
-//! the functions it calls.
+//! the functions it calls (`@FR-C-Shared`, `@FR-C-Impure`, @C93).
 
-use crate::data::{Data, Value};
-use crate::data::{ImpureCategory, Purity};
+use crate::data::{Data, Definition, ImpureCategory, Purity, Type, Value};
+use crate::fxhash::FxHashSet as HashSet;
 
-// ── Plan-06 phase 5b' shallow check (precise, no false positives) ────────────
-
-/// Plan-06 phase 5b' — precise shallow par-safety check.
+/// Deep parent-write check for `par()` workers (`@FR-C-Shared`, @C93).
 ///
-/// Walks `worker_d_nr`'s body looking for **direct** calls to fns
-/// classified `Impure(ParentWrite)`.  Does NOT recurse into callee
-/// bodies — so it only fires when the worker code itself contains
-/// the offending call, not when a transitive callee does.  This
-/// produces ZERO false positives because every `parent_write`
-/// classification is explicit (came from a `#impure(parent_write)`
-/// annotation in the stdlib or user code).
-///
-/// Trade-off vs the full `is_par_safe`: misses transitive
-/// violations.  A worker that calls a user fn that calls
-/// vector_add slips through.  But unlike the full check, it
-/// never warns on a worker that's actually safe — making it
-/// usable as a parser warning today, before the 5a annotation
-/// sweep is comprehensive.
-///
-/// Returns `Some(callee_name)` if a direct ParentWrite call was
-/// found; `None` otherwise.
-#[allow(dead_code)]
+/// Recurses through user-fn callees (carrying a bitmask of which callee parameters alias
+/// starter-owned state) until it finds a write (`OpSet*` or `Purity::Impure(ParentWrite)`)
+/// whose target aliases a tainted parameter.  Returns `"worker → helper → bad_callee"` or
+/// `"worker writes captured `x`"` when found, and `None` when every write hits worker-owned
+/// local state or a hidden return buffer.
 #[must_use]
-pub fn worker_calls_parent_write(data: &Data, worker_d_nr: u32) -> Option<String> {
-    if worker_d_nr == u32::MAX || (worker_d_nr as usize) >= data.definitions.len() {
-        return None;
-    }
-    let def = &data.definitions[worker_d_nr as usize];
-    walk_shallow_parent_write(&def.code, data)
-}
-
-/// Plan-06 phase 5b' — DEEP parent-write check for par() workers.
-/// Recurses through user-fn callees (those with a body) until it
-/// finds a direct call to a `Purity::Impure(ParentWrite)` stdlib fn.
-/// Returns the chain "worker → helper → bad_callee" or None.
-///
-/// Crucially, unannotated declared-only natives (Op*, n_*, t_* with
-/// `code == Value::Null` and `purity == Unknown`) are treated as
-/// safe — they're C primitives that don't write to parent state
-/// unless explicitly tagged.  This is what avoids the 16 false
-/// positives the strict `par_unsafe_reason` walk would produce.
-///
-/// `Purity::Impure(ParCall)` stdlib fns (parallel_for / _light)
-/// are also safe — D8 R2 and D2.1.1 cover recursive Arc promotion.
 pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<String> {
     if worker_d_nr == u32::MAX || (worker_d_nr as usize) >= data.definitions.len() {
         return None;
     }
-    let mut visited = std::collections::HashSet::default();
     let def = &data.definitions[worker_d_nr as usize];
+    let root_taint = all_visible_param_bits(def);
+    let mut visited = HashSet::default();
     let worker_name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();
-    walk_deep_parent_write(&def.code, data, worker_d_nr, &mut visited).map(|chain| {
+    walk_deep_parent_write(&def.code, data, worker_d_nr, root_taint, &mut visited).map(|chain| {
         if chain == worker_name {
             chain
         } else {
@@ -68,52 +33,90 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     })
 }
 
-/// Find a parent-state write reachable from `value`, following calls into user fns.
+/// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` of `def` (or `u64::MAX`
+/// when `def` declares no attributes yet, e.g. synthetic unit-test definitions whose argument
+/// slots live only in `def.variables`).
+fn all_visible_param_bits(def: &Definition) -> u64 {
+    if def.attributes.is_empty() {
+        return u64::MAX;
+    }
+    let mut mask = 0u64;
+    for (i, a) in def.attributes.iter().enumerate() {
+        if !a.hidden {
+            mask |= 1u64 << i.min(63);
+        }
+    }
+    mask
+}
+
+/// Whether parameter `attr_idx` can share a heap/reference store (`@FR-F-ParamHeap`,
+/// `@FR-F-ParamRef`).  Plain scalar parameters copy by value (`@FR-F-ParamScalar`), so an
+/// expression reading a tainted field into a scalar argument (`helper(b, e.x)`) never aliases the
+/// starter's store inside `helper`.
+fn param_can_alias_store(tp: &Type) -> bool {
+    !matches!(
+        tp.base(),
+        Type::Integer(_)
+            | Type::Float
+            | Type::Single
+            | Type::Boolean
+            | Type::Character
+            | Type::Enum(_, false, _)
+            | Type::Void
+    )
+}
+
+/// Find a parent-state write reachable from `value`, following calls into user fns with the
+/// bitmask of `current_fn`'s tainted parameters.
 ///
-/// The recursive half of `worker_calls_parent_write_deep`: it answers with the chain
-/// `" → helper → bad_callee"` for the first write it reaches, and `None` when every path
-/// bottoms out in a pure, host-io or unannotated-native primitive.  `visited` stops a
-/// recursive call graph from looping.
-///
-/// This is PRODUCTION-WIRED — `parse_parallel` turns a `Some` into the @C93 `Level::Error`
-/// that refuses the program — so a subtree it does not enter is a refusal that does not
-/// happen, and the write then runs in a worker thread against a read-only store.  That is
-/// why the fallback descends via the keystone instead of naming arms: the arm list below
-/// is shared with `walk_par_unsafe_reason_value`, and a wrapper missing from both is a
-/// verdict issued without looking.
+/// PRODUCTION-WIRED — `parse_parallel` turns `Some` into the @C93 `Level::Error` that refuses
+/// the program — so the fallback arm descends via `for_each_child` so no unlisted `Value`
+/// wrapper can hide a write.
 fn walk_deep_parent_write(
     value: &Value,
     data: &Data,
     current_fn: u32,
-    visited: &mut std::collections::HashSet<u32>,
+    tainted_attrs: u64,
+    visited: &mut HashSet<(u32, u64)>,
 ) -> Option<String> {
     match value {
         Value::Call(callee, args) => {
-            // @PLN102 @C93 — a RAW field/element write (`OpSet*`) whose accessor root is a
-            // NON-LOCAL PARAMETER is a write to captured/parent state: in a `par` worker the
-            // captured state is read-only, so this is the race the deep check must reject
-            // (the tagged-stdlib ParentWrite path below only catches `+=`/`hash_set`/… — a
-            // bare `s.n = v` / `cap[i] = v` lowers to `OpSet*`, a "safe" primitive, and used
-            // to slip through into a codegen slot-panic).  A write to a worker-LOCAL (or the
-            // hidden return-buffer destination) is fine — same locality test as
-            // `first_arg_is_local_var`.
-            if let Some(var) = raw_write_to_captured(*callee, args, current_fn, data) {
+            if let Some(var) = raw_write_to_captured(*callee, args, current_fn, data, tainted_attrs)
+            {
                 return Some(format!(" writes captured `{var}`"));
             }
-            if let Some(chain) = call_deep_parent_write(*callee, args, data, current_fn, visited) {
+            if let Some(chain) =
+                call_deep_parent_write(*callee, args, data, current_fn, tainted_attrs, visited)
+            {
                 return Some(chain);
             }
             for a in args {
-                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(a, data, current_fn, tainted_attrs, visited)
+                {
                     return Some(chain);
                 }
             }
             None
         }
-        // Don't recurse into CallRef target (callee unknown until runtime).
-        Value::CallRef(_, args) => {
+        // `CallRef` target is unknown at compile time: if any argument aliases tainted parent
+        // state, refuse conservatively because the runtime callee could mutate through it.
+        Value::CallRef(target, args) => {
+            if current_fn != u32::MAX && (current_fn as usize) < data.definitions.len() {
+                let def = &data.definitions[current_fn as usize];
+                for a in args {
+                    if arg_may_alias_tainted(a, def, data, tainted_attrs) {
+                        return Some(" calls a function value with captured state".to_string());
+                    }
+                }
+                if captured_param_viewed_by(def, *target, tainted_attrs).is_some() {
+                    return Some(" calls a captured function value".to_string());
+                }
+            }
             for a in args {
-                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(a, data, current_fn, tainted_attrs, visited)
+                {
                     return Some(chain);
                 }
             }
@@ -121,7 +124,9 @@ fn walk_deep_parent_write(
         }
         Value::Block(b) => {
             for v in &b.operators {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
+                {
                     return Some(chain);
                 }
             }
@@ -129,33 +134,34 @@ fn walk_deep_parent_write(
         }
         Value::Insert(vs) => {
             for v in vs {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
+                {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, visited)
-            .or_else(|| walk_deep_parent_write(t, data, current_fn, visited))
-            .or_else(|| walk_deep_parent_write(e, data, current_fn, visited)),
+        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, tainted_attrs, visited)
+            .or_else(|| walk_deep_parent_write(t, data, current_fn, tainted_attrs, visited))
+            .or_else(|| walk_deep_parent_write(e, data, current_fn, tainted_attrs, visited)),
         Value::Loop(body) => {
             for v in &body.operators {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, tainted_attrs, visited)
+                {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::Set(_, rhs) => walk_deep_parent_write(rhs, data, current_fn, visited),
-        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, visited),
-        // Every other shape descends through the keystone, so a wrapper the arms above do
-        // not name still has its subtree searched.  `walk_par_unsafe_reason_value` is a
-        // near-copy of this arm list and ends the same way for the same reason.
+        Value::Set(_, rhs) => walk_deep_parent_write(rhs, data, current_fn, tainted_attrs, visited),
+        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, tainted_attrs, visited),
         other => {
             let mut found = None;
             other.for_each_child(&mut |c| {
                 if found.is_none() {
-                    found = walk_deep_parent_write(c, data, current_fn, visited);
+                    found = walk_deep_parent_write(c, data, current_fn, tainted_attrs, visited);
                 }
             });
             found
@@ -163,72 +169,93 @@ fn walk_deep_parent_write(
     }
 }
 
-/// Plan-06 phase 5b' G5 — for a `ParentWrite` callee, treat the
-/// call as safe when its first argument is a LOCAL variable
-/// (defined within the calling function, not a parameter).  Avoids
-/// the false positive on `out: vector<integer> = []; out += [i]`
-/// where `OpAppendVector(out, ...)` mutates a worker-local
-/// vector — `out` was just allocated locally and isn't shared
-/// with the parent.
-///
-/// This is a heuristic: a local variable could still hold a
-/// reference to parent data (e.g. via `let v = some_param_field`),
-/// so the rule is conservative for the common pattern but may
-/// miss adversarial aliases.  Future precision work could track
-/// per-var initialiser provenance.
-fn first_arg_is_local_var(args: &[Value], current_fn: u32, data: &Data) -> bool {
-    // The write's ROOT, read through its accessor chain as `raw_write_to_captured` reads
-    // it: `Doc { ps: np }` appends into a field OF the hidden return buffer
-    // (`OpAppendVector(OpGetField(__retbuf, …), np)`), which is the worker's own output.
+/// True when the first argument of a `ParentWrite` op/builtin (`OpAppendVector`, `OpPushInt`,
+/// `hash_set`, …) resolves to a worker-owned root variable (not viewing any tainted parameter in
+/// `tainted_attrs`, or targeting a hidden return buffer).  Fallback `false` when `args[0]` has no
+/// identifiable root: an unknown target can only REFUSE a write, never license one.
+fn first_arg_is_untainted(
+    args: &[Value],
+    current_fn: u32,
+    data: &Data,
+    tainted_attrs: u64,
+) -> bool {
     let Some(v) = args.first().and_then(|a| accessor_root_var(a, data)) else {
         return false;
     };
-    let v = &v;
     if current_fn == u32::MAX || (current_fn as usize) >= data.definitions.len() {
         return false;
     }
     let def = &data.definitions[current_fn as usize];
-    // A local that VIEWS a parameter is not the worker's own (`captured_param_viewed_by`).
-    if !def.variables.is_argument(*v) {
-        return captured_param_viewed_by(def, *v).is_none();
-    }
-    // Plan-06 phase 5b' G5 — heap-typed return values are passed
-    // via a hidden destination argument promoted by ref_return().
-    // The promotion sets `argument: true` on the variable AND
-    // marks the corresponding `def.attributes[…].hidden = true`.
-    // Workers writing to these hidden destinations are populating
-    // their own per-worker output buffer, NOT parent state.
-    let name = def.variables.name(*v);
-    def.attributes.iter().any(|a| a.hidden && a.name == name)
+    captured_param_viewed_by(def, v, tainted_attrs).is_none()
 }
 
-/// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `Var`, span-transparent)
-/// down to its root variable.  The base of an `OpSet*` write target is arg 0.
+/// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `OpSlotTag` / `OpRefFromChildRec` /
+/// `TupleGet` / `Var`, span-transparent) down to its root variable.  Fallback `None` means the
+/// expression is not a direct projection from a single variable, which every caller treats
+/// conservatively (`first_arg_is_untainted` answers `false`; `arg_may_alias_tainted` scans all
+/// mentioned variables).
 pub(super) fn accessor_root_var(v: &Value, data: &Data) -> Option<u16> {
     match v {
-        Value::Var(n) => Some(*n),
+        Value::Var(n) | Value::TupleGet(n, _) => Some(*n),
         Value::Span(b) => accessor_root_var(&b.1, data),
-        Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && data.definitions[*d as usize].name.starts_with("OpGet") =>
-        {
-            args.first().and_then(|a| accessor_root_var(a, data))
+        Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
+            let name = &data.definitions[*d as usize].name;
+            if name.starts_with("OpGet") || name == "OpSlotTag" || name == "OpRefFromChildRec" {
+                args.first().and_then(|a| accessor_root_var(a, data))
+            } else {
+                None
+            }
         }
         _ => None,
     }
 }
 
-/// @PLN102 @C93 — is this call a RAW field/element write (`OpSet*`) whose accessor root is
-/// a NON-LOCAL PARAMETER of `current_fn` (captured/parent state)?  Returns the captured
-/// var's name if so.  A write to a worker-LOCAL variable, or to the hidden return-buffer
-/// destination (a promoted `ref_return` output), is safe.  Mirrors `first_arg_is_local_var`.
+/// Conservative taint test for an argument `arg` passed from `def` to a callee parameter:
+/// follows projections, `Block`/`Insert` tails (so a fresh struct literal `Insert([Database(r),
+/// …, Var(r)])` reads `r`, which has empty deps and is untainted), and `If` branches; for any
+/// other expression (such as a nested call returning a borrowed place), falls back to whether ANY
+/// variable mentioned anywhere in `arg` views a tainted parameter — an over-approximation can
+/// only REFUSE a write, never license one.
+fn arg_may_alias_tainted(arg: &Value, def: &Definition, data: &Data, tainted_attrs: u64) -> bool {
+    if tainted_attrs == 0 {
+        return false;
+    }
+    if let Some(root) = accessor_root_var(arg, data) {
+        return captured_param_viewed_by(def, root, tainted_attrs).is_some();
+    }
+    match arg {
+        Value::Span(b) => arg_may_alias_tainted(&b.1, def, data, tainted_attrs),
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_some_and(|tail| arg_may_alias_tainted(tail, def, data, tainted_attrs)),
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|tail| arg_may_alias_tainted(tail, def, data, tainted_attrs)),
+        Value::If(_, t, f) => {
+            arg_may_alias_tainted(t, def, data, tainted_attrs)
+                || arg_may_alias_tainted(f, def, data, tainted_attrs)
+        }
+        other => other.any_node(&mut |n| match n {
+            Value::Var(v) | Value::TupleGet(v, _) => {
+                captured_param_viewed_by(def, *v, tainted_attrs).is_some()
+            }
+            _ => false,
+        }),
+    }
+}
+
+/// @PLN102 @C93 — is this call a RAW field/element write (`OpSet*`) whose accessor root views a
+/// tainted parameter of `current_fn`?
 fn raw_write_to_captured(
     callee: u32,
     args: &[Value],
     current_fn: u32,
     data: &Data,
+    tainted_attrs: u64,
 ) -> Option<String> {
-    if (callee as usize) >= data.definitions.len()
+    if tainted_attrs == 0
+        || (callee as usize) >= data.definitions.len()
         || !data.definitions[callee as usize].name.starts_with("OpSet")
     {
         return None;
@@ -238,27 +265,34 @@ fn raw_write_to_captured(
         return None;
     }
     let def = &data.definitions[current_fn as usize];
-    // `@FR-C-Impure`, @C93 — the captured state is what the root VIEWS, not only a root that
-    // is itself a parameter: `x = e.inner; x.k = …`, `x = &e.items`, `for l in e.list { l.k
-    // = … }` write the parent's record through a local, and compiled to a runtime halt on the
-    // read-only store (loft#1918).  A whole-value copy (`x = e`) has no dep and stays local.
-    let name = captured_param_viewed_by(def, root)?;
-    Some(name)
+    captured_param_viewed_by(def, root, tainted_attrs)
 }
 
-/// The parameter `root` is, or VIEWS through its dep chain, naming it — `None` when the chain
-/// reaches no parameter, or reaches only the hidden return buffer (the worker's own output).
-fn captured_param_viewed_by(def: &crate::data::Definition, root: u16) -> Option<String> {
+/// The tainted parameter `root` is, or VIEWS through its dep chain, naming it — `None` when the
+/// chain reaches only untainted parameters, worker-local allocations, or a hidden return buffer.
+fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) -> Option<String> {
+    if tainted_attrs == 0 {
+        return None;
+    }
     let mut stack = vec![root];
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::default();
     while let Some(v) = stack.pop() {
         if !seen.insert(v) || v >= def.variables.count() {
             continue;
         }
         if def.variables.is_argument(v) {
-            let name = def.variables.name(v).to_string();
-            if !def.attributes.iter().any(|a| a.hidden && a.name == name) {
-                return Some(name);
+            let name = def.variables.name(v);
+            if let Some((idx, a)) = def
+                .attributes
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.name == name)
+            {
+                if !a.hidden && (tainted_attrs & (1u64 << idx.min(63))) != 0 {
+                    return Some(name.to_string());
+                }
+            } else if tainted_attrs != 0 {
+                return Some(name.to_string());
             }
             continue;
         }
@@ -267,19 +301,19 @@ fn captured_param_viewed_by(def: &crate::data::Definition, root: u16) -> Option<
     None
 }
 
-#[allow(dead_code)]
 fn call_deep_parent_write(
     callee: u32,
     args: &[Value],
     data: &Data,
     current_fn: u32,
-    visited: &mut std::collections::HashSet<u32>,
+    tainted_attrs: u64,
+    visited: &mut HashSet<(u32, u64)>,
 ) -> Option<String> {
     if callee == u32::MAX || (callee as usize) >= data.definitions.len() {
         return None;
     }
-    let def = &data.definitions[callee as usize];
-    match def.purity {
+    let callee_def = &data.definitions[callee as usize];
+    match callee_def.purity {
         Purity::Pure
         | Purity::Impure(
             ImpureCategory::HostIo
@@ -288,187 +322,71 @@ fn call_deep_parent_write(
             | ImpureCategory::ParCall,
         ) => None,
         Purity::Impure(ImpureCategory::ParentWrite) => {
-            if first_arg_is_local_var(args, current_fn, data) {
+            if first_arg_is_untainted(args, current_fn, data, tainted_attrs) {
                 None
-            } else if def.name.starts_with("Op")
+            } else if callee_def.name.starts_with("Op")
                 && current_fn != u32::MAX
                 && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
             {
-                // An operator is how the write is SPELLED in the IR (`v += [3]` is
-                // `OpPushInt`), not a name the author wrote: say what it writes.
                 let name = data.definitions[current_fn as usize].variables.name(root);
                 Some(format!(" writes captured `{name}`"))
             } else {
                 Some(format!(
                     " → {}",
-                    def.name.strip_prefix("n_").unwrap_or(&def.name)
+                    callee_def.name.strip_prefix("n_").unwrap_or(&callee_def.name)
                 ))
             }
         }
         Purity::Unknown => {
-            // Declared-only native (no body) → trust as safe.
-            if matches!(def.code, Value::Null) {
-                None
-            } else if !visited.insert(callee) {
-                // Cycle — optimistic short-circuit (consistent with
-                // is_par_safe / fixpoint convergence).
+            if matches!(callee_def.code, Value::Null) {
                 None
             } else {
-                walk_deep_parent_write(&def.code, data, callee, visited).map(|chain| {
-                    format!(
-                        " → {}{}",
-                        def.name.strip_prefix("n_").unwrap_or(&def.name),
-                        chain
+                let next_taint = if current_fn != u32::MAX
+                    && (current_fn as usize) < data.definitions.len()
+                    && !callee_def.attributes.is_empty()
+                {
+                    let caller_def = &data.definitions[current_fn as usize];
+                    let mut mask = 0u64;
+                    for (i, attr) in callee_def.attributes.iter().enumerate() {
+                        if !attr.hidden
+                            && param_can_alias_store(&attr.typedef)
+                            && args
+                                .get(i)
+                                .is_some_and(|a| arg_may_alias_tainted(a, caller_def, data, tainted_attrs))
+                        {
+                            mask |= 1u64 << i.min(63);
+                        }
+                    }
+                    mask
+                } else if args.is_empty() && callee_def.attributes.is_empty() {
+                    // Synthetic test definitions without attributes inherit the caller's taint.
+                    tainted_attrs
+                } else {
+                    0
+                };
+                if !visited.insert((callee, next_taint)) {
+                    None
+                } else {
+                    walk_deep_parent_write(&callee_def.code, data, callee, next_taint, visited).map(
+                        |chain| {
+                            format!(
+                                " → {}{}",
+                                callee_def.name.strip_prefix("n_").unwrap_or(&callee_def.name),
+                                chain
+                            )
+                        },
                     )
-                })
+                }
             }
         }
-    }
-}
-
-#[allow(dead_code)]
-fn walk_shallow_parent_write(value: &Value, data: &Data) -> Option<String> {
-    // "Shallow" = the runtime callee behind a `CallRef` is never followed
-    // (it is not a child node); arg expressions ARE scanned.
-    let mut found = None;
-    value.any_node(&mut |n| {
-        if let Value::Call(callee, _) = n
-            && (*callee as usize) < data.definitions.len()
-            && matches!(
-                data.definitions[*callee as usize].purity,
-                Purity::Impure(ImpureCategory::ParentWrite)
-            )
-        {
-            found = Some(data.definitions[*callee as usize].name.clone());
-            true
-        } else {
-            false
-        }
-    });
-    found
-}
-
-#[cfg(test)]
-mod par_shallow_tests {
-    use super::worker_calls_parent_write;
-    use crate::data::{Data, DefType, ImpureCategory, Purity, Value};
-    use crate::lexer::Position;
-
-    fn pos() -> Position {
-        Position {
-            file: crate::lexer::no_file(),
-            line: 0,
-            pos: 0,
-        }
-    }
-
-    #[test]
-    fn direct_parent_write_call_detected() {
-        let mut d = Data::new();
-        let bad = d.add_def("vector_add", &pos(), DefType::Function);
-        d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(bad, vec![]);
-        assert_eq!(
-            worker_calls_parent_write(&d, worker),
-            Some("vector_add".to_string())
-        );
-    }
-
-    /// Pass-2 wave 4 regression: the hand-rolled walker had no `Return`
-    /// arm (`_ => None`), so a parent-write call appearing only in
-    /// `return f(...)` escaped the scan — the worker classified safe.
-    /// The keystone descent sees every position.
-    #[test]
-    fn parent_write_in_return_value_detected() {
-        let mut d = Data::new();
-        let bad = d.add_def("vector_add", &pos(), DefType::Function);
-        d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Return(Box::new(Value::Call(bad, vec![])));
-        assert_eq!(
-            worker_calls_parent_write(&d, worker),
-            Some("vector_add".to_string())
-        );
-    }
-
-    /// Same hole for a tuple element (`(f(...), 1)` result shapes).
-    #[test]
-    fn parent_write_in_tuple_element_detected() {
-        let mut d = Data::new();
-        let bad = d.add_def("hash_set", &pos(), DefType::Function);
-        d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code =
-            Value::Tuple(vec![Value::Call(bad, vec![]), Value::Int(1)]);
-        assert_eq!(
-            worker_calls_parent_write(&d, worker),
-            Some("hash_set".to_string())
-        );
-    }
-
-    #[test]
-    fn pure_call_not_detected() {
-        let mut d = Data::new();
-        let safe = d.add_def("min", &pos(), DefType::Function);
-        d.definitions[safe as usize].purity = Purity::Pure;
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(safe, vec![]);
-        assert!(worker_calls_parent_write(&d, worker).is_none());
-    }
-
-    #[test]
-    fn unannotated_call_not_detected() {
-        // Shallow check is precise: only fires for explicit
-        // ParentWrite annotations.  Unknown stays None (the full
-        // is_par_safe rejects this; shallow doesn't).
-        let mut d = Data::new();
-        let unknown = d.add_def("mystery", &pos(), DefType::Function);
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(unknown, vec![]);
-        assert!(worker_calls_parent_write(&d, worker).is_none());
-    }
-
-    #[test]
-    fn transitive_parent_write_not_detected() {
-        // Worker calls inner; inner calls vector_add.  Shallow
-        // does NOT recurse into inner — only the worker fn's
-        // direct calls are checked.  Plan-06 phase 5b' (eventual)
-        // adds transitive detection once 5a annotation coverage
-        // is comprehensive enough not to false-positive.
-        let mut d = Data::new();
-        let bad = d.add_def("vector_add", &pos(), DefType::Function);
-        d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
-        let inner = d.add_def("inner", &pos(), DefType::Function);
-        d.definitions[inner as usize].code = Value::Call(bad, vec![]);
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(inner, vec![]);
-        assert!(worker_calls_parent_write(&d, worker).is_none());
-    }
-
-    #[test]
-    fn parent_write_inside_arg_detected() {
-        // bad_call(vector_add(...)) — the arg evaluation is also
-        // a parent-write site.
-        let mut d = Data::new();
-        let bad = d.add_def("vector_add", &pos(), DefType::Function);
-        d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
-        let safe = d.add_def("min", &pos(), DefType::Function);
-        d.definitions[safe as usize].purity = Purity::Pure;
-        let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(safe, vec![Value::Call(bad, vec![])]);
-        assert_eq!(
-            worker_calls_parent_write(&d, worker),
-            Some("vector_add".to_string())
-        );
     }
 }
 
 #[cfg(test)]
 mod par_deep_tests {
     use super::worker_calls_parent_write_deep;
-    use crate::data::{Data, DefType, ImpureCategory, Purity, Value};
-    use crate::lexer::Position;
+    use crate::data::{Data, DefType, ImpureCategory, Purity, Type, Value};
+    use crate::lexer::{Lexer, Position};
 
     fn pos() -> Position {
         Position {
@@ -478,13 +396,6 @@ mod par_deep_tests {
         }
     }
 
-    /// A parent write reached only through a `Return` must still be found.
-    ///
-    /// `walk_deep_parent_write`'s arms are the same list as its twin
-    /// `walk_par_unsafe_reason_value`'s, and neither included `Return` — so a worker whose
-    /// body is `return helper(...)` was reported free of parent writes without that call ever
-    /// being examined. Both now descend via the keystone; this pins the half that would
-    /// otherwise drift back the moment one is edited alone.
     #[test]
     fn deep_parent_write_is_found_through_a_return() {
         let mut d = Data::new();
@@ -500,8 +411,6 @@ mod par_deep_tests {
 
     #[test]
     fn deep_walks_through_user_helper() {
-        // Worker calls helper; helper calls vector_add.  Deep walk
-        // returns the chain.
         let mut d = Data::new();
         let bad = d.add_def("vector_add", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
@@ -519,11 +428,8 @@ mod par_deep_tests {
 
     #[test]
     fn deep_skips_unannotated_native() {
-        // Worker calls OpAddInt (Unknown + Value::Null) → safe.
         let mut d = Data::new();
         let op = d.add_def("OpAddInt", &pos(), DefType::Function);
-        // purity defaults to Unknown, code defaults to Null
-        let _ = op;
         let worker = d.add_def("worker", &pos(), DefType::Function);
         d.definitions[worker as usize].code = Value::Call(op, vec![]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
@@ -531,21 +437,14 @@ mod par_deep_tests {
 
     #[test]
     fn deep_handles_recursive_user_fn() {
-        // Worker calls itself — visited set prevents infinite loop.
         let mut d = Data::new();
         let worker = d.add_def("worker", &pos(), DefType::Function);
         d.definitions[worker as usize].code = Value::Call(worker, vec![]);
-        // No parent-write reachable, even with the cycle.
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
     #[test]
     fn deep_par_call_callee_is_safe() {
-        // ARC.md A4 (closed 2026-05-07) — `parallel_for_light` was
-        // retired but any Impure(ParCall) callee still demonstrates
-        // the same D8 R2 invariant: nested par() under recursive Arc
-        // promotion is safe.  Use `parallel_queue` (a current
-        // ParCall-purity callee) as the stand-in.
         let mut d = Data::new();
         let pf = d.add_def("parallel_queue", &pos(), DefType::Function);
         d.definitions[pf as usize].purity = Purity::Impure(ImpureCategory::ParCall);
@@ -556,22 +455,57 @@ mod par_deep_tests {
 
     #[test]
     fn deep_local_arg_to_parent_write_is_safe() {
-        // Plan-06 phase 5b' G5 — calling a ParentWrite stdlib fn
-        // on a worker-LOCAL variable is safe.  worker calls
-        // OpAppendVector(local_v, ...); local_v isn't an arg.
-        // Var(0) defaults to argument=false (local).
         let mut d = Data::new();
+        let mut lex = Lexer::from_str("", "test");
         let bad = d.add_def("OpAppendVector", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(bad, vec![Value::Var(0)]);
+        let v = d.definitions[worker as usize]
+            .variables
+            .add_variable("local_v", &Type::Boolean, &mut lex);
+        d.definitions[worker as usize].code = Value::Call(bad, vec![Value::Var(v)]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
-    // Note: the hidden-return-arg exception (`def.attributes[…].hidden`
-    // case) is exercised end-to-end by par_struct_to_vector_t4 in
-    // tests/threading_chars.rs.  A unit test would need to construct a
-    // full Function with a promoted hidden attribute, which the
-    // parser does multi-step; the integration test is the cleaner
-    // verification.
+    #[test]
+    fn deep_mutating_helper_is_safe_on_worker_local_and_refused_on_worker_param() {
+        let mut d = Data::new();
+        let mut lex = Lexer::from_str("", "test");
+        let box_def = d.add_def("Boxed", &pos(), DefType::Struct);
+        let ref_tp = Type::Reference(box_def, crate::data::Deps::none());
+        let set_op = d.add_def("OpSetInt", &pos(), DefType::Function);
+
+        let helper = d.add_def("set_n", &pos(), DefType::Function);
+        d.add_attribute(&mut lex, helper, "self", ref_tp.clone());
+        let h_self = d.definitions[helper as usize]
+            .variables
+            .add_variable("self", &ref_tp, &mut lex);
+        d.definitions[helper as usize].variables.become_argument(h_self);
+        d.definitions[helper as usize].code =
+            Value::Call(set_op, vec![Value::Var(h_self), Value::Int(0), Value::Int(9)]);
+
+        // Worker 1 calls helper(local_box): untainted -> None.
+        let w_ok = d.add_def("w_local", &pos(), DefType::Function);
+        d.add_attribute(&mut lex, w_ok, "e", ref_tp.clone());
+        let w_ok_e = d.definitions[w_ok as usize]
+            .variables
+            .add_variable("e", &ref_tp, &mut lex);
+        d.definitions[w_ok as usize].variables.become_argument(w_ok_e);
+        let w_ok_local = d.definitions[w_ok as usize]
+            .variables
+            .add_variable("b", &ref_tp, &mut lex);
+        d.definitions[w_ok as usize].code = Value::Call(helper, vec![Value::Var(w_ok_local)]);
+        assert!(worker_calls_parent_write_deep(&d, w_ok).is_none());
+
+        // Worker 2 calls helper(e): tainted -> Some("w_param → set_n writes captured `self`").
+        let w_bad = d.add_def("w_param", &pos(), DefType::Function);
+        d.add_attribute(&mut lex, w_bad, "e", ref_tp.clone());
+        let w_bad_e = d.definitions[w_bad as usize]
+            .variables
+            .add_variable("e", &ref_tp, &mut lex);
+        d.definitions[w_bad as usize].variables.become_argument(w_bad_e);
+        d.definitions[w_bad as usize].code = Value::Call(helper, vec![Value::Var(w_bad_e)]);
+        let got = worker_calls_parent_write_deep(&d, w_bad);
+        assert_eq!(got.as_deref(), Some("w_param → set_n writes captured `self`"));
+    }
 }

@@ -14,10 +14,9 @@
 //! sequentially in the caller's thread — same results, no parallelism.  That is @FR-C-Det
 //! taken to its limit: N = "no threads at all" is still the same answer.
 //!
-//! ⚠ The guarantee is CONDITIONAL (@FR-C-Impure): it holds only for a PURE worker.  A
-//! worker that touches shared mutable state has no defined behaviour — loft pins no
-//! interleaving — and nothing here detects that.  See `scopes::is_par_safe`, which
-//! classifies it but is wired to nothing.
+//! ⚠ The guarantee is CONDITIONAL (@FR-C-Impure): it holds only for a PURE worker.  Parent-store
+//! writes are rejected at compile time by `scopes::worker_calls_parent_write_deep` (@C93); I/O
+//! side effects have no defined interleaving across workers.
 
 // `StoreRebase`, the worker -> parent `store_nr` translation, lives with the stores it
 // translates between (`database::rebase`); this is the path the parallel runtime names.

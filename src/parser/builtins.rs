@@ -346,27 +346,20 @@ impl Parser {
                 );
             }
         }
-        // @PLN102 @C93 / read-residual — a par worker runs on an ISOLATED store clone,
-        // so a captured REFERENCE argument (a heap DbRef) is invalid in the worker's
-        // store: it used to read empty (silent-wrong) or, mis-ordered, slot-panic at
-        // codegen.  Disallow it cleanly (no runtime errors, ever — we do not allow what
-        // cannot work rather than run it).  A captured SCALAR crosses by value; the loop
-        // ELEMENT (param 0) may be a reference — the dispatcher copies each element into
-        // the worker.  Two things are checked here: the ELEMENT reaches param 0 intact
-        // (loft#1060), and every captured (context) param is a scalar.
+        // `@FR-C-Det`, `@FR-C-Shared`, @C93 — a par worker shares its starter's stores
+        // read-only, so `&` write-back parameters are refused on every slot, and every extra
+        // argument is type-checked and converted against its declared parameter just as an
+        // ordinary call converts its arguments.
         if !self.first_pass {
-            let is_heap_ref = |tp: &Type| {
+            let is_scalar_extra = |tp: &Type| {
                 matches!(
-                    tp,
-                    Type::Vector(..)
-                        | Type::Reference(..)
-                        | Type::Hash(..)
-                        | Type::Sorted(..)
-                        | Type::Index(..)
-                        | Type::Radix(..)
-                        | Type::Trie(..)
-                        | Type::Enum(_, true, _)
-                        | Type::Text(_)
+                    tp.base(),
+                    Type::Integer(_)
+                        | Type::Float
+                        | Type::Single
+                        | Type::Boolean
+                        | Type::Character
+                        | Type::Enum(_, false, _)
                 )
             };
             let real_params: Vec<usize> = (0..self.data.attributes(d_nr))
@@ -421,44 +414,64 @@ impl Parser {
             }
             if let Some(&p0) = real_params.first() {
                 let p0_tp = self.data.attr_type(d_nr, p0);
-                // A TUPLE element reaches its worker in the synthetic boxed spelling the par
-                // lowering promotes it to (loft#808, `__tuple<integer,integer>`), so the two
-                // names differ while the type does not.  Built with the same `format!` every
-                // other site resolves that def by, rather than a second spelling to keep in
-                // step.
-                let boxes_the_same_tuple = |data: &crate::data::Data, t: &Type, r: &Type| {
-                    let (Type::Tuple(elems), Type::Reference(d, _)) = (t, r) else {
-                        return false;
-                    };
-                    let inner: Vec<String> = elems.iter().map(|e| e.name(data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
-                    data.def(*d).name() == format!("__tuple<{}>", inner.join(","))
-                };
-                // Either side may carry the boxed spelling: the ELEMENT does when the source
-                // is a `vector<(integer, integer)>` (the collection stores the synthetic
-                // struct), the PARAMETER does when the worker's return promoted it.
-                let boxed_tuple = boxes_the_same_tuple(&self.data, &p0_tp, elem_tp)
-                    || boxes_the_same_tuple(&self.data, elem_tp, &p0_tp);
-                // `is_equal` before `can_convert`: it compares a struct by DEFINITION, and the
-                // element's type carries the dep list of the collection it came out of while
-                // the declared parameter carries none — `can_convert`'s `!=` gate reads that
-                // as two different types and refuses `Num` against `Num`.  `can_convert` then
-                // covers the conversions an ordinary argument gets.
-                if !boxed_tuple && !elem_tp.is_equal(&p0_tp) && !self.can_convert(elem_tp, &p0_tp) {
+                if matches!(p0_tp.base(), Type::RefVar(_)) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "par worker '{first_id}': its first parameter '{}' receives the loop \
-                         element, but expected {}, got {}",
+                        "par worker '{first_id}': parameter '{}' is a '&' write-back parameter \
+                         ({}); a par worker's inputs are read-only",
                         self.data.attr_name(d_nr, p0),
-                        p0_tp.source_name(&self.data),
-                        elem_tp.source_name(&self.data)
+                        p0_tp.source_name(&self.data)
                     );
+                } else {
+                    // A TUPLE element reaches its worker in the synthetic boxed spelling the par
+                    // lowering promotes it to (loft#808, `__tuple<integer,integer>`), so the two
+                    // names differ while the type does not.  Built with the same `format!` every
+                    // other site resolves that def by, rather than a second spelling to keep in
+                    // step.
+                    let boxes_the_same_tuple = |data: &crate::data::Data, t: &Type, r: &Type| {
+                        let (Type::Tuple(elems), Type::Reference(d, _)) = (t, r) else {
+                            return false;
+                        };
+                        let inner: Vec<String> = elems.iter().map(|e| e.name(data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
+                        data.def(*d).name() == format!("__tuple<{}>", inner.join(","))
+                    };
+                    // Either side may carry the boxed spelling: the ELEMENT does when the source
+                    // is a `vector<(integer, integer)>` (the collection stores the synthetic
+                    // struct), the PARAMETER does when the worker's return promoted it.
+                    let boxed_tuple = boxes_the_same_tuple(&self.data, &p0_tp, elem_tp)
+                        || boxes_the_same_tuple(&self.data, elem_tp, &p0_tp);
+                    // `is_equal` before `can_convert`: it compares a struct by DEFINITION, and the
+                    // element's type carries the dep list of the collection it came out of while
+                    // the declared parameter carries none — `can_convert`'s `!=` gate reads that
+                    // as two different types and refuses `Num` against `Num`.  `can_convert` then
+                    // covers the conversions an ordinary argument gets.
+                    if !boxed_tuple && !elem_tp.is_equal(&p0_tp) && !self.can_convert(elem_tp, &p0_tp) {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "par worker '{first_id}': its first parameter '{}' receives the loop \
+                             element, but expected {}, got {}",
+                            self.data.attr_name(d_nr, p0),
+                            p0_tp.source_name(&self.data),
+                            elem_tp.source_name(&self.data)
+                        );
+                    }
                 }
             }
-            // (B) captured (context) params must be scalars, not references.
-            for &a in real_params.iter().skip(1) {
+            // (B) Check and convert each extra context argument against its parameter.
+            for (j, &a) in real_params.iter().skip(1).enumerate() {
                 let tp = self.data.attr_type(d_nr, a);
-                if is_heap_ref(&tp) {
+                if matches!(tp.base(), Type::RefVar(_)) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "par worker '{first_id}': parameter '{}' is a '&' write-back parameter \
+                         ({}); a par worker's inputs are read-only",
+                        self.data.attr_name(d_nr, a),
+                        tp.source_name(&self.data)
+                    );
+                } else if !is_scalar_extra(&tp) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -468,6 +481,20 @@ impl Parser {
                          loop (only the loop element may be a reference).",
                         self.data.attr_name(d_nr, a),
                         tp.source_name(&self.data)
+                    );
+                } else if let (Some(arg_val), Some(arg_tp)) =
+                    (extra_vals.get_mut(j), extra_types.get(j))
+                    && !arg_tp.is_unknown()
+                    && !arg_tp.is_equal(&tp)
+                    && !self.convert(arg_val, arg_tp, &tp)
+                {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "par worker '{first_id}': argument for '{}' expected {}, got {}",
+                        self.data.attr_name(d_nr, a),
+                        tp.source_name(&self.data),
+                        arg_tp.source_name(&self.data)
                     );
                 }
             }
