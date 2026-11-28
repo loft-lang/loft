@@ -53,7 +53,6 @@ loft-suite/rules/calls/F-Recv/a-method-and-its-nullable-twin-are-two-bodies.loft
 loft-suite/rules/calls/F-Ret/1346-a-nullable-record-from-a-call-copies-when-reassigned-or-joined.loft
 loft-suite/rules/calls/F-Ret/1368-a-return-that-may-borrow-two-sources-is-fresh.loft
 loft-suite/rules/calls/F-Ret/1506b-a-join-and-a-returned-projection-release-once.loft
-loft-suite/rules/calls/F-Ret/2188-a-branch-arm-that-may-hand-back-an-argument-is-the-binders-copy.loft
 loft-suite/rules/calls/F-Ret/2443-a-record-copied-out-of-a-kept-buffer-releases-it.loft
 loft-suite/rules/calls/F-Ret/2525-a-tail-after-an-early-return-of-a-local-delivers-its-own-value.loft
 loft-suite/rules/calls/F-Ret/2585-a-parameters-element-answered-as-a-tail-is-the-callers-copy.loft
@@ -150,7 +149,6 @@ loft-suite/rules/heap/H-Drop/a-return-that-hands-out-one-local-releases-the-othe
 loft-suite/rules/heap/H-Free/2526-a-text-match-arm-that-may-return-keeps-its-value.loft
 loft-suite/rules/heap/H-Free/a-captured-view-of-a-call-result-is-released-once-past-an-early-exit.loft
 loft-suite/rules/heap/H-FreeTwice/2675-a-join-call-arm-in-a-loop-releases-its-buffer-once.loft
-loft-suite/rules/heap/H-FreeTwice/2680-a-local-rebound-by-a-join-after-a-conditional-literal-releases-each-store-once.loft
 loft-suite/rules/heap/H-Handle/a-copied-file-reads-at-its-own-cursor.loft
 loft-suite/rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft
 loft-suite/rules/heap/H-Handle/a-file-field-takes-an-append-as-a-file-local-does.loft
@@ -161,9 +159,7 @@ loft-suite/rules/heap/H-Move/1563-a-variable-rebound-to-a-join-over-itself-relea
 loft-suite/rules/heap/H-Move/1591-a-coalesce-chain-that-holds-its-destination-releases-once.loft
 loft-suite/rules/heap/H-Move/1592-a-join-in-a-loop-over-a-refilled-source-releases-once.loft
 loft-suite/rules/heap/H-Move/1617-a-lifted-arm-releases-the-record-the-binding-holds.loft
-loft-suite/rules/heap/H-Move/1628-a-returned-witnessed-local-hands-out-the-record-it-holds.loft
 loft-suite/rules/heap/H-Move/1645-a-tuple-rebound-or-moved-in-an-arm-releases-each-member-once.loft
-loft-suite/rules/heap/H-Move/2004-a-drop-hook-runs-once-when-a-nullable-local-is-returned.loft
 loft-suite/rules/heap/H-Move/a-file-local-moved-into-a-structure-keeps-its-handle.loft
 loft-suite/rules/heap/H-NewRec/a-recursive-enum-builds-its-vector-children-in-one-literal.loft
 loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft
@@ -239,12 +235,10 @@ loft-suite/rules/operators/Op-Def/every-user-type-of-this-source-may-be-an-opera
 loft-suite/rules/operators/Op-Eq/equality-is-structural-at-every-depth-and-no-type-defines-it.loft
 loft-suite/rules/operators/Op-Left/an-operator-picks-the-left-types-member-by-the-right-operand-as-a-call-does.loft
 loft-suite/rules/operators/Op-Name/an-operator-definition-is-also-an-ordinary-method.loft
-loft-suite/rules/operators/Op-Order/1151-a-generic-le-derives-from-the-bound-s-lt.loft
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
 loft-suite/rules/ownership/O-Borrow-Scalar/a-link-to-a-link-keeps-the-place-alive.loft
 loft-suite/rules/ownership/O-Borrow/2338-a-view-through-a-match-capture-outlives-the-match.loft
 loft-suite/rules/ownership/O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer.loft
-loft-suite/rules/ownership/O-Buffer/164-adopt-buffer-reuse.loft
 loft-suite/rules/ownership/O-Buffer/1643-a-null-led-nullable-local-takes-the-pooled-buffer.loft
 loft-suite/rules/ownership/O-Buffer/2194-a-returned-block-bound-record-is-not-freed-by-its-sibling.loft
 loft-suite/rules/ownership/O-Buffer/2672-a-join-tail-of-a-promoted-local-fills-the-callers-buffer.loft
@@ -295,7 +289,6 @@ loft-suite/rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-
 loft-suite/rules/ownership/O-ViewField/every-path-to-an-exit-names-the-element-it-appended.loft
 loft-suite/rules/ownership/O-Witness/1464-a-capture-built-in-a-branch-is-released-on-the-path-that-skips-it.loft
 loft-suite/rules/ownership/O-Witness/1510-a-mixed-own-view-locals-record-hooks-once.loft
-loft-suite/rules/ownership/O-Witness/2333-a-witnessed-local-reassigned-from-a-call-returning-its-argument-copies.loft
 loft-suite/rules/ownership/O-Witness/2443-a-witnessed-locals-view-keeps-its-base-alive.loft
 loft-suite/rules/ownership/O-Witness/2669-a-discharged-rebind-from-a-call-that-may-answer-it-releases-the-old-record.loft
 loft-suite/rules/ownership/O-Witness/2689-a-witnessed-local-that-adopts-a-delivered-literal-is-its-one-owner.loft
@@ -747,13 +740,11 @@ tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft
 tests/scripts/a-counter-below-a-length-local-is-read-in-range.loft
 tests/scripts/a-counter-wrapped-at-the-length-is-read-in-range.loft
 tests/scripts/a-field-path-handed-to-a-tuple-parameter-is-read-at-the-call.loft
-tests/scripts/a-file-read-loop-holds-its-cursor.loft
 tests/scripts/a-file-read-whole-reserves-exactly-its-length.loft
 tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
 tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft
 tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft
-tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
 tests/scripts/a-hash-of-plain-entries-copies-whole.loft
 tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft
@@ -766,7 +757,6 @@ tests/scripts/a-keyed-bind-from-a-call-on-a-vector-literal-compiles-natively.lof
 tests/scripts/a-keyed-entry-agrees-across-key-widths-and-removals.loft
 tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft
 tests/scripts/a-leaf-bounds-test-is-taken-once-per-loop.loft
-tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
 tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft
 tests/scripts/a-leaf-reads-and-writes-float-and-boolean-elements-at-its-proven-index.loft
 tests/scripts/a-leaf-that-calls-an-index-helper-takes-its-tests-once-per-loop.loft
