@@ -1049,7 +1049,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   if route == "t_6vector_len" && len(args) == 1 && (len(w.headers) > 0 || len(w.push_heads) > 0) {
     held_header = cgen_hoist::held_vector(x, w, args[0]);
     if held_header != "" {
-      return E { code: "{held_header}.len", kind: K_INT };
+      return E { code: "((loft_int) {held_header}.len)", kind: K_INT };
     }
     pushing = cgen_hoist::push_head(x, w, args[0]);
     if pushing >= 0 {

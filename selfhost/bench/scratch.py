@@ -203,8 +203,10 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
         _prune_tool_cache(cache_base, name)
     if out is not None:
         os.makedirs(out, exist_ok=True)
-        dest_exe = os.path.join(out, name)
-        if os.path.abspath(dest_exe) != os.path.abspath(exe):
-            shutil.copy2(exe, dest_exe)
-        return dest_exe
+        for fn in os.listdir(entry_dir):
+            src_f = os.path.join(entry_dir, fn)
+            dst_f = os.path.join(out, fn)
+            if os.path.isfile(src_f) and os.path.abspath(dst_f) != os.path.abspath(src_f):
+                shutil.copy2(src_f, dst_f)
+        return os.path.join(out, name)
     return exe

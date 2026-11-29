@@ -911,7 +911,7 @@ LOFT_HOT_INLINE loft_ref LOFT_H_TYPED(loft_h_find_ints)(loft_cx *cx, loft_ref c,
             if (e.rec != 0) {
                 int same = 1;
                 for (int k = 0; k < n && same; k++) {
-                    int64_t have;
+                    loft_word have;
                     memcpy(&have, loft_at(cx, s, e.rec, e.pos + keys[k].pos), 8);
                     same = have == ks[k];
                 }
@@ -979,7 +979,7 @@ LOFT_HOT_INLINE loft_ref loft_h_entry_ints(loft_cx *cx, loft_ref c, const loft_k
                 loft_h_at_bucket(cx, &ents, s, slot, at, &e.rec, &e.pos);
                 int same = e.rec != 0;
                 for (int k = 0; k < n && same; k++) {
-                    int64_t have;
+                    loft_word have;
                     memcpy(&have, loft_at(cx, s, e.rec, e.pos + keys[k].pos), 8);
                     same = have == ks[k];
                 }

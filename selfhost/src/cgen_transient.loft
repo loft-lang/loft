@@ -257,7 +257,7 @@ pub fn typedefs(x: Cx) -> text {
         }
       }
       gi = type_ident(x, s#index);
-      out += "static inline void lt_seal_{gi}(loft_cx *cx, lt_{gi} *s) {{ (void) s; {body.join(" ")} }}\n";
+      out += "static inline void lt_seal_{gi}(loft_cx *cx, lt_{gi} *s) {{ (void) cx; (void) s; {body.join(" ")} }}\n";
     }
   }
   out
