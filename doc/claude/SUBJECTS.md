@@ -167,7 +167,8 @@ collection stays a record set.
 
 **Rationale.** [@C126](DESIGN_DECISIONS.md) (a generic's type variables are unrestricted; a
 keyed collection stays a record set) — which *revised* [@C110](DESIGN_DECISIONS.md), so read
-them in that order
+them in that order · [@C175](DESIGN_DECISIONS.md) (no runtime vtable/type-erased interface
+representation; compile-time generics may grow onto existing store and value structures)
 
 **Verified by.** `formal/interfaces.md` (`G-Mono`, `G-Select`, `G-Type`, `G-Regular`,
 `G-Default`, `G-Companion`, `G-Scope`) · `tests/docs/25-generics.loft` ·
@@ -265,6 +266,27 @@ reasoning
 catalogue (`make libcatalogue`)
 
 **Seen from.** [VS_RUST.md](VS_RUST.md) § 8 · vs Python §13
+
+---
+
+### `metaprogramming` — acting on types without macros
+
+**loft's answer.** No token, AST or attribute macros (`macro_rules!`, procedural macros,
+`#[derive]`). Code that inspects or operates generically across program types uses built-in
+schema and value reflection (`type_of`, `type_named`, `field_value`), compile-time field
+unrolling (`for f in x#fields`), typed `"{…}"` interpolation builders (`lit` + `hole_<kind>`),
+monomorphised generics, and plain `.loft` generator programs (`lib/parser.loft`). Compile-time
+specialisation may grow further onto existing structures; syntax expansion is declined.
+
+**Rationale.** [@C174](DESIGN_DECISIONS.md) (no syntax or AST macros; compile-time
+metaprogramming uses types, reflection and generics) · [@C134](DESIGN_DECISIONS.md) (`==` is
+always structural)
+
+**Verified by.** `@F107` (`default/07_reflect.loft`, `tests/reference/reflection.loft`) · `@F111`
+(`tests/scripts/45-field-iter.loft`) · `tests/reference/interpolation-values.loft` ·
+`tests/parse_errors.rs` (`c174_macro_and_derive_syntax_are_not_part_of_loft`)
+
+**Seen from.** [VS_RUST.md](VS_RUST.md) § 7 (What sets loft apart), § 4 (What loft lacks)
 
 ---
 

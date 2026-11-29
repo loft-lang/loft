@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — all `W0` crossing passes, `W1` doc/guard alignment, `W2` formal rules, and `W4` consumer/library loop complete; `W3a`/`W3d`/`W3e` + `W5` remain |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`), Pass 2 (`W0b`, `probes 72–77`) cleared, and `@C175` recorded (`W3d`); R4 `@C174` recorded (`W3a`); R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 sources & accumulators shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — `W0`, `W1`, `W2`, `W3a`–`W3d`, and `W4` complete; `W3e` + `W5` remain |
 
 ## Goal
 
@@ -89,8 +89,8 @@ revisit trigger).
 | R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), Pass 1 crossing defects fixed (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
 | R1 | No proof against aliasing or data races | one loft-found case (loft#1605); no consumer | partial; the data-race half is not one | @C79, @C86; `par` isolation | 03, 04, 13, 14, 16 |
 | R2 | No moves, no consuming `self` | through R10: copies are what accessors lose writes to | by design | @C86 | 03 |
-| R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`, Pass 2 crossing `W0b` clean) | INTERFACES.md § What is out of scope | 05, 06, 09, 72–77 |
-| R4 | No metaprogramming | no consumer evidence | real; no decision recorded | none written down | 17 |
+| R3 | No dynamic dispatch on interfaces | no consumer evidence | by design at runtime (`@C175`), default `fn` bodies shipped (`@PLN235`, `W0b` clean), compile-time generics open to grow | `@C175`, `@FR-G-Scope` | 05, 06, 09, 72–77 |
+| R4 | No syntax/AST macros (`macro_rules!`, `derive`) | no consumer evidence | by design (`@C174`); metaprogramming uses `07_reflect.loft`, `#fields`, `lit`/`hole_*` and generics | `@C174` | 17 |
 | R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | lifted (`#2658` + `#2712`, Pass 4 crossing `W0d` clean) | their own parsing in `src/parser/` | 31–41, 84–89 |
 | R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial (`par` read-only context arguments shipped in `@PLN234`, Pass 3 crossing `W0c` clean) | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15, 78–83 |
 | R7 | Slower than `rustc -O` | yes — every consumer's speed; @C136 owns it | real, and a defect past 3× | @C136; the keyed and alloc-temp classes | perf portal |
@@ -121,8 +121,8 @@ runtime's representation.  A restriction is lifted differently depending on wher
 | R6 no write through a captured `&` scalar | semantic (@C115, @C38 copy-at-definition) | a capture that carries the BINDING would change the meaning |
 | R1 `both(a, a)` | semantic — no rule says what it answers | the rule comes first; the `restrict` idea is cost and needs that rule |
 | R2 moves | semantic copy (@C86); the copy's COST is the optimisation layer's (last-use elision) | a cost complaint widens the elision, never the semantics |
-| R3 interface values, default bodies | semantic surface | default `fn` bodies **shipped** (`@PLN235`, `@FR-G-Default`); interface values remain a struct-of-fn-refs representation question awaiting an owner `@C` decision |
-| R4 macros | semantic surface | a decision to write down |
+| R3 interface values, default bodies | semantic surface | default `fn` bodies **shipped** (`@PLN235`, `@FR-G-Default`); `@C175` keeps runtime interface vtables/fat pointers out while leaving compile-time generic/interface generalisations open |
+| R4 syntax/AST macros | semantic surface | `@C174` declines macros/`derive`; compile-time metaprogramming (`07_reflect.loft`, `#fields`, `lit`/`hole_*`, generics) stays open to grow |
 | R7 speed | cost | the perf portal's work (@C136) |
 | R8 Rust crates | representation (@C170: one backend set that agrees) | not liftable without a backend |
 | R9 the freeze | neither — process (@PLN102) | — |
@@ -252,10 +252,10 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 ### W3 — Design decisions and owner calls (`XS`–`M`)
 
-- [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn` (built-in `"{x}"`/`:j`, structural `==` `@C134`, schema JSON, and store layout upgrades absorb `derive`'s main jobs), and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
+- [x] **W3a (`XS`–`S`) — R4 (`@C174`, no syntax/AST macros; metaprogramming via types, reflection and generics):** Recorded `C174` in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md), [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md), [DESIGN_DECISIONS-history.md](../../DESIGN_DECISIONS-history.md), and [DESIGN_DECISIONS_WORKLIST.tsv](../../DESIGN_DECISIONS_WORKLIST.tsv), guarded by `c174_macro_and_derive_syntax_are_not_part_of_loft` in `tests/parse_errors.rs`, added `metaprogramming` to [SUBJECTS.md](../../SUBJECTS.md), and updated [VS_RUST.md](../../VS_RUST.md) rows 7 ("What sets loft apart") and 4 ("What loft lacks").
 - [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
 - [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
-- [ ] **W3d (`XS`) — R3 (Interfaces — interface values decision):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Remaining for R3: record a `@C` entry keeping interfaces compile-time-only ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
+- [x] **W3d (`XS`) — R3 (`@C175`, no runtime vtable/type-erased interface values; compile-time generics open to grow):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Recorded `C175` in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) keeping runtime vtable/FFI-like interface structures out (`@FR-G-Scope`) while leaving compile-time generic/interface generalisations (e.g. specialising `type_of`/`field_value`/`#fields`/`:j` in `monomorph.rs`) open onto existing store and value layouts.
 - [ ] **W3e (`S`–`M`) — R5 (Inspect making `map`, `filter`, and friends lazy for automatic `map`/`filter` optimisation):**
   Investigate whether `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`,
   consumed by `for`, `reduce`, comprehensions, or `.to_vector()` / `vector<T>` sinks) can evaluate
@@ -305,10 +305,10 @@ consumer repos.  Still required so future release cycles enforce the same closed
 
 - [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1, 2, 3, 5, 6 and 8 updated with PR-gated positive and `@EXPECT_ERROR` checks (W1a, W1d; re-touch row 5 only if `W3e` changes combinator eagerness).
 - [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`, C-runtime + store-record checks), § 6 (`x#remove`), § 12 (default `fn` bodies + `Self.Item` associated types), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
-- [ ] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` and `parallel` updated (W1c); `metaprogramming` row to be added once R4 has its `@C` decision (W3a).
-- [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`); `86-interfaces.loft` note resolved and dated `P136` history moved to companion (W1c).
+- [x] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` (`@C175`) and `parallel` updated (W1c, W3d), and `metaprogramming` (`@C174`) added (W3a).
+- [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`), `@C175` cited, `86-interfaces.loft` note resolved, and dated `P136` history moved to companion (W1c, W3d).
 - [ ] [STDLIB.md](../../STDLIB.md) — update combinator / iterator adapter signatures and lazy vs eager semantics once `W3e` settles.
-- [ ] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) — `@C` entries recorded for restrictions kept on purpose (R4 in W3a; R3 if declined in W3d).
+- [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (R4, no syntax/AST macros; metaprogramming via types, reflection and generics) and `C175` (R3, no runtime vtable interface structures; compile-time generics open to grow) recorded and guarded (W3a, W3d).
 
 ## See also
 

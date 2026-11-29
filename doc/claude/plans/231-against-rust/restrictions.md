@@ -169,23 +169,23 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion
   `&T`/`&Self` defects filed as
   [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703)).
-  An interface value (`x: Named`) is a struct of
-  fn-refs the compiler fills from the concrete type.  That is a real feature, M or larger, and
-  it needs a decision (the owner's call).
+  An interface value (`x: Named`) would require a runtime vtable or fat-pointer object holding an
+  unknown record layout.  `@C175` declines runtime vtable / FFI-like interface structures while
+  keeping compile-time generic and interface generalisations open wherever they lower onto loft's
+  existing concrete store and value layouts.
 
-### R4 — metaprogramming
+### R4 — syntax and AST macros (metaprogramming)
 
-- **Cause.** None recorded.  There is no macro, `derive` or compile-time code facility, and no
-  `@C` entry says why.  SUBJECTS.md would show such a gap as `— none recorded`.
-- **Is it one?**  Yes.  Rust uses `derive` for printing, comparing and serialising.  loft covers
-  those without it: `"{x}"` and `:j` print any struct, `==` is structural for every type (@C134),
-  and JSON reads into a struct by its fields.  So most of what `derive` is used for is built in.
-  What remains is code generation: repetitive declarations, domain-specific syntax.
-- **What we could do.** First write the decision down, whichever way it goes.  The options in
-  order of cost: no macros, with the reason recorded; compile-time functions (there is no `const fn`, probe 17;
-  what exists is a literal-bodied function treated as a constant, `@FR-R-Const`, and field
-  defaults folded at compile time); a hygienic macro system, which is H and would add a second
-  language to learn.
+- **Cause.** Recorded as `@C174`: loft declines `macro_rules!`, procedural macros and `#[derive]`.
+- **Is it one?**  For macros specifically, yes; for metaprogramming broadly, loft already provides
+  schema and value reflection (`type_of`, `type_named`, `field_value` in `07_reflect.loft`, `@F107`),
+  compile-time field unrolling (`for f in x#fields`, `@F111`), typed `"{…}"` builders (`lit` +
+  `hole_<kind>`, `@PLN124`), `"{x}"`/`:j` formatting, structural `==` (`@C134`), JSON schema parsing,
+  and store layout upgrades.
+- **What we could do.** Syntax/AST macros stay out (`@C174`).  Compile-time capabilities over
+  loft's existing structures — such as specialising `type_of`, `field_value`, `#fields` and `:j`
+  inside monomorphised `<T>` generics (`@FR-G-Mono`), or widening compile-time constant folding
+  (`@FR-R-Const`) — stay open to grow when a real consumer needs them.
 
 ### R5 — `map`, `filter` and `reduce` take only a vector
 

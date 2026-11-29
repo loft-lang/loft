@@ -59,8 +59,9 @@ the call site.
    wrapper without any explicit declaration).
 
 2. **Static dispatch only** — interfaces are constraints on generic type
-   parameters, not first-class values. `x: Ordered` as a variable type is
-   a compile error. There are no vtables, no heap-allocated interface values.
+   parameters, not first-class values ([@C175](DESIGN_DECISIONS_SYNTAX.md)). `x: Ordered` as a
+   variable type is a compile error. There are no vtables, no heap-allocated interface values;
+   compile-time extensions that monomorphise onto existing store and value layouts stay in scope.
 
 3. **`Self` in interface bodies** — within an interface declaration, `Self`
    is a placeholder for the concrete type that will satisfy the interface.
@@ -396,8 +397,9 @@ A unary member is checked exactly as a binary one is: a program's type meets it 
 
 ## What is out of scope
 
-- **Dynamic dispatch / interface values** — `x: Ordered = my_priority` is not
-  supported. Interfaces are constraint annotations, not types.
+- **Dynamic dispatch / interface values** — `x: Ordered = my_priority` is refused
+  ([@C175](DESIGN_DECISIONS_SYNTAX.md), `@FR-G-Scope`): loft keeps runtime values on its concrete
+  store and enum representations rather than introducing vtables or fat pointers.
 - **Composite interfaces / interface inheritance** — `interface A extends B` is
   not supported; declare the methods directly in the interface that needs them.
 - **Naming a companion type outside its interface** — an associated type is in scope

@@ -5300,7 +5300,8 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "{msg}");
         }
         let dt = self.data.def_type(tp_nr);
-        // `@FR-G-Scope` — an interface is a BOUND on a type variable, never a value type.  It
+        // `@FR-G-Scope`, `@C175` — an interface is a BOUND on a type variable, never a value
+        // type (no runtime vtable/type-erased representation).  It
         // fell to the `None` below, which every caller spells in its own words — `Expecting a
         // type` for a parameter, `Expect token ;` for an annotated local — and none of them
         // named the interface or the bound that replaces it.  Reported on BOTH passes: a

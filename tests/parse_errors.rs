@@ -5738,7 +5738,7 @@ fn an_unsigned_value_does_not_widen_into_a_signed_one_of_its_width() {
         .error("cannot implicitly narrow u16 to i16 (may lose data) — give it a fallback with `?? <value>`, or make the destination `i16?` so a value that does not fit reads null, or make the value provably fit with a mask (`& 32767`) at an_unsigned_value_does_not_widen_into_a_signed_one_of_its_width:4:18");
 }
 
-// `@FR-G-Scope` — an interface is a generic BOUND, never a value type.  Both positions named
+// `@FR-G-Scope`, `@C175` — an interface is a generic BOUND, never a value type.  Both positions named
 // something else: an annotated local drew `Expect token ;`, a parameter `Expecting a type` and a
 // call-site `Too many parameters` after it.  One error each now, naming the interface and the
 // bound that replaces it.
@@ -6650,4 +6650,32 @@ fn t() {
         "Cannot modify place returned by 'hash_ro': it is declared `-> const &…` \
          at const_collection_place_return_assign_and_append_are_refused:10:19",
     );
+}
+
+/// `@C174` — loft declines syntax and AST macros (`macro_rules!`, procedural macros, `#[derive]`):
+/// the lexer defines no macro or `derive` keywords, and attribute/macro-rule headers are rejected
+/// at parse time.
+#[test]
+fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
+    // None of `macro`, `macro_rules`, `derive`, or `proc_macro` is a reserved keyword, so each
+    // binds as an ordinary local identifier; adding any to `KEYWORDS` breaks this parse.
+    code!(
+        "fn test() {\n  \
+           macro = 1;\n  \
+           macro_rules = 2;\n  \
+           derive = 3;\n  \
+           proc_macro = 4;\n  \
+           assert_eq(macro + macro_rules + derive + proc_macro, 10, \"ordinary identifiers\");\n\
+         }"
+    );
+    code!(
+        "#[derive(Debug)]\n\
+         struct S { x: integer }\n\
+         fn test() { }"
+    )
+    .error(
+        "Unknown file directive '#' (expected '#cwd', '#link', '#package' or '#width') at \
+         c174_macro_and_derive_syntax_are_not_part_of_loft:1:3",
+    )
+    .error("Syntax error: unexpected '[' at c174_macro_and_derive_syntax_are_not_part_of_loft:1:3");
 }
