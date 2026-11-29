@@ -894,6 +894,13 @@ script_test!(
     "tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft"
 );
 
+// loft#2701 — `@FR-F-Recv`, `@FR-F-ParamRef`, `@FR-G-Sat`: `self: &T` methods across non-struct
+// and nullable types, in both method and free-call spellings and under `&Self` bounds.
+script_test!(
+    self_amp_method_every_type,
+    "tests/scripts/2701-a-self-amp-method-works-on-every-type.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

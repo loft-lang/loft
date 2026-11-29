@@ -3409,7 +3409,7 @@ impl Parser {
         // receiver built over the variable (`self: vector<T>`) is keyed on `vector` and works.
         if is_generic && !self.first_pass && arguments.first().is_some_and(|a| {
             a.name == "self"
-                && matches!(a.typedef.base(), Type::Reference(d, _) if self.is_header_type_var(*d))
+                && matches!(a.typedef.peel_link(), Type::Reference(d, _) if self.is_header_type_var(*d))
         }) {
             self.refused_templates.insert(self.context);
             diagnostic!(
@@ -8284,7 +8284,7 @@ impl Parser {
     fn default_fn_name(&self, fn_name: &str, arguments: &[Argument], a_name: &str) -> String {
         let owner = match arguments.first() {
             Some(a) if a.name == "self" || a.name == "both" => {
-                let tn = self.data.type_def_nr(&a.typedef);
+                let tn = self.data.referent_def_nr(&a.typedef);
                 if tn == u32::MAX {
                     String::new()
                 } else {

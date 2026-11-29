@@ -141,8 +141,8 @@ impl Parser {
         // lookup non-null in the else arm and there is no variable to record it against; the
         // proof is compared by IR shape, which is what makes the two spellings of the same
         // lookup one fact.
-        let receiver_optional = (matches!(tp, Type::Optional(_))
-            || self.data.is_nullable_wrapper(&tp))
+        let receiver_optional = (tp.link_nullable()
+            || self.data.is_nullable_wrapper(tp.peel_link()))
             && !self
                 .narrowed_non_null_exprs
                 .iter()

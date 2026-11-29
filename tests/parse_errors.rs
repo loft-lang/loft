@@ -6284,3 +6284,71 @@ fn bad_width() { x: u8 = 1; y = 2; swap_gen(x, y); }"
          each at a_generic_amp_param_clash_names_both_bindings:2:51",
     );
 }
+
+// loft#2701 — `@FR-F-Recv`, `@FR-F-ParamRef`, `@FR-F-OneBody`, `@FR-G-Gen`, `@FR-G-Sat`:
+// a `self: &T` method on a non-struct or nullable type keeps the `&` place, one-body,
+// generic-receiver, and interface-signature refusals.
+#[test]
+fn a_self_amp_method_refuses_a_literal_receiver() {
+    code!("fn inc_int(self: &integer) { self += 1; }")
+        .expr("5.inc_int()")
+        .error(
+            "Cannot pass a literal or expression to a '&' parameter — assign to a variable first \
+             at a_self_amp_method_refuses_a_literal_receiver:4:17",
+        );
+}
+
+#[test]
+fn a_self_amp_method_cannot_name_a_type_variable_receiver() {
+    code!("fn bad_m<T>(self: &T, x: T) { self = x; }")
+        .expr("0")
+        .error(
+            "a method's receiver cannot be the type variable T itself — a method is found on the \
+             receiver's type, and T is not a type until it is instantiated; write `fn bad_m<T>(x: \
+             T)` and call it as `bad_m(x)` at \
+             a_self_amp_method_cannot_name_a_type_variable_receiver:1:30",
+        );
+}
+
+#[test]
+fn a_self_amp_method_and_free_function_share_one_body_slot() {
+    code!(
+        "fn dup_m(self: &integer) { self += 1; }
+fn dup_m(x: integer) { assert(x >= 0); }"
+    )
+    .expr("0")
+    .error(
+        "Cannot redefine 'dup_m' (already defined at \
+         a_self_amp_method_and_free_function_share_one_body_slot:1:27) — a name has one body per \
+         receiver type, and `x.dup_m(…)` and `dup_m(x, …)` would reach different functions; \
+         declare it once as a `self` method, which takes both spellings, or rename one at \
+         a_self_amp_method_and_free_function_share_one_body_slot:2:23",
+    );
+}
+
+#[test]
+fn interface_satisfaction_distinguishes_amp_self_from_plain_self() {
+    code!(
+        "interface Reader { fn show_r(self: Self) -> text }
+fn show_r(self: &float) -> text { self = 0.0; \"{self}\" }
+fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
+    )
+    .expr("read_it(1.5)")
+    .error(
+        "'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface \
+         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:17",
+    );
+
+    code!(
+        "interface Resettable { fn reset_r(self: &Self) }
+fn reset_r(self: float) { assert(self == self); }
+fn do_reset<T: Resettable>(x: &T) { x.reset_r(); }
+fn call_it() { f = 1.5; do_reset(f); }"
+    )
+    .expr("0")
+    .error(
+        "'float' does not satisfy interface 'Resettable': 'reset_r' takes 'float' where the \
+         interface declares '&float' at \
+         interface_satisfaction_distinguishes_amp_self_from_plain_self:4:36",
+    );
+}

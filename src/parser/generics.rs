@@ -179,7 +179,7 @@ impl Parser {
                 .def(d_nr)
                 .attributes()
                 .first()
-                .map_or(u32::MAX, |a| self.data.type_def_nr(&a.typedef));
+                .map_or(u32::MAX, |a| self.data.referent_def_nr(&a.typedef));
             let display = if receiver_nr == u32::MAX {
                 type_name.to_string()
             } else if self.data.def(receiver_nr).source == crate::data::STD_SOURCE {
@@ -1568,13 +1568,16 @@ impl Parser {
         }
     }
 
-    /// @FR-F-ParamScalar / @FR-G-Mono — a `text` PARAMETER the instance body assigns gets the
-    /// owned shadow local a plain function's parse gives it (`__tp_<name>`, seeded from the
-    /// argument at entry, every use renamed).  The template decided its assignments while the
-    /// parameter was still `T`, so the instance wrote the BORROWED argument slot:
+    /// @FR-F-ParamScalar / @FR-G-Mono — a `text` PARAMETER the instance body assigns or links
+    /// (`OpCreateStack`, e.g. a `&Self` method call `x.reset_val()`) gets the owned shadow local
+    /// a plain function's parse gives it (`__tp_<name>`, seeded from the argument at entry, every
+    /// use renamed).  The template decided its assignments and `&` links while the parameter was
+    /// still `T`, so the instance wrote or linked the BORROWED argument slot:
     /// `fn g<T>(p: T, q: T) -> T { p = q; p }` at `T = text` answered the argument on
-    /// `--interpret` and did not build on `--native`.  The instance takes the twin's answer.
+    /// `--interpret` and did not build on `--native`, and `x.reset_val()` crashed reading the
+    /// `Str` slot as an owned `String`.  The instance takes the twin's answer.
     pub(super) fn promote_assigned_text_params(&mut self, code: &mut Value) {
+        let create_stack = self.data.def_nr("OpCreateStack");
         let params = self.vars.count();
         for p in 0..params {
             if !self.vars.is_argument(p)
@@ -1584,12 +1587,18 @@ impl Parser {
                 continue;
             }
             let mut assigned = false;
-            code.walk(&mut |n| {
-                if let Value::Set(v, _) = n.unspan()
-                    && *v == p
+            code.walk(&mut |n| match n.unspan() {
+                Value::Set(v, _) if *v == p => assigned = true,
+                Value::Call(op, args)
+                    if *op == create_stack
+                        && matches!(
+                            args.first().map(Value::unspan),
+                            Some(Value::Var(v)) if *v == p
+                        ) =>
                 {
                     assigned = true;
                 }
+                _ => {}
             });
             if !assigned {
                 continue;

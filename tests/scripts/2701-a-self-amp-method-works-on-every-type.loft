@@ -1,0 +1,296 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2701 — `@FR-F-Recv`, `@FR-F-ParamRef`, `@FR-G-Gen`, `@FR-G-Sat`:
+// a `self: &T` method registers under its referent type `T` (preserving `?` nullability on `&T?`)
+// rather than `reference`, so `x.m(...)` and `m(x, ...)` both resolve and mutate across scalars,
+// narrowed integers, `text` (locals and `store_text` fields), vectors (concrete and generic
+// `&vector<T>`), keyed collections, plain and struct enums, nullable structs and scalars (locals
+// and out-of-line fields), non-null/`?` `&` overload pairs, and `&Self` interface bounds.
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, native exit 1 -> 0
+// HOLDS: make falsify GUARD=tests/scripts/2701-a-self-amp-method-works-on-every-type.loft
+
+enum Color { Red, Green, Blue }
+enum Shape { Circle { r: float }, Rect { w: float, h: float } }
+struct BoxedInt { count: integer }
+struct Holder { label: text }
+struct Row { id: integer, name: text }
+struct Tree { val: integer, left: Tree?, right: Tree? }
+
+fn inc_int(self: &integer) {
+  self += 1;
+}
+
+fn bump_int_twice(x: &integer) {
+  x.inc_int();
+  inc_int(x);
+}
+
+fn bump_u8(self: &u8) {
+  self = ((self + 3) & 255) as u8;
+}
+
+fn halve(self: &float) {
+  self /= 2.0;
+}
+
+fn flip(self: &boolean) {
+  self = !self;
+}
+
+fn next_char(self: &character) {
+  if self == 'a' {
+    self = 'b';
+  } else {
+    self = 'c';
+  }
+}
+
+fn shout_mut(self: &text) {
+  self = "{self}!";
+}
+
+fn push_ten(self: &vector<integer>) {
+  self += [10];
+}
+
+fn replace_vec(self: &vector<integer>) {
+  self = [7, 8];
+}
+
+fn push_twice<T>(self: &vector<T>, x: T) {
+  self += [x, x];
+}
+
+fn add_row(self: &hash<Row[id]>, r: Row) {
+  self += [r];
+}
+
+fn cycle(self: &Color) {
+  if self == Red {
+    self = Green;
+  } else if self == Green {
+    self = Blue;
+  } else {
+    self = Red;
+  }
+}
+
+fn grow(self: &Shape) {
+  match self {
+    Circle { r } => { self = Circle { r: r + 1.0 }; }
+    Rect { w, h } => { self = Rect { w: w + 1.0, h: h + 2.0 }; }
+  }
+}
+
+fn widen(self: &Rect, dw: float) {
+  self = Rect { w: self.w + dw, h: self.h };
+}
+
+fn prune(self: &Tree?) {
+  self = null;
+}
+
+fn bump_tree(self: &Tree) {
+  self.val += 10;
+}
+
+fn bump_tree(self: &Tree?) {
+  if self != null {
+    self.val += 100;
+  } else {
+    self = Tree { val: 1, left: null, right: null };
+  }
+}
+
+fn step_opt_int(self: &integer?) {
+  if self == null {
+    self = 5;
+  } else {
+    self = null;
+  }
+}
+
+interface Resettable {
+  fn reset_val(self: &Self)
+}
+
+fn reset_val(self: &integer) { self = 0; }
+fn reset_val(self: &float) { self = 0.0; }
+fn reset_val(self: &text) { self = "empty"; }
+fn reset_val(self: &Color) { self = Red; }
+fn reset_val(self: &vector<integer>) { self = []; }
+fn reset_val(self: &Shape) { self = Circle { r: 0.0 }; }
+
+fn clear_in_place<T: Resettable>(x: &T) {
+  x.reset_val();
+}
+
+fn reset_copy<T: Resettable>(x: T) -> T {
+  x.reset_val();
+  x
+}
+
+fn main() {
+  // 1. integer local, field lvalue, vector element lvalue, and `&` forwarding.
+  n = 10;
+  n.inc_int();
+  assert(n == 11, "n method: {n}");
+  inc_int(n);
+  assert(n == 12, "n free: {n}");
+  bump_int_twice(n);
+  assert(n == 14, "n forwarded: {n}");
+
+  bx = BoxedInt { count: 3 };
+  bx.count.inc_int();
+  inc_int(bx.count);
+  assert(bx.count == 5, "field lvalue: {bx.count}");
+
+  arr = [10, 20, 30];
+  arr[1].inc_int();
+  inc_int(arr[1]);
+  assert(arr[1] == 22, "elem lvalue: {arr[1]}");
+
+  // 2. Narrowed integer, float, boolean, character.
+  b: u8 = 4 as u8;
+  b.bump_u8();
+  bump_u8(b);
+  assert(b == 10, "u8: {b}");
+
+  f = 20.0;
+  f.halve();
+  halve(f);
+  assert(f == 5.0, "float: {f}");
+
+  flag = false;
+  flag.flip();
+  assert(flag, "bool 1");
+  flip(flag);
+  assert(!flag, "bool 2");
+
+  ch = 'a';
+  ch.next_char();
+  assert(ch == 'b', "char 1: {ch}");
+  next_char(ch);
+  assert(ch == 'c', "char 2: {ch}");
+
+  // 3. `text` local and `store_text` struct field.
+  s = "hi";
+  s.shout_mut();
+  shout_mut(s);
+  assert(s == "hi!!", "text local: {s}");
+
+  hd = Holder { label: "yo" };
+  hd.label.shout_mut();
+  shout_mut(hd.label);
+  assert(hd.label == "yo!!", "store_text field: {hd.label}");
+
+  // 4. Concrete `&vector<integer>`, whole-vector replacement, and generic `&vector<T>`.
+  v = [1, 2];
+  v.push_ten();
+  push_ten(v);
+  assert(len(v) == 4 && v[2] == 10 && v[3] == 10, "vec push: {v}");
+  v.replace_vec();
+  assert(len(v) == 2 && v[0] == 7 && v[1] == 8, "vec replace: {v}");
+
+  gv: vector<integer> = [1];
+  gv.push_twice(5);
+  push_twice(gv, 6);
+  assert(len(gv) == 5 && gv[1] == 5 && gv[4] == 6, "generic vec int: {gv}");
+
+  gt: vector<text> = ["a"];
+  gt.push_twice("b");
+  push_twice(gt, "c");
+  assert(len(gt) == 5 && gt[2] == "b" && gt[4] == "c", "generic vec text: {gt}");
+
+  // 5. Keyed collection `&hash<Row[id]>`.
+  h: hash<Row[id]> = [Row { id: 1, name: "one" }];
+  h.add_row(Row { id: 2, name: "two" });
+  add_row(h, Row { id: 3, name: "three" });
+  assert(h[2].name == "two" && h[3].name == "three", "hash mut");
+
+  // 6. Plain enum, struct-enum, and struct-enum variant receiver.
+  c = Red;
+  c.cycle();
+  assert(c == Green, "enum 1");
+  cycle(c);
+  assert(c == Blue, "enum 2");
+
+  sh: Shape = Circle { r: 2.0 };
+  sh.grow();
+  assert(match sh { Circle { r } => r == 3.0, _ => false }, "shape circle");
+  sh = Rect { w: 3.0, h: 4.0 };
+  grow(sh);
+  assert(match sh { Rect { w, h } => w == 4.0 && h == 6.0, _ => false }, "shape rect");
+
+  rc = Rect { w: 1.5, h: 2.5 };
+  rc.widen(3.5);
+  assert(rc.w == 5.0 && rc.h == 2.5, "rect variant method");
+
+  // 7. Nullable struct `&Tree?` (locals + out-of-line fields), non-null/`?` overload pair,
+  //    and nullable scalar `&integer?`.
+  t1: Tree? = Tree { val: 9, left: null, right: null };
+  t1.prune();
+  assert(t1 == null, "tree local method prune");
+
+  t2: Tree? = Tree { val: 8, left: null, right: null };
+  prune(t2);
+  assert(t2 == null, "tree local free prune");
+
+  root = Tree {
+    val: 1,
+    left: Tree { val: 2, left: null, right: null },
+    right: Tree { val: 3, left: null, right: null }
+  };
+  root.left.prune();
+  prune(root.right);
+  assert(root.left == null && root.right == null && root.val == 1, "tree out-of-line fields");
+
+  dense_t = Tree { val: 5, left: null, right: null };
+  dense_t.bump_tree();
+  assert(dense_t.val == 15, "dense `&Tree` overload: {dense_t.val}");
+
+  opt_t: Tree? = null;
+  opt_t.bump_tree();
+  assert(opt_t != null && opt_t.val == 1, "null `&Tree?` overload");
+  opt_t.bump_tree();
+  assert(opt_t != null && opt_t.val == 11, "narrowed `&Tree` overload");
+
+  opt_t2: Tree? = Tree { val: 2, left: null, right: null };
+  opt_t2.bump_tree();
+  assert(opt_t2 != null && opt_t2.val == 102, "unnarrowed `&Tree?` overload");
+
+  oi: integer? = null;
+  oi.step_opt_int();
+  assert(oi == 5, "opt int 1: {oi}");
+  step_opt_int(oi);
+  assert(oi == null, "opt int 2");
+
+  // 8. `&Self` interface bound across non-struct types.
+  ri = 99;
+  clear_in_place(ri);
+  assert(ri == 0, "iface int");
+
+  rf = 3.5;
+  clear_in_place(rf);
+  assert(rf == 0.0, "iface float");
+
+  rs = "populated";
+  clear_in_place(rs);
+  assert(rs == "empty", "iface text: {rs}");
+
+  rc_col = Blue;
+  clear_in_place(rc_col);
+  assert(rc_col == Red, "iface enum");
+
+  rv = [1, 2, 3];
+  clear_in_place(rv);
+  assert(len(rv) == 0, "iface vector");
+
+  rsh: Shape = Rect { w: 2.0, h: 3.0 };
+  clear_in_place(rsh);
+  assert(match rsh { Circle { r } => r == 0.0, _ => false }, "iface shape");
+
+  assert(reset_copy(77) == 0, "reset_copy int");
+  assert(reset_copy("hello") == "empty", "reset_copy text");
+}

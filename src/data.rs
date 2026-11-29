@@ -5031,7 +5031,7 @@ impl Definition {
     /// `contains`.  Used by diagnostics (the @PLN102 arc-C steer + fold lint).
     #[must_use]
     pub fn display_name(&self) -> &str {
-        let mut name = self.name.as_str();
+        let mut name = self.name.split('@').next().unwrap_or(self.name.as_str());
         // An instance displays as its template.
         while let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Instance) {
             name = parts.rest;
@@ -5040,8 +5040,7 @@ impl Definition {
             return parts.rest;
         }
         // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`.
-        let bare = name.strip_prefix("n_").unwrap_or(name);
-        bare.split('@').next().unwrap_or(bare)
+        name.strip_prefix("n_").unwrap_or(name)
     }
 
     /// Source-file id this definition was parsed from.
@@ -5799,12 +5798,11 @@ impl Definition {
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> String {
-        // A store instance (`n_grow@st1`, @PLN167 C3) is the author's `grow`; `@` occurs in no
-        // other key.
-        if let Some(rest) = key.strip_prefix("n_")
-            && let Some((base, _)) = rest.split_once('@')
-        {
-            return base.to_string();
+        // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
+        // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
+        let key = key.split('@').next().unwrap_or(key);
+        if let Some(rest) = key.strip_prefix("n_") {
+            return rest.to_string();
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
@@ -7985,17 +7983,28 @@ impl Data {
     #[must_use]
     pub fn params_fit(&self, d_nr: u32, params: &[Type]) -> bool {
         let have = self.visible_params(d_nr);
-        have.len() == params.len() && have.iter().zip(params).all(|(h, w)| self.param_fits(h, w))
+        have.len() == params.len()
+            && have.iter().zip(params).all(|(h, w)| {
+                self.param_fits(h, w)
+                    && (w.is_unknown()
+                        || self.mentions_type_var(w)
+                        || self.mentions_type_var(h)
+                        || matches!(h.base(), Type::RefVar(_))
+                            == matches!(w.base(), Type::RefVar(_)))
+            })
     }
 
     /// One position of [`Self::params_fit`]: does the declared parameter `have` take the
     /// wanted type `want`?
     #[must_use]
     pub fn param_fits(&self, have: &Type, want: &Type) -> bool {
-        if want.is_unknown() || self.mentions_type_var(want) || self.mentions_type_var(have) {
+        if want.peel_link().is_unknown()
+            || self.mentions_type_var(want)
+            || self.mentions_type_var(have)
+        {
             return true;
         }
-        let (h, w) = (self.type_def_nr(have), self.type_def_nr(want));
+        let (h, w) = (self.referent_def_nr(have), self.referent_def_nr(want));
         let variant_of = |v: u32, e: u32| {
             v != u32::MAX && self.def(v).def_type == DefType::EnumValue && self.def(v).parent == e
         };
@@ -8106,7 +8115,7 @@ impl Data {
             .into_iter()
             .filter(|&d| {
                 self.visible_params(d).first().is_some_and(|h| {
-                    let h = self.type_def_nr(h);
+                    let h = self.referent_def_nr(h);
                     h == receiver || variant_of(h, receiver) || variant_of(receiver, h)
                 })
             })
@@ -9232,13 +9241,15 @@ impl Data {
         }
         match Self::split_key(name) {
             Some(key) if key.kind == KeyKind::Method && !key.rest.is_empty() => {
-                format!("{}.{}", key.spelling, key.rest)
+                let rest = key.rest.split('@').next().unwrap_or(key.rest);
+                format!("{}.{rest}", key.spelling)
             }
             // An instance is the generic its author wrote (`i_7integer_n_gen` is `gen`).
             Some(key) if key.kind == KeyKind::Instance && !key.rest.is_empty() => {
-                let template = self.def_nr(key.rest);
+                let rest = key.rest.split('@').next().unwrap_or(key.rest);
+                let template = self.def_nr(rest);
                 if template == u32::MAX {
-                    key.rest.strip_prefix("n_").unwrap_or(key.rest).to_string()
+                    rest.strip_prefix("n_").unwrap_or(rest).to_string()
                 } else {
                     self.user_facing_name(template)
                 }
@@ -9288,7 +9299,7 @@ impl Data {
             .def(d_nr)
             .attributes()
             .first()
-            .map(|a| a.typedef.base())
+            .map(|a| a.typedef.peel_link())
         {
             Some(Type::Reference(nr, _)) => *nr,
             _ => u32::MAX,
@@ -9650,7 +9661,7 @@ impl Data {
         if !is_self && !is_both {
             return Some(format!("n_{fn_name}"));
         }
-        let type_nr = self.type_def_nr(&arguments[0].typedef);
+        let type_nr = self.referent_def_nr(&arguments[0].typedef);
         if type_nr == u32::MAX {
             return None;
         }
@@ -10167,7 +10178,7 @@ impl Data {
         // `x.doit()` and `doit(x)` must not reach two different functions.  The method key a
         // first parameter of type `tp` gives this name:
         let receiver_key = |data: &Self, tp: &Type| -> Option<String> {
-            let tn = data.type_def_nr(tp);
+            let tn = data.referent_def_nr(tp);
             (tn != u32::MAX).then(|| {
                 Self::mangle_method(&Self::sig_type_name(&data.key_type_name(tn), tp), fn_name)
             })
@@ -10181,10 +10192,10 @@ impl Data {
         // `fn m(self: P)` was reached by neither spelling, dead in silence.  Both method keys
         // are asked; a `self`/`self` pair over `τ` and `τ?` never reaches this test.
         let nullability_twin = |tp: &Type| -> Type {
-            if matches!(tp, Type::Optional(_)) {
-                tp.base().clone()
+            if tp.link_nullable() {
+                tp.peel_link().clone()
             } else {
-                Type::optional(tp.clone())
+                Type::optional(tp.peel_link().clone())
             }
         };
         let shadowed_method = if is_both || is_self {
@@ -10296,7 +10307,7 @@ impl Data {
             && crate::keys::shadowed_by_method_lint_enabled()
             && let Some(arg) = arguments.first()
         {
-            let tn = self.type_def_nr(&arg.typedef);
+            let tn = self.referent_def_nr(&arg.typedef);
             if tn != u32::MAX {
                 let sig = Self::sig_type_name(&self.key_type_name(tn), &arg.typedef);
                 let m_nr = self.def_nr(&Self::mangle_method(&sig, fn_name));
@@ -10545,7 +10556,7 @@ impl Data {
             let slot_reports = (is_self || is_both)
                 && self.def(d_nr).source == STD_SOURCE
                 && arguments.first().is_some_and(|a| {
-                    let t = self.method_family(self.type_def_nr(&a.typedef));
+                    let t = self.method_family(self.referent_def_nr(&a.typedef));
                     t != u32::MAX && {
                         let at = self.attr(t, fn_name);
                         at != usize::MAX
@@ -10594,7 +10605,7 @@ impl Data {
         if is_self || is_both {
             // A method of a generic struct is a member of the TEMPLATE, where it is keyed
             // (`key_type_name`, @PLN165 D6): every instance, open or concrete, reaches it there.
-            let type_nr = self.method_family(self.type_def_nr(&arguments[0].typedef));
+            let type_nr = self.method_family(self.referent_def_nr(&arguments[0].typedef));
             let existing = self.attr(type_nr, fn_name) != usize::MAX;
             // @FR-F-Recv — `m(τ)` and `m(τ?)` are TWO definitions: the mangled key carries the
             // `?` (@PLN25), so they never collide there.  They do collide HERE, because a `τ?`
@@ -10611,14 +10622,15 @@ impl Data {
             // was accepted, nullable-first was refused as a redefinition (loft#1432).  A true
             // duplicate — the same nullability twice — is caught by the mangled-name check
             // above, and the two arms below are what that check's own reporting leaves.
-            let new_is_optional = matches!(&arguments[0].typedef, Type::Optional(_));
+            let new_is_optional = arguments[0].typedef.link_nullable();
             let existing_is_optional = existing && {
                 let attr_idx = self.attr(type_nr, fn_name);
                 match &self.def(type_nr).attributes[attr_idx].typedef {
-                    Type::Routine(nr) => matches!(
-                        self.def(*nr).attributes.first().map(|a| &a.typedef),
-                        Some(Type::Optional(_))
-                    ),
+                    Type::Routine(nr) => self
+                        .def(*nr)
+                        .attributes
+                        .first()
+                        .is_some_and(|a| a.typedef.link_nullable()),
                     _ => false,
                 }
             };
@@ -10692,7 +10704,7 @@ impl Data {
                 // An overload is labelled by its full spelling, the key it lives under.
                 full
             } else {
-                let type_nr = self.type_def_nr(&arguments[0].typedef);
+                let type_nr = self.referent_def_nr(&arguments[0].typedef);
                 assert_ne!(
                     type_nr,
                     u32::MAX,
@@ -10720,7 +10732,7 @@ impl Data {
     /// constructed, so the result is always the base name — byte-identical.
     #[must_use]
     fn sig_type_name(base: &str, typedef: &Type) -> String {
-        if matches!(typedef, Type::Optional(_)) {
+        if typedef.link_nullable() {
             format!("{base}?")
         } else {
             base.to_string()
@@ -10732,7 +10744,7 @@ impl Data {
         let is_self = !arguments.is_empty() && arguments[0].name == "self";
         let is_both = !arguments.is_empty() && arguments[0].name == "both";
         if is_self || is_both {
-            let type_nr = self.type_def_nr(&arguments[0].typedef);
+            let type_nr = self.referent_def_nr(&arguments[0].typedef);
             let base = self.key_type_name(type_nr);
             let sig = Self::sig_type_name(&base, &arguments[0].typedef);
             let struct_source = self.definitions[type_nr as usize].source;
@@ -10808,7 +10820,7 @@ impl Data {
         let Some(receiver) = self.def(d_nr).attributes.first() else {
             return true;
         };
-        let declared = self.type_def_nr(&receiver.typedef);
+        let declared = self.referent_def_nr(&receiver.typedef);
         // @PLN165 D6 — the instances of one generic struct are one receiver family, as every
         // `vector<τ>` is `vector`: `fn at<T>(self: Grid<T>)` receives a `Grid<integer>`.
         declared == u32::MAX
@@ -11071,7 +11083,7 @@ impl Data {
     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
     #[must_use]
     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
-        let type_nr = self.type_def_nr(tp);
+        let type_nr = self.referent_def_nr(tp);
         if type_nr == u32::MAX {
             return u32::MAX;
         }
@@ -14876,6 +14888,15 @@ impl Data {
             Type::Iterator(_, _) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
+    }
+
+    /// `@FR-F-Recv` / `@FR-F-ParamRef` — the definition a parameter or receiver NAMES once any
+    /// `&` link and `?` wrapper are peeled (`self: &integer` → `integer`, `self: &Tree?` → `Tree`).
+    /// [`Self::type_def_nr`] keeps `RefVar(τ) → reference` for layout; method keying, receiver
+    /// lookup and interface parameter checks ask this instead.
+    #[must_use]
+    pub fn referent_def_nr(&self, tp: &Type) -> u32 {
+        self.type_def_nr(tp.peel_link())
     }
 
     /// May a record of def `src` be COPIED into a binding declared as def `dst`?

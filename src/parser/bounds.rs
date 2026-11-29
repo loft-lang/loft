@@ -702,13 +702,17 @@ impl Parser {
                 } else {
                     Self::substitute_type(a.typedef.clone(), self_nr, concrete)
                 };
-                match t.base() {
+                match t.peel_link() {
                     Type::Reference(d, _)
                         if iface != u32::MAX
                             && self.data.def(*d).parent == iface
                             && matches!(self.data.def_type(*d), DefType::Struct) =>
                     {
-                        Type::Unknown(0)
+                        if matches!(t.base(), Type::RefVar(_)) {
+                            Type::RefVar(Box::new(Type::Unknown(0)))
+                        } else {
+                            Type::Unknown(0)
+                        }
                     }
                     _ => t,
                 }
@@ -722,7 +726,14 @@ impl Parser {
         let have = self.data.visible_params(found);
         have.iter()
             .zip(params)
-            .find(|(h, w)| !self.data.param_fits(h, w))
+            .find(|(h, w)| {
+                !self.data.param_fits(h, w)
+                    || (!w.is_unknown()
+                        && !self.data.mentions_type_var(w)
+                        && !self.data.mentions_type_var(h)
+                        && matches!(h.base(), Type::RefVar(_))
+                            != matches!(w.base(), Type::RefVar(_)))
+            })
             .map(|(h, w)| {
                 format!(
                     "'{method}' takes '{}' where the interface declares '{}'",
