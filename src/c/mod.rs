@@ -408,9 +408,9 @@ pub(crate) struct Cx<'a> {
     twins: std::cell::RefCell<Vec<(u32, u64)>>,
     /// The compiled-target rewrite switches (`LOFT_NO_*`), read once, as native reads them.
     pub(crate) switches: crate::lower::switches::Switches,
-    /// The loop verdict's memos shared across the unit (`hoist::hoistable`,
-    /// `hoist::callee_inputs`): which callees write a store, their write sets, their inputs.
-    pub(crate) hoist_memo: std::cell::RefCell<HoistMemo>,
+    /// `@FR-Fact-One` — one long-lived cross-call fact handle for the unit (`hoist::hoistable`,
+    /// `hoist::callee_inputs`, `writes::call_writes_store`, per-body slots pushed by `FnWriter`).
+    pub(crate) facts: std::cell::RefCell<crate::opt::facts::Facts<'static>>,
     /// `@FR-R-ValueRecord`'s plan (`opt::value_records`), computed on first use: empty under
     /// `LOFT_NO_VALUE_RECORD=1` and for a program whose plan holds a form the C does not
     /// write (`Cx::value_records`).
@@ -423,14 +423,6 @@ pub(crate) struct Cx<'a> {
     ap2: std::cell::OnceCell<std::rc::Rc<crate::lower::apart_value::ApartPlan>>,
     dv: std::cell::OnceCell<std::rc::Rc<crate::lower::decode_view::DvPlan>>,
     ps: std::cell::OnceCell<std::rc::Rc<crate::lower::decode_structure::PsPlan>>,
-}
-
-/// The memos [`Cx::hoist_memo`] keeps.
-#[derive(Default)]
-pub(crate) struct HoistMemo {
-    pub(crate) writes: crate::opt::body_writes::WriteCache,
-    pub(crate) inputs: crate::opt::hoist::InputCache,
-    pub(crate) stores_written: std::collections::HashMap<u32, bool>,
 }
 
 /// The mask bit of an `__inv` twin (`@FR-R-Inputs`): the function written again taking the
@@ -586,7 +578,7 @@ impl<'a> Cx<'a> {
             twins: std::cell::RefCell::new(Vec::new()),
             switches: crate::lower::switches::Switches::from_env(),
             guard_free: std::cell::RefCell::default(),
-            hoist_memo: std::cell::RefCell::new(HoistMemo::default()),
+            facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
             vr_ptr: std::cell::RefCell::new(std::collections::HashMap::new()),
             apr: std::cell::OnceCell::new(),
@@ -1863,18 +1855,9 @@ impl Cx<'_> {
         {
             return None;
         }
-        let memo = &mut *self.hoist_memo.borrow_mut();
-        crate::opt::hoist::callee_inputs(
-            d,
-            self.data,
-            self.stores,
-            &mut crate::opt::facts::Facts::with(
-                &mut memo.stores_written,
-                &mut memo.writes,
-                Some(&mut memo.inputs),
-            )
-            .with_schema(self.stores),
-        )
+        self.facts.borrow_mut().unit_hoist(true, self.stores, |fx| {
+            crate::opt::hoist::callee_inputs(d, self.data, self.stores, fx)
+        })
     }
 
     /// Does a call to `d` run no store write?  Then a text argument may view the store it was
@@ -1945,13 +1928,10 @@ impl Cx<'_> {
     }
 
     pub(crate) fn call_keeps_stores(&self, d: u32) -> bool {
-        let memo = &mut *self.hoist_memo.borrow_mut();
-        !crate::opt::writes::call_writes_store(
-            d,
-            self.data,
-            &mut crate::opt::facts::Facts::over(&mut memo.stores_written),
-            None,
-        )
+        !self
+            .facts
+            .borrow_mut()
+            .unit_stores(|fx| crate::opt::writes::call_writes_store(d, self.data, fx, None))
     }
 
     /// `@FR-R-Destination`: `d`'s destination twin shape, its moved field at offset 0.

@@ -689,7 +689,7 @@ fn apart_hoist(
         &|t| work_buffer_arg(data, def_nr, t),
         vector_candidates(body, data, def_nr),
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -794,7 +794,7 @@ pub(crate) fn rebound_apart_headers(
         &|t| work_buffer_arg(data, def_nr, t),
         candidates,
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -847,7 +847,7 @@ pub(crate) fn grown_apart_headers(
         &|t| work_buffer_arg(data, def_nr, t),
         candidates,
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -965,7 +965,7 @@ pub fn hoistable(
     // @PLN157 § V-p (`@FR-R-Inputs`) — what an admitted callee reads of a record the body
     // passes it as a plain variable joins the candidates, re-spelled over that variable; the
     // eviction below then judges each, since the write set carries what the callee writes.
-    if fx.inputs.is_some() {
+    if fx.has_inputs() {
         for op in &body.operators {
             op.any_node(&mut |n| {
                 if let Value::Call(f, args) = n

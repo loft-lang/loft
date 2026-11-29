@@ -371,8 +371,6 @@ pub(crate) struct FnWriter<'a> {
     /// path, the header, the element size and whether its pushes write through the record
     /// address it holds (`@FR-R-Push`'s sole-growth clause), innermost last.
     push_heads: Vec<Vec<(crate::opt::writes::PathKey, String, u32, bool)>>,
-    /// The header gate's memo of which callees write a store.
-    hoist_cache: std::collections::HashMap<u32, bool>,
     /// The locals `(R-Place)` put in another record's store (`hoist::placed_locals`), for
     /// the store facts the loop verdict proves bases apart with.
     placed: std::collections::HashSet<u16>,
@@ -856,7 +854,7 @@ impl<'a> FnWriter<'a> {
             .iter()
             .filter(|v| borrowed.get(**v as usize).copied().unwrap_or(false))
             .count();
-        FnWriter {
+        let w = FnWriter {
             cx,
             d,
             vars: def.variables(),
@@ -968,7 +966,6 @@ impl<'a> FnWriter<'a> {
             hoisted_memos: std::collections::HashSet::new(),
             sticky: Vec::new(),
             sticky_temps: Vec::new(),
-            hoist_cache: std::collections::HashMap::new(),
             placed: crate::opt::hoist::placed_locals(def.code(), cx.data),
             hosts: crate::opt::hoist::placed_hosts(def.code(), cx.data),
             assumed: Vec::new(),
@@ -1028,9 +1025,19 @@ impl<'a> FnWriter<'a> {
             yields: 0,
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
-        }
+        };
+        cx.facts.borrow_mut().enter_fn();
+        w
     }
+}
 
+impl Drop for FnWriter<'_> {
+    fn drop(&mut self) {
+        self.cx.facts.borrow_mut().leave_fn();
+    }
+}
+
+impl<'a> FnWriter<'a> {
     /// The parameters' declarations as the signature spells them (`param_decls`).
     pub(crate) fn param_decls(mut self, decls: std::collections::HashMap<u16, String>) -> Self {
         self.param_decls = decls;
@@ -2264,35 +2271,36 @@ impl<'a> FnWriter<'a> {
             text_set: false,
             address_only: false,
         };
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let facts = self.store_facts();
-        let memo = &mut *self.cx.hoist_memo.borrow_mut();
-        let v = crate::opt::hoist::hoistable(
-            b,
-            self.cx.data,
-            self.cx.stores,
-            self.d,
-            &mut crate::opt::facts::Facts::with(
-                &mut cache,
-                &mut memo.writes,
-                (!sw.callee_inputs_disabled).then_some(&mut memo.inputs),
-            )
-            .with_schema(self.cx.stores),
-            tiers,
-            None,
-            facts.as_ref(),
-        );
+        let v =
+            self.cx
+                .facts
+                .borrow_mut()
+                .fn_hoist(!sw.callee_inputs_disabled, self.cx.stores, |fx| {
+                    crate::opt::hoist::hoistable(
+                        b,
+                        self.cx.data,
+                        self.cx.stores,
+                        self.d,
+                        fx,
+                        tiers,
+                        None,
+                        facts.as_ref(),
+                    )
+                });
         // `@FR-R-Header`'s rebind clause: a bare vector the loop rebinds by navigating, held
         // apart and derived again after each rebind (`refresh_rebound_header`).
         let mut v = v;
-        let rebound = crate::opt::hoist::rebound_apart_headers(
-            b,
-            self.cx.data,
-            self.d,
-            facts.as_ref(),
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            None,
-        );
+        let rebound = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::rebound_apart_headers(
+                b,
+                self.cx.data,
+                self.d,
+                facts.as_ref(),
+                fx,
+                None,
+            )
+        });
         // Held alone — as the apart clause holds its own — the stores they live in grow
         // nowhere in the loop, so each carries its base; beside a verdict that holds other
         // paths the base is that verdict's to judge (`kept_bases`).
@@ -2317,14 +2325,16 @@ impl<'a> FnWriter<'a> {
             && v.scalars.is_empty()
             && (v.vectors.is_empty() || v.growth_free)
         {
-            let grown = crate::opt::hoist::grown_apart_headers(
-                b,
-                self.cx.data,
-                self.d,
-                facts.as_ref(),
-                &mut crate::opt::facts::Facts::over(&mut cache),
-                None,
-            );
+            let grown = self.cx.facts.borrow_mut().fn_stores(|fx| {
+                crate::opt::hoist::grown_apart_headers(
+                    b,
+                    self.cx.data,
+                    self.d,
+                    facts.as_ref(),
+                    fx,
+                    None,
+                )
+            });
             for (path, expr) in grown {
                 if !v.vectors.iter().any(|(p, _)| *p == path) {
                     pending.push(path.clone());
@@ -2333,7 +2343,6 @@ impl<'a> FnWriter<'a> {
                 }
             }
         }
-        self.hoist_cache = cache;
         // `@FR-R-Apart`: a path rooted at a value held apart names no record, so it takes no
         // header, base, push header or held scalar; the loop's other paths keep theirs.
         // `@FR-R-DeferredCopy`: a deferred local, and a view derived from one, moves to its copy
@@ -2614,18 +2623,18 @@ impl<'a> FnWriter<'a> {
         if self.windows.iter().any(|(p, _, _, _)| p == path) {
             return Ok(false);
         }
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let facts = self.store_facts();
-        let ok = crate::opt::hoist::deep_window_ok(
-            lp,
-            path,
-            data,
-            self.d,
-            Some(self.cx.stores),
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            facts.as_ref(),
-        );
-        self.hoist_cache = cache;
+        let ok = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::deep_window_ok(
+                lp,
+                path,
+                data,
+                self.d,
+                Some(self.cx.stores),
+                fx,
+                facts.as_ref(),
+            )
+        });
         if ok.is_err() {
             return Ok(false);
         }
@@ -2660,15 +2669,13 @@ impl<'a> FnWriter<'a> {
             if p.fill.is_some() || open(self, &p.path) {
                 return None;
             }
-            hoist::push_window_ok(
-                lp,
-                &p,
-                data,
-                self.d,
-                Some(self.cx.stores),
-                &mut crate::opt::facts::Facts::over(&mut self.hoist_cache),
-            )
-            .ok()?;
+            self.cx
+                .facts
+                .borrow_mut()
+                .fn_stores(|fx| {
+                    hoist::push_window_ok(lp, &p, data, self.d, Some(self.cx.stores), fx)
+                })
+                .ok()?;
             return Some(WindowLoop {
                 path: p.path,
                 vector: std::borrow::Cow::Borrowed(p.vector),
@@ -2694,15 +2701,11 @@ impl<'a> FnWriter<'a> {
         if open(self, &m.path) {
             return None;
         }
-        hoist::mint_window_ok(
-            lp,
-            &m,
-            data,
-            self.d,
-            Some(self.cx.stores),
-            &mut crate::opt::facts::Facts::over(&mut self.hoist_cache),
-        )
-        .ok()?;
+        self.cx
+            .facts
+            .borrow_mut()
+            .fn_stores(|fx| hoist::mint_window_ok(lp, &m, data, self.d, Some(self.cx.stores), fx))
+            .ok()?;
         Some(WindowLoop {
             path: m.path,
             vector: std::borrow::Cow::Owned(m.vector),
@@ -3753,16 +3756,16 @@ impl<'a> FnWriter<'a> {
         {
             return;
         }
-        let mut cache = std::mem::take(&mut self.hoist_cache);
-        let d = crate::opt::hoist::view_def_header(
-            ops,
-            at,
-            self.cx.data,
-            self.d,
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            !self.cx.switches.write_hoist_disabled,
-        );
-        self.hoist_cache = cache;
+        let d = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::view_def_header(
+                ops,
+                at,
+                self.cx.data,
+                self.d,
+                fx,
+                !self.cx.switches.write_hoist_disabled,
+            )
+        });
         let Some(d) = d else { return };
         let path: crate::opt::writes::PathKey = (d, Vec::new());
         if self.held_path(&path).is_some()
@@ -3823,23 +3826,23 @@ impl<'a> FnWriter<'a> {
             {
                 continue;
             }
-            let mut cache = std::mem::take(&mut self.hoist_cache);
             let verdict = {
                 let facts = self.store_facts();
-                crate::opt::hoist::param_view_ptr(
-                    stmts,
-                    p,
-                    data,
-                    self.cx.stores,
-                    self.d,
-                    &mut crate::opt::facts::Facts::over(&mut cache),
-                    true,
-                    &std::collections::HashSet::new(),
-                    facts.as_ref(),
-                    None,
-                )
+                self.cx.facts.borrow_mut().fn_stores(|fx| {
+                    crate::opt::hoist::param_view_ptr(
+                        stmts,
+                        p,
+                        data,
+                        self.cx.stores,
+                        self.d,
+                        fx,
+                        true,
+                        &std::collections::HashSet::new(),
+                        facts.as_ref(),
+                        None,
+                    )
+                })
             };
-            self.hoist_cache = cache;
             if let Err(why) = verdict {
                 if trace && why != "not a plain record" {
                     eprintln!(
@@ -3929,25 +3932,25 @@ impl<'a> FnWriter<'a> {
         let text = !crate::env_once!(std::env::var("LOFT_NO_TEXT_FIELD").is_ok_and(|v| v != "0"))
             && held_elem
             && reads_text;
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let verdict = {
             let facts = self.store_facts();
             let remainder = apart_calls(data, facts.as_ref(), r, &ops[..=last], at);
-            crate::opt::hoist::record_view_ptr(
-                &remainder,
-                at,
-                self.cx.data,
-                self.cx.stores,
-                self.d,
-                &mut crate::opt::facts::Facts::over(&mut cache),
-                true,
-                &std::collections::HashSet::new(),
-                facts.as_ref(),
-                None,
-                text,
-            )
+            self.cx.facts.borrow_mut().fn_stores(|fx| {
+                crate::opt::hoist::record_view_ptr(
+                    &remainder,
+                    at,
+                    self.cx.data,
+                    self.cx.stores,
+                    self.d,
+                    fx,
+                    true,
+                    &std::collections::HashSet::new(),
+                    facts.as_ref(),
+                    None,
+                    text,
+                )
+            })
         };
-        self.hoist_cache = cache;
         let trace = crate::env_once!(std::env::var("LOFT_TRACE_RECPTR").is_ok_and(|v| v != "0"));
         if let Err(why) = verdict {
             if trace {
