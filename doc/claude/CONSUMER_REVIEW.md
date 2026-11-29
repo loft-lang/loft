@@ -140,24 +140,24 @@ every `consumer-main-health.yml` matrix entry, and every `loft-libs-*` repositor
 
 | target | kind | checkout | label | gate | reviewed at |
 |---|---|---|---|---|---|
-| `bench` | `in-tree` | `bench` | `hit-by:loft` | `ci` | `-` |
-| `lib` | `in-tree` | `lib` | `hit-by:loft` | `ci` | `-` |
-| `loft-libs-assets` | `library-repo` | `../loft-libs-assets` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-core` | `library-repo` | `../loft-libs-core` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-docs` | `library-repo` | `../loft-libs-docs` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-game` | `library-repo` | `../loft-libs-game` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-graphics` | `library-repo` | `../loft-libs-graphics` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-net` | `library-repo` | `../loft-libs-net` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-plugins` | `library-repo` | `../loft-libs-plugins` | `-` | `revalidate-libs` | `-` |
-| `loft-libs-world` | `library-repo` | `../loft-libs-world` | `-` | `revalidate-libs` | `-` |
-| `moros` | `game` | `../moros` | `hit-by:moros` | `yes` | `-` |
-| `dryopea` | `game` | `../dryopea` | `hit-by:dryopea` | `yes` | `-` |
-| `crawler` | `game` | `../crawler` | `hit-by:crawler` | `yes` | `-` |
-| `moros-economy` | `port` | `../Moros-Economy-Development` | `hit-by:planets` | `yes` | `-` |
-| `tile-world-game` | `game` | `../tile-world-game` | `hit-by:tile-world` | `no` | `-` |
-| `hexbody` | `game` | `../hexbody` | `-` | `no` | `-` |
-| `routing` | `service` | `../routing` | `hit-by:routing` | `no` | `-` |
-| `zero-trust-shared-files` | `service` | `../zero-trust-shared-files` | `hit-by:zerotrust` | `no` | `-` |
+| `bench` | `in-tree` | `bench` | `hit-by:loft` | `ci` | `2026-12` |
+| `lib` | `in-tree` | `lib` | `hit-by:loft` | `ci` | `2026-12` |
+| `loft-libs-assets` | `library-repo` | `../loft-libs-assets` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-core` | `library-repo` | `../loft-libs-core` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-docs` | `library-repo` | `../loft-libs-docs` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-game` | `library-repo` | `../loft-libs-game` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-graphics` | `library-repo` | `../loft-libs-graphics` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-net` | `library-repo` | `../loft-libs-net` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-plugins` | `library-repo` | `../loft-libs-plugins` | `-` | `revalidate-libs` | `2026-12` |
+| `loft-libs-world` | `library-repo` | `../loft-libs-world` | `-` | `revalidate-libs` | `2026-12` |
+| `moros` | `game` | `../moros` | `hit-by:moros` | `yes` | `2026-12` |
+| `dryopea` | `game` | `../dryopea` | `hit-by:dryopea` | `yes` | `2026-12` |
+| `crawler` | `game` | `../crawler` | `hit-by:crawler` | `yes` | `2026-12` |
+| `moros-economy` | `port` | `../Moros-Economy-Development` | `hit-by:planets` | `yes` | `2026-12` |
+| `tile-world-game` | `game` | `../tile-world-game` | `hit-by:tile-world` | `no` | `2026-12` |
+| `hexbody` | `game` | `../hexbody` | `-` | `no` | `2026-12` |
+| `routing` | `service` | `../routing` | `hit-by:routing` | `no` | `2026-12` |
+| `zero-trust-shared-files` | `service` | `../zero-trust-shared-files` | `hit-by:zerotrust` | `no` | `2026-12` |
 
 Design-only repositories with no `.loft` code yet (such as `../crew_punk`) enter this table once
 they gain their first `loft.toml` or `.loft` source file.
