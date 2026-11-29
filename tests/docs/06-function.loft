@@ -24,9 +24,10 @@ fn greet(name: text, greeting: text = "Hello") -> text {
 // ## Default arguments that involve other arguments
 // A default value can be any expression, not just a literal — including one that
 // references earlier parameters, which are in scope by the time their default is
-// evaluated. So 'end' can default directly to the length of the earlier 't'.
+// evaluated. So 'end' can default directly to 'len(t)' (the character count of the
+// earlier 't'), paired with 'char_slice' so both bounds count characters.
 fn substring(t: text, start: integer = 0, end: integer = len(t)) -> text {
-  t[start..end]
+  t.char_slice(start, end)
 }
 // ## Named Arguments
 // When a function has several parameters with defaults, you can skip middle ones
@@ -64,18 +65,20 @@ fn classify(n: integer) -> text {
 }
 // ## Const and Reference Parameters
 // Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not
-// 'fn f(const s: text)', which does not parse. It tells the compiler "this function
-// must never change this value", and the compiler enforces it: assigning to a const
-// parameter is a compile error ("Cannot modify const parameter").
-// '&' is the opposite promise: "this function will modify this value."
+// 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so
+// mutating its contents ('v += [1]', 'v[0] = 9', 'c.field = 1', 's += "!"') or
+// assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter").
+// Re-pointing the local parameter name ('s = "other"', 'v = [7, 8]') only rebinds
+// the callee's local slot without changing the frozen value or reaching the caller
+// (a plain 'text' parameter never writes through to the caller anyway).
+// '&' is the opposite promise: "this function will modify the caller's variable."
 // Declaring '&' without actually writing to the parameter is also a compile error
 // ("Parameter 'a' has & but is never modified; remove the &").
-// These rules make it easy to read a function signature and know what it does to its inputs.
 //
-// 'const' earns its keep on a parameter the function COULD write through — a text, a
-// vector, a struct. On a primitive you never modify it is reported as needless
-// ('needless-const-parameter'), because a plain 'integer' parameter is already a copy
-// and const adds nothing to it.
+// Put 'const' on parameters whose contents could otherwise be mutated in place (a
+// vector, struct, or text). On an unmodified primitive such as 'integer', 'const'
+// emits 'warning[needless-const-parameter]', because a plain 'integer' parameter is
+// already an independent copy.
 
 fn shout(s: const text) -> text {
   s + "!"
@@ -88,11 +91,11 @@ fn scale(a: integer, factor: integer) -> integer {
 // You can define two functions with the same name as long as their parameter types differ.
 // Loft picks the right one at compile time based on the type of the argument you pass.
 
-fn describe_int(v: integer) -> text {
+fn describe(v: integer) -> text {
   "integer:{v}"
 }
 
-fn describe_text(v: text) -> text {
+fn describe(v: text) -> text {
   "text:{v}"
 }
 // ## Function References
@@ -151,9 +154,9 @@ fn main() {
   assert(scale(3, 7) == 21, "scale(3,7)");
   // 'shout' promises not to change its text, and the compiler holds it to that.
   assert(shout("hi") == "hi!", "const parameter: {shout(\"hi\")}");
-  // Loft selects the right function based on the type of the argument.
-  assert(describe_int(42) == "integer:42", "Integer describe");
-  assert(describe_text("hi") == "text:hi", "Text describe");
+  // Loft selects the right 'describe' overload based on the type of the argument.
+  assert(describe(42) == "integer:42", "Integer describe");
+  assert(describe("hi") == "text:hi", "Text describe");
   // A function reference is stored in a variable with type 'fn(...) -> ...'.
   // Calling it looks exactly like a regular function call.
   f = double_it;

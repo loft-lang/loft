@@ -43,8 +43,10 @@ fn append_one_v(v: vector<integer>, x: integer) {
   v += [x];
 }
 
-fn replace_all_plain(v: vector<integer>) {
+fn replace_all_plain(v: vector<integer>) -> integer {
+  old = v[0] ?? 0;
   v = [7, 7];
+  old + (v[0] ?? 0)
 }
 
 fn replace_all(v: &vector<integer>) {
@@ -94,9 +96,12 @@ fn main() {
   assert("{pows[1..3]}" == "[2,4]", "Sub-vector");
   assert("{pows[3..]}" == "[8,16]", "Open-ended sub-vector");
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
-  // Accessing an index that does not exist is safe: Loft returns null instead of crashing.
-  // You can check for null with '!' (logical not) because null is falsy.
+  // Negative indices in '-len(v)..-1' count from the end ('pows[-1]' is 16, not null),
+  // while an index past either end ('i >= len(v)' or 'i < -len(v)') yields null instead
+  // of crashing. You can check for null with '!' (logical not) because null is falsy.
+  assert(pows[-1] == 16, "Negative index counts from the end");
   assert(!pows[10], "Out-of-bounds access returns null");
+  assert(!pows[-10], "Past negative length returns null");
   // ## Comprehensions
   // A comprehension is a concise way to build a new vector from a formula.
   // Syntax: '[for variable in range { expression }]'
@@ -135,8 +140,9 @@ fn main() {
   //
   // Exactly one thing stays local: replacing the WHOLE value. Writing 'v = [7, 7]'
   // inside the function gives that function a different vector and leaves the
-  // caller's alone. Mark the parameter '&' when you want that replacement to reach
-  // the caller as well.
+  // caller's alone (replacing a plain parameter without reading the new value
+  // triggers 'warning[dead-assignment]' and 'warning[never-read]'). Mark the
+  // parameter '&' when you want that replacement to reach the caller as well.
   //
   //   fn replace_all(v: &vector<integer>) { v = [7, 7]; }   // caller sees the new vector
   //
@@ -153,8 +159,8 @@ fn main() {
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
-  replace_all_plain(kept);
-  assert(len(kept) == 3, "replacing the whole value stays inside the function");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&'");

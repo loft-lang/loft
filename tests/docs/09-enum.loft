@@ -95,8 +95,15 @@ fn main() {
   assert(d > North, "East declared after North, so it is greater");
   assert(Direction.West > South, "West declared last, so it is greatest");
   // Convert between text and enum in both directions.
+  // A constant string literal can use 'as Direction' directly. For runtime text,
+  // use the checked cast 'as Direction?' — it returns null when the text does not
+  // match any variant, whereas a bare runtime 's as Direction' falls back to the
+  // first variant and emits 'warning[enum-parse-default]'.
   assert("{d}" == "East", "Format plain enum as text");
-  assert("West" as Direction == West, "Parse text to enum");
+  assert("West" as Direction == West, "Parse constant text to enum");
+  raw_dir = "South";
+  assert(raw_dir as Direction? == South, "Checked runtime parse to enum");
+  assert(("Unknown" as Direction?) == null, "Unknown variant name gives null");
   // Use a plain enum method like any other method.
   assert(d.opposite() == West, "opposite of East is West");
   assert(Direction.North.opposite() == South, "opposite of North is South");

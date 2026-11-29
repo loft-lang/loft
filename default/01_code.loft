@@ -1152,9 +1152,9 @@ fn OpGetTextSub(v1: text, from: __word, till: __word) -> text[v1];
 fn OpTextCharacter(v1: text, v2: __word) -> character;
 #rust"s.text_char_or_raise(@v1, @v2)"
 #loft"ops::text_char(v1, v2) #arm crt::view_char(stk, v1_pos, v2)"
-// Nullable peer of OpTextCharacter for `for c in s` iteration.  Returns char(0)
-// on out-of-bounds; `src/parser/collections.rs::for_text_iterator` uses the null
-// character as its end-of-iteration signal, mirroring OpGetVector / OpGetVectorNullable.
+// Nullable peer of OpTextCharacter for `for c in s` iteration.  `for c in s` bounds
+// termination by byte offset (`text_loop_break`, loft#755), while OpTextCharacterNullable
+// returns char(0) on out-of-bounds without raising a fault, mirroring OpGetVectorNullable.
 fn OpTextCharacterNullable(v1: text, v2: __word) -> character;
 #rust"ops::text_character(@v1, @v2)"
 #loft"ops::text_char(v1, v2) #arm crt::view_char(stk, v1_pos, v2)"

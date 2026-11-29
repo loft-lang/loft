@@ -91,12 +91,11 @@ fn test_vector_generics() {
 //
 // Reach for `Ordered + Addable` when you want `+` and a comparison.
 //
-// `-` desugars to the same `OpMin` name at BOTH arities, so unary negation and
-// binary subtraction are two SIGNATURES of one name — and therefore two bounds:
-// `<T: Numeric>` gives you `-a`, `<T: Subtractable>` gives you `a - b`, and
-// `<T: Numeric + Subtractable>` gives you both.  A user type may declare `OpMin` at
-// both arities, in either order: `a - b` reaches the binary one and `-a` the unary
-// one, so it satisfies both bounds.
+// Unary `-a` (`operator negate`, `Numeric`) and binary `a - b` (`operator minus`,
+// `Subtractable`) are separate operators and separate bounds: `<T: Numeric>` gives
+// you `-a`, `<T: Subtractable>` gives you `a - b`, and `<T: Numeric + Subtractable>`
+// gives you both.  A user type defines `operator negate` and `operator minus`
+// independently (see `Money` below) to satisfy either or both bounds.
 fn gen_diff<T: Subtractable>(gen_a: T, gen_b: T) -> T { gen_a - gen_b }
 fn gen_negdiff<T: Numeric + Subtractable>(gen_a: T, gen_b: T) -> T { -(gen_a - gen_b) }
 

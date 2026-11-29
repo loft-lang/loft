@@ -13,7 +13,7 @@
 // can drift out of sync, you bundle them together into a Product struct.
 // Each piece of data inside the struct is called a field. You read and write
 // fields using dot notation: 'product.price'.
-// Here is a simple product record. All four fields are plain integers or text.
+// Here is a simple product record. All three fields are plain integers or text.
 struct Product {
   name: text,
   price: integer,
@@ -198,7 +198,7 @@ fn main() {
   // ':j' produces JSON output — a text format used by many web APIs and config tools.
   assert("{col:j}" == "{{\"r\":128,\"g\":0,\"b\":128}}", "JSON format");
   // Call a method on a variable using dot notation.
-  purple = Colour {r: 128, b: 128 };
+  purple = Colour {r: 128, g: 0, b: 128 };
   assert("{purple.to_hex():x}" == "800080", "hex method result");
   // You can call a method directly on a constructor expression.
   assert(Colour {r: 255, g: 0, b: 0 }.to_hex() == 0xff0000, "method on constructor");
@@ -243,11 +243,13 @@ fn main() {
   assert(item.stock == 7, "a whole-value bind copies");
   assert(spare.stock == 3, "and the copy moves on its own");
   // The same field expression, in the two positions: bound it copies, passed it does
-  // not. This pair is easy to generalise the wrong way in either direction.
+  // not. Mutating a bound copy without reading it back triggers 'warning[lost-write]',
+  // because the write never reaches the source field. This pair is easy to generalise
+  // the wrong way in either direction.
   bx8 = Holder8 { v: [1, 2, 3] };
   av8 = bx8.v;
   av8[0] = 42;
-  assert(bx8.v[0] == 1, "binding a vector field copies it");
+  assert(av8[0] == 42 and bx8.v[0] == 1, "binding a vector field copies it");
   cx8 = Holder8 { v: [1, 2, 3] };
   touch8(cx8.v);
   assert(cx8.v[0] == 99, "passing the same field shares it");

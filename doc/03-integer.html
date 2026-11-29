@@ -33,16 +33,16 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"123"</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>? == <span class="nm">123</span>, <span class="st">"Parse text to integer"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!(<span class="st">"abc"</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>?), <span class="st">"Unparseable text gives null"</span>);</code></pre>
 <h2 id="arithmetic-and-operator-precedence">Arithmetic and operator precedence</h2>
-<p>Loft follows standard mathematical precedence: <code>*</code> and <code>/</code> before <code>+</code> and <code>-</code>. Bitwise operators (&lt;&lt;, &amp;, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: <code>^</code> is XOR, not exponentiation. For powers use <code>pow(base, exp)</code> — a FLOAT function, so <code>pow(2, 3)</code> does not resolve: raise in floats and come back. It answers a NULLABLE float (<code>float?</code>), because a power can be uncomputable, so the trip back is a checked cast or a discharge: pow(base, exp) as integer?           // the number, or null (pow(base, exp) ?? 0.0) as integer   // your own default instead A bare <code>as integer</code> is refused ("cannot cast a possibly-null <code>float?</code> to the non-null <code>integer</code>") unless loft can prove the power is defined: a whole-number constant exponent, or a base it knows is not negative. That proof depends on the arguments, so it does not generalise — write the <code>?</code> and it works for any arguments.</p>
+<p>Loft follows standard mathematical precedence: <code>*</code> and <code>/</code> before <code>+</code> and <code>-</code>. Bitwise operators (&lt;&lt;, &amp;, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: <code>^</code> is XOR, not exponentiation. For integer powers use <code>base ** exp</code> or <code>pow(base, exp)</code>. Both resolve directly on integers and return <code>integer?</code>, because a negative exponent or an overflow has no whole-number answer and yields null. Discharge with <code>?? fallback</code> when a runtime exponent leaves the result nullable: 2 ** pw_exp ?? 0 pow(2, 10) ?? 0</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="nm">2</span> * <span class="nm">4</span> == <span class="nm">9</span>, <span class="st">"Multiplication before addition"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="nm">2</span> &lt;&lt; <span class="nm">2</span> == <span class="nm">12</span>, <span class="st">"Shift: (1+2) &lt;&lt; 2 = 12"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">0x0a8</span> &amp; <span class="nm">15</span> == <span class="nm">8</span>, <span class="st">"Bitwise AND masks low 4 bits"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">42</span> ^ <span class="nm">0b111111</span> == <span class="nm">21</span>, <span class="st">"Bitwise XOR"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">105</span> % <span class="nm">100</span> == <span class="nm">5</span>, <span class="st">"Modulus (remainder)"</span>);</code></pre>
-<p>Written with the <code>?</code> on purpose: it keeps compiling whatever numbers a reader puts in.</p>
-<pre><code>  pw_base = <span class="nm">2.0</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(pw_base, <span class="nm">3.0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>? == <span class="nm">8</span>, <span class="st">"pow() for exponentiation"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(pw_base, <span class="nm">10.0</span>) ?? <span class="nm">0.0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">1024</span>, <span class="st">"…or discharge, then cast"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">105</span> % <span class="nm">100</span> == <span class="nm">5</span>, <span class="st">"Modulus (remainder)"</span>);
+  pw_exp = <span class="nm">3</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">2</span> ** pw_exp ?? <span class="nm">0</span>) == <span class="nm">8</span>, <span class="st">"** operator for integer exponentiation"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">2</span>, <span class="nm">10</span>) ?? <span class="nm">0</span>) == <span class="nm">1024</span>, <span class="st">"pow() resolves directly on integers"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">2</span> ** -<span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"Negative integer exponent yields null"</span>);</code></pre>
 <p><code>abs()</code> returns the absolute value — the distance from zero, always positive.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="bi"><a href="stdlib-math.html">abs</a></span>(-<span class="nm">2</span>) == <span class="nm">3</span>, <span class="st">"abs(-2) == 2"</span>);</code></pre>
 <h2 id="division-by-zero-produces-null-and-keeps-running">Division by zero — produces null and keeps running</h2>
@@ -75,7 +75,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{big}"</span> == <span class="st">"5000000000"</span>, <span class="st">"Large integer formatted as text"</span>);</code></pre>
 <h2 id="common-pitfall-integer-overflow">Common pitfall: integer overflow</h2>
 <p>A calculation whose result is too large to represent overflows — and in loft an overflow is uncomputable, so the result is null. It never wraps to a silently-wrong number, and it never crashes; execution continues with the null, exactly like divide-by-zero above. Check the result for null (or keep intermediate values in range) when multiplying or summing very large numbers.</p>
-<p>A sized integer (<code>u8</code>, <code>i16</code>, a field declared <code>integer limit(0, 255)</code>) has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one (<code>u8?</code>) gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero. What you never get is a wrapped number.</p>
+<p>A sized integer (<code>u8</code>, <code>i16</code>, a field declared <code>integer limit(0, 255)</code>) has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one (<code>u8?</code>) gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero — and loft emits <code>advice[narrow-fallback]</code> on an unguarded step such as <code>fixed += 10;</code>. What you never get is a wrapped number.</p>
 <pre><code>  small: <span class="ty"><a href="stdlib-types.html">u8</a></span>? = <span class="nm">250</span>;
   small += <span class="nm">10</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(small == <span class="kw">null</span>, <span class="st">"A nullable sized integer overflows to null"</span>);
@@ -130,27 +130,21 @@ fn main() {
   // Loft follows standard mathematical precedence: '*' and '/' before '+' and '-'.
   // Bitwise operators (&lt;&lt;, &amp;, ^) have their own precedence — when mixing them with
   // arithmetic, parentheses make your intent clear and avoid surprises.
-  // Note: '^' is XOR, not exponentiation. For powers use 'pow(base, exp)' — a FLOAT
-  // function, so 'pow(2, 3)' does not resolve: raise in floats and come back. It
-  // answers a NULLABLE float ('float?'), because a power can be uncomputable, so the
-  // trip back is a checked cast or a discharge:
-  //   pow(base, exp) as integer?           // the number, or null
-  //   (pow(base, exp) ?? 0.0) as integer   // your own default instead
-  // A bare 'as integer' is refused ("cannot cast a possibly-null `float?` to the
-  // non-null `integer`") unless loft can prove the power is defined: a whole-number
-  // constant exponent, or a base it knows is not negative. That proof depends on the
-  // arguments, so it does not generalise — write the '?' and it works for any
-  // arguments.
+  // Note: '^' is XOR, not exponentiation. For integer powers use 'base ** exp' or
+  // 'pow(base, exp)'. Both resolve directly on integers and return 'integer?', because
+  // a negative exponent or an overflow has no whole-number answer and yields null.
+  // Discharge with '?? fallback' when a runtime exponent leaves the result nullable:
+  //   2 ** pw_exp ?? 0
+  //   pow(2, 10) ?? 0
   assert(1 + 2 * 4 == 9, "Multiplication before addition");
   assert(1 + 2 &lt;&lt; 2 == 12, "Shift: (1+2) &lt;&lt; 2 = 12");
   assert(0x0a8 &amp; 15 == 8, "Bitwise AND masks low 4 bits");
   assert(42 ^ 0b111111 == 21, "Bitwise XOR");
   assert(105 % 100 == 5, "Modulus (remainder)");
-  // Written with the '?' on purpose: it keeps compiling whatever numbers a reader
-  // puts in.
-  pw_base = 2.0;
-  assert(pow(pw_base, 3.0) as integer? == 8, "pow() for exponentiation");
-  assert((pow(pw_base, 10.0) ?? 0.0) as integer == 1024, "…or discharge, then cast");
+  pw_exp = 3;
+  assert((2 ** pw_exp ?? 0) == 8, "** operator for integer exponentiation");
+  assert((pow(2, 10) ?? 0) == 1024, "pow() resolves directly on integers");
+  assert((2 ** -1) == null, "Negative integer exponent yields null");
   // 'abs()' returns the absolute value — the distance from zero, always positive.
   assert(1 + abs(-2) == 3, "abs(-2) == 2");
   // ## Division by zero — produces null and keeps running
@@ -215,8 +209,9 @@ fn main() {
   // a smaller range, so it overflows sooner — and where it lands depends on one
   // thing: whether the slot can hold null. A nullable one ('u8?') gets the null,
   // the same as above. A non-nullable one has nowhere to put it, so it gets the
-  // type's default instead — 0 for every range that includes zero. What you
-  // never get is a wrapped number.
+  // type's default instead — 0 for every range that includes zero — and loft
+  // emits 'advice[narrow-fallback]' on an unguarded step such as 'fixed += 10;'.
+  // What you never get is a wrapped number.
   small: u8? = 250;
   small += 10;
   assert(small == null, "A nullable sized integer overflows to null");

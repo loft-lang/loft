@@ -64,8 +64,12 @@ for tree in "${TREES[@]}"; do
   # Staleness worklist — a changed public signature is the #1 source of a stale
   # doc.  Re-read the `///` above each of these against the current body.
   if [ -n "$SINCE" ]; then
-    changed=$(git diff --unified=0 "$SINCE"..HEAD -- "$tree" 2>/dev/null \
-              | grep -E '^\+[^+].*pub fn ' | sed -E 's/^\+[[:space:]]*/    /')
+    case "$tree" in
+      *.loft) loft_spec="$tree" ;;
+      *)      loft_spec=":(glob)$tree/**/*.loft" ;;
+    esac
+    changed=$(git diff --unified=0 "$SINCE"..HEAD -- "$loft_spec" 2>/dev/null \
+              | grep -E '^[+-][[:space:]]*pub fn ' | sed -E 's/^/    /')
     echo "  -- public API changed since $SINCE (re-read the doc + example of each) --"
     if [ -n "$changed" ]; then
       echo "$changed"

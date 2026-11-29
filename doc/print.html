@@ -269,16 +269,16 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"123"</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>? == <span class="nm">123</span>, <span class="st">"Parse text to integer"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!(<span class="st">"abc"</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>?), <span class="st">"Unparseable text gives null"</span>);</code></pre>
 <h2 id="arithmetic-and-operator-precedence">Arithmetic and operator precedence</h2>
-<p>Loft follows standard mathematical precedence: <code>*</code> and <code>/</code> before <code>+</code> and <code>-</code>. Bitwise operators (&lt;&lt;, &amp;, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: <code>^</code> is XOR, not exponentiation. For powers use <code>pow(base, exp)</code> — a FLOAT function, so <code>pow(2, 3)</code> does not resolve: raise in floats and come back. It answers a NULLABLE float (<code>float?</code>), because a power can be uncomputable, so the trip back is a checked cast or a discharge: pow(base, exp) as integer?           // the number, or null (pow(base, exp) ?? 0.0) as integer   // your own default instead A bare <code>as integer</code> is refused ("cannot cast a possibly-null <code>float?</code> to the non-null <code>integer</code>") unless loft can prove the power is defined: a whole-number constant exponent, or a base it knows is not negative. That proof depends on the arguments, so it does not generalise — write the <code>?</code> and it works for any arguments.</p>
+<p>Loft follows standard mathematical precedence: <code>*</code> and <code>/</code> before <code>+</code> and <code>-</code>. Bitwise operators (&lt;&lt;, &amp;, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: <code>^</code> is XOR, not exponentiation. For integer powers use <code>base ** exp</code> or <code>pow(base, exp)</code>. Both resolve directly on integers and return <code>integer?</code>, because a negative exponent or an overflow has no whole-number answer and yields null. Discharge with <code>?? fallback</code> when a runtime exponent leaves the result nullable: 2 ** pw_exp ?? 0 pow(2, 10) ?? 0</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="nm">2</span> * <span class="nm">4</span> == <span class="nm">9</span>, <span class="st">"Multiplication before addition"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="nm">2</span> &lt;&lt; <span class="nm">2</span> == <span class="nm">12</span>, <span class="st">"Shift: (1+2) &lt;&lt; 2 = 12"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">0x0a8</span> &amp; <span class="nm">15</span> == <span class="nm">8</span>, <span class="st">"Bitwise AND masks low 4 bits"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">42</span> ^ <span class="nm">0b111111</span> == <span class="nm">21</span>, <span class="st">"Bitwise XOR"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">105</span> % <span class="nm">100</span> == <span class="nm">5</span>, <span class="st">"Modulus (remainder)"</span>);</code></pre>
-<p>Written with the <code>?</code> on purpose: it keeps compiling whatever numbers a reader puts in.</p>
-<pre><code>  pw_base = <span class="nm">2.0</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(pw_base, <span class="nm">3.0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>? == <span class="nm">8</span>, <span class="st">"pow() for exponentiation"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(pw_base, <span class="nm">10.0</span>) ?? <span class="nm">0.0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">1024</span>, <span class="st">"…or discharge, then cast"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">105</span> % <span class="nm">100</span> == <span class="nm">5</span>, <span class="st">"Modulus (remainder)"</span>);
+  pw_exp = <span class="nm">3</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">2</span> ** pw_exp ?? <span class="nm">0</span>) == <span class="nm">8</span>, <span class="st">"** operator for integer exponentiation"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">2</span>, <span class="nm">10</span>) ?? <span class="nm">0</span>) == <span class="nm">1024</span>, <span class="st">"pow() resolves directly on integers"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">2</span> ** -<span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"Negative integer exponent yields null"</span>);</code></pre>
 <p><code>abs()</code> returns the absolute value — the distance from zero, always positive.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">1</span> + <span class="bi"><a href="stdlib-math.html">abs</a></span>(-<span class="nm">2</span>) == <span class="nm">3</span>, <span class="st">"abs(-2) == 2"</span>);</code></pre>
 <h2 id="division-by-zero-produces-null-and-keeps-running">Division by zero — produces null and keeps running</h2>
@@ -311,7 +311,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{big}"</span> == <span class="st">"5000000000"</span>, <span class="st">"Large integer formatted as text"</span>);</code></pre>
 <h2 id="common-pitfall-integer-overflow">Common pitfall: integer overflow</h2>
 <p>A calculation whose result is too large to represent overflows — and in loft an overflow is uncomputable, so the result is null. It never wraps to a silently-wrong number, and it never crashes; execution continues with the null, exactly like divide-by-zero above. Check the result for null (or keep intermediate values in range) when multiplying or summing very large numbers.</p>
-<p>A sized integer (<code>u8</code>, <code>i16</code>, a field declared <code>integer limit(0, 255)</code>) has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one (<code>u8?</code>) gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero. What you never get is a wrapped number.</p>
+<p>A sized integer (<code>u8</code>, <code>i16</code>, a field declared <code>integer limit(0, 255)</code>) has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one (<code>u8?</code>) gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero — and loft emits <code>advice[narrow-fallback]</code> on an unguarded step such as <code>fixed += 10;</code>. What you never get is a wrapped number.</p>
 <pre><code>  small: <span class="ty"><a href="stdlib-types.html">u8</a></span>? = <span class="nm">250</span>;
   small += <span class="nm">10</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(small == <span class="kw">null</span>, <span class="st">"A nullable sized integer overflows to null"</span>);
@@ -409,8 +409,9 @@
 <h2 id="math-functions">Math Functions</h2>
 <p><code>PI</code> is a built-in constant (approximately 3.14159265358979). Multiplying it by 1000 and rounding gives 3142, which confirms the value is correct.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">round</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span> * <span class="nm">1000.0</span>) == <span class="nm">3142.0</span>, <span class="st">"PI constant"</span>);</code></pre>
-<p><code>pow(base, exponent)</code> raises a number to a power — this is exponentiation. Note: <code>^</code> in Loft is bitwise XOR, NOT exponentiation. Always use pow() for powers. <code>log(value, base)</code> is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4^5 = 1024, and log(1024, 2) = 10 because 2^10 = 1024.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">log</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">4.0</span>, <span class="nm">5</span>), <span class="nm">2</span>) == <span class="nm">10.0</span>, <span class="st">"log base 2 of 4^5"</span>);</code></pre>
+<p><code>base ** exponent</code> and <code>pow(base, exponent)</code> raise a number to a power. Note: <code>^</code> in Loft is bitwise XOR, NOT exponentiation — use <code>**</code> or <code>pow()</code> for powers. <code>log(value, base)</code> is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4.0 <strong> 5.0 = 1024.0, and log(1024, 2) = 10 because 2 </strong> 10 = 1024.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">4.0</span> ** <span class="nm">5.0</span> == <span class="nm">1024.0</span>, <span class="st">"** operator for float powers"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">log</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">4.0</span>, <span class="nm">5</span>), <span class="nm">2</span>) == <span class="nm">10.0</span>, <span class="st">"log base 2 of 4 ** 5"</span>);</code></pre>
 <p><code>sin</code> and <code>cos</code> work in radians, not degrees. A full circle is 2*PI radians; a half circle (180 degrees) is PI radians. sin(PI) should be exactly zero but computers use approximations for decimal numbers, so you may get something like 0.0000000001 instead. We use ceil() to round it up to 0. cos(PI) is exactly -1, so the whole expression ceil(~0 + -1 * 1000) lands at -1000.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">ceil</a></span>(<span class="bi"><a href="stdlib-math.html">sin</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span>) + <span class="bi"><a href="stdlib-math.html">cos</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span>) * <span class="nm">1000</span>) == -<span class="nm">1000.0</span>, <span class="st">"sin and cos"</span>);</code></pre>
 <p><code>abs()</code> returns the absolute value — the distance from zero, always non-negative. Useful any time you care about magnitude but not direction.</p>
@@ -433,9 +434,9 @@
   greeting + <span class="st">", "</span> + name + <span class="st">"!"</span>
 }</code></pre>
 <h2 id="default-arguments-that-involve-other-arguments">Default arguments that involve other arguments</h2>
-<p>A default value can be any expression, not just a literal — including one that references earlier parameters, which are in scope by the time their default is evaluated. So <code>end</code> can default directly to the length of the earlier <code>t</code>.</p>
+<p>A default value can be any expression, not just a literal — including one that references earlier parameters, which are in scope by the time their default is evaluated. So <code>end</code> can default directly to <code>len(t)</code> (the character count of the earlier <code>t</code>), paired with <code>char_slice</code> so both bounds count characters.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">substring</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>, start: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>, end: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="bi"><a href="stdlib-text.html">len</a></span>(t)) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
-  t[start..end]
+  t.<span class="fn-call"><a href="stdlib-text.html">char_slice</a></span>(start, end)
 }</code></pre>
 <h2 id="named-arguments">Named Arguments</h2>
 <p>When a function has several parameters with defaults, you can skip middle ones by naming the arguments you want to provide. Positional arguments come first; once you use a name, all remaining arguments must also be named.</p>
@@ -459,8 +460,8 @@
   <span class="st">"positive"</span>
 }</code></pre>
 <h2 id="const-and-reference-parameters">Const and Reference Parameters</h2>
-<p>Write <code>const</code> with the TYPE, not before the name — <code>fn f(s: const text)</code>, not <code>fn f(const s: text)</code>, which does not parse. It tells the compiler "this function must never change this value", and the compiler enforces it: assigning to a const parameter is a compile error ("Cannot modify const parameter"). <code>&amp;</code> is the opposite promise: "this function will modify this value." Declaring <code>&amp;</code> without actually writing to the parameter is also a compile error ("Parameter <code>a</code> has &amp; but is never modified; remove the &amp;"). These rules make it easy to read a function signature and know what it does to its inputs.</p>
-<p><code>const</code> earns its keep on a parameter the function COULD write through — a text, a vector, a struct. On a primitive you never modify it is reported as needless (<code>needless-const-parameter</code>), because a plain <code>integer</code> parameter is already a copy and const adds nothing to it.</p>
+<p>Write <code>const</code> with the TYPE, not before the name — <code>fn f(s: const text)</code>, not <code>fn f(const s: text)</code>, which does not parse. <code>p: const T</code> freezes the VALUE so mutating its contents (<code>v += [1]</code>, <code>v[0] = 9</code>, <code>c.field = 1</code>, <code>s += "!"</code>) or assigning a scalar (<code>n = 2</code>) is a compile error ("Cannot modify const parameter"). Re-pointing the local parameter name (<code>s = "other"</code>, <code>v = [7, 8]</code>) only rebinds the callee's local slot without changing the frozen value or reaching the caller (a plain <code>text</code> parameter never writes through to the caller anyway). <code>&amp;</code> is the opposite promise: "this function will modify the caller's variable." Declaring <code>&amp;</code> without actually writing to the parameter is also a compile error ("Parameter <code>a</code> has &amp; but is never modified; remove the &amp;").</p>
+<p>Put <code>const</code> on parameters whose contents could otherwise be mutated in place (a vector, struct, or text). On an unmodified primitive such as <code>integer</code>, <code>const</code> emits <code>warning[needless-const-parameter]</code>, because a plain <code>integer</code> parameter is already an independent copy.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shout</span>(s: const <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   s + <span class="st">"!"</span>
 }</code></pre>
@@ -469,10 +470,10 @@
 }</code></pre>
 <h2 id="type-based-dispatch">Type-Based Dispatch</h2>
 <p>You can define two functions with the same name as long as their parameter types differ. Loft picks the right one at compile time based on the type of the argument you pass.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">describe_int</span>(v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+<pre><code><span class="kw">fn</span> <span class="fn-call">describe</span>(v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   <span class="st">"integer:{v}"</span>
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">describe_text</span>(v: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+<pre><code><span class="kw">fn</span> <span class="fn-call">describe</span>(v: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   <span class="st">"text:{v}"</span>
 }</code></pre>
 <h2 id="function-references">Function References</h2>
@@ -508,9 +509,9 @@
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">scale</span>(<span class="nm">3</span>, <span class="nm">7</span>) == <span class="nm">21</span>, <span class="st">"scale(3,7)"</span>);</code></pre>
 <p><code>shout</code> promises not to change its text, and the compiler holds it to that.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">shout</span>(<span class="st">"hi"</span>) == <span class="st">"hi!"</span>, <span class="st">"const parameter: {shout(\"</span>hi\<span class="st">")}"</span>);</code></pre>
-<p>Loft selects the right function based on the type of the argument.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">describe_int</span>(<span class="nm">42</span>) == <span class="st">"integer:42"</span>, <span class="st">"Integer describe"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">describe_text</span>(<span class="st">"hi"</span>) == <span class="st">"text:hi"</span>, <span class="st">"Text describe"</span>);</code></pre>
+<p>Loft selects the right <code>describe</code> overload based on the type of the argument.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">describe</span>(<span class="nm">42</span>) == <span class="st">"integer:42"</span>, <span class="st">"Integer describe"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">describe</span>(<span class="st">"hi"</span>) == <span class="st">"text:hi"</span>, <span class="st">"Text describe"</span>);</code></pre>
 <p>A function reference is stored in a variable with type <code>fn(...) -&gt; ...</code>. Calling it looks exactly like a regular function call.</p>
 <pre><code>  f = double_it;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">f</span>(<span class="nm">5</span>) == <span class="nm">10</span>, <span class="st">"fn-ref stored and called: {f(5)}"</span>);</code></pre>
@@ -568,8 +569,10 @@
 <pre><code><span class="kw">fn</span> <span class="fn-call">append_one_v</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {
   v += [x];
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">replace_all_plain</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
+<pre><code><span class="kw">fn</span> <span class="fn-call">replace_all_plain</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
+  old = v[<span class="nm">0</span>] ?? <span class="nm">0</span>;
   v = [<span class="nm">7</span>, <span class="nm">7</span>];
+  old + (v[<span class="nm">0</span>] ?? <span class="nm">0</span>)
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">replace_all</span>(v: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
   v = [<span class="nm">7</span>, <span class="nm">7</span>];
@@ -603,8 +606,10 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[1..3]}"</span> == <span class="st">"[2,4]"</span>, <span class="st">"Sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[3..]}"</span> == <span class="st">"[8,16]"</span>, <span class="st">"Open-ended sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[..3]}"</span> == <span class="st">"[1,2,4]"</span>, <span class="st">"Open-start sub-vector"</span>);</code></pre>
-<p>Accessing an index that does not exist is safe: Loft returns null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);</code></pre>
+<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">1</span>] == <span class="nm">16</span>, <span class="st">"Negative index counts from the end"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[-<span class="nm">10</span>], <span class="st">"Past negative length returns null"</span>);</code></pre>
 <h2 id="comprehensions">Comprehensions</h2>
 <p>A comprehension is a concise way to build a new vector from a formula. Syntax: <code>[for variable in range { expression }]</code> Add <code>if condition</code> to include only elements that satisfy the condition. This is much shorter than creating an empty vector and appending in a loop.</p>
 <pre><code>  evens =[<span class="kw">for</span> n <span class="kw">in</span> <span class="nm">1..10</span> <span class="kw">if</span> n % <span class="nm">2</span> == <span class="nm">0</span> {
@@ -627,7 +632,7 @@
 <p>You can fill a vector with many copies of the same value using <code>; count</code> syntax: [SomeStruct { field: value }; 16] This creates 16 identical copies in one expression. See the Struct page for examples.</p>
 <h2 id="passing-vectors-to-functions">Passing vectors to functions</h2>
 <p>A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.</p>
-<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone. Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
+<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers <code>warning[dead-assignment]</code> and <code>warning[never-read]</code>). Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
 <pre><code>fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
 </code></pre>
 <p>So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
@@ -639,8 +644,8 @@
   <span class="fn-call">append_one_v</span>(grown, <span class="nm">4</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grown) == <span class="nm">4</span>, <span class="st">"…and so does an append, with no '&amp;' needed"</span>);
   kept: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
-  <span class="fn-call">replace_all_plain</span>(kept);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1 then rebound [7, 7]"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
   swapped: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replace_all</span>(swapped);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swapped[<span class="nm">0</span>] == <span class="nm">7</span>, <span class="st">"…unless the parameter is marked '&amp;'"</span>);
@@ -669,7 +674,7 @@
 </section>
 <section class="print-section" id="08-struct">
 <h1>Structs</h1>
-<p>A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: <code>product.price</code>. Here is a simple product record. All four fields are plain integers or text.</p>
+<p>A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: <code>product.price</code>. Here is a simple product record. All three fields are plain integers or text.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Product</span> {
   name: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   price: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
@@ -779,7 +784,7 @@
 <p><code>:j</code> produces JSON output — a text format used by many web APIs and config tools.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{col:j}"</span> == <span class="st">"{{\"</span>r\<span class="st">":128,\"</span>g\<span class="st">":0,\"</span>b\<span class="st">":128}}"</span>, <span class="st">"JSON format"</span>);</code></pre>
 <p>Call a method on a variable using dot notation.</p>
-<pre><code>  purple = <span class="en">Colour</span> {r: <span class="nm">128</span>, b: <span class="nm">128</span> };
+<pre><code>  purple = <span class="en">Colour</span> {r: <span class="nm">128</span>, g: <span class="nm">0</span>, b: <span class="nm">128</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{purple.to_hex():x}"</span> == <span class="st">"800080"</span>, <span class="st">"hex method result"</span>);</code></pre>
 <p>You can call a method directly on a constructor expression.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="en">Colour</span> {r: <span class="nm">255</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span> }.<span class="fn-call">to_hex</span>() == <span class="nm">0xff0000</span>, <span class="st">"method on constructor"</span>);</code></pre>
@@ -819,11 +824,11 @@
   spare.stock = <span class="nm">3</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(item.stock == <span class="nm">7</span>, <span class="st">"a whole-value bind copies"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(spare.stock == <span class="nm">3</span>, <span class="st">"and the copy moves on its own"</span>);</code></pre>
-<p>The same field expression, in the two positions: bound it copies, passed it does not. This pair is easy to generalise the wrong way in either direction.</p>
+<p>The same field expression, in the two positions: bound it copies, passed it does not. Mutating a bound copy without reading it back triggers <code>warning[lost-write]</code>, because the write never reaches the source field. This pair is easy to generalise the wrong way in either direction.</p>
 <pre><code>  bx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   av8 = bx8.v;
   av8[<span class="nm">0</span>] = <span class="nm">42</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bx8.v[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"binding a vector field copies it"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(av8[<span class="nm">0</span>] == <span class="nm">42</span> <span class="kw">and</span> bx8.v[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"binding a vector field copies it"</span>);
   cx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   <span class="fn-call">touch8</span>(cx8.v);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cx8.v[<span class="nm">0</span>] == <span class="nm">99</span>, <span class="st">"passing the same field shares it"</span>);</code></pre>
@@ -939,9 +944,12 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d != <span class="en">North</span>, <span class="st">"Enum inequality"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d &gt; <span class="en">North</span>, <span class="st">"East declared after North, so it is greater"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="en">Direction</span>.<span class="en">West</span> &gt; <span class="en">South</span>, <span class="st">"West declared last, so it is greatest"</span>);</code></pre>
-<p>Convert between text and enum in both directions.</p>
+<p>Convert between text and enum in both directions. A constant string literal can use <code>as Direction</code> directly. For runtime text, use the checked cast <code>as Direction?</code> — it returns null when the text does not match any variant, whereas a bare runtime <code>s as Direction</code> falls back to the first variant and emits <code>warning[enum-parse-default]</code>.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{d}"</span> == <span class="st">"East"</span>, <span class="st">"Format plain enum as text"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"West"</span> <span class="kw">as</span> <span class="en">Direction</span> == <span class="en">West</span>, <span class="st">"Parse text to enum"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"West"</span> <span class="kw">as</span> <span class="en">Direction</span> == <span class="en">West</span>, <span class="st">"Parse constant text to enum"</span>);
+  raw_dir = <span class="st">"South"</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(raw_dir <span class="kw">as</span> <span class="en">Direction</span>? == <span class="en">South</span>, <span class="st">"Checked runtime parse to enum"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="st">"Unknown"</span> <span class="kw">as</span> <span class="en">Direction</span>?) == <span class="kw">null</span>, <span class="st">"Unknown variant name gives null"</span>);</code></pre>
 <p>Use a plain enum method like any other method.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d.<span class="fn-call">opposite</span>() == <span class="en">West</span>, <span class="st">"opposite of East is West"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="en">Direction</span>.<span class="en">North</span>.<span class="fn-call">opposite</span>() == <span class="en">South</span>, <span class="st">"opposite of North is South"</span>);</code></pre>
@@ -1023,6 +1031,13 @@
 <pre><code><span class="kw">struct</span> <span class="en">Db</span> {
   map: <span class="ty"><a href="stdlib-collections.html">sorted</a></span> &lt; <span class="en">Elm</span>[-key] &gt;
 }</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">OptElm</span> {
+  key: <span class="ty"><a href="stdlib-types.html">text</a></span>?,
+  value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
+}</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">OptDb</span> {
+  map: <span class="ty"><a href="stdlib-collections.html">sorted</a></span> &lt; <span class="en">OptElm</span>[key] &gt;
+}</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="adding-elements">Adding Elements</h2>
 <p>You initialise a sorted collection the same way as a vector. The elements are automatically placed in the right position as you add them.</p>
@@ -1036,8 +1051,10 @@
 <p>Use square brackets with the key value to find a record instantly. If the key is not present the result is null — you can check it with <code>!</code>.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Two"</span>].value == <span class="nm">2</span>, <span class="st">"Key lookup: Two"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Three"</span>].value == <span class="nm">3</span>, <span class="st">"Key lookup: Three"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="st">"Five"</span>], <span class="st">"Missing key returns null"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="kw">null</span>], <span class="st">"Null key returns null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="st">"Five"</span>], <span class="st">"Missing key returns null"</span>);</code></pre>
+<p>When the key field is nullable (<code>key: text?</code>), looking up <code>null</code> is warning-clean and returns null when no null-keyed record is present (passing <code>null</code> to a non-null <code>text</code> key emits a warning because the key type forbids null).</p>
+<pre><code>  opt_db = <span class="en">OptDb</span> {map: [<span class="en">OptElm</span> {key: <span class="st">"One"</span>, value: <span class="nm">1</span> }] };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!opt_db.map[<span class="kw">null</span>], <span class="st">"Null key returns null"</span>);</code></pre>
 <p>Append new elements with <code>+=</code>; they are placed in the correct sorted position.</p>
 <pre><code>  db.map +=[<span class="en">Elm</span> {key: <span class="st">"Zero"</span>, value: <span class="nm">0</span> }];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Zero"</span>].value == <span class="nm">0</span>, <span class="st">"Newly added element"</span>);</code></pre>
@@ -1152,20 +1169,22 @@
 <h2 id="open-ended-range-tail">Open-ended Range (tail)</h2>
 <p>All records from "cherry" onward to the end of the sorted order.</p>
 <pre><code>  tail_count = <span class="nm">0</span>;
-  <span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &gt;= <span class="st">"cherry"</span> {
-    tail_count += <span class="nm">1</span>
+  tail_score = <span class="nm">0</span>;
+  <span class="kw">for</span> w <span class="kw">in</span> d.words[<span class="st">"cherry"</span>..] {
+    tail_count += <span class="nm">1</span>;
+    tail_score += w.score
   }
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tail_count == <span class="nm">3</span>, <span class="st">"cherry, date, elderberry = {tail_count}"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tail_count == <span class="nm">3</span> <span class="kw">and</span> tail_score == <span class="nm">11</span>, <span class="st">"cherry(8), date(2), elderberry(1) = {tail_count} ({tail_score})"</span>);</code></pre>
 <h2 id="open-ended-range-head">Open-ended Range (head)</h2>
 <p>All records up to and including "banana".</p>
 <pre><code>  head_names = <span class="st">""</span>;
-  <span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &lt;= <span class="st">"banana"</span> {
+  <span class="kw">for</span> w <span class="kw">in</span> d.words[..=<span class="st">"banana"</span>] {
     head_names += w.name + <span class="st">" "</span>
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(head_names == <span class="st">"apple banana "</span>, <span class="st">"apple and banana: '{head_names}'"</span>);</code></pre>
-<h2 id="range-outside-the-for-building-a-result-vector">Range outside the for (building a result vector)</h2>
-<p>Collect matching records into a vector for later use.</p>
-<pre><code>  subset = [<span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &gt;= <span class="st">"banana"</span> &amp;&amp; w.name &lt;= <span class="st">"cherry"</span> { w.score }];
+<h2 id="collecting-a-key-range-into-a-vector">Collecting a Key Range into a Vector</h2>
+<p>Collect matching records from a key range directly into a vector.</p>
+<pre><code>  subset = [<span class="kw">for</span> w <span class="kw">in</span> d.words[<span class="st">"banana"</span>..=<span class="st">"cherry"</span>] { w.score }];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(subset[<span class="nm">0</span>] == <span class="nm">3</span>, <span class="st">"first in range: {subset[0]}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(subset[<span class="nm">1</span>] == <span class="nm">8</span>, <span class="st">"second in range: {subset[1]}"</span>);
 }</code></pre>
@@ -1212,13 +1231,23 @@
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">21</span>, <span class="st">"Sum of all values: {total}"</span>);</code></pre>
 <h2 id="range-queries">Range Queries</h2>
-<p>Provide a range in the first key position to visit only the matching slice. <code>[83..92, "Two"]</code> means: nr from 83 up to (not including) 92, and key from "Two" down (since the key is sorted descending, "Two" is the start of that descending segment).</p>
+<p>A range query pairs a lower key bound before <code>..</code> (or <code>..=</code>) with an upper key bound after it; either bound may be a primary-key prefix or a composite key:</p>
+<ul>
+<li><code>db.map[83..92, "Two"]</code> starts at <code>nr &gt;= 83</code> and stops before composite <code>(92, "Two")</code>.</li>
+<li><code>db.map[83, "Four"..92]</code> starts at <code>(83, "Four")</code> and stops before <code>nr == 92</code>.</li>
+</ul>
 <pre><code>  sum = <span class="nm">0</span>;
   <span class="kw">for</span> v <span class="kw">in</span> db.map[<span class="nm">83..92</span>, <span class="st">"Two"</span>] {
     sum = sum * <span class="nm">10</span> + v.value;
   }</code></pre>
 <p>Elements matched: (83, Three, 3), (83, Four, 4), (83, Five, 5)</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">345</span>, <span class="st">"Range iteration result: {sum}"</span>);</code></pre>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">345</span>, <span class="st">"Range iteration result: {sum}"</span>);
+  sub_sum = <span class="nm">0</span>;
+  <span class="kw">for</span> v <span class="kw">in</span> db.map[<span class="nm">83</span>, <span class="st">"Four"</span>..<span class="nm">92</span>] {
+    sub_sum = sub_sum * <span class="nm">10</span> + v.value;
+  }</code></pre>
+<p>Starts at (83, Four, 4), visits (83, Five, 5), stops before nr == 92</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sub_sum == <span class="nm">45</span>, <span class="st">"Composite lower bound range: {sub_sum}"</span>);</code></pre>
 <h2 id="loop-helpers-first-and-count">Loop Helpers: #first and #count</h2>
 <p><code>r#first</code> is true for the very first element visited. <code>r#count</code> is a running counter starting at 0. Note: <code>#index</code> is a compile error on index collections — use <code>#count</code> instead.</p>
 <pre><code>  first_nr = <span class="nm">0</span>;
@@ -1627,7 +1656,7 @@ if parser::parse("user_code", snippet) &gt; 0 {
 <h2 id="calling-library-methods">Calling Library Methods</h2>
 <p>Methods defined in the library are called on the value directly — no prefix on the call site. A <code>pub</code> free function is callable bare as well; the prefix is how you say which library you meant.</p>
 <h2 id="extending-a-library-type">Extending a Library Type</h2>
-<p>You can add new methods to a library type from your own file. Write the <code>self</code> parameter type with the <code>::</code> separator and the compiler treats the function as a method on that type.</p>
+<p>You can add new methods to a library type from your own file. Write the <code>self</code> parameter type as <code>libname::Type</code> (required under <code>use libname;</code>, and always unambiguous) or bare <code>Type</code> when imported via <code>use libname::*;</code> or <code>use libname::Type;</code>, and the compiler treats the function as a method on that type.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shifted</span>(self: testlib::<span class="en">Point</span>, dx: <span class="ty"><a href="stdlib-types.html">float</a></span>, dy: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; testlib::<span class="en">Point</span> {
   testlib::<span class="en">Point</span> {x: self.x + dx, y: self.y + dy }
 }</code></pre>
@@ -1667,7 +1696,7 @@ if parser::parse("user_code", snippet) &gt; 0 {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">add</span>(<span class="nm">0</span>, -<span class="nm">5</span>) == -<span class="nm">5</span>, <span class="st">"the same free function, written bare"</span>);</code></pre>
 <p>A definition the library did NOT mark <code>pub</code> is not reachable from outside at all — neither <code>internal_add(3, 4)</code> nor <code>testlib::internal_add(3, 4)</code> compiles here; the second answers "<code>internal_add</code> is not <code>pub</code> in <code>testlib</code>".  A library's surface is its <code>pub</code> items, by either spelling.  The library's own <code>pub</code> functions still use them:</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(testlib::<span class="fn-call">add</span>(<span class="nm">3</span>, <span class="nm">4</span>) == <span class="nm">7</span>, <span class="st">"the pub surface answers"</span>);</code></pre>
-<p>Library types work as function parameter types when written with their full namespace prefix in the function signature. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.</p>
+<p>Library types work as function parameter and return types: write <code>libname::Type</code> under <code>use libname;</code>, or bare <code>Type</code> when imported via <code>use libname::*;</code> or <code>use libname::Type;</code>. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.</p>
 <pre><code>  bag2 = testlib::<span class="en">Bag</span> {label: <span class="st">"full"</span>, count: <span class="nm">3</span>, items: [
   testlib::<span class="en">Point</span> {x: <span class="nm">1.0</span>, y: <span class="nm">0.0</span> },
   testlib::<span class="en">Point</span> {x: <span class="nm">0.0</span>, y: <span class="nm">1.0</span> }
@@ -1694,7 +1723,7 @@ if parser::parse("user_code", snippet) &gt; 0 {
 <p>The directory form is found in any search directory you NAMED — <code>--lib &lt;dir&gt;</code>, a path in <code>LOFT_LIB</code>, <code>~/.loft/lib/</code> — and in your own project's <code>lib/</code> once your program is itself a package, with a <code>loft.toml</code> of its own at the top. In all of those, <code>&lt;dir&gt;/mylib/</code> resolves to <code>&lt;dir&gt;/mylib/src/mylib.loft</code> on its own.</p>
 <p>A lone script with no manifest above it reads its <code>lib/</code> flat, so there a library must be the single file <code>lib/mylib.loft</code> — a <code>lib/mylib/</code> directory beside such a script answers "Library <code>mylib</code> not found". Giving the script a <code>loft.toml</code> is what turns the directory form on.</p>
 <p>A library your project has pinned (in <code>loft.lock</code>) always loads that version, whatever same-named file lies in the directory you run from. To debug or fix it, say so: <code>--lib &lt;dir&gt;</code> runs your copy for one run, and <code>loft develop mylib</code> puts an editable copy in <code>lib/mylib</code> that the project uses until <code>loft develop --done mylib</code>.</p>
-<p>The <code>loft.toml</code> manifest carries the whole package declaration — name, version, dependencies, native crates, build targets. Two of its settings decide how the library above is LOADED:</p>
+<p>The <code>loft.toml</code> manifest carries the whole package declaration — name, version, dependencies, C99 shims, build targets. Two of its settings decide how the library above is LOADED:</p>
 <pre><code>[package]
 loft = "&gt;=2026.10"    the oldest loft release that can load it
 </code></pre>
@@ -1709,7 +1738,7 @@ entry = "src/mylib.loft"   override the default entry path
 <h2 id="limitations">Limitations</h2>
 <p><strong>`use` must appear before all definitions.</strong> If you write a function first and then a <code>use</code>, the compiler reports a syntax error.</p>
 <p><strong>`pub` decides the surface.</strong> Only <code>pub</code> definitions come in bare, can be named by an import, or answer to <code>lib::name</code>; a library's non-<code>pub</code> items are its own.</p>
-<p><strong>Native extensions.</strong> A library can be pure <code>.loft</code>, or ship a Rust crate beside it: declare <code>[library] native = "..."</code> in <code>loft.toml</code> and loft builds and links it for you. See doc/claude/PACKAGES.md in the loft repository for the build + binding model.</p>
+<p><strong>Native extensions.</strong> A library can be pure <code>.loft</code>, or ship a C99 shim beside it: declare <code>[c] shim = "c/mylib.c"</code> in <code>loft.toml</code> and bind its symbols in <code>.loft</code> with <code>#c</code> declarations — loft compiles and links the same C source across native, interpreter, and WebAssembly targets.</p>
 <pre><code>}</code></pre>
 </section>
 <section class="print-section" id="18-locks">
@@ -2218,8 +2247,8 @@ elapsed_ms  = elapsed_us / 1000
 <p>A guarded arm like <code>Red if cond =&gt; ...</code> does not count as handling the <code>Red</code> variant because the guard can fail at runtime. Even if every variant has a guarded arm, you still need a wildcard <code>_</code> or an unguarded arm so the compiler knows every case is covered.</p>
 <h2 id="a-parameter-shares-a-bind-copies">A parameter shares; a bind copies</h2>
 <p>A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs <code>&amp;</code>.</p>
-<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> inside a plain parameter gives that function a different vector and leaves the caller's alone; through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
-<p>A plain BIND is the opposite, and the pair is what catches people: <code>d = self.data</code> COPIES, so <code>d += [x]</code> leaves <code>self.data</code> at its old length. Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.</p>
+<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags <code>warning[never-read]</code> and <code>warning[dead-assignment]</code>); through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
+<p>A plain BIND is the opposite, and the pair is what catches people: <code>d = self.data</code> COPIES, so <code>d += [x]</code> leaves <code>self.data</code> at its old length (and mutating that copy without reading it back triggers <code>warning[lost-write]</code>). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.</p>
 <pre><code>  shared = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">appended_by_callee</span>(shared);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(shared) == <span class="nm">4</span>, <span class="st">"a plain parameter grew the CALLER's vector: {len(shared)}"</span>);
@@ -2243,8 +2272,6 @@ elapsed_ms  = elapsed_us / 1000
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tile.palette_pick == -<span class="nm">1</span>, <span class="st">"a declared default answers instead: {tile.palette_pick}"</span>);</code></pre>
 <h2 id="a-field-only-some-variants-declare-answers-null-on-the-others">A field only some variants declare answers null on the others</h2>
 <p>Enum payloads are named fields you read straight — <code>shape.radius</code>. Where every variant declares the same name and type it is ONE slot and each variant reads its own value. Where only SOME declare it, a value of any other variant has no such field: the read answers null, although the field's type does not say it can, and a write to it is silently dropped. loft warns (<code>warning[variant-field-unchecked]</code>); bind the field in a <code>match</code> arm or an <code>is</code> test, which is per-variant and cannot reach the wrong one.</p>
-<h2 id="a-yield-inside-an-expression-runs-eagerly-on-native">A yield inside an expression runs eagerly on --native</h2>
-<p>A generator is suspended at each <code>yield</code> on both backends when the <code>yield</code> is a statement — in any loop, <code>if</code>, <code>match</code>, nested loop or beside a <code>continue</code>, for any yielded type.  A <code>yield</code> inside an expression is different when an operand before it could change while the generator is suspended, as in <code>s = s + { yield x; "b" }</code> with <code>s</code> a text.  On --native that loop runs to its end before the first value is handed out.  The values agree, the side effects do not, and an endless loop of that shape never hands out a value on --native: it runs until memory runs out.  Make the <code>yield</code> a statement of its own: <code>yield x; s = s + "b";</code>.</p>
 <h2 id="xor-is-not-exponentiation">XOR is <code>^</code>, not exponentiation</h2>
 <p>Unlike some languages where <code>^</code> means "power", in loft <code>^</code> is bitwise XOR. For exponentiation use the <code>**</code> operator (<code>2 ** 10 == 1024</code>, <code>2.0 ** 3.0 == 8.0</code>) or the <code>pow()</code> function. Watch one precedence footgun: a leading <code>-</code> binds TIGHTER than <code>**</code>, so <code>-x ** y</code> raises the NEGATED BASE. loft warns on the bare spelling; write the parentheses for whichever of the two you mean.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">0b1010</span>^<span class="nm">0b1100</span>) == <span class="nm">0b0110</span>, <span class="st">"^ is XOR"</span>);
@@ -2496,7 +2523,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
              type gets you a breadth-first walk without writing one
 </code></pre>
 <p>Reach for <code>Ordered + Addable</code> when you want <code>+</code> and a comparison.</p>
-<p><code>-</code> desugars to the same <code>OpMin</code> name at BOTH arities, so unary negation and binary subtraction are two SIGNATURES of one name — and therefore two bounds: <code>&lt;T: Numeric&gt;</code> gives you <code>-a</code>, <code>&lt;T: Subtractable&gt;</code> gives you <code>a - b</code>, and <code>&lt;T: Numeric + Subtractable&gt;</code> gives you both.  A user type may declare <code>OpMin</code> at both arities, in either order: <code>a - b</code> reaches the binary one and <code>-a</code> the unary one, so it satisfies both bounds.</p>
+<p>Unary <code>-a</code> (<code>operator negate</code>, <code>Numeric</code>) and binary <code>a - b</code> (<code>operator minus</code>, <code>Subtractable</code>) are separate operators and separate bounds: <code>&lt;T: Numeric&gt;</code> gives you <code>-a</code>, <code>&lt;T: Subtractable&gt;</code> gives you <code>a - b</code>, and <code>&lt;T: Numeric + Subtractable&gt;</code> gives you both.  A user type defines <code>operator negate</code> and <code>operator minus</code> independently (see <code>Money</code> below) to satisfy either or both bounds.</p>
 <pre><code><span class="kw">fn</span> gen_diff&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Subtractable</a></span>&gt;(gen_a: <span class="en">T</span>, gen_b: <span class="en">T</span>) -&gt; <span class="en">T</span> { gen_a - gen_b }
 <span class="kw">fn</span> gen_negdiff&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Numeric</a></span> + <span class="en"><a href="stdlib-interfaces.html">Subtractable</a></span>&gt;(gen_a: <span class="en">T</span>, gen_b: <span class="en">T</span>) -&gt; <span class="en">T</span> { -(gen_a - gen_b) }</code></pre>
 <pre><code><span class="kw">fn</span> gen_max&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Ordered</a></span>&gt;(gen_x: <span class="en">T</span>, gen_y: <span class="en">T</span>) -&gt; <span class="en">T</span> {
@@ -2783,7 +2810,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <h2 id="iterating-with-a-for-loop">Iterating with a for loop</h2>
 <p>A <code>for</code> loop drives the generator forward automatically. The body runs once per yielded value. Use <code>break</code> to stop early without consuming the rest.</p>
 <h2 id="the-body-really-is-suspended">The body really is suspended</h2>
-<p>Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next <code>yield</code>.  This holds on both backends for every <code>yield</code> that is a statement of its own.</p>
+<p>Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next <code>yield</code>, on both backends.</p>
 <h2 id="manual-advance-with-next-and-exhausted">Manual advance with next() and exhausted()</h2>
 <p>Call <code>next(gen)</code> yourself when you need fine-grained control.</p>
 <h2 id="generators-with-parameters">Generators with parameters</h2>
@@ -2868,10 +2895,9 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(idx == <span class="nm">4</span>, <span class="st">"squares count: {idx}"</span>);</code></pre>
 <h2 id="the-body-really-is-suspended">The body really is suspended</h2>
 <p><code>counted</code> is asked for a thousand values and the loop breaks after six. Its step counter shows the body ran six times, not a thousand — the work for the values nobody asked for was never done.</p>
-<p>⚠ That holds on BOTH backends for every <code>yield</code> that is a statement: in a <code>for</code> or <code>while</code> loop, under an <code>if</code> or <code>match</code>, in a nested loop, beside a <code>continue</code>, whatever type it yields.  A <code>yield</code> inside an EXPRESSION, after an operand that could change while the generator waits (<code>s = s + { yield x; "b" }</code> with <code>s</code> a text), runs the whole loop eagerly on --native, so its side effects happen for values the consumer never asks for.  The VALUES are the same either way.  An ENDLESS eager loop never hands out a value at all: on --native it runs until memory runs out.  Keep each <code>yield</code> a statement of its own.</p>
 <pre><code>  trace = <span class="en">Trace</span> { steps: <span class="nm">0</span> };
   seen = <span class="nm">0</span>;
-  <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
+  <span class="kw">for</span> _ <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
     seen += <span class="nm">1</span>;
     <span class="kw">if</span> seen &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
   }
@@ -3127,7 +3153,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">size_of</span>(<span class="en">Rect</span> { w: <span class="nm">3</span>, h: <span class="nm">4</span> }) == <span class="st">"rect"</span>, <span class="st">"guard comparing two bindings, false"</span>);</code></pre>
 <h2 id="wildcard">Wildcard <code>_</code></h2>
 <p>The underscore <code>_</code> matches anything, and it must be the LAST arm: it matches everything, so an arm written after it could never be selected, and the compiler says so.</p>
-<p>Whether you NEED a <code>_</code> depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a <code>_</code> to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no <code>_</code> is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch, because nothing warns you — see "When nothing matches" below.</p>
+<p>Whether you NEED a <code>_</code> depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a <code>_</code> to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no <code>_</code> is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch: the compiler does not refuse it, though it emits <code>advice[match-scalar-hole]</code> — see "When nothing matches" below.</p>
 <pre><code>  x = <span class="nm">7</span>;
   kind = match x {
     <span class="nm">1</span> =&gt; <span class="st">"one"</span>,
@@ -3397,7 +3423,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <pre><code><span class="kw">struct</span> <span class="en">Item</span> { val: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
 <span class="kw">struct</span> <span class="en">Box</span> { items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt; }</code></pre>
 <h2 id="a-scalar-argument-is-copied">A scalar argument is copied</h2>
-<p>The callee gets its own number.  Nothing it does can reach the caller.</p>
+<p>The callee gets its own number.  Nothing it does can reach the caller, and the compiler flags the unread reassignment (<code>warning[dead-assignment]</code>), naming <code>n: &amp;integer</code> as the cure when the caller was meant to see it.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">bump</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { n = n + <span class="nm">1</span>; }</code></pre>
 <h2 id="a-struct-or-collection-argument-is-shared">A struct or collection argument is SHARED</h2>
 <p>No annotation needed.  Writing a field, writing an element, appending, removing and clearing are all done to the caller's value.</p>
@@ -3442,7 +3468,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   swap = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">1</span> }] };
   <span class="fn-call">replace_ref</span>(swap);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swap.items[<span class="nm">0</span>].val == <span class="nm">99</span>, <span class="st">"a `&amp;` parameter can"</span>);</code></pre>
-<p>So read <code>&amp;</code> on a signature as "this function may hand you back a different value", not as "this function may modify what you give it".</p>
+<p>So read <code>&amp;</code> on a parameter as "this function may hand you back a different value", not as "this function may modify what you give it". (<code>&amp;</code> on a return type — <code>fn first_item(b: Box) -&gt; &amp;Item { b.items[0] }</code> — works in the return direction: it hands back a live place inside one parameter so callers can mutate or forward that slot directly; see the Structs page.)</p>
 <h2 id="forwarding-carries-it-through">Forwarding carries it through</h2>
 <p>The forwarder needs the <code>&amp;</code> as much as the function it calls.  Its own body never assigns to the parameter, so the <code>&amp;</code> can look unnecessary — but it is what carries the inner replacement out.  Written <code>fn forward_replace(b: Box)</code> the assertion below fails — and the compiler says why: the replacement lands in the forwarder's own <code>b</code>, which nothing reads after the call (<code>warning[dead-assignment]</code>).</p>
 <pre><code>  deep = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">1</span> }] };
@@ -3486,14 +3512,14 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <li><strong>@F9</strong> — <code>index&lt;T[keys]&gt;</code> B-tree index (asc/desc, multi-key)</li>
 <li><strong>@F10</strong> — <code>iterator&lt;T&gt;</code> values</li>
 <li><strong>@F11</strong> — Tuples — anonymous fixed-arity <code>(T1, T2, …)</code></li>
-<li><strong>@F12</strong> — Struct records — fields, <code>= default</code>, <code>computed</code>, <code>limit</code>/<code>not null</code>/<code>assert</code></li>
+<li><strong>@F12</strong> — Struct records — fields, <code>= default</code>, <code>computed</code>, <code>limit</code> / <code>assert</code></li>
 <li><strong>@F13</strong> — Simple enums (ordered value types)</li>
 <li><strong>@F14</strong> — Polymorphic struct-enums (per-variant fields)</li>
 <li><strong>@F15</strong> — Enum-scoped variant names + context inference</li>
 <li><strong>@F16</strong> — Functions &amp; declarations (<code>pub</code>, parameters, return)</li>
 <li><strong>@F17</strong> — Named arguments + default parameter values</li>
 <li><strong>@F18</strong> — <code>const</code> parameters</li>
-<li><strong>@F19</strong> — Method dispatch via <code>self</code> / <code>both</code></li>
+<li><strong>@F19</strong> — Method dispatch via <code>self</code></li>
 <li><strong>@F20</strong> — Variant-based dynamic dispatch</li>
 <li><strong>@F21</strong> — References <code>&amp;T</code> — parameters, bindings + place returns</li>
 <li><strong>@F22</strong> — Closures &amp; lambdas (value capture, cross-scope)</li>
@@ -3514,7 +3540,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <li><strong>@F37</strong> — Operator set — arithmetic/comparison/logical/bitwise/unary, <code>**</code></li>
 <li><strong>@F38</strong> — Arithmetic safety — integer overflow/÷0 → null; null propagates through arithmetic</li>
 <li><strong>@F39</strong> — Math &amp; trigonometry library</li>
-<li><strong>@F40</strong> — File &amp; directory I/O (+ durable-store binding)</li>
+<li><strong>@F40</strong> — File &amp; directory I/O</li>
 <li><strong>@F41</strong> — Environment &amp; arguments (env vars, arguments(), program dirs, path resolution)</li>
 <li><strong>@F42</strong> — JSON — json_parse, JsonValue, Type.parse, to_json</li>
 <li><strong>@F43</strong> — Random numbers (rand_seed / rand / rand_indices)</li>
@@ -3524,10 +3550,10 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <li><strong>@F47</strong> — Library imports / module system (<code>use</code> forms, <code>pub</code>)</li>
 <li><strong>@F48</strong> — The <code>loft</code> CLI — run a program, <code>--interpret</code> / <code>--native</code>, <code>--timeout</code>, <code>--help</code></li>
 <li><strong>@F49</strong> — REPL — interactive sessions</li>
-<li><strong>@F50</strong> — Introspection — <code>loft introspect</code> (bytecode / native Rust / slot tables)</li>
+<li><strong>@F50</strong> — Introspection — <code>loft introspect</code> (bytecode / slot &amp; type tables) + <code>--native-emit</code></li>
 <li><strong>@F51</strong> — Debugger — breakpoints, frame capture, scripted RPC</li>
 <li><strong>@F52</strong> — Source formatter — canonical <code>.loft</code> output</li>
-<li><strong>@F53</strong> — Native-binary backend (<code>--native</code> → rustc)</li>
+<li><strong>@F53</strong> — Native-binary backend (<code>--native</code> → C)</li>
 <li><strong>@F54</strong> — Browser / WASM target (<code>--html</code> / <code>--native-wasm</code>)</li>
 <li><strong>@F55</strong> — Package management (<code>loft install</code>, <code>loft.toml</code>, lockfile)</li>
 <li><strong>@F56</strong> — Live code reload — patch a running program</li>
@@ -3581,7 +3607,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <li><strong>@I65</strong> — Bytecode code generator</li>
 <li><strong>@I66</strong> — Bytecode VM / executor</li>
 <li><strong>@I67</strong> — Opcode implementations</li>
-<li><strong>@I68</strong> — Native Rust generator</li>
+<li><strong>@I68</strong> — Native C99 generator</li>
 <li><strong>@I69</strong> — Word-addressed store</li>
 <li><strong>@I70</strong> — Database — alloc / persistence / journal / snapshot / schema</li>
 <li><strong>@I71</strong> — DbRef pointers &amp; collection keys</li>
@@ -4008,10 +4034,10 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <h1>Performance</h1>
 
 
-<p>Loft runs a program four ways: the interpreter, native (compiled to Rust via <code>--native</code>), WebAssembly (<code>--native-wasm</code>), and — for comparison — a hand-written Rust version of the same benchmark. The table below shows the time per operation of the ten engine benchmarks in <code>bench/</code>, loft native against its Rust twin.</p>
+<p>Loft runs a program four ways: the interpreter, native (compiled through C99 via <code>--native</code> or <code>--ship</code>), WebAssembly (<code>--native-wasm</code>, compiled from C via <code>clang</code> for WASI), and — for comparison — a hand-written Rust version of the same benchmark. The table below shows the time per operation of the ten engine benchmarks in <code>bench/</code>, loft native (<code>--ship</code>) against its Rust twin.</p>
 
 <div class="bench-legend">
-  <span class="bench-legend-item"><span class="bench-legend-swatch" style="background:#10b981"></span>loft native (<code>rustc -C opt-level=3</code>)</span>
+  <span class="bench-legend-item"><span class="bench-legend-swatch" style="background:#10b981"></span>loft native (<code>--ship</code>, <code>cc -O3</code>)</span>
   <span class="bench-legend-item"><span class="bench-legend-swatch" style="background:#ef4444"></span>Rust reference (<code>rustc -O</code>)</span>
 </div>
 
@@ -4028,81 +4054,81 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 
 <tr>
   <td class="bench-name">01 fibonacci (recursive <code>fib(30)</code> / <code>fib(31)</code>)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">8.29 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(2.64/8.29*120px)"></div><span class="bench-ms">2.64 ms</span></div></td>
-  <td class="ms">3.14×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.19/2.30*120px)"></div><span class="bench-ms">1.19 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.30 ms</span></div></td>
+  <td class="ms">0.52×</td>
 </tr>
 <tr>
   <td class="bench-name">02 sum loop (5 M steps of a loop-carried integer mix)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">5.39 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(2.98/5.39*120px)"></div><span class="bench-ms">2.98 ms</span></div></td>
-  <td class="ms">1.81×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:calc(1.78/2.56*120px)"></div><span class="bench-ms">1.78 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:120px"></div><span class="bench-ms">2.56 ms</span></div></td>
+  <td class="ms">0.70×</td>
 </tr>
 <tr>
   <td class="bench-name">03 prime sieve (trial division below 300 000)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">10.85 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(10.65/10.85*120px)"></div><span class="bench-ms">10.65 ms</span></div></td>
-  <td class="ms">1.02×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">15.37 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(9.15/15.37*120px)"></div><span class="bench-ms">9.15 ms</span></div></td>
+  <td class="ms">1.68×</td>
 </tr>
 <tr>
   <td class="bench-name">04 Collatz lengths (starts below 200 000)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">51.03 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(25.69/51.03*120px)"></div><span class="bench-ms">25.69 ms</span></div></td>
-  <td class="ms">1.99×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">27.56 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(20.26/27.56*120px)"></div><span class="bench-ms">20.26 ms</span></div></td>
+  <td class="ms">1.36×</td>
 </tr>
 <tr>
   <td class="bench-name">05 Mandelbrot (200×200, 256 iter)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">6.18 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(6.13/6.18*120px)"></div><span class="bench-ms">6.13 ms</span></div></td>
-  <td class="ms">1.01×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.85 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.84/4.85*120px)"></div><span class="bench-ms">4.84 ms</span></div></td>
+  <td class="ms">1.00×</td>
 </tr>
 <tr>
   <td class="bench-name">06 Newton sqrt (100 000 calls of 50 steps)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">28.71 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(13.0/28.71*120px)"></div><span class="bench-ms">13.00 ms</span></div></td>
-  <td class="ms">2.21×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">13.68 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(10.08/13.68*120px)"></div><span class="bench-ms">10.08 ms</span></div></td>
+  <td class="ms">1.36×</td>
 </tr>
 <tr>
   <td class="bench-name">07 string build (200 000 formatted appends)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">9.38 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.41/9.38*120px)"></div><span class="bench-ms">4.41 ms</span></div></td>
-  <td class="ms">2.12×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.16 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(3.59/4.16*120px)"></div><span class="bench-ms">3.59 ms</span></div></td>
+  <td class="ms">1.16×</td>
 </tr>
 <tr>
   <td class="bench-name">08 word frequency (hash map, 300 000 operations)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">18.69 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(5.27/18.69*120px)"></div><span class="bench-ms">5.27 ms</span></div></td>
-  <td class="ms">3.55×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">4.79 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(4.16/4.79*120px)"></div><span class="bench-ms">4.16 ms</span></div></td>
+  <td class="ms">1.15×</td>
 </tr>
 <tr>
   <td class="bench-name">09 dot product (2 M floats)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">2.01 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(1.89/2.01*120px)"></div><span class="bench-ms">1.89 ms</span></div></td>
-  <td class="ms">1.06×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">1.53 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(1.29/1.53*120px)"></div><span class="bench-ms">1.29 ms</span></div></td>
+  <td class="ms">1.19×</td>
 </tr>
 <tr>
   <td class="bench-name">10 insertion sort (3 000 integers)</td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">3.43 ms</span></div></td>
-  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(0.9/3.43*120px)"></div><span class="bench-ms">0.90 ms</span></div></td>
-  <td class="ms">3.81×</td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar native" style="width:120px"></div><span class="bench-ms">0.98 ms</span></div></td>
+  <td><div class="bench-bar-wrap"><div class="bench-bar rust" style="width:calc(0.74/0.98*120px)"></div><span class="bench-ms">0.74 ms</span></div></td>
+  <td class="ms">1.33×</td>
 </tr>
 
 </tbody>
 </table>
-<p class="bench-note">Time per operation: the median of seven interleaved samples, pinned to the fastest core of an x86-64 Linux machine, and both lanes printed the same result hash. The source is the performance portal (<code>make perf-portal</code>), which also covers the standard library and the published libraries. Run <code>bench/run_bench.sh</code> from the project root for a quick look on your own hardware, with the Python, loft interpreter and loft wasm lanes beside these two.</p>
+<p class="bench-note">Time per operation: the median of seven interleaved samples, pinned to one core of an x86-64 Linux machine (<code>bench/portal/results/laptop.tsv</code>), and both lanes printed the same result hash. The source is the performance portal (<code>make perf-portal</code>), which also covers the standard library and the published libraries. Run <code>bench/run_bench.sh</code> from the project root for a quick look on your own hardware, with the Python, loft interpreter and loft wasm lanes beside these two.</p>
 
 <h2 id="takeaways">Key takeaways</h2>
 
 <p>The four loft execution modes have very different performance profiles depending on what the program does.</p>
 
 <h3>loft interpreter vs Python</h3>
-<p>The interpreter runs your program without a separate compilation step. Loft is statically typed, so the interpreter never checks the type of a value at run time; its cost is dispatching each bytecode operation and reaching collection data through the store layer. It is <strong>slower than CPython</strong> on these benchmarks: close to it on an integer loop and on string building, several times slower on hash lookups and float kernels. For hot code, compile with <code>--native</code>.</p>
+<p>The interpreter runs your program without a separate compilation step. Loft is statically typed, so the interpreter never checks the type of a value at run time; its cost is dispatching each bytecode operation and reaching collection data through the store layer (with looping standard-library helpers compiled ahead of time when a C compiler is available). It is <strong>slower than CPython</strong> on tight loops and keyed kernels. For hot code, compile with <code>--native</code> or <code>--ship</code>.</p>
 
 <h3>loft native vs Rust</h3>
-<p>The native pipeline compiles loft source to Rust via <code>--native</code> or <code>--ship</code>, then invokes <code>rustc</code>. For <strong>floating-point kernels</strong> the generated Rust is as fast as hand-written Rust (Mandelbrot 1.01×, dot product 1.06×), and so is trial division (sieve 1.02×). <strong>Integer loops</strong> run about 2× (sum loop 1.81×, Collatz 1.99×), because loft integer arithmetic is checked: an overflow answers null instead of wrapping. Newton sqrt (2.21×) pays the same for its float division, whose result may be null. <strong>Recursion</strong> (Fibonacci 3.14×) and <strong>collection-heavy code</strong> (word count 3.55×, insertion sort 3.81×) are the widest gaps.</p>
+<p>The native pipeline compiles loft source to C99 via <code>--native</code> (checked) or <code>--ship</code> (release, <code>cc -O3</code> with proven-safe fault checks elided), then invokes the host C compiler. Every one of the ten engine benchmarks runs within 1.7× of hand-written Rust: <strong>recursion and scalar mixes</strong> beat the <code>rustc -O</code> twin (Fibonacci 0.52×, sum loop 0.70×), <strong>floating-point kernels</strong> match or stay close (Mandelbrot 1.00×, dot product 1.19×, Newton sqrt 1.36×), and <strong>text, hash, and sorting workloads</strong> sit right alongside them (word count 1.15×, string build 1.16×, insertion sort 1.33×, Collatz 1.36×, prime sieve 1.68×).</p>
 
 <h3>loft wasm vs loft native</h3>
-<p>The wasm build compiles the same generated Rust for <code>wasm32-wasip2</code>, so it runs everywhere wasmtime or a browser is installed. Arithmetic runs close to native speed; text building trails native most, because every text allocation goes through the allocator inside wasm linear memory. Wasm is a good target when native compilation is unavailable.</p>
+<p>The wasm build (<code>--native-wasm</code>) compiles the generated C99 via <code>clang</code> for WASI (and <code>--html</code> bundles it for the browser), so it runs anywhere <code>wasmtime</code> or a browser is installed. Arithmetic runs close to native speed; text and store growth trail native slightly because heap expansion inside WebAssembly linear memory goes through <code>memory.grow</code>. Wasm is a good target when native execution is unavailable or portable single-file delivery is the goal.</p>
 
 <h2 id="bottlenecks">Bottlenecks</h2>
 
@@ -4113,30 +4139,31 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 
 <div class="bottleneck">
   <strong>Native — collection access through the store layer</strong>
-  Hash lookup (word count: 3.55×) and indexed vector reads and writes (insertion sort: 3.81×) go through the helpers in <code>src/codegen_runtime.rs</code>. They perform bounds checks, null-sentinel tests and store-pointer indirections that hand-written Rust avoids.
+  Hash lookup (word count: 1.15×) and indexed vector reads and writes (insertion sort: 1.33×) go through the C store runtime in <code>src/c/</code>. Store-backed records keep headers, bounds checks, and null-sentinel handling that hand-written Rust slices and maps avoid.
 </div>
 
 <div class="bottleneck">
-  <strong>Native — function call overhead for recursive code</strong>
-  The recursive Fibonacci benchmark runs at 3.14× hand-written Rust. The generated code passes the stores and other runtime context through every call frame, also for a function that does not touch the heap.
+  <strong>Native — checked integer and division arithmetic</strong>
+  Integer overflow and division by zero answer null rather than wrapping or trapping (Collatz: 1.36×, Newton sqrt: 1.36×, prime sieve: 1.68×). Counted loops run their index chains unchecked behind one guard; general integer and division expressions still check for the null sentinel.
 </div>
 
 <div class="bottleneck">
-  <strong>Native — checked integer arithmetic</strong>
-  Integer overflow answers null rather than wrapping, so every integer operator checks its result. Counted loops run their index arithmetic unchecked behind one guard; straight-line arithmetic stays checked.
+  <strong>Native — cross-unit library calls</strong>
+  Each <code>use</code>d library compiles as its own C unit, so a tight caller loop invoking a small scalar helper across a library boundary keeps state in memory where a single-unit Rust build holds it in registers.
 </div>
 
 <div class="bottleneck">
-  <strong>wasm — text allocation</strong>
-  Text in the wasm build is a Rust <code>String</code> allocated inside wasm linear memory, which grows with <code>memory.grow</code>; each append that reallocates costs more than it does natively.
+  <strong>wasm — linear-memory growth</strong>
+  Text buffers and stores in the C-to-WASI runtime (<code>src/c/wasm/</code>) live inside WebAssembly linear memory, which grows via <code>memory.grow</code>; workloads that repeatedly grow buffers pay more per reallocation than on native hardware.
 </div>
 
 <h2 id="roadmap">Open performance work</h2>
 <ul>
-  <li><strong>Native collections without the store layer</strong> — emit direct Rust <code>Vec</code> / <code>HashMap</code> operations for collections whose ownership allows it, instead of <code>codegen_runtime</code> helper calls.</li>
-  <li><strong>Native calls without the stores</strong> — the compiler knows which functions are pure, and their generated code takes the stores parameter all the same.</li>
-  <li><strong>Unchecked integer arithmetic</strong> — where the operands are provably non-null and cannot overflow, emit plain Rust arithmetic.</li>
-  <li><strong>wasm text representation</strong> — a string layout for the wasm target that closes its gap on text building.</li>
+  <li><strong>Local collections outside the store layer</strong> — keep non-escaping local vectors and keyed tables out of store records where escape analysis proves they stay inside the frame.</li>
+  <li><strong>Calls without the runtime context on pure functions</strong> — the compiler tracks function purity, and pure C functions that never touch heap stores can omit the runtime context parameter once gated by a store-effect classifier.</li>
+  <li><strong>Unchecked integer arithmetic</strong> — where operands are proven non-null and within bounds outside loop index chains, emit plain C arithmetic.</li>
+  <li><strong>In-place text appends and bulk slice copies</strong> — extend the twin-buffer append rewrite to text-returning functions and block-copy primitive vector slices.</li>
+  <li><strong>wasm string layout</strong> — a text representation for the WASI and browser targets that reduces linear-memory reallocation traffic on text building.</li>
 </ul>
 
 </section>
@@ -4899,7 +4926,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="en">NotEmpty</span>,
   <span class="en">Other</span>,
 }</code></pre>
-<p>Result of a filesystem-mutating operation (delete, move, mkdir). Use ok() to get a simple boolean, or match on specific variants for detailed error handling.  Every variant can actually be produced: Ok on success, NotFound for a missing / out-of-project path (a REFUSED one is Other), PermissionDenied when the OS refuses access, IsDirectory when a file op targets a directory (e.g. deleting a directory with delete()), NotEmpty when rmdir() is given a directory that still holds entries, and Other for anything else. (--native and --interpret classify from the OS error; the wasm host reports only Ok / Other, and NotFound still comes from the loft-level existence check.)</p>
+<p>Result of a filesystem-mutating operation (delete, move, mkdir). Use ok() to get a simple boolean, or match on specific variants for detailed error handling.  Every variant can actually be produced: Ok on success, NotFound for a missing / out-of-project path (a REFUSED one is Other), PermissionDenied when the OS refuses access, IsDirectory when a file op targets a directory (e.g. deleting a directory with delete()), NotEmpty when rmdir() is given a directory that still holds entries, and Other for anything else. (--native and --interpret classify from the OS error; on the wasm host fs_ops checks existence after path validation, returning Other on refused paths and NotFound when the path is absent.)</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-file-system.html">ok</a></span>(self: <span class="en"><a href="stdlib-file-system.html">FileResult</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
@@ -5351,7 +5378,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">chr</a></span>(cp: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
-<p>Build a one-character text from a Unicode CODE POINT — the inverse of the <code>ch as integer</code> that text iteration already gives you, and the code-point twin of text_from_bytes' byte route.  Use when you have a number and need the character it names: decoding an escape (<code>\u{...}</code>, an HTML entity), walking a code-point table, or reassembling text a code point at a time. chr(65)      &quot;A&quot;     chr(233)    &quot;é&quot; chr(20013)   &quot;中&quot;    chr(128512) &quot;😀&quot; A code point that names no character answers the EMPTY text, never a crash: a surrogate (D800-DFFF), anything past U+10FFFF, a negative number — and also 0, because <code>character</code> uses 0 as its null and text iteration stops there, so a NUL built here could not be read back.  If you need an embedded NUL, go through the byte route: <code>text_from_bytes([0])</code> carries one.</p>
+<p>Build a one-character text from a Unicode CODE POINT — the inverse of the <code>ch as integer</code> that text iteration already gives you, and the code-point twin of text_from_bytes' byte route.  Use when you have a number and need the character it names: decoding an escape (<code>\u{...}</code>, an HTML entity), walking a code-point table, or reassembling text a code point at a time. chr(65)      &quot;A&quot;     chr(233)    &quot;é&quot; chr(20013)   &quot;中&quot;    chr(128512) &quot;😀&quot; A code point that names no character answers the EMPTY text, never a crash: a surrogate (D800-DFFF), anything past U+10FFFF, a negative number — and also 0, because <code>0 as character</code> is <code>character</code>'s null sentinel.  Write an embedded NUL byte as <code>&quot;\0&quot;</code> or <code>text_from_bytes([0 as u8])</code>.</p>
 </div>
 <h2 id="stdlib-stack-traces">Stack traces</h2>
 <div class="item">

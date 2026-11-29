@@ -23,7 +23,7 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <a href="libraries.html">Libraries</a> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <span class="cur">Structs</span> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>Structs</h1>
 <article>
-<p>A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: <code>product.price</code>. Here is a simple product record. All four fields are plain integers or text.</p>
+<p>A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: <code>product.price</code>. Here is a simple product record. All three fields are plain integers or text.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Product</span> {
   name: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   price: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
@@ -133,7 +133,7 @@
 <p><code>:j</code> produces JSON output — a text format used by many web APIs and config tools.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{col:j}"</span> == <span class="st">"{{\"</span>r\<span class="st">":128,\"</span>g\<span class="st">":0,\"</span>b\<span class="st">":128}}"</span>, <span class="st">"JSON format"</span>);</code></pre>
 <p>Call a method on a variable using dot notation.</p>
-<pre><code>  purple = <span class="en">Colour</span> {r: <span class="nm">128</span>, b: <span class="nm">128</span> };
+<pre><code>  purple = <span class="en">Colour</span> {r: <span class="nm">128</span>, g: <span class="nm">0</span>, b: <span class="nm">128</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{purple.to_hex():x}"</span> == <span class="st">"800080"</span>, <span class="st">"hex method result"</span>);</code></pre>
 <p>You can call a method directly on a constructor expression.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="en">Colour</span> {r: <span class="nm">255</span>, g: <span class="nm">0</span>, b: <span class="nm">0</span> }.<span class="fn-call">to_hex</span>() == <span class="nm">0xff0000</span>, <span class="st">"method on constructor"</span>);</code></pre>
@@ -173,11 +173,11 @@
   spare.stock = <span class="nm">3</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(item.stock == <span class="nm">7</span>, <span class="st">"a whole-value bind copies"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(spare.stock == <span class="nm">3</span>, <span class="st">"and the copy moves on its own"</span>);</code></pre>
-<p>The same field expression, in the two positions: bound it copies, passed it does not. This pair is easy to generalise the wrong way in either direction.</p>
+<p>The same field expression, in the two positions: bound it copies, passed it does not. Mutating a bound copy without reading it back triggers <code>warning[lost-write]</code>, because the write never reaches the source field. This pair is easy to generalise the wrong way in either direction.</p>
 <pre><code>  bx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   av8 = bx8.v;
   av8[<span class="nm">0</span>] = <span class="nm">42</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bx8.v[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"binding a vector field copies it"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(av8[<span class="nm">0</span>] == <span class="nm">42</span> <span class="kw">and</span> bx8.v[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"binding a vector field copies it"</span>);
   cx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   <span class="fn-call">touch8</span>(cx8.v);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cx8.v[<span class="nm">0</span>] == <span class="nm">99</span>, <span class="st">"passing the same field shares it"</span>);</code></pre>
@@ -257,7 +257,7 @@
 // can drift out of sync, you bundle them together into a Product struct.
 // Each piece of data inside the struct is called a field. You read and write
 // fields using dot notation: 'product.price'.
-// Here is a simple product record. All four fields are plain integers or text.
+// Here is a simple product record. All three fields are plain integers or text.
 struct Product {
   name: text,
   price: integer,
@@ -442,7 +442,7 @@ fn main() {
   // ':j' produces JSON output — a text format used by many web APIs and config tools.
   assert("{col:j}" == "{{\"r\":128,\"g\":0,\"b\":128}}", "JSON format");
   // Call a method on a variable using dot notation.
-  purple = Colour {r: 128, b: 128 };
+  purple = Colour {r: 128, g: 0, b: 128 };
   assert("{purple.to_hex():x}" == "800080", "hex method result");
   // You can call a method directly on a constructor expression.
   assert(Colour {r: 255, g: 0, b: 0 }.to_hex() == 0xff0000, "method on constructor");
@@ -487,11 +487,13 @@ fn main() {
   assert(item.stock == 7, "a whole-value bind copies");
   assert(spare.stock == 3, "and the copy moves on its own");
   // The same field expression, in the two positions: bound it copies, passed it does
-  // not. This pair is easy to generalise the wrong way in either direction.
+  // not. Mutating a bound copy without reading it back triggers 'warning[lost-write]',
+  // because the write never reaches the source field. This pair is easy to generalise
+  // the wrong way in either direction.
   bx8 = Holder8 { v: [1, 2, 3] };
   av8 = bx8.v;
   av8[0] = 42;
-  assert(bx8.v[0] == 1, "binding a vector field copies it");
+  assert(av8[0] == 42 and bx8.v[0] == 1, "binding a vector field copies it");
   cx8 = Holder8 { v: [1, 2, 3] };
   touch8(cx8.v);
   assert(cx8.v[0] == 99, "passing the same field shares it");

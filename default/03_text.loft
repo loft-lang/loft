@@ -272,9 +272,8 @@ pub fn text_from_byte_range(bytes: const vector<u8>, lo: integer, hi: integer) -
 ///   chr(20013)   "中"    chr(128512) "😀"
 /// A code point that names no character answers the EMPTY text, never a crash:
 /// a surrogate (D800-DFFF), anything past U+10FFFF, a negative number — and
-/// also 0, because `character` uses 0 as its null and text iteration stops
-/// there, so a NUL built here could not be read back.  If you need an embedded
-/// NUL, go through the byte route: `text_from_bytes([0])` carries one.
+/// also 0, because `0 as character` is `character`'s null sentinel.  Write an
+/// embedded NUL byte as `"\0"` or `text_from_bytes([0 as u8])`.
 /// Example: @STD-002
 pub fn chr(cp: integer) -> text {
   "{cp as character}"

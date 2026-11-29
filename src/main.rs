@@ -430,7 +430,7 @@ fn print_help() {
     );
     println!(
         "  --check                       parse and compile only; report errors without running
-                                can be combined with --native to also verify rustc compilation"
+                                can be combined with --native to also verify C compilation"
     );
     println!();
     println!("Subcommands:");
@@ -563,13 +563,8 @@ fn print_help() {
     println!(
         "                                                 — build what a run will need, first"
     );
-    println!("                                     [--runtime html,wasi | --no-runtime]");
-    println!(
-        "                                                 — only these wasm runtime rlibs, or none"
-    );
     println!("                                a rerun reuses its parse, a dev build included;");
     println!("                                LOFT_NO_CACHE=1 parses fresh and caches nothing");
-    println!("                                writes native/src/generated.rs in the package");
     println!("  package [path]                build a publishable <pkg>-<version>.tar.gz");
     println!(
         "    --tarball-only              build the tarball only — no registry entry, and none"

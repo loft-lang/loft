@@ -18,8 +18,7 @@
 // Use 'break' to stop early without consuming the rest.
 // ## The body really is suspended
 // Calling a generator runs none of its body; each advance runs exactly one
-// more slice, up to the next 'yield'.  This holds on both backends for every
-// 'yield' that is a statement of its own.
+// more slice, up to the next 'yield', on both backends.
 // ## Manual advance with next() and exhausted()
 // Call 'next(gen)' yourself when you need fine-grained control.
 // ## Generators with parameters
@@ -127,19 +126,9 @@ fn main() {
   // 'counted' is asked for a thousand values and the loop breaks after six.
   // Its step counter shows the body ran six times, not a thousand — the work
   // for the values nobody asked for was never done.
-  //
-  // ⚠ That holds on BOTH backends for every 'yield' that is a statement: in a
-  // 'for' or 'while' loop, under an 'if' or 'match', in a nested loop, beside a
-  // 'continue', whatever type it yields.  A 'yield' inside an EXPRESSION, after
-  // an operand that could change while the generator waits ('s = s + { yield x;
-  // "b" }' with 's' a text), runs the whole loop eagerly on --native, so its side
-  // effects happen for values the consumer never asks for.  The VALUES are the
-  // same either way.  An ENDLESS eager loop never hands out a value at all: on
-  // --native it runs until memory runs out.  Keep each 'yield' a statement of
-  // its own.
   trace = Trace { steps: 0 };
   seen = 0;
-  for n in counted(1000, trace) {
+  for _ in counted(1000, trace) {
     seen += 1;
     if seen > 5 { break; }
   }

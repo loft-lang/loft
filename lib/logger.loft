@@ -1,15 +1,18 @@
-enum Level {
+/// Severity level tracked by a `Log` collector (`Warning < Error < Fatal`).
+pub enum Level {
   Warning,
   Error,
   Fatal
 }
 
+/// Collects diagnostic messages, their highest `Level`, and the error count during a pass.
 pub struct Log {
   messages: vector < text >,
   pub level: Level = Warning,
   pub errors: i32 = 0
 }
 
+/// Record and print an error message, raising `level` to `Error` (or `Fatal` past ten errors).
 pub fn error(self: Log, message: text) {
   self.messages += ["Error: {message}"];
   println(message);
@@ -22,6 +25,7 @@ pub fn error(self: Log, message: text) {
   }
 }
 
+/// Record a fatal message and raise `level` to `Fatal` so callers can stop the pass.
 pub fn fatal(self: Log, message: text) {
   self.messages += ["Fatal: {message}"];
   if self.level < Fatal {
@@ -29,6 +33,7 @@ pub fn fatal(self: Log, message: text) {
   }
 }
 
+/// Record a warning message without raising `level` above `Warning`.
 pub fn warning(self: Log, message: text) {
   self.messages += ["Warning: {message}"];
 }

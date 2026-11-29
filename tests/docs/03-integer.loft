@@ -33,27 +33,21 @@ fn main() {
   // Loft follows standard mathematical precedence: '*' and '/' before '+' and '-'.
   // Bitwise operators (<<, &, ^) have their own precedence — when mixing them with
   // arithmetic, parentheses make your intent clear and avoid surprises.
-  // Note: '^' is XOR, not exponentiation. For powers use 'pow(base, exp)' — a FLOAT
-  // function, so 'pow(2, 3)' does not resolve: raise in floats and come back. It
-  // answers a NULLABLE float ('float?'), because a power can be uncomputable, so the
-  // trip back is a checked cast or a discharge:
-  //   pow(base, exp) as integer?           // the number, or null
-  //   (pow(base, exp) ?? 0.0) as integer   // your own default instead
-  // A bare 'as integer' is refused ("cannot cast a possibly-null `float?` to the
-  // non-null `integer`") unless loft can prove the power is defined: a whole-number
-  // constant exponent, or a base it knows is not negative. That proof depends on the
-  // arguments, so it does not generalise — write the '?' and it works for any
-  // arguments.
+  // Note: '^' is XOR, not exponentiation. For integer powers use 'base ** exp' or
+  // 'pow(base, exp)'. Both resolve directly on integers and return 'integer?', because
+  // a negative exponent or an overflow has no whole-number answer and yields null.
+  // Discharge with '?? fallback' when a runtime exponent leaves the result nullable:
+  //   2 ** pw_exp ?? 0
+  //   pow(2, 10) ?? 0
   assert(1 + 2 * 4 == 9, "Multiplication before addition");
   assert(1 + 2 << 2 == 12, "Shift: (1+2) << 2 = 12");
   assert(0x0a8 & 15 == 8, "Bitwise AND masks low 4 bits");
   assert(42 ^ 0b111111 == 21, "Bitwise XOR");
   assert(105 % 100 == 5, "Modulus (remainder)");
-  // Written with the '?' on purpose: it keeps compiling whatever numbers a reader
-  // puts in.
-  pw_base = 2.0;
-  assert(pow(pw_base, 3.0) as integer? == 8, "pow() for exponentiation");
-  assert((pow(pw_base, 10.0) ?? 0.0) as integer == 1024, "…or discharge, then cast");
+  pw_exp = 3;
+  assert((2 ** pw_exp ?? 0) == 8, "** operator for integer exponentiation");
+  assert((pow(2, 10) ?? 0) == 1024, "pow() resolves directly on integers");
+  assert((2 ** -1) == null, "Negative integer exponent yields null");
   // 'abs()' returns the absolute value — the distance from zero, always positive.
   assert(1 + abs(-2) == 3, "abs(-2) == 2");
   // ## Division by zero — produces null and keeps running
@@ -118,8 +112,9 @@ fn main() {
   // a smaller range, so it overflows sooner — and where it lands depends on one
   // thing: whether the slot can hold null. A nullable one ('u8?') gets the null,
   // the same as above. A non-nullable one has nowhere to put it, so it gets the
-  // type's default instead — 0 for every range that includes zero. What you
-  // never get is a wrapped number.
+  // type's default instead — 0 for every range that includes zero — and loft
+  // emits 'advice[narrow-fallback]' on an unguarded step such as 'fixed += 10;'.
+  // What you never get is a wrapped number.
   small: u8? = 250;
   small += 10;
   assert(small == null, "A nullable sized integer overflows to null");

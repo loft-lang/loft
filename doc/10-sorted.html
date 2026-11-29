@@ -31,6 +31,13 @@
 <pre><code><span class="kw">struct</span> <span class="en">Db</span> {
   map: <span class="ty"><a href="stdlib-collections.html">sorted</a></span> &lt; <span class="en">Elm</span>[-key] &gt;
 }</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">OptElm</span> {
+  key: <span class="ty"><a href="stdlib-types.html">text</a></span>?,
+  value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
+}</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">OptDb</span> {
+  map: <span class="ty"><a href="stdlib-collections.html">sorted</a></span> &lt; <span class="en">OptElm</span>[key] &gt;
+}</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="adding-elements">Adding Elements</h2>
 <p>You initialise a sorted collection the same way as a vector. The elements are automatically placed in the right position as you add them.</p>
@@ -44,8 +51,10 @@
 <p>Use square brackets with the key value to find a record instantly. If the key is not present the result is null — you can check it with <code>!</code>.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Two"</span>].value == <span class="nm">2</span>, <span class="st">"Key lookup: Two"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Three"</span>].value == <span class="nm">3</span>, <span class="st">"Key lookup: Three"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="st">"Five"</span>], <span class="st">"Missing key returns null"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="kw">null</span>], <span class="st">"Null key returns null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!db.map[<span class="st">"Five"</span>], <span class="st">"Missing key returns null"</span>);</code></pre>
+<p>When the key field is nullable (<code>key: text?</code>), looking up <code>null</code> is warning-clean and returns null when no null-keyed record is present (passing <code>null</code> to a non-null <code>text</code> key emits a warning because the key type forbids null).</p>
+<pre><code>  opt_db = <span class="en">OptDb</span> {map: [<span class="en">OptElm</span> {key: <span class="st">"One"</span>, value: <span class="nm">1</span> }] };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!opt_db.map[<span class="kw">null</span>], <span class="st">"Null key returns null"</span>);</code></pre>
 <p>Append new elements with <code>+=</code>; they are placed in the correct sorted position.</p>
 <pre><code>  db.map +=[<span class="en">Elm</span> {key: <span class="st">"Zero"</span>, value: <span class="nm">0</span> }];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(db.map[<span class="st">"Zero"</span>].value == <span class="nm">0</span>, <span class="st">"Newly added element"</span>);</code></pre>
@@ -160,20 +169,22 @@
 <h2 id="open-ended-range-tail">Open-ended Range (tail)</h2>
 <p>All records from "cherry" onward to the end of the sorted order.</p>
 <pre><code>  tail_count = <span class="nm">0</span>;
-  <span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &gt;= <span class="st">"cherry"</span> {
-    tail_count += <span class="nm">1</span>
+  tail_score = <span class="nm">0</span>;
+  <span class="kw">for</span> w <span class="kw">in</span> d.words[<span class="st">"cherry"</span>..] {
+    tail_count += <span class="nm">1</span>;
+    tail_score += w.score
   }
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tail_count == <span class="nm">3</span>, <span class="st">"cherry, date, elderberry = {tail_count}"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tail_count == <span class="nm">3</span> <span class="kw">and</span> tail_score == <span class="nm">11</span>, <span class="st">"cherry(8), date(2), elderberry(1) = {tail_count} ({tail_score})"</span>);</code></pre>
 <h2 id="open-ended-range-head">Open-ended Range (head)</h2>
 <p>All records up to and including "banana".</p>
 <pre><code>  head_names = <span class="st">""</span>;
-  <span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &lt;= <span class="st">"banana"</span> {
+  <span class="kw">for</span> w <span class="kw">in</span> d.words[..=<span class="st">"banana"</span>] {
     head_names += w.name + <span class="st">" "</span>
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(head_names == <span class="st">"apple banana "</span>, <span class="st">"apple and banana: '{head_names}'"</span>);</code></pre>
-<h2 id="range-outside-the-for-building-a-result-vector">Range outside the for (building a result vector)</h2>
-<p>Collect matching records into a vector for later use.</p>
-<pre><code>  subset = [<span class="kw">for</span> w <span class="kw">in</span> d.words <span class="kw">if</span> w.name &gt;= <span class="st">"banana"</span> &amp;&amp; w.name &lt;= <span class="st">"cherry"</span> { w.score }];
+<h2 id="collecting-a-key-range-into-a-vector">Collecting a Key Range into a Vector</h2>
+<p>Collect matching records from a key range directly into a vector.</p>
+<pre><code>  subset = [<span class="kw">for</span> w <span class="kw">in</span> d.words[<span class="st">"banana"</span>..=<span class="st">"cherry"</span>] { w.score }];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(subset[<span class="nm">0</span>] == <span class="nm">3</span>, <span class="st">"first in range: {subset[0]}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(subset[<span class="nm">1</span>] == <span class="nm">8</span>, <span class="st">"second in range: {subset[1]}"</span>);
 }</code></pre>
@@ -213,6 +224,15 @@ struct Db {
   map: sorted &lt; Elm[-key] &gt;
 }
 
+struct OptElm {
+  key: text?,
+  value: integer
+}
+
+struct OptDb {
+  map: sorted &lt; OptElm[key] &gt;
+}
+
 // @FTR-037 — a `sorted` collection keeps its order as records arrive, descending on a
 // `-key`, and answers a lookup by that key
 fn main() {
@@ -231,7 +251,11 @@ fn main() {
   assert(db.map["Two"].value == 2, "Key lookup: Two");
   assert(db.map["Three"].value == 3, "Key lookup: Three");
   assert(!db.map["Five"], "Missing key returns null");
-  assert(!db.map[null], "Null key returns null");
+  // When the key field is nullable ('key: text?'), looking up 'null' is warning-clean
+  // and returns null when no null-keyed record is present (passing 'null' to a
+  // non-null 'text' key emits a warning because the key type forbids null).
+  opt_db = OptDb {map: [OptElm {key: "One", value: 1 }] };
+  assert(!opt_db.map[null], "Null key returns null");
   // Append new elements with '+='; they are placed in the correct sorted position.
   db.map +=[Elm {key: "Zero", value: 0 }];
   assert(db.map["Zero"].value == 0, "Newly added element");
@@ -371,20 +395,22 @@ fn main_ranges() {
   // ## Open-ended Range (tail)
   // All records from "cherry" onward to the end of the sorted order.
   tail_count = 0;
-  for w in d.words if w.name &gt;= "cherry" {
-    tail_count += 1
+  tail_score = 0;
+  for w in d.words["cherry"..] {
+    tail_count += 1;
+    tail_score += w.score
   }
-  assert(tail_count == 3, "cherry, date, elderberry = {tail_count}");
+  assert(tail_count == 3 and tail_score == 11, "cherry(8), date(2), elderberry(1) = {tail_count} ({tail_score})");
   // ## Open-ended Range (head)
   // All records up to and including "banana".
   head_names = "";
-  for w in d.words if w.name &lt;= "banana" {
+  for w in d.words[..="banana"] {
     head_names += w.name + " "
   }
   assert(head_names == "apple banana ", "apple and banana: '{head_names}'");
-  // ## Range outside the for (building a result vector)
-  // Collect matching records into a vector for later use.
-  subset = [for w in d.words if w.name &gt;= "banana" &amp;&amp; w.name &lt;= "cherry" { w.score }];
+  // ## Collecting a Key Range into a Vector
+  // Collect matching records from a key range directly into a vector.
+  subset = [for w in d.words["banana"..="cherry"] { w.score }];
   assert(subset[0] == 3, "first in range: {subset[0]}");
   assert(subset[1] == 8, "second in range: {subset[1]}");
 }

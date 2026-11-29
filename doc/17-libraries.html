@@ -32,7 +32,7 @@
 <h2 id="calling-library-methods">Calling Library Methods</h2>
 <p>Methods defined in the library are called on the value directly — no prefix on the call site. A <code>pub</code> free function is callable bare as well; the prefix is how you say which library you meant.</p>
 <h2 id="extending-a-library-type">Extending a Library Type</h2>
-<p>You can add new methods to a library type from your own file. Write the <code>self</code> parameter type with the <code>::</code> separator and the compiler treats the function as a method on that type.</p>
+<p>You can add new methods to a library type from your own file. Write the <code>self</code> parameter type as <code>libname::Type</code> (required under <code>use libname;</code>, and always unambiguous) or bare <code>Type</code> when imported via <code>use libname::*;</code> or <code>use libname::Type;</code>, and the compiler treats the function as a method on that type.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shifted</span>(self: testlib::<span class="en">Point</span>, dx: <span class="ty"><a href="stdlib-types.html">float</a></span>, dy: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; testlib::<span class="en">Point</span> {
   testlib::<span class="en">Point</span> {x: self.x + dx, y: self.y + dy }
 }</code></pre>
@@ -72,7 +72,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">add</span>(<span class="nm">0</span>, -<span class="nm">5</span>) == -<span class="nm">5</span>, <span class="st">"the same free function, written bare"</span>);</code></pre>
 <p>A definition the library did NOT mark <code>pub</code> is not reachable from outside at all — neither <code>internal_add(3, 4)</code> nor <code>testlib::internal_add(3, 4)</code> compiles here; the second answers "<code>internal_add</code> is not <code>pub</code> in <code>testlib</code>".  A library's surface is its <code>pub</code> items, by either spelling.  The library's own <code>pub</code> functions still use them:</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(testlib::<span class="fn-call">add</span>(<span class="nm">3</span>, <span class="nm">4</span>) == <span class="nm">7</span>, <span class="st">"the pub surface answers"</span>);</code></pre>
-<p>Library types work as function parameter types when written with their full namespace prefix in the function signature. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.</p>
+<p>Library types work as function parameter and return types: write <code>libname::Type</code> under <code>use libname;</code>, or bare <code>Type</code> when imported via <code>use libname::*;</code> or <code>use libname::Type;</code>. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.</p>
 <pre><code>  bag2 = testlib::<span class="en">Bag</span> {label: <span class="st">"full"</span>, count: <span class="nm">3</span>, items: [
   testlib::<span class="en">Point</span> {x: <span class="nm">1.0</span>, y: <span class="nm">0.0</span> },
   testlib::<span class="en">Point</span> {x: <span class="nm">0.0</span>, y: <span class="nm">1.0</span> }
@@ -99,7 +99,7 @@
 <p>The directory form is found in any search directory you NAMED — <code>--lib &lt;dir&gt;</code>, a path in <code>LOFT_LIB</code>, <code>~/.loft/lib/</code> — and in your own project's <code>lib/</code> once your program is itself a package, with a <code>loft.toml</code> of its own at the top. In all of those, <code>&lt;dir&gt;/mylib/</code> resolves to <code>&lt;dir&gt;/mylib/src/mylib.loft</code> on its own.</p>
 <p>A lone script with no manifest above it reads its <code>lib/</code> flat, so there a library must be the single file <code>lib/mylib.loft</code> — a <code>lib/mylib/</code> directory beside such a script answers "Library <code>mylib</code> not found". Giving the script a <code>loft.toml</code> is what turns the directory form on.</p>
 <p>A library your project has pinned (in <code>loft.lock</code>) always loads that version, whatever same-named file lies in the directory you run from. To debug or fix it, say so: <code>--lib &lt;dir&gt;</code> runs your copy for one run, and <code>loft develop mylib</code> puts an editable copy in <code>lib/mylib</code> that the project uses until <code>loft develop --done mylib</code>.</p>
-<p>The <code>loft.toml</code> manifest carries the whole package declaration — name, version, dependencies, native crates, build targets. Two of its settings decide how the library above is LOADED:</p>
+<p>The <code>loft.toml</code> manifest carries the whole package declaration — name, version, dependencies, C99 shims, build targets. Two of its settings decide how the library above is LOADED:</p>
 <pre><code>[package]
 loft = "&gt;=2026.10"    the oldest loft release that can load it
 </code></pre>
@@ -114,7 +114,7 @@ entry = "src/mylib.loft"   override the default entry path
 <h2 id="limitations">Limitations</h2>
 <p><strong>`use` must appear before all definitions.</strong> If you write a function first and then a <code>use</code>, the compiler reports a syntax error.</p>
 <p><strong>`pub` decides the surface.</strong> Only <code>pub</code> definitions come in bare, can be named by an import, or answer to <code>lib::name</code>; a library's non-<code>pub</code> items are its own.</p>
-<p><strong>Native extensions.</strong> A library can be pure <code>.loft</code>, or ship a Rust crate beside it: declare <code>[library] native = "..."</code> in <code>loft.toml</code> and loft builds and links it for you. See doc/claude/PACKAGES.md in the loft repository for the build + binding model.</p>
+<p><strong>Native extensions.</strong> A library can be pure <code>.loft</code>, or ship a C99 shim beside it: declare <code>[c] shim = "c/mylib.c"</code> in <code>loft.toml</code> and bind its symbols in <code>.loft</code> with <code>#c</code> declarations — loft compiles and links the same C source across native, interpreter, and WebAssembly targets.</p>
 <pre><code>}</code></pre>
 <section id="loft-panel" class="loft-panel" hidden>
 <h2>Run it yourself</h2>
@@ -160,8 +160,10 @@ use testlib::*;
 // how you say which library you meant.
 // ## Extending a Library Type
 // You can add new methods to a library type from your own file. Write the
-// `self` parameter type with the `::` separator and the compiler treats the
-// function as a method on that type.
+// `self` parameter type as `libname::Type` (required under `use libname;`, and
+// always unambiguous) or bare `Type` when imported via `use libname::*;` or
+// `use libname::Type;`, and the compiler treats the function as a method on
+// that type.
 fn shifted(self: testlib::Point, dx: float, dy: float) -&gt; testlib::Point {
   testlib::Point {x: self.x + dx, y: self.y + dy }
 }
@@ -206,8 +208,9 @@ fn main() {
   // second answers "`internal_add` is not `pub` in `testlib`".  A library's surface is its
   // `pub` items, by either spelling.  The library's own `pub` functions still use them:
   assert(testlib::add(3, 4) == 7, "the pub surface answers");
-  // Library types work as function parameter types when written with their
-  // full namespace prefix in the function signature.
+  // Library types work as function parameter and return types: write
+  // `libname::Type` under `use libname;`, or bare `Type` when imported via
+  // `use libname::*;` or `use libname::Type;`.
   // A struct with a vector field can be initialised via a struct literal,
   // including elements that are themselves library structs.
   bag2 = testlib::Bag {label: "full", count: 3, items: [
@@ -255,7 +258,7 @@ fn main() {
   // `loft develop --done mylib`.
   //
   // The `loft.toml` manifest carries the whole package declaration — name,
-  // version, dependencies, native crates, build targets. Two of its settings
+  // version, dependencies, C99 shims, build targets. Two of its settings
   // decide how the library above is LOADED:
   //
   //   [package]
@@ -291,9 +294,10 @@ fn main() {
   // **`pub` decides the surface.** Only `pub` definitions come in bare, can be named
   // by an import, or answer to `lib::name`; a library's non-`pub` items are its own.
   //
-  // **Native extensions.** A library can be pure `.loft`, or ship a Rust crate
-  // beside it: declare `[library] native = "..."` in `loft.toml` and loft builds
-  // and links it for you. See doc/claude/PACKAGES.md in the loft repository for the build + binding model.
+  // **Native extensions.** A library can be pure `.loft`, or ship a C99 shim
+  // beside it: declare `[c] shim = "c/mylib.c"` in `loft.toml` and bind its
+  // symbols in `.loft` with `#c` declarations — loft compiles and links the
+  // same C source across native, interpreter, and WebAssembly targets.
 }
 </pre>
 <style>.loft-panel{margin:2em 0;padding:1em;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa}.loft-panel h2{margin-top:0}.lp-note{color:#57606a;font-size:0.9em;margin:0 0 0.8em}.lp-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:0.8em}.loft-panel button{background:#2563eb;color:#fff;border:0;border-radius:4px;padding:5px 14px;font-size:0.9em;font-weight:600;cursor:pointer}.loft-panel button:disabled{opacity:0.4;cursor:default}.lp-status{font-size:0.85em;color:#57606a}.lp-status.lp-ok{color:#1a7f37}.lp-status.lp-err{color:#cf222e}.lp-status.lp-info{color:#57606a}.lp-output{background:#fff;border:1px solid #d0d7de;border-radius:4px;padding:8px;min-height:2.2em;max-height:16em;overflow:auto;white-space:pre-wrap;margin:0 0 0.8em}.lp-frame{background:#fff;border:1px solid #d0d7de;border-radius:4px;padding:8px;margin-bottom:0.8em}.lp-frame-head{font-size:0.85em;color:#57606a;margin-bottom:6px}.lp-locals{display:flex;gap:6px;flex-wrap:wrap}.lp-local,.lp-callable{background:#eaeef2;border-radius:3px;padding:2px 6px;font-size:0.85em;cursor:pointer}.lp-local:hover,.lp-callable:hover{background:#d0d7de}.lp-callables{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:0.8em}.lp-prompt{display:flex;gap:6px;align-items:center}.lp-caret{color:#2563eb;font-weight:700}.lp-prompt input{flex:1;padding:6px 8px;border:1px solid #d0d7de;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em}.lp-log{margin-top:0.6em;display:flex;flex-direction:column;gap:4px;max-height:14em;overflow:auto}.lp-row{display:flex;gap:8px;align-items:baseline;font-size:0.9em}.lp-q{color:#2563eb;flex:0 0 auto}.lp-a{color:#1f2328;word-break:break-word}.lp-row.lp-warn .lp-a{color:#9a6700}.lp-lines{margin-top:1em}.lp-lines summary{cursor:pointer;font-size:0.9em;color:#57606a}.lp-src{margin:0.6em 0 0;padding-left:3.5em;background:#fff;border:1px solid #d0d7de;border-radius:4px;max-height:20em;overflow:auto}.lp-line{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.82em;white-space:pre;cursor:pointer;padding:0 4px}.lp-line:hover{background:#eaeef2}.lp-line.lp-break{background:#ffebe9;outline:1px solid #cf222e}@media print{.loft-panel{display:none}}</style>

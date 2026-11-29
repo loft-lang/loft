@@ -25,14 +25,14 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@F9](F9.md) | `index<T[keys]>` B-tree index (asc/desc, multi-key) |
 | [@F10](F10.md) | `iterator<T>` values |
 | [@F11](F11.md) | Tuples — anonymous fixed-arity `(T1, T2, …)` |
-| [@F12](F12.md) | Struct records — fields, `= default`, `computed`, `limit`/`not null`/`assert` |
+| [@F12](F12.md) | Struct records — fields, `= default`, `computed`, `limit` / `assert` |
 | [@F13](F13.md) | Simple enums (ordered value types) |
 | [@F14](F14.md) | Polymorphic struct-enums (per-variant fields) |
 | [@F15](F15.md) | Enum-scoped variant names + context inference |
 | [@F16](F16.md) | Functions & declarations (`pub`, parameters, return) |
 | [@F17](F17.md) | Named arguments + default parameter values |
 | [@F18](F18.md) | `const` parameters |
-| [@F19](F19.md) | Method dispatch via `self` / `both` |
+| [@F19](F19.md) | Method dispatch via `self` |
 | [@F20](F20.md) | Variant-based dynamic dispatch |
 | [@F21](F21.md) | References `&T` — parameters, bindings + place returns |
 | [@F22](F22.md) | Closures & lambdas (value capture, cross-scope) |
@@ -53,7 +53,7 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@F37](F37.md) | Operator set — arithmetic/comparison/logical/bitwise/unary, `**` |
 | [@F38](F38.md) | Arithmetic safety — integer overflow/÷0 → null; null propagates through arithmetic |
 | [@F39](F39.md) | Math & trigonometry library |
-| [@F40](F40.md) | File & directory I/O (+ durable-store binding) |
+| [@F40](F40.md) | File & directory I/O |
 | [@F41](F41.md) | Environment & arguments (env vars, arguments(), program dirs, path resolution) |
 | [@F42](F42.md) | JSON — json_parse, JsonValue, Type.parse, to_json |
 | [@F43](F43.md) | Random numbers (rand_seed / rand / rand_indices) |
@@ -63,10 +63,10 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@F47](F47.md) | Library imports / module system (`use` forms, `pub`) |
 | [@F48](F48.md) | The `loft` CLI — run a program, `--interpret` / `--native`, `--timeout`, `--help` |
 | [@F49](F49.md) | REPL — interactive sessions |
-| [@F50](F50.md) | Introspection — `loft introspect` (bytecode / native Rust / slot tables) |
+| [@F50](F50.md) | Introspection — `loft introspect` (bytecode / slot & type tables) + `--native-emit` |
 | [@F51](F51.md) | Debugger — breakpoints, frame capture, scripted RPC |
 | [@F52](F52.md) | Source formatter — canonical `.loft` output |
-| [@F53](F53.md) | Native-binary backend (`--native` → rustc) |
+| [@F53](F53.md) | Native-binary backend (`--native` → C) |
 | [@F54](F54.md) | Browser / WASM target (`--html` / `--native-wasm`) |
 | [@F55](F55.md) | Package management (`loft install`, `loft.toml`, lockfile) |
 | [@F56](F56.md) | Live code reload — patch a running program |
@@ -122,7 +122,7 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@I65](I65.md) | Bytecode code generator |
 | [@I66](I66.md) | Bytecode VM / executor |
 | [@I67](I67.md) | Opcode implementations |
-| [@I68](I68.md) | Native Rust generator |
+| [@I68](I68.md) | Native C99 generator |
 | [@I69](I69.md) | Word-addressed store |
 | [@I70](I70.md) | Database — alloc / persistence / journal / snapshot / schema |
 | [@I71](I71.md) | DbRef pointers & collection keys |

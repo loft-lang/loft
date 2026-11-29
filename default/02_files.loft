@@ -39,8 +39,9 @@ pub enum Format {
 /// the OS refuses access, IsDirectory when a file op targets a directory
 /// (e.g. deleting a directory with delete()), NotEmpty when rmdir() is given a
 /// directory that still holds entries, and Other for anything else.
-/// (--native and --interpret classify from the OS error; the wasm host reports
-/// only Ok / Other, and NotFound still comes from the loft-level existence check.)
+/// (--native and --interpret classify from the OS error; on the wasm host
+/// fs_ops checks existence after path validation, returning Other on refused paths
+/// and NotFound when the path is absent.)
 pub enum FileResult {
   Ok,
   NotFound,

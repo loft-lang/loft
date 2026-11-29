@@ -33,14 +33,15 @@ FTR	loft	https://github.com/loft-lang/loft	main
 DRY	dryopea	https://github.com/jjstwerff/dryopea	main
 CRW	crawler	https://github.com/jjstwerff/crawler	main
 MOR	moros	https://github.com/jjstwerff/moros	main
-# loft-libs-core (arguments, cbor, crypto, random, regex, zttext)
+# loft-libs-core (arguments, cbor, crypto, random, regex, script, zttext)
 ARG	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
 CBR	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
 CRY	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
 RGX	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
 RND	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
+SCP	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
 ZTX	loft-libs-core	https://github.com/loft-lang/loft-libs-core	main
-# loft-libs-graphics (graphics, gridmesh, shapes, imaging, stage, text2d, tween, drawing)
+# loft-libs-graphics (graphics, gridmesh, shapes, imaging, stage, text2d, tween, drawing, gpu, gpu_paint, tiles)
 GFX	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 STG	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 TXD	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
@@ -49,14 +50,20 @@ GRM	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 IMG	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 SHP	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 DRW	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
+GPU	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
+GPP	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
+TIL	loft-libs-graphics	https://github.com/loft-lang/loft-libs-graphics	main
 # loft-libs-net (game_protocol, server, web, ssh)
 GMP	loft-libs-net	https://github.com/loft-lang/loft-libs-net	main
 SRV	loft-libs-net	https://github.com/loft-lang/loft-libs-net	main
 WEB	loft-libs-net	https://github.com/loft-lang/loft-libs-net	main
 SSH	loft-libs-net	https://github.com/loft-lang/loft-libs-net	main
-# loft-libs-game (fixstep, input, time)
+# loft-libs-game (audio, audio_bus, fixstep, input, screen, time)
+AUD	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
+BUS	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
 FIX	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
 INP	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
+SCR	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
 TIM	loft-libs-game	https://github.com/loft-lang/loft-libs-game	main
 # loft-libs-assets (glb, mesh3d)
 GLB	loft-libs-assets	https://github.com/loft-lang/loft-libs-assets	main
@@ -64,7 +71,7 @@ MSH	loft-libs-assets	https://github.com/loft-lang/loft-libs-assets	main
 PAK	loft-libs-assets	https://github.com/loft-lang/loft-libs-assets	main
 # loft-libs-plugins (pluginabi)
 PAB	loft-libs-plugins	https://github.com/loft-lang/loft-libs-plugins	main
-# loft-libs-world (hex_body, hex_draw, hex_edge, hex_fit, hex_form, hex_grid, hex_place, hex_recover, hex_roof, hex_shape, hex_terrain, hex_way, hex_world)
+# loft-libs-world (hex_body, hex_draw, hex_edge, hex_fit, hex_form, hex_grid, hex_place, hex_recover, hex_roof, hex_shape, hex_terrain, hex_way, hex_world, tile_world)
 HXB	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HXD	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HXE	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
@@ -79,5 +86,6 @@ HXT	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HXV	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HXW	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HXY	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
+TLW	loft-libs-world	https://github.com/loft-lang/loft-libs-world	main
 HTM	loft-libs-docs	https://github.com/loft-lang/loft-libs-docs	main
 MKD	loft-libs-docs	https://github.com/loft-lang/loft-libs-docs	main

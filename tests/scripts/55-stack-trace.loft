@@ -26,7 +26,7 @@ fn st_promoted(a: integer) -> text {
   o
 }
 
-// @FTR-046 — `stack_trace()` answers the live frames, innermost first, from a nested call
+// @FTR-046 — `stack_trace()` answers the live frames, outermost first, from a nested call
 fn main() {
   // --- Direct call: at least one frame ---
   frames = stack_trace();

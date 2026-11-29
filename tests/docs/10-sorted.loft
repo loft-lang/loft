@@ -22,6 +22,15 @@ struct Db {
   map: sorted < Elm[-key] >
 }
 
+struct OptElm {
+  key: text?,
+  value: integer
+}
+
+struct OptDb {
+  map: sorted < OptElm[key] >
+}
+
 // @FTR-037 — a `sorted` collection keeps its order as records arrive, descending on a
 // `-key`, and answers a lookup by that key
 fn main() {
@@ -40,7 +49,11 @@ fn main() {
   assert(db.map["Two"].value == 2, "Key lookup: Two");
   assert(db.map["Three"].value == 3, "Key lookup: Three");
   assert(!db.map["Five"], "Missing key returns null");
-  assert(!db.map[null], "Null key returns null");
+  // When the key field is nullable ('key: text?'), looking up 'null' is warning-clean
+  // and returns null when no null-keyed record is present (passing 'null' to a
+  // non-null 'text' key emits a warning because the key type forbids null).
+  opt_db = OptDb {map: [OptElm {key: "One", value: 1 }] };
+  assert(!opt_db.map[null], "Null key returns null");
   // Append new elements with '+='; they are placed in the correct sorted position.
   db.map +=[Elm {key: "Zero", value: 0 }];
   assert(db.map["Zero"].value == 0, "Newly added element");
@@ -180,20 +193,22 @@ fn main_ranges() {
   // ## Open-ended Range (tail)
   // All records from "cherry" onward to the end of the sorted order.
   tail_count = 0;
-  for w in d.words if w.name >= "cherry" {
-    tail_count += 1
+  tail_score = 0;
+  for w in d.words["cherry"..] {
+    tail_count += 1;
+    tail_score += w.score
   }
-  assert(tail_count == 3, "cherry, date, elderberry = {tail_count}");
+  assert(tail_count == 3 and tail_score == 11, "cherry(8), date(2), elderberry(1) = {tail_count} ({tail_score})");
   // ## Open-ended Range (head)
   // All records up to and including "banana".
   head_names = "";
-  for w in d.words if w.name <= "banana" {
+  for w in d.words[..="banana"] {
     head_names += w.name + " "
   }
   assert(head_names == "apple banana ", "apple and banana: '{head_names}'");
-  // ## Range outside the for (building a result vector)
-  // Collect matching records into a vector for later use.
-  subset = [for w in d.words if w.name >= "banana" && w.name <= "cherry" { w.score }];
+  // ## Collecting a Key Range into a Vector
+  // Collect matching records from a key range directly into a vector.
+  subset = [for w in d.words["banana"..="cherry"] { w.score }];
   assert(subset[0] == 3, "first in range: {subset[0]}");
   assert(subset[1] == 8, "second in range: {subset[1]}");
 }

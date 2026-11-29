@@ -141,7 +141,7 @@ loft debug prog.loft:12        # stop at line 12, read and edit the live frame
 ## The distribution
 
 `loft install <name>` pulls a library from the registry into `~/.loft/registry/`. Every one
-of them is written in loft — a few add a small Rust bridge for a window, audio, sockets or
+of them is written in loft — a few add a small C shim for a window, audio, sockets or
 cryptography — so they read, debug and ship like your own
 code. Each is tested to produce identical results on the interpreter and the native backend,
 and is cross-built for WebAssembly unless it needs a device the browser does not have — in
@@ -220,11 +220,11 @@ Full reference, tutorial, feature catalogue and a printable PDF at
   ones every code example is executed as a test on both backends, so what you read is what
   runs; the two comparison pages are hand-written and each claim on them runs as a test
   program, and the performance page is hand-written and checked by hand.
-- **[Feature catalogue](https://loft-lang.org/loft/33-features.html)** — 126 entries: what
-  each feature is, how it helps, and a runnable example.
+- **[Feature catalogue](https://loft-lang.org/loft/33-features.html)** — 127 entries across
+  language features and architecture, 76 with runnable examples.
 - **`loft doc <package>`** — render any installed library's guide and API reference as HTML.
 
-Build the site locally with `make wasm` (playground + gallery) then `cargo run --bin gendoc`,
+Build the site locally with `make wasm` (playground + gallery) then `make doc`,
 and open `doc/index.html`.
 
 ## How loft is built — and why it cannot be orphaned

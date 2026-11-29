@@ -14,11 +14,11 @@
 // ⚠ ONLY THE DECLARATION HALF IS REACHED TODAY.  `parser.loft` calls `define`,
 // `get_type`, `field`, `argument`, `finish_define` and `type_name`; it records the shapes
 // a file declares and does not yet emit code for the bodies.  The instruction half — the
-// `*_value` family, `call_fn`, `id`, and the `add_block`/`end_block`,
-// `add_loop`/`end_loop`, `else_if`/`end_if` triples — has no caller anywhere, so it is
-// unexercised rather than merely untested, and its gaps are recorded in loft#1340 rather
-// than hidden here.  Read it as a sketch of where the emitter is going, not as a
-// contract you can build on.
+// `*_value` family, `call_fn`, `id`, the `add_block`/`end_block` and `add_loop`/`end_loop`
+// pairs, and the `add_if`/`else_if`/`end_if` triple — has no caller anywhere, so it is
+// unexercised rather than merely untested (`call_fn` appends to `self.code` even while
+// building a parameter default).  Read it as a sketch of where the emitter is going, not
+// as a contract you can build on.
 
 struct Field {
   name: text,
@@ -280,9 +280,10 @@ pub fn end_block(self: Code, tp: u16) {
   self.blocks.remove(-1);
 }
 
-// Open a conditional.  `else_if` and `end_if` fill in the two spans once each branch has
-// been written; both are counted the way a block's `length` is, so a span includes the
-// instruction it starts at.
+// Open a conditional.  `else_if` sets `yes` to `code.len() - b` (including the `If`
+// instruction at `b`, like `Block.length`), while `end_if` sets `no` to
+// `code.len() - b - yes` (the instructions emitted after `else_if`, or the span from `b`
+// when `else_if` is omitted).
 pub fn add_if(self: Code) {
   self.code +=[If {yes: 0, no: 0, into: 0 }];
   self.blocks +=[self.code.len() - 1];

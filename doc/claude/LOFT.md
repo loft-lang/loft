@@ -3,7 +3,7 @@
 
 Loft is a statically-typed, imperative scripting language with null safety and built-in parallel execution.
 Source files use the `.loft` extension. The language compiles to an internal bytecode representation
-and can emit Rust code for host integration.
+and compiles through C99 for native, WebAssembly, browser, Android, and embedded targets.
 
 **Quick reference with common patterns and gotchas:** see the loft-write skill (`.claude/skills/loft-write/SKILL.md`).
 This page states the language as it stands; behaviour the language has since dropped is
@@ -33,7 +33,7 @@ recorded in [LOFT-history.md](LOFT-history.md), not here.
 | Enums (structs and aliases by convention) | `CamelCase` | `Terrain`, `Format` |
 | Enum values            | `CamelCase`        | `Text`, `FileName`     |
 | Constants              | `UPPER_CASE`       | `PI`, `MAX_SIZE`       |
-| Operator definitions   | `OpXxx` prefix     | `OpAdd`, `OpEqInt`     |
+| Operator definitions   | `OpXxx` (stdlib only, `@C132`); `operator plus`/`compare` on user types | `OpAdd`, `operator plus` |
 
 ---
 
@@ -553,7 +553,7 @@ The same desugar runs in the browser, so a script is exactly what the
 
 ## Declarations, files and grammar
 
-Functions (a `-> T` return is an independent value; `-> &T` returns a place inside one parameter, so changing `-> T` to `-> &T` turns callers' plain record binds into views), references, constants, type aliases, imports, shadowing and qualified names, file structure, `#rust` annotations, the shebang and the informal grammar: [LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md).
+Functions (a `-> T` return is an independent value; `-> &T` returns a place inside one parameter, so changing `-> T` to `-> &T` turns callers' plain record binds into views), references, constants, type aliases, imports, shadowing and qualified names, file structure, `#rust` stdlib templates and `#c` bindings, the shebang and the informal grammar: [LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md).
 
 ## Operators
 

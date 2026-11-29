@@ -23,13 +23,13 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>server source</h1>
 <article>
-<p><a href="lib-server.html">← server</a> · <a href="lib-server-api.html">API reference</a> · version 0.7.7</p>
-<p class="lib-legend">5 file(s), 924 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-server.html">← server</a> · <a href="lib-server-api.html">API reference</a> · version 0.8.0</p>
+<p class="lib-legend">5 file(s), 966 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>Server</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L49">49</a></td><td>—</td><td><a href="#src-server-loft-L174">174</a> <a href="#src-server-loft-L186">186</a> <a href="#src-server-loft-L187">187</a> <a href="#src-server-loft-L195">195</a> <a href="#src-server-loft-L204">204</a> <a href="#src-server-loft-L205">205</a> … (24 total)</td></tr>
+<tr><td><code>Server</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L49">49</a></td><td>—</td><td><a href="#src-server-loft-L174">174</a> <a href="#src-server-loft-L186">186</a> <a href="#src-server-loft-L187">187</a> <a href="#src-server-loft-L195">195</a> <a href="#src-server-loft-L204">204</a> <a href="#src-server-loft-L205">205</a> … (25 total)</td></tr>
 <tr><td><code>WebSocket</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L55">55</a></td><td>—</td><td><a href="#src-server-loft-L483">483</a> <a href="#src-server-loft-L486">486</a> <a href="#src-server-loft-L493">493</a> <a href="#src-server-loft-L500">500</a> <a href="#src-server-loft-L507">507</a> <a href="#src-server-loft-L514">514</a> … (8 total)</td></tr>
 <tr><td><code>Request</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L61">61</a></td><td>—</td><td><a href="#src-server-loft-L244">244</a> <a href="#src-server-loft-L246">246</a> <a href="#src-server-loft-L260">260</a> <a href="#src-server-loft-L262">262</a> <a href="#src-server-loft-L273">273</a> <a href="#src-server-loft-L281">281</a> … (26 total)</td></tr>
 <tr><td><code>listen</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L174">174</a></td><td><a href="#tests-server-loft-L12">SRV-001</a></td><td><a href="#src-server-loft-L177">177</a> <a href="#tests-c84-surface-loft-L25">25</a> <a href="#tests-server-loft-L23">23</a> <a href="#tests-server-loft-L24">24</a> <a href="#tests-server-loft-L25">25</a></td></tr>
@@ -42,33 +42,35 @@
 <tr><td><code>bound</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L236">236</a></td><td>—</td><td><a href="#src-server-loft-L176">176</a> <a href="#src-server-loft-L197">197</a> <a href="#src-server-loft-L217">217</a> <a href="#tests-c84-surface-loft-L26">26</a> <a href="#tests-server-loft-L25">25</a> <a href="#tests-server-loft-L39">39</a> … (7 total)</td></tr>
 <tr><td><code>next_nonblocking</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L244">244</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L26">26</a></td></tr>
 <tr><td><code>respond</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L273">273</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L27">27</a></td></tr>
-<tr><td><code>respond_typed</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L281">281</a></td><td>—</td><td><a href="#src-server-loft-L666">666</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
+<tr><td><code>respond_typed</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L281">281</a></td><td>—</td><td><a href="#src-server-loft-L704">704</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
 <tr><td><code>respond_bytes</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L299">299</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L27">27</a></td></tr>
-<tr><td><code>header</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L314">314</a></td><td><a href="#tests-worked-examples-loft-L18">SRV-002</a></td><td><a href="#src-server-loft-L363">363</a> <a href="#src-server-loft-L412">412</a> <a href="#tests-c84-surface-loft-L28">28</a> <a href="#tests-worked-examples-loft-L35">35</a> <a href="#tests-worked-examples-loft-L36">36</a> <a href="#tests-worked-examples-loft-L38">38</a> … (19 total)</td></tr>
+<tr><td><code>header</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L314">314</a></td><td><a href="#tests-worked-examples-loft-L18">SRV-002</a></td><td><a href="#src-server-loft-L363">363</a> <a href="#src-server-loft-L412">412</a> <a href="#src-server-loft-L608">608</a> <a href="#tests-c84-surface-loft-L28">28</a> <a href="#tests-worked-examples-loft-L35">35</a> <a href="#tests-worked-examples-loft-L36">36</a> … (20 total)</td></tr>
 <tr><td><code>respond_with_headers</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L340">340</a></td><td>—</td><td><a href="#src-server-loft-L369">369</a> <a href="#src-server-loft-L374">374</a> <a href="#src-server-loft-L382">382</a> <a href="#src-server-loft-L389">389</a> <a href="#src-server-loft-L404">404</a> <a href="#src-server-loft-L414">414</a> … (9 total)</td></tr>
 <tr><td><code>cors_headers</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L348">348</a></td><td>—</td><td><a href="#src-server-loft-L400">400</a> <a href="#tests-c84-surface-loft-L28">28</a></td></tr>
 <tr><td><code>serve_range</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L362">362</a></td><td><a href="#tests-worked-examples-loft-L70">SRV-003</a></td><td><a href="#src-server-loft-L418">418</a> <a href="#tests-c84-surface-loft-L29">29</a> <a href="#tests-worked-examples-loft-L84">84</a> <a href="#tests-worked-examples-loft-L85">85</a> <a href="#tests-worked-examples-loft-L89">89</a> <a href="#tests-worked-examples-loft-L90">90</a> … (7 total)</td></tr>
 <tr><td><code>serve_data</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L397">397</a></td><td><a href="#tests-worked-examples-loft-L70">SRV-003</a></td><td><a href="#tests-c84-surface-loft-L29">29</a> <a href="#tests-worked-examples-loft-L100">100</a> <a href="#tests-worked-examples-loft-L102">102</a> <a href="#tests-worked-examples-loft-L105">105</a> <a href="#tests-worked-examples-loft-L107">107</a></td></tr>
-<tr><td><code>respond_html</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L431">431</a></td><td>—</td><td><a href="#src-server-loft-L660">660</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
+<tr><td><code>respond_html</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L431">431</a></td><td>—</td><td><a href="#src-server-loft-L698">698</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
 <tr><td><code>respond_css</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L441">441</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L28">28</a></td></tr>
 <tr><td><code>respond_js</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L448">448</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L28">28</a></td></tr>
 <tr><td><code>respond_loft</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L456">456</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L28">28</a></td></tr>
-<tr><td><code>respond_404</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L465">465</a></td><td>—</td><td><a href="#src-server-loft-L671">671</a> <a href="#tests-c84-surface-loft-L28">28</a></td></tr>
+<tr><td><code>respond_404</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L465">465</a></td><td>—</td><td><a href="#src-server-loft-L709">709</a> <a href="#tests-c84-surface-loft-L28">28</a></td></tr>
 <tr><td><code>close</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L472">472</a></td><td>—</td><td><a href="#src-server-loft-L521">521</a> <a href="#tests-c84-surface-loft-L26">26</a> <a href="#tests-server-loft-L45">45</a> <a href="#tests-server-loft-L48">48</a></td></tr>
 <tr><td><code>ws_upgrade</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L483">483</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L30">30</a></td></tr>
 <tr><td><code>send</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L500">500</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L30">30</a></td></tr>
 <tr><td><code>send_binary</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L507">507</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L30">30</a></td></tr>
 <tr><td><code>last_opcode</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L514">514</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L30">30</a></td></tr>
 <tr><td><code>close</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L521">521</a></td><td>—</td><td><a href="#src-server-loft-L472">472</a> <a href="#tests-c84-surface-loft-L26">26</a> <a href="#tests-server-loft-L45">45</a> <a href="#tests-server-loft-L48">48</a></td></tr>
-<tr><td><code>WsEvent</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L590">590</a></td><td>—</td><td><a href="#src-server-loft-L603">603</a> <a href="#src-server-loft-L625">625</a> <a href="#src-server-loft-L630">630</a> <a href="#src-server-loft-L634">634</a> <a href="#src-server-loft-L644">644</a> <a href="#tests-c84-surface-loft-L24">24</a> … (7 total)</td></tr>
-<tr><td><code>run</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L603">603</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
-<tr><td><code>poll_event</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L625">625</a></td><td>—</td><td><a href="#src-server-loft-L607">607</a> <a href="#tests-c84-surface-loft-L31">31</a></td></tr>
-<tr><td><code>respond_html</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L660">660</a></td><td>—</td><td><a href="#src-server-loft-L431">431</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
-<tr><td><code>respond_typed</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L666">666</a></td><td>—</td><td><a href="#src-server-loft-L281">281</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
-<tr><td><code>respond_404</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L671">671</a></td><td>—</td><td><a href="#src-server-loft-L465">465</a> <a href="#tests-c84-surface-loft-L28">28</a></td></tr>
-<tr><td><code>send_to</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L677">677</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
-<tr><td><code>broadcast</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L684">684</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
-<tr><td><code>disconnect</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L690">690</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
+<tr><td><code>WsEvent</code> <span class="search-kind">struct</span></td><td><a href="#src-server-loft-L593">593</a></td><td>—</td><td><a href="#src-server-loft-L608">608</a> <a href="#src-server-loft-L639">639</a> <a href="#src-server-loft-L661">661</a> <a href="#src-server-loft-L666">666</a> <a href="#src-server-loft-L671">671</a> <a href="#src-server-loft-L682">682</a> … (8 total)</td></tr>
+<tr><td><code>header</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L608">608</a></td><td>—</td><td><a href="#src-server-loft-L314">314</a> <a href="#src-server-loft-L363">363</a> <a href="#src-server-loft-L412">412</a> <a href="#tests-c84-surface-loft-L28">28</a> <a href="#tests-worked-examples-loft-L35">35</a> <a href="#tests-worked-examples-loft-L36">36</a> … (20 total)</td></tr>
+<tr><td><code>allow_origins</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L627">627</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L35">35</a></td></tr>
+<tr><td><code>run</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L639">639</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
+<tr><td><code>poll_event</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L661">661</a></td><td>—</td><td><a href="#src-server-loft-L643">643</a> <a href="#tests-c84-surface-loft-L31">31</a></td></tr>
+<tr><td><code>respond_html</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L698">698</a></td><td>—</td><td><a href="#src-server-loft-L431">431</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
+<tr><td><code>respond_typed</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L704">704</a></td><td>—</td><td><a href="#src-server-loft-L281">281</a> <a href="#tests-c84-surface-loft-L27">27</a></td></tr>
+<tr><td><code>respond_404</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L709">709</a></td><td>—</td><td><a href="#src-server-loft-L465">465</a> <a href="#tests-c84-surface-loft-L28">28</a></td></tr>
+<tr><td><code>send_to</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L715">715</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
+<tr><td><code>broadcast</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L722">722</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
+<tr><td><code>disconnect</code> <span class="search-kind">fn</span></td><td><a href="#src-server-loft-L728">728</a></td><td>—</td><td><a href="#tests-c84-surface-loft-L31">31</a></td></tr>
 </table>
 <h2 id="src-server-loft">src/server.loft</h2>
 <pre class="src"><code><span id="src-server-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -617,153 +619,191 @@
 <span id="src-server-loft-L544"><span class="kw">fn</span> <span class="fn-call">ws_next_event_native</span>(handle: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>;</span>
 <span id="src-server-loft-L545">#native <span class="st">"n_ws_next_event"</span></span>
 <span id="src-server-loft-L546"></span>
-<span id="src-server-loft-L547"><span class="kw">fn</span> <span class="fn-call">ws_event_kind_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-server-loft-L548">#native <span class="st">"n_ws_event_kind"</span></span>
+<span id="src-server-loft-L547"><span class="kw">fn</span> <span class="fn-call">ws_allow_origins_native</span>(handle: <span class="ty"><a href="stdlib-types.html">integer</a></span>, origins: <span class="ty"><a href="stdlib-types.html">text</a></span>);</span>
+<span id="src-server-loft-L548">#native <span class="st">"n_ws_allow_origins"</span></span>
 <span id="src-server-loft-L549"></span>
-<span id="src-server-loft-L550"><span class="kw">fn</span> <span class="fn-call">ws_event_client_id_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-server-loft-L551">#native <span class="st">"n_ws_event_client_id"</span></span>
+<span id="src-server-loft-L550"><span class="kw">fn</span> <span class="fn-call">ws_event_kind_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-server-loft-L551">#native <span class="st">"n_ws_event_kind"</span></span>
 <span id="src-server-loft-L552"></span>
-<span id="src-server-loft-L553"><span class="kw">fn</span> <span class="fn-call">ws_event_payload_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>;</span>
-<span id="src-server-loft-L554">#native <span class="st">"n_ws_event_payload"</span></span>
+<span id="src-server-loft-L553"><span class="kw">fn</span> <span class="fn-call">ws_event_client_id_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-server-loft-L554">#native <span class="st">"n_ws_event_client_id"</span></span>
 <span id="src-server-loft-L555"></span>
-<span id="src-server-loft-L556"><span class="kw">fn</span> <span class="fn-call">ws_broadcast_native</span>(handle: <span class="ty"><a href="stdlib-types.html">integer</a></span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-server-loft-L557">#native <span class="st">"n_ws_broadcast"</span></span>
+<span id="src-server-loft-L556"><span class="kw">fn</span> <span class="fn-call">ws_event_payload_native</span>() -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>;</span>
+<span id="src-server-loft-L557">#native <span class="st">"n_ws_event_payload"</span></span>
 <span id="src-server-loft-L558"></span>
-<span id="src-server-loft-L559"><span class="kw">fn</span> <span class="fn-call">ws_idle_sleep_ms_native</span>(ms: <span class="ty"><a href="stdlib-types.html">integer</a></span>);</span>
-<span id="src-server-loft-L560">#native <span class="st">"n_ws_idle_sleep_ms"</span></span>
+<span id="src-server-loft-L559"><span class="kw">fn</span> <span class="fn-call">ws_broadcast_native</span>(handle: <span class="ty"><a href="stdlib-types.html">integer</a></span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-server-loft-L560">#native <span class="st">"n_ws_broadcast"</span></span>
 <span id="src-server-loft-L561"></span>
-<span id="src-server-loft-L562"><span class="cm">// --- Multi-client WebSocket API (clean) ---</span></span>
-<span id="src-server-loft-L563"><span class="cm">//</span></span>
-<span id="src-server-loft-L564"><span class="cm">// The public surface for multi-client servers.  Loft programs</span></span>
-<span id="src-server-loft-L565"><span class="cm">// register a single event handler via `run` and the runtime drives the</span></span>
-<span id="src-server-loft-L566"><span class="cm">// rest: accept, per-client polling, frame parsing, disconnect</span></span>
-<span id="src-server-loft-L567"><span class="cm">// detection.</span></span>
-<span id="src-server-loft-L568"><span class="cm">//</span></span>
-<span id="src-server-loft-L569"><span class="cm">//   srv.run(fn(ev: WsEvent) {</span></span>
-<span id="src-server-loft-L570"><span class="cm">//     if ev.connected {</span></span>
-<span id="src-server-loft-L571"><span class="cm">//       /* welcome / MAP send / seat */</span></span>
-<span id="src-server-loft-L572"><span class="cm">//     } else if ev.message {</span></span>
-<span id="src-server-loft-L573"><span class="cm">//       /* dispatch by ev.msg_id */</span></span>
-<span id="src-server-loft-L574"><span class="cm">//     }</span></span>
-<span id="src-server-loft-L575"><span class="cm">//   });</span></span>
-<span id="src-server-loft-L576"><span class="cm">//</span></span>
-<span id="src-server-loft-L577"><span class="cm">// One handler instead of two means the application's `state`</span></span>
-<span id="src-server-loft-L578"><span class="cm">// capture lives in a single closure — mutations through that</span></span>
-<span id="src-server-loft-L579"><span class="cm">// closure are visible across every invocation.</span></span>
-<span id="src-server-loft-L580"><span class="cm">//</span></span>
-<span id="src-server-loft-L581"><span class="cm">// Disconnects are absorbed silently — the loft program is never</span></span>
-<span id="src-server-loft-L582"><span class="cm">// notified.  This was an explicit design choice: per-client state</span></span>
-<span id="src-server-loft-L583"><span class="cm">// cleanup happens lazily on next access, not on a disconnect</span></span>
-<span id="src-server-loft-L584"><span class="cm">// callback.</span></span>
-<span id="src-server-loft-L585"></span>
-<span id="src-server-loft-L586"><span class="cm">// Event delivered to the on_event handler.  `connected` and</span></span>
-<span id="src-server-loft-L587"><span class="cm">// `message` are mutually-exclusive booleans for fast dispatch</span></span>
-<span id="src-server-loft-L588"><span class="cm">// without an integer enum.  Wire format `&lt;msg_id&gt;:&lt;payload&gt;`</span></span>
-<span id="src-server-loft-L589"><span class="cm">// is parsed by `run` so msg_id and payload come pre-split.</span></span>
-<span id="src-server-loft-L590"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">WsEvent</span> {</span>
-<span id="src-server-loft-L591">  <span class="kw">pub</span> connected: <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
-<span id="src-server-loft-L592">  <span class="kw">pub</span> message:   <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
-<span id="src-server-loft-L593">  <span class="kw">pub</span> http:      <span class="ty"><a href="stdlib-types.html">boolean</a></span>,    <span class="cm">// true for a plain HTTP request (serve a page etc.)</span></span>
-<span id="src-server-loft-L594">  <span class="kw">pub</span> cid:       <span class="ty"><a href="stdlib-types.html">integer</a></span>,    <span class="cm">// WS client id; -1 for http events</span></span>
-<span id="src-server-loft-L595">  <span class="kw">pub</span> msg_id:    <span class="ty"><a href="stdlib-types.html">integer</a></span>,    <span class="cm">// 0 for connected / http events</span></span>
-<span id="src-server-loft-L596">  <span class="kw">pub</span> payload:   <span class="ty"><a href="stdlib-types.html">text</a></span>,       <span class="cm">// "" for connected / http events</span></span>
-<span id="src-server-loft-L597">  <span class="kw">pub</span> path:  <span class="ty"><a href="stdlib-types.html">text</a></span>        <span class="cm">// request path for http events; "" otherwise</span></span>
-<span id="src-server-loft-L598">}</span>
-<span id="src-server-loft-L599"></span>
-<span id="src-server-loft-L600"><span class="cm">// Block forever, draining events and calling the handler.</span></span>
-<span id="src-server-loft-L601"><span class="cm">// Malformed message frames are logged at warn level and silently</span></span>
-<span id="src-server-loft-L602"><span class="cm">// dropped — the handler never sees them.</span></span>
-<span id="src-server-loft-L603"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">run</span>(self: <span class="en">Server</span>, on_event: <span class="kw">fn</span>(<span class="en">WsEvent</span>)) {</span>
-<span id="src-server-loft-L604">  while <span class="kw">true</span> {</span>
-<span id="src-server-loft-L605">    drained = <span class="nm">0</span>;</span>
-<span id="src-server-loft-L606">    while <span class="kw">true</span> {</span>
-<span id="src-server-loft-L607">      ev = self.<span class="fn-call">poll_event</span>();</span>
-<span id="src-server-loft-L608">      <span class="kw">if</span> ev == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
-<span id="src-server-loft-L609">      <span class="fn-call">on_event</span>(ev);</span>
-<span id="src-server-loft-L610">      drained = drained + <span class="nm">1</span>;</span>
-<span id="src-server-loft-L611">    }</span>
-<span id="src-server-loft-L612">    <span class="kw">if</span> drained == <span class="nm">0</span> { <span class="fn-call">ws_idle_sleep_ms_native</span>(<span class="nm">2</span>); }</span>
-<span id="src-server-loft-L613">  }</span>
-<span id="src-server-loft-L614">}</span>
-<span id="src-server-loft-L615"></span>
-<span id="src-server-loft-L616"><span class="cm">// Non-blocking single-event drain — returns the next WsEvent, or null</span></span>
-<span id="src-server-loft-L617"><span class="cm">// when nothing is pending.  Lets a server that also needs a periodic</span></span>
-<span id="src-server-loft-L618"><span class="cm">// tick (timers, decay, snapshots) run its OWN loop while still using the</span></span>
-<span id="src-server-loft-L619"><span class="cm">// efficient runtime-side event pump: drain `poll_event` in a batch, do the</span></span>
-<span id="src-server-loft-L620"><span class="cm">// periodic work, idle-sleep when a pass produced nothing.  `run` above is</span></span>
-<span id="src-server-loft-L621"><span class="cm">// the convenience wrapper for servers that only react to events.</span></span>
-<span id="src-server-loft-L622"><span class="cm">//</span></span>
-<span id="src-server-loft-L623"><span class="cm">// Disconnect (kind 2) and malformed message frames are skipped internally</span></span>
-<span id="src-server-loft-L624"><span class="cm">// (the caller never sees them), so a null return always means "idle".</span></span>
-<span id="src-server-loft-L625"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">poll_event</span>(self: <span class="en">Server</span>) -&gt; <span class="en">WsEvent</span>? {</span>
-<span id="src-server-loft-L626">  while <span class="fn-call">ws_next_event_native</span>(self.handle) {</span>
-<span id="src-server-loft-L627">    kind = <span class="fn-call">ws_event_kind_native</span>();</span>
-<span id="src-server-loft-L628">    cid  = <span class="fn-call">ws_event_client_id_native</span>();</span>
-<span id="src-server-loft-L629">    <span class="kw">if</span> kind == <span class="nm">0</span> {</span>
-<span id="src-server-loft-L630">      <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">true</span>, message: <span class="kw">false</span>, http: <span class="kw">false</span>,</span>
-<span id="src-server-loft-L631">                       cid: cid, msg_id: <span class="nm">0</span>, payload: <span class="st">""</span>, path: <span class="st">""</span> };</span>
-<span id="src-server-loft-L632">    } <span class="kw">else</span> <span class="kw">if</span> kind == <span class="nm">3</span> {</span>
-<span id="src-server-loft-L633">      <span class="cm">// HTTP request — payload carries the path; reply via respond_*.</span></span>
-<span id="src-server-loft-L634">      <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">false</span>, message: <span class="kw">false</span>, http: <span class="kw">true</span>,</span>
-<span id="src-server-loft-L635">                       cid: cid, msg_id: <span class="nm">0</span>, payload: <span class="st">""</span>, path: <span class="fn-call">ws_event_payload_native</span>() };</span>
-<span id="src-server-loft-L636">    } <span class="kw">else</span> <span class="kw">if</span> kind == <span class="nm">1</span> {</span>
-<span id="src-server-loft-L637">      raw = <span class="fn-call">ws_event_payload_native</span>();</span>
-<span id="src-server-loft-L638">      i   = raw.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">":"</span>);</span>
-<span id="src-server-loft-L639">      <span class="kw">if</span> i != <span class="kw">null</span> {</span>
-<span id="src-server-loft-L640">        <span class="cm">// A non-numeric id prefix is as malformed as a missing ":" —</span></span>
-<span id="src-server-loft-L641">        <span class="cm">// warn-and-drop below rather than masking it as id 0.</span></span>
-<span id="src-server-loft-L642">        mid = raw[..i] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>?;</span>
-<span id="src-server-loft-L643">        <span class="kw">if</span> mid != <span class="kw">null</span> {</span>
-<span id="src-server-loft-L644">          <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">false</span>, message: <span class="kw">true</span>, http: <span class="kw">false</span>,</span>
-<span id="src-server-loft-L645">                           cid: cid, msg_id: mid ?? <span class="nm">0</span>,</span>
-<span id="src-server-loft-L646">                           payload: raw[i + <span class="nm">1..</span>], path: <span class="st">""</span> };</span>
-<span id="src-server-loft-L647">        }</span>
-<span id="src-server-loft-L648">      }</span>
-<span id="src-server-loft-L649">      <span class="cm">// The frame's size and not its text: what a peer sent is the peer's to choose, and</span></span>
-<span id="src-server-loft-L650">      <span class="cm">// up to 16 MiB of it, control characters and all, does not belong in a log line.</span></span>
-<span id="src-server-loft-L651">      <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">log_warn</a></span>(<span class="st">"server: dropped malformed frame from {cid} ({raw.size()} bytes)"</span>);</span>
-<span id="src-server-loft-L652">    }</span>
-<span id="src-server-loft-L653">    <span class="cm">// kind == 2 (Disconnected) absorbed silently; keep draining.</span></span>
-<span id="src-server-loft-L654">  }</span>
-<span id="src-server-loft-L655">  <span class="kw">null</span></span>
-<span id="src-server-loft-L656">}</span>
-<span id="src-server-loft-L657"></span>
-<span id="src-server-loft-L658"><span class="cm">// Reply to the HTTP request currently parked by a `http` WsEvent and</span></span>
-<span id="src-server-loft-L659"><span class="cm">// close it.  Call exactly once from the handler for an `ev.http` event.</span></span>
-<span id="src-server-loft-L660"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_html</span>(self: <span class="en">Server</span>, body: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
-<span id="src-server-loft-L661">  _ = self;</span>
-<span id="src-server-loft-L662">  <span class="fn-call">tcp_respond_typed</span>(<span class="nm">200</span>, body, <span class="st">"text/html; charset=utf-8"</span>);</span>
-<span id="src-server-loft-L663">}</span>
-<span id="src-server-loft-L664"><span class="cm">// The `Server` twin of `Request::respond_typed`, for replying to the request</span></span>
-<span id="src-server-loft-L665"><span class="cm">// parked by an `http` WsEvent inside a `run` handler.</span></span>
-<span id="src-server-loft-L666"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_typed</span>(self: <span class="en">Server</span>, status: <span class="ty"><a href="stdlib-types.html">integer</a></span>, body: <span class="ty"><a href="stdlib-types.html">text</a></span>, content_type: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
-<span id="src-server-loft-L667">  _ = self;</span>
-<span id="src-server-loft-L668">  <span class="fn-call">tcp_respond_typed</span>(status, body, content_type);</span>
-<span id="src-server-loft-L669">}</span>
-<span id="src-server-loft-L670"><span class="cm">// The same not-found answer, from inside a `run` handler.</span></span>
-<span id="src-server-loft-L671"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_404</span>(self: <span class="en">Server</span>) {</span>
-<span id="src-server-loft-L672">  _ = self;</span>
-<span id="src-server-loft-L673">  <span class="fn-call">tcp_respond_typed</span>(<span class="nm">404</span>, <span class="st">"Not Found"</span>, <span class="st">"text/plain; charset=utf-8"</span>);</span>
-<span id="src-server-loft-L674">}</span>
-<span id="src-server-loft-L675"></span>
-<span id="src-server-loft-L676"><span class="cm">// Send a frame to a specific client.  Returns true on success.</span></span>
-<span id="src-server-loft-L677"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">send_to</span>(self: <span class="en">Server</span>, client_id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-server-loft-L678">  _ = self;</span>
-<span id="src-server-loft-L679">  <span class="fn-call">ws_send_native</span>(client_id, msg)</span>
-<span id="src-server-loft-L680">}</span>
-<span id="src-server-loft-L681"></span>
-<span id="src-server-loft-L682"><span class="cm">// Send a frame to every active client.  Returns the count of</span></span>
-<span id="src-server-loft-L683"><span class="cm">// successful sends.  Iteration happens entirely in the runtime.</span></span>
-<span id="src-server-loft-L684"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">broadcast</span>(self: <span class="en">Server</span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-server-loft-L685">  <span class="fn-call">ws_broadcast_native</span>(self.handle, msg)</span>
-<span id="src-server-loft-L686">}</span>
-<span id="src-server-loft-L687"></span>
-<span id="src-server-loft-L688"><span class="cm">// Forcefully close one client's connection.  The slot is freed</span></span>
-<span id="src-server-loft-L689"><span class="cm">// for reuse by future accepts.</span></span>
-<span id="src-server-loft-L690"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">disconnect</span>(self: <span class="en">Server</span>, client_id: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="src-server-loft-L691">  _ = self;</span>
-<span id="src-server-loft-L692">  <span class="fn-call">ws_close_native</span>(client_id);</span>
-<span id="src-server-loft-L693">}</span>
+<span id="src-server-loft-L562"><span class="kw">fn</span> <span class="fn-call">ws_idle_sleep_ms_native</span>(ms: <span class="ty"><a href="stdlib-types.html">integer</a></span>);</span>
+<span id="src-server-loft-L563">#native <span class="st">"n_ws_idle_sleep_ms"</span></span>
+<span id="src-server-loft-L564"></span>
+<span id="src-server-loft-L565"><span class="cm">// --- Multi-client WebSocket API (clean) ---</span></span>
+<span id="src-server-loft-L566"><span class="cm">//</span></span>
+<span id="src-server-loft-L567"><span class="cm">// The public surface for multi-client servers.  Loft programs</span></span>
+<span id="src-server-loft-L568"><span class="cm">// register a single event handler via `run` and the runtime drives the</span></span>
+<span id="src-server-loft-L569"><span class="cm">// rest: accept, per-client polling, frame parsing, disconnect</span></span>
+<span id="src-server-loft-L570"><span class="cm">// detection.</span></span>
+<span id="src-server-loft-L571"><span class="cm">//</span></span>
+<span id="src-server-loft-L572"><span class="cm">//   srv.run(fn(ev: WsEvent) {</span></span>
+<span id="src-server-loft-L573"><span class="cm">//     if ev.connected {</span></span>
+<span id="src-server-loft-L574"><span class="cm">//       /* welcome / MAP send / seat */</span></span>
+<span id="src-server-loft-L575"><span class="cm">//     } else if ev.message {</span></span>
+<span id="src-server-loft-L576"><span class="cm">//       /* dispatch by ev.msg_id */</span></span>
+<span id="src-server-loft-L577"><span class="cm">//     }</span></span>
+<span id="src-server-loft-L578"><span class="cm">//   });</span></span>
+<span id="src-server-loft-L579"><span class="cm">//</span></span>
+<span id="src-server-loft-L580"><span class="cm">// One handler instead of two means the application's `state`</span></span>
+<span id="src-server-loft-L581"><span class="cm">// capture lives in a single closure — mutations through that</span></span>
+<span id="src-server-loft-L582"><span class="cm">// closure are visible across every invocation.</span></span>
+<span id="src-server-loft-L583"><span class="cm">//</span></span>
+<span id="src-server-loft-L584"><span class="cm">// Disconnects are absorbed silently — the loft program is never</span></span>
+<span id="src-server-loft-L585"><span class="cm">// notified.  This was an explicit design choice: per-client state</span></span>
+<span id="src-server-loft-L586"><span class="cm">// cleanup happens lazily on next access, not on a disconnect</span></span>
+<span id="src-server-loft-L587"><span class="cm">// callback.</span></span>
+<span id="src-server-loft-L588"></span>
+<span id="src-server-loft-L589"><span class="cm">// Event delivered to the on_event handler.  `connected` and</span></span>
+<span id="src-server-loft-L590"><span class="cm">// `message` are mutually-exclusive booleans for fast dispatch</span></span>
+<span id="src-server-loft-L591"><span class="cm">// without an integer enum.  Wire format `&lt;msg_id&gt;:&lt;payload&gt;`</span></span>
+<span id="src-server-loft-L592"><span class="cm">// is parsed by `run` so msg_id and payload come pre-split.</span></span>
+<span id="src-server-loft-L593"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">WsEvent</span> {</span>
+<span id="src-server-loft-L594">  <span class="kw">pub</span> connected: <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
+<span id="src-server-loft-L595">  <span class="kw">pub</span> message:   <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
+<span id="src-server-loft-L596">  <span class="kw">pub</span> http:      <span class="ty"><a href="stdlib-types.html">boolean</a></span>,    <span class="cm">// true for a plain HTTP request (serve a page etc.)</span></span>
+<span id="src-server-loft-L597">  <span class="kw">pub</span> cid:       <span class="ty"><a href="stdlib-types.html">integer</a></span>,    <span class="cm">// WS client id; -1 for http events</span></span>
+<span id="src-server-loft-L598">  <span class="kw">pub</span> msg_id:    <span class="ty"><a href="stdlib-types.html">integer</a></span>,    <span class="cm">// 0 for connected / http events</span></span>
+<span id="src-server-loft-L599">  <span class="kw">pub</span> payload:   <span class="ty"><a href="stdlib-types.html">text</a></span>,       <span class="cm">// "" for connected / http events</span></span>
+<span id="src-server-loft-L600">  <span class="kw">pub</span> path:  <span class="ty"><a href="stdlib-types.html">text</a></span>,       <span class="cm">// request path for http events; "" otherwise</span></span>
+<span id="src-server-loft-L601">  <span class="kw">pub</span> headers: <span class="ty"><a href="stdlib-types.html">text</a></span>      <span class="cm">// a connected event's upgrade request headers, one `Key: Value`</span></span>
+<span id="src-server-loft-L602">                         <span class="cm">// per line; "" otherwise.  Read one with `header(name)`.</span></span>
+<span id="src-server-loft-L603">}</span>
+<span id="src-server-loft-L604"></span>
+<span id="src-server-loft-L605"><span class="cm">// One header of the request that opened this connection ("" when it sent none by that</span></span>
+<span id="src-server-loft-L606"><span class="cm">// name, and for an event that is not `connected`).  This is where a server learns what a</span></span>
+<span id="src-server-loft-L607"><span class="cm">// client said about itself before any message: its `Origin`, a `Cookie`, a token.</span></span>
+<span id="src-server-loft-L608"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">header</span>(self: <span class="en">WsEvent</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-server-loft-L609">  want = name.<span class="fn-call"><a href="stdlib-text-case-and-classification.html">to_lowercase</a></span>();</span>
+<span id="src-server-loft-L610">  wl = want.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-server-loft-L611">  <span class="kw">for</span> h <span class="kw">in</span> self.headers.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>) {</span>
+<span id="src-server-loft-L612">    <span class="kw">if</span> h.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(wl) == <span class="ch">':'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; <span class="fn-call">key_matches</span>(h, want) {</span>
+<span id="src-server-loft-L613">      <span class="kw">return</span> h[wl + <span class="nm">1..</span>].<span class="fn-call"><a href="stdlib-text.html">trim</a></span>();</span>
+<span id="src-server-loft-L614">    }</span>
+<span id="src-server-loft-L615">  }</span>
+<span id="src-server-loft-L616">  <span class="st">""</span></span>
+<span id="src-server-loft-L617">}</span>
+<span id="src-server-loft-L618"></span>
+<span id="src-server-loft-L619"><span class="cm">// Name the origins whose pages may open a WebSocket on this server, e.g.</span></span>
+<span id="src-server-loft-L620"><span class="cm">// `srv.allow_origins(["https://game.example"])`.  A browser states the page's origin on</span></span>
+<span id="src-server-loft-L621"><span class="cm">// every WebSocket it opens, and it lets ANY page open one to any address it can reach —</span></span>
+<span id="src-server-loft-L622"><span class="cm">// including a server on the visitor's own machine.  With a list, a page of another origin</span></span>
+<span id="src-server-loft-L623"><span class="cm">// is answered 403 and never becomes a client; a client that states no origin (anything</span></span>
+<span id="src-server-loft-L624"><span class="cm">// that is not a browser) connects as before.  An empty list allows every origin, which is</span></span>
+<span id="src-server-loft-L625"><span class="cm">// the default.  For a rule a list cannot say, read `event.header("Origin")` on the</span></span>
+<span id="src-server-loft-L626"><span class="cm">// connected event and close the client yourself.</span></span>
+<span id="src-server-loft-L627"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">allow_origins</span>(self: <span class="en">Server</span>, origins: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;) {</span>
+<span id="src-server-loft-L628">  list = <span class="st">""</span>;</span>
+<span id="src-server-loft-L629">  <span class="kw">for</span> o <span class="kw">in</span> origins {</span>
+<span id="src-server-loft-L630">    <span class="kw">if</span> list != <span class="st">""</span> { list += <span class="st">"\n"</span>; }</span>
+<span id="src-server-loft-L631">    list += o;</span>
+<span id="src-server-loft-L632">  }</span>
+<span id="src-server-loft-L633">  <span class="fn-call">ws_allow_origins_native</span>(self.handle, list);</span>
+<span id="src-server-loft-L634">}</span>
+<span id="src-server-loft-L635"></span>
+<span id="src-server-loft-L636"><span class="cm">// Block forever, draining events and calling the handler.</span></span>
+<span id="src-server-loft-L637"><span class="cm">// Malformed message frames are logged at warn level and silently</span></span>
+<span id="src-server-loft-L638"><span class="cm">// dropped — the handler never sees them.</span></span>
+<span id="src-server-loft-L639"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">run</span>(self: <span class="en">Server</span>, on_event: <span class="kw">fn</span>(<span class="en">WsEvent</span>)) {</span>
+<span id="src-server-loft-L640">  while <span class="kw">true</span> {</span>
+<span id="src-server-loft-L641">    drained = <span class="nm">0</span>;</span>
+<span id="src-server-loft-L642">    while <span class="kw">true</span> {</span>
+<span id="src-server-loft-L643">      ev = self.<span class="fn-call">poll_event</span>();</span>
+<span id="src-server-loft-L644">      <span class="kw">if</span> ev == <span class="kw">null</span> { <span class="kw">break</span>; }</span>
+<span id="src-server-loft-L645">      <span class="fn-call">on_event</span>(ev);</span>
+<span id="src-server-loft-L646">      drained = drained + <span class="nm">1</span>;</span>
+<span id="src-server-loft-L647">    }</span>
+<span id="src-server-loft-L648">    <span class="kw">if</span> drained == <span class="nm">0</span> { <span class="fn-call">ws_idle_sleep_ms_native</span>(<span class="nm">2</span>); }</span>
+<span id="src-server-loft-L649">  }</span>
+<span id="src-server-loft-L650">}</span>
+<span id="src-server-loft-L651"></span>
+<span id="src-server-loft-L652"><span class="cm">// Non-blocking single-event drain — returns the next WsEvent, or null</span></span>
+<span id="src-server-loft-L653"><span class="cm">// when nothing is pending.  Lets a server that also needs a periodic</span></span>
+<span id="src-server-loft-L654"><span class="cm">// tick (timers, decay, snapshots) run its OWN loop while still using the</span></span>
+<span id="src-server-loft-L655"><span class="cm">// efficient runtime-side event pump: drain `poll_event` in a batch, do the</span></span>
+<span id="src-server-loft-L656"><span class="cm">// periodic work, idle-sleep when a pass produced nothing.  `run` above is</span></span>
+<span id="src-server-loft-L657"><span class="cm">// the convenience wrapper for servers that only react to events.</span></span>
+<span id="src-server-loft-L658"><span class="cm">//</span></span>
+<span id="src-server-loft-L659"><span class="cm">// Disconnect (kind 2) and malformed message frames are skipped internally</span></span>
+<span id="src-server-loft-L660"><span class="cm">// (the caller never sees them), so a null return always means "idle".</span></span>
+<span id="src-server-loft-L661"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">poll_event</span>(self: <span class="en">Server</span>) -&gt; <span class="en">WsEvent</span>? {</span>
+<span id="src-server-loft-L662">  while <span class="fn-call">ws_next_event_native</span>(self.handle) {</span>
+<span id="src-server-loft-L663">    kind = <span class="fn-call">ws_event_kind_native</span>();</span>
+<span id="src-server-loft-L664">    cid  = <span class="fn-call">ws_event_client_id_native</span>();</span>
+<span id="src-server-loft-L665">    <span class="kw">if</span> kind == <span class="nm">0</span> {</span>
+<span id="src-server-loft-L666">      <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">true</span>, message: <span class="kw">false</span>, http: <span class="kw">false</span>,</span>
+<span id="src-server-loft-L667">                       cid: cid, msg_id: <span class="nm">0</span>, payload: <span class="st">""</span>, path: <span class="st">""</span>,</span>
+<span id="src-server-loft-L668">                       headers: <span class="fn-call">ws_event_payload_native</span>() };</span>
+<span id="src-server-loft-L669">    } <span class="kw">else</span> <span class="kw">if</span> kind == <span class="nm">3</span> {</span>
+<span id="src-server-loft-L670">      <span class="cm">// HTTP request — payload carries the path; reply via respond_*.</span></span>
+<span id="src-server-loft-L671">      <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">false</span>, message: <span class="kw">false</span>, http: <span class="kw">true</span>,</span>
+<span id="src-server-loft-L672">                       cid: cid, msg_id: <span class="nm">0</span>, payload: <span class="st">""</span>, path: <span class="fn-call">ws_event_payload_native</span>(),</span>
+<span id="src-server-loft-L673">                       headers: <span class="st">""</span> };</span>
+<span id="src-server-loft-L674">    } <span class="kw">else</span> <span class="kw">if</span> kind == <span class="nm">1</span> {</span>
+<span id="src-server-loft-L675">      raw = <span class="fn-call">ws_event_payload_native</span>();</span>
+<span id="src-server-loft-L676">      i   = raw.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">":"</span>);</span>
+<span id="src-server-loft-L677">      <span class="kw">if</span> i != <span class="kw">null</span> {</span>
+<span id="src-server-loft-L678">        <span class="cm">// A non-numeric id prefix is as malformed as a missing ":" —</span></span>
+<span id="src-server-loft-L679">        <span class="cm">// warn-and-drop below rather than masking it as id 0.</span></span>
+<span id="src-server-loft-L680">        mid = raw[..i] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>?;</span>
+<span id="src-server-loft-L681">        <span class="kw">if</span> mid != <span class="kw">null</span> {</span>
+<span id="src-server-loft-L682">          <span class="kw">return</span> <span class="en">WsEvent</span> { connected: <span class="kw">false</span>, message: <span class="kw">true</span>, http: <span class="kw">false</span>,</span>
+<span id="src-server-loft-L683">                           cid: cid, msg_id: mid ?? <span class="nm">0</span>,</span>
+<span id="src-server-loft-L684">                           payload: raw[i + <span class="nm">1..</span>], path: <span class="st">""</span>, headers: <span class="st">""</span> };</span>
+<span id="src-server-loft-L685">        }</span>
+<span id="src-server-loft-L686">      }</span>
+<span id="src-server-loft-L687">      <span class="cm">// The frame's size and not its text: what a peer sent is the peer's to choose, and</span></span>
+<span id="src-server-loft-L688">      <span class="cm">// up to 16 MiB of it, control characters and all, does not belong in a log line.</span></span>
+<span id="src-server-loft-L689">      <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">log_warn</a></span>(<span class="st">"server: dropped malformed frame from {cid} ({raw.size()} bytes)"</span>);</span>
+<span id="src-server-loft-L690">    }</span>
+<span id="src-server-loft-L691">    <span class="cm">// kind == 2 (Disconnected) absorbed silently; keep draining.</span></span>
+<span id="src-server-loft-L692">  }</span>
+<span id="src-server-loft-L693">  <span class="kw">null</span></span>
+<span id="src-server-loft-L694">}</span>
+<span id="src-server-loft-L695"></span>
+<span id="src-server-loft-L696"><span class="cm">// Reply to the HTTP request currently parked by a `http` WsEvent and</span></span>
+<span id="src-server-loft-L697"><span class="cm">// close it.  Call exactly once from the handler for an `ev.http` event.</span></span>
+<span id="src-server-loft-L698"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_html</span>(self: <span class="en">Server</span>, body: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
+<span id="src-server-loft-L699">  _ = self;</span>
+<span id="src-server-loft-L700">  <span class="fn-call">tcp_respond_typed</span>(<span class="nm">200</span>, body, <span class="st">"text/html; charset=utf-8"</span>);</span>
+<span id="src-server-loft-L701">}</span>
+<span id="src-server-loft-L702"><span class="cm">// The `Server` twin of `Request::respond_typed`, for replying to the request</span></span>
+<span id="src-server-loft-L703"><span class="cm">// parked by an `http` WsEvent inside a `run` handler.</span></span>
+<span id="src-server-loft-L704"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_typed</span>(self: <span class="en">Server</span>, status: <span class="ty"><a href="stdlib-types.html">integer</a></span>, body: <span class="ty"><a href="stdlib-types.html">text</a></span>, content_type: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
+<span id="src-server-loft-L705">  _ = self;</span>
+<span id="src-server-loft-L706">  <span class="fn-call">tcp_respond_typed</span>(status, body, content_type);</span>
+<span id="src-server-loft-L707">}</span>
+<span id="src-server-loft-L708"><span class="cm">// The same not-found answer, from inside a `run` handler.</span></span>
+<span id="src-server-loft-L709"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">respond_404</span>(self: <span class="en">Server</span>) {</span>
+<span id="src-server-loft-L710">  _ = self;</span>
+<span id="src-server-loft-L711">  <span class="fn-call">tcp_respond_typed</span>(<span class="nm">404</span>, <span class="st">"Not Found"</span>, <span class="st">"text/plain; charset=utf-8"</span>);</span>
+<span id="src-server-loft-L712">}</span>
+<span id="src-server-loft-L713"></span>
+<span id="src-server-loft-L714"><span class="cm">// Send a frame to a specific client.  Returns true on success.</span></span>
+<span id="src-server-loft-L715"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">send_to</span>(self: <span class="en">Server</span>, client_id: <span class="ty"><a href="stdlib-types.html">integer</a></span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-server-loft-L716">  _ = self;</span>
+<span id="src-server-loft-L717">  <span class="fn-call">ws_send_native</span>(client_id, msg)</span>
+<span id="src-server-loft-L718">}</span>
+<span id="src-server-loft-L719"></span>
+<span id="src-server-loft-L720"><span class="cm">// Send a frame to every active client.  Returns the count of</span></span>
+<span id="src-server-loft-L721"><span class="cm">// successful sends.  Iteration happens entirely in the runtime.</span></span>
+<span id="src-server-loft-L722"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">broadcast</span>(self: <span class="en">Server</span>, msg: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-server-loft-L723">  <span class="fn-call">ws_broadcast_native</span>(self.handle, msg)</span>
+<span id="src-server-loft-L724">}</span>
+<span id="src-server-loft-L725"></span>
+<span id="src-server-loft-L726"><span class="cm">// Forcefully close one client's connection.  The slot is freed</span></span>
+<span id="src-server-loft-L727"><span class="cm">// for reuse by future accepts.</span></span>
+<span id="src-server-loft-L728"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">disconnect</span>(self: <span class="en">Server</span>, client_id: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-server-loft-L729">  _ = self;</span>
+<span id="src-server-loft-L730">  <span class="fn-call">ws_close_native</span>(client_id);</span>
+<span id="src-server-loft-L731">}</span>
 </code></pre>
 <h2 id="tests-c84-surface-loft">tests/c84_surface.loft</h2>
 <pre class="src"><code><span id="tests-c84-surface-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -797,37 +837,41 @@
 <span id="tests-c84-surface-loft-L29">    <span class="st">"serve_range"</span>, <span class="st">"serve_data"</span>,</span>
 <span id="tests-c84-surface-loft-L30">    <span class="st">"ws_upgrade"</span>, <span class="st">"send"</span>, <span class="st">"send_binary"</span>, <span class="st">"last_opcode"</span>,</span>
 <span id="tests-c84-surface-loft-L31">    <span class="st">"run"</span>, <span class="st">"poll_event"</span>, <span class="st">"send_to"</span>, <span class="st">"broadcast"</span>, <span class="st">"disconnect"</span>,</span>
-<span id="tests-c84-surface-loft-L32">  ];</span>
-<span id="tests-c84-surface-loft-L33">  <span class="kw">for</span> p <span class="kw">in</span> set {</span>
-<span id="tests-c84-surface-loft-L34">    <span class="kw">if</span> p == name { <span class="kw">return</span> <span class="kw">true</span>; }</span>
-<span id="tests-c84-surface-loft-L35">  }</span>
-<span id="tests-c84-surface-loft-L36">  <span class="kw">false</span></span>
-<span id="tests-c84-surface-loft-L37">}</span>
-<span id="tests-c84-surface-loft-L38"></span>
-<span id="tests-c84-surface-loft-L39"><span class="kw">fn</span> <span class="fn-call">test_server_exports_only_transport_primitives</span>() {</span>
-<span id="tests-c84-surface-loft-L40">  outside = <span class="st">""</span>;</span>
-<span id="tests-c84-surface-loft-L41">  seen = <span class="nm">0</span>;</span>
-<span id="tests-c84-surface-loft-L42">  <span class="kw">for</span> l <span class="kw">in</span> <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"../src/server.loft"</span>).<span class="fn-call"><a href="stdlib-file-system.html">lines</a></span>() {</span>
-<span id="tests-c84-surface-loft-L43">    <span class="kw">for</span> kw <span class="kw">in</span> [<span class="st">"pub fn "</span>, <span class="st">"pub operator "</span>, <span class="st">"pub struct "</span>, <span class="st">"pub enum "</span>, <span class="st">"pub type "</span>] {</span>
-<span id="tests-c84-surface-loft-L44">      <span class="kw">if</span> l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(kw) {</span>
-<span id="tests-c84-surface-loft-L45">        rest = l[<span class="bi"><a href="stdlib-text.html">len</a></span>(kw)..];</span>
-<span id="tests-c84-surface-loft-L46">        stop = <span class="bi"><a href="stdlib-text.html">len</a></span>(rest);</span>
-<span id="tests-c84-surface-loft-L47">        <span class="kw">for</span> c <span class="kw">in</span> [<span class="st">"("</span>, <span class="st">" "</span>, <span class="st">"&lt;"</span>, <span class="st">"{{"</span>, <span class="st">";"</span>] {</span>
-<span id="tests-c84-surface-loft-L48">          at = rest.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(c) ?? stop;</span>
-<span id="tests-c84-surface-loft-L49">          <span class="kw">if</span> at &lt; stop { stop = at; }</span>
-<span id="tests-c84-surface-loft-L50">        }</span>
-<span id="tests-c84-surface-loft-L51">        name = rest[..stop];</span>
-<span id="tests-c84-surface-loft-L52">        seen += <span class="nm">1</span>;</span>
-<span id="tests-c84-surface-loft-L53">        <span class="kw">if</span> !<span class="fn-call">primitive</span>(name) { outside += <span class="st">" {name}"</span>; }</span>
-<span id="tests-c84-surface-loft-L54">      }</span>
-<span id="tests-c84-surface-loft-L55">    }</span>
-<span id="tests-c84-surface-loft-L56">  }</span>
-<span id="tests-c84-surface-loft-L57">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(seen &gt; <span class="nm">30</span>, <span class="st">"read the surface: {seen} public names in ../src/server.loft"</span>);</span>
-<span id="tests-c84-surface-loft-L58">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(</span>
-<span id="tests-c84-surface-loft-L59">    outside == <span class="st">""</span>,</span>
-<span id="tests-c84-surface-loft-L60">    <span class="st">"C84: `server` is transport primitives; these belong in a library above it (webapp, auth, acme):{outside}"</span></span>
-<span id="tests-c84-surface-loft-L61">  );</span>
-<span id="tests-c84-surface-loft-L62">}</span>
+<span id="tests-c84-surface-loft-L32">    <span class="cm">// Which origins' pages may open a WebSocket: answered in the handshake, before a client</span></span>
+<span id="tests-c84-surface-loft-L33">    <span class="cm">// exists and before any handler runs, so nothing above `server` can do it.  What a</span></span>
+<span id="tests-c84-surface-loft-L34">    <span class="cm">// client may DO once connected stays above.</span></span>
+<span id="tests-c84-surface-loft-L35">    <span class="st">"allow_origins"</span>,</span>
+<span id="tests-c84-surface-loft-L36">  ];</span>
+<span id="tests-c84-surface-loft-L37">  <span class="kw">for</span> p <span class="kw">in</span> set {</span>
+<span id="tests-c84-surface-loft-L38">    <span class="kw">if</span> p == name { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="tests-c84-surface-loft-L39">  }</span>
+<span id="tests-c84-surface-loft-L40">  <span class="kw">false</span></span>
+<span id="tests-c84-surface-loft-L41">}</span>
+<span id="tests-c84-surface-loft-L42"></span>
+<span id="tests-c84-surface-loft-L43"><span class="kw">fn</span> <span class="fn-call">test_server_exports_only_transport_primitives</span>() {</span>
+<span id="tests-c84-surface-loft-L44">  outside = <span class="st">""</span>;</span>
+<span id="tests-c84-surface-loft-L45">  seen = <span class="nm">0</span>;</span>
+<span id="tests-c84-surface-loft-L46">  <span class="kw">for</span> l <span class="kw">in</span> <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(<span class="st">"../src/server.loft"</span>).<span class="fn-call"><a href="stdlib-file-system.html">lines</a></span>() {</span>
+<span id="tests-c84-surface-loft-L47">    <span class="kw">for</span> kw <span class="kw">in</span> [<span class="st">"pub fn "</span>, <span class="st">"pub operator "</span>, <span class="st">"pub struct "</span>, <span class="st">"pub enum "</span>, <span class="st">"pub type "</span>] {</span>
+<span id="tests-c84-surface-loft-L48">      <span class="kw">if</span> l.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(kw) {</span>
+<span id="tests-c84-surface-loft-L49">        rest = l[<span class="bi"><a href="stdlib-text.html">len</a></span>(kw)..];</span>
+<span id="tests-c84-surface-loft-L50">        stop = <span class="bi"><a href="stdlib-text.html">len</a></span>(rest);</span>
+<span id="tests-c84-surface-loft-L51">        <span class="kw">for</span> c <span class="kw">in</span> [<span class="st">"("</span>, <span class="st">" "</span>, <span class="st">"&lt;"</span>, <span class="st">"{{"</span>, <span class="st">";"</span>] {</span>
+<span id="tests-c84-surface-loft-L52">          at = rest.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(c) ?? stop;</span>
+<span id="tests-c84-surface-loft-L53">          <span class="kw">if</span> at &lt; stop { stop = at; }</span>
+<span id="tests-c84-surface-loft-L54">        }</span>
+<span id="tests-c84-surface-loft-L55">        name = rest[..stop];</span>
+<span id="tests-c84-surface-loft-L56">        seen += <span class="nm">1</span>;</span>
+<span id="tests-c84-surface-loft-L57">        <span class="kw">if</span> !<span class="fn-call">primitive</span>(name) { outside += <span class="st">" {name}"</span>; }</span>
+<span id="tests-c84-surface-loft-L58">      }</span>
+<span id="tests-c84-surface-loft-L59">    }</span>
+<span id="tests-c84-surface-loft-L60">  }</span>
+<span id="tests-c84-surface-loft-L61">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(seen &gt; <span class="nm">30</span>, <span class="st">"read the surface: {seen} public names in ../src/server.loft"</span>);</span>
+<span id="tests-c84-surface-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(</span>
+<span id="tests-c84-surface-loft-L63">    outside == <span class="st">""</span>,</span>
+<span id="tests-c84-surface-loft-L64">    <span class="st">"C84: `server` is transport primitives; these belong in a library above it (webapp, auth, acme):{outside}"</span></span>
+<span id="tests-c84-surface-loft-L65">  );</span>
+<span id="tests-c84-surface-loft-L66">}</span>
 </code></pre>
 <h2 id="tests-server-loft">tests/server.loft</h2>
 <pre class="src"><code><span id="tests-server-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

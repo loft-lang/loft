@@ -156,7 +156,6 @@ src/parser/builtins.rs	ARC.md A4 (closed 2026-05-07) — `check_light_eligible` 
 src/parser/builtins.rs	ARC.md A4 (closed 2026-05-07) — `n_parallel_for_light` was
 src/parser/builtins.rs	`collect_callees`) were removed when the light Concat path
 src/parser/builtins.rs	offset-ref coercion sub-references `payload` (NOT S's first field, which is no longer
-src/parser/builtins.rs	store: it used to read empty (silent-wrong) or, mis-ordered, slot-panic at
 src/parser/collections.rs	(parser/collections.rs:1492-1499) converts to false
 src/parser/collections.rs	@P305 — `coll[key] = value` insert-or-replace for a KEYED
 src/parser/collections.rs	@P308 — a KEYED-collection FIELD whole-assignment `s.h = expr`
@@ -281,7 +280,6 @@ src/parser/definitions.rs	Plan-22 phase 02d-iii.e — ACTIVATE the type
 src/parser/definitions.rs	`capture_context`, so phase 02c's auto-Reference
 src/parser/definitions.rs	de-globalize lands (step 4), when def_nr no longer keys variants.
 src/parser/definitions.rs	explicit `par_to_vec(...)` (planned phase 11).
-src/parser/definitions.rs	plan-15 matrix CLOSED `vector<capturing fn>`; a struct
 src/parser/definitions.rs	single-payload-refactor.md § "DESIGN DECISION (2026-06-20)".)
 src/parser/expressions.rs	(objects.rs:1306-1361).
 src/parser/expressions.rs	- @P292: when rhs later goes out of scope its storage is freed → v
@@ -505,23 +503,6 @@ src/scopes/free_vars.rs	empty / garbage bytes. See PROBLEMS.md @P329.
 src/scopes/inline_returns.rs	@P297 — a USER struct-returning call (`n_*` with a body) passed
 src/scopes/inline_returns.rs	@P393 (t9) — a loft-source fn OR `t_` method returning an OWNED vector
 src/scopes/inline_returns.rs	pitfall `scan_set` was patched for under @P198 (`value.unspan()`).
-src/scopes/par_safety.rs	Currently no production caller — phase 5b' wires this in place
-src/scopes/par_safety.rs	Plan-06 phase 5b minimal — purity-driven `is_par_safe` classifier.
-src/scopes/par_safety.rs	Plan-06 phase 5d (DESIGN.md D8 diagnostic shapes) — explains
-src/scopes/par_safety.rs	Plan-06 phase 5e — monotonic fixed-point over the call graph.
-src/scopes/par_safety.rs	Used by phase 5b proper's codegen integration: when
-src/scopes/par_safety.rs	trick — phase 5e replaces with proper monotonic fixed-point).
-src/scopes/par_safety.rs	── Plan-06 phase 5b — par-safety analyser (DESIGN.md D8) ────────────────────
-src/scopes/par_safety.rs	── Plan-06 phase 5d — par-safety diagnostic helpers (DESIGN.md D8) ──────────
-src/scopes/par_safety.rs	── Plan-06 phase 5e — fixed-point par-safety (DESIGN.md D8 phase 5e) ────────
-src/scopes/par_writes.rs	ARC.md A4 (closed 2026-05-07) — `parallel_for_light` was
-src/scopes/par_writes.rs	Plan-06 phase 5b' G5 — calling a ParentWrite stdlib fn
-src/scopes/par_writes.rs	Plan-06 phase 5b' G5 — for a `ParentWrite` callee, treat the
-src/scopes/par_writes.rs	Plan-06 phase 5b' G5 — heap-typed return values are passed
-src/scopes/par_writes.rs	Plan-06 phase 5b' — DEEP parent-write check for par() workers.
-src/scopes/par_writes.rs	Plan-06 phase 5b' — precise shallow par-safety check.
-src/scopes/par_writes.rs	direct calls are checked. Plan-06 phase 5b' (eventual)
-src/scopes/par_writes.rs	── Plan-06 phase 5b' shallow check (precise, no false positives) ────────────
 src/scopes/reshape_refusals.rs	runs (maker, 2026-08-05). It is the rustc bargain in loft's spelling: where rustc refuses
 src/scopes/scan_set.rs	11 sites used to re-derive (A.3): a callee with a ref param that
 src/scopes/scan_set.rs	EXCEPTION (@P302): keyed collections — `s = []` lowers to
@@ -586,8 +567,6 @@ src/state/mod.rs	@P294: the frame-snapshot copy + the Created-status zone
 src/state/mod.rs	@P317 — aggregate leaked stores BY TYPE, most-leaked first, so the
 src/state/mod.rs	@P356 — record a RECOVERABLE fault (out-of-bounds / negative vector
 src/state/mod.rs	@PLAN49 T1 — runtime phase breadcrumb. One call per
-src/state/mod.rs	@PLAN53 cluster 2 / 2h: copy the input bytes as ONE CONTIGUOUS chunk.
-src/state/mod.rs	@PLAN53 cluster 2 / 2i: the worker body's frame reserves the tuple arg
 src/state/mod.rs	@PLAN53 cluster 2 / S4 (2a): codegen lays the return slot at a STEPPED span
 src/state/mod.rs	@PLAN53 cluster 2 / S4 (R4): push the value_size zero bytes as
 src/state/mod.rs	@PLAN53 cluster 2 / S4 — alignment invariant guard. In aligned
@@ -600,7 +579,6 @@ src/state/mod.rs	@PLAN53 cluster 2 / S4: the returned value sits at the LOW end 
 src/state/mod.rs	@PLAN53 cluster 2 / S4: the value slid to `base` occupies a stepped slot.
 src/state/mod.rs	@PLAN53 cluster 2 / S4: the value's footprint on the stack is its
 src/state/mod.rs	@PLAN53 cluster 2 / S4: the yielded value sits in a stepped slot at TOS.
-src/state/mod.rs	@PLAN53 cluster 2: the worker's `copy_result`/`fn_return` advanced TOS by
 src/state/mod.rs	@PLAN53 cluster-1 Miri finding) — write through the unaligned
 src/state/mod.rs	@PLAN59: the entry fn may carry hidden heap return-buffer attrs
 src/state/mod.rs	@PLN118 arc B refinement — a stale read DURING a record deep-copy is the
@@ -620,10 +598,6 @@ src/state/mod.rs	@PLN140 arc C — the op at `pc` allocated `stores` stores; han
 src/state/mod.rs	@PLN140 arc C — the op just ran; if it took stores, record the path
 src/state/mod.rs	@PLN18 phase 02 — tier-0 live reload: a counter-gated poll so a file
 src/state/mod.rs	PKG.1: Replace a previously registered function (e.g. a stub) with a
-src/state/mod.rs	Plan-06 phase 1 G2 — primitive-input worker dispatch.
-src/state/mod.rs	Plan-06 phase 1 G3 — text-input worker dispatch.
-src/state/mod.rs	Plan-06 phase 1 G4 — variable-width-return worker dispatch.
-src/state/mod.rs	Plan-06 phase 4d.A — wide-inline-input worker dispatch.
 src/state/mod.rs	Plan-07 phase 1 step 1.20 / phase 3 — publish source_spans
 src/state/mod.rs	Plan-07 phase 4 step 4.1 — raise a typed runtime error from a
 src/state/mod.rs	Plan-07 phase 4 step 4.6 — bounds-checked variant of

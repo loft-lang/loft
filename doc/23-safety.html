@@ -185,8 +185,8 @@
 <p>A guarded arm like <code>Red if cond =&gt; ...</code> does not count as handling the <code>Red</code> variant because the guard can fail at runtime. Even if every variant has a guarded arm, you still need a wildcard <code>_</code> or an unguarded arm so the compiler knows every case is covered.</p>
 <h2 id="a-parameter-shares-a-bind-copies">A parameter shares; a bind copies</h2>
 <p>A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs <code>&amp;</code>.</p>
-<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> inside a plain parameter gives that function a different vector and leaves the caller's alone; through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
-<p>A plain BIND is the opposite, and the pair is what catches people: <code>d = self.data</code> COPIES, so <code>d += [x]</code> leaves <code>self.data</code> at its old length. Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.</p>
+<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags <code>warning[never-read]</code> and <code>warning[dead-assignment]</code>); through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
+<p>A plain BIND is the opposite, and the pair is what catches people: <code>d = self.data</code> COPIES, so <code>d += [x]</code> leaves <code>self.data</code> at its old length (and mutating that copy without reading it back triggers <code>warning[lost-write]</code>). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.</p>
 <pre><code>  shared = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">appended_by_callee</span>(shared);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(shared) == <span class="nm">4</span>, <span class="st">"a plain parameter grew the CALLER's vector: {len(shared)}"</span>);
@@ -210,8 +210,6 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(tile.palette_pick == -<span class="nm">1</span>, <span class="st">"a declared default answers instead: {tile.palette_pick}"</span>);</code></pre>
 <h2 id="a-field-only-some-variants-declare-answers-null-on-the-others">A field only some variants declare answers null on the others</h2>
 <p>Enum payloads are named fields you read straight — <code>shape.radius</code>. Where every variant declares the same name and type it is ONE slot and each variant reads its own value. Where only SOME declare it, a value of any other variant has no such field: the read answers null, although the field's type does not say it can, and a write to it is silently dropped. loft warns (<code>warning[variant-field-unchecked]</code>); bind the field in a <code>match</code> arm or an <code>is</code> test, which is per-variant and cannot reach the wrong one.</p>
-<h2 id="a-yield-inside-an-expression-runs-eagerly-on-native">A yield inside an expression runs eagerly on --native</h2>
-<p>A generator is suspended at each <code>yield</code> on both backends when the <code>yield</code> is a statement — in any loop, <code>if</code>, <code>match</code>, nested loop or beside a <code>continue</code>, for any yielded type.  A <code>yield</code> inside an expression is different when an operand before it could change while the generator is suspended, as in <code>s = s + { yield x; "b" }</code> with <code>s</code> a text.  On --native that loop runs to its end before the first value is handed out.  The values agree, the side effects do not, and an endless loop of that shape never hands out a value on --native: it runs until memory runs out.  Make the <code>yield</code> a statement of its own: <code>yield x; s = s + "b";</code>.</p>
 <h2 id="xor-is-not-exponentiation">XOR is <code>^</code>, not exponentiation</h2>
 <p>Unlike some languages where <code>^</code> means "power", in loft <code>^</code> is bitwise XOR. For exponentiation use the <code>**</code> operator (<code>2 ** 10 == 1024</code>, <code>2.0 ** 3.0 == 8.0</code>) or the <code>pow()</code> function. Watch one precedence footgun: a leading <code>-</code> binds TIGHTER than <code>**</code>, so <code>-x ** y</code> raises the NEGATED BASE. loft warns on the bare spelling; write the parentheses for whichever of the two you mean.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">0b1010</span>^<span class="nm">0b1100</span>) == <span class="nm">0b0110</span>, <span class="st">"^ is XOR"</span>);
@@ -509,13 +507,16 @@ fn main() {
   //
   // `&amp;` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` inside
   // a plain parameter gives that function a different vector and leaves the
-  // caller's alone; through a `&amp;vector&lt;T&gt;` the caller sees the new vector.
-  // So `&amp;` means "I may replace this", not "I may add to it".
+  // caller's alone (when neither the incoming nor the replacement value is read,
+  // loft flags `warning[never-read]` and `warning[dead-assignment]`); through a
+  // `&amp;vector&lt;T&gt;` the caller sees the new vector. So `&amp;` means "I may replace
+  // this", not "I may add to it".
   //
   // A plain BIND is the opposite, and the pair is what catches people:
   // `d = self.data` COPIES, so `d += [x]` leaves `self.data` at its old
-  // length. Identical-looking lines, opposite outcomes, decided by whether the
-  // name came from a parameter or from an assignment.
+  // length (and mutating that copy without reading it back triggers
+  // `warning[lost-write]`). Identical-looking lines, opposite outcomes, decided
+  // by whether the name came from a parameter or from an assignment.
   shared = [1, 2, 3];
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
@@ -563,17 +564,6 @@ fn main() {
   // loft warns (`warning[variant-field-unchecked]`); bind the field in a
   // `match` arm or an `is` test, which is per-variant and cannot reach the
   // wrong one.
-
-  // ## A yield inside an expression runs eagerly on --native
-  // A generator is suspended at each `yield` on both backends when the `yield`
-  // is a statement — in any loop, `if`, `match`, nested loop or beside a
-  // `continue`, for any yielded type.  A `yield` inside an expression is
-  // different when an operand before it could change while the generator is
-  // suspended, as in `s = s + { yield x; "b" }` with `s` a text.  On --native
-  // that loop runs to its end before the first value is handed out.  The
-  // values agree, the side effects do not, and an endless loop of that shape
-  // never hands out a value on --native: it runs until memory runs out.  Make
-  // the `yield` a statement of its own: `yield x; s = s + "b";`.
 
   // ## XOR is `^`, not exponentiation
   // Unlike some languages where `^` means "power", in loft `^` is bitwise
