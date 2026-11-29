@@ -1374,10 +1374,13 @@ impl Run<'_> {
             }
             _ => {}
         }
+        let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if def.returned().heap_dep().is_none() && !fn_answer {
+            if bodied {
+                self.call_write_backs(&mut s, node, d, args);
+            }
             return Some((s, Val::null()));
         }
-        let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if !bodied {
             // An operator answering a reference answers one into its first argument's store;
             // a native's answer is not followed.
@@ -1444,10 +1447,9 @@ impl Run<'_> {
                 v.pts.insert(Pt::Null);
                 v.corr.clear();
                 v
-            } else if def.name() == "OpNullRefSentinel" {
-                // The null reference: no store.  Read as an operator answering into its
-                // (absent) first argument it was unknown, and every `-> S?` callee whose null
-                // arm spells it answered Unknown instead of Fresh.
+            } else if matches!(def.name(), "OpNullRefSentinel" | "OpSlotTag") {
+                // The null reference, or a tagged out-of-line field slot (`@PLN219`): neither
+                // names an independent store of its own.
                 Val::null()
             } else if def.name() == "OpCopyClosure" {
                 // A fn-ref copied out of a field is a copy (`(L-CapKeep)`): the closure record
@@ -1710,12 +1712,26 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALL_WRITE_BACK").is_some()) {
             return;
         }
-        let bracket = self
+        let mut kept_stores: BTreeSet<SKey> = self
             .call_bracket
             .as_ref()
             .filter(|(n, _)| *n == std::ptr::from_ref(node.unspan()) as usize)
             .map(|(_, p)| p.clone())
             .unwrap_or_default();
+        kept_stores.extend(
+            self.protected
+                .iter()
+                .flat_map(|p| Self::stores_of(&Self::pts(s, *p))),
+        );
+        let kept_params: BTreeSet<Pt> = self
+            .protected
+            .iter()
+            .flat_map(|p| {
+                Self::pts(s, *p)
+                    .into_iter()
+                    .filter(|pt| matches!(pt, Pt::Param(_) | Pt::Slot(..)))
+            })
+            .collect();
         for (i, a) in args.iter().enumerate() {
             let Value::Call(op, cargs) = a.unspan() else {
                 continue;
@@ -1726,16 +1742,37 @@ impl Run<'_> {
             let Some(Value::Var(w)) = cargs.first().map(Value::unspan) else {
                 continue;
             };
+            if is_slot_cell(self.data, self.d_nr, *w) {
+                continue;
+            }
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
                 continue;
             }
             // A write inside a branch happens on some runs: the caller's state after the call
             // is the join of the written one and the one that kept the old store (`join_arms`).
-            let kept = (write == WriteBack::Maybe).then(|| s.clone());
-            let gone: BTreeSet<SKey> = Self::stores_of(&Self::pts(s, *w))
+            let kept = matches!(write, WriteBack::Maybe | WriteBack::NullMaybe).then(|| s.clone());
+            let w_pts = Self::pts(s, *w);
+            if w_pts
+                .iter()
+                .any(|p| matches!(p, Pt::Param(_)) && !kept_params.contains(p))
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_PARAM_WRITE_BACK_END").is_some()
+                )
+            {
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!(
+                        "`{}` may be the caller's store, and the write-back through its `&` \
+                         argument releases it",
+                        self.var_name(*w)
+                    ),
+                );
+            }
+            let gone: BTreeSet<SKey> = Self::stores_of(&w_pts)
                 .into_iter()
-                .filter(|k| !bracket.contains(k))
+                .filter(|k| !kept_stores.contains(k))
                 .collect();
             if !gone.is_empty() {
                 self.end_only(
@@ -1746,11 +1783,15 @@ impl Run<'_> {
                     Some(&gone),
                 );
             }
-            let site = self.site(a, Origin::Call(d));
-            let k = Self::fresh(s, site);
-            let value = Val {
-                pts: [Pt::Store(k)].into(),
-                corr: [k].into(),
+            let value = if matches!(write, WriteBack::NullAlways | WriteBack::NullMaybe) {
+                Val::null()
+            } else {
+                let site = self.site(a, Origin::Call(d));
+                let k = Self::fresh(s, site);
+                Val {
+                    pts: [Pt::Store(k)].into(),
+                    corr: [k].into(),
+                }
             };
             self.bind(s, *w, &value);
             if let Some(kept) = kept {
@@ -1760,26 +1801,57 @@ impl Run<'_> {
     }
 }
 
+/// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
+fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
+    data.def(d_nr).code.any_node(&mut |n| {
+        matches!(n.unspan(), Value::Set(v, rhs) if *v == w
+            && matches!(rhs.unspan(), Value::Call(op, _) if data.def(*op).name() == "OpSlotTag"))
+    })
+}
+
 /// Does `d` write a FRESH value through its `i`-th parameter, a `&` link to a store, on every
 /// path — a whole write (`p = P { … }`) at the top level of its body?  The code generator
 /// releases the store the parameter displaced there (`@FR-F-ParamRef`).  A write inside a
 /// branch or a loop, or of a value the function does not own, answers no: the caller then
 /// keeps reading what its variable held, which can only keep a finding.
-/// How a callee writes a fresh value through a `&` parameter: never, on every path (a
-/// top-level whole write), or on some paths (a whole write inside a branch).
+/// How a callee writes a whole value through a `&` parameter: never, fresh on every/some paths,
+/// or null (`p = null`) on every/some paths.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteBack {
     None,
     Always,
     Maybe,
+    NullAlways,
+    NullMaybe,
+}
+
+fn is_null_write_rhs(data: &Data, rhs: &Value) -> bool {
+    match rhs.unspan() {
+        Value::Null => true,
+        Value::Call(c, args) if args.is_empty() => {
+            matches!(
+                data.def(*c).name(),
+                "OpNullRefSentinel" | "OpConvRefFromNull"
+            )
+        }
+        _ => false,
+    }
 }
 
 /// [`writes_back_fresh`] for the top level, and the same write found inside an `if` arm for
 /// `Maybe` (`LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1` reads such a write as none).  A write inside a
 /// loop body counts as `Maybe` too: the loop may run no pass.
 fn write_back_of(data: &Data, d: u32, i: usize) -> WriteBack {
-    if writes_back_fresh(data, d, i) {
-        return WriteBack::Always;
+    write_back_of_depth(data, d, i, 0)
+}
+
+fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
+    if depth >= 8 || (d as usize) >= data.definitions.len() {
+        return WriteBack::None;
+    }
+    let top = top_write_back_depth(data, d, i, depth);
+    if top != WriteBack::None {
+        return top;
     }
     if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BRANCH_WRITE_BACK").is_some()) {
         return WriteBack::None;
@@ -1791,8 +1863,16 @@ fn write_back_of(data: &Data, d: u32, i: usize) -> WriteBack {
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    if def.code.any_node(&mut |n| fresh_write_of(data, d, p, n)) {
+    if def
+        .code
+        .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, false))
+    {
         WriteBack::Maybe
+    } else if def
+        .code
+        .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, true))
+    {
+        WriteBack::NullMaybe
     } else {
         WriteBack::None
     }
@@ -1815,49 +1895,103 @@ fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
         || crate::data::is_keyed(inner.base())
 }
 
-/// Is `op` a whole write of a value `d` owns through parameter `p`?
-fn fresh_write_of(data: &Data, d: u32, p: u16, op: &Value) -> bool {
-    matches!(op.unspan(), Value::Set(v, rhs) if *v == p
-    && !matches!(rhs.unspan(), Value::Call(c, _)
-        if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
-    && matches!(
-        crate::use_analysis::ownership_of(data, d, rhs),
-        crate::use_analysis::Own::Owned
-    ))
+/// Is `op` a whole write of a value `d` owns (or null when `null_rhs`) through parameter `p`,
+/// or a forwarded `&` call that writes one?
+fn fresh_write_or_forward(
+    data: &Data,
+    d: u32,
+    p: u16,
+    op: &Value,
+    depth: u8,
+    null_rhs: bool,
+) -> bool {
+    if let Value::Set(v, rhs) = op.unspan()
+        && *v == p
+        && !matches!(rhs.unspan(), Value::Call(c, _)
+            if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
+    {
+        let is_null = is_null_write_rhs(data, rhs);
+        if null_rhs {
+            if is_null {
+                return true;
+            }
+        } else if !is_null
+            && matches!(
+                crate::use_analysis::ownership_of(data, d, rhs),
+                crate::use_analysis::Own::Owned
+            )
+        {
+            return true;
+        }
+    }
+    if let Value::Call(callee, args) = op.unspan()
+        && (*callee as usize) < data.definitions.len()
+        && !matches!(data.def(*callee).code.unspan(), Value::Null)
+        && !data.def(*callee).name().starts_with("Op")
+    {
+        return args.iter().enumerate().any(|(j, a)| {
+            matches!(a.unspan(), Value::Var(v) if *v == p) && {
+                let inner = write_back_of_depth(data, *callee, j, depth + 1);
+                if null_rhs {
+                    matches!(inner, WriteBack::NullAlways | WriteBack::NullMaybe)
+                } else {
+                    matches!(inner, WriteBack::Always | WriteBack::Maybe)
+                }
+            }
+        });
+    }
+    false
 }
 
-fn writes_back_fresh(data: &Data, d: u32, i: usize) -> bool {
+fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     let def = data.def(d);
-    let vars = &def.variables;
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
-        return false;
+        return WriteBack::None;
     };
-    if !vars.is_argument(p) {
-        return false;
-    }
-    let crate::data::Type::RefVar(inner) = vars.tp(p).base() else {
-        return false;
-    };
-    if !(inner.heap_def_nr().is_some()
-        || matches!(
-            inner.base(),
-            crate::data::Type::Vector(..) | crate::data::Type::Enum(_, true, _)
-        )
-        || crate::data::is_keyed(inner.base()))
-    {
-        return false;
+    if !fresh_write_target(data, d, p) {
+        return WriteBack::None;
     }
     let ops = match def.code.unspan() {
         Value::Block(b) => &b.operators,
-        _ => return false,
+        _ => return WriteBack::None,
     };
-    ops.iter().any(|op| {
-        matches!(op.unspan(), Value::Set(v, rhs) if *v == p
-        && !matches!(rhs.unspan(), Value::Call(c, _)
-            if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
-        && matches!(
-            crate::use_analysis::ownership_of(data, d, rhs),
-            crate::use_analysis::Own::Owned
-        ))
-    })
+    let mut saw_null = false;
+    for op in ops {
+        if let Value::Set(v, rhs) = op.unspan()
+            && *v == p
+            && !matches!(rhs.unspan(), Value::Call(c, _)
+                if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
+        {
+            if is_null_write_rhs(data, rhs) {
+                saw_null = true;
+                continue;
+            }
+            if matches!(
+                crate::use_analysis::ownership_of(data, d, rhs),
+                crate::use_analysis::Own::Owned
+            ) {
+                return WriteBack::Always;
+            }
+        }
+        if let Value::Call(callee, args) = op.unspan()
+            && (*callee as usize) < data.definitions.len()
+            && !matches!(data.def(*callee).code.unspan(), Value::Null)
+            && !data.def(*callee).name().starts_with("Op")
+        {
+            for (j, a) in args.iter().enumerate() {
+                if matches!(a.unspan(), Value::Var(v) if *v == p) {
+                    match write_back_of_depth(data, *callee, j, depth + 1) {
+                        WriteBack::Always => return WriteBack::Always,
+                        WriteBack::NullAlways => saw_null = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if saw_null {
+        WriteBack::NullAlways
+    } else {
+        WriteBack::None
+    }
 }

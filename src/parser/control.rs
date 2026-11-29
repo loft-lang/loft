@@ -9398,10 +9398,24 @@ impl Parser {
         for op in ops {
             ViewWalk::collect_sets(op, &mut sets);
         }
+        let rebound = ViewWalk::amp_rebound_vars(ops, data);
+        let kept_xs: Vec<u16> = xs
+            .iter()
+            .copied()
+            .filter(|x| {
+                !rebound.contains(x)
+                    && !sets
+                        .iter()
+                        .any(|(v, rhs)| v == x && !matches!(rhs.unspan(), Value::Null))
+            })
+            .collect();
+        if kept_xs.is_empty() {
+            return false;
+        }
         let w = ViewWalk {
             data,
             sets: &sets,
-            xs,
+            xs: &kept_xs,
             self_d,
             assumed: &[],
             whole_bind_views,
@@ -19164,6 +19178,50 @@ impl<'a> ViewWalk<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Variables passed via `OpCreateStack(Var(v))` to a `&` callee that rebinds that parameter
+    /// to an owned store (`@FR-F-ParamRebind`): such a parameter no longer views its entry store
+    /// on every path.
+    fn amp_rebound_vars(ops: &[Value], data: &crate::data::Data) -> Vec<u16> {
+        fn walk(
+            n: &Value,
+            data: &crate::data::Data,
+            cs: u32,
+            cache: &mut std::collections::HashMap<u32, Vec<bool>>,
+            out: &mut Vec<u16>,
+        ) {
+            if let Value::Call(callee, args) = n.unspan()
+                && (*callee as usize) < data.definitions.len()
+            {
+                for (i, a) in args.iter().enumerate() {
+                    if let Value::Call(op, cargs) = a.unspan()
+                        && *op == cs
+                        && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
+                        && !out.contains(v)
+                        && data
+                            .def(*callee)
+                            .attributes
+                            .get(i)
+                            .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                        && crate::parser::callee_param_rebinds_owned(*callee, data, cache)
+                            .get(i)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        out.push(*v);
+                    }
+                }
+            }
+            n.for_each_child(&mut |c| walk(c, data, cs, cache, out));
+        }
+        let cs = data.def_nr("OpCreateStack");
+        let mut cache = std::collections::HashMap::new();
+        let mut out = Vec::new();
+        for op in ops {
+            walk(op, data, cs, &mut cache, &mut out);
+        }
+        out
     }
 
     /// Does local `y`, through projections and self calls alone, still view one of `xs`?

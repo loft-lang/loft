@@ -5268,3 +5268,13 @@ pub fn hosted_planted() -> bool {
 pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
 }
+
+/// `LOFT_NO_AMP_PARAM_WITNESS=1` — leave a plain heap parameter handed to a `&` callee whose
+/// write-back body was not yet resolved at parse time (an interface method stub in a bounded
+/// generic, a callee declared below its caller) without its entry witness (`@FR-F-ParamRebind`,
+/// `@FR-G-Mono`, loft#2702).
+#[must_use]
+pub fn amp_param_rebind_witness() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_AMP_PARAM_WITNESS"))
+}

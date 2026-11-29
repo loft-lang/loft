@@ -401,6 +401,27 @@ pub(super) fn run_scan_phase(
         scopes.var_order.push(w);
         scopes.view_rebind.insert(v, w);
     }
+    // loft#2702 / `@FR-F-ParamRebind` / `@FR-G-Mono` — a plain heap PARAMETER handed to a `&`
+    // callee whose body was not yet settled when the call was parsed (an interface method stub
+    // in a bounded generic, or a callee declared below its caller).  By now every monomorph and
+    // pass-2 body is final, so `callee_param_rebinds_owned` sees the write-back and gives the
+    // parameter the entry witness its concrete parse-time twin gets (`LOFT_NO_AMP_PARAM_WITNESS=1`
+    // leaves it unwitnessed).
+    let mut late_param_rebinds: Vec<(u16, u16)> = Vec::new();
+    if crate::keys::amp_param_rebind_witness() {
+        for p in amp_rebind_params(orig_code, &function, data, d_nr) {
+            let name = format!("__prb_{}", function.name(p));
+            let tp = function.tp(p).without_deps();
+            let w = function.add_temp_var(&name, &tp);
+            function.depend(w, w);
+            function.set_skip_free(w);
+            function.mark_inline_ref(w);
+            function.set_rebind_orig(p, w);
+            scopes.var_scope.insert(w, 0);
+            scopes.var_order.push(w);
+            late_param_rebinds.push((p, w));
+        }
+    }
     // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` PARAMETER is re-pointed to (`slot =
     // &slot.left` names the field through a compiler-made cell, `Parser::repoint_slot_param`)
     // is read through the parameter for the rest of the call, where its own name is not
@@ -619,6 +640,20 @@ pub(super) fn run_scan_phase(
     // loft#2145 — each view snapshot is taken right after the local's one bind, and starts at
     // the sentinel like an owner witness, so an exit reached before the bind compares the
     // local with nothing it could be.
+    if !late_param_rebinds.is_empty()
+        && let Some(bl) = body_block_mut(&mut code)
+    {
+        for &(p, w) in late_param_rebinds.iter().rev() {
+            bl.operators.insert(
+                0,
+                Value::Call(data.def_nr("OpPutRef"), vec![Value::Var(w), Value::Var(p)]),
+            );
+            bl.operators.insert(
+                0,
+                v_set(w, Value::Call(data.def_nr("OpNullRefSentinel"), vec![])),
+            );
+        }
+    }
     if !scopes.view_rebind.is_empty() {
         let mut pairs: Vec<(u16, u16)> = scopes.view_rebind.iter().map(|(&v, &w)| (v, w)).collect();
         pairs.sort_unstable();
@@ -1153,6 +1188,65 @@ fn view_rebind_locals(
         .collect();
     out.sort_unstable();
     out
+}
+
+/// `@FR-F-ParamRebind`, `@FR-G-Mono` — the plain heap parameters of `d_nr` handed via
+/// `OpCreateStack(Var(v))` to a `&` callee whose body rebinds that parameter to an owned store,
+/// where the parser did not yet mint `rebind_orig(v)` (loft#2702).
+fn amp_rebind_params(code: &Value, function: &Function, data: &Data, d_nr: u32) -> Vec<u16> {
+    struct Walk<'a> {
+        data: &'a Data,
+        function: &'a Function,
+        d_nr: u32,
+        create_stack: u32,
+        cache: std::collections::HashMap<u32, Vec<bool>>,
+        out: Vec<u16>,
+    }
+    fn is_hidden(data: &Data, function: &Function, d_nr: u32, v: u16) -> bool {
+        data.def(d_nr)
+            .attributes()
+            .iter()
+            .any(|a| a.hidden && function.var(&a.name) == v)
+    }
+    fn walk(n: &Value, w: &mut Walk) {
+        if let Value::Call(callee, args) = n.unspan() {
+            for (i, a) in args.iter().enumerate() {
+                if let Value::Call(cs, cargs) = a.unspan()
+                    && *cs == w.create_stack
+                    && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
+                    && !w.out.contains(v)
+                    && w.function.is_argument(*v)
+                    && !matches!(w.function.tp(*v).base(), Type::RefVar(_))
+                    && !w.function.is_compiler_generated(*v)
+                    && w.function.rebind_orig(*v).is_none()
+                    && !is_hidden(w.data, w.function, w.d_nr, *v)
+                    && w.data
+                        .def(*callee)
+                        .attributes()
+                        .get(i)
+                        .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                    && crate::parser::callee_param_rebinds_owned(*callee, w.data, &mut w.cache)
+                        .get(i)
+                        .copied()
+                        .unwrap_or(false)
+                {
+                    w.out.push(*v);
+                }
+            }
+        }
+        n.for_each_child(&mut |c| walk(c, w));
+    }
+    let mut w = Walk {
+        data,
+        function,
+        d_nr,
+        create_stack: data.def_nr("OpCreateStack"),
+        cache: std::collections::HashMap::new(),
+        out: Vec::new(),
+    };
+    walk(code, &mut w);
+    w.out.sort_unstable();
+    w.out
 }
 
 /// Is `v`'s bind a statement of some block (not nested inside an expression)?

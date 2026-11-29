@@ -345,6 +345,12 @@ an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift m
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
 span in place, and the record the callee minted is owned by nobody, one per evaluation.
 Guards `loft-suite/rules/ownership/O-Derived/`.
+A plain heap parameter handed to a `&` callee whose write-back body settles after the call site
+is parsed — an interface `&Self` method in a bounded generic, or a `&` callee declared below its
+caller — receives its entry witness in `scopes::check` (`@FR-F-ParamRebind`, `@FR-G-Mono`,
+loft#2702); **`LOFT_NO_AMP_PARAM_WITNESS=1`** leaves the parameter unwitnessed, so the callee's <!-- doc-lint: ok -->
+write-back releases the caller's store and the rebound store has no exit free.  Guards
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
