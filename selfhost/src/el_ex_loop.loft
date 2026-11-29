@@ -502,7 +502,7 @@ pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, 
     // (`rebind_after_block`), which is not carried: refused by name.  A member is marked by a
     // `<name>#member` entry, which the stored table keeps across the passes as it keeps `#bind`.
     held = vars.names[nm];
-    if nm != "_" && held != null && vars.names["{el_vars::name_of(vars, held!.nr)}#member"] == null {
+    if nm != "_" && held != null && !vars.loop_vars.contains(held!.nr) && vars.names["{el_vars::name_of(vars, held!.nr)}#member"] == null {
       el::refuse(e, "a destructured member reusing an earlier binding's name: {nm}");
       return [];
     }

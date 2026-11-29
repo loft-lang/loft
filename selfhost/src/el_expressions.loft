@@ -3111,13 +3111,22 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
   }
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
   if !e.first_pass {
-    bl.result = [el_types::with_deps(el_types::without_deps(ret), ps)];
+    rres = [el_types::with_deps(el_types::without_deps(ret), ps)];
     // (An arm ending in a VARIANT literal is typed as the result's enum, as the join types it —
     // the literal's own block keeps its variant.)
     // (An `if` tail's arms as its join reads them, `if_enum_arms`.)
     if el_types::struct_enum_def(ret) >= 0 {
       pet = el_types::without_deps(el_types::base(ret));
-      bl.operators[-1] = el_ir::respan(bl.operators[-1], match el_ir::unspan(bl.operators[-1]) { NdIf { cond: _ } => if_enum_arms(e, el_ir::unspan(bl.operators[-1]), pet), _ => enum_arms(e, el_ir::unspan(bl.operators[-1]), pet) });
+      nops = [for op in bl.operators {
+        if op#index == len(bl.operators) - 1 {
+          el_ir::respan(op, match el_ir::unspan(op) { NdIf { cond: _ } => if_enum_arms(e, el_ir::unspan(op), pet), _ => enum_arms(e, el_ir::unspan(op), pet) })
+        } else {
+          op
+        }
+      }];
+      bl = ir::Block { name: bl.name, operators: nops, result: rres, scope: bl.scope, var_size: bl.var_size };
+    } else {
+      bl.result = rres;
     }
   }
   ir::NdBlock { block: [bl] }
@@ -3138,8 +3147,14 @@ fn if_enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
         NdBlock { block: fb } => {
           fbl = fb[0];
           if fbl.name == "block" && len(fbl.operators) > 0 && el_ir::unspan(fbl.operators[-1]!) is NdIf {
-            fbl.operators[-1] = el_ir::respan(fbl.operators[-1]!, if_enum_arms(e, el_ir::unspan(fbl.operators[-1]!), et));
-            ir::NdBlock { block: [fbl] }
+            fnops = [for fop in fbl.operators {
+              if fop#index == len(fbl.operators) - 1 {
+                el_ir::respan(fop, if_enum_arms(e, el_ir::unspan(fop), et))
+              } else {
+                fop
+              }
+            }];
+            ir::NdBlock { block: [ir::Block { name: fbl.name, operators: fnops, result: fbl.result, scope: fbl.scope, var_size: fbl.var_size }] }
           } else { f }
         },
         _ => f
@@ -3157,26 +3172,28 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: enum_arms(e, t, et), f: enum_arms(e, f, et) },
     NdBlock { block } => {
       b = block[0];
-      if b.name == "Object" || b.name == "EnumUnitLit" || len(b.operators) == 0 {
-        return n;
-      }
       vd = match el_types::base(b.result[0] ?? ir::TyVoid) { TyReference { n: rn } => rn, _ => -1 };
       // (A `match` arm whose value IS the variant literal keeps that variant — Rust's
       // `match_arm` block is `ref(NdInt)` beside a sibling answering the enum; one whose value is
       // a block ending in the literal (`NBlk { ops } => { …; NBlk { ops: o2 } }`) joins to the
       // enum as an `if`'s arms do.)
-      if b.name == "match_arm" && match el_ir::unspan(b.operators[-1]!) { NdBlock { block: mlb } => mlb[0].name == "Object", _ => false } {
-        return n;
+      is_match_obj = b.name == "match_arm" && len(b.operators) > 0 && match el_ir::unspan(b.operators[-1]!) { NdBlock { block: mlb } => mlb[0].name == "Object", _ => false };
+      keep = b.name == "Object" || b.name == "EnumUnitLit" || len(b.operators) == 0 || is_match_obj;
+      retype = !keep && vd >= 0 && el::def(e, vd).def_type == el::DT_ENUM_VALUE;
+      recurse = !keep && (b.name == "scalar_match" || retype);
+      if !recurse {
+        n
+      } else {
+        nops = [for op in b.operators {
+          if op#index == len(b.operators) - 1 {
+            enum_arms(e, op, et)
+          } else {
+            op
+          }
+        }];
+        nres = if retype { [et] } else { b.result };
+        ir::NdBlock { block: [ir::Block { name: b.name, operators: nops, result: nres, scope: b.scope, var_size: b.var_size }] }
       }
-      if b.name == "scalar_match" {
-        b.operators[-1] = enum_arms(e, b.operators[-1]!, et);
-        return ir::NdBlock { block: [b] };
-      }
-      if vd >= 0 && el::def(e, vd).def_type == el::DT_ENUM_VALUE {
-        b.result = [et];
-        b.operators[-1] = enum_arms(e, b.operators[-1]!, et);
-      }
-      ir::NdBlock { block: [b] }
     },
     _ => n
   }

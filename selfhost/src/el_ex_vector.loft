@@ -2092,7 +2092,8 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     for p in parts {
       adopt += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
-    return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: vt });
+    atp = if el_ir::reads_var(a.code, dest) { el_types::with_deps(vt, el_types::deps(el_vars::tp(vars, dest))) } else { el_types::base(a.tp) };
+    return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }
   target = if dest >= 0 { dest } else { el_vars::create_unique(vars, "vec", vt) };
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });

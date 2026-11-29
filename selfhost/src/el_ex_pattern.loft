@@ -3568,9 +3568,22 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     at = ir::NdVar { n: elm };
     for x in xs {
       parts = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
-      if len(parts) != len(elems) || len(fs) != len(elems) {
+      if len(fs) != len(elems) {
         el::refuse(e, "a vector of tuples with an item that is no tuple literal");
         return refused_build();
+      }
+      if len(parts) != len(elems) {
+        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, x.code, x.tp, "tuple_elem_set");
+        if tes == null {
+          el::refuse(e, "a vector of tuples with an item that is no tuple literal");
+          return refused_build();
+        }
+        ls += [
+          el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+          tes!,
+          el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+        ];
+        continue;
       }
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       xts = match x.tp { TyTuple { elems: xe } => xe, _ => [] };

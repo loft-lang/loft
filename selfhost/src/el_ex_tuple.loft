@@ -581,7 +581,8 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return ex(ir::NdNull, rt);
       }
       kt = el::def(e, n).known_type;
-      if el::def(e, n).def_type != el::DT_STRUCT || kt == el_schema::NO_TYPE {
+      dtp = el::def(e, n).def_type;
+      if (dtp != el::DT_STRUCT && dtp != el::DT_ENUM_VALUE) || kt == el_schema::NO_TYPE {
         el::refuse(e, "a tuple member copy of a record of this kind");
         return null;
       }
