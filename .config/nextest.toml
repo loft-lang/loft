@@ -154,7 +154,7 @@ html-wasm-wide = { max-threads = 4 }
 # override, so every profile inherits it; the `test-group` overrides below still decide which
 # group a test runs in — threads-required counts against both the run and the group.
 [[profile.default.overrides]]
-filter = '(binary(native) & (test(/^native_scripts_[0-9]+$/) | test(=native_dir) | test(=native_reference) | test(=native_learn_loft_samples) | test(=native_comparisons) | test(=native_features) | test(=native_limits_at_full_size))) | (binary(ownership_drop_gate) & (test(/^every_cell_releases_each_resource_once_on_native_[0-9]+$/) | test(=every_cell_releases_each_resource_once_on_the_interpreter) | test(=the_census_names_the_copy_each_cell_makes) | test(=a_refused_cell_is_a_compile_error_and_a_once_cell_is_not) | test(=every_emitted_copy_of_a_droppable_has_a_lease_verdict))) | (binary(poison_claim) & test(=the_zero_on_claim_census_only_shrinks)) | (binary(features) & test(=features_examples_interpret))'
+filter = '(binary(native) & (test(/^native_scripts_[0-9]+$/) | test(=native_dir) | test(=native_reference) | test(=native_learn_loft_samples) | test(=native_comparisons) | test(=native_features) | test(=native_limits_at_full_size))) | (binary(ownership_drop_gate) & (test(/^every_cell_releases_each_resource_once_on_native_[0-9]+$/) | test(=every_cell_releases_each_resource_once_on_the_interpreter) | test(=the_census_names_the_copy_each_cell_makes) | test(=a_refused_cell_is_a_compile_error_and_a_once_cell_is_not) | test(=every_emitted_copy_of_a_droppable_has_a_lease_verdict))) | (binary(ownership_oracle) & (test(=records_lifetime_ratchet) | test(=records_clean_on_generated_fuzz_corpus))) | (binary(poison_claim) & test(=the_zero_on_claim_census_only_shrinks)) | (binary(features) & test(=features_examples_interpret))'
 threads-required = 8
 
 [[profile.default.overrides]]
@@ -177,7 +177,7 @@ filter = 'binary(native) + binary(n3_parity) + binary(n3_use_native)'
 test-group = 'heavy-wide'
 
 [[profile.default.overrides]]
-filter = 'binary(multiplayer_v2) + binary(multiplayer_v3) + binary(wasm_debug_relay)'
+filter = 'binary(multiplayer_v2) + binary(multiplayer_v3) + binary(wasm_debug_relay) + binary(viewer_markdown)'
 test-group = 'heavy-serial'
 
 # The gate's two passes (`make ci`, ci.yml's test step): the MAIN pass runs everything but the
@@ -257,7 +257,7 @@ slow-timeout     = { period = "600s", terminate-after = 1 }
 path = "junit.xml"
 
 [[profile.ci-victims.overrides]]
-filter = 'binary(multiplayer_v2) + binary(multiplayer_v3) + binary(wasm_debug_relay)'
+filter = 'binary(multiplayer_v2) + binary(multiplayer_v3) + binary(wasm_debug_relay) + binary(viewer_markdown)'
 test-group = 'heavy-serial'
 
 

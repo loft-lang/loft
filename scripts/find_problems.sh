@@ -32,6 +32,7 @@ export LOFT_NATIVE_BACKEND="${LOFT_NATIVE_BACKEND-c}"
 #
 # Usage:
 #   ./scripts/find_problems.sh                         # CURATED run+wait (~70s)
+#   ./scripts/find_problems.sh --preflight             # zero-compile static & audit checks (<2s)
 #   ./scripts/find_problems.sh --full                  # every test (~370s)
 #   ./scripts/find_problems.sh --subject store         # one subject (seconds)
 #   ./scripts/find_problems.sh --changed [ref]         # the subjects the diff touches
@@ -548,6 +549,92 @@ while [[ $# -gt 0 ]]; do
       un="$(unmatched_binaries | tr '\n' ' ')"
       [[ -n "${un// /}" ]] && { echo; echo "matched by no subject (still in the default run): $un"; }
       exit 0 ;;
+    --preflight)
+      # Zero-compile preflight (<2s): catches formatting, @FR-* citations, @FR-O-Proxy tags,
+      # optional_ratchet.json + QUALITY.md walker-audit rows, doc_lint, slot_matrix, and new
+      # guard receipts BEFORE paying a 45-60s test-binary compile.  Runs every check (--no-fail-fast).
+      shift
+      _pf_rc=0
+      echo "=== preflight (zero-compile static & audit gates) ==="
+      cargo fmt --check || _pf_rc=1
+      python3 "$REPO_ROOT/scripts/rule_tags.py" check || _pf_rc=1
+      python3 "$REPO_ROOT/scripts/o_proxy_check.py" || _pf_rc=1
+      python3 "$REPO_ROOT/scripts/ir_walker_audit.py" optional --check-ratchet || _pf_rc=1
+      python3 - "$REPO_ROOT" <<'PY' || _pf_rc=1
+import subprocess, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+doc_lines = (root / "doc/claude/QUALITY.md").read_text(encoding="utf-8").splitlines()
+checks = [
+    ("optional", "| opaque to a wrapped shape", 4, 3),
+    ("unspan", "| sites a `Span` hides the shape from", 3, 2),
+    ("spellings", "| functions ALSO handling the `TupleGet` spelling", 3, 1),
+]
+bad = False
+for mode, header_prefix, take_n, idx in checks:
+    out = subprocess.run(
+        ["python3", str(root / "scripts/ir_walker_audit.py"), mode],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    nums = []
+    for line in out.splitlines():
+        if ":" in line:
+            tail = line.rsplit(":", 1)[1].strip()
+            if tail.isdigit():
+                nums.append(int(tail))
+                if len(nums) == take_n:
+                    break
+    h = next((i for i, l in enumerate(doc_lines) if l.startswith(header_prefix)), None)
+    if h is None or h + 2 >= len(doc_lines):
+        print(f"QUALITY.md: missing table header `{header_prefix}`", file=sys.stderr)
+        bad = True
+        continue
+    cells = [
+        int(c.strip().strip("*"))
+        for c in doc_lines[h + 2].split("|")
+        if c.strip().strip("*").isdigit()
+    ]
+    if cells != [nums[idx]]:
+        print(
+            f"QUALITY.md `{mode}` row says {cells} while `ir_walker_audit.py {mode}` reports [{nums[idx]}] — update QUALITY.md",
+            file=sys.stderr,
+        )
+        bad = True
+
+# Check newly added / untracked tests/scripts/*.loft guards for @falsified-at: and HOLDS:
+added = set()
+for cmd in (
+    ["git", "diff", "--name-only", "--diff-filter=A", "HEAD", "--", "tests/scripts"],
+    ["git", "ls-files", "--others", "--exclude-standard", "tests/scripts"],
+):
+    res = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    for p in res.stdout.splitlines():
+        if p.endswith(".loft"):
+            added.add(p)
+for rel in sorted(added):
+    txt = (root / rel).read_text(encoding="utf-8", errors="replace")
+    if "@falsified-at:" not in txt:
+        print(f"{rel}: missing `// @falsified-at:` control receipt (`make falsify GUARD={rel}`)", file=sys.stderr)
+        bad = True
+    if "HOLDS:" not in txt:
+        print(f"{rel}: missing `// HOLDS:` scoring command", file=sys.stderr)
+        bad = True
+
+sys.exit(1 if bad else 0)
+PY
+      python3 "$REPO_ROOT/scripts/doc_lint.py" --since HEAD || _pf_rc=1
+      python3 "$REPO_ROOT/scripts/slot_matrix.py" check || _pf_rc=1
+      python3 "$REPO_ROOT/scripts/ci_shards.py" proof || _pf_rc=1
+      if [[ "$_pf_rc" -eq 0 ]]; then
+        echo "preflight: ok"
+      else
+        echo "preflight: FAILED (fix the static/audit items above before compiling test binaries)" >&2
+      fi
+      exit "$_pf_rc" ;;
     -h|--help)
       sed -n '/^# Usage:/,/^# The selection flags/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0 ;;

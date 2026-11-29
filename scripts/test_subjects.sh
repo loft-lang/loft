@@ -263,7 +263,11 @@ changed_filter() {
       tests/common/*|Cargo.toml|Cargo.lock|build.rs|.config/nextest.toml|loft-ffi/*|loft-ffi-*/*)
         wide="$p" ;;
       tests/scripts/*.loft|tests/docs/*.loft)
-        for b in wrap native ir_schema_roundtrip; do
+        # Run the interpreter (`wrap`) and C (`native`) corpus suites.  `ir_schema_roundtrip`
+        # is a 360 s `HEAVY_BINARIES` member that checks IR codec stability; an edit to the
+        # codec (`src/ir_store.rs`, `src/ir_read.rs`, `tests/ir_schema_roundtrip.rs`) still
+        # selects it, while adding a `.loft` regression script does not pay 6 min for it.
+        for b in wrap native; do
           [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
         done ;;
       tests/*.rs)
@@ -308,7 +312,17 @@ changed_filter() {
   done
   [[ ${#parts[@]} -gt 0 ]] || { echo "changed: nothing in the diff maps to a subject — running the curated set" >&2; return 1; }
   [[ -n "${subs// /}" ]] && echo "changed: subjects${subs% }" >&2
-  local joined
+  local joined d
   joined=$(IFS='+'; echo "${parts[*]}")
-  echo "${joined//+/ + }"
+  d="${BASH_SOURCE[0]%/*}"
+  [[ "$d" == "${BASH_SOURCE[0]}" ]] && d=.
+  # Keep the per-change exclusions `curated_filter` and `ci_test_filter.py` share:
+  # nightly-only `mod rust_writer` tests and the two dedicated-leg whole-stdlib round-trips
+  # (each ~136 s isolated; the cheap `tests_scripts_round_trip` canary still runs whenever
+  # `ir_schema_roundtrip` is selected).
+  local extra="and $(python3 "$d/ci_test_filter.py" nightly)"
+  if [[ "$seen" != *" ir_schema_roundtrip "* ]]; then
+    extra="$extra and not test(stdlib_load_compares_equal_to_fresh) and not test(stdlib_whole_data_round_trip)"
+  fi
+  echo "( ${joined//+/ + } ) $extra"
 }
