@@ -445,11 +445,9 @@ You've seen the language surface.  Pick one of:
 - **Debug a program** — `loft debug yourprog.loft:12` stops at line
   12 of your source; you read and change the live variables, then
   step ([DEBUG.md](claude/DEBUG.md)).  For the native backend,
-  `loft --native-debug yourprog.loft` compiles with DWARF debug info
-  for GDB / LLDB and keeps the generated Rust on disk.  Variable
-  names there are Rust-side (`var_x`); a `// loft:<file>:<line>`
-  comment above each function and statement maps the Rust back to
-  your source.
+  `loft --native-debug yourprog.loft` compiles through C at `-O0 -g`
+  with debug information naming your `.loft` source lines, so GDB or
+  LLDB steps through your source directly.
 - **Ask questions** — open an issue at
   <https://github.com/loft-lang/loft/issues>.
 

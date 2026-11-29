@@ -118,9 +118,21 @@ def repo_flags():
     return out or None
 
 
+# A command whose own flags are not `loft` CLI flags.  For `cargo run … -- <args>`,
+# flags after ` -- ` go to the binary and are checked when the binary is `loft`.
+FOREIGN_CMD = re.compile(
+    r"^\s*(?:\$\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*"
+    r"(?:cargo|rustc|rustup|git|gh|python3?|npm|vsce|code|apt|brew|curl|valgrind|gdb|lldb)\b"
+)
+CARGO_RUN_LOFT = re.compile(
+    r"^\s*(?:\$\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*cargo\s+run\b(?:(?!--\s).)*--\s+(.*)$"
+)
+
+
 def code_refs(lines):
     """`make <target>` and `--flag` referenced in CODE context (inline `..` or ```
-    fences) — prose like "make sense" is ignored, so resolution has no false hits."""
+    fences) — prose like "make sense" and foreign tool commands are ignored, so
+    resolution has no false hits."""
     targets, flags = set(), set()
     fenced = False
     for l in lines:
@@ -129,6 +141,11 @@ def code_refs(lines):
             continue
         for span in ([l] if fenced else CODE_SPAN.findall(l)):
             targets |= set(MAKE_CMD.findall(span))
+            if FOREIGN_CMD.match(span):
+                m = CARGO_RUN_LOFT.match(span)
+                if not m or "--bin" in span and "--bin loft" not in span:
+                    continue
+                span = m.group(1)
             flags |= set(re.findall(r"(--[a-z][\w-]+)", span))
     return targets, flags
 

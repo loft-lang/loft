@@ -13,7 +13,7 @@
 <p>Loft is a lightweight scripting language with null safety, built-in parallel execution, and a fast interpreter called <strong>loft</strong>. This page shows how to install loft and write your first program.</p>
 
 <h2 id="prerequisites">Prerequisites</h2>
-<p>Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means <strong>Rust 1.96 or later</strong> — the same version <code>--native</code> needs to compile your programs. Install it from <a href="https://rustup.rs">rustup.rs</a> if you do not already have it:</p>
+<p>Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means <strong>Rust 1.96 or later</strong>. Running a built <code>loft</code> needs no Rust at all — <code>--native</code> compiles through your system's C compiler. Install Rust from <a href="https://rustup.rs">rustup.rs</a> if you do not already have it:</p>
 <pre><code>curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh</code></pre>
 
 <h2 id="install-from-source">Install from source</h2>
@@ -70,29 +70,28 @@ make install-user</code></pre>
 <tr><td><code>--interpret</code></td><td>Interpret the program instead of compiling it — the other half of the choice loft makes for you</td></tr>
 <tr><td><code>--timeout N</code></td><td>Stop the program after N seconds; worth using the first time you run something</td></tr>
 <tr><td><code>--explain</code></td><td>Print the suggested fix under each diagnostic. It only shows the fix, so it is always safe to run</td></tr>
-<tr><td><code>--native</code></td><td>Compile to a native binary via <code>rustc</code> and run it (without Rust on PATH, loft says so and interprets)</td></tr>
+<tr><td><code>--native</code></td><td>Compile to a native binary through C and your system's C compiler, and run it (without a C compiler on PATH, loft says so and interprets)</td></tr>
 <tr><td><code>--ship</code></td><td>Builds the program as you ship it: fully optimised, with its native libraries linked in (slower to compile, fastest to run). Add <code>--native-wasm</code>, <code>--html</code> or <code>--native-android</code> to ship that target</td></tr>
-<tr><td><code>--native-emit [out.rs]</code></td><td>Write the generated Rust source to a file without compiling it</td></tr>
-<tr><td><code>--native-c</code></td><td>Compile through C and your system's C compiler instead of <code>rustc</code> (see below); combines with <code>--ship</code>, <code>--native-debug</code>, <code>--native-emit [out.c]</code> and <code>--native-wasm</code></td></tr>
+<tr><td><code>--native-debug</code></td><td>Compile with debug information naming your <code>.loft</code> source lines; combine with <code>--ship</code> for optimised + debug info</td></tr>
+<tr><td><code>--native-emit [out.c]</code></td><td>Write the generated C source to a file without compiling it</td></tr>
 </tbody>
 </table>
 
 <h2 id="running-native">Running your program as a native binary</h2>
-<p><code>loft myprogram.loft</code> already compiles through <code>rustc</code> when it can find it, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling takes a few seconds the first time and then runs compute-heavy code many times faster than interpreting (<a href="00-performance.html">Performance</a> measures native against hand-written Rust). Ask for one on purpose when you want to:</p>
+<p><code>loft myprogram.loft</code> already compiles through your system's C compiler when it can find one, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling needs no Rust toolchain at all: the C runtime is inside the <code>loft</code> binary. It takes under a second the first time, caches the binary, and runs compute-heavy code many times faster than interpreting (<a href="00-performance.html">Performance</a> measures native against hand-written Rust). Ask for it on purpose when you want to:</p>
 <pre><code>loft --native myprogram.loft</code></pre>
-<p>To see the generated Rust code without running it:</p>
-<pre><code>loft --native-emit myprogram.rs myprogram.loft
-cat myprogram.rs</code></pre>
-<p>Native runs need <code>rustc</code> on your PATH — the same Rust you built loft with. Without it, <code>--native</code> says so and interprets instead. A downloaded release carries no native runtime, so it always interprets.</p>
+<p>To see the generated C code without running it:</p>
+<pre><code>loft --native-emit myprogram.c myprogram.loft
+cat myprogram.c</code></pre>
 
-<h3 id="native-c">Compiling through C</h3>
-<p><code>--native-c</code> writes your program as C and builds it with the C compiler already on your machine, so it needs no Rust at all: the C runtime is inside the <code>loft</code> binary. It answers what the interpreter answers; it is on its way to becoming what <code>--native</code> means. What each target needs:</p>
+<h3 id="native-c">Target toolchains</h3>
+<p>What each compiled target needs on your machine:</p>
 <table>
 <thead><tr><th>target</th><th>needs</th><th>Debian / Ubuntu</th><th>macOS</th><th>Windows</th></tr></thead>
 <tbody>
-<tr><td><code>--native-c</code></td><td>a C compiler (<code>cc</code>, or the one <code>LOFT_CC</code> or <code>CC</code> names)</td><td><code>apt install build-essential</code></td><td><code>xcode-select --install</code></td><td>MinGW-w64 gcc</td></tr>
-<tr><td><code>--native-c --native-wasm</code></td><td>clang, lld, the WASI libc and the wasm32 compiler-rt (or the clang <code>LOFT_WASM_CC</code> names)</td><td><code>apt install clang lld wasi-libc libclang-rt-dev-wasm32</code></td><td><code>brew install llvm lld wasi-libc wasi-runtimes</code> — found without settings; Apple's own clang has no wasm target</td><td><a href="https://github.com/WebAssembly/wasi-sdk/releases">wasi-sdk</a> (the x86_64-windows archive), with <code>LOFT_WASM_CC=&lt;wasi-sdk&gt;/bin/clang.exe</code></td></tr>
-<tr><td><code>--native-c --html</code></td><td>the wasm toolchain above, and binaryen's <code>wasm-opt</code> for a page that draws frames</td><td>… and <code>apt install binaryen</code></td><td>… and <code>brew install binaryen</code></td><td>… and <a href="https://github.com/WebAssembly/binaryen/releases">binaryen</a>'s <code>bin</code> on <code>PATH</code></td></tr>
+<tr><td><code>--native</code></td><td>a C compiler (<code>cc</code>, or the one <code>LOFT_CC</code> or <code>CC</code> names)</td><td><code>apt install build-essential</code></td><td><code>xcode-select --install</code></td><td>MinGW-w64 gcc</td></tr>
+<tr><td><code>--native-wasm</code></td><td>clang, lld, the WASI libc and the wasm32 compiler-rt (or the clang <code>LOFT_WASM_CC</code> names)</td><td><code>apt install clang lld wasi-libc libclang-rt-dev-wasm32</code></td><td><code>brew install llvm lld wasi-libc wasi-runtimes</code> — found without settings; Apple's own clang has no wasm target</td><td><a href="https://github.com/WebAssembly/wasi-sdk/releases">wasi-sdk</a> (the x86_64-windows archive), with <code>LOFT_WASM_CC=&lt;wasi-sdk&gt;/bin/clang.exe</code></td></tr>
+<tr><td><code>--html</code></td><td>the wasm toolchain above, and binaryen's <code>wasm-opt</code> for a page that draws frames</td><td>… and <code>apt install binaryen</code></td><td>… and <code>brew install binaryen</code></td><td>… and <a href="https://github.com/WebAssembly/binaryen/releases">binaryen</a>'s <code>bin</code> on <code>PATH</code></td></tr>
 </tbody>
 </table>
 <p>When a tool is missing, loft says which and what to install on the machine it runs on.</p>

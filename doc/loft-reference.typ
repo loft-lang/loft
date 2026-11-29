@@ -41,7 +41,7 @@ Loft is a lightweight scripting language with null safety, built-in parallel exe
 
 === Prerequisites
 
-Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means *Rust 1.96 or later* — the same version `--native` needs to compile your programs. Install it from rustup.rs if you do not already have it:
+Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means *Rust 1.96 or later*. Running a built `loft` needs no Rust at all — `--native` compiles through your system's C compiler. Install Rust from rustup.rs if you do not already have it:
 
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -124,24 +124,22 @@ Run `loft --help` for the full list. The most commonly used flags are:
 
 === Running your program as a native binary
 
-`loft myprogram.loft` already compiles through `rustc` when it can find it, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling takes a few seconds the first time and then runs compute-heavy code many times faster than interpreting (Performance measures native against hand-written Rust). Ask for one on purpose when you want to:
+`loft myprogram.loft` already compiles through your system's C compiler when it can find one, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling needs no Rust toolchain at all: the C runtime is inside the `loft` binary. It takes under a second the first time, caches the binary, and runs compute-heavy code many times faster than interpreting (Performance measures native against hand-written Rust). Ask for it on purpose when you want to:
 
 ```
 loft --native myprogram.loft
 ```
 
-To see the generated Rust code without running it:
+To see the generated C code without running it:
 
 ```
-loft --native-emit myprogram.rs myprogram.loft
-cat myprogram.rs
+loft --native-emit myprogram.c myprogram.loft
+cat myprogram.c
 ```
 
-Native runs need `rustc` on your PATH — the same Rust you built loft with. Without it, `--native` says so and interprets instead. A downloaded release carries no native runtime, so it always interprets.
+==== Target toolchains
 
-==== Compiling through C
-
-`--native-c` writes your program as C and builds it with the C compiler already on your machine, so it needs no Rust at all: the C runtime is inside the `loft` binary. It answers what the interpreter answers; it is on its way to becoming what `--native` means. What each target needs:
+What each compiled target needs on your machine:
 
 When a tool is missing, loft says which and what to install on the machine it runs on.
 
