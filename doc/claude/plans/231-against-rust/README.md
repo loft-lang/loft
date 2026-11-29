@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — all `W0` crossing passes complete; R11 census/audits + `W4a`/`W4b`/`W4c` landed on `tuxedo-pr2700-next` |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — all `W0` crossing passes, `W1` doc/guard alignment, `W2` formal rules, and `W4` consumer/library loop complete; `W3a`/`W3d`/`W3e` + `W5` remain |
 
 ## Goal
 
@@ -230,18 +230,19 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 ### W1 — Documentation, comparison-page accuracy, and self-expiring negative guards (`XS`–`S`)
 
-- [ ] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) against shipped work:**
-  - Row 3 ("What loft lacks"): drop the stale *"an interface method cannot have a default body"* claim (shipped in `@PLN235`, `@FR-G-Default`).
-  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658 / `#2712`); align the laziness / intermediate-allocation wording with the `W3e` outcome.
-  - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
-  - Row 1 ("What loft lacks"): repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
+- [x] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) and [VS_RUST-history.md](../../VS_RUST-history.md) against shipped work:**
+  - Row 6 ("What sets loft apart"): added `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters, checked by `B-RefType-Return/` and `tests/comparisons/parameters.loft`.
+  - Row 1 ("What loft lacks"): repointed from un-run `probe 16` to `loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft` (`W2a`) plus `Const-Value` and `C-Det` refusal guards.
+  - Row 2 ("What loft lacks"): repointed to `loft-suite/rules/binding/B-Copy/a-re-bind-of-a-whole-local-copies-in-every-spelling.loft` and `@C86`.
+  - Row 3 ("What loft lacks"): dropped the stale *"an interface method cannot have a default body"* claim (`@PLN235`, `@FR-G-Default`) and wired `G-Scope` refusal guards.
+  - Row 5 ("What loft lacks"): removed the stale vector-only source and scalar/text-only `reduce` accumulator claims (`#2658` + `#2712`, `D-iter-18` & `D-iter-19` closed), recording `vector`/`hash`/`sorted`/`index`/`trie`/`spatial`/`iterator<T>` sources, heap accumulators, `text`-source refusal (`2658b`), and eager stage materialisation (re-touch only if `W3e` changes eagerness).
 - [x] **W1b — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
-  `-> &T` / `-> const &T` (§ 3) and associated types `Self.Item` (§ 12) landed on `tuxedo-pr2700-next` (`9ed7ab1f00`); default interface methods (`@PLN235`) landed on `tuxedo-loft4`.
-- [ ] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
-  - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model (staged on `tuxedo-pr2700-next` `cf33c1cf0`).
-  - [INTERFACES.md](../../INTERFACES.md) header note: verify and re-enable `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` on both backends.
+  Added the `first_slot` `-> &integer` example and prose (§ 3), C-runtime + store-record lifetime safety prose (§ 3), `x#remove` (§ 6), default `fn` interface bodies + `Self.Item` companion types (§ 12), and `@FR-C-Shared` / `@FR-C-Impure` `par` worker rules (§ 14), verified verbatim against `tests/comparisons/*.loft` (`rule_tags.py fences`).
+- [x] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
+  - [SUBJECTS.md](../../SUBJECTS.md): aligned `ecosystem` with `@C170`/`@C78` + `PACKAGES_C_BINDING.md` + `tests/lib_rustc_free.rs`, `parameters` with `-> &T` / `-> const &T`, `generics` with `G-Default` / `G-Companion` / `G-Scope`, and `parallel` with `@FR-C-Shared` + `@C3` browser Web Workers.
+  - [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md): verified `loft-suite/attic/scripts/86-interfaces.loft` (`test_bounded_for_loop_struct` live and passing 11/11 on both backends), removed the stale commented-out warning, and moved the dated `P136` incident note to `INTERFACES-history.md` (`DOC_CONTRACT.md`).
 - [x] **W1d — Wire `@EXPECT_ERROR` CI guards to refusal rows in [VS_RUST.md](../../VS_RUST.md):**
-  Pointed negative refusal claims in `VS_RUST.md` at `@EXPECT_ERROR` suite cells on `tuxedo-pr2700-next` (`9ed7ab1f00`).
+  Every refusal claim in `VS_RUST.md` ("What loft lacks" rows 1, 3, 5, 6, 8) now cites a PR-gated `@EXPECT_ERROR` suite cell or Rust refusal test (`Const-Value/...-refused.loft`, `C-Det/a-par-worker-refuses-...`, `C-Det/par-workers-refuse-...`, `C-Det/a-closure-or-fn-value-is-not-a-par-worker-refused.loft`, `G-Scope/an-interface-is-a-bound-not-a-type-refused.loft`, `G-Scope/an-interface-cannot-extend-another-refused.loft`, `I-Map/2658b-a-text-is-not-a-combinator-source.loft`, `L-Escape/a-capturing-closure-is-not-an-element-of-a-collection.loft`, `L-Escape/inferred-collection-of-closure-carrying-struct-refused.loft`, `tests/lib_rustc_free.rs`).
 
 ### W2 — Formal rules, deviations and probe graduation (`XS`–`S`)
 
@@ -302,10 +303,10 @@ consumer repos.  Still required so future release cycles enforce the same closed
 
 ## Documentation
 
-- [ ] [VS_RUST.md](../../VS_RUST.md) — rows 1, 5 and 6 updated with CI-backed checks (W1a).
-- [ ] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`), § 12 (associated types shipped, `@PLN125`), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
-- [ ] [SUBJECTS.md](../../SUBJECTS.md) — `metaprogramming` row added once R4 has its `@C` decision (W3a), and `ecosystem` row brought in line with `@C170` (W1c).
-- [ ] [INTERFACES.md](../../INTERFACES.md) — default method bodies shipped and documented (`@PLN235`); `86-interfaces.loft` note resolved (W1c).
+- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1, 2, 3, 5, 6 and 8 updated with PR-gated positive and `@EXPECT_ERROR` checks (W1a, W1d; re-touch row 5 only if `W3e` changes combinator eagerness).
+- [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`, C-runtime + store-record checks), § 6 (`x#remove`), § 12 (default `fn` bodies + `Self.Item` associated types), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
+- [ ] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` and `parallel` updated (W1c); `metaprogramming` row to be added once R4 has its `@C` decision (W3a).
+- [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`); `86-interfaces.loft` note resolved and dated `P136` history moved to companion (W1c).
 - [ ] [STDLIB.md](../../STDLIB.md) — update combinator / iterator adapter signatures and lazy vs eager semantics once `W3e` settles.
 - [ ] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) — `@C` entries recorded for restrictions kept on purpose (R4 in W3a; R3 if declined in W3d).
 

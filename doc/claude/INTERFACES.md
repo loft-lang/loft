@@ -4,12 +4,9 @@
 
 # Interfaces — Design and Implementation Plan
 
-> **Status: implemented (I1–I9).**  P136 (use-after-free in a bounded for-loop over a
-> struct vector) is fixed — re-verified clean on both backends, poison-clean, 2026-07-05.
-> `loft-suite/attic/scripts/86-interfaces.loft` is the guard suite; note its
-> `test_bounded_for_loop_struct` is still **commented out** behind a now-stale "crashes"
-> note and should be re-enabled (the case it guards passes). Strict spec:
-> [formal/interfaces.md](formal/interfaces.md).
+> Guard suites: `loft-suite/rules/interfaces/` and `loft-suite/attic/scripts/86-interfaces.loft`.
+> Strict spec: [formal/interfaces.md](formal/interfaces.md). Implementation record:
+> [INTERFACES-history.md](INTERFACES-history.md).
 
 Structural interfaces for loft: implicit satisfaction, static dispatch only.
 Primarily motivated by enabling bounded generic functions (`<T: Ordered>`).
