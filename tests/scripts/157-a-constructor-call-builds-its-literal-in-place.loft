@@ -41,6 +41,14 @@ fn fm_sum(f: const Fm) -> integer {
 
 fn fm_len(f: const Fm) -> integer { len(f.lens) * 100 + len(f.turns) }
 
+/// An identity early return beside a fresh record (`form_canon`'s shape, loft#2715): the scope
+/// pass copies `f` into an owned temp on the `h0 == 1` exit, so a loop record handed here is not
+/// borrowed across iterations.
+fn fm_canon(f: Fm) -> Fm {
+  if f.h0 == 1 { return f; }
+  Fm { h0: hn(f.h0 + 1), lens: f.turns, turns: f.lens }
+}
+
 fn three(a: integer) -> integer { a * 3 }
 
 struct Pt { px: integer, py: integer }
@@ -160,5 +168,20 @@ fn main() {
   // c13 — a constructor in a loop whose local cannot be a loop record keeps its call.
   c13 = c13_loop();
   assert(c13 == 20504, "c13: {c13}");
+  // c14 — loft#2715: handed to `fm_canon`, whose `h0 == 1` exit copies `f` into an owned temp,
+  // `ef` stays a refilled loop record and a result kept from that exit survives later passes.
+  hold14 = Fm { h0: 0, lens: [], turns: [] };
+  c14 = 0;
+  for i in 0..6 {
+    ef = fm_new(i, [i * 10, i * 10 + 1], [3, 9]);
+    cf = fm_canon(ef);
+    if i == 1 { hold14 = cf; }
+    c14 += fm_sum(cf);
+  }
+  assert(c14 == 21107, "c14: {c14}");
+  assert(
+    fm_sum(hold14) == 1222 && len(hold14.lens) == 2 && hold14.lens[0] == 10 && hold14.lens[1] == 11,
+    "c14 hold: {fm_sum(hold14)} len={len(hold14.lens)}"
+  );
   println("ctor ok");
 }

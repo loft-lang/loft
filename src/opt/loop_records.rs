@@ -592,6 +592,36 @@ pub(crate) fn is_var(v: &Value, var: u16) -> bool {
     matches!(v.unspan(), Value::Var(x) if *x == var)
 }
 
+/// `@FR-B-Copy` / `@FR-O-Borrow` / `@FR-R-LoopRecord` — does `Set(dst, rhs)` bind `dst` to a
+/// loft call's answer in a store of `dst`'s OWN (`FirstArm::holds_own_store`), so that even
+/// when the callee's return borrows an argument `v`, the bind copies into `dst` before the
+/// statement ends and leaves no live borrow of `v`?
+fn call_bind_owns_store(
+    data: &Data,
+    def_nr: u32,
+    vars: &crate::variables::Function,
+    non_null_sets: &HashMap<u16, usize>,
+    dst: u16,
+    rhs: &Value,
+) -> bool {
+    let Value::Call(g, _) = rhs.unspan() else {
+        return false;
+    };
+    if (*g as usize) >= data.definitions.len() {
+        return false;
+    }
+    let callee = data.def(*g);
+    let native = matches!(callee.code(), Value::Null) || !callee.rust().is_empty();
+    !native
+        && !callee.returned_ref
+        && !vars.is_argument(dst)
+        && !vars.is_captured(dst)
+        && !vars.is_view_elided(dst)
+        && vars.owner_witness(dst).is_none()
+        && non_null_sets.get(&dst) == Some(&1)
+        && crate::bind_lowering::first_arm(data, def_nr, vars, dst, rhs).holds_own_store()
+}
+
 /// `@FR-R-LoopRecord` — one admitted loop record: the loop that owns the reuse and the body
 /// block that declares the local (whose `Set(v, null)` and end-of-body `OpFreeRef(v)` the
 /// emitter drops).
@@ -811,6 +841,15 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
             });
         }
     });
+    let mut non_null_sets: HashMap<u16, usize> = HashMap::new();
+    body.any_node(&mut |n| {
+        if let Value::Set(lhs, rhs) = n
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            *non_null_sets.entry(*lhs).or_insert(0) += 1;
+        }
+        false
+    });
     for (v, mut rec) in decls {
         let mut minted = false;
         let mut declined: Option<&'static str> = None;
@@ -842,11 +881,17 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
             n: &Value,
             v: u16,
             vec: (&[i32], &[i32], i32),
-            data: &Data,
+            ctx: (
+                &Data,
+                u32,
+                &crate::variables::Function,
+                &HashMap<u16, usize>,
+            ),
             minted: &mut bool,
             declined: &mut Option<&'static str>,
         ) {
             let (vec_offs, vec_nrs, rec_tp) = vec;
+            let (data, def_nr, vars, non_null_sets) = ctx;
             let n = n.unspan();
             match n {
                 Value::Var(w) if *w == v => {
@@ -862,6 +907,19 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                 }
                 Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Var(w) if *w == v) => {
                     declined.get_or_insert("copied to another local");
+                    return;
+                }
+                Value::Set(dst, rhs)
+                    if *dst != v
+                        && call_bind_owns_store(data, def_nr, vars, non_null_sets, *dst, rhs) =>
+                {
+                    if let Value::Call(_, args) = rhs.unspan() {
+                        for a in args {
+                            if !matches!(a.unspan(), Value::Var(w) if *w == v) {
+                                check(a, v, vec, ctx, minted, declined);
+                            }
+                        }
+                    }
                     return;
                 }
                 Value::Return(val) if matches!(val.unspan(), Value::Var(w) if *w == v) => {
@@ -886,7 +944,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                                 && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(off)) if vec_offs.contains(off)));
                     if on_vec_field {
                         for a in args.iter().skip(1) {
-                            check(a, v, vec, data, minted, declined);
+                            check(a, v, vec, ctx, minted, declined);
                         }
                         return;
                     }
@@ -917,15 +975,17 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                         }
                         // The other operands still walk (a value may mention `v` again).
                         for a in args.iter().skip(1) {
-                            check(a, v, vec, data, minted, declined);
+                            check(a, v, vec, ctx, minted, declined);
                         }
                         return;
                     }
                     if !native {
                         // A loft callee: `v` may be handed as any argument whose PARAMETER the
-                        // return does not borrow (`(O-Borrow)`: the return type names the
+                        // return does not borrow (`@FR-O-Borrow`: the return type names the
                         // parameters it aliases by index — a record-returning callee names its
-                        // hidden buffer there too, which is not a borrow of `v`).
+                        // hidden buffer there too, which is not a borrow of `v`; a call whose
+                        // bind copies the answer into its own store under `@FR-B-Copy` was
+                        // admitted at its `Set` above).
                         let deps = data.def(*g).returned().depend();
                         let borrowed = args.iter().enumerate().any(|(i, a)| {
                             matches!(a.unspan(), Value::Var(w) if *w == v)
@@ -937,7 +997,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                         }
                         for a in args {
                             if !matches!(a.unspan(), Value::Var(w) if *w == v) {
-                                check(a, v, vec, data, minted, declined);
+                                check(a, v, vec, ctx, minted, declined);
                             }
                         }
                         return;
@@ -945,13 +1005,13 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                 }
                 _ => {}
             }
-            n.for_each_child(&mut |c| check(c, v, vec, data, minted, declined));
+            n.for_each_child(&mut |c| check(c, v, vec, ctx, minted, declined));
         }
         check(
             body,
             v,
             (&vec_offs, &vec_nrs, rec_tp),
-            data,
+            (data, def_nr, vars, &non_null_sets),
             &mut minted,
             &mut declined,
         );

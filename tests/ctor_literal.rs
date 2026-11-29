@@ -96,8 +96,8 @@ fn a_constructor_call_is_its_literal_where_the_cells_say_and_nowhere_else() {
                     .to_string(),
                 1
             ),
-            // c1, c2, c3, c5, c8, c9, c11.
-            ("ctor-literal: n_fm_new written in place in n_main".to_string(), 7),
+            // c1, c2, c3, c5, c8, c9, c11, c14.
+            ("ctor-literal: n_fm_new written in place in n_main".to_string(), 8),
             // c12: the profitable case only — a call of scalars stays a value record: the IR's
             // value-record pass (`src/value_record.rs`, ahead of this one) already made `pt_new`
             // answer a tuple, so no constructor call is left here to keep or decline.

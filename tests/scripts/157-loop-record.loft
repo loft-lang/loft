@@ -24,15 +24,17 @@ struct Lr { a: integer, b: integer, s: single, f: float, flag: boolean }
 struct LrT { name: text, n: integer }
 struct LrO { inner: Lr, k: integer }
 struct Ld { a: integer, k: integer = 5 }
+struct LrV { xs: vector<integer> }
 
 fn lr_use(x: const Lr, y: integer) -> integer { (y - x.b) * x.a }
 fn lr_write(x: Lr) { x.a = x.a * 2; }
 /// Returns a VIEW of its parameter's field record: the caller's local is borrowed (declines).
 fn lr_inner(o: const LrO) -> Lr { o.inner }
-/// Returns its parameter itself: the return BORROWS parameter 0 (`(O-Borrow)`), so a record
-/// handed to it declines; a callee whose return borrows a DIFFERENT parameter does not.
+/// Returns its parameter itself: when bound into an owned local (`v = lr_same(r)`), `@FR-B-Copy`
+/// copies into `v`'s store; a vector slice (`lr_view_xs`) stays a view and declines.
 fn lr_same(x: const Lr) -> Lr { x }
 fn lr_other(x: const Lr, o: const LrO) -> Lr { if x.a < 0 { o.inner } else { o.inner } }
+fn lr_view_xs(x: const LrV) -> const &vector<integer> { x.xs }
 
 fn lr_ret_in_loop(v: vector<integer>) -> Lr {
   for i in 0..len(v) {
@@ -151,6 +153,12 @@ fn main() {
   l17r = 0;
   for i in 0..12 { r = Lr { a: i * 10, b: i, s: 0.0f, f: 0.0, flag: false }; w = lr_other(r, o17); l17 += w.a; l17r += r.a; }
   assert(l17 == 84 && l17r == 660, "l17: {l17} {l17r}");
+
+  // l18 — handed to a callee whose return BORROWS a vector view of that parameter (`sv` views
+  //       `rv`'s store without copying): declines; 660 through the view.
+  l18 = 0;
+  for i in 0..12 { rv = LrV { xs: [i * 10] }; sv = lr_view_xs(rv); l18 += sv[0] ?? 0; }
+  assert(l18 == 660, "l18: {l18}");
 
   println("ok");
 }

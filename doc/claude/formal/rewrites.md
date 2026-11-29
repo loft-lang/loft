@@ -1312,8 +1312,9 @@ vector, a hidden return buffer (a caller may hand a call its own destination).
                  return does not borrow THAT parameter (O-Borrow: a callee keeps
                  a caller's record only by copy or through its return's deps,
                  which name the parameters they alias by index; a record
-                 function's hidden buffer is named there too and is no borrow of
-                 the argument); a heap-owning
+                 function's hidden buffer is named there too, and a first-bound
+                 owned local whose bind copies a borrowed answer into its own
+                 store under (B-Copy) leaves no borrow of the argument); a heap-owning
                  or nullable type, a second binding, a copy to another local, a
                  return, a capture, a native op taking it otherwise, `par` and
                  `yield` decline.  A free on a `return`/`continue` path stays, and
