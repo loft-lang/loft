@@ -6,10 +6,11 @@
 //! names an element of — found per definition and reported with the line they were written on.
 
 use super::disturbance::{
-    DisturbedParams, RemovedParams, ViewCause, disturbed_params_map, removed_params_map,
+    ContainerAt, DisturbedParams, RemovedParams, ViewCause, disturbed_params_map,
+    removed_params_map,
 };
 use super::places::{
-    ParamPlace, call_arg_place, compose_param_place, same_place, value_view_places_depth,
+    ParamPlace, call_arg_at, compose_param_at, same_place, value_view_places_depth,
 };
 use super::view_walk::{ViewWalk, is_place_link};
 use crate::data::{Data, DefType, Type, Value};
@@ -76,7 +77,9 @@ fn arg_references_element_in(
 ) -> bool {
     let Value::Var(t) = arg_target(arg, data) else {
         let whole = match arg.unspan() {
-            Value::Call(cs, cargs) if data.def(*cs).name() == "OpCreateStack" => {
+            Value::Call(cs, cargs)
+                if matches!(data.def(*cs).name(), "OpCreateStack" | "OpVarRef") =>
+            {
                 cargs.first().unwrap_or(arg)
             }
             _ => arg,
@@ -99,25 +102,51 @@ fn arg_references_element_in(
     if lifted {
         return true;
     }
-    if !function.tp(*t).depend().contains(&place.0) {
+    // @FR-B-Ref-Reshape, @FR-B-RefType-Return — a scalar or store-text `RefVar` local (`_plink_N`
+    // or `c = &r.cells[0]`) carries empty `depend()`, so trace its `Set` binding(s) in `body`.
+    let place_link_temp =
+        !function.is_argument(*t) && matches!(function.tp(*t).base(), Type::RefVar(_));
+    if !place_link_temp && !function.tp(*t).depend().contains(&place.0) {
         return false;
     }
-    if place.1 == ANY_FIELD {
+    if place.1 == ANY_FIELD && !place_link_temp {
         return true;
     }
-    let mut resolved = true;
-    let mut names = false;
+    let mut sets: Vec<(u16, &Value)> = Vec::new();
     body.walk(&mut |n| {
-        let Value::Set(s, rhs) = n else { return };
-        if *s != *t || matches!(rhs.unspan(), Value::Null) {
-            return;
+        if let Value::Set(s, rhs) = n
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            sets.push((*s, rhs));
         }
-        let places = value_view_places_depth(rhs, data, function);
-        if places.is_empty() {
-            resolved = false;
-        }
-        names |= places.iter().any(|(p, _)| same_place(*p, place));
     });
+    let mut resolved = !place_link_temp;
+    let mut names = false;
+    let mut queue = vec![*t];
+    let mut seen: HashSet<u16> = HashSet::from_iter([*t]);
+    while let Some(cur) = queue.pop() {
+        for &(s, rhs) in &sets {
+            if s != cur {
+                continue;
+            }
+            resolved = true;
+            if let Value::Call(d, cargs) = rhs.unspan()
+                && matches!(data.def(*d).name(), "OpVarRef" | "OpCreateStack")
+                && let Some(Value::Var(next)) = cargs.first().map(Value::unspan)
+                && matches!(function.tp(*next).base(), Type::RefVar(_))
+                && seen.len() < 8
+                && seen.insert(*next)
+            {
+                queue.push(*next);
+                continue;
+            }
+            if names_element_in(rhs, place, function, data) {
+                names = true;
+            } else if !place_link_temp && value_view_places_depth(rhs, data, function).is_empty() {
+                resolved = false;
+            }
+        }
+    }
     names || !resolved
 }
 
@@ -142,15 +171,26 @@ fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data:
 }
 
 /// The value an argument ultimately passes: the tail of any lifting preamble, with the
-/// `OpCreateStack` wrapper a `&` parameter adds peeled off.
+/// `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled off.
 ///
 /// Deliberately NOT folded into [`peel_stack_ref`]: that one answers which variable a `&`
 /// CONTAINER argument names, where no lift is involved, and widening it would quietly change
 /// what @PLN130 F8's `established_stores` treats as a reassignment.
 fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
-    let inner = arg.tail().unspan();
+    let mut inner = arg.tail().unspan();
+    if let Value::Call(gf, gargs) = inner
+        && data.def(*gf).name() == "OpGetField"
+        && matches!(gargs.get(1).map(Value::unspan), Some(Value::Int(0)))
+        && let Some(first) = gargs.first()
+    {
+        let cand = first.tail().unspan();
+        if matches!(cand, Value::Call(cs, _) if matches!(data.def(*cs).name(), "OpCreateStack" | "OpVarRef"))
+        {
+            inner = cand;
+        }
+    }
     if let Value::Call(cs, cargs) = inner
-        && data.def(*cs).name() == "OpCreateStack"
+        && matches!(data.def(*cs).name(), "OpCreateStack" | "OpVarRef")
         && let Some(first) = cargs.first()
     {
         return first.tail().unspan();
@@ -368,9 +408,10 @@ fn def_reshape_refusals(
         // rules' answer.  A PLAIN collection bind off a borrowed base aliases identically and
         // is NOT in this set: `(B-View)` says that one materialises, which is why the marker
         // exists at all.
-        let amp = function.is_amp_link(view)
-            || is_place_link(function, view)
-            || function.is_amp_container_link(view);
+        let amp = !function.name(view).starts_with("_plink")
+            && (function.is_amp_link(view)
+                || is_place_link(function, view)
+                || function.is_amp_container_link(view));
         let drops = data.type_owns_droppable_anywhere(function.tp(view));
         if !amp && !drops {
             continue;
@@ -557,10 +598,21 @@ fn def_reshape_refusals(
         let mut reported: HashSet<(usize, usize)> = HashSet::default();
         for ((slot, inner), cause) in places {
             let k = usize::from(slot);
-            let Some(place) = args
-                .get(k)
-                .and_then(|a| call_arg_place(a, data))
-                .and_then(|base| compose_param_place(base, inner))
+            let Some(place) =
+                args.get(k)
+                    .and_then(|a| call_arg_at(a, data))
+                    .map(|(base, base_at)| {
+                        compose_param_at(
+                            base,
+                            base_at,
+                            inner,
+                            ContainerAt {
+                                depth: 0,
+                                index: None,
+                            },
+                        )
+                        .0
+                    })
             else {
                 continue;
             };

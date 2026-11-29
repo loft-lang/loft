@@ -557,11 +557,12 @@ pub(super) fn grown_containers(
         if off == u16::MAX {
             return;
         }
-        add(
-            (parent.0, add_offset(parent.1, u32::from(off))),
-            depth,
-            index,
-        );
+        let field = if depth == 0 {
+            add_offset(parent.1, u32::from(off))
+        } else {
+            parent.1
+        };
+        add((parent.0, field), depth, index);
     });
     out
 }

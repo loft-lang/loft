@@ -249,8 +249,9 @@ pub(super) fn collect_views_to_materialise(
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    let (out, write_backs) =
+    let (mut out, write_backs) =
         ViewWalk::run(code, function, data, None, disturbed, Some(database), 0);
+    out.retain(|v, _| !function.name(*v).starts_with("_plink"));
     if !out.is_empty() && crate::env_once!(std::env::var_os("LOFT_DEBUG_F8").is_some()) {
         let mut names: Vec<String> = out
             .iter()
@@ -480,7 +481,7 @@ impl ViewWalk<'_> {
             open: vec![seeds.to_vec()],
             bound_at: seeds.iter().map(|(v, _, _)| (*v, 0)).collect(),
             view_keys: HashMap::default(),
-            view_depth: HashMap::default(),
+            view_depth: seeds.iter().map(|(v, _, _)| (*v, 1)).collect(),
             view_index: HashMap::default(),
             whole_container: HashMap::default(),
             shaken: HashMap::default(),
@@ -1349,9 +1350,10 @@ impl ViewWalk<'_> {
     /// view against its own establishment.
     fn record_target(&mut self, stmt: &Value) {
         if let Value::Set(v, rhs) = stmt.unspan() {
-            // A write through a place link binds nothing: the link still names the place it
-            // named, so its open view and any shake of it stand (`note_uses` saw the write).
-            if is_place_link(self.function, *v)
+            // A write through a place link (local or `&` parameter) binds nothing: the link still
+            // names the place it named, so its open view and any shake of it stand (`note_uses`
+            // saw the write).
+            if matches!(self.function.tp(*v).base(), Type::RefVar(_))
                 && !link_set_repoints(self.data, self.function, *v, rhs)
             {
                 return;
@@ -1524,6 +1526,9 @@ impl ViewWalk<'_> {
                     places
                         .extend(text_payload_place(rhs, self.data, self.function).map(|p| (p, 0)));
                 }
+                if places.is_empty() {
+                    self.inherit_linked_view(*v, idx, rhs);
+                }
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
                 for ((container, field), elems) in places {
@@ -1551,6 +1556,55 @@ impl ViewWalk<'_> {
                     self.view_index.insert(*v, i);
                 }
             }
+        }
+    }
+
+    /// `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint`, `@FR-B-RefType-Return` — a link bound or re-pointed
+    /// from another open link (`Set(p, OpVarRef/OpCreateStack(Var(src)))`, including
+    /// `p = &r.cell_mut(0)` via `_plink_N` and `p = &b`) inherits every container place `src`
+    /// currently holds open.
+    fn inherit_linked_view(&mut self, v: u16, idx: usize, rhs: &Value) {
+        let Value::Call(d, args) = rhs.unspan() else {
+            return;
+        };
+        if !matches!(self.data.def(*d).name(), "OpVarRef" | "OpCreateStack") {
+            return;
+        }
+        let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
+            return;
+        };
+        if *src == v {
+            return;
+        }
+        let copied: Vec<(u16, u32)> = self
+            .open
+            .iter()
+            .flatten()
+            .filter(|(w, _, _)| *w == *src)
+            .map(|(_, c, f)| (*c, *f))
+            .collect();
+        if copied.is_empty() {
+            return;
+        }
+        for (container, field) in copied {
+            if !self.open[idx].contains(&(v, container, field)) {
+                self.open[idx].push((v, container, field));
+            }
+        }
+        if let Some(&d) = self.view_depth.get(src) {
+            self.view_depth.insert(v, d);
+        }
+        if let Some(&i) = self.view_index.get(src) {
+            self.view_index.insert(v, i);
+        }
+        if let Some(keys) = self.view_keys.get(src).cloned() {
+            self.view_keys.insert(v, keys);
+        }
+        if let Some(&wc) = self.whole_container.get(src) {
+            self.whole_container.insert(v, wc);
+        }
+        if self.maybe_own.contains(src) {
+            self.maybe_own.insert(v);
         }
     }
 
@@ -1880,11 +1934,11 @@ impl ViewWalk<'_> {
                 }
             }
         });
-        // A `Set` that writes THROUGH a place link uses it as surely as a read does: the
-        // write lands on the place the link names (`c = &v[1]; v += [x]; c = 99`).  Only a
-        // `Set` that re-points it is a new binding, which `record_target` handles.
+        // A `Set` that writes THROUGH a place link (local or `&` parameter) uses it as surely as
+        // a read does: the write lands on the place the link names (`c = &v[1]; v += [x]; c = 99`).
+        // Only a `Set` that re-points it is a new binding, which `record_target` handles.
         if let Value::Set(x, rhs) = stmt.unspan()
-            && is_place_link(self.function, *x)
+            && matches!(self.function.tp(*x).base(), Type::RefVar(_))
             && !link_set_repoints(self.data, self.function, *x, rhs)
         {
             used.push(*x);
@@ -1974,9 +2028,7 @@ pub(crate) fn link_set_repoints(data: &Data, function: &Function, var: u16, valu
 /// its caller and never by a `Set` the walk sees.  @FR-B-Ref-Reshape keys on the aliasing
 /// relation, so both spellings reach it.
 pub(super) fn is_place_link(function: &Function, v: u16) -> bool {
-    !function.is_argument(v)
-        && !function.name(v).starts_with("_plink")
-        && matches!(function.tp(v).base(), Type::RefVar(_))
+    !function.is_argument(v) && matches!(function.tp(v).base(), Type::RefVar(_))
 }
 
 /// Which half of [`established_stores`] to answer.

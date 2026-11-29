@@ -4105,16 +4105,11 @@ fn place_return_walk(
     {
         arg = first.unspan();
     }
-    // Collect the callee's return projections rooted at parameter `p`.
+    // Collect the callee's return projections rooted at parameter `p`.  Inside a `-> &T` body, a
+    // `!`-discharged index read (`self.rows[r]!`) lowers to an `ncr` block over
+    // `OpGetVectorNullable`, which is guaranteed non-null on the returning path.
     let mut callee_places: Vec<(u32, u8, Option<(u32, i32)>, u32)> = Vec::new();
-    collect_callee_param_projections(
-        data,
-        def.code(),
-        p,
-        nullable_reads,
-        depth,
-        &mut callee_places,
-    );
+    collect_callee_param_projections(data, def.code(), p, true, depth, &mut callee_places);
     let (cal_field, cal_elems, cal_idx, cal_nearest) = if callee_places.is_empty() {
         // Whole parameter returned (`fn id(e: &Enemy) -> &Enemy { e }`), or body not yet parsed.
         (ANY_FIELD, 0u8, None, ANY_FIELD)
@@ -4323,9 +4318,17 @@ fn collect_leaf_param_proj<'a>(
             if let Value::Call(d, args) = other {
                 let nm = data.def(*d).name();
                 if nm == "OpVarRef"
-                    && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == param_var)
+                    && let Some(first) = args.first()
                 {
-                    out.push((ANY_FIELD, 0, None, ANY_FIELD));
+                    collect_leaf_param_proj(
+                        data,
+                        first,
+                        param_var,
+                        nullable_reads,
+                        env,
+                        depth + 1,
+                        out,
+                    );
                     return;
                 }
                 if (nm == "OpGetStackRef" || nm == "OpGetSlotRef")

@@ -915,6 +915,13 @@ script_test!(
     "tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft"
 );
 
+// loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-B-RefType-Return`, `@FR-B-View`:
+// container offset composition and liveness across `-> &T` links and 2-hop chains.
+script_test!(
+    place_return_chain_and_link_reshape,
+    "tests/scripts/2708-place-return-chain-and-link-reshape.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

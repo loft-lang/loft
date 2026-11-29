@@ -6440,3 +6440,136 @@ fn test() {
 }"
     );
 }
+
+#[test]
+fn b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: `&r.cell_mut(0)` and
+    // `&r.label_mut(0)` copy `_plink_N` via `OpVarRef` and must refuse container growth while live.
+    code!(
+        "struct Row { cells: vector<integer>, labels: vector<text> }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn test_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused:4:1",
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused:5:1",
+    );
+}
+
+#[test]
+fn b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: outer growth, inner scalar growth,
+    // inner `OpNewRecord` struct growth with non-zero field offset, inner scalar-field link,
+    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.
+    code!(
+        "struct Sub { v: integer }
+struct Row { pad: integer, tag: integer, cells: vector<integer>, subs: vector<Sub> }
+struct Grid { rows: vector<Row>, dummy: vector<Sub>, others: vector<Sub> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn sub_mut(self: Row, c: integer) -> &Sub { self.subs[c]! }
+fn tag_mut(self: Row) -> &integer { self.tag }
+fn grid_cell(g: Grid, r: integer, c: integer) -> &integer { g.row_mut(r).cell_mut(c) }
+fn outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.rows += [Row { pad: 3, tag: 4, cells: [30], subs: [] }]; p += 1; }
+fn inner_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.row_mut(0).cells += [30]; p += 1; }
+fn inner_rec_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [Sub { v: 10 }] }], dummy: [], others: [] }; p = &g.row_mut(0).sub_mut(0); g.row_mut(0).subs += [Sub { v: 40 }]; p.v += 1; }
+fn inner_field_outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).tag_mut(); g.rows += [Row { pad: 3, tag: 4, cells: [], subs: [] }]; p += 1; }
+fn callee_chain_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &grid_cell(g, 0, 0); g.row_mut(0).cells += [40]; p += 1; }
+fn link_to_link() { r = Row { pad: 1, tag: 2, cells: [10, 20], subs: [] }; b = &r.cells[0]; p = &b; r.cells += [40]; p += 1; }"
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:9:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:10:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:11:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:12:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:13:1",
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:14:1",
+    );
+}
+
+#[test]
+fn b_ref_reshape_call_site_place_return_arguments_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: Producer 2 refuses passing both a
+    // container (or 2-hop element container) and a `-> &scalar` / `-> &text` place inside it when
+    // the `&` parameter is written (`+=` or `=`) after the callee's growth.
+    code!(
+        "struct Row { pad: integer, cells: vector<integer>, labels: vector<text> }
+struct Grid { rows: vector<Row>, dummy: vector<integer>, others: vector<integer> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn bump_and_grow(c: &integer, r: Row) { r.cells += [40]; c += 1; }
+fn set_after_grow(c: &integer, r: Row) { r.cells += [40]; c = 99; }
+fn bump_text_and_grow(s: &text, r: Row) { r.labels += [\"z\"]; s += \"!\"; }
+fn t1() { r = Row { pad: 1, cells: [10], labels: [] }; bump_and_grow(r.cell_mut(0), r); }
+fn t2() { r = Row { pad: 1, cells: [10], labels: [] }; set_after_grow(r.cell_mut(0), r); }
+fn t3() { r = Row { pad: 1, cells: [], labels: [\"a\"] }; bump_text_and_grow(r.label_mut(0), r); }
+fn t4() { g = Grid { rows: [Row { pad: 1, cells: [10], labels: [] }], dummy: [], others: [] }; bump_and_grow(g.row_mut(0).cell_mut(0), g.row_mut(0)); }"
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `bump_and_grow` — `bump_and_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:9:1",
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `set_after_grow` — `set_after_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:10:1",
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `bump_text_and_grow` — \
+         `bump_text_and_grow` grows `r`, and a container that outgrows its allocation moves every \
+         element while `s` still references one, so a write through `s` would be lost. Pass the \
+         INDEX instead and read the element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:11:1",
+    )
+    .error(
+        "cannot pass both `g` and a reference into it to `bump_and_grow` — `bump_and_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:12:1",
+    );
+}
