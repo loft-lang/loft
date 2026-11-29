@@ -3,18 +3,15 @@
 # `scripts/scripts_named.py check` gates it; `bless` rewrites it after a move.
 tests/scripts/138-vector-of-vector-single.loft
 tests/scripts/2021-a-returned-branch-arm-that-borrows-a-lifted-argument-copies-what-it-hands-up.loft
-tests/scripts/2028-both-parse-forms-name-every-mismatch-on-the-record.loft
 tests/scripts/2090-a-passing-assert-builds-no-message.loft
 tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft
 tests/scripts/2112-a-parallel-arm-stops-at-its-own-frame.loft
 tests/scripts/2168-a-unit-variant-test-before-a-block-parses.loft
 tests/scripts/2206-a-generic-match-returning-its-parameter-is-lifted-inline.loft
-tests/scripts/2208-a-tail-self-call-inside-a-nested-match-arm-jumps.loft
 tests/scripts/2210-a-closure-keeps-the-record-a-coalesce-bound.loft
 tests/scripts/2219-a-record-unwrapped-by-a-diverging-coalesce-in-a-loop-keeps-its-buffer.loft
 tests/scripts/2245-a-captured-element-view-is-copied-when-its-container-moves.loft
 tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft
-tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft
 tests/scripts/2432-a-halt-holding-a-borrowed-text-reports-its-assert.loft
 tests/scripts/2483-a-null-written-after-coalesce-return-is-the-return-types-null.loft
 tests/scripts/2484-a-walk-over-a-fresh-keyed-collection-views-its-records.loft
@@ -35,8 +32,6 @@ tests/scripts/a-copied-group-indexes-its-own-records.loft
 tests/scripts/a-format-bound-text-is-a-view-of-its-work-text-on-c.loft
 tests/scripts/a-function-value-fills-its-callers-record.loft
 tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft
-tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
-tests/scripts/a-hash-walked-unordered-repeats-its-order.loft
 tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
 tests/scripts/a-keyed-insert-stages-its-values-before-the-entry-is-found.loft
 tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft

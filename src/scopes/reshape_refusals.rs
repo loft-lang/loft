@@ -130,45 +130,16 @@ fn arg_references_element_in(
                 continue;
             }
             resolved = true;
-            let forwarded = match rhs.unspan() {
-                Value::Var(next) => Some(*next),
-                Value::Call(d, cargs)
-                    if matches!(data.def(*d).name(), "OpVarRef" | "OpCreateStack") =>
-                {
-                    match cargs.first().map(Value::unspan) {
-                        Some(Value::Var(next)) => Some(*next),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            if let Some(next) = forwarded {
-                enqueue_borrowed_var(next, place, function, &mut queue, &mut seen, &mut resolved);
-                continue;
-            }
-            if let Value::Call(d_nr, cargs) = rhs.unspan()
-                && (*d_nr as usize) < data.definitions.len()
-                && !data.def(*d_nr).returned_ref
-                && !data.def(*d_nr).name().starts_with("Op")
-            {
-                trace_plain_call_borrow(
-                    *d_nr,
-                    cargs,
-                    place,
-                    function,
-                    data,
-                    &mut queue,
-                    &mut seen,
-                    &mut names,
-                    &mut resolved,
-                );
-                continue;
-            }
-            if let Value::Var(w) = rhs.tail().unspan()
-                && function.is_compiler_generated(*w)
-                && !function.tp(*w).depend().contains(&place.0)
-                && !matches!(function.tp(*w).base(), Type::RefVar(_))
-            {
+            if trace_set_rhs_borrow(
+                rhs,
+                place,
+                function,
+                data,
+                &mut queue,
+                &mut seen,
+                &mut names,
+                &mut resolved,
+            ) {
                 continue;
             }
             if names_element_in(rhs, place, function, data) {
@@ -179,6 +150,52 @@ fn arg_references_element_in(
         }
     }
     names || !resolved
+}
+
+/// `@FR-B-Ref-Reshape` — handle forwarded variables, plain borrowing calls, and compiler work-ref
+/// blocks on a `Set` right-hand side; returns `true` when the binding is fully accounted for.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads the worklist and verdicts of arg_references_element_in"
+)]
+fn trace_set_rhs_borrow(
+    rhs: &Value,
+    place: ParamPlace,
+    function: &Function,
+    data: &Data,
+    queue: &mut Vec<u16>,
+    seen: &mut HashSet<u16>,
+    names: &mut bool,
+    resolved: &mut bool,
+) -> bool {
+    let forwarded = match rhs.unspan() {
+        Value::Var(next) => Some(*next),
+        Value::Call(d, cargs) if matches!(data.def(*d).name(), "OpVarRef" | "OpCreateStack") => {
+            match cargs.first().map(Value::unspan) {
+                Some(Value::Var(next)) => Some(*next),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if let Some(next) = forwarded {
+        enqueue_borrowed_var(next, place, function, queue, seen, resolved);
+        return true;
+    }
+    if let Value::Call(d_nr, cargs) = rhs.unspan()
+        && (*d_nr as usize) < data.definitions.len()
+        && !data.def(*d_nr).returned_ref
+        && !data.def(*d_nr).name().starts_with("Op")
+    {
+        trace_plain_call_borrow(
+            *d_nr, cargs, place, function, data, queue, seen, names, resolved,
+        );
+        return true;
+    }
+    matches!(rhs.tail().unspan(), Value::Var(w)
+        if function.is_compiler_generated(*w)
+            && !function.tp(*w).depend().contains(&place.0)
+            && !matches!(function.tp(*w).base(), Type::RefVar(_)))
 }
 
 /// `@FR-B-Ref-Reshape` — queue `next` for `Set`-tracing when its static type can reach `place.0`
