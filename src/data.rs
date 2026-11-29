@@ -8047,9 +8047,34 @@ impl Data {
     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
         // and the monomorph that binds the answer has no step that would instantiate it.
-        self.overload_routines(start)
-            .into_iter()
-            .find(|&d| self.def(d).def_type != DefType::Generic && self.params_fit(d, params))
+        // Prefer an exact parameter-identity match (`u8` over widened `integer`, `@FR-G-Mono`)
+        // before falling back to widened `params_fit`.
+        let routines = self.overload_routines(start);
+        routines
+            .iter()
+            .copied()
+            .find(|&d| {
+                if self.def(d).def_type == DefType::Generic {
+                    return false;
+                }
+                let vis: Vec<&Type> = self
+                    .def(d)
+                    .attributes
+                    .iter()
+                    .filter(|a| !a.hidden)
+                    .map(|a| &a.typedef)
+                    .collect();
+                vis.len() == params.len()
+                    && vis
+                        .iter()
+                        .zip(params)
+                        .all(|(a, p)| self.key_identity(a) == self.key_identity(p))
+            })
+            .or_else(|| {
+                routines.into_iter().find(|&d| {
+                    self.def(d).def_type != DefType::Generic && self.params_fit(d, params)
+                })
+            })
     }
 
     /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.

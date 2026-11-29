@@ -559,6 +559,8 @@ impl Parser {
         if bindings.iter().any(|(_, b)| b.is_unknown()) {
             return Type::Unknown(0);
         }
+        let (assoc, _) = self.infer_associated(g_nr, &bindings);
+        bindings.extend(assoc);
         // `-> Box<T>` predicts the instance the binding names, as the monomorph declares it.
         let open = self.open_instance_bindings(&bindings, g_nr);
         bindings.extend(open);
@@ -1081,6 +1083,7 @@ impl Parser {
             self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
         }
         self.instantiate_nested_generics(d_nr, &bindings);
+        self.lower_monomorph_place_calls(d_nr);
         // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
         // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
         // dep-free `-> T` above.  Only where no dep was derived, so nothing is written twice.
@@ -1273,6 +1276,7 @@ impl Parser {
         }
         if !bindings.is_empty() {
             self.instantiate_nested_generics(inst, &bindings);
+            self.lower_monomorph_place_calls(inst);
         }
         inst
     }
@@ -2090,6 +2094,7 @@ impl Parser {
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
                 // retargeted at that one's monomorph again.
                 self.instantiate_nested_generics(d_nr, &bindings);
+                self.lower_monomorph_place_calls(d_nr);
                 // loft#2179 — and the refilled body copies its parameter returns again: the
                 // deps kept from the first instantiation still say fresh.
                 self.copy_param_returns_of_fresh_instance(d_nr);

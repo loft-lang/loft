@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2711)
+// @PLN231 probe — PASSES on both backends (fixed in @GH2711)
 // Probe 70 — Interface with associated type `Self.Item` + default method returning `-> &Self.Item`
 // without `self: &Self` (isolating `@FR-B-RefType-Return` × `@FR-G-Companion` × `@FR-G-Default` from #2701/#2702).
 interface Readable {

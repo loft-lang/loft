@@ -107,22 +107,27 @@ impl Parser {
                     .collect();
                 // A template member fits any list at its variables, and nothing here can
                 // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                // Also consult `overload_with_params` when an overload set holds a narrower
+                // exact match (`u8` beside `integer`, `@FR-G-Mono`).
                 if data.def(resolved).def_type == DefType::Generic
                     || !data.params_fit(resolved, &params)
+                    || data.has_overload_set(fn_name)
                 {
                     if let Some(by_params) = data.overload_with_params(fn_name, &params) {
                         resolved = by_params;
-                    } else if eq_stub {
-                        // `(G-Sat-Eq)`: an `OpEq` that does not take `(Self, Self)` is not the
-                        // type's own `==`, and `satisfaction_failures` admitted the type for
-                        // its CONTENT comparison — which the caller lowers for a stub left as
-                        // it is, as the concrete `a == b` does (loft#1818).
-                        return d_nr;
-                    } else if has_iface_default {
-                        // `@FR-G-Default` — `resolved` was an unrelated free function (`n_<name>`)
-                        // whose parameters do not fit `concrete`; leave the bound stub intact so
-                        // `instantiate_nested_generics` instantiates the interface's default body.
-                        resolved = u32::MAX;
+                    } else if !data.params_fit(resolved, &params) {
+                        if eq_stub {
+                            // `(G-Sat-Eq)`: an `OpEq` that does not take `(Self, Self)` is not the
+                            // type's own `==`, and `satisfaction_failures` admitted the type for
+                            // its CONTENT comparison — which the caller lowers for a stub left as
+                            // it is, as the concrete `a == b` does (loft#1818).
+                            return d_nr;
+                        } else if has_iface_default {
+                            // `@FR-G-Default` — `resolved` was an unrelated free function (`n_<name>`)
+                            // whose parameters do not fit `concrete`; leave the bound stub intact so
+                            // `instantiate_nested_generics` instantiates the interface's default body.
+                            resolved = u32::MAX;
+                        }
                     }
                 }
             }
@@ -2298,5 +2303,197 @@ impl Parser {
             return Some(self.subparse_default("[]", &base));
         }
         self.build_default(&base)
+    }
+
+    /// `@FR-B-RefType-Return` × `@FR-G-Mono` — once every bound-method stub and nested generic
+    /// call in monomorph `d_nr` names its concrete definition, wrap value-position calls whose
+    /// callee now returns `Type::RefVar(inner)` (`-> &scalar` / `-> &text`) in
+    /// [`Self::wrap_vector_get_val`] so value reads unpack the 12-byte `DbRef` slot, while
+    /// leaving genuine place slots (`OpGet*` / `OpSet*` target, `OpCopyRecord` operands, `&`
+    /// parameters, first local `&` link init, and `returned_ref` exits) as the `DbRef` place.
+    ///
+    /// Every `Value` variant not named in [`Self::lower_place_calls_in`] (`Loop`, `Iter`,
+    /// `Tuple`, `TuplePut`, scalar literals) evaluates its children as values, so its fallback
+    /// recurses with `in_place_slot = false` — none of those shapes can hold an addressable
+    /// `&` place slot directly.
+    pub(super) fn lower_monomorph_place_calls(&mut self, d_nr: u32) {
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mono_vars = self.data.def(d_nr).variables.clone();
+        let ret_ref = self.data.def(d_nr).returned_ref;
+        let saved_ctx = std::mem::replace(&mut self.context, d_nr);
+        let mut seen_refvar_init = std::collections::HashSet::new();
+        self.lower_place_calls_in(&mut code, &mono_vars, ret_ref, &mut seen_refvar_init);
+        self.context = saved_ctx;
+        self.data.definitions[d_nr as usize].code = code;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single recursive walk classifying place-slot vs value-slot positions across Value forms"
+    )]
+    fn lower_place_calls_in(
+        &mut self,
+        node: &mut Value,
+        mono_vars: &Function,
+        in_place_slot: bool,
+        seen_refvar_init: &mut std::collections::HashSet<u16>,
+    ) {
+        match node {
+            Value::Span(boxed) => {
+                self.lower_place_calls_in(&mut boxed.1, mono_vars, in_place_slot, seen_refvar_init);
+                return;
+            }
+            Value::Block(bl) => {
+                let tail_idx = bl
+                    .operators
+                    .iter()
+                    .rposition(|o| !matches!(o.unspan(), Value::Line(_)));
+                for (i, op) in bl.operators.iter_mut().enumerate() {
+                    let child_place = Some(i) == tail_idx && in_place_slot;
+                    self.lower_place_calls_in(op, mono_vars, child_place, seen_refvar_init);
+                }
+                if !in_place_slot && matches!(bl.result.base(), Type::RefVar(_)) {
+                    bl.result = bl.result.peel_link().clone();
+                }
+                return;
+            }
+            Value::Insert(ops) => {
+                let tail_idx = ops
+                    .iter()
+                    .rposition(|o| !matches!(o.unspan(), Value::Line(_)));
+                for (i, op) in ops.iter_mut().enumerate() {
+                    let child_place = Some(i) == tail_idx && in_place_slot;
+                    self.lower_place_calls_in(op, mono_vars, child_place, seen_refvar_init);
+                }
+                return;
+            }
+            Value::If(cond, t_br, f_br) => {
+                self.lower_place_calls_in(cond, mono_vars, false, seen_refvar_init);
+                self.lower_place_calls_in(t_br, mono_vars, in_place_slot, seen_refvar_init);
+                self.lower_place_calls_in(f_br, mono_vars, in_place_slot, seen_refvar_init);
+                return;
+            }
+            Value::Return(inner) => {
+                let fn_ret_ref = self.context != u32::MAX
+                    && (self.context as usize) < self.data.definitions.len()
+                    && self.data.def(self.context).returned_ref;
+                let ret_place = in_place_slot || fn_ret_ref;
+                self.lower_place_calls_in(inner, mono_vars, ret_place, seen_refvar_init);
+                return;
+            }
+            Value::Set(v, rhs) => {
+                let init_link = *v < mono_vars.count()
+                    && !mono_vars.is_argument(*v)
+                    && matches!(mono_vars.tp(*v).base(), Type::RefVar(_))
+                    && seen_refvar_init.insert(*v);
+                self.lower_place_calls_in(rhs, mono_vars, init_link, seen_refvar_init);
+                return;
+            }
+            Value::Call(callee, args) => {
+                let callee_nr = *callee;
+                let valid =
+                    callee_nr != u32::MAX && (callee_nr as usize) < self.data.definitions.len();
+                let callee_name = if valid {
+                    self.data.def(callee_nr).name().to_string()
+                } else {
+                    String::new()
+                };
+                let is_op = callee_name.starts_with("Op");
+                for (i, arg) in args.iter_mut().enumerate() {
+                    let arg_place = if !valid {
+                        false
+                    } else if is_op {
+                        match callee_name.as_str() {
+                            "OpCopyRecord" => i == 0 || i == 1,
+                            "OpGetInt" | "OpGetLong" | "OpGetFloat" | "OpGetSingle"
+                            | "OpGetText" | "OpGetBoolean" | "OpGetCharacter" | "OpGetEnum"
+                            | "OpGetField" | "OpGetStackRef" | "OpSetInt" | "OpSetLong"
+                            | "OpSetFloat" | "OpSetSingle" | "OpSetText" | "OpSetBoolean"
+                            | "OpSetCharacter" | "OpSetEnum" => i == 0,
+                            other
+                                if crate::narrow::NarrowIntKind::is_get_op(other)
+                                    || crate::narrow::NarrowIntKind::is_set_op(other) =>
+                            {
+                                i == 0
+                            }
+                            _ => self
+                                .data
+                                .def(callee_nr)
+                                .attributes
+                                .get(i)
+                                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_))),
+                        }
+                    } else {
+                        let attr_tp = self
+                            .data
+                            .def(callee_nr)
+                            .attributes
+                            .get(i)
+                            .map(|a| a.typedef.clone());
+                        let is_ref = attr_tp
+                            .as_ref()
+                            .is_some_and(|tp| matches!(tp.base(), Type::RefVar(_)));
+                        if is_ref
+                            && attr_tp.as_ref().is_some_and(|tp| {
+                                matches!(tp.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+                            })
+                            && self.data.is_store_text_arg(arg)
+                        {
+                            self.store_text_args = true;
+                        }
+                        is_ref
+                    };
+                    self.lower_place_calls_in(arg, mono_vars, arg_place, seen_refvar_init);
+                }
+                if !in_place_slot
+                    && valid
+                    && !is_op
+                    && self.data.def(callee_nr).returned_ref
+                    && let Type::RefVar(inner) = self.data.def(callee_nr).returned().base().clone()
+                {
+                    let call_val = std::mem::replace(node, Value::Null);
+                    *node = Self::wrap_vector_get_val(call_val, &inner, &self.data);
+                }
+                return;
+            }
+            Value::CallRef(fv, args) => {
+                let fn_tp = if *fv < mono_vars.count() {
+                    Some(mono_vars.tp(*fv).base().clone())
+                } else {
+                    None
+                };
+                for (i, arg) in args.iter_mut().enumerate() {
+                    let param_tp = match &fn_tp {
+                        Some(Type::Function(params, ..)) => params.get(i).cloned(),
+                        _ => None,
+                    };
+                    let arg_place = param_tp
+                        .as_ref()
+                        .is_some_and(|tp| matches!(tp.base(), Type::RefVar(_)));
+                    if arg_place
+                        && param_tp.as_ref().is_some_and(|tp| {
+                            matches!(tp.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+                        })
+                        && self.data.is_store_text_arg(arg)
+                    {
+                        self.store_text_args = true;
+                    }
+                    self.lower_place_calls_in(arg, mono_vars, arg_place, seen_refvar_init);
+                }
+                if !in_place_slot
+                    && let Some(Type::Function(_, ret, _, _)) = fn_tp
+                    && let Type::RefVar(inner) = ret.base()
+                {
+                    let call_val = std::mem::replace(node, Value::Null);
+                    *node = Self::wrap_vector_get_val(call_val, inner, &self.data);
+                }
+                return;
+            }
+            _ => {}
+        }
+        node.for_each_child_mut(&mut |child| {
+            self.lower_place_calls_in(child, mono_vars, false, seen_refvar_init);
+        });
     }
 }

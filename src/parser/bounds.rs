@@ -109,24 +109,38 @@ impl Parser {
                     // record (the `#306` guard, then a fault).  loft#666 is the same defect
                     // through a different door, which is why the answer already had a name.
                     let mut candidates: Vec<Type> = Vec::new();
-                    if self.data.def(child_nr).returned().contains_def(ph) {
-                        candidates.push(self.data.def(imp).returned().without_deps());
+                    let ret_iface = self.data.def(child_nr).returned();
+                    if ret_iface.contains_def(ph) {
+                        let cand = Self::resolve_type_var(
+                            &self.data,
+                            ret_iface,
+                            ph,
+                            self.data.def(imp).returned(),
+                        );
+                        if !cand.is_unknown() {
+                            candidates.push(cand);
+                        }
                     }
                     for a in 0..self.data.def(child_nr).attributes().len() {
-                        if self.data.attr_type(child_nr, a).contains_def(ph)
-                            && a < self.data.def(imp).attributes().len()
-                        {
-                            candidates.push(self.data.attr_type(imp, a).without_deps());
+                        let p_iface = self.data.attr_type(child_nr, a);
+                        if p_iface.contains_def(ph) && a < self.data.def(imp).attributes().len() {
+                            let p_imp = self.data.attr_type(imp, a);
+                            let cand = Self::resolve_type_var(&self.data, &p_iface, ph, &p_imp);
+                            if !cand.is_unknown() {
+                                candidates.push(cand);
+                            }
                         }
                     }
                     for cand in candidates {
-                        let Some(cand_nr) = Self::named_def(&cand) else {
+                        let Some(cand_key) = self.data.key_identity(&cand) else {
                             continue;
                         };
                         match &found {
                             None => found = Some((cand, method.clone())),
                             Some((seen, seen_method)) => {
-                                if Self::named_def(seen) != Some(cand_nr) {
+                                if self.data.key_identity(seen).as_deref()
+                                    != Some(cand_key.as_str())
+                                {
                                     clash = Some((seen_method.clone(), method.clone()));
                                 }
                             }
@@ -148,16 +162,6 @@ impl Parser {
             }
         }
         (out, clashes)
-    }
-
-    /// The definition a type NAMES, for a struct, a vector element or a struct-enum —
-    /// `None` for a scalar, which has no definition to compare.
-    pub(super) fn named_def(tp: &Type) -> Option<u32> {
-        match tp.base() {
-            Type::Reference(d, _) | Type::Enum(d, _, _) => Some(*d),
-            Type::Vector(inner, _) => Self::named_def(inner),
-            _ => None,
-        }
     }
 
     /// Every way `concrete_nr` fails to satisfy `iface_nr` — empty when it satisfies it.
@@ -796,11 +800,16 @@ impl Parser {
         // call site: the reader wrote `use_it(db)` and gets told about a type they never
         // mentioned, so it has to say how that type was reached.
         for (ph, companion) in assoc {
-            let Some(companion_nr) = Self::named_def(companion) else {
+            let companion_nr = self.data.type_def_nr(companion);
+            if companion_nr == u32::MAX {
                 continue;
-            };
+            }
             let ph_name = self.data.def(*ph).name().to_string();
-            let companion_name = self.data.def(companion_nr).name().to_string();
+            let companion_name = if matches!(companion.base(), Type::Tuple(_)) {
+                companion.source_name(&self.data)
+            } else {
+                self.shown_type_name(companion_nr)
+            };
             let concrete_name = implementor_of(*ph);
             for bound_nr in self.data.definitions[*ph as usize].bounds.clone() {
                 let bound_name = self.data.def(bound_nr).name().to_string();
@@ -1247,6 +1256,7 @@ impl Parser {
             return Self::resolve_type_var(data, inner, tv_nr, concrete_tp);
         }
         match template_tp {
+            Type::RefVar(inner) => Self::resolve_type_var(data, inner, tv_nr, concrete_tp),
             // Same principle as the `Rewritten` strip above: the call-site
             // argument's dep list records what THAT expression borrows in the
             // CALLER's frame — not part of the data shape.  Bound verbatim, it

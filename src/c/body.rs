@@ -8159,7 +8159,7 @@ impl<'a> FnWriter<'a> {
             }
             Value::Call(d, _) if !is_operator(cx.data, *d) => {
                 let tp = cx.data.def(*d).returned();
-                cx.ctype(tp)
+                cx.return_ctype(*d, 0)
                     .ok_or_else(|| format!("a call returning {}", type_word(tp)))
             }
             Value::Call(d, _) => {
