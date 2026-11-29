@@ -368,6 +368,13 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
       if !ropt && written_null_arm(e, tail_syntax(e, vars.body)) && vb != rb && len(rbl.operators) > 0 {
         rbl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: vb }]), rbl.operators[0]] };
       }
+      // (`materialize_vector_arms_into` copies every parameter arm into `vb`, so the settled
+      // signature borrows only the renamed buffer, pruning any pass-1 `MergeAttr` parameter.)
+      vba = attr_nr(el::def(e, d), el_vars::name_of(vars, vb));
+      if vba >= 0 {
+        vret = el::def(e, d).returned[0] ?? result;
+        e.b.data.definitions[d].returned = [el_types::with_deps(vret, [vba])];
+      }
       rdense = el_types::with_deps(el_types::without_deps(el_types::base(result)), rborrowed);
       rbl.result = [if ropt { ir::TyOptional { inner: rdense } } else { rdense }];
       return ir::NdBlock { block: [rbl] };
@@ -1455,6 +1462,17 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
         }
       }
       bound = true;
+    }
+    // (`classify_ret_promotion` on pass 1 also merges any visible parameter arm into `returned`,
+    // `MergeAttr`, before pass 2's per-arm copy prunes it back to the buffer.)
+    for ap in arm_params(ptail, []) {
+      if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
+        apa = attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
+        aret = el::def(e, d).returned[0] ?? ir::TyVoid;
+        if apa >= 0 && !el_types::deps(aret).contains(apa) {
+          e.b.data.definitions[d].returned = [el_types::with_deps(aret, el_types::deps(aret) + [apa])];
+        }
+      }
     }
   }
   // The first pass's `if` is a placeholder: its arms are read off the syntax.

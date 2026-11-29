@@ -516,13 +516,15 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   if e.first_pass && d < 0 {
     // (Only a lower-case name, a function's spelling: a capitalised one the port cannot resolve
     // is a constant or a type variable it does not carry, which Rust resolves.)
-    if !looks_like_a_type(name) && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
+    type_spelled = looks_like_a_type(name) || (starts_uppercase(name) && site_followed_by_dot(e, vars));
+    if !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
       uv = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
       el_vars::mark_user_named(vars, uv, "parse_var_inner");
     }
-    // (A type's spelling — a variant written above its enum, `Two` — leaves a stub of the name
-    // the declaration adopts in place (loft#801, loft#1047), as a construction's does.)
-    if looks_like_a_type(name) && el::def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && el::any_source_nr(e, name) < 0 {
+    // (A type's spelling — a variant written above its enum, `Two`, or a `.`-qualified enum name
+    // `T.N` / `U.Ua` — leaves a stub of the name the declaration adopts in place, loft#801,
+    // loft#1047; a foreign `<T>` placeholder occupies no name in this source, `@FR-G-Gen-Scope`.)
+    if type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
       e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -536,7 +538,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   if member != "" {
     // An enum-qualified value (`Color::Red`, `Ch::Alpha`) is that enum's — as the lexer resolves
     // it for Rust: read as the plain name with the qualifier's enum preferred (`enum_hint`).
-    qen = el::def_nr(e, name);
+    qen = visible_def_nr(e, name);
     if !el::use_exists(e, name) && qen >= 0 && el::def(e, qen).def_type == el::DT_ENUM && el::variant_of(e, qen, member) >= 0 {
       kept_hint = vars.enum_hint;
       vars.enum_hint = qen;
@@ -549,7 +551,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     // (Its qualifier leaves a stub of the enum's name, which the declaration adopts in place,
     // keeping its number — as a type's spelling read above its declaration does.)
     if e.first_pass && (qen < 0 || el::def(e, qen).def_type == el::DT_UNKNOWN) && !el::use_exists(e, name) {
-      if qen < 0 && looks_like_a_type(name) && e.at >= 0 && !el::pending_import_names(e, name) && el::any_source_nr(e, name) < 0 {
+      if qen < 0 && (looks_like_a_type(name) || starts_uppercase(name)) && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
         e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -730,4 +732,37 @@ fn looks_like_a_type(name: text) -> boolean {
   }
   first = name[0..1];
   first != first.to_lowercase() && name != name.to_uppercase() && !name.contains("_")
+}
+
+fn starts_uppercase(name: text) -> boolean {
+  if len(name) == 0 {
+    return false;
+  }
+  first = name[0..1];
+  first != first.to_lowercase() && first != "_"
+}
+
+fn site_followed_by_dot(e: el::El, vars: el_vars::Vars) -> boolean {
+  if vars.site < 0 || vars.site >= len(e.p.nodes) {
+    return false;
+  }
+  match e.p.nodes[vars.site] {
+    SName { at: na, member: nm } => nm == "" && na + 1 < len(e.p.src) && e.p.src[na + 1] is Dot,
+    _ => false
+  }
+}
+
+// `def_nr` / `any_source_nr` skipping another source's `<T>` placeholder (`@FR-G-Gen-Scope`).
+fn visible_def_nr(e: el::El, name: text) -> integer {
+  d = el::def_nr(e, name);
+  if d >= 0 && el_types::is_type_var_placeholder(e, d) && el::def(e, d).source != e.source { -1 } else { d }
+}
+
+fn visible_any_source(e: el::El, name: text) -> boolean {
+  for d in e.b.data.definitions {
+    if d.name == name && !(el_types::is_type_var_placeholder(e, d#index) && d.source != e.source) && el::source_nr(e, d.source, name) == d#index {
+      return true;
+    }
+  }
+  false
 }

@@ -214,6 +214,9 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
 fn promote_in(e: el::El, d: integer) -> integer {
   vars = el_vars::load(el::def(e, d).variables);
   code = el::def(e, d).code[0] ?? ir::NdNull;
+  // (`promote_work_buffers_in` parks `Value::Null` in `definitions[d].code` while walking `d`,
+  // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
+  e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
   for x in vars.vars {
     v = x#index;
@@ -242,6 +245,8 @@ fn promote_in(e: el::El, d: integer) -> integer {
       if last == v || vars.vars[last].argument || len(el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid)) > 0 {
         continue;
       }
+      e.b.data.definitions[d].code = [code];
+      e.b.data.definitions[d].variables = el_vars::stored(vars);
       el::refuse(e, "a work-buffer candidate numbered before an argument");
       return promoted;
     }

@@ -1625,13 +1625,11 @@ pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
   el_ir::v_block([el_ir::cl(e, "OpClearKeyed", [to, ir::NdInt { n: kt }]), set_null], ir::TyVoid, "nullable_elem_set_null")
 }
 
-// `emit_nullable_slot_write` / `nullable_slot_write_from` (@PLN25): slot `slot_ref` written
-// from `value`, an `S` that may be the null sentinel — held in a work-ref, then, where it is
-// present, the slot's old payload released, the discriminant set present and the payload
-// copied in; where it is absent, the slot set absent.
-pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
+// `nullable_slot_write_from` (@PLN25, loft#2146): slot `slot_ref` written from work-ref `src`,
+// an `S` that may be the null sentinel — where present, the slot's old payload is released, the
+// discriminant set present and the payload copied in; where absent, the slot is set absent.
+pub fn nullable_slot_write_from(e: el::El, syn: integer, slot_ref: ir::Node, src: integer, fresh: boolean = false) -> ir::Node {
   sd = nullable_payload(e, syn);
-  src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   kt = el::def(e, syn).known_type;
   some_kt = el::def(e, el::variant_of(e, syn, "Some")).known_type;
   present: vector<ir::Node> = [];
@@ -1645,6 +1643,15 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
   present += [el_ir::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 2, tp: el_schema::NO_TYPE }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: src }, el_ir::cl(e, "OpGetField", [slot_ref, ir::NdInt { n: el_schema::field_position(e, some_kt, "payload") }, pay_kt]), s_kt])];
   test = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
   absent = if fresh { el_ir::cl(e, "OpSetEnum", [slot_ref, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]) } else { nullable_set_null(e, syn, slot_ref) };
+  el_ir::v_if(test, ir::NdInsert { items: present }, absent)
+}
+
+// `emit_nullable_slot_write` (@PLN25): `value` held in a work-ref, then written through
+// `nullable_slot_write_from`.
+pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
+  sd = nullable_payload(e, syn);
+  src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
+  write = nullable_slot_write_from(e, syn, slot_ref, src, fresh);
   // `@FR-B-View`: a stash of a projection (`s.h`, `v[i]`) views the projection's root.
   if !e.first_pass {
     match el_ir::unspan(value) {
@@ -1658,7 +1665,7 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
       _ => {}
     }
   }
-  [el_ir::v_set(src, value), el_ir::v_if(test, ir::NdInsert { items: present }, absent)]
+  [el_ir::v_set(src, value), write]
 }
 
 // `read_through_tag` (`emit_nullable_slot_read`, `@FR-L-Null-Tag`): a tagged `__nullable<S>`

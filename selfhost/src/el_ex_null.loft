@@ -4139,6 +4139,7 @@ pub fn bind_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, w: integer,
   if !el_types::deps(ret).contains(a) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [a])];
   }
+  el_trace::retpromo(e, vars, w, "Bind");
   if call {
     el_vars::unregister_work_ref(vars, w);
     return buffer_chain(rename_var(x, w, buf), buf, ret);

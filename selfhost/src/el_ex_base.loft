@@ -2069,7 +2069,7 @@ pub fn chain_var(e: el::El, n: ir::Node) -> integer {
   }
 }
 
-pub struct ViewCtx { pub sets: vector<VarSet>, pub xs: vector<integer>, pub selfs: vector<integer> }
+pub struct ViewCtx { pub sets: vector<VarSet>, pub xs: vector<integer>, pub selfs: vector<integer>, pub assumed: vector<integer> = [], pub whole_bind_views: boolean = false }
 
 pub fn copy_of(l: vector<integer>) -> vector<integer> {
   r: vector<integer> = [];
@@ -2097,6 +2097,17 @@ pub fn local_views(e: el::El, w: ViewCtx, y: integer, seen: vector<integer>) -> 
     if self_call_views(e, w, st.rhs, seen) || forwarded_views(e, w, st.rhs, seen) {
       any = true;
       continue;
+    }
+    if w.whole_bind_views && (el_ir::unspan(st.rhs) is NdVar) {
+      z = match el_ir::unspan(st.rhs) { NdVar { n: zv } => zv, _ => -1 };
+      if z < 0 || !local_views(e, w, z, copy_of(seen)) {
+        return false;
+      }
+      any = true;
+      continue;
+    }
+    if el_ir::unspan(st.rhs) is NdVar {
+      return false;
     }
     base = chain_var(e, st.rhs);
     if base < 0 || !local_views(e, w, base, copy_of(seen)) {
@@ -2126,6 +2137,87 @@ pub fn self_call_views(e: el::El, w: ViewCtx, rhs: ir::Node, seen: vector<intege
   }
 }
 
+fn view_lifetime_param(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyText { dep: _ } => true,
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyUnknown { n: _ } => true,
+    _ => keyed_kind(b)
+  }
+}
+
+fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
+  match n {
+    NdSet { var, inner } => { out += [VarSet { v: var, rhs: inner }]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_view_sets(c, out);
+  }
+}
+
+// port: control.rs ViewWalk::template_call_views (loft#1872) — co-inductive check over a call to
+// a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
+fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
+  callee = el::def(e, d);
+  params: vector<integer> = [];
+  for a in callee.attributes {
+    if !a.hidden && view_lifetime_param(a.typedef[0] ?? ir::TyVoid) {
+      params += [a#index];
+    }
+  }
+  args_ok = true;
+  for a in args {
+    if params.contains(a#index) {
+      ua = el_ir::unspan(a);
+      ok = match ua {
+        NdVar { n: y } => local_views(e, w, y, copy_of(seen)),
+        _ => leaf_views(e, w, ua)
+      };
+      if !ok {
+        args_ok = false;
+      }
+    }
+  }
+  if w.assumed.contains(d) || w.selfs.contains(d) {
+    return args_ok;
+  }
+  if callee.def_type != el::DT_GENERIC || len(params) == 0 {
+    return false;
+  }
+  cbody = callee.code[0] ?? ir::NdNull;
+  if !(cbody is NdBlock) {
+    return false;
+  }
+  sets2: vector<VarSet> = [];
+  collect_view_sets(cbody, sets2);
+  inner = ViewCtx { sets: sets2, xs: params, selfs: [d], assumed: copy_of(w.assumed) + w.selfs, whole_bind_views: w.whole_bind_views };
+  acc = Leaves { found: false, all: true };
+  walk_leaves(e, inner, cbody, true, acc);
+  acc.found && acc.all && args_ok
+}
+
+pub fn any_bare_param_leaf(f: ir::Function, n: ir::Node, tail: boolean) -> boolean {
+  match n {
+    NdSpan { inner } => any_bare_param_leaf(f, inner, tail),
+    NdReturn { inner } => any_bare_param_leaf(f, inner, true),
+    NdIf { t, f: el } => any_bare_param_leaf(f, t, tail) || any_bare_param_leaf(f, el, tail),
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      len([for o in block[0].operators if any_bare_param_leaf(f, o, tail && o#index + 1 == k) { 1 }]) > 0
+    },
+    NdLoop { block } => {
+      k = len(block[0].operators);
+      len([for o in block[0].operators if any_bare_param_leaf(f, o, tail && o#index + 1 == k) { 1 }]) > 0
+    },
+    NdVar { n: v } => tail && f.variables[v]!.argument,
+    _ => false
+  }
+}
+
 // `ViewWalk::forwarded_call_views`: another function's call whose result borrows its arguments,
 // handed views of `xs` at every position it borrows.
 pub fn forwarded_views(e: el::El, w: ViewCtx, rhs: ir::Node, seen: vector<integer>) -> boolean {
@@ -2137,7 +2229,7 @@ pub fn forwarded_views(e: el::El, w: ViewCtx, rhs: ir::Node, seen: vector<intege
       cd = el::def(e, def_nr);
       borrowed = el_types::deps(cd.returned[0] ?? ir::TyVoid);
       if len(borrowed) == 0 {
-        return false;
+        return template_call_views(e, w, def_nr, args, seen);
       }
       for i in borrowed {
         if i >= len(cd.attributes) || cd.attributes[i]!.hidden {
@@ -2216,6 +2308,106 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
       else { false }
     },
     _ => false
+  }
+}
+
+// port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
+// a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
+pub fn promote_assigned_text_params(vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  params = len(vars.vars);
+  out = code;
+  for p in 0..params {
+    if !vars.vars[p]!.argument || starts_with(el_vars::name_of(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
+      continue;
+    }
+    if sets(out, p) == 0 {
+      continue;
+    }
+    nm = el_vars::name_of(vars, p);
+    shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] });
+    out = rename_var(out, p, shadow);
+    match out {
+      NdBlock { block } => {
+        bl = block[0];
+        bl.operators = [el_ir::v_set(shadow, ir::NdVar { n: p })] + bl.operators;
+        out = ir::NdBlock { block: [bl] };
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: x } => {
+      b = el_types::base(el_vars::tp(vars, x));
+      vars.vars[x]!.argument && !starts_with(el_vars::name_of(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
+    },
+    _ => false
+  }
+}
+
+fn copy_returned_params_in(vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tail: boolean) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_params_in(vars, inner, ret, tail) },
+    NdReturn { inner } => {
+      if is_record_param_leaf(vars, inner) {
+        tmp = el_vars::create_unique(vars, "__ret_param", ret);
+        el_vars::set_defined(vars, tmp);
+        return ir::NdInsert { items: [el_ir::v_set(tmp, inner), ir::NdReturn { inner: ir::NdVar { n: tmp } }] };
+      }
+      ir::NdReturn { inner: copy_returned_params_in(vars, inner, ret, true) }
+    },
+    NdVar { n: _ } => {
+      if tail && is_record_param_leaf(vars, n) {
+        tmp = el_vars::create_unique(vars, "__ret_param", ret);
+        el_vars::set_defined(vars, tmp);
+        return ir::NdInsert { items: [el_ir::v_set(tmp, n), ir::NdVar { n: tmp }] };
+      }
+      n
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_params_in(vars, t, ret, tail), f: copy_returned_params_in(vars, f, ret, tail) },
+    NdBlock { block } => {
+      bl = block[0];
+      k = len(bl.operators);
+      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, tail && o#index + 1 == k) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, false) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      ir::NdInsert { items: [for o in items { copy_returned_params_in(vars, o, ret, tail && o#index + 1 == k) }] }
+    },
+    _ => n
+  }
+}
+
+// port: control.rs copy_param_returns_of_fresh_instance (loft#2179, loft#2206)
+pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
+  ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+  rb = el_types::base(ret);
+  if !(rb is TyReference || el_types::struct_enum_def(rb) >= 0) || len(el_types::deps(ret)) > 0 {
+    return;
+  }
+  code = el::def(e, d).code[0] ?? ir::NdNull;
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      vars = el_vars::load(el::def(e, d).variables);
+      ctx = e.context;
+      e.context = d;
+      k = len(bl.operators);
+      bl.operators = [for o in bl.operators { copy_returned_params_in(vars, o, ret, o#index + 1 == k) }];
+      e.context = ctx;
+      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+      e.b.data.definitions[d].variables = el_vars::stored(vars);
+    },
+    _ => {}
   }
 }
 

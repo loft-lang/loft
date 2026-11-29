@@ -264,8 +264,12 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
     ai += 1;
   }
   rt = el::def(e, g).returned[0] ?? ir::TyVoid;
+  tmpl_ret_deps = el_types::deps(rt);
   for hv in b.vars {
     rt = substitute(rt, hv, b.types[hv#index] ?? ir::TyVoid);
+  }
+  if len(tmpl_ret_deps) > 0 && !(el_types::base(rt) is TyTuple) {
+    rt = el_types::with_deps(rt, tmpl_ret_deps);
   }
   if el::def(e, g).returned_ref {
     rb = el_types::base(rt);
@@ -474,12 +478,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   join_bind = false;
   if textual || record {
     why2 = text_instance_carried(e, g, tmpl, f, code_of(tmpl), h, textual);
-    // (`bind_monomorph_join_return` carries a record's branch answer with a bare parameter arm.)
-    // (`is_borrowing_branch`: two or more distinct parameters; `is_borrowed_and_minted_branch`:
-    // a parameter beside a local or a call, no view.  One parameter alone in the arms takes
-    // `copy_returned_params` per arm instead: not carried for a branch, so it stays refused.)
-    if why2 == "a branch answer with a bare parameter arm" && record && join_shape(e, f, code_of(tmpl)) {
-      join_bind = true;
+    // (`bind_monomorph_join_return` carries a record's branch answer with a bare parameter arm
+    // where `join_shape` holds; otherwise `derive_monomorph_return_deps` and
+    // `copy_param_returns_of_fresh_instance` settle it per arm, loft#2206.)
+    if why2 == "a branch answer with a bare parameter arm" && record {
+      if join_shape(e, f, code_of(tmpl)) {
+        join_bind = true;
+      }
       why2 = "";
     }
     if why2 != "" {
@@ -556,6 +561,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       f.variables[v#index].rebind_orig = el::NO_TYPE;
     }
   }
+  if textual {
+    tpv = el_vars::load(f);
+    code = el_ex_base::promote_assigned_text_params(tpv, code);
+    f = el_vars::stored(tpv);
+  }
   e.b.data.definitions[d].variables = f;
   e.b.data.definitions[d].code = [code];
   // (Another variable is still to be bound: the body is left as this step made it.)
@@ -585,24 +595,76 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     e.b.data.definitions[d].variables = f;
     e.b.data.definitions[d].code = [code];
   }
-  // `instantiate_nested_generics`: each call of a template in the body is aimed at that
-  // template's instance for the argument types it now has — the first argument's own type where
-  // it is a variable (else the callee's first parameter at this binding), the later ones the
-  // callee's parameters at this binding.  A callee instance whose signature grew (a hidden
-  // buffer, `patch_tret_call`) is refused by name.
+  // `fill_monomorph_body`'s return finalisation runs BEFORE `derive_monomorph_return_deps` and
+  // `instantiate_nested_generics` (generics.rs:1066-1086, 1742-1752), so nested / mutual callers
+  // see this instance's promoted ABI.
+  if !el::def(e, d).returned_ref {
+    promote_monomorph_text_return(e, d);
+    promote_monomorph_vector_return(e, d);
+    if el_trace::on() {
+      el_trace::route(e, "bind_monomorph_join_return");
+    }
+    if join_bind {
+      jf = el::def(e, d).variables;
+      jc = el::def(e, d).code[0] ?? ir::NdNull;
+      jk = 1;
+      for v in jf.variables {
+        if v.name.starts_with("___ret_join_") {
+          jk += 1;
+        }
+      }
+      jtmp = len(jf.variables);
+      e.b.data.definitions[d].returned = [el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)];
+      jf.variables += [el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid)];
+      jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp }];
+      match jc {
+        NdBlock { block } => {
+          bl = block[0];
+          last = bl.operators[-1] ?? ir::NdNull;
+          wrapped = el_ir::unspan(last) is NdReturn;
+          branch = match el_ir::unspan(last) { NdReturn { inner: ri } => ri, _ => el_ir::unspan(last) };
+          bl.operators[-1] = el_ir::respan(last, el_ir::v_set(jtmp, branch));
+          bl.operators += [if wrapped { ir::NdReturn { inner: ir::NdVar { n: jtmp } } } else { ir::NdVar { n: jtmp } }];
+          e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+        },
+        _ => {}
+      }
+      e.b.data.definitions[d].variables = jf;
+    }
+  }
+  if !join_bind && (textual || record) {
+    derive_monomorph_deps(e, d, g);
+  }
+  // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
+  // return buffers on shrunk concrete overrides (`retarget_trim`), and repair any calls whose
+  // target grew a hidden `&text` buffer (`patch_tret_call`, monomorph.rs:860-871).
+  f = el::def(e, d).variables;
+  code = el::def(e, d).code[0] ?? ir::NdNull;
   nested = nested_targets(e, code, f, h, bound);
+  short: vector<integer> = [];
   retired_bufs: vector<integer> = [];
   for nt in nested {
     if nt.inst < 0 {
       return false;
     }
-    n_inst = len(el::def(e, nt.inst).attributes);
-    n_cal = len(el::def(e, nt.callee).attributes);
-    if n_inst > n_cal {
-      el::refuse(e, "a nested generic instance whose signature grew");
-      return false;
+    base_len = len(el::def(e, nt.callee).attributes);
+    inst_len = len(el::def(e, nt.inst).attributes);
+    if inst_len > base_len {
+      only_tret = true;
+      for ia in el::def(e, nt.inst).attributes {
+        if ia#index >= base_len && !(ia.hidden && (ia.typedef[0] ?? ir::TyVoid) == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
+          only_tret = false;
+        }
+      }
+      if !only_tret {
+        el::refuse(e, "a nested generic instance whose signature grew");
+        return false;
+      }
+      if !short.contains(nt.inst) {
+        short += [nt.inst];
+      }
     }
-    code = el_ex_base::retarget_trim(code, nt.callee, nt.inst, if n_inst < n_cal { n_inst } else { -1 }, retired_bufs);
+    code = el_ex_base::retarget_trim(code, nt.callee, nt.inst, if inst_len < base_len { inst_len } else { -1 }, retired_bufs);
   }
   if len(retired_bufs) > 0 {
     for fv in f.variables {
@@ -615,106 +677,120 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
     e.b.data.definitions[d].variables = f;
   }
-  e.b.data.definitions[d].code = [code];
-  // `fill_monomorph_body`'s tail: the text-return promotion the template took none of.
-  promote_monomorph_text_return(e, d);
-  // …and its vector twin (`@FR-F-Ret` / `@FR-B-Copy`): a `-> T` that hands a vector argument up
-  // returns a copy of it.
-  promote_monomorph_vector_return(e, d);
-  // `derive_monomorph_return_deps`: a text or record result every return of which is a bare
-  // parameter borrows that parameter, by its attribute number (`-> text["x"]`, `-> P["x"]`).
-  rt = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid);
-  // `bind_monomorph_join_return` (loft#1387, `@FR-F-Ret`): a record instance whose tail is a
-  // value branch over parameters binds it to a fresh `___ret_join_N` — the bind copies each arm
-  // (`@FR-B-Copy`) — and answers that local; the result borrows nothing.
-  if join_bind {
-    if el_trace::on() {
-      el_trace::route(e, "bind_monomorph_join_return");
-    }
-    k = 1;
-    for v in f.variables {
-      if v.name.starts_with("___ret_join_") {
-        k += 1;
-      }
-    }
-    tmp = len(f.variables);
-    f.variables += [el_vars::fresh_variable("___ret_join_{k}", el::def(e, d).returned[0] ?? ir::TyVoid)];
-    f.names += [ir::NameNr { name: "___ret_join_{k}", nr: tmp }];
+  if len(short) > 0 {
+    sv = el_vars::load(f);
+    sbefore = len(sv.vars);
+    code = patch_short_tret_calls(e, sv, code, short);
+    f = el_vars::stored(sv);
     match code {
-      NdBlock { block } => {
-        bl = block[0];
-        last = bl.operators[-1] ?? ir::NdNull;
-        wrapped = el_ir::unspan(last) is NdReturn;
-        branch = match el_ir::unspan(last) { NdReturn { inner: ri } => ri, _ => el_ir::unspan(last) };
-        bl.operators[-1] = el_ir::respan(last, el_ir::v_set(tmp, branch));
-        bl.operators += [if wrapped { ir::NdReturn { inner: ir::NdVar { n: tmp } } } else { ir::NdVar { n: tmp } }];
-        e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+      NdBlock { block: sb } => {
+        sbl = sb[0]!;
+        for sx in f.variables {
+          if sx#index >= sbefore && starts_with(sx.name, "__work_c") {
+            sbl.operators = [el_ir::v_set(sx#index, ir::NdText { s: "" })] + sbl.operators;
+          }
+        }
+        code = ir::NdBlock { block: [sbl] };
       },
       _ => {}
     }
     e.b.data.definitions[d].variables = f;
-    return true;
   }
-  // `copy_param_returns_of_fresh_instance`: a record parameter the body reassigns is no view
-  // of the argument, so the result borrows nothing and the tail hands back a copy,
-  // `{ ___ret_param_N = p; ___ret_param_N }`.
-  if record && rt is TyReference {
-    ops = match code { NdBlock { block } => block[0].operators, _ => [] };
-    tp = match el_ir::unspan(el_ir::last(ops)) { NdVar { n } => n, _ => -1 };
-    if tp >= 0 && f.variables[tp]!.argument && !f.variables[tp]!.name.starts_with("__") && sets_var(code, tp) {
-      k = 1;
-      for v in f.variables {
-        if v.name.starts_with("___ret_param_") {
-          k += 1;
-        }
-      }
-      tmp = len(f.variables);
-      f.variables += [el_vars::fresh_variable("___ret_param_{k}", el::def(e, d).returned[0] ?? ir::TyVoid)];
-      f.names += [ir::NameNr { name: "___ret_param_{k}", nr: tmp }];
-      copy = ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdVar { n: tp }), ir::NdVar { n: tmp }] };
-      match code {
-        NdBlock { block } => {
-          bl = block[0];
-          bl.operators[-1] = el_ir::respan(bl.operators[-1] ?? ir::NdNull, copy);
-          e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-        },
-        _ => {}
-      }
-      e.b.data.definitions[d].variables = f;
-      return true;
-    }
+  e.b.data.definitions[d].code = [code];
+  if !join_bind && (textual || record) {
+    derive_monomorph_deps(e, d, g);
   }
-  // Only where no dep was derived: a promoted answer already names its buffer, so this reads
-  // no table or body the promotion rewrote.
-  if len(el_types::deps(rt)) == 0 && ((textual && rt is TyText) || (record && rt is TyReference)) {
-    tail = el_ir::unspan(el_ir::last(match code { NdBlock { block } => block[0].operators, _ => [] }));
-    root = view_root(e, f, tail);
-    roots: vector<integer> = if root >= 0 { [root] } else if record { answer_borrows(e, f, code, [d, g]) } else { [] };
-    // One parameter is borrowed only where the oracle finds the answer `Borrowed` (or a `Join`)
-    // of it: a declared local bound from it (`y: T = b; y`) owns a copy.
-    if root < 0 && record && len(roots) == 1 {
-      base = match own::return_ownership_now(e.b, d) { Borrowed { base: x } => x, Join { base: x } => x, _ => -1 };
-      if base != attr_nr(el::def(e, d), f.variables[roots[0]]!.name) {
-        roots = [];
-      }
+  if !el::def(e, d).returned_ref {
+    if !join_bind {
+      el_ex_base::copy_param_returns_of_fresh_instance(e, d);
     }
-    attrs: vector<integer> = [];
-    for r in roots {
-      a = attr_nr(el::def(e, d), f.variables[r]!.name);
-      if a >= 0 {
-        attrs += [a];
-      }
+    if text_work_buffers(el::def(e, d)) == 0 {
+      promote_monomorph_text_return(e, d);
     }
-    if len(attrs) > 0 {
-      e.b.data.definitions[d].returned = [el_types::with_deps(el::def(e, d).returned[0] ?? ir::TyVoid, attrs)];
-    }
-  }
-  // `instantiate_template` asks the promotion again once the deps are derived, only where the
-  // first asking promoted nothing: a second hidden buffer would move the signature.
-  if text_work_buffers(el::def(e, d)) == 0 {
-    promote_monomorph_text_return(e, d);
   }
   true
+}
+
+fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      na = [for a in args { patch_short_tret_calls(e, vars, a, promoted) }];
+      if promoted.contains(def_nr) {
+        for at in el::def(e, def_nr).attributes {
+          if at#index >= len(na) {
+            na += [el_expressions::default_text_ref(e, vars)];
+          }
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: na }
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { patch_short_tret_calls(e, vars, a, promoted) }] },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { patch_short_tret_calls(e, vars, o, promoted) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for o in bl.operators { patch_short_tret_calls(e, vars, o, promoted) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { patch_short_tret_calls(e, vars, o, promoted) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { patch_short_tret_calls(e, vars, o, promoted) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { patch_short_tret_calls(e, vars, o, promoted) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: patch_short_tret_calls(e, vars, cond, promoted), t: patch_short_tret_calls(e, vars, t, promoted), f: patch_short_tret_calls(e, vars, f, promoted) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdReturn { inner } => ir::NdReturn { inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdDrop { inner } => ir::NdDrop { inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdYield { inner } => ir::NdYield { inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: patch_short_tret_calls(e, vars, inner, promoted) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: patch_short_tret_calls(e, vars, create, promoted), next: patch_short_tret_calls(e, vars, next, promoted), init: patch_short_tret_calls(e, vars, init, promoted) },
+    _ => n
+  }
+}
+
+fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
+  rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+  rb = el_types::base(rt);
+  if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) {
+    return;
+  }
+  f = el::def(e, d).variables;
+  code = el::def(e, d).code[0] ?? ir::NdNull;
+  whole = !(rb is TyReference || el_types::struct_enum_def(rb) >= 0);
+  own_res = own::return_ownership_now(e.b, d);
+  base = match own_res { Borrowed { base: x } => x, Join { base: x } => x, _ => -1 };
+  if base >= 0 && base < len(el::def(e, d).attributes) && !el::def(e, d).attributes[base]!.hidden {
+    bv = -1;
+    for v in f.variables {
+      if v.argument && v.name == el::def(e, d).attributes[base]!.name {
+        bv = v#index;
+      }
+    }
+    if bv >= 0 && !sets_var(code, bv) && leaves_view(e, code, [bv], [d, g], whole) {
+      e.b.data.definitions[d].returned = [el_types::with_deps(rt, [base])];
+      return;
+    }
+  }
+  borrows_only = match own_res { Borrowed { base: _ } => true, _ => false };
+  if !borrows_only && !whole && el_ex_base::any_bare_param_leaf(f, code, true) {
+    return;
+  }
+  roots = answer_borrows(e, f, code, [d, g], whole);
+  if len(roots) == 1 && base != attr_nr(el::def(e, d), f.variables[roots[0]]!.name) {
+    roots = [];
+  }
+  attrs: vector<integer> = [];
+  for r in roots {
+    a = attr_nr(el::def(e, d), f.variables[r]!.name);
+    if a >= 0 {
+      attrs += [a];
+    }
+  }
+  if len(attrs) > 0 {
+    e.b.data.definitions[d].returned = [el_types::with_deps(rt, attrs)];
+  }
 }
 
 // (A bound `!=` is the negation of the bound `==`, whatever the type; a record, a vector or a
@@ -1573,10 +1649,10 @@ pub fn collect_sets(n: ir::Node, out: vector<VarSet>) {
 }
 
 // `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs`.
-pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>) -> boolean {
+pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
   sets: vector<VarSet> = [];
   collect_sets(code, sets);
-  w = ViewCtx { sets: sets, xs: xs, selfs: selfs };
+  w = ViewCtx { sets: sets, xs: xs, selfs: selfs, whole_bind_views: whole };
   acc = Leaves { found: false, all: true };
   walk_leaves(e, w, code, true, acc);
   acc.found && acc.all
@@ -1584,7 +1660,7 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
 
 // `derive_monomorph_return_deps` for a record answer: the one heap parameter every return leaf
 // views (`Own::Borrowed { base }`), else the set of them (`monomorph_views_of_params`), else none.
-pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<integer>) -> vector<integer> {
+pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<integer>, whole: boolean) -> vector<integer> {
   params: vector<integer> = [];
   for v in f.variables {
     t = el_types::base(v.type_def[0] ?? ir::TyVoid);
@@ -1593,11 +1669,11 @@ pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<
     }
   }
   for p in params {
-    if leaves_view(e, code, [p], selfs) {
+    if leaves_view(e, code, [p], selfs, whole) {
       return [p];
     }
   }
-  if len(params) > 1 && leaves_view(e, code, params, selfs) {
+  if len(params) > 1 && leaves_view(e, code, params, selfs, whole) {
     return params;
   }
   []
@@ -1670,28 +1746,14 @@ pub fn text_instance_carried(e: el::El, g: integer, tmpl: ir::Definition, f: ir:
   if el_types::base(tmpl.returned[0] ?? ir::TyVoid) is TyReference && el_types::type_var(e, el_types::base(tmpl.returned[0] ?? ir::TyVoid)) == h {
     tail = el_ir::unspan(el_ir::last(match code { NdBlock { block } => block[0].operators, _ => [] }));
     tv = view_root(e, f, tail);
-    // A record answer may be any shape whose every leaf views the parameters, by induction
-    // over self calls (`every_return_leaf_views_one_of`); a text one only a bare view.
     if !textual && tv < 0 {
       why = branch_join_answer(f, code);
       if why != "" {
         return why;
       }
-      if len(answer_borrows(e, f, code, [g])) == 0 && !fresh_record_tail(e, f, code, tail) {
-        return "an answer whose leaves do not all view a parameter";
-      }
-      return "";
     }
-    if tv < 0 || has_return(code) {
-      return "an answer other than a parameter or a view into one";
-    }
-    if !(tail is NdVar) && sets_var(code, tv) {
+    if tv >= 0 && !(tail is NdVar) && sets_var(code, tv) {
       return "an answer viewing a parameter the body reassigns";
-    }
-    // A text parameter the body reassigns takes an owned shadow (`promote_assigned_text_params`);
-    // a record one is copied out at the tail (`fill_instance`).
-    if textual && sets_var(code, tv) {
-      return "an answer that is a parameter the body reassigns";
     }
   }
   if !textual {
@@ -1758,10 +1820,7 @@ fn sets_from_projection(e: el::El, n: ir::Node, v: integer) -> boolean {
 pub fn text_sets(f: ir::Function, n: ir::Node, became: vector<integer>) -> text {
   match n {
     NdSet { var, inner } => {
-      if became.contains(var) && f.variables[var].argument {
-        return "an assignment to a parameter that became text";
-      }
-      if became.contains(var) && el_ir::reads_var(inner, var) {
+      if became.contains(var) && !f.variables[var].argument && el_ir::reads_var(inner, var) {
         return "a text set from a value reading it";
       }
     },
@@ -1960,21 +2019,28 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
 // returns — the call held in `_amp_ret_N` (none for a void call), the stores after it, in an
 // "amp slot write-back" block.
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+  outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
+  vars.arg_pres = [];
   vars.arg_posts = [];
   r = call_args_at(e, vars, d, given, types);
+  pres = vars.arg_pres;
   posts = vars.arg_posts;
+  vars.arg_pres = outer_pres;
   vars.arg_posts = outer_posts;
-  if r == null || len(posts) == 0 {
+  if r == null || (len(pres) == 0 && len(posts) == 0) {
     return r;
   }
   rx = r!;
+  if len(posts) == 0 {
+    return ex(el_ir::v_block(pres + [rx.code], rx.tp, "amp arg setup"), rx.tp);
+  }
   if el_types::base(rx.tp) is TyVoid {
-    return ex(el_ir::v_block([rx.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid);
+    return ex(el_ir::v_block(pres + [rx.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid);
   }
   ar = el_vars::create_unique(vars, "amp_ret", rx.tp);
   el_vars::set_defined(vars, ar);
-  ex(el_ir::v_block([el_ir::v_set(ar, rx.code)] + posts + [ir::NdVar { n: ar }], rx.tp, "amp slot write-back"), rx.tp)
+  ex(el_ir::v_block(pres + [el_ir::v_set(ar, rx.code)] + posts + [ir::NdVar { n: ar }], rx.tp, "amp slot write-back"), rx.tp)
 }
 
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {

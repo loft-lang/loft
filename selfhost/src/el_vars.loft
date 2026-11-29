@@ -325,8 +325,10 @@ pub struct Vars {
   // The slot variable of a `&` link to a child record (`_slot_<name>_N`), per link, in step.
   pub slot_vars: vector<integer> = [],
   pub slot_of: vector<integer> = [],
-  // `Parser::pending_arg_posts` (loft#2146): what a call's arguments store back once it returns
-  // (a slot link read again, `n = OpRefFromChildRec(_slot_n_N)`), taken by `call_args`.
+  // `Parser::pending_arg_pres` / `pending_arg_posts` (loft#2146): setup before a call and
+  // store-back once it returns (a nullable struct slot linked through an owned temp, a slot link
+  // read again), taken by `call_args`.
+  pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped
   // `[]` is read against its parameter at its own `]` (`parse_vector` under the hint).
