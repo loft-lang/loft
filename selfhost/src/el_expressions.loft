@@ -1054,7 +1054,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           tail_view_work_ref(e, vars, ir::NdBlock { block: [bl] }, result);
           match el_ir::unspan(el_ir::last(bl.operators)) {
             NdVar { n: tv } => {
-              if tv != buf && heap_def(el_vars::tp(vars, tv)) >= 0 {
+              if tv == buf && hidden_param(e, vars, tv) && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result) {
+                tw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
+                bcopy = el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, tw, result);
+                if bcopy != null {
+                  bl.operators[-1] = bcopy!;
+                  materialize_view_route(e, vars);
+                  vars.mv_tail = true;
+                }
+              } else if tv != buf && heap_def(el_vars::tp(vars, tv)) >= 0 {
                 // (`RetPromotion::Bind` for a named local: it keeps its own store and is copied
                 // into the buffer at the return — one that views a local, and one that owns
                 // its record, alike.  A parameter at the tail merges its borrow: not carried.)
@@ -2234,13 +2242,17 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // (`ref_return`'s `ls` for a match tail is the match's own type deps: a literal arm's minted
   // store and a call's fresh answer add none to the join, so a block arm ending in a local of
   // the result's record is renamed whatever literal or call arms stand beside it.)
-  if was_match && v == -1 && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) {
+  mps: vector<integer> = [];
+  if was_match && tail is NdIf {
+    _ = el_ex_into::branch_params(vars, tail, mps);
+  }
+  if was_match && v == -1 && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) && (len(mps) == 0 || !work_ref(vars, match_deps[0]!)) {
     v = rename_candidate(e, vars, code, ir::NdVar { n: match_deps[0]! });
   }
   // (Several, every one a call's work ref (`["__ref_1", "__ref_2"]`): the first, ascending, is
   // renamed onto the buffer and the others stay their own — the buffer is bound by then
   // (`SkipJoinArm`).)
-  if was_match && v == -1 && len(match_deps) > 1 && len([for md in match_deps if md >= len(vars.vars) || !starts_with(el_vars::name_of(vars, md), "__ref_") { 1 }]) == 0 {
+  if was_match && v == -1 && len(mps) == 0 && len(match_deps) > 1 && len([for md in match_deps if md >= len(vars.vars) || !starts_with(el_vars::name_of(vars, md), "__ref_") { 1 }]) == 0 {
     v = match_deps[0]!;
     for md in match_deps {
       if md < v {
@@ -2250,8 +2262,12 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   // (Renamed only where the local's store type is the result's: a VARIANT local under its
   // enum's result — `o = Box { … }; o` answering `Shape` — is built in its own store and copied
-  // into the buffer at the tail.)
+  // into the buffer at the tail; and `@FR-N-Shape` / loft#1515 declines any candidate whose base
+  // type is not the return's.)
   if v >= 0 && match el_types::base(el_vars::tp(vars, v)) { TyReference { n: vd } => el::def(e, vd).def_type == el::DT_ENUM_VALUE && el_types::struct_enum_def(el::def(e, e.context).returned[0] ?? ir::TyVoid) >= 0, _ => false } {
+    v = -1;
+  }
+  if v >= 0 && !starts_with(el_vars::name_of(vars, v), "__vdb_") && !el_types::is_unknown(el_types::base(el_vars::tp(vars, v))) && !el_types::is_equal(e, el_types::base(el_vars::tp(vars, v)), el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) {
     v = -1;
   }
   if v >= 0 {
@@ -2290,7 +2306,7 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
       // A parameter (-3) stands aside for a plain local of another arm, which `ls` names beside
       // it (`if c { w } else { fresh }`); a call's work ref is the arm's own mint, no borrow of
       // the join, and `ls` does not name it (`if c { a } else { mk(7) }` renames nothing).
-      if a == -3 && b == -3 { -3 } else if a == -3 { if b >= 0 && !work_ref(vars, b) || b == -2 { b } else { -1 } } else if b == -3 { if a >= 0 && !work_ref(vars, a) || a == -2 { a } else { -1 } } else if a == -2 { b } else if b == -2 || a == b || a >= 0 && b >= 0 && work_ref(vars, a) && work_ref(vars, b) { a } else { -1 }
+      if a == -3 && b == -3 { -3 } else if a == -3 { if b >= 0 && !work_ref(vars, b) { b } else if b == -2 { -3 } else { -1 } } else if b == -3 { if a >= 0 && !work_ref(vars, a) { a } else if a == -2 { -3 } else { -1 } } else if a == -2 { b } else if b == -2 || a == b || a >= 0 && b >= 0 && work_ref(vars, a) && work_ref(vars, b) { a } else { -1 }
     },
     // (In a match over a RECORD result, a local an arm defines and builds from a struct literal is
     // that arm's own mint, no borrow of the join (`arm_join_type`): it offers no candidate, and
@@ -2900,9 +2916,17 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
   // escapes, into a work ref the first pass renames onto the return buffer
   // (`materialize_view_return`); the second pass copies into that buffer.
   if el_ex_copy::views_local(vars, v) {
+    mw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(ret)));
     if e.first_pass {
-      mw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(ret)));
-      rename_onto(e, vars, rb, mw);
+      if attr_nr(el::def(e, d), "__retbuf") >= 0 && !buffer_bound(e) {
+        rename_onto(e, vars, rb, mw);
+      } else {
+        el_trace::retpromo(e, vars, mw, "Bind");
+        el_vars::unregister_work_ref(vars, mw);
+      }
+    } else if mw != el_ex_null::return_buffer(e, vars) {
+      el_trace::retpromo(e, vars, mw, "Bind");
+      el_vars::unregister_work_ref(vars, mw);
     }
     // (The selector's verdict, reported where this road takes it; the classifier's ladder then
     // follows on the copy's work ref, `vars.mv_tail`.)
@@ -3004,7 +3028,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     leaf = el_ir::unspan(join_leaf(arm));
     ok = match leaf {
       NdVar { n: lv } => vars.vars[lv].argument && !hidden_param(e, vars, lv),
-      NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit",
+      NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit" || lb[0].name == "join-arm-owner",
       // (On pass 1 a user call answering a fresh record — its return borrows nothing yet, a
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
       NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || len(el_types::deps(el::def(e, def_nr).returned[0])) == 0)),
@@ -3014,7 +3038,11 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     if !ok {
       return null;
     }
-    match leaf {
+    cleaf = match leaf {
+      NdBlock { block: jlb } => if jlb[0].name == "join-arm-owner" && len(jlb[0].operators) > 0 { match el_ir::unspan(jlb[0].operators[0]!) { NdSet { inner: jci } => el_ir::unspan(jci), _ => leaf } } else { leaf },
+      _ => leaf
+    };
+    match cleaf {
       NdVar { n: pv } => { if !ps.contains(pv) && pv != dflt { ps += [pv]; } },
       // (Pass 2: a call arm's candidates are what its answer borrows — a parameter joins `ps`
       // (`MergeAttr`), a local of the body cannot be renamed onto the buffer (`Bind`).)
@@ -3026,6 +3054,9 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
         }
         if starts_with(el::def(e, cd).name, "n_") && !e.first_pass {
           for cdp in el_types::deps(el::def(e, cd).returned[0] ?? ir::TyVoid) {
+            if cdp >= 0 && cdp < len(el::def(e, cd).attributes) && el::def(e, cd).attributes[cdp]!.hidden {
+              continue;
+            }
             match el_ir::unspan(cargs[cdp] ?? ir::NdNull) {
               NdVar { n: cav } => {
                 if vars.vars[cav].argument && !hidden_param(e, vars, cav) {
@@ -3080,7 +3111,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
   }
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
   if !e.first_pass {
-    bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(ret)), ps)];
+    bl.result = [el_types::with_deps(el_types::without_deps(ret), ps)];
     // (An arm ending in a VARIANT literal is typed as the result's enum, as the join types it —
     // the literal's own block keeps its variant.)
     // (An `if` tail's arms as its join reads them, `if_enum_arms`.)
@@ -3169,12 +3200,26 @@ fn join_arms(n: ir::Node) -> vector<ir::Node> {
 // The value an arm ends in, through its blocks — stopping at a record literal, whose own block
 // ends in its work ref.
 fn join_leaf(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { inner } => join_leaf(inner),
-    NdBlock { block } => if block[0].name == "Object" || block[0].name == "EnumUnitLit" || len(block[0].operators) == 0 { n } else { join_leaf(block[0].operators[-1]!) },
-    NdInsert { items } => if len(items) > 0 { join_leaf(items[-1]!) } else { n },
-    _ => n
+  cur = n;
+  while true {
+    match cur {
+      NdSpan { inner } => { cur = inner; },
+      NdBlock { block } => {
+        if block[0].name == "Object" || block[0].name == "EnumUnitLit" || block[0].name == "join-arm-owner" || len(block[0].operators) == 0 {
+          break;
+        }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          break;
+        }
+        cur = items[-1]!;
+      },
+      _ => { break; }
+    }
   }
+  cur
 }
 
 // `ref_return`'s copy leg for a BRANCH tail (`classify_ret_promotion` refuses to rename a

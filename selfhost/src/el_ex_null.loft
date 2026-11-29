@@ -3399,7 +3399,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     }
     return ex(ir::NdReturn { inner: x }, ir::TyNever);
   }
-  if a >= 0 && el::def(e, d).attributes[a].hidden {
+  if a >= 0 && el::def(e, d).attributes[a].hidden && (e.first_pass || chain || !el_ex_copy::views_local(vars, w)) {
     ret = el::def(e, d).returned[0];
     dep = el_types::deps(ret);
     if !dep.contains(a) {
@@ -3558,8 +3558,8 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   rb = el_vars::var(vars, "__retbuf");
   unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
   proot = place_root(e, x);
-  // A record local of the body, or -1.
-  lv = match x { NdVar { n } => if !vars.vars[n].argument && heap_def(el_vars::tp(vars, n)) >= 0 { n } else { -1 }, _ => -1 };
+  // A record local of the body (including a local pass 1 renamed onto the buffer), or -1.
+  lv = match x { NdVar { n } => if (!vars.vars[n].argument || hidden_param(e, vars, n)) && heap_def(el_vars::tp(vars, n)) >= 0 { n } else { -1 }, _ => -1 };
   // A record local made inside an open loop is no rename candidate (`declared_in_loop`): it is
   // copied into the buffer (`materialize_return_into`), behind its null test.
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
@@ -3614,12 +3614,21 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     if e.first_pass {
       if unrenamed && !el_expressions::buffer_bound(e) {
         rename_onto(e, vars, rb, mw);
+        if !e.view_renamed.contains(d) {
+          e.view_renamed += [d];
+        }
       } else {
         el_vars::unregister_work_ref(vars, mw);
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     vb = return_buffer(e, vars);
+    if lv == vb {
+      vcopy0 = copy_into_buffer(e, vars, x, lv, mw, result);
+      if vcopy0 != null {
+        return ex(ir::NdReturn { inner: vcopy0! }, ir::TyNever);
+      }
+    }
     if mw != vb {
       el_vars::unregister_work_ref(vars, mw);
     }

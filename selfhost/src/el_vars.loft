@@ -73,7 +73,8 @@ pub struct BoundAt {
   // The loop the binding was made in (its loop variable on this pass), -1 outside every loop.
   pub in_loop: integer,
   // (The loop it was first bound in: `Variable::created_in_loop` for the per-loop split.)
-  pub first_loop: integer = -1
+  pub first_loop: integer = -1,
+  pub first_depth: integer = 0
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
@@ -1606,7 +1607,21 @@ pub fn record_binding(v: Vars, nr: integer) {
       return;
     }
   }
-  v.bound_in += [BoundAt { nr: nr, block: b, in_loop: l, first_loop: l }];
+  v.bound_in += [BoundAt { nr: nr, block: b, in_loop: l, first_loop: l, first_depth: len(v.active_loops) + v.whiles }];
+}
+
+// `Function::created_in_current_loop`: was `nr` first bound inside the innermost open loop?
+pub fn created_in_current_loop(v: Vars, nr: integer) -> boolean {
+  d = len(v.active_loops) + v.whiles;
+  if d <= 0 {
+    return false;
+  }
+  for x in v.bound_in {
+    if x.nr == nr {
+      return x.first_depth == d;
+    }
+  }
+  false
 }
 
 // The loop `nr`'s binding was FIRST recorded in, or -1.

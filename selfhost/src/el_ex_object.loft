@@ -595,7 +595,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
 // The fresh-record build of a literal of `d`: on the first pass its fields read, answering the
 // record's type; on the second built in a `__ref_p2_N` of type `wt` — the record's, or the enum a
 // declaration expects of a variant (`parse_object`'s expected type) — answering the buffer.
-pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT) -> Ex {
+pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT, rebind_dest: integer = -1) -> Ex {
   if e.first_pass {
     el_ex_pattern::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
@@ -605,8 +605,31 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
   if list == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  ops = list!;
+  // port: objects.rs parse_object_inner (`@FR-O-Detach`, loft#2667) — deferred detach when a
+  // literal rebinding `rebind_dest` inside a loop reads what `rebind_dest` (or a view of it) holds.
+  if rebind_dest >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && !el_vars::created_in_current_loop(vars, rebind_dest) {
+    rviewers = el_ex_copy::store_viewers(vars, rebind_dest) + [rebind_dest];
+    rreads = false;
+    for rop in ops {
+      for rvw in rviewers {
+        if el_ir::reads_var(rop, rvw) {
+          rreads = true;
+        }
+      }
+    }
+    if rreads {
+      held = el_vars::work_ref_p2(vars, el_vars::tp(vars, w));
+      el_vars::set_skip_free(vars, held, "parse_object_inner");
+      el_vars::mark_inline(vars, held, "parse_object_inner");
+      ops = [
+        el_ir::v_set(held, el_ir::cl(e, "OpRefAlias", [ir::NdVar { n: w }])),
+        el_ir::cl(e, "OpInitRefSentinel", [ir::NdVar { n: w }])
+      ] + ops + [el_ir::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: held }, ir::NdVar { n: w }])];
+    }
+  }
   tp = ir::TyReference { n: d, dep: [w] };
-  ex(el_ir::v_block(list! + [ir::NdVar { n: w }], tp, "Object"), tp)
+  ex(el_ir::v_block(ops + [ir::NdVar { n: w }], tp, "Object"), tp)
 }
 
 

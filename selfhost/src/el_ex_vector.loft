@@ -762,8 +762,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     viewed = if fresh_root { el_types::without_deps(elem) } else { el_types::with_deps(elem, [root]) };
     el_vars::set_var_type(vars, se, viewed);
     el_vars::set_defined(vars, se);
-    // (A DECLARED local keeps the element its declaration names: `s: vector<text> = big[0..2]`.)
-    vbt: ir::TypeT = ir::TyVector { inner: if vars.annotated.contains(v) { elem } else { viewed }, dep: [db] };
+    // (`materialize_iterator` adds `db` to `v`'s own type: pass 2 stripped a bound local's
+    // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
+    vin = if starts_with(el_vars::name_of(vars, v), "___iter_vec_") { viewed } else { el_types::without_deps(elem) };
+    vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
     el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
     // `_elm_N` of another site the name reuses (`add_variable(reuse)`) — its borrow the store's,

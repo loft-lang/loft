@@ -2999,6 +2999,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `Parser::change_var`: a record local never borrows itself — `d = step(d, k)` answers a
   // borrow of `d`, and that dep is left out of `d`'s own type.
+  prev_tp = el_vars::tp(vars, v);
   bound_tp = x.tp;
   if !(bound_tp is TyOptional) && (el_types::base(bound_tp) is TyReference || heap_def(bound_tp) >= 0) && el_types::deps(bound_tp).contains(v) {
     kept: vector<integer> = [];
@@ -3166,7 +3167,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   if !declaring && !e.first_pass && op == "=" {
-    tsnap = el_ex_tuple::snapshot_tuple_self_read(e, vars, v, x.code);
+    tsnap = el_ex_tuple::snapshot_tuple_self_read(e, vars, v, prev_tp, x.code);
     if tsnap != null {
       return ex(tsnap!, ir::TyVoid);
     }

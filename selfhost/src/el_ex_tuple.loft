@@ -470,11 +470,11 @@ pub fn tuple_whole_bind_copy(e: el::El, vars: el_vars::Vars, src: integer, elems
 }
 
 // port: expressions.rs snapshot_tuple_self_read (`@FR-O-Detach`)
-pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> ir::Node? {
+pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp: ir::TypeT, code: ir::Node) -> ir::Node? {
   if e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v].argument || !el_ir::reads_var(code, v) {
     return null;
   }
-  elems = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: te } => te, _ => return null };
+  elems = match el_types::base(v_tp) { TyTuple { elems: te } => te, _ => return null };
   if len([for em in elems if !is_scalar(el_types::base(em)) { 1 }]) == 0 {
     return null;
   }
@@ -482,20 +482,12 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, code
   members: vector<ir::Node> = [];
   for t in elems {
     m = ir::NdTupleGet { var: v, idx: t#index };
-    b = el_types::base(t);
-    if b is TyText {
-      w = el_vars::work_text_p2(vars);
-      owned = ir::TyText { dep: [w] };
-      members += [el_ir::v_block([el_ir::v_set(w, m), ir::NdVar { n: w }], owned, "tuple_member_copy")];
-      tps += [if (t is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
-    } else {
-      mc = member_owned_copy(e, vars, v, m, t);
-      if mc == null {
-        return null;
-      }
-      members += [mc!.code];
-      tps += [mc!.tp];
+    mc = member_owned_copy(e, vars, v, m, t);
+    if mc == null {
+      return null;
     }
+    members += [mc!.code];
+    tps += [if (t is TyOptional) && !(mc!.tp is TyOptional) { ir::TyOptional { inner: mc!.tp } } else { mc!.tp }];
   }
   snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: tps });
   el_vars::set_defined(vars, snap);
