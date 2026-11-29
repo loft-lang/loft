@@ -7031,7 +7031,13 @@ use #count instead"
     /// dependency, since the answer types a callback's parameter and a fresh result vector's
     /// element — the loop variable's dependency on its source is `for_type`'s.
     pub(crate) fn combinator_source_elem(&self, src: &Type) -> Option<Type> {
-        match src {
+        // Opaque to `τ?` ON PURPOSE (`@FR-N-Shape`'s exception): a nullable source (bare or
+        // reached through a `&` link) is not walked — no implicit unwrap, as `for` refuses it —
+        // and its caller names the discharge (`nullable_collection_refusal`).
+        if src.link_nullable() {
+            return None;
+        }
+        match src.peel_link() {
             Type::Vector(elm, _) => Some(*elm.clone()),
             Type::Sorted(dnr, _, _)
             | Type::Index(dnr, _, _)
@@ -7047,9 +7053,6 @@ use #count instead"
             Type::Iterator(item, _) if **item != Type::Null && !item.is_unknown() => {
                 Some(*item.clone())
             }
-            // Opaque to `τ?` ON PURPOSE (`@FR-N-Shape`'s exception): a nullable source is not
-            // walked — no implicit unwrap, as `for` refuses it — and its caller names the
-            // discharge (`nullable_collection_refusal`).
             Type::Optional(_) => None,
             _ => None,
         }
@@ -7069,15 +7072,31 @@ use #count instead"
         src_tp: &Type,
     ) -> (Value, Value, Type, Option<u16>) {
         let mut walk = src.clone();
-        let mut in_type = src_tp.clone();
+        let mut in_type = if let Type::RefVar(inner) = src_tp {
+            match src.unspan() {
+                Value::Var(v) => inner.depending(*v),
+                _ => (**inner).clone(),
+            }
+        } else {
+            src_tp.clone()
+        };
         if let Some((_, snapshot)) = self.keyed_snapshot(&mut walk, &mut in_type, false) {
             return (snapshot, walk, in_type, None);
         }
-        let held = self.create_unique(&format!("{prefix}_vec"), src_tp);
+        let held = self.create_unique(&format!("{prefix}_vec"), &in_type);
+        self.vars.set_iteration_source(held);
+        if !self.first_pass {
+            self.vars.set_type(held, in_type.clone());
+            // Mirror `hold_loop_source`: a keyed source that views an outer store (`!depend.is_empty()`)
+            // is written before its read, so its entry null init must not mint an unused store.
+            if crate::data::is_keyed(&in_type) && !in_type.depend().is_empty() {
+                self.vars.mark_inline_ref(held);
+            }
+        }
         (
             v_set(held, src.clone()),
             Value::Var(held),
-            src_tp.depending(held),
+            in_type.depending(held),
             Some(held),
         )
     }
@@ -7118,24 +7137,20 @@ use #count instead"
             // loft#945 — the output element is the CALLBACK's return type: `map` is
             // `fn(T) -> U` answering `vector<U>`.  Both passes must agree on it or the
             // BINDING reports "Variable 'v' cannot change type from vector<T> to
-            // vector<U>" — which is how a perfectly good `map(xs, label)` was refused.
-            if let Some(Type::Function(_, ret, ..)) = types.get(1)
+            // vector<U>".  When the callback is declared below (`ret` is `Unknown` on
+            // pass 1), return `placeholder` (`vector<unknown>`) rather than guessing
+            // `vector<T>`, which locked `lm = items.map(late_fn)` to `vector<T>` and
+            // rejected any `U != T` on pass 2.
+            let predicted = if let Some(Type::Function(_, ret, ..)) = types.get(1)
                 && !ret.is_unknown()
                 && !matches!(**ret, Type::Void)
             {
-                return Type::Vector(ret.clone(), crate::data::Deps::none());
-            }
-            // The callback's return is not resolvable yet — a function declared BELOW
-            // this call has nothing to resolve against on pass 1 (loft#918's shape).
-            // Fall back to the input element type, which is right whenever `U == T`
-            // and lets downstream code like `r[0]` type-check either way.
-            if let Type::Vector(elm, _) = &types[0] {
-                return Type::Vector(elm.clone(), crate::data::Deps::none());
-            }
-            if let Some(elm) = self.combinator_source_elem(&types[0]) {
-                return Type::Vector(Box::new(elm.without_deps()), crate::data::Deps::none());
-            }
-            return placeholder;
+                Type::Vector(ret.clone(), crate::data::Deps::none())
+            } else {
+                placeholder
+            };
+            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
+            return predicted;
         }
         if list.len() != 2 {
             diagnostic!(
@@ -7409,15 +7424,14 @@ use #count instead"
         let placeholder = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
         // On first pass, return the concrete output type from the input vector's element type.
         if self.first_pass {
-            if !types.is_empty()
-                && let Type::Vector(elm, _) = &types[0]
-            {
-                return Type::Vector(elm.clone(), crate::data::Deps::none());
-            }
-            if let Some(elm) = types.first().and_then(|t| self.combinator_source_elem(t)) {
-                return Type::Vector(Box::new(elm.without_deps()), crate::data::Deps::none());
-            }
-            return placeholder;
+            let predicted =
+                if let Some(elm) = types.first().and_then(|t| self.combinator_source_elem(t)) {
+                    Type::Vector(Box::new(elm.without_deps()), crate::data::Deps::none())
+                } else {
+                    placeholder
+                };
+            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
+            return predicted;
         }
         let (in_elem_type, fn_d_nr) = match self.parse_filter_validate(list, types) {
             Ok(v) => v,

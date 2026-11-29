@@ -2832,6 +2832,15 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     }
 
     pub(crate) fn unbox_tuple_from_dbref(&mut self, dbref: Value, elems: &[Type]) -> Value {
+        self.unbox_tuple_from_dbref_p2(dbref, elems, false)
+    }
+
+    pub(crate) fn unbox_tuple_from_dbref_p2(
+        &mut self,
+        dbref: Value,
+        elems: &[Type],
+        pass2_only: bool,
+    ) -> Value {
         // A tuple of a type variable has no member offsets yet: the read is unboxed by each
         // monomorph at the tuple it closes to (loft#1868).
         if self.open_tuple_of(&Type::Tuple(elems.to_vec())).is_some() {
@@ -2872,7 +2881,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             tuple_d_nr,
             borrows.clone().unwrap_or_else(crate::data::Deps::none),
         );
-        let tmp = self.vars.work_refs(&ref_tp, &mut self.lexer);
+        let tmp = if pass2_only {
+            self.vars.work_refs_p2(&ref_tp, &mut self.lexer)
+        } else {
+            self.vars.work_refs(&ref_tp, &mut self.lexer)
+        };
         if !self.first_pass {
             self.change_var_type(tmp, &ref_tp);
             // loft#857 — and the deps alone are not enough to stop the free, because the
@@ -2893,6 +2906,20 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 self.vars.set_skip_free(tmp);
             }
         }
+        let tuple_val = self.read_stored_tuple_var(tmp, tuple_d_nr, &elems_vec);
+        v_block(
+            vec![v_set(tmp, dbref), tuple_val],
+            Type::Tuple(elems_vec),
+            "tuple_unbox",
+        )
+    }
+
+    pub(crate) fn read_stored_tuple_var(
+        &mut self,
+        var: u16,
+        tuple_d_nr: u32,
+        elems_vec: &[Type],
+    ) -> Value {
         // Stored tuples MUST use the synthetic `__tuple<…>` struct's
         // post-finish field positions (the same offsets used by
         // `OpGetInt` for ordinary struct fields).  Falls back to the
@@ -2905,7 +2932,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             elems_vec.len(),
         )
         .unwrap_or_else(|| {
-            crate::data::element_stack_offsets(&elems_vec)
+            crate::data::element_stack_offsets(elems_vec)
                 .into_iter()
                 .map(|x| x as u16)
                 .collect()
@@ -2918,7 +2945,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // dense `S` starts one field early AND cannot spell absence, which is why an
             // indexed read answered the discriminant as the first field and a cleared element
             // came back as a record of zeroes.  Project through the tag instead.
-            if let Some(tagged) = self.tuple_elem_tag_read(tuple_d_nr, i, &Value::Var(tmp), off, et)
+            if let Some(tagged) = self.tuple_elem_tag_read(tuple_d_nr, i, &Value::Var(var), off, et)
             {
                 tuple_elems.push(tagged);
                 continue;
@@ -2930,13 +2957,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // its nullability — the one encoding its write (`set_field`, `emit_set_one_element`)
             // stores.
             let nullable = matches!(et, Type::Optional(_));
-            tuple_elems.push(self.get_val(et, nullable, off, Value::Var(tmp), u32::MAX));
+            tuple_elems.push(self.get_val(et, nullable, off, Value::Var(var), u32::MAX));
         }
-        v_block(
-            vec![v_set(tmp, dbref), Value::Tuple(tuple_elems)],
-            Type::Tuple(elems_vec),
-            "tuple_unbox",
-        )
+        Value::Tuple(tuple_elems)
     }
 
     /// The member types of a tuple held from `code`: `elems`, where every heap member of a

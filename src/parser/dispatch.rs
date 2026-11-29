@@ -553,9 +553,10 @@ impl Parser {
     /// `fn <name>` declarations are counted by a lexical scan and compared with the ones of
     /// this file already registered: while some are still ahead, the special form waits for
     /// pass 2, exactly as any call of a later definition waits.  Once all are registered the
-    /// exact type check decides on pass 1 too, so both passes answer alike.  A false positive
-    /// — the words in a comment, a `fn(…)` type — only defers the special form to pass 2;
-    /// the stdlib's own files are never scanned.
+    /// exact type check decides on pass 1 too, so both passes answer alike.  Comments,
+    /// string/backtick/character literals, and anonymous `fn(…)` lambdas or types are skipped
+    /// so `"fn filter"` or `fn(integer) -> boolean` never defers a special form on pass 1 and
+    /// desynchronises chained lambda numbering; the stdlib's own files are never scanned.
     pub(crate) fn file_has_pending_fn(&mut self, name: &str) -> bool {
         let file = self.lexer.pos().file;
         if crate::file_access::is_stdlib_source(file.as_str()) {
@@ -566,18 +567,7 @@ impl Parser {
                 .lexer
                 .source_text(file.as_str())
                 .map_or_else(|| self.read_source(file.as_str()), str::to_string);
-            let mut counts: std::collections::HashMap<String, usize> =
-                std::collections::HashMap::new();
-            let mut after_fn = false;
-            for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-                if word.is_empty() {
-                    continue;
-                }
-                if after_fn {
-                    *counts.entry(word.to_string()).or_default() += 1;
-                }
-                after_fn = word == "fn";
-            }
+            let counts = count_declared_fn_names(&text);
             self.declared_fn_names.insert(file.to_string(), counts);
         }
         let declared = self
@@ -1641,4 +1631,132 @@ impl Parser {
         };
         crate::diagnostic!(self.lexer, crate::diagnostics::Level::Error, "{text}");
     }
+}
+
+enum QuoteScan {
+    Double { escaped: bool, hole: usize },
+    Backtick { hole: usize },
+}
+
+fn step_quote_literal(
+    c: char,
+    quotes: &mut Vec<QuoteScan>,
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    after_fn: &mut bool,
+) -> bool {
+    match quotes.last_mut() {
+        Some(QuoteScan::Double { escaped, hole }) if *hole == 0 => {
+            if c == '"' || c == '\n' {
+                quotes.pop();
+            } else if c == '\\' {
+                if *escaped && chars.peek() == Some(&'"') {
+                    chars.next();
+                    quotes.pop();
+                } else {
+                    chars.next();
+                }
+            } else if c == '{' {
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                } else {
+                    *hole = 1;
+                    *after_fn = false;
+                }
+            }
+            true
+        }
+        Some(QuoteScan::Backtick { hole }) if *hole == 0 => {
+            if c == '`' {
+                quotes.pop();
+            } else if c == '\\' {
+                chars.next();
+            } else if c == '{' {
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                } else {
+                    *hole = 1;
+                    *after_fn = false;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Count `fn <ident>` declarations in `text`, skipping `//` comments, string/backtick/char
+/// literals (with `{…}` format-expression holes), and anonymous `fn(…)` lambdas or types.
+fn count_declared_fn_names(text: &str) -> std::collections::HashMap<String, usize> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut quotes: Vec<QuoteScan> = Vec::new();
+    let mut after_fn = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if step_quote_literal(c, &mut quotes, &mut chars, &mut after_fn) {
+            continue;
+        }
+        if c == '/' && chars.peek() == Some(&'/') {
+            for ch in chars.by_ref() {
+                if ch == '\n' {
+                    break;
+                }
+            }
+        } else if c == '"' {
+            quotes.push(QuoteScan::Double {
+                escaped: false,
+                hole: 0,
+            });
+            after_fn = false;
+        } else if c == '\\' && chars.peek() == Some(&'"') {
+            chars.next();
+            quotes.push(QuoteScan::Double {
+                escaped: true,
+                hole: 0,
+            });
+            after_fn = false;
+        } else if c == '`' {
+            quotes.push(QuoteScan::Backtick { hole: 0 });
+            after_fn = false;
+        } else if c == '\'' {
+            if chars.peek() == Some(&'\\') {
+                chars.next();
+            }
+            chars.next();
+            if chars.peek() == Some(&'\'') {
+                chars.next();
+            }
+            after_fn = false;
+        } else if c == '{' {
+            if let Some(QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                quotes.last_mut()
+            {
+                *hole += 1;
+            }
+            after_fn = false;
+        } else if c == '}' {
+            if let Some(QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                quotes.last_mut()
+            {
+                *hole -= 1;
+            }
+            after_fn = false;
+        } else if c.is_alphabetic() || c == '_' {
+            let mut word = String::from(c);
+            while let Some(&ch) = chars.peek() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    word.push(ch);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            if after_fn {
+                *counts.entry(word.clone()).or_default() += 1;
+            }
+            after_fn = word == "fn";
+        } else if !c.is_whitespace() {
+            after_fn = false;
+        }
+    }
+    counts
 }

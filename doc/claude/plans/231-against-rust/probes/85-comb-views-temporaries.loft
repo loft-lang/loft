@@ -1,0 +1,167 @@
+// @PLN231 probe — PASSES (Pass 4, W0d)
+// W0d Probe 85 — non-vector `map`/`filter`/`reduce` × `-> const &T` / `-> &T` views, `&` links, temporary lifetimes, NRVO, and self-reading destinations
+struct ES { k: text, v: integer }
+struct EH { k: text, v: integer }
+struct EI { k: text, v: integer }
+struct EV { k: text, v: integer }
+
+struct Db {
+  tag: text,
+  by_sorted: sorted<ES[k]>,
+  by_hash: hash<EH[k]>,
+  by_index: index<EI[k]>,
+  vec: vector<EV>
+}
+
+fn make_sorted() -> sorted<ES[k]> {
+  [ES { k: "b", v: 20 }, ES { k: "a", v: 10 }, ES { k: "c", v: 30 }]
+}
+
+fn make_hash() -> hash<EH[k]> {
+  [EH { k: "b", v: 20 }, EH { k: "a", v: 10 }, EH { k: "c", v: 30 }]
+}
+
+fn make_index() -> index<EI[k]> {
+  [EI { k: "b", v: 20 }, EI { k: "a", v: 10 }, EI { k: "c", v: 30 }]
+}
+
+fn make_db() -> Db {
+  Db {
+    tag: "live",
+    by_sorted: make_sorted(),
+    by_hash: make_hash(),
+    by_index: make_index(),
+    vec: [EV { k: "x", v: 7 }, EV { k: "y", v: 8 }]
+  }
+}
+
+fn view_sorted(self: const Db) -> const &sorted<ES[k]> { self.by_sorted }
+fn view_hash(self: const Db) -> const &hash<EH[k]> { self.by_hash }
+fn view_index(self: const Db) -> const &index<EI[k]> { self.by_index }
+fn view_vec(self: const Db) -> const &vector<EV> { self.vec }
+
+fn mut_sorted(self: &Db) -> &sorted<ES[k]> { self.by_sorted }
+fn mut_hash(self: &Db) -> &hash<EH[k]> { self.by_hash }
+
+fn via_links(ls: &sorted<ES[k]>, lh: &hash<EH[k]>, lv: &vector<EV>) -> integer {
+  ls += [ES { k: "d", v: 40 }];
+  lh += [EH { k: "d", v: 40 }];
+  lv += [EV { k: "z", v: 9 }];
+  a = reduce(ls, 0, |acc, e| { acc + e.v });
+  b = map(lh, |e| { e.v }).reduce(0, |acc, x| { acc + x });
+  c = filter(lv, |e| { e.v > 7 }).reduce(0, |acc, e| { acc + e.v });
+  a + b + c
+}
+
+fn nrvo_map_local(db: const Db) -> vector<integer> {
+  out = db.view_sorted().map(|e| { e.v + 1 });
+  out
+}
+
+fn nrvo_reduce_local(db: const Db) -> vector<text> {
+  out = db.view_index().reduce([], fn(a: vector<text>, e: const EI) -> vector<text> { a + [e.k] });
+  out
+}
+
+fn cond_branch(db: const Db, take: boolean) -> vector<integer> {
+  if take {
+    db.by_sorted.map(|e| { e.v })
+  } else {
+    [99]
+  }
+}
+
+fn main() {
+  db = make_db();
+  bonus = 3;
+
+  // 1. `-> const &T` views on live owner + NRVO tail-returned locals:
+  ms = db.view_sorted().map(|e| { "{db.tag}:{e.k}={e.v + bonus}" });
+  assert_eq("{ms}", "[\"live:a=13\",\"live:b=23\",\"live:c=33\"]", "view_sorted.map");
+  fh = db.view_hash().filter(|e| { e.v >= 20 });
+  assert_eq(len(fh), 2, "view_hash.filter");
+  ri = db.view_index().reduce([], fn(a: vector<text>, e: const EI) -> vector<text> { a + [e.k] });
+  assert_eq("{ri}", "[\"a\",\"b\",\"c\"]", "view_index.reduce");
+  mv = map(db.view_vec(), |e| { e.v * 2 });
+  assert_eq("{mv}", "[14,16]", "map(view_vec)");
+  assert_eq("{nrvo_map_local(db)}", "[11,21,31]", "nrvo_map_local");
+  assert_eq("{nrvo_reduce_local(db)}", "[\"a\",\"b\",\"c\"]", "nrvo_reduce_local");
+
+  // 2. `-> &T` mutable views and `&` links (both method and free spellings):
+  ls = &db.by_sorted;
+  assert_eq("{ls.map(|e| { e.k })}", "[\"a\",\"b\",\"c\"]", "&sorted.map");
+  assert_eq("{map(ls, |e| { e.v })}", "[10,20,30]", "map(&sorted)");
+  assert_eq(len(ls.filter(|e| { e.v != 20 })), 2, "&sorted.filter");
+  assert_eq(ls.reduce(0, |a, e| { a + e.v }), 60, "&sorted.reduce");
+
+  mut_db = make_db();
+  assert_eq("{mut_db.mut_sorted().map(|e| { e.v })}", "[10,20,30]", "mut_sorted().map");
+  assert_eq(mut_db.mut_hash().reduce(0, |a, e| { a + e.v }), 60, "mut_hash().reduce");
+  link_sum = via_links(mut_db.by_sorted, mut_db.by_hash, mut_db.vec);
+  assert_eq(link_sum, 217, "via_links");
+
+  // 3. Temporary call lifetimes (direct owned call, field of temporary, and `-> const &T` view of temporary), repeated in a loop:
+  loop_acc = 0;
+  for round in 0..10 {
+    t1 = make_hash().map(|e| { "{e.k}:{e.v + round}" });
+    t2 = make_hash().filter(|e| { e.v > 10 });
+    t3 = make_hash().reduce([], fn(a: vector<text>, e: EH) -> vector<text> { a + [e.k] });
+    t4 = make_sorted().map(|e| { e.v + round });
+    t5 = make_index().reduce(0, |a, e| { a + e.v });
+
+    f1 = make_db().by_hash.map(|e| { "{e.k}!" });
+    f2 = make_db().by_sorted.filter(|e| { e.v >= 20 });
+    f3 = make_db().by_index.reduce("", |a, e| { "{a}{e.k}" });
+
+    v1 = make_db().view_hash().map(|e| { "{e.k}={e.v}" });
+    v2 = make_db().view_sorted().filter(|e| { e.v != 20 });
+    v3 = make_db().view_index().reduce([], fn(a: vector<integer>, e: const EI) -> vector<integer> { a + [e.v] });
+
+    assert_eq(len(t1), 3, "t1");
+    assert_eq(len(t2), 2, "t2");
+    assert_eq("{t3}", "[\"a\",\"b\",\"c\"]", "t3");
+    assert_eq(len(f1), 3, "f1");
+    assert_eq(len(f2), 2, "f2");
+    assert_eq(f3, "abc", "f3");
+    assert_eq("{v1}", "[\"a=10\",\"b=20\",\"c=30\"]", "v1");
+    assert_eq(len(v2), 2, "v2");
+    assert_eq("{v3}", "[10,20,30]", "v3");
+    loop_acc += t4[0] + t5;
+  }
+  assert_eq(loop_acc, 10 * 10 + 45 + 60 * 10, "loop_acc");
+
+  // 4. Unexecuted conditional branch over keyed view (no leaked store on untaken arm):
+  assert_eq("{cond_branch(db, false)}", "[99]", "untaken branch");
+  assert_eq("{cond_branch(db, true)}", "[10,20,30]", "taken branch");
+
+  // 5. Self-referential destinations (single-pass and loop rounds, variable and literal receivers):
+  once = [100];
+  once = db.by_sorted.map(|e| { e.v + once[0] });
+  assert_eq("{once}", "[110,120,130]", "single-pass self-reading map over sorted");
+  once = [10, 20].map(|x| { x + once[0] });
+  assert_eq("{once}", "[120,130]", "literal-receiver self-reading map");
+
+  vals = [100];
+  for _ in 0..3 {
+    vals = db.by_sorted.map(|e| { e.v + vals[0] });
+  }
+  assert_eq("{vals}", "[130,140,150]", "self-reading map over sorted");
+
+  vself = [1, 2, 3];
+  for _ in 0..2 {
+    vself = vself.map(|x| { x + vself[0] });
+  }
+  assert_eq("{vself}", "[4,5,6]", "self-reading map over vector");
+
+  folded = [1];
+  for _ in 0..3 {
+    folded = db.by_sorted.reduce(folded, |a, e| { a + [e.v] });
+  }
+  assert_eq(len(folded), 1 + 9, "self-feeding reduce init over sorted");
+
+  vfolded = [1];
+  for _ in 0..3 {
+    vfolded = [10, 20].reduce(vfolded, |a, x| { a + [x] });
+  }
+  assert_eq(len(vfolded), 1 + 6, "self-feeding reduce init over vector");
+}

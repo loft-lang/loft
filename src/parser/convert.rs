@@ -1628,6 +1628,9 @@ impl Parser {
             {
                 return true;
             }
+            if self.can_convert_tuple(test_type, should) {
+                return true;
+            }
             if let Type::RefVar(tp) = should
                 && tp.is_equal(test_type)
             {
@@ -1747,6 +1750,24 @@ impl Parser {
         } else {
             true
         }
+    }
+
+    fn can_convert_tuple(&mut self, test_type: &Type, should: &Type) -> bool {
+        if self.unboxes_stored_tuple(test_type, should) {
+            return true;
+        }
+        if matches!(test_type, Type::Optional(_)) || matches!(should, Type::Optional(_)) {
+            return false;
+        }
+        let (Type::Tuple(src_elems), Type::Tuple(dst_elems)) = (test_type.base(), should.base())
+        else {
+            return false;
+        };
+        src_elems.len() == dst_elems.len()
+            && src_elems
+                .iter()
+                .zip(dst_elems.iter())
+                .all(|(s, d)| s.is_equal(d) || self.can_convert(s, d))
     }
 
     /// loft#1382 — an arm-agreement mismatch deferred until statement position is known.

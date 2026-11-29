@@ -1,0 +1,136 @@
+// @PLN231 probe — PASSES (Pass 4, W0d)
+// W0d Probe 87 — generators yielding `boolean`/`text`/nullable/tuple/struct/vector, vector slices, tuple accumulators, and struct-enum accumulators
+struct E {
+  k: text,
+  v: integer
+}
+
+enum FoldState {
+  Empty,
+  Hold { sum: integer, log: text }
+}
+
+fn gen_bools() -> iterator<boolean> {
+  yield true;
+  yield false;
+  yield true;
+  yield false;
+}
+
+fn gen_texts() -> iterator<text> {
+  yield "a";
+  yield "";
+  yield "b";
+  yield "";
+}
+
+fn gen_null_nums() -> iterator<integer> {
+  yield 10;
+  yield 0;
+  yield -10;
+}
+
+fn gen_pairs() -> iterator<(integer, text)> {
+  yield (1, "one");
+  yield (2, "two");
+  yield (3, "three");
+}
+
+fn gen_rows() -> iterator<E> {
+  yield E { k: "x", v: 5 };
+  yield E { k: "y", v: 15 };
+}
+
+fn gen_vecs() -> iterator<vector<integer>> {
+  yield [1, 2];
+  yield [];
+  yield [3];
+}
+
+fn main() {
+  // 1. `iterator<boolean>` yielding `false` mid-stream in map, filter, reduce:
+  mb = gen_bools().map(|b| { if b { 1 } else { 0 } });
+  assert_eq("{mb}", "[1,0,1,0]", "gen_bools.map");
+  fb = gen_bools().filter(|b| { !b });
+  assert_eq(len(fb), 2, "gen_bools.filter keeps false");
+  rb = gen_bools().reduce(0, |acc, b| { acc * 10 + (if b { 2 } else { 1 }) });
+  assert_eq(rb, 2121, "gen_bools.reduce must not stop on false");
+
+  // 2. `iterator<text>` yielding `""` mid-stream in map, filter, reduce:
+  mt = gen_texts().map(|s| { len(s) });
+  assert_eq("{mt}", "[1,0,1,0]", "gen_texts.map");
+  ft = gen_texts().filter(|s| { s == "" });
+  assert_eq(len(ft), 2, "gen_texts.filter keeps empty");
+  rt = gen_texts().reduce("", |acc, s| { "{acc}[{s}]" });
+  assert_eq(rt, "[a][][b][]", "gen_texts.reduce must not stop on empty text");
+
+  // 3. `iterator<integer>` yielding `0`/negatives + `vector<integer?>` containing `null`:
+  mo = gen_null_nums().map(|n| { n + 5 });
+  assert_eq("{mo}", "[15,5,-5]", "gen_null_nums.map");
+  opt_vec: vector<integer?> = [10, null, 30];
+  fo = opt_vec.filter(|n| { n == null });
+  assert_eq(len(fo), 1, "opt_vec.filter");
+  ro = opt_vec.reduce(0, |acc, n| { acc + (n ?? 5) });
+  assert_eq(ro, 45, "opt_vec.reduce must not stop on null");
+
+  // 4. `iterator<(integer, text)>` yielding tuples in map, filter, reduce:
+  mp = gen_pairs().map(|p| { "{p.1}:{p.0 * 10}" });
+  assert_eq("{mp}", "[\"one:10\",\"two:20\",\"three:30\"]", "gen_pairs.map");
+  fp = gen_pairs().filter(|p| { p.0 != 2 });
+  assert_eq(len(fp), 2, "gen_pairs.filter");
+  assert_eq(fp[0].1 + "," + fp[1].1, "one,three", "gen_pairs.filter items");
+  rp = gen_pairs().reduce("", |acc, p| { "{acc}{p.0}={p.1};" });
+  assert_eq(rp, "1=one;2=two;3=three;", "gen_pairs.reduce");
+
+  // 5. `iterator<E>` and `iterator<vector<integer>>` yielding `[]` mid-stream:
+  mr = gen_rows().map(|r| { r.k + "{r.v}" });
+  assert_eq("{mr}", "[\"x5\",\"y15\"]", "gen_rows.map");
+  rr = gen_rows().reduce(0, |acc, r| { acc + r.v });
+  assert_eq(rr, 20, "gen_rows.reduce");
+  mv = gen_vecs().map(|v| { len(v) });
+  assert_eq("{mv}", "[2,0,1]", "gen_vecs.map");
+  rv = gen_vecs().reduce([], fn(acc: vector<integer>, v: vector<integer>) -> vector<integer> { acc + v });
+  assert_eq("{rv}", "[1,2,3]", "gen_vecs.reduce must not stop on empty vec");
+
+  // 6. Vector slices (`nums[1..4]`) in free and method combinators:
+  nums = [10, 20, 30, 40, 50];
+  assert_eq("{map(nums[1..4], |x| { x + 1 })}", "[21,31,41]", "map(nums[1..4])");
+  assert_eq("{nums[1..4].map(|x| { x + 1 })}", "[21,31,41]", "nums[1..4].map");
+  assert_eq("{nums[1..4].filter(|x| { x != 30 })}", "[20,40]", "nums[1..4].filter");
+  assert_eq(nums[1..4].reduce(0, |a, x| { a + x }), 90, "nums[1..4].reduce");
+
+  // 7. Scalar-only and heap-carrying tuple accumulators across sorted, hash, generator, and vector:
+  s: sorted<E[k]> = [E { k: "a", v: 1 }, E { k: "b", v: 2 }, E { k: "c", v: 3 }, E { k: "d", v: 4 }];
+  h: hash<E[k]> = [E { k: "a", v: 1 }, E { k: "b", v: 2 }, E { k: "c", v: 3 }];
+  tup_scalar = s.reduce((0, 1), |acc, e| { (acc.0 + e.v, acc.1 * e.v) });
+  assert_eq(tup_scalar.0, 10, "tuple scalar .0");
+  assert_eq(tup_scalar.1, 24, "tuple scalar .1");
+
+  tup_s = s.reduce((0, ""), |acc, e| { (acc.0 + e.v, "{acc.1}{e.k}") });
+  assert_eq(tup_s.0, 10, "tuple acc sorted .0");
+  assert_eq(tup_s.1, "abcd", "tuple acc sorted .1");
+
+  tup_h = h.reduce((0, ""), |acc, e| { (acc.0 + e.v, "{acc.1}{e.k}") });
+  assert_eq(tup_h.0, 6, "tuple acc hash .0");
+  assert_eq(len(tup_h.1), 3, "tuple acc hash .1");
+
+  tup_g = gen_pairs().reduce((100, "p:"), |acc, p| { (acc.0 + p.0, "{acc.1}{p.1},") });
+  assert_eq(tup_g.0, 106, "tuple acc gen .0");
+  assert_eq(tup_g.1, "p:one,two,three,", "tuple acc gen .1");
+
+  tup_v = [E { k: "m", v: 4 }, E { k: "n", v: 6 }].reduce((0, ""), |acc, e| { (acc.0 + e.v, "{acc.1}{e.k}") });
+  assert_eq(tup_v.0, 10, "tuple acc vec .0");
+  assert_eq(tup_v.1, "mn", "tuple acc vec .1");
+
+  // 8. Struct-enum accumulator (both empty and non-empty sources, no re-free of literal init):
+  empty_s: sorted<E[k]> = [];
+  st_empty = empty_s.reduce(Hold { sum: 7, log: "seed" }, |acc, e| {
+    if acc is Hold { Hold { sum: acc.sum + e.v, log: "{acc.log}:{e.k}" } } else { Empty }
+  });
+  assert(st_empty is Hold && st_empty.sum == 7 && st_empty.log == "seed", "struct-enum empty reduce");
+
+  st_full = s.reduce(Hold { sum: 0, log: "s" }, |acc, e| {
+    if acc is Hold { Hold { sum: acc.sum + e.v, log: "{acc.log}:{e.k}" } } else { Empty }
+  });
+  assert(st_full is Hold && st_full.sum == 10 && st_full.log == "s:a:b:c:d", "struct-enum full reduce");
+}

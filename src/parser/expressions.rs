@@ -7229,6 +7229,59 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
+        // `@FR-O-Complete`, `@FR-I-Reduce` — a non-argument vector local that holds a frame
+        // backing (`__vdb_N` / `__ref_N`) on another assignment in this function cannot also
+        // take an OWNED vector (`deps.is_empty()` — `#reduce`, a generic `-> U` monomorph
+        // without `__retbuf`, or a `CallRef` returning a vector) by bare pointer `Set`: keeping
+        // the backing dep suppresses freeing the owned store (`leak`), while stripping it frees
+        // the `__vdb` store on rebind (`re-free` at exit).  Route the owned result through a
+        // named `__fwd` local (which scope exit frees) and refill the local's own backing.
+        let owned_vec_into_buffered: Option<Type> = if !self.first_pass
+            && op == "="
+            && var_nr != u16::MAX
+            && !amp_vector_bind
+            && !self.vars.is_argument(var_nr)
+            && matches!(f_type.base(), Type::Unknown(_) | Type::Vector(_, _))
+            && let Type::Vector(elm, deps) = &s_type
+            && deps.is_empty()
+            && matches!(
+                code.unspan(),
+                Value::Call(_, _) | Value::CallRef(_, _) | Value::Block(_)
+            )
+            && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
+            && self.vars.tp(var_nr).depend().iter().any(|&d| {
+                let nm = self.vars.name(d);
+                nm.starts_with("__vdb_") || nm.starts_with("__ref_")
+            }) {
+            Some((**elm).clone())
+        } else {
+            None
+        };
+        if let Some(elm_tp) = owned_vec_into_buffered {
+            let rec_tp = self.append_elem_tp(&elm_tp);
+            let fwd = self.create_unique(
+                "__fwd",
+                &Type::Vector(Box::new(elm_tp.clone()), Deps::none()),
+            );
+            self.vars.defined(fwd);
+            let mut ls = vec![v_set(fwd, code.clone())];
+            if self.is_amp_vector_local(var_nr) {
+                ls.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
+            } else {
+                ls.extend(self.vector_db(&elm_tp, var_nr));
+            }
+            let copy_op = if matches!(self.vars.tp(var_nr), Type::Optional(_)) {
+                "OpReplaceVector"
+            } else {
+                "OpAppendVector"
+            };
+            ls.push(self.cl(
+                copy_op,
+                &[Value::Var(var_nr), Value::Var(fwd), Value::Int(rec_tp)],
+            ));
+            *code = Value::Insert(ls);
+            return Type::Void;
+        }
         // @P287 — same materialisation, but the LHS is a struct field
         // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
@@ -8231,7 +8284,17 @@ use a separate collection or add after the loop"
             _ => None,
         };
         if let Some(v_nr) = rebuild_call_deps {
-            let cleared = self.vars.tp(v_nr).with_deps(&crate::data::Deps::none());
+            let kept: Vec<u16> = self
+                .vars
+                .tp(v_nr)
+                .depend()
+                .into_iter()
+                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .collect();
+            let cleared = self
+                .vars
+                .tp(v_nr)
+                .with_deps(&crate::data::Deps::frame(kept));
             self.vars.set_type(v_nr, cleared);
         }
         // `@FR-B-Copy` — a plain bind out of a CAPTURE copies, and the RECORD former had no

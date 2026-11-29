@@ -1,0 +1,57 @@
+#width 32
+// @PLN231 probe — PASSES (Pass 4, W0d)
+// W0d Probe 89 — `#width 32` × non-vector `map`/`filter`/`reduce`, narrow fields, closures, and heap accumulators
+struct NarrowRow {
+  id: i16,
+  b: i8,
+  u: u8,
+  name: text
+}
+
+struct Summary {
+  total: integer,
+  joined: text
+}
+
+fn gen_narrow(n: integer) -> iterator<i16> {
+  for i in 1..(n + 1) {
+    yield ((i * 10) & 32767) as i16;
+  }
+}
+
+fn main() {
+  s: sorted<NarrowRow[id]> = [
+    NarrowRow { id: 20 as i16, b: -3 as i8, u: 200 as u8, name: "two" },
+    NarrowRow { id: 10 as i16, b: 5 as i8, u: 100 as u8, name: "one" },
+    NarrowRow { id: 30 as i16, b: 12 as i8, u: 250 as u8, name: "three" }
+  ];
+  h: hash<NarrowRow[id]> = [
+    NarrowRow { id: 10 as i16, b: 5 as i8, u: 100 as u8, name: "one" },
+    NarrowRow { id: 20 as i16, b: -3 as i8, u: 200 as u8, name: "two" }
+  ];
+
+  scale = 2;
+  prefix = "w32";
+
+  ms = s.map(|r| { (r.id as integer) * scale + (r.b as integer) });
+  assert_eq("{ms}", "[25,37,72]", "w32 sorted.map");
+
+  fs = s.filter(|r| { (r.b as integer) > 0 });
+  assert_eq(len(fs), 2, "w32 sorted.filter");
+
+  rs = s.reduce(Summary { total: 0, joined: prefix }, |acc, r| {
+    Summary { total: acc.total + (r.u as integer), joined: "{acc.joined}:{r.name}" }
+  });
+  assert_eq(rs.total, 550, "w32 sorted.reduce total");
+  assert_eq(rs.joined, "w32:one:two:three", "w32 sorted.reduce joined");
+
+  rh = h.reduce([], fn(acc: vector<integer>, r: const NarrowRow) -> vector<integer> {
+    acc + [(r.id as integer) + scale]
+  });
+  assert_eq("{rh}", "[12,22]", "w32 hash.reduce vector");
+
+  mg = gen_narrow(3).map(|x| { (x as integer) + scale });
+  assert_eq("{mg}", "[12,22,32]", "w32 gen_narrow.map");
+  rg = gen_narrow(4).reduce(0, |a, x| { a + (x as integer) });
+  assert_eq(rg, 100, "w32 gen_narrow.reduce");
+}

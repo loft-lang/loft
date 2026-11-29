@@ -680,6 +680,7 @@ impl Parser {
         // buffers below and before the H5 snapshot.
         self.refresh_bound_method_stubs();
         self.promote_late_text_buffers();
+        self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.widen_late_call_joins();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on
@@ -866,6 +867,39 @@ impl Parser {
             f.set_type(v, buf_tp.clone());
             f.become_argument(v);
             f.mark_used(v);
+        }
+    }
+
+    pub(super) fn resolve_late_lambda_returns(&mut self) {
+        for (lambda_d, callee, set_param0) in std::mem::take(&mut self.late_lambda_returns) {
+            let callee_d = self.data.def_nr(&callee);
+            if callee_d == u32::MAX || (lambda_d as usize) >= self.data.definitions.len() {
+                continue;
+            }
+            let raw = self
+                .data
+                .def(callee_d)
+                .returned()
+                .unrewritten()
+                .without_deps();
+            if raw.is_unknown() || matches!(raw.base(), Type::Void | Type::Never) {
+                continue;
+            }
+            if set_param0
+                && !self.data.definitions[lambda_d as usize]
+                    .attributes
+                    .is_empty()
+                && self.data.definitions[lambda_d as usize].attributes[0]
+                    .typedef
+                    .is_unknown()
+            {
+                self.data.definitions[lambda_d as usize].attributes[0].typedef = raw.clone();
+            }
+            if matches!(self.data.def(lambda_d).returned().base(), Type::Void) {
+                let boxed = self.boxed_tuple_return(raw);
+                self.data.definitions[lambda_d as usize].returned = boxed;
+                self.adopted_ret_defs.insert(lambda_d);
+            }
         }
     }
 

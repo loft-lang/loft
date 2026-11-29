@@ -633,7 +633,15 @@ impl Parser {
         predicted: Type,
     ) -> Type {
         if g_nr == u32::MAX || predicted.is_unknown() || !self.data.def(g_nr).returned_ref {
-            *code = Value::Null;
+            if g_nr != u32::MAX
+                && !self.data.def(g_nr).returned_ref
+                && matches!(predicted.base(), Type::Vector(_, _))
+                && !self.data.def(g_nr).returned().takes_ret_buffer()
+            {
+                *code = crate::data::v_block(Vec::new(), predicted.clone(), "predicted_vec_call");
+            } else {
+                *code = Value::Null;
+            }
             return predicted;
         }
         if matches!(predicted.base(), Type::RefVar(_)) {

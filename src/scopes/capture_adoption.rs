@@ -1722,6 +1722,24 @@ pub(super) fn record_adopts_capture(
     if v == u16::MAX || function.is_argument(v) {
         return false;
     }
+    // A self-reading comprehension / `map` / `filter` snapshots its destination into a
+    // block-scoped `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that
+    // snapshot (`snapshot_read_destination`).  The comprehension block owns and frees
+    // `_build_src_N`'s store at block exit while `v` receives the newly built store, so
+    // `record` neither holds `v`'s store nor owns `_build_src_N`'s.
+    let redirected_to_snapshot = (0..function.next_var()).any(|rv| {
+        super::capture_builds::is_record_local(function, rv)
+            && matches!(function.tp(rv), Type::Reference(r, _) if *r == record)
+            && builds.adopted.get(&rv).is_some_and(|caps| {
+                caps.iter().all(|(c, _)| *c != v)
+                    && caps
+                        .iter()
+                        .any(|(c, _)| function.name(*c).starts_with("_build_src_"))
+            })
+    });
+    if redirected_to_snapshot {
+        return false;
+    }
     // loft#2504 — the same RELAY as the `__cell_` arm above, for a capture of any kind: a
     // lambda nested in a lambda reads the capture out of its own closure record
     // (`OpGetDbRef(__closure, off)`), a store that belongs further out.  The enclosing lambda

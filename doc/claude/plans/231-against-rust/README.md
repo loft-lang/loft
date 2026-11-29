@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`); R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed); R11 census/audits + `W4a`/`W4b` landed on `tuxedo-pr2700-next` |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — all `W0` crossing passes complete; R11 census/audits + `W4a`/`W4b`/`W4c` landed on `tuxedo-pr2700-next` |
 
 ## Goal
 
@@ -91,7 +91,7 @@ revisit trigger).
 | R2 | No moves, no consuming `self` | through R10: copies are what accessors lose writes to | by design | @C86 | 03 |
 | R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`, Pass 2 crossing `W0b` clean) | INTERFACES.md § What is out of scope | 05, 06, 09, 72–77 |
 | R4 | No metaprogramming | no consumer evidence | real; no decision recorded | none written down | 17 |
-| R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | a deviation from `(I-Map)`/`(I-Filter)`/`(I-Reduce)` | their own parsing in `src/parser/` | 31–41 |
+| R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | lifted (`#2658` + `#2712`, Pass 4 crossing `W0d` clean) | their own parsing in `src/parser/` | 31–41, 84–89 |
 | R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial (`par` read-only context arguments shipped in `@PLN234`, Pass 3 crossing `W0c` clean) | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15, 78–83 |
 | R7 | Slower than `rustc -O` | yes — every consumer's speed; @C136 owns it | real, and a defect past 3× | @C136; the keyed and alloc-temp classes | perf portal |
 | R8 | No Rust ecosystem, a small own one | not measured | by design | @C170, @C78 (@PLN225) | — |
@@ -210,8 +210,23 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
   `par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft` and
   `par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft` in
   `loft-suite/rules/concurrency/C-Det/`.
-- [ ] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
-  Verify captures, temporary lifetimes, and generator/keyed sources across both backends.
+- [x] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
+  Built crossing probes [`probes/84`](probes/84-comb-closures-captures.loft)–[`probes/89`](probes/89-comb-width32.loft)
+  across `--interpret` (store-reuse and `LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_LEAK_CHECK=1
+  LOFT_LIFETIME_CHECK=-`), `--native` (`LOFT_NATIVE_LEAK_CHECK=1`), and `#width 32`, uncovered and fixed
+  11 compiler / store-lifetime defects (`reduce` coroutine/item-absence loop termination for
+  `iterator<boolean>` / `iterator<text>` / `iterator<(…)>` yields, free-call `map`/`filter`/`reduce` on
+  `&` link parameters, keyed view `mark_inline_ref` leak on untaken branches, pass-1 `parse_map` /
+  zero-arg `last_forward_call` / `resolve_late_lambda_returns` for late-declared callbacks and `reduce`
+  inits, boxed `__tuple` accumulators + `unbox_tuple_from_dbref_p2` for heap-carrying tuple folds,
+  fresh-store struct / struct-enum literal `init` seeding without `COPY_FREE_SOURCE` re-free, NRVO
+  `var_bound_from_fresh_call` + pass-1 `"Vector comprehension"` / `"reduce"` / `"predicted_vec_call"`
+  blocks, `rewrite_generic_vector_binds` + `__vdb_` dep preservation + `owned_vec_into_buffered` for
+  generic and loop-rebound vector accumulators, `block_self_snapshot` + literal-receiver `lhs_before` +
+  `redirected_to_snapshot` capture-adoption exclusion for self-reading `map`/`filter` destinations,
+  comment/literal-aware `count_declared_fn_names` for `"fn filter"` strings, and `parse_lambda*`
+  `assign_target` save/reset for nested combinators), and graduated
+  `loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft`.
 
 ### W1 — Documentation, comparison-page accuracy, and self-expiring negative guards (`XS`–`S`)
 

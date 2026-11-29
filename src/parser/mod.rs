@@ -1110,6 +1110,13 @@ pub struct Parser {
     /// yet (`parse_call`); `None` after a call to a known one.  Taken by the assignment whose
     /// value it was (`note_late_call_join`).
     pub(crate) last_forward_call: Option<String>,
+    /// Pass 1: forward callee name from `reduce`'s `init` argument, handed to the short lambda
+    /// at argument 2 so `between_passes` can settle its accumulator/return type before
+    /// `reserve_late_return_buffers`.
+    pub(crate) pending_reduce_fwd_init: Option<String>,
+    /// Pass 1: `(lambda_def, forward_callee, also_sets_param_0)` recorded when a short lambda's
+    /// return (or `reduce` accumulator) comes from a forward-called function.
+    pub(crate) late_lambda_returns: Vec<(u32, String, bool)>,
     /// The scratch buffer `parse_call` builds a callee's definition name in on pass 1.
     call_def_name: String,
     /// loft#945 — every short `|x|` lambda whose return type is to be read off its own
@@ -2314,6 +2321,8 @@ impl Parser {
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),
             last_forward_call: None,
+            pending_reduce_fwd_init: None,
+            late_lambda_returns: Vec::new(),
             call_def_name: String::new(),
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
