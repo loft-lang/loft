@@ -1,0 +1,288 @@
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// HOLDS: make falsify GUARD=tests/scripts/2707-collection-place-return-assign-and-append.loft
+// Regression guard for loft#2707 (`@FR-B-RefType-Return`, `@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`,
+// `@FR-B-Copy`): whole-value `=` and compound `+=` on `-> &vector<T>` and `-> &keyed` collection
+// place returns evaluate the call once and clear/append into the returned collection place in
+// place, while a plain bind off an owned base copies (`@FR-B-Copy`).
+
+struct VBox {
+  tag: integer = 42,
+  vec: vector<integer>,
+  nvec: vector<integer>?,
+}
+
+fn vec_mut(self: VBox) -> &vector<integer> {
+  self.vec
+}
+
+fn nvec_mut(self: VBox) -> &vector<integer>? {
+  self.nvec
+}
+
+fn id_vec(v: &vector<integer>, hits: &integer) -> &vector<integer> {
+  hits += 1;
+  v
+}
+
+struct Row {
+  vb: VBox,
+}
+
+struct Grid {
+  rows: vector<Row>,
+}
+
+fn row_mut(self: Grid, idx: integer) -> &Row {
+  self.rows[idx]!
+}
+
+struct Entry {
+  key: text,
+  val: integer,
+}
+
+struct HBox {
+  tag: integer = 77,
+  by_hash: hash<Entry[key]>,
+}
+
+fn hash_mut(self: HBox) -> &hash<Entry[key]> {
+  self.by_hash
+}
+
+struct NHBox {
+  tag: integer = 78,
+  nhash: hash<Entry[key]>?,
+}
+
+fn nhash_mut(self: NHBox) -> &hash<Entry[key]>? {
+  self.nhash
+}
+
+struct SBox {
+  tag: integer = 88,
+  by_sort: sorted<Entry[key]>,
+}
+
+fn sort_mut(self: SBox) -> &sorted<Entry[key]> {
+  self.by_sort
+}
+
+struct IBox {
+  tag: integer = 99,
+  by_idx: index<Entry[key]>,
+}
+
+fn idx_mut(self: IBox) -> &index<Entry[key]> {
+  self.by_idx
+}
+
+fn mk_vbox() -> VBox {
+  VBox { tag: 55, vec: [1, 2], nvec: null }
+}
+
+fn mk_hbox() -> HBox {
+  HBox { tag: 66, by_hash: [Entry { key: "k", val: 1 }] }
+}
+
+fn copy_hash_into(dst: HBox, src: HBox) {
+  dst.hash_mut() = src.by_hash;
+}
+
+fn main() {
+  // 1. Method & free-call vector += and = across literal, var, empty, concat
+  vb = VBox { vec: [1, 2], nvec: null };
+  vb.vec_mut() += [3];
+  assert("{vb.vec}" == "[1,2,3]", "vec += lit: {vb.vec}");
+  other = [10, 20];
+  vb.vec_mut() += other;
+  assert("{vb.vec}" == "[1,2,3,10,20]", "vec += var: {vb.vec}");
+  vb.vec_mut() += [];
+  assert("{vb.vec}" == "[1,2,3,10,20]", "vec += empty: {vb.vec}");
+
+  vb.vec_mut() = [7, 8];
+  assert("{vb.vec}" == "[7,8]", "vec = lit: {vb.vec}");
+  vb.vec_mut() = other;
+  assert("{vb.vec}" == "[10,20]", "vec = var: {vb.vec}");
+  other += [30];
+  assert("{vb.vec}" == "[10,20]", "vec = var independent: {vb.vec}");
+  vb.vec_mut() = [];
+  assert("{vb.vec}" == "[]", "vec = empty: {vb.vec}");
+  a = [4, 5];
+  b = [6];
+  vb.vec_mut() = a + b;
+  assert("{vb.vec}" == "[4,5,6]", "vec = concat: {vb.vec}");
+  assert(vb.tag == 42, "vbox tag intact: {vb.tag}");
+
+  // Plain bind of `-> &vector` off owned base copies (B-Copy), while `&` links (B-Ref-Alias)
+  cp = vb.vec_mut();
+  cp += [999];
+  assert("{vb.vec}" == "[4,5,6]" && "{cp}" == "[4,5,6,999]", "plain bind copies: {vb.vec} vs {cp}");
+  cp_tmp = mk_vbox().vec_mut();
+  cp_tmp += [77];
+  assert("{cp_tmp}" == "[1,2,77]", "plain bind off temp copies: {cp_tmp}");
+  id_hits = 0;
+  cp = id_vec(cp, id_hits);
+  assert(id_hits == 1 && "{cp}" == "[4,5,6,999]", "self-rebind via id_vec: {cp}");
+
+  // Free-call syntax + forward-ref helper below
+  vec_mut(vb) = [70, 80];
+  vec_mut(vb) += [90];
+  assert("{vb.vec}" == "[70,80,90]", "free call vec_mut: {vb.vec}");
+  fwd_vec_mut(vb) = [11, 12];
+  fwd_vec_mut(vb) += [13];
+  assert("{vb.vec}" == "[11,12,13]", "fwd call vec_mut: {vb.vec}");
+
+  // 2. Temporary receiver (empty-dep return) — must not leak on --native
+  vec_mut(mk_vbox()) = [7, 8];
+  vec_mut(mk_vbox()) += [3];
+  hash_mut(mk_hbox()) = [Entry { key: "z", val: 9 }];
+  hash_mut(mk_hbox()) = [];
+
+  // 3. CallRef (`fn(...) -> &vector<integer>`)
+  fp = fn(x: VBox) -> &vector<integer> { x.vec };
+  fp(vb) = [100, 200];
+  fp(vb) += [300];
+  assert("{vb.vec}" == "[100,200,300]", "CallRef vec: {vb.vec}");
+  cp_fp = fp(vb);
+  cp_fp += [400];
+  assert("{vb.vec}" == "[100,200,300]" && "{cp_fp}" == "[100,200,300,400]", "CallRef plain bind copies");
+
+  // 4. 2-hop chain (`g.row_mut(0).vb.vec_mut()`), B-View-Base, B-View-Depth, single-eval counter
+  g = Grid {
+    rows: [
+      Row { vb: VBox { vec: [1], nvec: null } },
+      Row { vb: VBox { vec: [2], nvec: null } },
+    ],
+  };
+  hits = 0;
+  pick_row = fn(gr: Grid, h: &integer) -> &VBox {
+    h += 1;
+    gr.rows[0]!.vb
+  };
+  pick_row(g, hits).vec_mut() += [9, 10];
+  assert(hits == 1, "single eval on +=: {hits}");
+  assert("{g.rows[0]!.vb.vec}" == "[1,9,10]", "chain +=: {g.rows[0]!.vb.vec}");
+  pick_row(g, hits).vec_mut() = [42, 43];
+  assert(hits == 2, "single eval on =: {hits}");
+  assert("{g.rows[0]!.vb.vec}" == "[42,43]", "chain =: {g.rows[0]!.vb.vec}");
+
+  // B-View-Base: plain bind off loop-borrowed base views
+  for r in g.rows {
+    vw = r.vb.vec_mut();
+    vw += [100];
+  }
+  assert("{g.rows[0]!.vb.vec}" == "[42,43,100]" && "{g.rows[1]!.vb.vec}" == "[2,100]", "borrowed base views");
+
+  // B-View-Depth: plain bind off 2-hop element projection views
+  vw2 = g.row_mut(0).vb.vec_mut();
+  vw2 += [200];
+  assert("{g.rows[0]!.vb.vec}" == "[42,43,100,200]", "deep projection views");
+
+  // 5. Self-reading RHS: literal, comprehension (= and +=), self-concat, if, ??
+  vb.vec = [5, 6];
+  vb.vec_mut() = [vb.vec_mut()[0]! + 10, vb.vec_mut()[1]! + 20, 99];
+  assert("{vb.vec}" == "[15,26,99]", "self-reading lit =: {vb.vec}");
+  vb.vec_mut() = [for x in vb.vec_mut() { x * 2 }];
+  assert("{vb.vec}" == "[30,52,198]", "self-reading comp =: {vb.vec}");
+  vb.vec_mut() += [for x in vb.vec_mut() { x + 1 }];
+  assert("{vb.vec}" == "[30,52,198,31,53,199]", "self-reading comp +=: {vb.vec}");
+  vb.vec = [1, 2];
+  vb.vec_mut() = [9] + vb.vec_mut();
+  assert("{vb.vec}" == "[9,1,2]", "self-concat prefix: {vb.vec}");
+  vb.vec_mut() = vb.vec_mut() + [8];
+  assert("{vb.vec}" == "[9,1,2,8]", "self-concat suffix: {vb.vec}");
+  sel = 1;
+  vb.vec_mut() = if sel == 1 { [3, 4] } else { [5, 6] };
+  assert("{vb.vec}" == "[3,4]", "if-join =: {vb.vec}");
+  opt_v: vector<integer>? = null;
+  vb.vec_mut() = opt_v ?? [77, 88];
+  assert("{vb.vec}" == "[77,88]", "coalesce =: {vb.vec}");
+
+  // Same self-reading comprehension via `&` vector link local
+  lv = &vb.vec_mut();
+  lv = [for x in lv { x - 70 }];
+  assert("{vb.vec}" == "[7,18]", "link local self-comp =: {vb.vec}");
+
+  // 6. Nullable `-> &vector<integer>?`
+  assert(vb.nvec == null, "nvec starts null");
+  vb.nvec_mut() = [3, 4];
+  assert("{vb.nvec}" == "[3,4]", "nvec = lit: {vb.nvec}");
+  vb.nvec_mut() += [5];
+  assert("{vb.nvec}" == "[3,4,5]", "nvec += lit: {vb.nvec}");
+  vb.nvec_mut() = [];
+  assert(vb.nvec != null && len(vb.nvec!) == 0, "nvec = []: {vb.nvec}");
+  vb.nvec_mut() = null;
+  assert(vb.nvec == null, "nvec = null");
+  vb.nvec_mut() = [];
+  assert(vb.nvec != null && len(vb.nvec!) == 0, "nvec = [] from null");
+
+  // 7. Keyed place returns: hash, sorted, index (with sibling tag field intact)
+  hb = HBox {
+    by_hash: [Entry { key: "a", val: 1 }, Entry { key: "b", val: 2 }],
+  };
+  hb.hash_mut() += [Entry { key: "c", val: 3 }];
+  assert(hb.by_hash["c"].val == 3, "hash += lit");
+  hb.hash_mut() = [Entry { key: "x", val: 10 }];
+  assert(hb.by_hash["a"] == null && hb.by_hash["x"].val == 10, "hash = lit");
+  assert(hb.tag == 77, "hbox tag after = lit: {hb.tag}");
+  h_other: hash<Entry[key]> = [Entry { key: "m", val: 50 }, Entry { key: "n", val: 60 }];
+  hb.hash_mut() = h_other;
+  assert(hb.by_hash["x"] == null && hb.by_hash["m"].val == 50 && hb.by_hash["n"].val == 60, "hash = var");
+  ch = hb.hash_mut();
+  ch += [Entry { key: "only_copy", val: 500 }];
+  assert(hb.by_hash["only_copy"] == null && ch["only_copy"].val == 500, "plain bind of -> &hash copies");
+  hb.hash_mut() = [];
+  assert(hb.by_hash["m"] == null && hb.tag == 77, "hash = empty + tag intact");
+
+  hb2 = HBox {
+    by_hash: [Entry { key: "p", val: 99 }],
+  };
+  copy_hash_into(hb, hb2);
+  assert(hb.by_hash["p"].val == 99 && hb.tag == 77, "hash = borrowed field");
+
+  // Nullable hash place return
+  nhb = NHBox { nhash: null };
+  assert(nhb.nhash == null, "nhash starts null");
+  nhb.nhash_mut() = [Entry { key: "q", val: 7 }];
+  assert(nhb.nhash["q"].val == 7 && nhb.tag == 78, "nhash = lit");
+  nhb.nhash_mut() = null;
+  assert(nhb.nhash == null && nhb.tag == 78, "nhash = null");
+  nhb.nhash_mut() = [];
+  assert(nhb.nhash != null && nhb.nhash["q"] == null && nhb.tag == 78, "nhash = [] from null");
+
+  // Keyed `&` link local on struct with sibling `tag` field
+  lh = &hb.hash_mut();
+  lh = [Entry { key: "lk", val: 123 }];
+  assert(hb.by_hash["p"] == null && hb.by_hash["lk"].val == 123 && hb.tag == 77, "lh = lit + tag");
+  lh = [];
+  assert(hb.by_hash["lk"] == null && hb.tag == 77, "lh = [] + tag");
+
+  // Sorted place return
+  sb = SBox { by_sort: [Entry { key: "b", val: 2 }, Entry { key: "a", val: 1 }] };
+  sb.sort_mut() += [Entry { key: "c", val: 3 }];
+  assert(len(sb.by_sort) == 3 && sb.by_sort["c"].val == 3, "sort += lit");
+  sb.sort_mut() = [Entry { key: "z", val: 9 }];
+  assert(len(sb.by_sort) == 1 && sb.by_sort["z"].val == 9 && sb.tag == 88, "sort = lit");
+  s_other: sorted<Entry[key]> = [Entry { key: "d", val: 4 }, Entry { key: "e", val: 5 }];
+  sb.sort_mut() = s_other;
+  assert(len(sb.by_sort) == 2 && sb.by_sort["d"].val == 4 && sb.tag == 88, "sort = var");
+  sb.sort_mut() = [];
+  assert(len(sb.by_sort) == 0 && sb.tag == 88, "sort = []");
+
+  // Index place return
+  ib = IBox { by_idx: [Entry { key: "b", val: 2 }, Entry { key: "a", val: 1 }] };
+  ib.idx_mut() += [Entry { key: "c", val: 3 }];
+  assert(ib.by_idx["c"].val == 3, "idx += lit");
+  ib.idx_mut() = [Entry { key: "z", val: 9 }];
+  assert(ib.by_idx["a"] == null && ib.by_idx["z"].val == 9 && ib.tag == 99, "idx = lit");
+  i_other: index<Entry[key]> = [Entry { key: "u", val: 11 }];
+  ib.idx_mut() = i_other;
+  assert(ib.by_idx["z"] == null && ib.by_idx["u"].val == 11 && ib.tag == 99, "idx = var");
+  ib.idx_mut() = [];
+  assert(ib.by_idx["u"] == null && ib.tag == 99, "idx = []");
+}
+
+fn fwd_vec_mut(b: VBox) -> &vector<integer> {
+  b.vec
+}

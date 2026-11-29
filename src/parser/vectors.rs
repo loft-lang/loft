@@ -231,6 +231,7 @@ impl Parser {
                 .into_iter()
                 .any(|w| code.reads_var(w));
         !self.vars.is_inline_ref(orig_var)
+            && !self.is_amp_vector_local(orig_var)
             && !appending
             && !reads_destination
             && self.value_is_fresh(code, tp)
@@ -5134,13 +5135,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // a buffer of its own, and the field's assignment hands that over AFTER every part
         // has been read, the delivery the comprehension takes for the same question.  A
         // scalar or text element is staged into temps instead (`snapshot_read_destination`).
-        // @FR-E-Asgn-Compound @FR-I-Comp
+        // A `&` vector parameter or `&`-linked vector local (including a hoisted `-> &vector`
+        // place-return `__vplace_N`) takes the same fresh-buffer build whenever any item may
+        // read that shared vector place (`@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`, `@FR-I-Comp`).
         if !self.first_pass
-            && is_field
             && !keyed_dest
-            && !crate::data::is_scalar(&in_t)
-            && !matches!(in_t.base(), Type::Text(_))
-            && self.reads_destination_by_another_name(val, &in_t, &res.iter().collect::<Vec<_>>())
+            && ((is_field
+                && !crate::data::is_scalar(&in_t)
+                && !matches!(in_t.base(), Type::Text(_))
+                && self.reads_destination_by_another_name(
+                    val,
+                    &in_t,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
+                || (is_var
+                    && (self.is_amp_vector_local(vec)
+                        || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
+                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p))))
         {
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
@@ -5808,13 +5819,50 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && self.vars.tp(vec).depend().iter().all(|d| *d == vec)
     }
 
+    /// Is `vec` a `&`-linked vector local (`amp_vector_locals`, including a hoisted `-> &vector`
+    /// place-return `__vplace_N`) that shares its source's store rather than owning a `__vdb_N`?
+    /// `@FR-B-Ref-Write`, `@FR-B-RefType-Return`
+    pub(crate) fn is_amp_vector_local(&self, vec: u16) -> bool {
+        vec != u16::MAX
+            && self
+                .amp_vector_locals
+                .contains(&(self.context, self.vars.name(vec).to_string()))
+    }
+
+    /// May `val` read the shared vector place named by `vec` — directly, through a `&` link
+    /// partner, or (when `vec` is a hoisted `-> &vector` place-return `__vplace_N`) through its
+    /// receiver's roots or another user call?  `@FR-E-Asgn-Compound`, `@FR-I-Comp`
+    pub(crate) fn value_may_read_vector_place(&self, vec: u16, val: &Value) -> bool {
+        if vec == u16::MAX {
+            return false;
+        }
+        if val.reads_var(vec)
+            || self
+                .vector_link_partner_vars(vec)
+                .into_iter()
+                .any(|pv| val.reads_var(pv))
+        {
+            return true;
+        }
+        if self.vars.name(vec).starts_with("__vplace") {
+            let deps = self.vars.tp(vec).depend();
+            return if deps.is_empty() {
+                self.ir_has_user_call(val)
+            } else {
+                deps.into_iter().any(|r| val.reads_var(r))
+            };
+        }
+        false
+    }
+
     /// Is `vec` a local that would hold a `__vdb_N` backing of its own — a vector variable,
     /// not keyed, not a `&` link, not an argument — whatever it holds at this statement?
     fn vector_may_own_db(&self, vec: u16, in_t: &Type, is_var: bool) -> bool {
         is_var
             && *in_t != Type::Void
             && !self.keyed_local(vec)
-            && !matches!(self.vars.tp(vec), Type::RefVar(_))
+            && !matches!(self.vars.tp(vec).base(), Type::RefVar(_))
+            && !self.is_amp_vector_local(vec)
             // Argument vectors already have a caller-provided backing store; do not
             // allocate a local __vdb_N store that would be freed before the return.
             && !self.vars.is_argument(vec)
@@ -6664,8 +6712,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         is_var
             && vec != u16::MAX
             && vec == self.assign_target
-            && !self.assign_replaces
-            && parts.iter().any(|v| v.reads_var(vec))
+            && (!self.assign_replaces
+                || self.is_amp_vector_local(vec)
+                || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
+            && parts
+                .iter()
+                .any(|v| self.value_may_read_vector_place(vec, v))
     }
 
     /// The element variable of a literal no context typed, once its items are read.
@@ -9197,6 +9249,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             || vec == u16::MAX
             || (self.vars.is_argument(vec) && !rebind)
             || self.keyed_local(vec)
+            || self.is_amp_vector_local(vec)
         {
             Vec::new()
         } else {
@@ -9304,6 +9357,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             || self.assign_target != vec
             || self.vars.is_argument(vec)
             || self.keyed_local(vec)
+            || self.is_amp_vector_local(vec)
             || !matches!(self.vars.tp(vec), Type::Optional(_))
         {
             return None;

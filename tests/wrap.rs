@@ -922,6 +922,13 @@ script_test!(
     "tests/scripts/2708-place-return-chain-and-link-reshape.loft"
 );
 
+// loft#2707 — `@FR-B-RefType-Return`, `@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`, `@FR-B-Copy`:
+// whole-value `=` and compound `+=` on `-> &vector<T>` and `-> &keyed` collection place returns.
+script_test!(
+    collection_place_return_assign_and_append,
+    "tests/scripts/2707-collection-place-return-assign-and-append.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

@@ -251,7 +251,9 @@ pub(super) fn collect_views_to_materialise(
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
     let (mut out, write_backs) =
         ViewWalk::run(code, function, data, None, disturbed, Some(database), 0);
-    out.retain(|v, _| !function.name(*v).starts_with("_plink"));
+    out.retain(|v, _| {
+        !function.name(*v).starts_with("_plink") && !function.name(*v).starts_with("__vplace")
+    });
     if !out.is_empty() && crate::env_once!(std::env::var_os("LOFT_DEBUG_F8").is_some()) {
         let mut names: Vec<String> = out
             .iter()

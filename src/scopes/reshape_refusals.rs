@@ -409,6 +409,7 @@ fn def_reshape_refusals(
         // is NOT in this set: `(B-View)` says that one materialises, which is why the marker
         // exists at all.
         let amp = !function.name(view).starts_with("_plink")
+            && !function.name(view).starts_with("__vplace")
             && (function.is_amp_link(view)
                 || is_place_link(function, view)
                 || function.is_amp_container_link(view));

@@ -6573,3 +6573,38 @@ fn t4() { g = Grid { rows: [Row { pad: 1, cells: [10], labels: [] }], dummy: [],
          b_ref_reshape_call_site_place_return_arguments_are_refused:12:1",
     );
 }
+
+/// loft#2707 — `@FR-B-RefType-Return`, `@FR-Const-Value`: whole-value `=` and compound `+=` on a
+/// `-> const &vector<T>` or `-> const &keyed` collection place return are refused.
+#[test]
+fn const_collection_place_return_assign_and_append_are_refused() {
+    code!(
+        "struct Entry { key: text, val: integer }
+struct Boxed { vec: vector<integer>, by_hash: hash<Entry[key]> }
+fn vec_ro(self: const Boxed) -> const &vector<integer> { self.vec }
+fn hash_ro(self: const Boxed) -> const &hash<Entry[key]> { self.by_hash }
+fn t() {
+  b = Boxed { vec: [1, 2], by_hash: [Entry { key: \"a\", val: 1 }] };
+  b.vec_ro() = [7, 8];
+  b.vec_ro() += [9];
+  b.hash_ro() = [Entry { key: \"x\", val: 2 }];
+  b.hash_ro() += [Entry { key: \"y\", val: 3 }];
+}"
+    )
+    .error(
+        "Cannot modify place returned by 'vec_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:7:17",
+    )
+    .error(
+        "Cannot modify place returned by 'vec_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:8:18",
+    )
+    .error(
+        "Cannot modify place returned by 'hash_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:9:18",
+    )
+    .error(
+        "Cannot modify place returned by 'hash_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:10:19",
+    );
+}
