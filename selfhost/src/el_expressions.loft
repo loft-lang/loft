@@ -3034,6 +3034,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
       NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || len(el_types::deps(el::def(e, def_nr).returned[0])) == 0)),
       NdNull => e.first_pass,
+      NdEnum { ord: _, tp: _ } => e.first_pass,
       _ => false
     };
     if !ok {

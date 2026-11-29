@@ -591,6 +591,23 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       t = el_types::with_deps(rt, [w]);
       return ex(el_ir::v_block([el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
     },
+    TyEnum { n, is_ref } => {
+      if is_ref {
+        et = ir::TyEnum { n: n, is_ref: true, dep: [] };
+        if e.first_pass {
+          return ex(ir::NdNull, et);
+        }
+        ekt = el::def(e, n).known_type;
+        if ekt == el_schema::NO_TYPE {
+          el::refuse(e, "a tuple member copy of a record of this kind");
+          return null;
+        }
+        ew = el_vars::work_ref_p2(vars, et);
+        efill = el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el_ir::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
+        etp = el_types::with_deps(et, [ew]);
+        return ex(el_ir::v_block([el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
+      }
+    },
     _ => {}
   }
   el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");

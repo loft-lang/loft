@@ -923,6 +923,16 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 chain = if chain is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, chain) };
               }
               r.conds += [chain];
+            } else if len(shared) == 0 && !(ft is TyOptional) && el_types::struct_enum_def(ft) >= 0 && e.p.nodes[pat!] is PName {
+              mc = el_ex_match::member_cond(e, vars, pat!, el_types::struct_enum_def(ft), read!);
+              if mc.refused {
+                return null;
+              }
+              r.binds += mc.binds;
+              if mc.cond != null {
+                r.conds += [mc.cond!];
+              }
+              r.names += mc.aliases;
             } else if !(e.p.nodes[pat!] is PWild) {
               tmp = el_vars::create_unique(vars, "fp_subj", ft);
               el_vars::set_defined(vars, tmp);
