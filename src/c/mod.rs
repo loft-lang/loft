@@ -4138,9 +4138,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     // `@FR-R-Apart` instance 2: an `__apv` twin answers its value through `loft_apo` and takes
     // no return buffer; its record parameters arrive as values.
-    let apv = if !key.has(Assumption::ApartValue) {
-        None
-    } else {
+    let apv = if key.has(Assumption::ApartValue) {
         let plan = cx.ap2_plan();
         let rec = *plan
             .twins
@@ -4148,16 +4146,18 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
             .ok_or("an __apv twin of a function the plan has no twin for")?;
         let roles = plan.twin_roles.get(&d).cloned().unwrap_or_default();
         Some((rec, roles, def.hidden_return_buffer_attr()))
+    } else {
+        None
     };
     let ret = if apv.is_some() { CType::Void } else { ret };
     // `@FR-R-Destination` — a `__d` twin answers its scalar fields as a tuple.
-    let ret = if !key.has(Assumption::Destination(0)) {
-        ret
-    } else {
+    let ret = if key.has(Assumption::Destination(0)) {
         let shape = cx
             .dest_shape(d)
             .ok_or("a __d twin of a function with no destination shape")?;
         CType::Tuple(cx.tuple_id(shape.scalars.iter().map(dest_scalar_ctype).collect()))
+    } else {
+        ret
     };
     let vars = def.variables();
     // The parameters are the argument variables, in number order: `ref_return` can promote a
@@ -4183,9 +4183,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     let dropped = vr_shapes(cx, d, vr_key, &mut shapes);
     // `@FR-R-Apart` instance 4: an `__apr` twin takes its apart parameter as the field buffers.
-    let apr_at = if !key.has(Assumption::Apart) {
-        None
-    } else {
+    let apr_at = if key.has(Assumption::Apart) {
         Some(
             cx.apr_plan()
                 .twins
@@ -4193,6 +4191,8 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
                 .ok_or("an __apr twin of a function the plan has no twin for")?
                 .1,
         )
+    } else {
+        None
     };
     let vr_ptr = cx.vr_ptr_params(d);
     // Each parameter's declaration by variable, for a `parallel` arm that reads one.

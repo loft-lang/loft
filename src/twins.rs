@@ -291,6 +291,15 @@ impl Twins {
     }
 }
 
+impl<'a> IntoIterator for &'a Twins {
+    type Item = &'a (TwinKey, TwinBody);
+    type IntoIter = std::slice::Iter<'a, (TwinKey, TwinBody)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Assumption, Assumptions, TwinBody, TwinKey, Twins};
