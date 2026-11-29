@@ -109,7 +109,11 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  for a form the IR does not take, a writer recognising another phase's
                  output so that a further rule still applies, or a decision each
                  consumer recomputes is the rule in two places (`rule_tags.py sites
-                 @FR-R-<rule>` shows where it lives).
+                 @FR-R-<rule>` shows where it lives) — unless the rule states a
+                 writer-only clause for shapes whose IR spelling would remove no
+                 interpreter work (an open build that skips whole-program IR
+                 rewriting, or a leaf form whose IR spelling costs what the buffer
+                 form costs).
   (R-Escape)     the contract is SEMANTICS — what a program computes and can observe —
                  never a representation: how many stores or copies a value takes, or
                  where it lives, is the compiler's to change wherever the rule's
@@ -4803,6 +4807,7 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  WRITES them: an out-of-order fill binds each value first, in that
                  order, so a field expression with an effect runs where the program put
                  it.  BOTH BACKENDS (@PLN180): where the whole shape is a flat record
+                 (or one whose heap fields are `(O-ViewField)` view references)
                  returned from an object literal to callers that only read its fields,
                  the decision is made in the IR (`value_record::rewrite_program`, at the
                  top of `byte_code_from`, so the closed program only): the callee
@@ -4816,7 +4821,11 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  (`value_records_twinned`) — no site runs other code than before.  A
                  return buffer followed only by hidden WORK buffers (a callee's own
                  vector the caller hoists) is dropped at its index, the work buffers
-                 kept.  Native finds only what the IR declined.  Switches
+                 kept.  Native finds only what the IR declined: an open build (where
+                 whole-program IR rewriting is skipped) and the leaf shapes (narrow
+                 scalar fields, inline sub-records, returned views, forwarding or
+                 materialising exits) whose IR spelling would remove no interpreter
+                 work.  Switches
                  `LOFT_NO_IR_VALUE_RECORD=1`, `LOFT_NO_VR_TWIN_SITES=1` (the operand
                  decline again); guards `a-small-record-returned-to-a-reader-is-a-tuple.loft`,
                  `a-small-record-handed-on-as-a-record-keeps-its-tuple-elsewhere.loft`,
@@ -8441,18 +8450,4 @@ Two instruments check the assumptions, and the chapter is not complete without b
 
 ## Deviations
 
-**OPEN: 1** — `(R-Phase)`'s ONE PLACE, left by @PLN211's moves.
-
-### D-phase-5 (OPEN, @PLN211) — `(R-ValueRecord)`'s view-leaf clause is the writers' alone
-- **Violates:** `R-Phase` (one place: a work-removing rule applied in the IR unless a stated
-  reason keeps it in a writer — the IR pass carries flat records only)
-- **Where:** `value_record::body_shape` declines a view in a result position; `c::FnWriter::value_records` (the C) computes `opt::value_records` with its
-  view leaves (`ViewPlan`, keyed by node address) and deliver the reference themselves
-- **Effect:** the interpreter returns the record through its buffer for those functions; the
-  plan is computed by each writer.  On the benches 3 functions (`R-ValueRecord/view`), drawing's
-  `parse_lock` and `parse_poly` among them.
-- **Removal:** the IR's value-record tuple carries a reference element on all three backends
-  (`c4-view-plan.md` S1) and takes every view leaf it can spell; the leaves it declines stay in
-  the writers by the owner's ruling (`c4-view-plan.md` § S2): an IR spelling that would not
-  speed the interpreter is no reason to move a form.  Open while the C writer and the IR both
-  apply `(R-ValueRecord)`.
+**OPEN: 0.**  Every closed entry is recorded in [rewrites-history.md](rewrites-history.md).

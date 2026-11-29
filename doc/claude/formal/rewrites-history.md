@@ -139,6 +139,21 @@ this is where it is written down.
 
 ## Deviations carried by rewrites.md, @PLN211 arc C′
 
+### D-phase-5 — CLOSED 2026-11-29 (@PLN211) — `(R-ValueRecord)`'s view-leaf clause is the writers' alone
+- **Violates:** `R-Phase` (one place: a work-removing rule applied in the IR unless a stated
+  reason keeps it in a writer — the IR pass carries flat records only)
+- **Where:** `value_record::body_shape` declines a view in a result position; `c::FnWriter::value_records` (the C) computes `opt::value_records` with its
+  view leaves (`ViewPlan`, keyed by node address) and deliver the reference themselves
+- **Effect:** the interpreter returns the record through its buffer for those functions; the
+  plan is computed by each writer.  On the benches 3 functions (`R-ValueRecord/view`), drawing's
+  `parse_lock` and `parse_poly` among them.
+- **Removal:** the IR's value-record tuple carries a reference element on all three backends
+  (`c4-view-plan.md` S1) and takes every view leaf it can spell; the leaves it declines stay in
+  the writers by the owner's ruling (`c4-view-plan.md` § S2): an IR spelling that would not
+  speed the interpreter is no reason to move a form.  Open while the C writer and the IR both
+  apply `(R-ValueRecord)`.
+- **Closed by:** c4-view S1 added the view-reference tuple element to `value_record::rewrite_program` (and S3 deleted the writers' `(R-ElemFirst)` view-exit clauses, closing D-phase-4); the closed-build edge forms the IR declines stay in `c::FnWriter::value_records` by the 2026-11-06 ruling (`plans/211-rule-phases/c4-view-plan.md` § S2), stated explicitly in `(R-Phase)` and `(R-ValueRecord)`.
+
 ### D-phase-4 — CLOSED 2026-11-06 (@PLN211 c4-view S3) — `(R-ElemFirst)`'s view-exit form stays in both writers
 - **Violates:** `R-Phase` (one place: no writer clause for a form the IR does not take)
 - **Where:** `generation::emit` (the element-first statement handling), `c::body::elem_first` —
