@@ -1,0 +1,41 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 76 — `par(...)` read-only struct context arguments (`@PLN234`) calling concrete and bounded
+// interface default methods + `-> const &integer` place returns.
+interface LookupTable {
+  fn base_offset(self: const Self) -> const &integer
+  fn lookup_at(self: const Self, idx: integer) -> integer
+  fn adjusted(self: const Self, idx: integer) -> integer {
+    self.lookup_at(idx) + self.base_offset()
+  }
+}
+
+struct TableCtx {
+  bias: integer,
+  vals: vector<integer>
+}
+
+fn base_offset(self: const TableCtx) -> const &integer { self.bias }
+fn lookup_at(self: const TableCtx, idx: integer) -> integer { self.vals[idx] ?? 0 }
+
+fn worker_step(idx: integer, ctx: const TableCtx) -> integer {
+  ctx.adjusted(idx)
+}
+
+fn generic_worker_step<T: LookupTable>(idx: integer, ctx: const T) -> integer {
+  ctx.adjusted(idx)
+}
+
+fn worker_via_generic(idx: integer, ctx: const TableCtx) -> integer {
+  generic_worker_step(idx, ctx)
+}
+
+fn main() {
+  ctx = TableCtx { bias: 100, vals: [1, 2, 3, 4, 5, 6] };
+  idxs = [0, 1, 2, 3, 4, 5];
+  out1: vector<integer> = [];
+  for i in idxs par(b = worker_step(i, ctx), 2) { out1 += [b]; }
+  out2: vector<integer> = [];
+  for i in idxs par(b = worker_via_generic(i, ctx), 2) { out2 += [b]; }
+  assert_eq("{out1}", "[101,102,103,104,105,106]", "par concrete default");
+  assert_eq("{out2}", "[101,102,103,104,105,106]", "par generic default");
+}

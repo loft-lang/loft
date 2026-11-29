@@ -325,9 +325,18 @@ impl Parser {
             .map(|(arg, param)| {
                 if self.data.mentions_type_var(param) {
                     let bound = Self::substitute_all(param.clone(), &bindings);
+                    // `@FR-G-Default` × `@FR-B-RefType` — a `&Self` / `&T` parameter links to the
+                    // caller's place rather than running an `OpConv…` value conversion; compare the
+                    // underlying data shapes when the caller passed a plain value/lvalue.
+                    let bound_cmp = match (&bound, arg.base()) {
+                        (Type::RefVar(inner), other) if !matches!(other, Type::RefVar(_)) => {
+                            inner.as_ref()
+                        }
+                        _ => &bound,
+                    };
                     // `D-Rank`: where the argument takes the parameter AS BOUND without a
                     // conversion — a nullability step on top included.
-                    self.dispatch_rank(arg, &bound)
+                    self.dispatch_rank(arg, bound_cmp)
                         .filter(|rank| rank & CONVERSION == 0)
                         .map(|_| GENERIC)
                 } else {

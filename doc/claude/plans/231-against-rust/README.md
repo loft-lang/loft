@@ -12,8 +12,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | Stage | Status |
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
-| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–71) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`probes 61–71`) filed [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (`#2708`–`#2711` fixed, `#2707` in progress); R3 default bodies shipped (`@PLN235`, `#2701`–`#2704` fixed); R6b/c shipped (`@PLN234`); R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed); R11 census/audits + `W4a`/`W4b` landed on `tuxedo-pr2700-next` |
+| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`) and Pass 2 (`W0b`, `probes 72–77`) cleared; R6b/c shipped (`@PLN234`); R5 fully shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed); R11 census/audits + `W4a`/`W4b` landed on `tuxedo-pr2700-next` |
 
 ## Goal
 
@@ -86,10 +86,10 @@ revisit trigger).
 | ID | Restriction | Bites? | Verdict | Cause | Probes |
 |---|---|---|---|---|---|
 | R11 | Consumers work around restrictions loft has lifted | **yes** — dryopea's notes cite 13 loft issues, all closed | lifted; the notes are stale | nothing tells a consumer an issue closed | 42–52 |
-| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), 5 crossing defects open (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
+| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), Pass 1 crossing defects fixed (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
 | R1 | No proof against aliasing or data races | one loft-found case (loft#1605); no consumer | partial; the data-race half is not one | @C79, @C86; `par` isolation | 03, 04, 13, 14, 16 |
 | R2 | No moves, no consuming `self` | through R10: copies are what accessors lose writes to | by design | @C86 | 03 |
-| R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`) | INTERFACES.md § What is out of scope | 05, 06, 09 |
+| R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`, Pass 2 crossing `W0b` clean) | INTERFACES.md § What is out of scope | 05, 06, 09, 72–77 |
 | R4 | No metaprogramming | no consumer evidence | real; no decision recorded | none written down | 17 |
 | R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | a deviation from `(I-Map)`/`(I-Filter)`/`(I-Reduce)` | their own parsing in `src/parser/` | 31–41 |
 | R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15 |
@@ -180,14 +180,22 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 ### W0 — Staged feature crossing passes (zero-cruft rule: fix all found issues before next pass)
 
-- [ ] **W0a (`M`) — Pass 1 (`@FR-B-RefType-Return` × `00-vs-rust` idioms, `probes 61–71`):**
+- [x] **W0a (`M`) — Pass 1 (`@FR-B-RefType-Return` × `00-vs-rust` idioms, `probes 61–71`):**
   [`@GH2708`](https://github.com/loft-lang/loft/issues/2708)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)
-  fixed; land [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (`-> &vector<T>` /
-  `-> &keyed` whole-value `=` and `+=`) so Pass 1 has zero open defects.
-- [ ] **W0b (`S`–`M`) — Pass 2 (`@PLN235` `@FR-G-Default` interface default bodies × `-> &T`, generics, closures, associated types):**
-  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2704`](https://github.com/loft-lang/loft/issues/2704)
-  fixed; probe default bodies returning `-> &Self` / `-> &Self.Assoc`, calling sibling default
-  methods, and overriding across multi-bound generics on both backends.
+  fixed on `main` / `tuxedo-loft4` and [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)
+  (`-> &vector<T>` / `-> &keyed` whole-value `=` and `+=`) landed on `agents-work` (`00e1dcac3`),
+  clearing Pass 1 to zero open defects.
+- [x] **W0b (`S`–`M`) — Pass 2 (`@PLN235` `@FR-G-Default` interface default bodies × `-> &T`, generics, closures, associated types, `probes 72–77`):**
+  Probed `self: &Self` default methods returning `-> &Self.Val` (multi-branch `if`/`else` exits,
+  `&integer` / `&text` links, store-text writes), capturing lambdas + comprehensions + non-vector
+  `reduce`, multi-bound `<T: Short + Long>` diamond overrides + two-hop companion default chains,
+  per-variant `&Variant` polymorphic struct-enum dispatchers, `par(...)` read-only struct context
+  workers, and below-interface heap return types (`BelowBox`, `vector<BelowBox>`). Fixed all six
+  uncovered defects (`OpConvBoolFromRef` type-var over-rewrite in `monomorph.rs`, unused `__retbuf`
+  retirement in `reconcile_monomorph_call_abis`, `self: &Self` concrete dot-call ranking & pass-1
+  `wrap_predicted_place_call`, inner-block carrier/dep/`store_text` fixes for `-> &T`, per-variant
+  `&Variant` enum dispatchers, and late-declared return types + `pass2_bodies` monomorph tracking)
+  and guarded them in `loft-suite/rules/interfaces/G-Default/default-methods-cross-place-returns-enums-closures-and-late-types.loft`.
 - [ ] **W0c (`S`) — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
   Probe worker reads through `-> const &T` accessors, nested keyed collections, and `width32` /
   `--html` layouts.

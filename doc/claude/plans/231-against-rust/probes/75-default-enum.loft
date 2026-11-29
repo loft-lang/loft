@@ -1,0 +1,40 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 75 — Polymorphic struct-enum per-variant methods (`self: const Variant` + `self: &Variant -> &integer`)
+// satisfying an interface and invoked through concrete and bounded default methods.
+interface EditableShape {
+  fn measure(self: const Self) -> integer
+  fn dim_mut(self: &Self) -> &integer
+  fn scaled_measure(self: const Self, k: integer) -> integer {
+    self.measure() * k
+  }
+  fn grow_dim(self: &Self, delta: integer) -> integer {
+    self.dim_mut() += delta;
+    self.scaled_measure(2)
+  }
+}
+
+enum Geo {
+  Disk { r: integer },
+  Box2 { w: integer, h: integer }
+}
+
+fn measure(self: const Disk) -> integer { self.r * self.r }
+fn measure(self: const Box2) -> integer { self.w * self.h }
+
+fn dim_mut(self: &Disk) -> &integer { self.r }
+fn dim_mut(self: &Box2) -> &integer { self.w }
+
+fn edit_generic<T: EditableShape>(g: T, delta: integer) -> integer {
+  g.grow_dim(delta)
+}
+
+fn main() {
+  d: Geo = Geo::Disk { r: 3 };
+  b: Geo = Geo::Box2 { w: 4, h: 5 };
+
+  assert_eq(d.scaled_measure(10), 90, "enum concrete scaled disk");
+  assert_eq(b.scaled_measure(10), 200, "enum concrete scaled box");
+
+  assert_eq(d.grow_dim(2), 50, "enum concrete grow_dim disk");
+  assert_eq(edit_generic(b, 3), 70, "enum generic grow_dim box");
+}

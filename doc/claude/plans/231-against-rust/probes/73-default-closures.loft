@@ -1,0 +1,47 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 73 — `@FR-G-Default` × capturing closures, comprehensions, and non-vector `reduce`
+// specialized at `integer`, `text`, and heap `struct` receivers.
+struct Entry { k: text, v: integer }
+
+interface Scorer {
+  fn weight(self: const Self, x: integer) -> integer
+  fn score_all(self: const Self, xs: const vector<integer>, bonus: integer) -> vector<integer> {
+    f = fn(n: integer) -> integer { self.weight(n) + bonus };
+    xs.map(f)
+  }
+  fn score_comp(self: const Self, xs: const vector<integer>, floor: integer) -> vector<integer> {
+    [for n in xs if self.weight(n) >= floor { self.weight(n) }]
+  }
+  fn fold_entries(self: const Self, bag: const sorted<Entry[k]>, seed: integer) -> vector<text> {
+    bag.reduce([], fn(acc: vector<text>, e: const Entry) -> vector<text> {
+      acc + ["{e.k}:{self.weight(e.v) + seed}"]
+    })
+  }
+}
+
+fn weight(self: integer, x: integer) -> integer { self * x }
+fn weight(self: const text, x: integer) -> integer { len(self) * 10 + x }
+
+struct Linear { m: integer, b: integer, name: text }
+fn weight(self: const Linear, x: integer) -> integer { self.m * x + self.b }
+
+fn run_bounded<T: Scorer>(s: const T, xs: const vector<integer>, bag: const sorted<Entry[k]>) -> text {
+  a = s.score_all(xs, 1);
+  c = s.score_comp(xs, 10);
+  f = s.fold_entries(bag, 2);
+  "{a}|{c}|{f}"
+}
+
+fn main() {
+  xs = [1, 2, 5];
+  bag: sorted<Entry[k]> = [Entry { k: "b", v: 4 }, Entry { k: "a", v: 2 }];
+
+  assert_eq("{3.score_all(xs, 1)}", "[4,7,16]", "int concrete closure");
+  assert_eq("{\"hi\".score_comp(xs, 22)}", "[22,25]", "text concrete comp");
+  lin = Linear { m: 3, b: 4, name: "lin" };
+  assert_eq("{lin.fold_entries(bag, 2)}", "[\"a:12\",\"b:18\"]", "struct concrete reduce");
+
+  assert_eq(run_bounded(3, xs, bag), "[4,7,16]|[15]|[\"a:8\",\"b:14\"]", "int bounded");
+  assert_eq(run_bounded("ab", xs, bag), "[22,23,26]|[21,22,25]|[\"a:24\",\"b:26\"]", "text bounded");
+  assert_eq(run_bounded(lin, xs, bag), "[8,11,20]|[10,19]|[\"a:12\",\"b:18\"]", "struct bounded");
+}

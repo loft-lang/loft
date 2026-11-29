@@ -975,14 +975,36 @@ impl Parser {
                 args.truncate(n_attrs);
             }
             for i in 0..n_attrs.min(args.len()) {
-                let is_hidden_text_buf = {
-                    let attr = &self.data.def(callee).attributes()[i];
-                    attr.hidden
+                let (is_hidden_text_buf, is_unused_retbuf) = {
+                    let def = self.data.def(callee);
+                    let attr = &def.attributes()[i];
+                    let text_buf = attr.hidden
                         && matches!(
                             attr.typedef.base(),
                             Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                        );
+                    // `@FR-G-Default` × `@FR-G-Mono` — a bodyless bound-method stub defaults to
+                    // borrowing its hidden `__retbuf`, stamping `["__ref_N"]` onto the caller's
+                    // destination local.  When the retargeted monomorph keeps `__retbuf` in its
+                    // signature (inherited from the template) yet answers an OWNED collection or
+                    // record (`returned` does not depend on attribute `i`), strip `buf_v` from
+                    // the caller's deps so the caller frees the returned store as well as its
+                    // unused `__ref_N` buffer.
+                    let unused_retbuf = attr.hidden
+                        && !text_buf
+                        && matches!(
+                            attr.typedef.base(),
+                            Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, true, _)
                         )
+                        && !def.returned().depend().contains(&(i as u16));
+                    (text_buf, unused_retbuf)
                 };
+                if is_unused_retbuf {
+                    if let Value::Var(buf_v) = args[i].unspan() {
+                        retired_retbufs.insert(*buf_v);
+                    }
+                    continue;
+                }
                 if !is_hidden_text_buf {
                     continue;
                 }
@@ -1013,30 +1035,39 @@ impl Parser {
             });
         }
         if !retired_retbufs.is_empty() {
-            for v in 0..self.vars.count() {
-                let cur = self.vars.tp(v).depend();
+            self.strip_retired_retbuf_deps(code, &retired_retbufs);
+        }
+    }
+
+    /// Drop retired hidden `__ref_N` / `__work_N` buffers from variable and block-result deps.
+    fn strip_retired_retbuf_deps(
+        &mut self,
+        code: &mut Value,
+        retired_retbufs: &std::collections::HashSet<u16>,
+    ) {
+        for v in 0..self.vars.count() {
+            let cur = self.vars.tp(v).depend();
+            if cur.iter().any(|d| retired_retbufs.contains(d)) {
+                let kept: Vec<u16> = cur
+                    .into_iter()
+                    .filter(|d| !retired_retbufs.contains(d))
+                    .collect();
+                let updated = self.vars.tp(v).with_deps(&crate::data::Deps::frame(kept));
+                self.vars.set_type(v, updated);
+            }
+        }
+        code.map_nodes(&mut |v| {
+            if let Value::Block(bl) = v {
+                let cur = bl.result.depend();
                 if cur.iter().any(|d| retired_retbufs.contains(d)) {
                     let kept: Vec<u16> = cur
                         .into_iter()
                         .filter(|d| !retired_retbufs.contains(d))
                         .collect();
-                    let updated = self.vars.tp(v).with_deps(&crate::data::Deps::frame(kept));
-                    self.vars.set_type(v, updated);
+                    bl.result = bl.result.with_deps(&crate::data::Deps::frame(kept));
                 }
             }
-            code.map_nodes(&mut |v| {
-                if let Value::Block(bl) = v {
-                    let cur = bl.result.depend();
-                    if cur.iter().any(|d| retired_retbufs.contains(d)) {
-                        let kept: Vec<u16> = cur
-                            .into_iter()
-                            .filter(|d| !retired_retbufs.contains(d))
-                            .collect();
-                        bl.result = bl.result.with_deps(&crate::data::Deps::frame(kept));
-                    }
-                }
-            });
-        }
+        });
     }
 
     /// Re-point every `Call` in the tree whose target appears in `remap`.
@@ -1133,13 +1164,23 @@ impl Parser {
         tv_nr: u32,
         concrete: &Type,
         iter_stride: ElemRead,
+        tmpl_vars: &Function,
         data: &Data,
     ) -> Value {
         match val {
             Value::Call(d, args) => {
                 let new_args: Vec<_> = args
                     .into_iter()
-                    .map(|a| Self::substitute_type_in_value(a, tv_nr, concrete, iter_stride, data))
+                    .map(|a| {
+                        Self::substitute_type_in_value(
+                            a,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect();
                 // `@FR-Op-Bound` — `Ordered`'s `<` at a type whose order is its `operator
                 // compare`: `a < b` is `a.compare(b) == Less`, one call (`@FR-Op-Order`).
@@ -1299,10 +1340,18 @@ impl Parser {
                 // Swap the conversion op to the matching primitive
                 // peer when the substituted concrete type tells us
                 // what shape the value actually is.
+                // `@FR-G-Mono` — only rewrite `OpConvBoolFromRef` when its operand was typed as
+                // `Reference(tv_nr, …)` in the template (`tmpl_vars`); an unrelated concrete
+                // `DbRef` local (`reduce` over `sorted<Entry[k]>`, `if opt_rec`, …) keeps
+                // `OpConvBoolFromRef` even when `tv_nr` binds to `integer` or `text`.
+                let conv_is_this_tv = new_args.len() == 1
+                    && matches!(new_args[0].unspan(), Value::Var(v)
+                        if *v < tmpl_vars.count()
+                            && matches!(tmpl_vars.tp(*v).base(), Type::Reference(r, _) if *r == tv_nr));
                 if new_d != u32::MAX
                     && (new_d as usize) < data.definitions.len()
                     && data.def(new_d).name() == "OpConvBoolFromRef"
-                    && new_args.len() == 1
+                    && conv_is_this_tv
                 {
                     // EXHAUSTIVE, and the arms answer what `coalesce_not_null` answers
                     // for the same type — this map is a MIRROR of that decision, and the
@@ -1398,7 +1447,16 @@ impl Parser {
                 let recursed: Vec<Value> = bl
                     .operators
                     .into_iter()
-                    .map(|v| Self::substitute_type_in_value(v, tv_nr, concrete, iter_stride, data))
+                    .map(|v| {
+                        Self::substitute_type_in_value(
+                            v,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect();
                 Value::Block(Box::new(crate::data::Block {
                     operators: recursed,
@@ -1415,6 +1473,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
             ),
@@ -1423,6 +1482,7 @@ impl Parser {
                 tv_nr,
                 concrete,
                 iter_stride,
+                tmpl_vars,
                 data,
             ))),
             Value::If(cond, t, f) => Value::If(
@@ -1431,6 +1491,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
                 Box::new(Self::substitute_type_in_value(
@@ -1438,6 +1499,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
                 Box::new(Self::substitute_type_in_value(
@@ -1445,6 +1507,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
             ),
@@ -1452,7 +1515,16 @@ impl Parser {
                 operators: bl
                     .operators
                     .into_iter()
-                    .map(|v| Self::substitute_type_in_value(v, tv_nr, concrete, iter_stride, data))
+                    .map(|v| {
+                        Self::substitute_type_in_value(
+                            v,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect(),
                 result: Self::substitute_type(bl.result, tv_nr, concrete),
                 name: bl.name,
@@ -1464,11 +1536,21 @@ impl Parser {
                 tv_nr,
                 concrete,
                 iter_stride,
+                tmpl_vars,
                 data,
             ))),
             Value::Insert(ops) => Value::Insert(
                 ops.into_iter()
-                    .map(|v| Self::substitute_type_in_value(v, tv_nr, concrete, iter_stride, data))
+                    .map(|v| {
+                        Self::substitute_type_in_value(
+                            v,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect(),
             ),
             Value::Iter(name, create, next, extra) => Value::Iter(
@@ -1478,6 +1560,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
                 Box::new(Self::substitute_type_in_value(
@@ -1485,6 +1568,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
                 Box::new(Self::substitute_type_in_value(
@@ -1492,13 +1576,20 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
             ),
             Value::Span(b) => {
                 let (pos, inner) = *b;
-                let new_inner =
-                    Self::substitute_type_in_value(inner, tv_nr, concrete, iter_stride, data);
+                let new_inner = Self::substitute_type_in_value(
+                    inner,
+                    tv_nr,
+                    concrete,
+                    iter_stride,
+                    tmpl_vars,
+                    data,
+                );
                 Value::with_span(pos, new_inner)
             }
             // P237: tuple-constructor elements may contain calls to
@@ -1510,7 +1601,16 @@ impl Parser {
             Value::Tuple(elems) => Value::Tuple(
                 elems
                     .into_iter()
-                    .map(|e| Self::substitute_type_in_value(e, tv_nr, concrete, iter_stride, data))
+                    .map(|e| {
+                        Self::substitute_type_in_value(
+                            e,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect(),
             ),
             Value::TuplePut(v, idx, val) => Value::TuplePut(
@@ -1521,6 +1621,7 @@ impl Parser {
                     tv_nr,
                     concrete,
                     iter_stride,
+                    tmpl_vars,
                     data,
                 )),
             ),
@@ -1529,12 +1630,22 @@ impl Parser {
                 tv_nr,
                 concrete,
                 iter_stride,
+                tmpl_vars,
                 data,
             ))),
             Value::CallRef(v_nr, args) => Value::CallRef(
                 v_nr,
                 args.into_iter()
-                    .map(|a| Self::substitute_type_in_value(a, tv_nr, concrete, iter_stride, data))
+                    .map(|a| {
+                        Self::substitute_type_in_value(
+                            a,
+                            tv_nr,
+                            concrete,
+                            iter_stride,
+                            tmpl_vars,
+                            data,
+                        )
+                    })
                     .collect(),
             ),
             other => other,

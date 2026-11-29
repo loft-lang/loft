@@ -1,0 +1,88 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 72 — `@FR-G-Default` × `@FR-B-RefType-Return` & `@FR-G-Companion`:
+// `self: &Self` default methods returning `-> &Self.Val` (chained, overridden, multi-branch `if`,
+// `&integer` / `&text` links across concrete dot-calls and free calls, and store-text writes).
+interface MutSlot {
+  type Val
+  fn raw_slot(self: &Self) -> &Self.Val
+  fn seed_val(self: const Self, k: integer) -> Self.Val
+  fn alt_slot(self: &Self) -> &Self.Val {
+    self.raw_slot()
+  }
+  fn pick_slot(self: &Self, use_alt: boolean) -> &Self.Val {
+    if use_alt { self.alt_slot() } else { self.raw_slot() }
+  }
+  fn overwrite_slot(self: &Self, k: integer, use_alt: boolean) {
+    self.pick_slot(use_alt) = self.seed_val(k);
+  }
+}
+
+struct IntCell { a: integer, b: integer }
+fn raw_slot(self: &IntCell) -> &integer { self.a }
+fn seed_val(self: const IntCell, k: integer) -> integer { self.a * 0 + k }
+fn alt_slot(self: &IntCell) -> &integer { self.b }
+
+struct TextCell { s: text, tag: integer }
+fn raw_slot(self: &TextCell) -> &text { self.s }
+fn seed_val(self: const TextCell, k: integer) -> text { "t{k + self.tag * 0}" }
+
+struct Inner { x: integer, tag: text }
+struct StructCell { left: Inner, right: Inner, rev: integer }
+fn raw_slot(self: &StructCell) -> &Inner { self.left }
+fn seed_val(self: const StructCell, k: integer) -> Inner { Inner { x: k + self.rev * 0, tag: "s{k}" } }
+fn alt_slot(self: &StructCell) -> &Inner { self.right }
+
+fn set_both_generic<T: MutSlot>(x: T, k1: integer, k2: integer) {
+  x.pick_slot(false) = x.seed_val(k1);
+  x.overwrite_slot(k2, true);
+}
+
+interface IntBumper {
+  fn counter_mut(self: &Self) -> &integer
+  fn bump_by(self: &Self, d: integer) -> integer {
+    self.counter_mut() += d;
+    self.counter_mut()
+  }
+}
+
+fn counter_mut(self: &IntCell) -> &integer { self.a }
+
+fn generic_bump<T: IntBumper>(x: T, d: integer) -> integer {
+  x.bump_by(d)
+}
+
+fn main() {
+  ic = IntCell { a: 10, b: 20 };
+  ic.pick_slot(false) = 11;
+  ic.pick_slot(true) += 5;
+  assert(ic.a == 11 && ic.b == 25, "ic concrete: {ic.a}, {ic.b}");
+
+  lnk = &ic.pick_slot(true);
+  lnk = 99;
+  assert_eq(ic.b, 99, "ic link through default");
+  lnk2 = &pick_slot(ic, false);
+  lnk2 = 42;
+  assert_eq(ic.a, 42, "ic link through free-call default");
+
+  set_both_generic(ic, 3, 7);
+  assert(ic.a == 3 && ic.b == 7, "ic generic: {ic.a}, {ic.b}");
+  assert_eq(ic.bump_by(10), 13, "ic concrete bump_by");
+  assert_eq(generic_bump(ic, 7), 20, "ic generic bump_by");
+
+  tc = TextCell { s: "init", tag: 1 };
+  tc.pick_slot(true) = "updated";
+  assert_eq(tc.s, "updated", "tc concrete");
+  lt = &tc.pick_slot(true);
+  lt = "via_link";
+  assert_eq(tc.s, "via_link", "tc text link through default");
+  set_both_generic(tc, 1, 2);
+  assert_eq(tc.s, "t2", "tc generic");
+
+  sc = StructCell { left: Inner { x: 1, tag: "L" }, right: Inner { x: 2, tag: "R" }, rev: 0 };
+  for r in 0..10 {
+    set_both_generic(sc, r, r * 10);
+    sc.pick_slot(false).x += 100;
+  }
+  assert(sc.left.x == 109 && sc.left.tag == "s9", "sc left: {sc.left.x} {sc.left.tag}");
+  assert(sc.right.x == 90 && sc.right.tag == "s90", "sc right: {sc.right.x} {sc.right.tag}");
+}

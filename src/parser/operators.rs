@@ -1621,8 +1621,14 @@ impl Parser {
         let member = match self.operator_instance(member, form, std::slice::from_ref(&operand_tp)) {
             Ok(m) => m,
             Err(predicted) => {
-                *code = Value::Null;
-                return predicted;
+                let operand = code.clone();
+                return self.wrap_predicted_place_call(
+                    code,
+                    member,
+                    &[operand],
+                    std::slice::from_ref(&operand_tp),
+                    predicted,
+                );
             }
         };
         let mut call = Value::Null;
@@ -1723,8 +1729,14 @@ impl Parser {
             match self.operator_instance(member, form, &[left_tp.clone(), right_tp.clone()]) {
                 Ok(m) => m,
                 Err(predicted) => {
-                    *code = Value::Null;
-                    return predicted;
+                    let left = code.clone();
+                    return self.wrap_predicted_place_call(
+                        code,
+                        member,
+                        &[left, right],
+                        &[left_tp, right_tp],
+                        predicted,
+                    );
                 }
             };
         let mut call = Value::Null;

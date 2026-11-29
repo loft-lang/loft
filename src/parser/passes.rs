@@ -872,7 +872,9 @@ impl Parser {
     pub(super) fn reserve_late_return_buffers(&mut self) {
         for d in 0..self.data.definitions.len() as u32 {
             let def = self.data.def(d);
-            if !matches!(self.data.def_type(d), DefType::Function)
+            let is_promotable_generic = self.data.def_type(d) == DefType::Generic
+                && !self.return_shape_depends_on_type_var_of(d, def.returned());
+            if (!matches!(self.data.def_type(d), DefType::Function) && !is_promotable_generic)
                 || *def.code() == Value::Null
                 || def.returned_ref
                 || def.is_operator()

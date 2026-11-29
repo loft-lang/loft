@@ -232,11 +232,11 @@ impl Parser {
     /// re-assertion sites onto the one existing non-generic flow.  The type variables
     /// are the template's own ([`Self::template_vars`]) — NOT any `DefType::Generic` def
     /// (that is the FUNCTION, not a type parameter).
-    pub(super) fn return_shape_depends_on_type_var(&self, t: &Type) -> bool {
-        if self.context == u32::MAX || self.data.def_type(self.context) != DefType::Generic {
+    pub(super) fn return_shape_depends_on_type_var_of(&self, d: u32, t: &Type) -> bool {
+        if d == u32::MAX || self.data.def_type(d) != DefType::Generic {
             return false;
         }
-        let tvs = Self::template_vars(&self.data, self.context);
+        let tvs = Self::template_vars(&self.data, d);
         // `Type::contains_def` is the keystone-backed answer to "does this type mention
         // `d_nr`?" — `any_node` over `Type::for_each_child`, so it descends every
         // child-bearing variant and a new one extends ONE match.  The hand-rolled
@@ -249,6 +249,10 @@ impl Parser {
         // (`Box<T>`, @PLN165 D5) is a record whatever `T` becomes — the ABI its concrete twin
         // has (a `__retbuf`), so `type_mentions` would be the wrong question here.
         tvs.iter().any(|tv| t.contains_def(*tv))
+    }
+
+    pub(super) fn return_shape_depends_on_type_var(&self, t: &Type) -> bool {
+        self.return_shape_depends_on_type_var_of(self.context, t)
     }
 
     /// Is the template's declared return the type VARIABLE itself, however it is wrapped?
@@ -613,6 +617,94 @@ impl Parser {
             bindings,
             predicted,
         );
+        predicted
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-G-Default` — lower a pass-1 generic call whose template
+    /// returns a place (`returned_ref`) through the same `_plink_N` / `_pslot_N` carrier that
+    /// `call_nr` builds on pass 2, so `&call(...)` and expression reads infer identical variable
+    /// types across both passes.
+    pub(crate) fn wrap_predicted_place_call(
+        &mut self,
+        code: &mut Value,
+        g_nr: u32,
+        list: &[Value],
+        types: &[Type],
+        predicted: Type,
+    ) -> Type {
+        if g_nr == u32::MAX || predicted.is_unknown() || !self.data.def(g_nr).returned_ref {
+            *code = Value::Null;
+            return predicted;
+        }
+        if matches!(predicted.base(), Type::RefVar(_)) {
+            let store_text = matches!(
+                predicted.base(),
+                Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+            ) && {
+                let p = if self.data.def(g_nr).returned_ref_param == u16::MAX {
+                    types
+                        .iter()
+                        .position(|t| {
+                            matches!(
+                                t.base(),
+                                Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                            )
+                        })
+                        .unwrap_or(usize::MAX)
+                } else {
+                    self.data.def(g_nr).returned_ref_param as usize
+                };
+                if let Some(arg_tp) = types.get(p)
+                    && matches!(
+                        arg_tp.base(),
+                        Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                    )
+                {
+                    list.get(p).is_some_and(|a| self.data.is_store_text_arg(a))
+                } else {
+                    true
+                }
+            };
+            *code = Value::Call(g_nr, list.to_vec());
+            return self.wrap_refvar_place_call(code, &predicted, store_text, Vec::new());
+        }
+        if let Some(d) = self.data.out_of_line_def(&predicted) {
+            let place_params: Vec<usize> = self
+                .data
+                .def(g_nr)
+                .attributes
+                .iter()
+                .enumerate()
+                .filter(|(i, a)| {
+                    !a.hidden
+                        && !a.name.starts_with("__")
+                        && types.get(*i).is_some_and(|t| {
+                            matches!(
+                                t.base(),
+                                Type::RefVar(_)
+                                    | Type::Reference(_, _)
+                                    | Type::Enum(_, true, _)
+                                    | Type::Vector(_, _)
+                                    | Type::Sorted(_, _, _)
+                                    | Type::Hash(_, _, _)
+                                    | Type::Index(_, _, _)
+                                    | Type::Radix(_, _, _)
+                                    | Type::Trie(_, _, _)
+                            )
+                        })
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if let Some(&p) = place_params.first()
+                && place_params
+                    .iter()
+                    .all(|&i| self.data.slot_link_def(&types[i]) == Some(d))
+            {
+                *code = Value::Call(g_nr, list.to_vec());
+                return self.wrap_slot_place_call(code, p, &predicted, Vec::new());
+            }
+        }
+        *code = Value::Null;
         predicted
     }
 
@@ -1010,6 +1102,7 @@ impl Parser {
                 *holder,
                 bound_to,
                 iter_stride,
+                &tmpl_vars,
                 &self.data,
             );
         }
@@ -1106,8 +1199,12 @@ impl Parser {
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
         // parsed yet when the call instantiates, so the monomorph above was built from the
         // PASS-1 body.  Record it and re-derive once the whole file is through.
-        if !self.first_pass && !self.pass2_bodies.contains(&g_nr) {
-            self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
+        if !self.first_pass {
+            if self.pass2_bodies.contains(&g_nr) {
+                self.pass2_bodies.insert(d_nr);
+            } else {
+                self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
+            }
         }
         self.instantiate_nested_generics(d_nr, &bindings);
         self.lower_monomorph_place_calls(d_nr);
@@ -1287,7 +1384,14 @@ impl Parser {
         let mut code = tmpl_code;
         for (holder, bound_to) in &bindings {
             let iter_stride = self.vector_elem_read(bound_to);
-            code = Self::substitute_type_in_value(code, *holder, bound_to, iter_stride, &self.data);
+            code = Self::substitute_type_in_value(
+                code,
+                *holder,
+                bound_to,
+                iter_stride,
+                &tmpl_vars,
+                &self.data,
+            );
         }
         self.fill_monomorph_body(inst, code, &tmpl_vars, &bindings);
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
@@ -2114,14 +2218,18 @@ impl Parser {
                         *holder,
                         bound_to,
                         iter_stride,
+                        &tmpl_vars,
                         &self.data,
                     );
                 }
                 self.fill_monomorph_body(d_nr, code, &tmpl_vars, &bindings);
+                self.pass2_bodies.insert(d_nr);
+                self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
                 // retargeted at that one's monomorph again.
                 self.instantiate_nested_generics(d_nr, &bindings);
                 self.lower_monomorph_place_calls(d_nr);
+                self.derive_monomorph_return_deps(d_nr, g_nr);
                 // loft#2179 — and the refilled body copies its parameter returns again: the
                 // deps kept from the first instantiation still say fresh.
                 self.copy_param_returns_of_fresh_instance(d_nr);

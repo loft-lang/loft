@@ -3304,7 +3304,7 @@ impl Parser {
             && matches!(t.base(), Type::Tuple(_))
         {
             let mut ok = true;
-            Self::unbox_tuple_place_leaves(expr, &self.data, &mut ok);
+            Self::unbox_tuple_place_leaves(expr, expected.base(), &self.data, &mut ok);
             if !ok && !self.first_pass {
                 self.refuse_tuple_value_link();
             }
@@ -3318,18 +3318,18 @@ impl Parser {
         // @FR-B-RefType-Return — Phase C: scalar (`-> &integer`, …) and text (`-> &text`)
         // place-returning functions lower every place leaf to its raw `DbRef` / link pointer.
         if matches!(expected.base(), Type::RefVar(_)) {
-            self.lower_refvar_return_leaves(expr);
+            self.lower_refvar_return_leaves(expr, expected.base());
             return Some(expected.clone());
         }
         None
     }
 
-    fn lower_refvar_return_leaves(&mut self, expr: &mut Value) {
+    fn lower_refvar_return_leaves(&mut self, expr: &mut Value, expected: &Type) {
         match expr {
-            Value::Span(b) => self.lower_refvar_return_leaves(&mut b.1),
+            Value::Span(b) => self.lower_refvar_return_leaves(&mut b.1, expected),
             Value::If(_, t, e) => {
-                self.lower_refvar_return_leaves(t);
-                self.lower_refvar_return_leaves(e);
+                self.lower_refvar_return_leaves(t, expected);
+                self.lower_refvar_return_leaves(e, expected);
             }
             Value::Block(bl) if bl.name == "place_ref_call" => {
                 let n = bl.operators.len();
@@ -3343,13 +3343,19 @@ impl Parser {
                 }
             }
             Value::Block(bl) if bl.name != "ncr" => {
+                let mut lowered_tail = false;
                 if let Some(last) = bl
                     .operators
                     .iter_mut()
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                    && !matches!(last.unspan(), Value::Return(_))
                 {
-                    self.lower_refvar_return_leaves(last);
+                    self.lower_refvar_return_leaves(last, expected);
+                    lowered_tail = true;
+                }
+                if lowered_tail && !matches!(bl.result.base(), Type::Void | Type::Never) {
+                    bl.result = expected.clone();
                 }
             }
             Value::Insert(ops) => {
@@ -3358,7 +3364,7 @@ impl Parser {
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
                 {
-                    self.lower_refvar_return_leaves(last);
+                    self.lower_refvar_return_leaves(last, expected);
                 }
             }
             Value::Null => {
@@ -3378,7 +3384,12 @@ impl Parser {
         }
     }
 
-    fn unbox_tuple_place_leaves(expr: &mut Value, data: &crate::data::Data, ok: &mut bool) {
+    fn unbox_tuple_place_leaves(
+        expr: &mut Value,
+        expected: &Type,
+        data: &crate::data::Data,
+        ok: &mut bool,
+    ) {
         if let Some(place) = Self::stored_tuple_dest(expr)
             && place.is_place_read(data)
         {
@@ -3386,19 +3397,25 @@ impl Parser {
             return;
         }
         match expr {
-            Value::Span(b) => Self::unbox_tuple_place_leaves(&mut b.1, data, ok),
+            Value::Span(b) => Self::unbox_tuple_place_leaves(&mut b.1, expected, data, ok),
             Value::If(_, t, e) => {
-                Self::unbox_tuple_place_leaves(t, data, ok);
-                Self::unbox_tuple_place_leaves(e, data, ok);
+                Self::unbox_tuple_place_leaves(t, expected, data, ok);
+                Self::unbox_tuple_place_leaves(e, expected, data, ok);
             }
             Value::Block(bl) => {
+                let mut lowered_tail = false;
                 if let Some(last) = bl
                     .operators
                     .iter_mut()
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                    && !matches!(last.unspan(), Value::Return(_))
                 {
-                    Self::unbox_tuple_place_leaves(last, data, ok);
+                    Self::unbox_tuple_place_leaves(last, expected, data, ok);
+                    lowered_tail = true;
+                }
+                if lowered_tail && !matches!(bl.result.base(), Type::Void | Type::Never) {
+                    bl.result = expected.clone();
                 }
             }
             Value::Insert(ops) => {
@@ -3407,7 +3424,7 @@ impl Parser {
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
                 {
-                    Self::unbox_tuple_place_leaves(last, data, ok);
+                    Self::unbox_tuple_place_leaves(last, expected, data, ok);
                 }
             }
             Value::Null => {}
@@ -18799,6 +18816,7 @@ impl Parser {
         &mut self,
         val: &mut Value,
         md_nr: u32,
+        list: &[Value],
         types: &[Type],
     ) -> Result<Type, u32> {
         if md_nr == u32::MAX
@@ -18809,12 +18827,11 @@ impl Parser {
         }
         let name = Self::method_spelling(self.data.def(md_nr).name());
         if self.first_pass {
+            // `@FR-G-Default` — even when the template's return type names a forward-referenced
+            // declaration (`predicted.is_unknown()`), keep that stub type on pass 1 rather than
+            // falling through to `call_nr(DefType::Generic)` ("Unknown definition …").
             let predicted = self.predict_template_return(md_nr, &name, types);
-            if predicted.is_unknown() {
-                return Err(md_nr);
-            }
-            *val = Value::Null;
-            return Ok(predicted);
+            return Ok(self.wrap_predicted_place_call(val, md_nr, list, types, predicted));
         }
         let inst = self.instantiate_template(md_nr, &name, types);
         Err(if inst == u32::MAX { md_nr } else { inst })
@@ -18944,7 +18961,7 @@ impl Parser {
             {
                 return tp;
             }
-            let md_nr = match self.generic_method_call(val, selected, &types) {
+            let md_nr = match self.generic_method_call(val, selected, &list, &types) {
                 Ok(predicted) => return predicted,
                 Err(md_nr) => md_nr,
             };
@@ -19069,7 +19086,7 @@ impl Parser {
         {
             return tp;
         }
-        let md_nr = match self.generic_method_call(val, selected, &types) {
+        let md_nr = match self.generic_method_call(val, selected, &list, &types) {
             Ok(predicted) => return predicted,
             Err(md_nr) => md_nr,
         };

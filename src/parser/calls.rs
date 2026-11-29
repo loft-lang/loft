@@ -260,14 +260,23 @@ impl Parser {
         // exactly as before).
         if d_nr == u32::MAX {
             if self.first_pass {
-                let predicted = if method_template == u32::MAX {
-                    self.predict_generic_return_type(source, name, types)
+                let g_nr = if method_template == u32::MAX {
+                    let g = self.data.source_nr(source, &format!("n_{name}"));
+                    if g != u32::MAX && self.data.def(g).def_type() == DefType::Generic {
+                        g
+                    } else {
+                        u32::MAX
+                    }
                 } else {
-                    self.predict_template_return(method_template, name, types)
+                    method_template
+                };
+                let predicted = if g_nr == u32::MAX {
+                    Type::Unknown(0)
+                } else {
+                    self.predict_template_return(g_nr, name, types)
                 };
                 if !predicted.is_unknown() {
-                    *code = Value::Null;
-                    return predicted;
+                    return self.wrap_predicted_place_call(code, g_nr, list, types, predicted);
                 }
             } else {
                 d_nr = if method_template == u32::MAX {
@@ -1457,7 +1466,10 @@ impl Parser {
                     def.returned_ref_param as usize
                 };
                 if let Some(attr) = def.attributes.get(p)
-                    && matches!(attr.typedef.base(), Type::RefVar(_))
+                    && matches!(
+                        attr.typedef.base(),
+                        Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                    )
                 {
                     actual
                         .get(p)

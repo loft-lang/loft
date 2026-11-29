@@ -9280,7 +9280,10 @@ impl Data {
                         def.returned_ref_param as usize
                     };
                     if let Some(attr) = def.attributes.get(p)
-                        && matches!(attr.typedef.base(), Type::RefVar(_))
+                        && matches!(
+                            attr.typedef.base(),
+                            Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                        )
                     {
                         if def
                             .variables
@@ -15170,7 +15173,11 @@ impl Data {
             | Type::Reference(d_nr, _)
             | Type::Unknown(d_nr) => *d_nr,
             Type::Vector(_, _) => self.source_nr(0, "vector"),
-            Type::RefVar(t) if matches!(**t, Type::Reference(_, _)) => self.type_def_nr(t),
+            Type::RefVar(t)
+                if matches!(t.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) =>
+            {
+                self.type_def_nr(t)
+            }
             Type::RefVar(_) => self.source_nr(0, "reference"),
             Type::Sorted(_, _, _) => self.source_nr(0, "sorted"),
             Type::Index(_, _, _) => self.source_nr(0, "index"),
