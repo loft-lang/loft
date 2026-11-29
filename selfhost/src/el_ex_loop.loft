@@ -208,6 +208,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         return user_next_for(e, vars, h, x, nd);
       }
+      if e.first_pass && nd < 0 && !(x.tp is TyOptional) && len(h.binds) == 1 && h.filter == null {
+        return user_next_for(e, vars, h, x, -1);
+      }
     },
     _ => {}
   }
@@ -448,7 +451,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
     NdVar { n } => { it_t = el_types::with_deps(it_t, [n]); },
     _ => {}
   }
-  nrt = el::def(e, nd).returned[0] ?? ir::TyVoid;
+  nrt = if nd < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, nd).returned[0] ?? ir::TyVoid };
   // (`for_type` peels `Optional` while keeping the `next` operator's raw return deps.)
   step = match nrt { TyOptional { inner } => inner, _ => nrt };
   // (`parse_for_iter_setup` mints `x#index` on both passes; when the source is an unelaborated
@@ -457,7 +460,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   if e.first_pass && ((el_ir::unspan(x.code) is NdNull) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "Object", _ => false }) {
     step = ir::TyUnknown { n: 0 };
   }
-  vis = len([for na in el::def(e, nd).attributes if !na.hidden && !starts_with(na.name, "__") { 1 }]);
+  vis = if nd < 0 { 1 } else { len([for na in el::def(e, nd).attributes if !na.hidden && !starts_with(na.name, "__") { 1 }]) };
   if len(h.binds) > 1 || h.filter != null || vis != 1 {
     el::refuse(e, "a `for` over a user `next` that destructures, filters or takes a buffer");
     return ex(ir::NdNull, ir::TyVoid);
@@ -731,7 +734,7 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
       }
       for fa in el::def(e, vd).attributes {
         fat = fa.typedef[0] ?? ir::TyVoid;
-        if !el_convert::plain_scalar(fat) && !(fat is TyText) && !fa.constant {
+        if !el_convert::plain_scalar(fat) && !(fat is TyText) && !el_convert::plain_enum(fat) && !fa.constant {
           el::refuse(e, "a yield of an existing record that holds something other than plain scalars and texts");
           return null;
         }
@@ -751,7 +754,7 @@ pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::T
   rd = struct_ref(e, step);
   for a in el::def(e, rd).attributes {
     at = a.typedef[0] ?? ir::TyVoid;
-    if !el_convert::plain_scalar(at) && !(at is TyText) {
+    if !el_convert::plain_scalar(at) && !(at is TyText) && !el_convert::plain_enum(at) && !a.constant {
       el::refuse(e, "a yield of an existing record that holds something other than plain scalars and texts");
       return null;
     }
@@ -1287,10 +1290,6 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   }
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, if froot >= 0 { [froot] } else { el_types::deps(ct) + [cv] });
-  if !partial && (len(lo) > 1 || len(hi) > 1) {
-    el::refuse(e, "a key range over more than one key");
-    return null;
-  }
   from: vector<ir::Node> = [];
   for k in lo {
     kx = el_ex_assign::expression(e, vars, k);

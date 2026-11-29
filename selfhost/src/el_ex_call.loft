@@ -4341,6 +4341,9 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
+    if !(el_ir::unspan(x.code) is NdVar) {
+      el_vars::create_unique(vars, "ncr", b);
+    }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
   }
   code = if record || senum { nullable_getter(e, x.code) } else if vec || txt { x.code } else { nullable_arith(e, x.code, true) };

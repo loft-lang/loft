@@ -2621,7 +2621,8 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.expect_node = fe!;
             vars.expect = at;
           }
-          el_ex_assign::expression(e, vars, fe!);
+          amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
+          el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
             vars.expect_node = -1;
             vars.expect = ir::TyVoid;
@@ -3229,19 +3230,6 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     cx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(cx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(cx.tp)) {
       el::refuse(e, "a repeat count of this type: {type_kind(cx.tp)}");
-      return refused_build();
-    }
-    if in_t is TyVector {
-      // (Refused, but the literal's `vector<vector<…>>` and its wrapper are registered first, at
-      // its `]`, as Rust's `vector_def` makes them for a repeat of a vector item.)
-      rnm = el_types::elem_name(e, el_types::without_deps(in_t));
-      if rnm != "" && el_schema::wants_vector_def(e, rnm) {
-        rtk = match e.p.nodes[n] { SVecLit { at } => at, _ => -1 };
-        if rtk >= 0 {
-          el_schema::make_vector_def(e, el_types::without_deps(in_t), rnm, el::pos_at(e, closing_bracket(e, rtk)), false);
-        }
-      }
-      el::refuse(e, "a repeated vector item of vectors");
       return refused_build();
     }
     rep_code = cx.code;

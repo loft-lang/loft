@@ -169,6 +169,7 @@ loft-suite/rules/heap/H-Handle/a-copied-file-reads-at-its-own-cursor.loft
 loft-suite/rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft
 loft-suite/rules/heap/H-Handle/a-file-field-takes-an-append-as-a-file-local-does.loft
 loft-suite/rules/heap/H-Handle/a-file-moved-out-by-return-or-block-value-keeps-its-handle.loft
+loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-keyed-collection-holds-while-it-grows.loft
 loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft
 loft-suite/rules/heap/H-Move/1563-a-moved-tuple-releases-a-call-minted-member-once.loft
 loft-suite/rules/heap/H-Move/1563-a-variable-rebound-to-a-join-over-itself-releases-once.loft
@@ -245,6 +246,7 @@ loft-suite/rules/matching/P-Point/a-field-pattern-name-binds-under-that-name.lof
 loft-suite/rules/matching/P-Rep-Scalar/a-typed-rest-leaves-its-tail-where-a-greedy-run-takes-it.loft
 loft-suite/rules/matching/P-Rep/35n-field-projection.loft
 loft-suite/rules/matching/P-Rep/35o-tail-elements.loft
+loft-suite/rules/matching/P-Revert/a-reverted-alternative-drops-the-bindings-it-wrote.loft
 loft-suite/rules/matching/P-Rule/a-sub-rule-run-releases-its-answers-and-never-the-subjects.loft
 loft-suite/rules/operational/E-And/2259-two-calls-with-one-text-are-two-calls.loft
 loft-suite/rules/operational/E-Asgn-Compound/1825-a-compound-place-with-a-side-effecting-index-is-addressed-once.loft
@@ -254,6 +256,7 @@ loft-suite/rules/operational/E-Asgn/2578-a-write-through-an-element-addresses-th
 loft-suite/rules/operational/E-Asgn/2582-a-place-keeps-its-turn-before-a-lifted-right-side.loft
 loft-suite/rules/operational/E-Eq/a-discharged-local-compared-in-an-else-if-compiles-on-native.loft
 loft-suite/rules/operational/E-Eq/a-value-struct-with-methods-compares-by-its-fields.loft
+loft-suite/rules/operational/E-Left/1987-an-earlier-operand-is-evaluated-before-a-lifted-call.loft
 loft-suite/rules/operational/E-NullArg/pln102-null-comparison-uniform.loft
 loft-suite/rules/operational/E-Op-IntDivMod/integer-division-truncates-and-the-remainder-takes-the-dividends-sign.loft
 loft-suite/rules/operational/E-Report/a-guarded-locked-write-runs-its-arm-and-reports-nothing.loft
@@ -725,7 +728,9 @@ tests/scripts/2217-a-c-call-reads-a-scalar-argument-at-its-own-width.loft
 tests/scripts/2225-a-text-if-is-one-value-wherever-it-goes.loft
 tests/scripts/2237-a-key-order-image-converts-on-every-backend.loft
 tests/scripts/2241-a-token-1-trie-image-reads-as-written-by-page-and-converted-whole.loft
+tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft
 tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft
+tests/scripts/22b-par-fold.loft
 tests/scripts/22c-par-sources.loft
 tests/scripts/22d-par-narrow.loft
 tests/scripts/23-field-overlap-structs.loft
@@ -746,6 +751,7 @@ tests/scripts/35j-repetition-separator.loft
 tests/scripts/371-p375-forward-ref-positions.loft
 tests/scripts/388-p384-negative-slice-from-end.loft
 tests/scripts/389-h6-nullable-full-range-narrow.loft
+tests/scripts/40-const-fields.loft
 tests/scripts/41-size-text.loft
 tests/scripts/42-file-result.loft
 tests/scripts/430-native-file-builtins.loft
@@ -839,6 +845,7 @@ tests/scripts/a-leaf-that-calls-an-index-helper-takes-its-tests-once-per-loop.lo
 tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft
 tests/scripts/a-limit-narrowing-cure-compiles-as-printed.loft
 tests/scripts/a-literal-append-claims-its-vector-once.loft
+tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft
 tests/scripts/a-local-float-vector-lives-in-an-inline-buffer.loft
 tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft
 tests/scripts/a-loop-buffer-kept-in-the-ir-reads-as-a-fresh-vector.loft
@@ -870,6 +877,7 @@ tests/scripts/a-record-element-its-loop-proves-in-range-reads-plainly.loft
 tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft
 tests/scripts/a-record-that-owns-no-heap-is-copied-as-its-bytes.loft
 tests/scripts/a-record-written-into-an-element-is-addressed-once.loft
+tests/scripts/a-repeated-element-fills-in-one-block.loft
 tests/scripts/a-result-read-in-place-is-a-caller-buffer.loft
 tests/scripts/a-return-buffer-refills-the-store-a-rebind-released.loft
 tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft

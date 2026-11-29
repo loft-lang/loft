@@ -2741,7 +2741,7 @@ pub fn text_branch_into(c: integer, code: ir::Node) -> ir::Node? {
       if (bl.name != "ncc" && bl.name != "ncr" && !el_expressions::is_match_wrapper(bl.name)) || len(bl.operators) == 0 {
         return null;
       }
-      tail = text_arms_into(c, el_ir::unspan(bl.operators[-1] ?? ir::NdNull));
+      tail = text_branch_into(c, el_ir::unspan(bl.operators[-1] ?? ir::NdNull));
       if tail == null {
         return null;
       }

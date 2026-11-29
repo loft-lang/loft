@@ -1401,11 +1401,13 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
-      if proot < 0 || !uniform || !slot_read {
+      if !uniform {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      t = el_types::with_deps(t, [proot]);
+      if slot_read && proot >= 0 {
+        t = el_types::with_deps(t, [proot]);
+      }
     }
   }
   if e.first_pass {
@@ -2362,6 +2364,26 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if source < 0 && name == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
+  }
+  if source < 0 && name == "par_fold" && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_par_fold") < 0 {
+    if el_trace::on() {
+      el_trace::route(e, "parse_par_fold");
+    }
+    wint = ir::TyInteger { spec: wide_spec() };
+    if e.first_pass {
+      return ex(ir::NdNull, wint);
+    }
+    pf_ok = len(list) == 4 && el::def_nr(e, "n_parallel_fold") >= 0
+      && match types[0]! { TyVector { inner: pfe } => pfe is TyInteger, _ => false }
+      && (types[1]! is TyInteger)
+      && (types[3]! is TyInteger)
+      && (el_ir::unspan(list[2]!) is NdInt)
+      && match types[2]! { TyFunction { args: pfa, result: pfr } => len(pfa) == 2 && (pfa[0]! is TyInteger) && (pfa[1]! is TyInteger) && (pfr is TyInteger), _ => false };
+    if !pf_ok {
+      el::refuse(e, "a `par_fold` of unsupported arguments");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    return ex(el_ir::cl(e, "n_parallel_fold", [list[0]!, list[1]!, list[2]!, list[3]!, ir::NdInt { n: 0 }]), wint);
   }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
   // place as the method spelling is, where the program declares none of its own.

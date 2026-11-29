@@ -420,7 +420,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     fplace = el_ir::unspan(p.code);
     froot = match fplace { NdCall { def_nr: fd, args: fa } => if el::def(e, fd).name == "OpGetField" && len(fa) == 3 { match el_ir::unspan(fa[0]!) { NdVar { n: frv } => frv, _ => -1 } } else { -1 }, _ => -1 };
     frd = if froot >= 0 { heap_def(match el_vars::tp(vars, froot) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, froot) }) } else { -1 };
-    if froot >= 0 && frd >= 0 && el::def(e, frd).def_type == el::DT_STRUCT && !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) {
+    if froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) {
       fa2 = el_ex_append::field_append(e, vars, p, rhs);
       if e.first_pass {
         return fa2;
@@ -816,7 +816,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         _ => {}
       }
     }
-    if coll_v < 0 || el_vars::tp(vars, coll_v) is TyOptional {
+    if coll_v < 0 || ((el_vars::tp(vars, coll_v) is TyOptional) && vars.vars[coll_v].argument) {
       el::refuse(e, "a keyed write into a field or a nullable keyed local");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -832,7 +832,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     match gs {
       NdCall { args } => {
-        return ex(el_ir::cl(e, "OpSetKeyed", [ir::NdVar { n: coll_v }, x.code] + args[1..]), ir::TyVoid);
+        kset = el_ir::cl(e, "OpSetKeyed", [ir::NdVar { n: coll_v }, x.code] + args[1..]);
+        if !e.first_pass && (el_vars::tp(vars, coll_v) is TyOptional) {
+          kguard = el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: coll_v }]), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: coll_v }, args[1]!]), ir::NdNull);
+          return ex(ir::NdInsert { items: [kguard, kset] }, ir::TyVoid);
+        }
+        return ex(kset, ir::TyVoid);
       },
       _ => {}
     }
@@ -982,7 +987,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   sed = el_types::struct_enum_def(el_types::base(pt));
   if op == "=" && sed >= 0 && !(pt is TyOptional) && !(x.tp is TyOptional) && (el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false }) && calls(e, el_ir::unspan(p.code), "OpGetField") {
     xc = el_ir::unspan(x.code);
-    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false };
+    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", NdCall { def_nr: nd } => (starts_with(el::def(e, nd).name, "n_") || starts_with(el::def(e, nd).name, "t_")) && el_ir::is_null(el::def(e, nd).code[0] ?? ir::NdNull), _ => false };
     fresh = match xc { NdCall { def_nr: xd } => starts_with(el::def(e, xd).name, "n_") && !el_ir::is_null(el::def(e, xd).code[0] ?? ir::NdNull) && !returns_argument_view(el::def(e, xd)), _ => false };
     if plain_src || fresh {
       if e.first_pass {
@@ -2462,7 +2467,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
     // length first; any other value reading it is not carried.)
-    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } {
+    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) {
       el::refuse(e, "a vector appended a value that reads it");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3038,6 +3043,11 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   el_ex_bind::rebuild_call_deps(e, vars, v, "=", x);
   if !opt_tuple_conv && (el_types::is_equal(e, declared!, x.tp) || (declared! is TyOptional && el_types::is_equal(e, el_types::base(declared!), el_types::base(x.tp)))) {
     el_vars::change_var_type(e, vars, v, x.tp);
+  } else if !e.first_pass && !opt_tuple_conv && (declared! is TyTuple) && (x.tp is TyTuple) {
+    match declared! {
+      TyTuple { elems: dwant } => { el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, dwant)); },
+      _ => {}
+    }
   } else if x.tp is TyOptional && !(declared! is TyOptional) && el_types::is_heap_record(el_types::base(declared!)) && el_types::is_equal(e, declared!, el_types::base(x.tp)) {
     // A nullable record stored into its dense declared twin (`k: K = h.all[3]`) keeps the
     // declared shape and the value's borrows: the local is a view of what the lookup read.
