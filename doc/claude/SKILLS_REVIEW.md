@@ -85,13 +85,13 @@ row whose skill was deleted.
 | `engineering-rigor` | 2026-11-29 | `a18a54b034` |
 | `formal-rules` | 2026-11-29 | `bdb6f04214` |
 | `loft-codegen` | 2026-11-29 | `bdb6f04214` |
-| `loft-debug` | 2026-11-29 | `a18a54b034` |
+| `loft-debug` | 2026-11-29 | `4d24d19c2b` |
 | `loft-library` | 2026-11-29 | `9b4efb67ff` |
-| `loft-optimize` | 2026-11-29 | `bdb6f04214` |
+| `loft-optimize` | 2026-11-29 | `4d24d19c2b` |
 | `loft-plan-workflow` | 2026-11-29 | `97f2764165` |
 | `loft-test` | 2026-11-29 | `bdb6f04214` |
 | `loft-write` | 2026-11-29 | `97f2764165` |
-| `split-file` | 2026-11-29 | `bdb6f04214` |
+| `split-file` | 2026-11-29 | `1d209630a3` |
 
 ## Findings that outlive a single review
 
