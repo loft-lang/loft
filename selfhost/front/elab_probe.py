@@ -16,23 +16,37 @@ The tools: `--tools DIR` is a gate run's kept directory (`LOFT_ELAB_KEEP=1`: `de
 (`loft --native-c --out DIR selfhost/front/elab.loft`) by default `DIR/elab/elab`.  Both
 default to `$LOFT_ELAB_TOOLS` and `$LOFT_ELAB_BIN`.
 """
-import argparse, collections, difflib, os, re, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures as cf, difflib, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "selfhost", "bench"))
+import elab_gate  # noqa: E402
+import scratch  # noqa: E402
 
 
 def reports(o, path):
     """(Rust's report, loft's report, the refusals' `where` lines) for one program."""
     path = os.path.realpath(path)
-    env = dict(os.environ, LOFT_NO_CACHE="1")
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        libs = elab_gate.lib_dirs(fh.read())
+    lib_args = [a for d in libs for a in ("--lib", d)]
+    env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_ELAB_LIB=":".join(libs))
     with tempfile.TemporaryDirectory(prefix="loft-probe-") as tmp:
         img = os.path.join(tmp, "p.store")
-        made = subprocess.run([o.loft, path], env=dict(env, LOFT_EMIT_PARSED=img, LOFT_TRACE_RETPROMO="1", LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
+        made = subprocess.run([o.loft] + lib_args + [path],
+                              env=dict(env, LOFT_EMIT_PARSED=img, LOFT_TRACE_RETPROMO="1", LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
                               capture_output=True, text=True, errors="replace", timeout=180)
         if not os.path.exists(img):
             return None, None, []
-        std = os.path.join(o.tools, "std.store")
-        dr = subprocess.run([os.path.join(o.tools, "defs", "defs"), img, "program", std],
+        std = o.std
+        if not std:
+            empty = os.path.join(tmp, "empty.loft")
+            with open(empty, "w", encoding="utf-8") as fh:
+                fh.write("fn main() {}\n")
+            std = os.path.join(tmp, "std.store")
+            subprocess.run([o.loft, empty], env=dict(env, LOFT_EMIT_PARSED=std), capture_output=True, timeout=180)
+        dr = subprocess.run([o.defs, img, "program", std],
                             env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
                             errors="replace", timeout=300)
         want = dr.stdout.splitlines()
@@ -186,22 +200,37 @@ def main():
     ap.add_argument("verdicts", nargs="?", help="`fam`: a LOFT_ELAB_VERDICTS file")
     ap.add_argument("--tools", default=os.environ.get("LOFT_ELAB_TOOLS", ""))
     ap.add_argument("--elab", default=os.environ.get("LOFT_ELAB_BIN", ""))
+    ap.add_argument("--defs", default=os.environ.get("LOFT_ELAB_DEFS", ""))
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--max", type=int, default=40, help="`fam`: programs read; `one`: diff lines")
     o = ap.parse_args()
-    if not o.tools:
-        sys.exit("name the kept tools: --tools DIR or LOFT_ELAB_TOOLS (a LOFT_ELAB_KEEP=1 gate run)")
-    o.elab = o.elab or os.path.join(o.tools, "elab", "elab")
+    if o.tools:
+        o.defs = o.defs or os.path.join(o.tools, "defs", "defs")
+        o.elab = o.elab or os.path.join(o.tools, "elab", "elab")
+        o.std = os.path.join(o.tools, "std.store")
+    else:
+        env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="300")
+        sh = os.path.join(ROOT, "selfhost")
+        with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_ELAB_BUILD_JOBS", "2"))) as ex:
+            fd = None if o.defs else ex.submit(elab_gate.build, o.loft, os.path.join(sh, "compare", "defs.loft"), None, env)
+            fe = None if o.elab else ex.submit(elab_gate.build, o.loft, os.path.join(sh, "front", "elab.loft"), None, env)
+            o.defs = o.defs or fd.result()
+            o.elab = o.elab or fe.result()
+        o.std = ""
     if o.what == "one":
-        want, mine, _ = reports(o, o.arg)
+        want, raw_mine, _ = reports(o, o.arg)
         if want is None:
             sys.exit("the Rust front end wrote no image")
+        mine = [l for l in raw_mine if not l.startswith(("refused: ", "refused-in: "))]
+        refused = [l[len("refused: "):] for l in raw_mine if l.startswith("refused: ")]
         conflicts, missing = decisions(o, want)
         show_decisions(conflicts, missing, want != mine)
         show_contract(contract_differences(o, want), o.max)
         show_state(state_differences(o), o.max)
         show_reasons(reason_differences(o, want), o.max)
-        if want == mine:
+        if refused:
+            print("refused: " + " | ".join(sorted(set(refused))))
+        if want == mine and not refused:
             print("AGREE")
             return
         for l in list(difflib.unified_diff(want, mine, "rust", "loft", lineterm="", n=0))[:o.max]:

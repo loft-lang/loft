@@ -11,7 +11,7 @@ definitions and the program's part of its schema (the types after the standard l
 nothing.  Both runners are built through the C backend once per run.  The refusals are counted
 by reason: the constructs the port carries next.
 
-  selfhost/front/elab_gate.py [--part NAME]… [--jobs N] [--show N] [FILE…]
+  selfhost/front/elab_gate.py [--part NAME]… [--jobs N] [--show N] [--diff] [--diff-fn NAME] [FILE…]
   selfhost/front/elab_gate.py --check BASELINE | --write-baseline BASELINE
 
 The position is gated by a committed baseline (`elab_gate.baseline.tsv` beside this file, in
@@ -19,11 +19,13 @@ The position is gated by a committed baseline (`elab_gate.baseline.tsv` beside t
 does not agree yet, with its verdict.  `--check` fails on a drop and on any `differ` (an image
 that is not Rust's), listed or not; both need the whole corpus and the suite at the pin.
 """
-import argparse, threading, collections, concurrent.futures as cf, glob, os, re, shutil, subprocess, sys, tempfile
+import argparse, threading, collections, concurrent.futures as cf, difflib, glob, os, re, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bench"))
 import baseline  # noqa: E402  one baseline format for every survey
+import scratch  # noqa: E402
 
+RUST_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PARTS = ["scripts", "docs", "suite", "lib", "cells"]
 
 
@@ -43,7 +45,6 @@ BUILD_SECONDS = 1800
 
 
 def build(loft, src, out, env):
-    os.makedirs(out, exist_ok=True)
     # The tools' own build is bounded by the build's limit, not by the per-program one: an
     # optimised build of the elaborator takes minutes on a loaded box.
     # `LOFT_ELAB_TOOL_BUILD=dev`: a development build of the tools.  The verdicts are the same;
@@ -52,14 +53,10 @@ def build(loft, src, out, env):
     # `LOFT_C_SPLIT_SHIP=1`: the optimised build writes the elaborator's giant functions in
     # parts too (`@FR-R-CSplit`, gcc and clang above 2000 call sites), so cc1's memory stays
     # bounded: one 165 000-site function took it past 8.8 GB, out of a GitHub runner's 15.
-    ship = [] if os.environ.get("LOFT_ELAB_TOOL_BUILD") == "dev" else ["--ship"]
-    b = subprocess.run([loft, "--native-c", *ship, "--out", out, src],
-                       env=dict(env, LOFT_TIMEOUT=str(BUILD_SECONDS), LOFT_C_SPLIT_SHIP="1"),
-                       capture_output=True, text=True, timeout=BUILD_SECONDS + 60)
-    exe = os.path.join(out, os.path.splitext(os.path.basename(src))[0])
-    if not os.path.exists(exe):
-        sys.exit(f"{src} did not build:\n{b.stderr[-3000:]}")
-    return exe
+    return scratch.cached_tool(
+        RUST_ROOT, loft, src, env,
+        ship=(os.environ.get("LOFT_ELAB_TOOL_BUILD") != "dev"),
+        split_ship=True, timeout=BUILD_SECONDS, out=out)
 
 
 def lib_dirs(text):
@@ -275,7 +272,13 @@ VARFLAG_LINE = re.compile(r"^\[varflag\] (\S+) (\S+) \(var=\d+\) in (\S+) @ (\S+
 RUST_FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+|unsafe\s+)*fn\s+(\w+)")
 RUST_FNS = {}
 RUST_FNS_LOCK = threading.Lock()
-RUST_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DIFFS = {}
+
+
+def _match_diff_fn(target, name):
+    base = name.split("#")[0]
+    return (target == "*" or name == target or base in (target, f"n_{target}", f"t_{target}")
+            or base.endswith(f"_{target}"))
 
 
 def rust_rule(loc):
@@ -487,6 +490,19 @@ def one(loft, defs, elab, std, path, tmp, env, i):
         return "differ", f"elab exited {m.returncode}: {m.stderr.strip()[-300:]}", {}
     want = o.stdout.splitlines()
     fns, w, mn = by_function(want, mine, refused_in, bool(refused))
+    want_diff = env.get("LOFT_ELAB_WANT_DIFF")
+    if want_diff:
+        ref_lines = [l[len("refused-in: "):] for l in lines if l.startswith("refused-in: ")]
+        fn_diffs = []
+        for name in sorted(set(w) | set(mn)):
+            if name == "(head)" or w.get(name) == mn.get(name) or not _match_diff_fn(want_diff, name):
+                continue
+            dlines = list(difflib.unified_diff(
+                w.get(name, []), mn.get(name, []), f"rust/{name}", f"port/{name}", lineterm="", n=2))
+            fn_diffs.append((name, fns.get(name, "differ"), dlines))
+        if ref_lines or fn_diffs:
+            with STATE_LOCK:
+                DIFFS[path] = (ref_lines, fn_diffs)
     # The definitions only one side registers (`ONE_SIDED`): a refusal must not drop a definition
     # Rust registers — one that does shifts the number of every definition after it, so they all
     # differ in numbers only.  Counted per program, the schema and the head left out.
@@ -610,6 +626,10 @@ def main():
                     help="rank refusal families by the programs clearing them in turn would admit")
     ap.add_argument("--which", help="list the programs a refusal starting with this text blocks alone")
     ap.add_argument("--details", type=int, default=3, help="details listed per refusal family")
+    ap.add_argument("--diff", action="store_true",
+                    help="print unified IR diffs (defs vs elab) for differing or refused definitions")
+    ap.add_argument("--diff-fn", metavar="NAME",
+                    help="print unified IR diff only for definition NAME (implies --diff)")
     ap.add_argument("--check", metavar="BASELINE", help="exit 1 on a drop against BASELINE or any differ")
     ap.add_argument("--functions-against", metavar="BASELINE",
                     help="list the definitions BASELINE's `elab-functions` block pins that no longer agree, "
@@ -659,9 +679,12 @@ def main():
     # `LOFT_ELAB_BUILD_JOBS=1`: build the two tools one after the other.  Side by side they halve
     # the wait, and double the peak memory: on a runner of 7 GB the elaborator's optimised C
     # compile (above 5 GB in cc1) ran out of memory beside the other one.
+    keep = bool(os.environ.get("LOFT_ELAB_KEEP"))
     with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_ELAB_BUILD_JOBS", "2"))) as ex:
-        fd = None if prebuilt[0] else ex.submit(build, loft, os.path.join(sh, "compare", "defs.loft"), os.path.join(tmp, "defs"), env)
-        fe = None if prebuilt[1] else ex.submit(build, loft, os.path.join(sh, "front", "elab.loft"), os.path.join(tmp, "elab"), env)
+        fd = None if prebuilt[0] else ex.submit(
+            build, loft, os.path.join(sh, "compare", "defs.loft"), os.path.join(tmp, "defs") if keep else None, env)
+        fe = None if prebuilt[1] else ex.submit(
+            build, loft, os.path.join(sh, "front", "elab.loft"), os.path.join(tmp, "elab") if keep else None, env)
         defs = prebuilt[0] or fd.result()
         elab = prebuilt[1] or fe.result()
     per = collections.defaultdict(collections.Counter)
@@ -686,7 +709,11 @@ def main():
     verdicts = []
     results = {}          # machine-free program name -> verdict, the Rust-refused left out
     # The trace is asked of the programs' runs only: the tools' own builds stay silent.
-    penv = dict(env, LOFT_STATE_TRACE="1") if o.pass1 else env
+    penv = dict(env)
+    if o.pass1:
+        penv["LOFT_STATE_TRACE"] = "1"
+    if o.diff or o.diff_fn:
+        penv["LOFT_ELAB_WANT_DIFF"] = o.diff_fn or "*"
     with cf.ThreadPoolExecutor(o.jobs) as ex:
         futs = {ex.submit(one, loft, defs, elab, std, f, tmp, penv, i): (part, f)
                 for i, (part, f) in enumerate(todo)}
@@ -917,6 +944,17 @@ def main():
         print(f"WHICH {k} {os.path.relpath(f, os.path.dirname(root))}")
     for f, d in sorted(differs)[:o.show]:
         print(f"DIFFER {os.path.relpath(f, os.path.dirname(root))}\n  {d}")
+    if o.diff or o.diff_fn:
+        for f, (ref_lines, fn_diffs) in sorted(DIFFS.items())[:o.show]:
+            print(f"DIFF {os.path.relpath(f, os.path.dirname(root))}")
+            for rl in ref_lines:
+                print(f"  refused-in: {rl}")
+            for fname, fv, dlines in fn_diffs:
+                print(f"  [{fv}] {fname}")
+                for dl in dlines[:120]:
+                    print(f"    {dl}")
+                if len(dlines) > 120:
+                    print(f"    … ({len(dlines) - 120} more diff lines)")
     pass1 = {}            # machine-free `program::function` -> pass1 verdict
     if o.pass1:
         kinds, example = collections.Counter(), {}

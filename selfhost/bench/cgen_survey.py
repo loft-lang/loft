@@ -83,7 +83,7 @@ def numbered(line):
 
 def layer_one(f, loft, generator, tmp, env, timeout, layer):
     """One program's `layer`: each line the Rust generator traced against the generator's."""
-    stem = os.path.join(tmp, re.sub(r"[^A-Za-z0-9]", "_", f))
+    stem = scratch.temp_stem(tmp, f)
     want, got, img = stem + ".want.c", stem + ".layer", stem + ".store"
     switch = {"shapes": "LOFT_TRACE_SHAPES", "reach": "LOFT_TRACE_REACH", "functions": "LOFT_TRACE_REACH",
               "counters": "LOFT_TRACE_COUNTERS", "iterations": "LOFT_TRACE_COUNTERS", "nn": "LOFT_TRACE_FACTS", "ranges": "LOFT_TRACE_FACTS", "bodies": "LOFT_TRACE_BODIES", "tables": "LOFT_TRACE_TABLES", "texts": "LOFT_TRACE_TEXTS", "writes": "LOFT_TRACE_WRITES"}[layer]
@@ -159,7 +159,7 @@ def layer_one(f, loft, generator, tmp, env, timeout, layer):
 
 
 def one(f, loft, generator, tmp, env, timeout, debug=False):
-    stem = os.path.join(tmp, re.sub(r"[^A-Za-z0-9]", "_", f))
+    stem = scratch.temp_stem(tmp, f)
     want, got, img = stem + ".want.c", stem + ".got.c", stem + ".store"
     try:
         tier = ["--native-c", "--native-debug"] if debug else ["--native-c"]
@@ -206,7 +206,7 @@ def run_one(f, loft, generator, tmp, env, timeout, bench=False):
     passed (exit 0); `fail` — they differ, or both fail; `refused` — the generator wrote no unit;
     `nobuild` — the C compiler refused the unit.  The second field says whether the unit equals
     the Rust generator's under the same switches (`=`) or not (`~`)."""
-    stem = os.path.join(tmp, re.sub(r"[^A-Za-z0-9]", "_", f))
+    stem = scratch.temp_stem(tmp, f)
     want, got = stem + ".want.c", stem + ".got.c"
     # A `tests/scripts` program runs from the repository root, as the test suite runs it
     # (`19-files.loft` reads `tests/example`); every other one from its own directory.
@@ -402,16 +402,11 @@ def main():
         sys.exit("--form debug and --layer compare a generator's output: give --cgen or --generator")
     try:
         if o.cgen:
-            out = os.path.join(tmp, "cgen")
-            os.makedirs(out, exist_ok=True)
-            p = subprocess.run([loft, "--native-c", "--ship", "--out", out,
-                                "--lib", os.path.join(root, "selfhost", "src"),
-                                "--lib", os.path.join(root, "selfhost", "crt", "src"),
-                                os.path.join(root, "selfhost", "front", "cgen.loft")],
-                               capture_output=True, text=True, env=env, timeout=900)
-            o.generator = os.path.join(out, "cgen")
-            if not os.path.exists(o.generator):
-                sys.exit(f"the generator did not build:\n{p.stderr[-2000:]}")
+            o.generator = scratch.cached_tool(
+                root, loft, os.path.join(root, "selfhost", "front", "cgen.loft"), env,
+                ship=True,
+                libs=(os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src")),
+                timeout=900)
         files = [os.path.abspath(f) for f in census.corpus(root, suite if os.path.isdir(suite) else None,
                                                            o.chapter, o.scripts_only)
                  if (tests_only(f) if o.tests else census.plain(f))]

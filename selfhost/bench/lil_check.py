@@ -16,6 +16,10 @@ loft-written toolchain (@PLN91, doc/claude/plans/91-self-host/scope-pass-port.md
 
   lil_check.py [--jobs N] [--shard K/N]         check listed programs (or shard K of N): exit 1 on
                                                 any that no longer passes both, naming the half
+  lil_check.py [FILE…] [--candidates FILE…] [--write] [--jobs N]
+                                                check specific candidate or listed programs;
+                                                --write merges newly passing plain corpus programs
+                                                into loft_in_loft.list
   lil_check.py --build-tool {runner,cgen} [--out DIR]
                                                 build one self-host tool into DIR and exit
   lil_check.py --discover [--write] [--jobs N]  run the whole corpus: the programs that pass both
@@ -23,8 +27,9 @@ loft-written toolchain (@PLN91, doc/claude/plans/91-self-host/scope-pass-port.md
                                                 --write re-pins the list to what passes
 
 The list only grows: a program leaves it in the commit whose change makes it fail, with the
-reason in the message, as every baseline here moves.  `LOFT_LIL_RUNNER=<exe>` and
-`LOFT_LIL_CGEN=<exe>` take tools built before (the builds are minutes each).
+reason in the message, as every baseline here moves.  Tools are cached by content digest under
+`target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1` rebuilds); `LOFT_LIL_RUNNER=<exe>` and
+`LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
 import argparse, concurrent.futures as cf, os, subprocess, sys
 import scratch  # noqa: E402
@@ -42,15 +47,10 @@ LIST = os.path.join(HERE, "loft_in_loft.list")
 
 
 def build(loft, src, out, env, ship):
-    os.makedirs(out, exist_ok=True)
-    p = subprocess.run([loft, "--native-c", *(["--ship"] if ship else []), "--out", out,
-                        "--lib", os.path.join(ROOT, "selfhost", "src"),
-                        "--lib", os.path.join(ROOT, "selfhost", "crt", "src"), src],
-                       capture_output=True, text=True, env=env, timeout=3600)
-    exe = os.path.join(out, os.path.splitext(os.path.basename(src))[0])
-    if not os.path.exists(exe):
-        sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-2000:]}")
-    return exe
+    return scratch.cached_tool(
+        ROOT, loft, src, env, ship=ship,
+        libs=(os.path.join(ROOT, "selfhost", "src"), os.path.join(ROOT, "selfhost", "crt", "src")),
+        timeout=3600, out=out)
 
 
 def path_of(name, suite):
@@ -101,8 +101,36 @@ def parse_shard(spec):
     return k, n
 
 
+def resolve_candidates(raw_items, suite, listed_set):
+    """Resolve CLI paths or listed names to `(eligible_names, skipped_rows)`."""
+    corpus_set = {baseline.name_of(os.path.abspath(f), ROOT, suite)
+                  for f in census.corpus(ROOT, suite if os.path.isdir(suite) else None, [], False)
+                  if os.path.isfile(f) and census.plain(f)}
+    names, skipped, seen = [], [], set()
+    for raw in raw_items:
+        if raw.startswith("loft-suite/") and os.path.isfile(path_of(raw, suite)):
+            name = raw
+        elif os.path.isfile(os.path.join(ROOT, raw)):
+            name = baseline.name_of(os.path.realpath(os.path.join(ROOT, raw)), ROOT, suite)
+        elif os.path.isfile(raw):
+            name = baseline.name_of(os.path.realpath(raw), ROOT, suite)
+        else:
+            sys.exit(f"candidate not found: {raw}")
+        if name in seen:
+            continue
+        seen.add(name)
+        if name not in listed_set and name not in corpus_set:
+            skipped.append(name)
+            continue
+        names.append(name)
+    return names, skipped
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("files", nargs="*", help="candidate or listed programs to check")
+    ap.add_argument("--candidates", nargs="+", action="extend", default=[],
+                    help="candidate or listed programs to check (merges into list with --write)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=300)
@@ -111,10 +139,13 @@ def main():
                     help="build only one self-host tool into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
     ap.add_argument("--discover", action="store_true", help="run the whole corpus, not only the list")
-    ap.add_argument("--write", action="store_true", help="with --discover: re-pin the list")
+    ap.add_argument("--write", action="store_true", help="with --discover or candidates: update the list")
     o = ap.parse_args()
-    if o.shard and o.discover:
-        sys.exit("--shard cannot be combined with --discover")
+    cand_args = list(o.files) + list(o.candidates)
+    if o.shard and (o.discover or cand_args):
+        sys.exit("--shard cannot be combined with --discover or candidate files")
+    if o.discover and cand_args:
+        sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
     suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(ROOT), "loft-suite")))
     env = {**os.environ, "LOFT_NO_WARNINGS": "1"}
@@ -125,21 +156,16 @@ def main():
         else:
             print(build(o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), out, env, True))
         return 0
-    tmp = scratch.run_dir("loft-lil-")
-    # The interpreter path holds the elaborator, which an optimised build compiles past a CI
-    # runner's memory (`elab-gate.yml`); the C generator builds optimised, as its survey does.
-    runner = os.environ.get("LOFT_LIL_RUNNER") or build(
-        o.loft, os.path.join(HERE, "run_front.loft"), os.path.join(tmp, "runner"), env, False)
-    cgen = os.environ.get("LOFT_LIL_CGEN") or build(
-        o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), os.path.join(tmp, "cgen"), env, True)
-    empty = os.path.join(tmp, "empty.loft")
-    with open(empty, "w", encoding="utf-8") as fh:
-        fh.write("fn main() {}\n")
-    std = os.path.join(tmp, "std.store")
-    subprocess.run([o.loft, empty], env={**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_EMIT_PARSED": std},
-                   capture_output=True, timeout=300)
     listed = read_list()
-    if o.discover:
+    skipped = []
+    if cand_args:
+        names, skipped = resolve_candidates(cand_args, suite, set(listed))
+        for s in skipped:
+            print(f"skip\t{s}\tnot a plain corpus program")
+        if not names:
+            print("0 eligible plain corpus candidates to check")
+            return 0
+    elif o.discover:
         names = [baseline.name_of(os.path.abspath(f), ROOT, suite)
                  for f in census.corpus(ROOT, suite if os.path.isdir(suite) else None, [], False)
                  if os.path.isfile(f) and census.plain(f)]
@@ -147,6 +173,21 @@ def main():
         if not listed:
             sys.exit(f"{os.path.relpath(LIST, ROOT)} lists no program: take it with --discover --write")
         names = [n for i, n in enumerate(listed) if i % shard[1] == shard[0]] if shard else listed
+    tmp = scratch.run_dir("loft-lil-")
+    # The interpreter path holds the elaborator, which an optimised build compiles past a CI
+    # runner's memory (`elab-gate.yml`); the C generator builds optimised, as its survey does.
+    pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
+    with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
+        fr = None if pre_runner else ex.submit(build, o.loft, os.path.join(HERE, "run_front.loft"), None, env, False)
+        fc = None if pre_cgen else ex.submit(build, o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), None, env, True)
+        runner = pre_runner or fr.result()
+        cgen = pre_cgen or fc.result()
+    empty = os.path.join(tmp, "empty.loft")
+    with open(empty, "w", encoding="utf-8") as fh:
+        fh.write("fn main() {}\n")
+    std = os.path.join(tmp, "std.store")
+    subprocess.run([o.loft, empty], env={**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_EMIT_PARSED": std},
+                   capture_output=True, timeout=300)
     results = {}
     with cf.ThreadPoolExecutor(o.jobs) as ex:
         futs = {ex.submit(check, os.path.abspath(path_of(n, suite)), o.loft, runner, cgen, std, tmp, env,
@@ -154,20 +195,36 @@ def main():
         for fut in cf.as_completed(futs):
             results[futs[fut]] = fut.result()
     passing = {n for n, (fr, co) in results.items() if fr == "agree" and co == "pass"}
-    checked_listed = names if shard else listed
-    failing = sorted(n for n in checked_listed if n in results and n not in passing)
+    listed_set = set(listed)
+    checked_listed = names if shard else [n for n in listed if n in results]
+    failing = sorted(n for n in checked_listed if n not in passing)
     for n in failing:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
-    if o.discover:
-        new = sorted(passing - set(listed))
+    if cand_args:
+        new = sorted(passing - listed_set)
+        unready = sorted(n for n in names if n not in listed_set and n not in passing)
+        for n in new:
+            print(f"new\t{n}")
+        for n in unready:
+            fr, co = results[n]
+            print(f"hold\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+        print(f"{len(passing)} of {len(names)} candidate(s) pass both halves; {len(new)} new, "
+              f"{len(failing)} listed that fail" + (f", {len(skipped)} skipped" if skipped else ""))
+        if o.write and (new or failing):
+            updated = (listed_set - set(results)) | passing
+            write_list(updated)
+            print(f"{os.path.relpath(LIST, ROOT)}: {len(updated)} programs")
+    elif o.discover:
+        new = sorted(passing - listed_set)
         for n in new:
             print(f"new\t{n}")
         print(f"{len(passing)} of {len(names)} programs pass both halves; {len(new)} not listed, "
               f"{len(failing)} listed that fail")
         if o.write:
-            write_list(passing | (set(listed) - set(results)))
-            print(f"{os.path.relpath(LIST, ROOT)}: {len(passing)} programs")
+            updated = passing | (listed_set - set(results))
+            write_list(updated)
+            print(f"{os.path.relpath(LIST, ROOT)}: {len(updated)} programs")
     else:
         suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""
         print(f"{len(checked_listed) - len(failing)} of {len(checked_listed)} listed programs pass both halves{suffix}")
