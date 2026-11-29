@@ -232,10 +232,10 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   natural form owes its speed, probes 59–60), but goal F owes speed only to a natural spelling,
   and in loft the natural one is the comprehension — written about 56 times across the
   libraries and consumers, `map`/`filter` never (the owner's ruling).
-- **Verdict.**  Liftable, and the rules already say how.  **Shipped on `main`** via
-  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18** in
-  `formal/iteration.md` and leaving **D-iter-19** for collection-accumulator `reduce` over a
-  non-vector source, tracked in W2c; `VS_RUST.md` row 5 update tracked in W1a).
+- **Verdict.**  Liftable, and the rules already say how.  **Shipped** via
+  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18**) and
+  [`@GH2712`](https://github.com/loft-lang/loft/issues/2712) (closing **D-iter-19** for
+  collection/record accumulators over non-vector sources; `formal/iteration.md` is now `OPEN: 0`).
 
 ### R6 — closure limits
 

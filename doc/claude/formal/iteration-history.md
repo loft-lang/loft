@@ -352,3 +352,12 @@ Opened and closed in the same change; the chapter's `OPEN:` line never carried i
   it; `reduce` calls a function value itself where no declaration takes the source.  Guards
   `loft-suite rules/iteration/I-Map/2658-map-filter-reduce-take-every-source-a-for-walks.loft` and
   `2658b-a-text-is-not-a-combinator-source.loft`.
+* **D-iter-19** *(opened 2026-11-27, CLOSED 2026-11-29; loft#2658, loft#2712)* — `(I-Reduce)`:
+  over a non-vector source (`hash`, `sorted`, `index`, `iterator<T>`), `Parser::parse_reduce`
+  refused a non-`text` heap accumulator (`vector`, `struct`, struct-`enum`, keyed collection)
+  because `reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`.  **Fix.**
+  `Parser::parse_reduce` seeds `reduce_acc` in its own store (`vector_db` + `OpAppendVector` /
+  `OpReplaceVector` for vectors, `Set(acc, Null)` + `OpReplaceKeyed` for keyed collections, and
+  `bind_lowering` for records) and calls the fold through `reduce_fn` (`CallRef`), so the scope
+  pass lifts and frees per-step heap results across every source.  Guard
+  `loft-suite rules/iteration/I-Reduce/2712-non-vector-reduce-folds-into-heap-accumulators.loft`.
