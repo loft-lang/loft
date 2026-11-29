@@ -262,19 +262,13 @@ impl Parser {
     /// answering `text` beside one answering `integer` was read through the integer's frame on
     /// the interpreter and did not compile on `--native`.
     pub(crate) fn refuse_uncovered_variants(&mut self, dispatcher: u32) {
-        let Some(first_tp) =
-            self.data
-                .def(dispatcher)
-                .attributes
-                .first()
-                .map(|a| match a.typedef.base() {
-                    Type::RefVar(inner) => inner.base().clone(),
-                    other => other.clone(),
-                })
+        let Some(Type::Enum(e_nr, true, _)) = self
+            .data
+            .def(dispatcher)
+            .attributes
+            .first()
+            .map(|a| a.typedef.peel_link().clone())
         else {
-            return;
-        };
-        let Type::Enum(e_nr, true, _) = first_tp else {
             return;
         };
         let name = self.data.def(dispatcher).original_name().clone();

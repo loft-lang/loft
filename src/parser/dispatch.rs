@@ -328,8 +328,8 @@ impl Parser {
                     // `@FR-G-Default` × `@FR-B-RefType` — a `&Self` / `&T` parameter links to the
                     // caller's place rather than running an `OpConv…` value conversion; compare the
                     // underlying data shapes when the caller passed a plain value/lvalue.
-                    let bound_cmp = match (&bound, arg.base()) {
-                        (Type::RefVar(inner), other) if !matches!(other, Type::RefVar(_)) => {
+                    let bound_cmp = match bound.base() {
+                        Type::RefVar(inner) if !matches!(arg.base(), Type::RefVar(_)) => {
                             inner.as_ref()
                         }
                         _ => &bound,

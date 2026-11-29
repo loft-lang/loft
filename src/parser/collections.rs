@@ -7072,7 +7072,7 @@ use #count instead"
         src_tp: &Type,
     ) -> (Value, Value, Type, Option<u16>) {
         let mut walk = src.clone();
-        let mut in_type = if let Type::RefVar(inner) = src_tp {
+        let mut in_type = if let Type::RefVar(inner) = src_tp.base() {
             match src.unspan() {
                 Value::Var(v) => inner.depending(*v),
                 _ => (**inner).clone(),

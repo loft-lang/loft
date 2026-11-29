@@ -2487,7 +2487,7 @@ impl Parser {
                 && context == "return from block"
                 && self.context != u32::MAX
                 && self.infer_ret_defs.contains(&self.context)
-                && matches!(self.data.def(self.context).returned(), Type::Void)
+                && matches!(self.data.def(self.context).returned().base(), Type::Void)
                 && t.is_unknown()
                 && let Some(callee) = self.last_forward_call.take()
             {
@@ -18123,7 +18123,7 @@ impl Parser {
             .unboxes_stored_tuple(&fn_ret_type, &acc_type)
             && let Type::Reference(td, _) = fn_ret_type.base()
         {
-            let dst_elems = match &acc_type {
+            let dst_elems = match acc_type.base() {
                 Type::Tuple(elems) => elems.clone(),
                 _ => self.stored_tuple_elements(&fn_ret_type),
             };

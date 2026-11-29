@@ -1720,7 +1720,7 @@ pub(super) fn record_adopts_capture(
     // `record` neither holds `v`'s store nor owns `_build_src_N`'s.
     let redirected_to_snapshot = (0..function.next_var()).any(|rv| {
         super::capture_builds::is_record_local(function, rv)
-            && matches!(function.tp(rv), Type::Reference(r, _) if *r == record)
+            && matches!(function.tp(rv).base(), Type::Reference(r, _) if *r == record)
             && builds.adopted.get(&rv).is_some_and(|caps| {
                 caps.iter().all(|(c, _)| *c != v)
                     && caps
