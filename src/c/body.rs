@@ -1111,7 +1111,7 @@ impl Drop for FnWriter<'_> {
     }
 }
 
-impl<'a> FnWriter<'a> {
+impl FnWriter<'_> {
     /// The parameters' declarations as the signature spells them (`param_decls`).
     pub(crate) fn param_decls(mut self, decls: std::collections::HashMap<u16, String>) -> Self {
         self.param_decls = decls;

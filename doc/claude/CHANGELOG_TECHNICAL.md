@@ -10,6 +10,23 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Owned cross-call fact handle, unified twin registry, and @PLN211 closure (@PLN211)
+
+- `opt::facts::Facts` (`src/opt/facts.rs`) owns its unit-wide and stacked per-body memo slots
+  (`Cx::facts` on the C writer, pushing per-body frames in `FnWriter` and scoped runners for
+  unit, hoist, stores-only and deferred-copy walks), replacing external `Cx::hoist_memo`,
+  `FnWriter::hoist_cache`, `DeferredCopies::writes` and `ApartWalk::cache` (`D-fact-1` closed).
+- `src/twins.rs` (`TwinKey { of, assume: Assumptions }`, `TwinBody::{Writer, Ir}`, `Twins`)
+  replaces the C writer's raw `u64` twin bitmask (`INV_BIT` … `VF_BIT`, `DV_BIT`, `RG_BIT`,
+  `NN_MASK`) and `twin_name` with `Cx::twins` and `c::spell_twin`, folds `Data::variant_origin`
+  into `Data::twins` across `add_variant_fn`, `shared_call`, `value_record` (`_tuple`, `_in`) and
+  `store_text` (`@st`, narrowing `is_store_text_instance` from `@` to `@st`), and deletes dead
+  `lower::decode_view::DV_BIT` (`D-fact-3` closed; `formal/facts.md` at `OPEN: 0`).  Both refactors
+  are proven byte-identical over the corpus on bytecode and C (`635/635`).
+- `(R-Phase)` and `(R-ValueRecord)` state the writer-fallback clause for closed-build edge forms
+  whose IR spelling removes no interpreter work (`D-phase-5` closed; `formal/rewrites.md` at
+  `OPEN: 0`).
+
 ### Building a large program (@PLN229)
 
 - loft's own work grows linearly with a program.  The C writer resolves its hot markers in one

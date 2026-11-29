@@ -7805,6 +7805,9 @@ impl Data {
 
     /// `@FR-Fact-Twin` — clone function `of` under `name` in `of`'s source and register it in
     /// [`Self::twins`] under `assumption`.
+    ///
+    /// # Panics
+    /// When a definition named `name` already exists in `of`'s source.
     pub fn add_ir_twin(
         &mut self,
         of: u32,
