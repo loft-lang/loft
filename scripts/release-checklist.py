@@ -1356,7 +1356,8 @@ def build_items(version: str, network: bool) -> list[tuple[str, list[Item]]]:
     prev_tag_paths_debug = [
         "src/debugger.rs",
         "src/bin/loft-dap.rs",
-        "src/generation",
+        "src/c",
+        "src/c_driver.rs",
         "editors/vscode",
     ]
     editor_touched = changed_since_last_tag(version, prev_tag_paths_editor)
