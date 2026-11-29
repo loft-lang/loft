@@ -1710,7 +1710,6 @@ const SEARCH_INDEX=[
 {name:"script::minus",kind:"fn",url:"lib-script-api.html"},
 {name:"script::words",kind:"fn",url:"lib-script-api.html"},
 {name:"server",kind:"library",url:"lib-server.html"},
-{name:"server guide",kind:"guide",url:"lib-server-guide.html"},
 {name:"server::Server",kind:"struct",url:"lib-server-api.html"},
 {name:"server::WebSocket",kind:"struct",url:"lib-server-api.html"},
 {name:"server::Request",kind:"struct",url:"lib-server-api.html"},
