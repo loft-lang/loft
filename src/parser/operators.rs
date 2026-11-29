@@ -7241,7 +7241,8 @@ impl Parser {
             // writes stay in the callee, so the `&` is what makes them land (tuples.md T-Ref).
             if let Type::RefVar(inner) = self.vars.tp(var)
                 && let Type::Reference(d, _) = **inner
-                && self.data.def(d).name().starts_with("__tuple<")
+                && (self.data.def(d).name().starts_with("__tuple<")
+                    || self.data.is_type_var_placeholder(d))
             {
                 continue;
             }

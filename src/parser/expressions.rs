@@ -5941,6 +5941,7 @@ use a separate collection or add after the loop"
             };
             let synth = self.data.tuple_def(&mut self.lexer, &types);
             if synth != u32::MAX {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, synth);
                 let synth_ref = Type::Reference(synth, Deps::none());
                 let w = self.vars.work_refs(&synth_ref, &mut self.lexer);
                 let kt = self.data.def(synth).known_type();

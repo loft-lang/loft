@@ -887,6 +887,13 @@ script_test!(
     "tests/scripts/162-plan53-remove-vector-oob.loft"
 );
 
+// loft#2703 — `@FR-G-Mono`, `@FR-F-ParamRef`: generic type inference through `&T` across every
+// value and heap shape.
+script_test!(
+    generic_amp_param_inference,
+    "tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

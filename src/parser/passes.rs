@@ -423,17 +423,44 @@ impl Parser {
             let Some(param) = self.data.def(d).attributes().get(index) else {
                 continue;
             };
+            let mut record_elems = None;
             let record_param = match param.typedef.base() {
                 Type::RefVar(inner) => match inner.base() {
-                    Type::Reference(t, _) => self.data.def(*t).name().starts_with("__tuple<"),
+                    Type::Reference(t, _) => {
+                        if self.data.def(*t).name().starts_with("__tuple<") {
+                            true
+                        } else if self.data.is_type_var_placeholder(*t)
+                            && let Some(elems) = self.local_record_tuple_elems(context, &local)
+                        {
+                            record_elems = Some(elems);
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     Type::Tuple(elems) => crate::data::ref_tuple_is_record(elems),
                     _ => false,
                 },
                 _ => false,
             };
+            if let Some(elems) = record_elems {
+                let _ = self.data.tuple_def(&mut self.lexer, &elems);
+            }
             if record_param {
                 self.ref_linked_tuple_locals.insert((context, local));
             }
+        }
+    }
+
+    fn local_record_tuple_elems(&self, context: u32, local: &str) -> Option<Vec<Type>> {
+        let vars = &self.data.def(context).variables;
+        let v = vars.var(local);
+        if v == u16::MAX {
+            return None;
+        }
+        match vars.tp(v).base() {
+            Type::Tuple(elems) if crate::data::ref_tuple_is_record(elems) => Some(elems.clone()),
+            _ => None,
         }
     }
 

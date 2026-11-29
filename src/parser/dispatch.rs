@@ -90,27 +90,37 @@ impl Parser {
     /// The rank of passing an argument of type `arg` to a parameter of type `param`, or
     /// `None` when the argument cannot satisfy the parameter.
     fn dispatch_rank(&mut self, arg: &Type, param: &Type) -> Option<Rank> {
+        // `@FR-F-ParamRef` / `@FR-Disp-Applicable` — a `&τ` parameter links to a place of type
+        // `τ`, so it ranks on `τ`'s identity without value conversions or integer width steps
+        // (and a `null` literal has no place to link).
+        let param_is_ref = matches!(param, Type::RefVar(_));
+        let (arg_opt, param_opt) = (arg.link_nullable(), param.link_nullable());
+        let (a, p) = (arg.peel_link(), param.peel_link());
         // A `null` literal fits a `τ?` slot as it is, and a dense one only by storing a null
         // where none is declared — `(N-Store)`'s step, LOSSY.  So a declared `τ?` member is
         // the selection, and two of them tie (loft#2081, `@FR-Disp-Applicable`).
-        if matches!(arg.base(), Type::Null) {
-            return Some(if matches!(param, Type::Optional(_)) {
-                EXACT
-            } else {
-                LOSSY
-            });
+        if matches!(a, Type::Null) {
+            if param_is_ref {
+                return None;
+            }
+            return Some(if param_opt { EXACT } else { LOSSY });
         }
-        let (arg_opt, param_opt) = (
-            matches!(arg, Type::Optional(_)),
-            matches!(param, Type::Optional(_)),
-        );
-        let (a, p) = (arg.base(), param.base());
         let same = self.data.key_identity(a).is_some()
             && self.data.key_identity(a) == self.data.key_identity(p);
         // The base relation first, then the nullability step on top of it.
         let base: Rank = if same {
             EXACT
-        } else if let (Type::Integer(_), Type::Integer(_)) = (arg.base(), param.base())
+        } else if param_is_ref {
+            // The one cross-spelling place link `convert` honours (`__nullable<S>` into `&S`).
+            if let (Type::Enum(enum_d, true, _), Type::Reference(struct_d, _)) = (a, p)
+                && self.data.def(*enum_d).name
+                    == format!("__nullable<{}>", self.data.def(*struct_d).name())
+            {
+                LOSSY
+            } else {
+                return None;
+            }
+        } else if let (Type::Integer(_), Type::Integer(_)) = (a, p)
             && crate::keys::element_key_enabled()
         {
             // `@FR-C-Int` — an integer into a range that holds all of it is the widening the
@@ -127,8 +137,7 @@ impl Parser {
                 return None;
             }
             WIDENED
-        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) =
-            (arg.base(), param.base())
+        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) = (a, p)
             && self.data.def_type(*v_nr) == DefType::EnumValue
             && self.data.def(*v_nr).parent() == *e_nr
         {

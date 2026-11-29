@@ -698,6 +698,13 @@ impl Parser {
                     .filter(|t| !t.is_unknown() && !self.data.mentions_type_var(t));
                 let arg_tp = match args.first().map(Value::unspan) {
                     Some(Value::Var(a)) if *a < mono_vars.count() => mono_vars.tp(*a).clone(),
+                    Some(Value::Call(op, inner))
+                        if self.data.def(*op).name() == "OpCreateStack"
+                            && let Some(Value::Var(a)) = inner.first().map(Value::unspan)
+                            && *a < mono_vars.count() =>
+                    {
+                        mono_vars.tp(*a).clone()
+                    }
                     _ => from_param.unwrap_or_else(|| concrete.clone()),
                 };
                 targets.push((*d, arg_tp));

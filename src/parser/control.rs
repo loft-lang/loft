@@ -8778,7 +8778,11 @@ impl Parser {
     /// Does `v` yield a STACK tuple — a tuple literal, a local of tuple type, or a
     /// branch/block whose tail does — where `tail` says the value is in tail position (so a
     /// bare leaf counts) rather than a statement (where only a `return` counts)?
-    fn yields_stack_tuple(v: &Value, vars: &crate::variables::Function, tail: bool) -> bool {
+    pub(crate) fn yields_stack_tuple(
+        v: &Value,
+        vars: &crate::variables::Function,
+        tail: bool,
+    ) -> bool {
         match v.unspan() {
             Value::Return(inner) => Self::yields_stack_tuple(inner, vars, true),
             Value::Tuple(_) => tail,
@@ -9290,7 +9294,7 @@ impl Parser {
     /// read records that were no longer there (a second fold beside it made the first one's
     /// answer shrink).  Its concrete twin copies.
     fn generic_collection_copy(&mut self, v: u16, u: u16) -> Option<Value> {
-        let src = self.vars.tp(u).base().clone();
+        let src = self.vars.tp(u).peel_link().base().clone();
         if let Type::Vector(elm, _) = &src {
             let rec_tp = self.append_elem_tp(elm);
             return Some(self.cl(

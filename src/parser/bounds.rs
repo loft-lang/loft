@@ -986,6 +986,13 @@ impl Parser {
         if let Type::RefVar(inner) = concrete_tp {
             return Self::resolve_type_var(data, template_tp, tv_nr, inner);
         }
+        // @FR-F-ParamRef / @FR-G-Mono — a `&` parameter (`a: &T`, `v: &vector<T>`, `s: &T?`)
+        // takes a place of the referent type, so the call argument arrives as `τ` while the
+        // template parameter is `RefVar(…T…)`.  Peel the parameter's `&` link just like an
+        // already-linked argument's above so `T` binds to the referent's data shape.
+        if let Type::RefVar(inner) = template_tp {
+            return Self::resolve_type_var(data, inner, tv_nr, concrete_tp);
+        }
         match template_tp {
             // Same principle as the `Rewritten` strip above: the call-site
             // argument's dep list records what THAT expression borrows in the
@@ -1005,14 +1012,10 @@ impl Parser {
                 // the TUPLE the author wrote, whichever form the argument arrives in —
                 // bound to the box on one pass and the tuple on the other, it minted two
                 // `Grid<(integer, text)>` (@PLN165 D11).
-                Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => {
-                    data.boxed_tuple(*cd).unwrap_or(Type::Unknown(0))
-                }
-                Type::Reference(cd, _) => Type::Reference(*cd, crate::data::Deps::none()),
-                Type::Vector(inner, _) => Type::Vector(inner.clone(), crate::data::Deps::none()),
-                Type::Enum(cd, mixed, _) => Type::Enum(*cd, *mixed, crate::data::Deps::none()),
-                Type::Text(_) => Type::Text(crate::data::Deps::none()),
-                other => other.clone(),
+                Type::Reference(cd, _) if data.boxed_tuple(*cd).is_some() => data
+                    .boxed_tuple(*cd)
+                    .map_or(Type::Unknown(0), |t| t.without_deps()),
+                other => other.without_deps(),
             },
             // A `T?` template against an argument that is not spelled `Optional`.
             // @PLN25 gives `τ?` and `τ` one runtime layout and `Type::optional`

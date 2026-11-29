@@ -6257,3 +6257,30 @@ fn h(n: N2312) -> integer { 5 }"
     .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43")
     .warning("Parameter n is never read at a_match_statement_ending_in_a_value_below_needs_its_semicolon:10:28");
 }
+
+// loft#2703 — `@FR-F-ParamRef` / `@FR-G-Mono`: a generic `&T` parameter still refuses a
+// non-place literal argument and reports a binding clash when two `&T` arguments have distinct
+// types or integer widths.
+#[test]
+fn a_generic_amp_param_refuses_a_literal_argument() {
+    code!("fn set_gen<T>(a: &T, b: T) { a = b; }")
+        .expr("set_gen(1, 2)")
+        .error(
+            "Cannot pass a literal or expression to a '&' parameter — assign to a variable first \
+             at a_generic_amp_param_refuses_a_literal_argument:4:19",
+        );
+}
+
+#[test]
+fn a_generic_amp_param_clash_names_both_bindings() {
+    code!(
+        "fn swap_gen<T>(a: &T, b: &T) { tmp = a; a = b; b = tmp; }
+fn bad_width() { x: u8 = 1; y = 2; swap_gen(x, y); }"
+    )
+    .expr("0")
+    .error(
+        "`swap_gen` binds T to u8 through `a` and to integer through `b` — a type variable is one \
+         type at a call; pass `b` a value of the same type, or give the two parameters a variable \
+         each at a_generic_amp_param_clash_names_both_bindings:2:51",
+    );
+}

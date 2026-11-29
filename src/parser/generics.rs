@@ -931,6 +931,10 @@ impl Parser {
             .into_iter()
             .map(|t| {
                 let t = Self::substitute_all(t, &bindings);
+                let t = match t {
+                    Type::RefVar(inner) => self.ref_var_type(*inner),
+                    other => other,
+                };
                 self.box_fn_tuple_return(t)
             })
             .collect();
@@ -1136,18 +1140,28 @@ impl Parser {
                 {
                     continue;
                 }
-                // Closed: `b: Grid<T>` at `T = text` is `Grid<text>`, where a plain substitution
-                // leaves the open instance `Grid<T>`, which no argument converts to.
-                let expected = self.close_open(&params[i].1, var_bindings);
-                let mut trial = Value::Null;
-                if self.convert_admitting(&mut trial, &types[i], &expected) {
-                    continue;
-                }
                 let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
                 // The SAME type through both: what failed is not the variable but the rest of
                 // the parameter (`fn(D)` for `fn(const T)`), and the argument check names it.
+                // Checked before `convert_admitting` so a `&T` trial never mints a work buffer
+                // for `Value::Null`.
                 if other == *bound {
                     continue;
+                }
+                // Closed: `b: Grid<T>` at `T = text` is `Grid<text>`, where a plain substitution
+                // leaves the open instance `Grid<T>`, which no argument converts to.
+                let expected = self.close_open(&params[i].1, var_bindings);
+                if let Type::RefVar(inner) = &expected {
+                    if self.data.key_identity(types[i].peel_link().base())
+                        == self.data.key_identity(inner.base())
+                    {
+                        continue;
+                    }
+                } else {
+                    let mut trial = Value::Null;
+                    if self.convert_admitting(&mut trial, &types[i], &expected) {
+                        continue;
+                    }
                 }
                 let spelled = Data::type_var_spelling(self.data.def(*v).name()).to_string();
                 diagnostic!(
@@ -1374,9 +1388,9 @@ impl Parser {
     pub(super) fn stage_text_self_reads(&mut self, code: &mut Value, tmpl_vars: &Function) {
         let became_text: Vec<u16> = (0..self.vars.count())
             .filter(|&v| {
-                matches!(self.vars.tp(v).base(), Type::Text(_))
+                matches!(self.vars.tp(v).peel_link().base(), Type::Text(_))
                     && (v as usize) < tmpl_vars.count() as usize
-                    && !matches!(tmpl_vars.tp(v).base(), Type::Text(_))
+                    && !matches!(tmpl_vars.tp(v).peel_link().base(), Type::Text(_))
             })
             .collect();
         if became_text.is_empty() {
@@ -1683,6 +1697,7 @@ impl Parser {
         let outer_set_call_refs = std::mem::take(&mut self.set_call_refs);
         let outer_boxed_fn_vars = std::mem::replace(&mut self.boxed_fn_vars, boxed_fn_vars);
         let mut code = code;
+        self.settle_parametric_amp_links(&mut code, tmpl_vars, bindings);
         // Inside the instance's own frame (its variables, its context), so a comparison that
         // needs a temporary — a tuple's element-wise one — makes it in the right function.
         self.resolve_content_eq(&mut code, bindings);
@@ -2079,6 +2094,276 @@ impl Parser {
                     self.promote_monomorph_text_return(d_nr);
                 }
                 self.warn_instance_tail(d_nr, g_nr, &bindings);
+            }
+        }
+    }
+
+    /// `@FR-F-ParamRef` / `@FR-G-Mono` — settle every `&` link whose referent type named a
+    /// template type variable once the monomorph knows the concrete type:
+    /// * a record-backed `&T` at a tuple `T = (…)` takes the `__tuple<…>` record carrier its
+    ///   concrete `&(…)` twin uses (`@FR-T-Ref-Rep`), unboxing reads from an owned copy and
+    ///   writing whole tuples through `ref_tuple_write`;
+    /// * a template `materialized_amp_field` copy emitted while `T` was a record placeholder is
+    ///   kept for records, rewritten to `materialized_amp_keyed` for keyed collections, lowered
+    ///   to `OpClearVector` + `OpAppendVector` for vectors, and unwrapped for scalars and `text`.
+    pub(super) fn settle_parametric_amp_links(
+        &mut self,
+        code: &mut Value,
+        tmpl_vars: &Function,
+        bindings: &[(u32, Type)],
+    ) {
+        let holders: Vec<u32> = bindings.iter().map(|(h, _)| *h).collect();
+        let amp_tv_vars: Vec<u16> = (0..self.vars.count())
+            .filter(|&v| {
+                (v as usize) < tmpl_vars.count() as usize
+                    && matches!(
+                        tmpl_vars.tp(v).base(),
+                        Type::RefVar(inner) if holders.iter().any(|h| inner.contains_def(*h))
+                    )
+            })
+            .collect();
+        if amp_tv_vars.is_empty() {
+            return;
+        }
+        let first_var = self.vars.count();
+        let mut tuple_amp_vars: Vec<(u16, u32, Vec<Type>)> = Vec::new();
+        for &v in &amp_tv_vars {
+            if let Type::RefVar(inner) = self.vars.tp(v).base().clone()
+                && let Type::Tuple(elems) = inner.base().clone()
+                && crate::data::ref_tuple_is_record(&elems)
+            {
+                let synth = self.data.tuple_def(&mut self.lexer, &elems);
+                if synth != u32::MAX {
+                    crate::typedef::lay_out_late(&mut self.data, &mut self.database, synth);
+                    self.vars.set_type(
+                        v,
+                        Type::RefVar(Box::new(Type::Reference(synth, Deps::none()))),
+                    );
+                    tuple_amp_vars.push((v, synth, elems));
+                }
+            }
+        }
+        let mut dropped: Vec<u16> = Vec::new();
+        let copy_d = self.data.def_nr("OpCopyRecord");
+        if !tuple_amp_vars.is_empty() {
+            self.unbox_tuple_amp_reads(code, &tuple_amp_vars, copy_d, &mut dropped);
+        }
+        self.settle_amp_link_sets(code, &amp_tv_vars, &tuple_amp_vars, copy_d, &mut dropped);
+        if !dropped.is_empty()
+            && let Value::Block(bl) = code
+        {
+            bl.operators.retain(|op| {
+                if let Value::Set(w, rhs) = op.unspan()
+                    && matches!(rhs.unspan(), Value::Null)
+                    && dropped.contains(w)
+                {
+                    return false;
+                }
+                true
+            });
+        }
+        for r in first_var..self.vars.count() {
+            if self.work_ref_takes_preamble(r) {
+                self.set_call_refs.push(r);
+            }
+        }
+    }
+
+    fn peel_amp_materialise(rhs: &Value, copy_d: u32) -> Option<(u16, Value)> {
+        let Value::Block(bl) = rhs.unspan() else {
+            return None;
+        };
+        if bl.name != "materialized_amp_field" || bl.operators.len() != 4 {
+            return None;
+        }
+        let Value::Call(d, args) = bl.operators[2].unspan() else {
+            return None;
+        };
+        if *d != copy_d || args.len() != 3 {
+            return None;
+        }
+        let Value::Var(w) = bl.operators[3].unspan() else {
+            return None;
+        };
+        Some((*w, args[0].clone()))
+    }
+
+    fn unbox_tuple_amp_reads(
+        &mut self,
+        node: &mut Value,
+        tuple_amp_vars: &[(u16, u32, Vec<Type>)],
+        copy_d: u32,
+        dropped: &mut Vec<u16>,
+    ) {
+        match node {
+            Value::Span(b) => self.unbox_tuple_amp_reads(&mut b.1, tuple_amp_vars, copy_d, dropped),
+            Value::Set(lhs, rhs) => {
+                if tuple_amp_vars.iter().any(|(tv, _, _)| tv == lhs)
+                    && let Some((w, view)) = Self::peel_amp_materialise(rhs, copy_d)
+                {
+                    dropped.push(w);
+                    **rhs = view;
+                }
+                self.unbox_tuple_amp_reads(rhs, tuple_amp_vars, copy_d, dropped);
+                if let Type::Tuple(dst_elems) = self.vars.tp(*lhs).base().clone()
+                    && matches!(rhs.unspan(), Value::Block(b) if b.name == "tuple_unbox")
+                {
+                    let member_tps = Self::unboxed_member_types(rhs, &dst_elems);
+                    self.vars.set_type(*lhs, Type::Tuple(member_tps));
+                }
+            }
+            Value::Call(callee, args) => {
+                if (*callee as usize) < self.data.definitions.len()
+                    && matches!(self.data.def(*callee).name(), "OpCreateStack" | "OpVarRef")
+                {
+                    return;
+                }
+                for (idx, arg) in args.iter_mut().enumerate() {
+                    let forwards_amp = matches!(arg.unspan(), Value::Var(_))
+                        && (*callee as usize) < self.data.definitions.len()
+                        && self
+                            .data
+                            .def(*callee)
+                            .attributes
+                            .get(idx)
+                            .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
+                    if !forwards_amp {
+                        self.unbox_tuple_amp_reads(arg, tuple_amp_vars, copy_d, dropped);
+                    }
+                }
+            }
+            Value::Var(v) => {
+                if let Some((_, synth, elems)) = tuple_amp_vars.iter().find(|(tv, _, _)| tv == v) {
+                    let v = *v;
+                    let synth = *synth;
+                    let elems = elems.clone();
+                    let rec_tp = Type::Reference(synth, Deps::none());
+                    let kt = i32::from(self.data.def(synth).known_type());
+                    let copy_w = self.vars.work_refs(&rec_tp, &mut self.lexer);
+                    let copied = crate::data::v_block(
+                        vec![
+                            self.cl("OpDatabase", &[Value::Var(copy_w), Value::Int(kt)]),
+                            self.cl(
+                                "OpCopyRecord",
+                                &[Value::Var(v), Value::Var(copy_w), Value::Int(kt)],
+                            ),
+                            Value::Var(copy_w),
+                        ],
+                        Type::Reference(synth, Deps::frame1(copy_w)),
+                        "tuple_amp_copy",
+                    );
+                    *node = self.unbox_tuple_from_dbref(copied, &elems);
+                }
+            }
+            _ => node.for_each_child_mut(&mut |c| {
+                self.unbox_tuple_amp_reads(c, tuple_amp_vars, copy_d, dropped);
+            }),
+        }
+    }
+
+    fn settle_amp_link_sets(
+        &mut self,
+        node: &mut Value,
+        amp_tv_vars: &[u16],
+        tuple_amp_vars: &[(u16, u32, Vec<Type>)],
+        copy_d: u32,
+        dropped: &mut Vec<u16>,
+    ) {
+        node.for_each_child_mut(&mut |c| {
+            self.settle_amp_link_sets(c, amp_tv_vars, tuple_amp_vars, copy_d, dropped);
+        });
+        let Value::Set(lhs, rhs) = node.unspan_mut() else {
+            return;
+        };
+        let lhs = *lhs;
+        if !amp_tv_vars.contains(&lhs) {
+            return;
+        }
+        let peeled = Self::peel_amp_materialise(rhs, copy_d);
+        if let Some(&(_, synth, _)) = tuple_amp_vars.iter().find(|(tv, _, _)| *tv == lhs) {
+            if let Some((w, view)) = peeled {
+                dropped.push(w);
+                **rhs = view;
+            }
+            let rec = Type::Reference(synth, Deps::none());
+            if Self::yields_stack_tuple(rhs, &self.vars, true) {
+                let w_tup = self.vars.work_refs(&rec, &mut self.lexer);
+                let kt = self.data.def(synth).known_type();
+                let mut built = std::mem::replace(rhs.as_mut(), Value::Null);
+                self.rewrite_tail_tuple_with_work_ref(synth, kt, w_tup, &mut built);
+                let copy = self.copy_ref(&Value::Var(lhs), &Value::Var(w_tup), &rec);
+                *node = crate::data::v_block(vec![built, copy], Type::Void, "ref_tuple_write");
+            } else {
+                let built = std::mem::replace(rhs.as_mut(), Value::Null);
+                *node = self.copy_ref(&Value::Var(lhs), &built, &rec);
+            }
+            return;
+        }
+        let Type::RefVar(inner) = self.vars.tp(lhs).base().clone() else {
+            return;
+        };
+        match inner.base() {
+            Type::Reference(_, _) | Type::Enum(_, true, _) => {}
+            Type::Vector(elm, _) => {
+                if let Some((w, view)) = peeled {
+                    dropped.push(w);
+                    **rhs = view;
+                }
+                if matches!(rhs.unspan(), Value::Var(r) if *r == lhs) {
+                    *node = Value::Insert(Vec::new());
+                } else {
+                    let elm = (**elm).clone();
+                    let rec_tp = self.append_elem_tp(&elm);
+                    let dep_free_tp = Type::Vector(Box::new(elm), Deps::none());
+                    let tmp = self.create_unique("_refvec_rhs", &dep_free_tp);
+                    self.vars.defined(tmp);
+                    let src = std::mem::replace(rhs.as_mut(), Value::Null);
+                    let clear = self.cl("OpClearVector", &[Value::Var(lhs)]);
+                    *node = Value::Insert(vec![
+                        v_set(tmp, Value::Null),
+                        self.cl(
+                            "OpReplaceVector",
+                            &[Value::Var(tmp), src, Value::Int(rec_tp)],
+                        ),
+                        clear,
+                        self.cl(
+                            "OpAppendVector",
+                            &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
+                        ),
+                    ]);
+                }
+            }
+            other if crate::parser::vectors::is_keyed(other) => {
+                if let Some((w, view)) = peeled {
+                    if self.vars.is_argument(lhs)
+                        && let Some(kt) = self.keyed_known_type(&inner.without_deps())
+                    {
+                        let kt = i32::from(kt);
+                        let mut res_tp = inner.without_deps();
+                        if let Some(d) = res_tp.deps_mut() {
+                            *d = Deps::frame1(w);
+                        }
+                        **rhs = crate::data::v_block(
+                            vec![
+                                v_set(w, Value::Null),
+                                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
+                                self.cl("OpReplaceKeyed", &[view, Value::Var(w), Value::Int(kt)]),
+                                Value::Var(w),
+                            ],
+                            res_tp,
+                            "materialized_amp_keyed",
+                        );
+                    } else {
+                        dropped.push(w);
+                        **rhs = view;
+                    }
+                }
+            }
+            _ => {
+                if let Some((w, view)) = peeled {
+                    dropped.push(w);
+                    **rhs = view;
+                }
             }
         }
     }
