@@ -2783,6 +2783,31 @@ fn appended_literal(e: el::El, n: integer) -> boolean {
   false
 }
 
+fn may_read_vec_place(e: el::El, vars: el_vars::Vars, v: integer, xs: vector<Ex>, recs: vector<integer>) -> boolean {
+  targets: vector<integer> = [v];
+  for p in vars.vec_link_pairs {
+    if p.a == v && !targets.contains(p.b) {
+      targets += [p.b];
+    }
+  }
+  for tv in targets {
+    for x in xs {
+      if el_ir::reads_var(x.code, tv) {
+        return true;
+      }
+    }
+    tnm = el_vars::name_of(vars, tv);
+    if tnm != "" {
+      for it in recs {
+        if el_ex_closure::mentions_name(e, it, tnm) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
 // `Parser::type_placeholder_element`: the element of a literal no context typed (a `for`
 // source, a format hole), minted with the placeholder `ref(boolean)` before its first item was
 // read, takes the items' type once they are known — a struct's record, a struct-enum's record as
@@ -3247,8 +3272,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // a `__ref_p2_N` (its answer then copied into the new element).
   scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
   record_elem = struct_ref(e, el_types::base(in_t)) >= 0;
+  own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)) && may_read_vec_place(e, vars, v, xs, recs);
   route4 = false;
-  if reads_dest && !e.first_pass && (scalar_elem || record_elem) {
+  if !own_buf_append && reads_dest && !e.first_pass && (scalar_elem || record_elem) {
     for x in xs {
       if el_ir::reads_var(x.code, v) && (hands_to_writer(e, x.code, v) || (record_elem && match el_ir::unspan(x.code) { NdCall { def_nr: rcd } => !starts_with(el::def(e, rcd).name, "Op"), _ => false })) {
         route4 = true;
@@ -3269,7 +3295,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       s4 += [ex(ir::NdVar { n: tmp }, x.tp)];
     }
     xs = s4;
-  } else if reads_dest {
+  } else if !own_buf_append && reads_dest {
     if !el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
       el::refuse(e, "an appended item that reads the vector it is appended to, staged or snapshotted");
       return refused_build();
@@ -3399,8 +3425,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   r = rows!;
-  w = ir::NdVar { n: v };
-  ls: vector<ir::Node> = staged;
+  own_out = -1;
+  if own_buf_append {
+    own_out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: in_t, dep: [] });
+    el_vars::set_defined(vars, own_out);
+  }
+  w = ir::NdVar { n: if own_out >= 0 { own_out } else { v } };
+  ls: vector<ir::Node> = if own_out >= 0 { literal_store(e, vars, own_out, r) } else { staged };
   // A local with no store takes one where its literal is built (`build_vector_list`'s
   // `vector_db`); a literal rebinding a local that has one mints its fresh store after the items
   // are read (`create_vector`), so the items' buffers are numbered first — its ops still lead.
@@ -3852,6 +3883,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   codes: vector<ir::Node> = [];
   for x in xs {
     codes += [x.code];
+  }
+  if own_out >= 0 {
+    if elm >= 0 {
+      el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [own_out]));
+    }
+    ls += [w];
+    oblk = el_ir::v_block(ls, el_vars::tp(vars, own_out), "Vector");
+    orow = el_ex_vector::append_row(e, in_t);
+    return Built { x: ex(el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: v }, oblk, ir::NdInt { n: orow }]), ir::TyVoid), items: codes, elem: in_t };
   }
   if value {
     ls += [w];

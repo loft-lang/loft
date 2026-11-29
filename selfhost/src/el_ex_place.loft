@@ -2709,8 +2709,16 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
       el_vars::set_type(vars, v, x.tp);
     }
     el_ex_vector::link_origin(e, vars, v, x.code);
-    if el_types::base(declared!) is TyVector && !vars.vec_links.contains(v) {
-      vars.vec_links += [v];
+    if el_types::base(declared!) is TyVector {
+      if !vars.vec_links.contains(v) {
+        vars.vec_links += [v];
+      }
+      match el_ir::unspan(x.code) {
+        NdVar { n: pvl_src } => {
+          vars.vec_link_pairs += [el_vars::VecLink { a: v, b: pvl_src }, el_vars::VecLink { a: pvl_src, b: v }];
+        },
+        _ => {}
+      }
     }
     if !e.first_pass {
       el_vars::set_skip_free(vars, v, "parse_assign_op_inner");

@@ -713,6 +713,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
     e.b.data.definitions[d].variables = f;
   }
+  code = el_ex_base::reconcile_monomorph_call_abis(e, f, code);
   e.b.data.definitions[d].code = [code];
   if !join_bind && (textual || record) {
     derive_monomorph_deps(e, d, g);

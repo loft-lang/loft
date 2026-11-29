@@ -54,6 +54,11 @@ pub struct Bound {
   pub vec: ir::Node
 }
 
+pub struct VecLink {
+  pub a: integer,
+  pub b: integer
+}
+
 // A work ref and the syntax node it was minted at.
 pub struct RefSite {
   pub nr: integer,
@@ -246,6 +251,7 @@ pub struct Vars {
   // Vector locals bound by `&` of a vector (`pe = &e`): the view of the vector they name, written
   // THROUGH (`@FR-B-Ref-Alias`).
   pub vec_links: vector<integer>,
+  pub vec_link_pairs: vector<VecLink> = [],
   pub store_links: vector<integer>,
   // Vector locals a `&` names (`g = &v`): their whole-value rebind refills the shared store in
   // place (`amp_vector_locals`), which the elaboration does not carry yet.
@@ -1129,6 +1135,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.sign_vals = [];
   v.present = [];
   v.bounded = [];
+  v.vec_link_pairs = [];
   v.work_ctext = 0;
   v.work_tp2 = 0;
   v.lambdas = 0;

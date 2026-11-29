@@ -713,18 +713,19 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if null_arm && !enum_subject && sd < 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector || (el_convert::struct_enum(el_types::base(result)) && !nullable_carrier)) && !(result is TyOptional) {
     result = ir::TyOptional { inner: result };
   }
+  p1_res = if null_arm && (enum_subject || sd >= 0) && match_null_widens(e, result) { ir::TyOptional { inner: result } } else { result };
   // A record join keeps its arms on the first pass (as an `if` does): the parameters they hand
   // back are what the result borrows.
   // (So does a vector match at a function's tail: its leaves are what `ref_return` classifies on
   // this pass, `Bind` or `Rename`.)
-  vec_tail = node >= 0 && el_types::base(result) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
-  if e.first_pass && (heap_def(el_types::base(result)) >= 0 || vec_tail) && len(out) > 0 {
+  vec_tail = node >= 0 && el_types::base(p1_res) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
+  if e.first_pass && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail) && len(out) > 0 {
     // A wildcard arm is the chain's last value, not an `if` beside a `null`.
     fc = ir::NdNull;
     for a in rev(out) {
       fc = if a.cond == null { a.code } else { el_ir::v_if(a.cond!, a.code, fc) };
     }
-    return ex(el_ir::v_block([fc], result, "scalar_match"), result);
+    return ex(el_ir::v_block([fc], p1_res, "scalar_match"), p1_res);
   }
   // `(M-Exhaust)` for a `boolean`: both values named and no `_` — the last arm is the fallback.
   if st is TyBoolean && named_true && named_false && !any_wild && len(out) > 0 {
@@ -733,10 +734,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // A text answer is built on the first pass too, as Rust builds every match: at a function's
   // tail its arms take the per-arm accumulator there (`if_tail_yields_text`), which the second
   // pass follows.
-  if e.first_pass && el_types::base(result) is TyText && (scalar_subject || enum_subject || sd >= 0) && len(out) > 0 {
+  if e.first_pass && el_types::base(p1_res) is TyText && (scalar_subject || enum_subject || sd >= 0) && len(out) > 0 {
     // `type_null_arms` on this pass too: a written `null` arm answers the text's null, so the
     // tail's per-arm delivery (`if_tail_yields_text`) sees every arm answer a text.
-    tnull = el_convert::null_of(e, el_types::base(result));
+    tnull = el_convert::null_of(e, el_types::base(p1_res));
     // (No arm taken answers the text's null as well — the chain's last `else`, as the second
     // pass builds it and as Rust's `null_value` fallback is on every pass, whatever the
     // subject: every arm of the tail then yields a text and takes the accumulator.)
@@ -746,12 +747,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       fc = if a.cond == null { ac } else { el_ir::v_if(a.cond!, ac, fc) };
     }
     if sd >= 0 {
-      return if held_set == null { ex(fc, result) } else { ex(el_ir::v_block([held_set!, fc], result, "match"), result) };
+      return if held_set == null { ex(fc, p1_res) } else { ex(el_ir::v_block([held_set!, fc], p1_res, "match"), p1_res) };
     }
-    return ex(el_ir::v_block([el_ir::v_set(v, x.code), fc], result, if scalar_subject { "scalar_match" } else { "match" }), result);
+    return ex(el_ir::v_block([el_ir::v_set(v, x.code), fc], p1_res, if scalar_subject { "scalar_match" } else { "match" }), p1_res);
   }
   if e.first_pass || (!scalar_subject && !enum_subject && sd < 0) {
-    return ex(ir::NdNull, result);
+    return ex(ir::NdNull, p1_res);
   }
   // A text answer is a value like any other — at a tail its arms take the per-arm accumulator, as
   // an operand it is read as it stands; bound to a local each arm is written into it
@@ -856,7 +857,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return own_match_arms(e, vars, ex(blk, result));
   }
-  if null_arm && el_convert::sentinel_value(result) {
+  if null_arm && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };
   }
   // A struct enum read in place needs no `match` block; a held subject is set inside one.
@@ -1339,8 +1340,19 @@ pub struct SAlt { pub binds: vector<ir::Node>, pub conds: vector<ir::Node>, pub 
 // matching always.  The chain runs from the last arm back, ending in the arm that always matches
 // or the result's null.  A name not every alternative binds, a binding of a heap field and a
 // qualified or foreign pattern are refused by name.
+fn match_null_widens(e: el::El, t: ir::TypeT) -> boolean {
+  if t is TyOptional || t is TyVoid || t is TyNull || t is TyNever || t is TyRefVar || el_types::is_unknown(t) {
+    return false;
+  }
+  match el_types::base(t) {
+    TyEnum { n } => !starts_with(el::def(e, n).name, "__nullable<"),
+    _ => true
+  }
+}
+
 pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>) -> Ex {
   result = ir::TyVoid;
+  null_arm = false;
   hoisted: vector<ir::Node> = [];
   out: vector<SMArm> = [];
   for an in arms {
@@ -1397,6 +1409,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         facts = el_ex_call::assume_guard(e, vars, ug);
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
+        if b.tp is TyNull || (!e.first_pass && el_ir::is_null(b.code)) {
+          null_arm = true;
+        }
         if arm_settles(result, b.tp) {
           result = b.tp;
         }
@@ -1438,6 +1453,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       _ => {}
     }
   }
+  if null_arm && match_null_widens(e, result) {
+    result = ir::TyOptional { inner: result };
+  }
   if e.first_pass {
     if el_types::base(result) is TyText && len(out) > 0 {
       tnull = el_convert::null_of(e, el_types::base(result)) ?? ir::NdNull;
@@ -1451,6 +1469,28 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   }
   chain = ir::NdNull;
   rbase = el_types::base(result);
+  if null_arm {
+    nv = el_convert::null_of(e, rbase);
+    if nv != null {
+      for a in out {
+        if el_ir::is_null(a.code) {
+          out[a#index].code = nv!;
+        } else {
+          match a.code {
+            NdBlock { block: smbk } => {
+              smb = smbk[0];
+              if len(smb.operators) == 1 && el_ir::is_null(smb.operators[0]!) {
+                smb.operators = [nv!];
+                smb.result = [rbase];
+                out[a#index].code = ir::NdBlock { block: [smb] };
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    }
+  }
   if rbase is TyFunction {
     for a in out {
       out[a#index].code = widen_bare_fn_ref(a.code, rbase);

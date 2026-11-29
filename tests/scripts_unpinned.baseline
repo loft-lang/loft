@@ -11,7 +11,6 @@ tests/scripts/2206-a-generic-match-returning-its-parameter-is-lifted-inline.loft
 tests/scripts/2210-a-closure-keeps-the-record-a-coalesce-bound.loft
 tests/scripts/2219-a-record-unwrapped-by-a-diverging-coalesce-in-a-loop-keeps-its-buffer.loft
 tests/scripts/2245-a-captured-element-view-is-copied-when-its-container-moves.loft
-tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft
 tests/scripts/2432-a-halt-holding-a-borrowed-text-reports-its-assert.loft
 tests/scripts/2483-a-null-written-after-coalesce-return-is-the-return-types-null.loft
 tests/scripts/2484-a-walk-over-a-fresh-keyed-collection-views-its-records.loft

@@ -4135,13 +4135,18 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 // Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
 pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
-  // A `&` link argument binds as the value it links (a parameter that is no link itself).
+  // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`).
   match a {
     TyRefVar { inner: linked } => {
-      if !(p is TyRefVar) {
-        bind_type_vars(e, p, linked, b);
-        return;
-      }
+      bind_type_vars(e, p, linked, b);
+      return;
+    },
+    _ => {}
+  }
+  match p {
+    TyRefVar { inner: plinked } => {
+      bind_type_vars(e, plinked, a, b);
+      return;
     },
     _ => {}
   }
@@ -4153,9 +4158,16 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
       return;
     }
     picked = if p is TyOptional { el_types::base(a) } else { a };
-    // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape — a
-    // record, a vector, an enum and a text bind without them.
-    at = if picked is TyReference || picked is TyVector || picked is TyEnum || picked is TyText { el_types::with_deps(picked, []) } else { picked };
+    // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
+    // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`).
+    at = match picked {
+      TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") {
+        ir::TyTuple { elems: [for bta in el::def(e, btd).attributes { el_types::without_deps(bta.typedef[0] ?? ir::TyVoid) }] }
+      } else {
+        el_types::without_deps(picked)
+      },
+      _ => el_types::without_deps(picked)
+    };
     for v in b.vars {
       if v == tv {
         cur = b.types[v#index] ?? ir::TyVoid;

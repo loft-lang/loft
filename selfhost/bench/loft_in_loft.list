@@ -49,6 +49,7 @@ loft-suite/rules/calls/F-Block/2456-a-statement-match-whose-arm-assigns-its-vect
 loft-suite/rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft
 loft-suite/rules/calls/F-Block/f_block_place_lib.loft
 loft-suite/rules/calls/F-OneBody/2318-a-library-function-under-a-runtime-natives-name-leaves-the-runtimes-call.loft
+loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft
 loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-member-is-the-callees-copy.loft
 loft-suite/rules/calls/F-ParamScalar/a-generic-scalar-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/calls/F-ParamScalar/a-generic-text-parameter-reassigns-like-its-twin.loft

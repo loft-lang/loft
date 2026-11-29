@@ -2058,6 +2058,97 @@ fn retarget_all_trim(ns: vector<ir::Node>, from: integer, to: integer, max_args:
   r
 }
 
+pub fn reconcile_monomorph_call_abis(e: el::El, f: ir::Function, code: ir::Node) -> ir::Node {
+  ref_def = el::def_nr(e, "reference");
+  promoted: vector<integer> = [];
+  out = reconcile_call_node(e, f, code, ref_def, promoted);
+  if len(promoted) > 0 {
+    out = init_promoted_text_refs(out, promoted);
+  }
+  out
+}
+
+fn reconcile_call_node(e: el::El, f: ir::Function, n: ir::Node, ref_def: integer, promoted: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdCall { def_nr, args } => {
+      ra = [for c in args { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).def_type == el::DT_FUNCTION && !starts_with(el::def(e, def_nr).name, "Op") {
+        attrs = el::def(e, def_nr).attributes;
+        for a in attrs {
+          if a#index >= len(ra) || !a.hidden {
+            continue;
+          }
+          is_tbuf = match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+            TyRefVar { inner: tbi } => el_types::base(tbi) is TyText,
+            _ => false
+          };
+          if !is_tbuf {
+            continue;
+          }
+          vr = match el_ir::unspan(ra[a#index]!) { NdVar { n: vn } => vn, _ => -1 };
+          if vr < 0 || vr >= len(f.variables) || (el_types::base(f.variables[vr]!.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+            continue;
+          }
+          if !promoted.contains(vr) {
+            promoted += [vr];
+          }
+          ra[a#index] = el_ir::v_block(
+            [el_ir::v_set(vr, ir::NdText { s: "" }), el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: vr }])],
+            ir::TyReference { n: ref_def, dep: [vr] },
+            "default ref"
+          );
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: ra }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for c in args { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for c in bl.operators { reconcile_call_node(e, f, c, ref_def, promoted) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdReturn { inner } => ir::NdReturn { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdIf { cond, t, f: fn_ } => ir::NdIf { cond: reconcile_call_node(e, f, cond, ref_def, promoted), t: reconcile_call_node(e, f, t, ref_def, promoted), f: reconcile_call_node(e, f, fn_, ref_def, promoted) },
+    NdDrop { inner } => ir::NdDrop { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: reconcile_call_node(e, f, create, ref_def, promoted), next: reconcile_call_node(e, f, next, ref_def, promoted), init: reconcile_call_node(e, f, init, ref_def, promoted) },
+    NdTuple { items } => ir::NdTuple { items: [for c in items { reconcile_call_node(e, f, c, ref_def, promoted) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    NdYield { inner } => ir::NdYield { inner: reconcile_call_node(e, f, inner, ref_def, promoted) },
+    _ => n
+  }
+}
+
+fn init_promoted_text_refs(n: ir::Node, promoted: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: init_promoted_text_refs(inner, promoted) },
+    NdSet { var, inner } => if promoted.contains(var) && el_ir::unspan(inner) is NdNull {
+      ir::NdSet { var: var, inner: ir::NdText { s: "" } }
+    } else {
+      ir::NdSet { var: var, inner: init_promoted_text_refs(inner, promoted) }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for c in bl.operators { init_promoted_text_refs(c, promoted) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for c in bl.operators { init_promoted_text_refs(c, promoted) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for c in items { init_promoted_text_refs(c, promoted) }] },
+    _ => n
+  }
+}
+
 // A local's definition: what it is set from.
 pub struct VarSet { pub v: integer, pub rhs: ir::Node }
 
