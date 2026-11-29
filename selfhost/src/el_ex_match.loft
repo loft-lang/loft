@@ -919,7 +919,11 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           ab = tpa!.binds;
           for avn in tpa!.names {
             if avn.nr >= 0 {
-              ab += [el_ir::v_set(avn.nr, ir::NdVar { n: el_vars::var(vars, avn.name) })];
+              own_v = el_vars::var(vars, avn.name);
+              if own_v >= 0 {
+                el_vars::in_use(vars, own_v, true);
+              }
+              ab += [el_ir::v_set(avn.nr, ir::NdVar { n: own_v })];
             }
           }
           for an2 in rev(tpa!.names) {
@@ -927,9 +931,11 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           }
           // (Alternatives over record or variant members, or binding other names than the
           // first — Rust's shared field views and the absent name's null — are not carried.)
-          same = tp0!.plain && tpa!.plain && len(tpa!.names) == len(tp0!.names);
+          same = len(tpa!.names) == len(tp0!.names);
           for avc in tpa!.names {
-            if len([for fn0 in tp0!.names if fn0.name == avc.name { 1 }]) == 0 {
+            sv = el_vars::var(vars, avc.name);
+            st0 = if sv >= 0 { el_types::base(el_vars::tp(vars, sv)) } else { ir::TyVoid };
+            if len([for fn0 in tp0!.names if fn0.name == avc.name { 1 }]) == 0 || (!(tp0!.plain && tpa!.plain) && !(el_ex_call::scalar(st0) || st0 is TyText)) {
               same = false;
             }
           }
@@ -1155,6 +1161,16 @@ pub struct MemberCond {
 // caller's own: a field read off the reused result inside the arm loop would be a view of a record
 // the next member's call releases (loft#2447).
 pub fn member_cond(e: el::El, vars: el_vars::Vars, pe: integer, sd: integer, subj: ir::Node) -> MemberCond {
+  match e.p.nodes[pe] {
+    PAlt { alts: pals } => {
+      va0 = el_ex_pattern::value_alt(e, vars, pals, sd, ir::TyEnum { n: sd, is_ref: true, dep: [] }, subj, match_borrow_source(e, vars, subj));
+      if va0 == null {
+        return MemberCond { cond: null, refused: true, binds: [], aliases: [] };
+      }
+      return MemberCond { cond: va0!.cond, refused: false, binds: va0!.binds, aliases: va0!.aliases };
+    },
+    _ => {}
+  }
   va = el_ex_pattern::variant_arm(e, vars, [pe], sd, subj);
   if va == null {
     return MemberCond { cond: null, refused: true, binds: [], aliases: [] };
@@ -1368,6 +1384,14 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
     }
   }
   if e.first_pass {
+    if el_types::base(result) is TyText && len(out) > 0 {
+      tnull = el_convert::null_of(e, el_types::base(result)) ?? ir::NdNull;
+      fc = tnull;
+      for a in rev(out) {
+        fc = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, fc) };
+      }
+      return if len(hoisted) > 0 { ex(el_ir::v_block(hoisted + [fc], result, "match"), result) } else { ex(fc, result) };
+    }
     return ex(ir::NdNull, result);
   }
   chain = ir::NdNull;

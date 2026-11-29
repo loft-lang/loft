@@ -288,7 +288,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if rev {
     vars.reversed += [lv];
   }
-  bound = destructure_members(e, vars, binds, members);
+  bound = destructure_members(e, vars, binds, members, lv);
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -509,13 +509,14 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
 // A destructuring `for`'s named members, made before the body is read so it resolves them —
 // each a binding of this loop (`loop_binding`: a sibling loop's same name is another), a `_`
 // member bound too, to a fresh `___N`.  Fewer than the members when one is refused.
-pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, members: vector<ir::TypeT>) -> vector<integer> {
+pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, members: vector<ir::TypeT>, lv: integer = -1) -> vector<integer> {
   bound: vector<integer> = [];
   if len(members) == 0 {
     return bound;
   }
   for nm in binds {
-    mt = el_types::without_deps(members[nm#index] ?? ir::TyUnknown { n: 0 });
+    mt0 = el_types::without_deps(members[nm#index] ?? ir::TyUnknown { n: 0 });
+    mt = if lv >= 0 && el_types::is_heap_record(el_types::base(mt0)) { el_types::with_deps(mt0, [lv]) } else { mt0 };
     // A spelling an earlier plain binding holds is renamed by Rust's block-scope rebinding
     // (`rebind_after_block`), which is not carried: refused by name.  A member is marked by a
     // `<name>#member` entry, which the stored table keeps across the passes as it keeps `#bind`.
@@ -539,9 +540,7 @@ pub fn head_or_filter(b: Ex, heads: vector<ir::Node>, filtered: boolean) -> Ex {
   }
   match b.code {
     NdBlock { block } => {
-      bl = block[0];
-      bl.operators = heads + bl.operators;
-      b.code = ir::NdBlock { block: [bl] };
+      b.code = ir::NdBlock { block: [ir::Block { name: block[0].name, operators: heads + block[0].operators, result: block[0].result, scope: block[0].scope, var_size: block[0].var_size }] };
     },
     _ => {}
   }
@@ -559,7 +558,14 @@ pub fn destructure_head(e: el::El, lv: integer, members: vector<ir::TypeT>, boun
       t = members[v#index] ?? ir::TyVoid;
       f = fs[v#index];
       if f != null {
-        sets += [el_ir::v_set(v, el_ir::cl(e, read_op(t), [ir::NdVar { n: lv }, ir::NdInt { n: f!.position }]))];
+        rop = read_op(t);
+        mget = if rop != "" {
+          el_ir::cl(e, rop, [ir::NdVar { n: lv }, ir::NdInt { n: f!.position }])
+        } else {
+          rd = heap_def(el_types::base(t));
+          el_ir::cl(e, "OpGetField", [ir::NdVar { n: lv }, ir::NdInt { n: f!.position }, ir::NdInt { n: if rd >= 0 { el::def(e, rd).known_type } else { 0 } }])
+        };
+        sets += [el_ir::v_set(v, mget)];
       }
     }
   }
@@ -1360,8 +1366,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   source = 0;
   filter: integer? = null;
   body: integer? = null;
+  in_tok = -1;
   match e.p.nodes[n] {
-    SComprehension { binds: bs, source: sc, filter: fl, body: bd } => { binds = bs; source = sc; filter = fl; body = bd; },
+    SComprehension { at: cat, binds: bs, source: sc, filter: fl, body: bd } => { in_tok = in_token(e, cat); binds = bs; source = sc; filter = fl; body = bd; },
     _ => {}
   }
   el_ex_base::start_loop(e, vars);
@@ -1376,12 +1383,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   vars.comp_place = [];
   dest = if len(place) > 0 { place[0]! } else { ir::NdVar { n: v } };
   // (A literal source is its value block, walked as a local's vector is.)
-  if len(binds) != 1 || body == null {
+  if len(binds) == 0 || body == null {
     el::refuse(e, "a comprehension with destructuring or `_`");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  src_id = binds[0];
-  id = el_vars::loop_binding(vars, src_id);
+  destructure = len(binds) > 1;
+  src_id = if destructure { "__destructure_t_{e.p.line[in_tok] ?? 0}_{e.p.col[in_tok] ?? 0}" } else { binds[0] };
+  id = if src_id == "_" { "_" } else { el_vars::loop_binding(vars, src_id) };
   // `rev(src)` walks the hoisted vector from its end, as the `for` statement's reversed walk does
   // (the index starts at the length, the "rev step", both exits); `unordered(src)` skips the key
   // sort on a hash snapshot (`@FR-Col-Unordered`, `collections.rs::keyed_snapshot`).
@@ -1462,9 +1470,12 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // (A text is walked character by character, `iter_text`, as a `for` walks it: `x#next` minted
   // first, the text held in `_for_text_N`.)
   texted = !ranged && !keyed && !sliced && !snap && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) && !rev;
+  gen = !ranged && !keyed && !sliced && !snap && !texted && (el_types::base(x.tp) is TyIterator) && !(x.tp is TyOptional) && !rev;
   tpos = -1;
   scratch = -1;
   scratch_tp = ir::TyVoid;
+  gheld = -1;
+  gvar = -1;
   if sliced {
     ss = el_ex_vector::slice_start(e, vars, x, id);
     elem = ss!.elem;
@@ -1479,6 +1490,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // (A `_` walk's counters are the comprehension's own, `_next_N` / `_index_N`.)
     tpos = if src_id == "_" { el_vars::create_unique(vars, "next", count_type(e)) } else { el_vars::add_variable(vars, "{id}#next", count_type(e)) };
     el_vars::set_defined(vars, tpos);
+  } else if gen {
+    elem = match x.tp { TyIterator { step: gst } => gst, _ => ir::TyUnknown { n: 0 } };
+    gheld = match el_ir::unspan(x.code) { NdVar { n: gvn } => gvn, _ => -1 };
+    gvar = if gheld >= 0 { gheld } else { el_vars::create_unique(vars, "__gen", el_types::without_deps(x.tp)) };
   } else if !ranged && !keyed {
     in_type = el_types::base(x.tp);
     if !(in_type is TyVector) || x.tp is TyOptional {
@@ -1514,7 +1529,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     elem = match in_type { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } };
   }
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
-  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if keyed && !kr!.whole { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
+  idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if (keyed && !kr!.whole) || gen { -1 } else { el_ex_pattern::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
   // (A held call source's `x#iter_state` is a second-pass mint, as a keyed `for`'s is.)
   if keyed && kr!.whole && (!e.first_pass || len(kr!.pre) == 0) {
     wst = el_vars::add_variable(vars, "{if src_id == "_" { el_vars::name_of(vars, idx) } else { id }}#iter_state", count_type(e));
@@ -1525,8 +1540,18 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // number is taken although the fill names no walk.)
   // (P189b, `for_type`: a tuple element of a walked vector is a reference to its `__tuple<…>`
   // record, borrowing the hold, as a statement walk's is.)
-  ctd = if !(ranged || sliced || keyed || snap || texted) && elem is TyTuple { el_types::tuple_def_of(e, match elem { TyTuple { elems: ctes } => ctes, _ => [] }) } else { -1 };
-  lv = loop_var(vars, src_id, if src_id == "_" { "_" } else { id }, if ctd >= 0 { ir::TyReference { n: ctd, dep: [vec] } } else if ranged || sliced || keyed || snap || texted { elem } else { el_types::with_deps(elem, [vec]) });
+  ctd = if !(ranged || sliced || keyed || snap || texted || gen) && elem is TyTuple { el_types::tuple_def_of(e, match elem { TyTuple { elems: ctes } => ctes, _ => [] }) } else { -1 };
+  cmembers: vector<ir::TypeT> = [];
+  if destructure {
+    cmembers = match elem { TyTuple { elems: dmes } => dmes, _ => [] };
+    if len(cmembers) != len(binds) || (!gen && ctd < 0) {
+      if !e.first_pass || !el_types::is_unknown(elem) {
+        el::refuse(e, "a comprehension destructuring something other than a tuple of its arity");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
+  lv = loop_var(vars, src_id, if src_id == "_" { "_" } else { id }, if ctd >= 0 { ir::TyReference { n: ctd, dep: [vec] } } else if ranged || sliced || keyed || snap || texted || gen { elem } else { el_types::with_deps(elem, [vec]) });
   ttv = -1;
   tres = -1;
   if texted {
@@ -1535,6 +1560,12 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   vars.active_loops += [lv];
   vars.active_values += [if sliced || keyed || snap { ir::NdNull } else { x.code }];
+  cbound = destructure_members(e, vars, binds, cmembers, if gen { -1 } else { lv });
+  if destructure && len(cbound) < len(cmembers) {
+    vars.active_loops = vars.active_loops[..-1];
+    vars.active_values = vars.active_values[..-1];
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   fc = el_ex_pattern::loop_filter(e, vars, filter);
   snap_state = -1;
   if snap && !e.first_pass {
@@ -1542,6 +1573,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el_vars::set_defined(vars, snap_state);
   }
   b = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyUnknown { n: 0 });
+  cheads: vector<ir::Node> = if !destructure || e.first_pass { [] } else if gen { [for gmv in cbound if gmv >= 0 { el_ir::v_set(gmv, ir::NdTupleGet { var: lv, idx: gmv#index }) }] } else { destructure_head(e, lv, cmembers, cbound) };
+  b = head_or_filter(b, cheads, fc != null);
+  if fc == null {
+    cheads = [];
+  }
   cnt = el_vars::pop_loop(vars);
   if cnt >= 0 {
     el::refuse(e, "a comprehension whose body asks its loop's `#count` or `#first`");
@@ -1680,7 +1716,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), el_ir::cl(e, "OpStep", [ir::NdVar { n: snap_state }, ir::NdVar { n: scratch }, ir::NdInt { n: 132 }, ir::NdInt { n: 4 }])], elem, "sorted iter next")
   } else if keyed && kr!.whole {
     el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])), el_ir::cl(e, "OpStep", [ir::NdVar { n: kr!.iter }, kr!.coll, ir::NdInt { n: kr!.on }, ir::NdInt { n: kr!.arg }])], elem, "sorted iter next")
-  } else if keyed { key_range_step(e, kr!) } else if ranged { el_ir::v_block(rw!.steps, elem, "Iter range") } else if sliced { el_ex_vector::slice_read(e, vars, ss!, rev: rev) } else if texted { text_step(e, ttv, tpos, idx, tres) } else { vector_step(e, vec, idx, elem, rev: rev) };
+  } else if keyed { key_range_step(e, kr!) } else if ranged { el_ir::v_block(rw!.steps, elem, "Iter range") } else if sliced { el_ex_vector::slice_read(e, vars, ss!, rev: rev) } else if texted { text_step(e, ttv, tpos, idx, tres) } else if gen {
+    gops = next_operands(elem);
+    if len(gops) == 0 { null } else { el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: gvar }] + gops) }
+  } else { vector_step(e, vec, idx, elem, rev: rev) };
   if nx == null || rows == null {
     el::refuse(e, "a comprehension over a vector of records");
     return ex(ir::NdNull, ir::TyVoid);
@@ -1691,6 +1730,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   steps: vector<ir::Node> = [el_ir::v_set(lv, nx!)];
   if keyed || snap {
     steps += [el_ir::v_if(el_ir::cl(e, "OpEqRef", [ir::NdVar { n: lv }, el_ir::cl(e, "OpNullRefSentinel", [])]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
+  } else if gen {
+    steps += [el_ir::v_if(el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gvar }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if texted {
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps += [el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
@@ -1700,6 +1741,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       steps += [el_ir::v_if(el_ir::cl(e, "OpLtInt", [ir::NdVar { n: idx }, ir::NdInt { n: 0 }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
     }
   }
+  steps += cheads;
   if fc != null {
     steps += [fc!];
   }
@@ -1843,7 +1885,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     items += [ir::NdInsert { items: el_ex_pattern::range_init(rw!) }, el_ir::v_loop(steps, "For comprehension")];
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  items += if snap { [snap_fill, el_ir::v_set(snap_state, snap_start), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed { [el_ir::v_set(kr!.iter, kr!.start)] } else if ranged { el_ex_pattern::range_init(rw!) } else if sliced { match ss!.init { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x.code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else { [el_ir::v_set(vec, x.code), el_ir::v_set(idx, if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [snap_fill, el_ir::v_set(snap_state, snap_start), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed { [el_ir::v_set(kr!.iter, kr!.start)] } else if ranged { el_ex_pattern::range_init(rw!) } else if sliced { match ss!.init { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x.code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x.code) }] } else { [el_ir::v_set(vec, x.code), el_ir::v_set(idx, if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if snap {
     items += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];

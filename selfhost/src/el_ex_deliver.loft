@@ -1281,6 +1281,16 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
                 return ir::NdBlock { block: [bl] };
               }
             },
+            NdCall { def_nr: fd, args: fa } => {
+              if el::def(e, fd).name == "OpGetDbRef" && e.closure_var >= 0 && len(fa) > 0 && el_ir::unspan(fa[0]!) == ir::NdVar { n: e.closure_var } && crec >= 0 && el_ir::unspan(t) == ir::NdVar { n: cq } {
+                b0 = ir::NdVar { n: rb };
+                ta = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, t, ir::NdInt { n: crec }]), b0] };
+                ca = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [b0]), el_ir::cl(e, "OpAppendVector", [b0, f, ir::NdInt { n: crec }]), b0] };
+                bl.operators[-1] = ir::NdIf { cond: cond, t: ta, f: ca };
+                bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [cq])];
+                return ir::NdBlock { block: [bl] };
+              }
+            },
             _ => {}
           }
         },
@@ -1613,15 +1623,17 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   ir::NdBlock { block: [bl] }
 }
 
-// The body's tail (by its syntax) as `q ?? [items]`, `q` a visible `vector<T>?` parameter and
-// the literal non-empty: the parameter, else -1.
+// The body's tail (by its syntax) as `q ?? [items]` or `q ?? cap`, `q` a visible `vector<T>?`
+// parameter and the fallback a non-empty literal or a captured vector: the parameter, else -1.
 pub fn coalesce_param_tail(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   if n < 0 {
     return -1;
   }
   match e.p.nodes[n] {
     SBin { op, l, r } => {
-      if op != "??" || !match e.p.nodes[r] { SVecLit { items } => len(items) > 0 && !(e.p.nodes[items[-1]!] is SRepeat), _ => false } {
+      lit_ok = match e.p.nodes[r] { SVecLit { items } => len(items) > 0 && !(e.p.nodes[items[-1]!] is SRepeat), _ => false };
+      cap_ok = match e.p.nodes[r] { SName { name: rn, member: rm } => rm == "" && len([for cc in e.captures if cc.name == rn && (el_types::base(cc.tp) is TyVector) { 1 }]) > 0, _ => false };
+      if op != "??" || (!lit_ok && !cap_ok) {
         return -1;
       }
       match e.p.nodes[l] {

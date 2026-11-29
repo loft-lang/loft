@@ -541,8 +541,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // …and a record value that borrows a variable the block defines — a read of a local borrows
   // that local (`parse_var`'s `depending`) — answers a copy in a fresh `__ref_p2_N`
-  // (`materialize_view_value`), so it outlives the block.
-  if context != "return from block" && len(l) > 0 && !(t is TyOptional) && el_types::base(t) is TyReference {
+  // (`materialize_view_value`), so it outlives the block (`@FR-F-Block`, loft#1722).
+  if context != "return from block" && len(l) > 0 && el_types::base(t) is TyReference {
     tv = match el_ir::unspan(l[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 };
     ls = el_types::deps(t);
     if tv >= 0 && !ls.contains(tv) {
@@ -556,21 +556,21 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         }
       }
     }
-    td = heap_def(t);
-    if defined && td >= 0 && tv >= 0 {
+    td = heap_def(el_types::base(t));
+    if defined && td >= 0 {
       rt = ir::TyReference { n: td, dep: [] };
       if e.first_pass {
         t = rt;
       } else {
         w = el_vars::work_ref_p2(vars, rt);
-        copy = el_ex_null::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt);
+        copy = if tv >= 0 { el_ex_null::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
         if copy != null {
           l[-1] = copy!;
           t = el_vars::tp(vars, w);
+        } else {
+          el::refuse(e, "a value block answering a record it builds from something other than a local");
         }
       }
-    } else if defined && td >= 0 {
-      el::refuse(e, "a value block answering a record it builds from something other than a local");
     }
   }
   // A value block whose tail is a text local the block defines answers a borrow of that local,
@@ -2576,7 +2576,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_slice = vars.slice_node;
   vars.slice_node = el_ex_vector::slice_target(e, rhs!);
   // A `+` chain of vectors bound to a plain local is built into it (`parse_append_vector`).
-  concat = match e.p.nodes[rhs!] { SBin { op: bo } => bo == "+", _ => false } && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar);
+  urhs = rhs!;
+  while e.p.nodes[urhs] is SParen {
+    match e.p.nodes[urhs] { SParen { e: upe } => if upe != null { urhs = upe!; } else { break; }, _ => {} }
+  }
+  concat = match e.p.nodes[urhs] { SBin { op: bo } => bo == "+", _ => false } && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar);
   if concat {
     vars.concat_dest = v;
   }

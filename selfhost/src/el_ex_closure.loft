@@ -740,7 +740,15 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // slot — a record, a shared vector, a cell — lets go of the store it is filled with again, so
   // the cascade skips it (`snapshot_keeps_refill`).
   snap = el_types::type_owns_hook(e, ir::TyReference { n: rd, dep: [] }, "OpDrop", []);
-  for c in caps {
+  ordered_caps: vector<el::Capture> = [];
+  for ra in el::def(e, rd).attributes {
+    for rc in caps {
+      if rc.name == ra.name {
+        ordered_caps += [rc];
+      }
+    }
+  }
+  for c in ordered_caps {
     cv = el_vars::var(vars, c.name);
     if cv < 0 || cv == vars.assign_target {
       continue;
@@ -774,7 +782,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
   }
   ops += [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])];
-  for c in caps {
+  for c in ordered_caps {
     a = attr_nr(el::def(e, rd), c.name);
     cv = el_vars::var(vars, c.name);
     if cv >= 0 {

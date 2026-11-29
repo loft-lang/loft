@@ -208,7 +208,12 @@ pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node)
   cw = el_vars::work_ref(vars, ct);
   if !e.first_pass {
     el_vars::set_var_type(vars, cw, ct);
-    if croot >= 0 {
+    borrows = croot >= 0 || match el_ir::unspan(elem) {
+      NdVar { n: bv } => el_types::base(el_vars::tp(vars, bv)) is TyRefVar,
+      NdCall { def_nr: bd } => el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable",
+      _ => false
+    };
+    if borrows {
       el_vars::set_skip_free(vars, cw, "unbox_tuple_from_dbref");
     }
   }
