@@ -103,6 +103,14 @@ pub struct LoopSpelling {
   pub prior: integer
 }
 
+pub struct KeyLoop {
+  pub lv: integer,
+  pub iter: integer,
+  pub coll: ir::Node,
+  pub on: integer,
+  pub rm_tp: integer
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -210,6 +218,7 @@ pub struct Vars {
   // `Iterator::value` of each open loop, beside `active_loops`: the vector a `for` walks, or
   // null for any other loop
   pub active_values: vector<ir::Node>,
+  pub key_loops: vector<KeyLoop> = [],
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
   // Set when an index read was trusted through a length local (`Parser::length_local_read`)
@@ -1112,6 +1121,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.whiles = 0;
   v.reversed = [];
   v.active_values = [];
+  v.key_loops = [];
   v.len_locals = [];
   v.loop_binds = [];
   v.nonzero = [];

@@ -736,12 +736,26 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       el_vars::in_use(vars, idx, true);
       return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: idx }, el_ir::unspan(coll), ir::NdInt { n: 0 }, ir::NdInt { n: row }]), ir::TyVoid);
     }
-    // (A walk of an ORDERED keyed local — `sorted`, `index` — removes through the walk's state:
+    // (`1272`: `#remove` inside a keyed range walk — cursor, collection, flags and store type
+    // come from `KeyLoop` recorded at `key_range_for`.)
+    kl_at = len(vars.key_loops) - 1;
+    while kl_at >= 0 && vars.key_loops[kl_at]!.lv != lv {
+      kl_at -= 1;
+    }
+    if kl_at >= 0 {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kl = vars.key_loops[kl_at]!;
+      el_vars::in_use(vars, kl.iter, true);
+      return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl.coll, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
+    }
+    // (A walk of an ORDERED keyed collection — `sorted`, `index` — removes through the walk's state:
     // `OpRemove(x#iter_state, c, <on>, <record>)`, `on` the walk's flags as `OpIterate` took
     // them.  A hash walks a scratch copy: not carried.)
-    kcv = match el_ir::unspan(coll) { NdVar { n: kcn } => kcn, _ => -1 };
-    kct = if kcv >= 0 { el_types::base(el_vars::tp(vars, kcv)) } else { ir::TyVoid };
-    if kcv >= 0 && !vars.reversed.contains(lv) && (kct is TySorted || kct is TyIndex) {
+    kcu = el_ir::unspan(coll);
+    kct = if !(kcu is NdNull) { el_types::base(el_ex_place::place_type(e, vars, kcu)) } else { ir::TyVoid };
+    if !(kcu is NdNull) && !vars.reversed.contains(lv) && (kct is TySorted || kct is TyIndex) {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -3246,10 +3260,6 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
   x = el_ir::unspan(v.code);
-  if !e.first_pass && branch_projects_call(e, x) {
-    el::refuse(e, "a record returned from a branch whose arm projects a field of a call's result");
-    return ex(ir::NdNull, ir::TyNever);
-  }
   // A `??` borrowing visible parameters alone is returned as that view (`MergeAttr`): the
   // signature borrows them, nothing is delivered into the buffer.
   // (Not one over a stored reference, `h.link ?? S { … }`: copied, `materialised_return`.)

@@ -547,6 +547,9 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (At the body's tail, before any arm settled the match, the function's declared vector
         // result is the expectation: `-> vector<integer> { match k { 0 => [], _ => [k] } }`.)
         eexp = expected;
+        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
+          eexp = el_types::without_deps(el_types::base(vars.arm_expect));
+        }
         if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_pattern::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {

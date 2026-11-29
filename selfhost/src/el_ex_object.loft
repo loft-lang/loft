@@ -2038,7 +2038,7 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       vars.bare_literal = node;
     }
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if el_ex_call::interpolation_target(e, hpt) >= 0 {
+    if el_ex_call::interpolation_target(e, hpt) >= 0 || (e.p.nodes[node] is SMatch && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
@@ -3429,12 +3429,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if name == "remove" && len(list) == 2 && el_types::base(x.tp) is TyVector {
-    return vector_remove(e, at, x, ex(list[1], types[1]));
+    return vector_remove(e, vars, at, x, ex(list[1], types[1]));
   }
   // (Through a link to a vector too: `v.remove(i)` on a `v: &vector<T>` removes from the vector
   // it names.)
   if name == "remove" && len(list) == 2 && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyVector && !(ri is TyOptional), _ => false } {
-    return vector_remove(e, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
+    return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
   if name == "reserve" && !own_reserve(e, types[0] ?? ir::TyVoid) {
     return reserve_call(e, list, types);
@@ -3614,7 +3614,7 @@ pub fn group_member(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-pub fn vector_remove(e: el::El, at: integer, x: Ex, i: Ex) -> Ex {
+pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) -> Ex {
   inner = match el_types::base(x.tp) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
   if el_types::holds_generator(e, inner, []) {
     el::refuse(e, "a `remove` of an element holding a generator");
@@ -3627,16 +3627,42 @@ pub fn vector_remove(e: el::El, at: integer, x: Ex, i: Ex) -> Ex {
   if e.first_pass {
     return ex(ir::NdNull, ir::TyBoolean);
   }
-  // A vector that is a member of a linked collection group also unlinks the element from the
-  // group's keyed members (`group_elem_remove`): not carried.
-  if group_member(e, x.code) {
-    el::refuse(e, "a `remove` from a vector member of a linked collection group");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
   et = el_schema::content_type(e, inner);
   if et < 0 {
     el::refuse(e, "a `remove` from a vector of this element type: {type_kind(inner)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
+  // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
+  if group_member(e, x.code) {
+    coll = el_ir::unspan(x.code);
+    site = keyed_field_site(e, vars, coll);
+    if site == null {
+      el::refuse(e, "a `remove` from a vector member of a linked collection group");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    members = keyed_group_members(e, site!.tp, site!.off);
+    ops: vector<ir::Node> = [];
+    idx_val = i.code;
+    if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
+      idx_tmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));
+      el_vars::set_defined(vars, idx_tmp);
+      ops += [el_ir::v_set(idx_tmp, i.code)];
+      idx_val = ir::NdVar { n: idx_tmp };
+    }
+    rroot = place_root(e, coll);
+    gdeps = if len(el_types::deps(x.tp)) > 0 { el_types::deps(x.tp) } else if rroot >= 0 { [rroot] } else { [] };
+    found = el_vars::work_ref(vars, el_types::with_deps(el_types::base(inner), gdeps));
+    el_vars::mark_inline(vars, found, "group_elem_write");
+    el_vars::set_skip_free(vars, found, "group_elem_write");
+    ops += [el_ir::v_set(found, el_ir::cl(e, "OpVectorRef", [coll, idx_val]))];
+    for m in members {
+      if m.off != site!.off {
+        ops += [el_ir::cl(e, "OpHashRemove", [keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+      }
+    }
+    ops += [el_ir::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
+    return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
   }
   ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::cl(e, "OpRemoveVector", [x.code, ir::NdInt { n: et }, i.code]) }, ir::TyBoolean)
 }
@@ -3999,6 +4025,15 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
     TySingle => scalar_stored_size(e, t),
     TyText { dep: _ } => scalar_stored_size(e, t),
     TyEnum { n: _, is_ref } => if is_ref { -1 } else { scalar_stored_size(e, t) },
+    TyOptional { inner } => {
+      nw = match inner { TyInteger { spec } => el_types::nullable_width(spec), _ => 0 };
+      if nw > 0 {
+        nw
+      } else {
+        inner_s = elem_stride(e, inner);
+        inner_s
+      }
+    },
     _ => -1
   }
 }

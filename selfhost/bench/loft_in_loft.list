@@ -65,6 +65,7 @@ loft-suite/rules/calls/F-Ret/2443-a-record-copied-out-of-a-kept-buffer-releases-
 loft-suite/rules/calls/F-Ret/2525-a-tail-after-an-early-return-of-a-local-delivers-its-own-value.loft
 loft-suite/rules/calls/F-Ret/2585-a-parameters-element-answered-as-a-tail-is-the-callers-copy.loft
 loft-suite/rules/calls/F-Ret/2585b-a-nullable-answer-viewing-an-argument-is-the-callers-copy.loft
+loft-suite/rules/calls/F-Ret/a-container-temporary-of-another-type-is-not-the-return-buffer.loft
 loft-suite/rules/calls/F-Surface/2331-a-librarys-own-function-below-its-call-wins-over-the-stdlib.loft
 loft-suite/rules/calls/F-Surface/a-pub-item-is-reached-by-either-spelling.loft
 loft-suite/rules/closures/L-Apply/a-fn-field-read-off-a-call-runs-the-call-once.loft
@@ -99,6 +100,7 @@ loft-suite/rules/collections/Col-RemoveDense/a-removal-through-a-reference-param
 loft-suite/rules/collections/Col-Trie/2241-a-key-ending-in-nul-bytes-is-its-own-key.loft
 loft-suite/rules/collections/Slice-Value/1164-a-parenthesised-slice-keeps-its-arithmetic-bound.loft
 loft-suite/rules/collections/Slice-Value/a-character-cursor-lexer-slices-its-tokens-from-the-source.loft
+loft-suite/rules/collections/Slice-Value/a-negative-slice-bound-counts-from-the-end.loft
 loft-suite/rules/collections/Slice-Value/a-slice-as-a-block-tail-is-a-fresh-vector.loft
 loft-suite/rules/collections/Slice-Value/a-slice-as-a-literal-element-is-a-fresh-vector.loft
 loft-suite/rules/concurrency/C-Det/1917-a-par-worker-reads-a-vector-constant.loft
@@ -178,6 +180,7 @@ loft-suite/rules/heap/H-NewRec/a-recursive-enum-builds-its-vector-children-in-on
 loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
+loft-suite/rules/heap/H-Stride/a-narrow-vector-element-keeps-its-width-in-every-operation.loft
 loft-suite/rules/interfaces/G-Key/1622-a-drop-cascade-key-names-the-variants-enum.loft
 loft-suite/rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft
 loft-suite/rules/interfaces/G-Mono/1881-a-recursive-generic-hands-back-what-its-sites-do.loft
@@ -254,6 +257,7 @@ loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-o
 loft-suite/rules/operators/Op-Conv/513-first-grade-conversions.loft
 loft-suite/rules/operators/Op-Def/every-user-type-of-this-source-may-be-an-operators-self.loft
 loft-suite/rules/operators/Op-Eq/equality-is-structural-at-every-depth-and-no-type-defines-it.loft
+loft-suite/rules/operators/Op-Fold/operator-next-to-text-and-to-type-drive-for-format-and-as.loft
 loft-suite/rules/operators/Op-Left/an-operator-picks-the-left-types-member-by-the-right-operand-as-a-call-does.loft
 loft-suite/rules/operators/Op-Name/an-operator-definition-is-also-an-ordinary-method.loft
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
@@ -316,6 +320,7 @@ loft-suite/rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-
 loft-suite/rules/ownership/O-ViewField/every-path-to-an-exit-names-the-element-it-appended.loft
 loft-suite/rules/ownership/O-Witness/1464-a-capture-built-in-a-branch-is-released-on-the-path-that-skips-it.loft
 loft-suite/rules/ownership/O-Witness/1510-a-mixed-own-view-locals-record-hooks-once.loft
+loft-suite/rules/ownership/O-Witness/2290-a-rebound-local-releases-a-branch-joined-call-result.loft
 loft-suite/rules/ownership/O-Witness/2333-a-witnessed-local-reassigned-from-a-call-returning-its-argument-copies.loft
 loft-suite/rules/ownership/O-Witness/2443-a-witnessed-locals-view-keeps-its-base-alive.loft
 loft-suite/rules/ownership/O-Witness/2669-a-discharged-rebind-from-a-call-that-may-answer-it-releases-the-old-record.loft
@@ -649,6 +654,7 @@ tests/scripts/158-bounded-sum.loft
 tests/scripts/158-copy-in-place.loft
 tests/scripts/158-enum-record.loft
 tests/scripts/158-heap-discharge-buffer.loft
+tests/scripts/158-iteration-base.loft
 tests/scripts/158-join-read.loft
 tests/scripts/158-keyed-length-reader.loft
 tests/scripts/158-leaving-free.loft
@@ -697,6 +703,7 @@ tests/scripts/2177-a-malformed-image-answers-every-paged-load.loft
 tests/scripts/2178-a-paged-load-relocates-an-enum-variants-payload.loft
 tests/scripts/22-threading.loft
 tests/scripts/2207-a-tail-self-call-on-a-part-of-an-enum-parameter-jumps.loft
+tests/scripts/2208-a-tail-self-call-inside-a-nested-match-arm-jumps.loft
 tests/scripts/2213-a-never-returning-default-tests-a-struct-enum-by-its-discriminant.loft
 tests/scripts/2217-a-c-call-reads-a-scalar-argument-at-its-own-width.loft
 tests/scripts/2225-a-text-if-is-one-value-wherever-it-goes.loft

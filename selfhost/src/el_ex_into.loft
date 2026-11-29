@@ -1177,18 +1177,18 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             },
             _ => {}
           }
-          // (A variant holding a vector of its own enum — a recursive one — is built apart, in a
-          // work ref, and copied into the field: not carried, refused by name.)
-          recursive = false;
+          // (`primed_reads_place`, loft#2208: a variant literal holding a non-empty vector literal
+          // of its own enum builds in place inside a compiler-generated element, and declines to a
+          // `__ref_p2_N` + `OpCopyRecord` inside a user-named record destination.)
+          rec_vecs = 0;
           if vd >= 0 && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == sed {
             for va in el::def(e, vd).attributes {
               if match el_types::base(va.typedef[0] ?? ir::TyVoid) { TyVector { inner: vi } => el_types::struct_enum_def(vi) == sed, _ => false } {
-                // …given a literal with items (a local or an empty literal is written in place).
                 for sf in sub {
                   match e.p.nodes[sf] {
                     SFieldInit { name: sfn, e: sfe } => {
                       if sfn == va.name && sfe != null && match e.p.nodes[sfe!] { SVecLit { items: svi } => len(svi) > 0, _ => false } {
-                        recursive = true;
+                        rec_vecs += 1;
                       }
                     },
                     _ => {}
@@ -1197,9 +1197,26 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
               }
             }
           }
-          if recursive {
-            el::refuse(e, "a struct-enum field given a variant literal whose vector of its own enum is a literal with items");
-            return null;
+          rroot0 = el_ex_base::place_root(e, r);
+          if rec_vecs > 0 && !e.first_pass && rroot0 >= 0 && rroot0 < len(vars.vars) && !el_vars::is_compiler_generated(vars, rroot0) {
+            pos = ir::NdInt { n: field_position(e, d, fname) };
+            kt = ir::NdInt { n: el::def(e, sed).known_type };
+            list += [el_ir::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
+            literal_route(e, fe!, "literal_into_place=apart(decline_place:primed_reads_place)");
+            rvk = 0;
+            while rvk < rec_vecs {
+              lat = el_vars::create_unique(vars, "elm", ir::TyReference { n: sed, dep: [] });
+              el_vars::mark_inline(vars, lat, "unique_elm_var");
+              el_vars::set_skip_free(vars, lat, "parse_vector_inner");
+              rvk += 1;
+            }
+            lx = el_ex_assign::expression(e, vars, fe!);
+            if el_types::is_unknown(lx.tp) {
+              return null;
+            }
+            list += [el_ir::cl(e, "OpCopyRecord", [lx.code, el_ir::cl(e, "OpGetField", [r, pos, kt]), kt])];
+            found += [fname];
+            continue;
           }
           if vd < 0 || el::def(e, vd).def_type != el::DT_ENUM_VALUE || el::def(e, vd).parent != sed {
             // Any other value: the field's tag zeroed, then a value of the enum copied into the

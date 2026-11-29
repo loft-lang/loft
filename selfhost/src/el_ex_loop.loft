@@ -954,7 +954,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });
   built = comprehension_into(e, vars, v, n, as_value: true);
-  vt = el_vars::tp(vars, v);
+  vt = if !(built.tp is TyVoid) { built.tp } else { el_vars::tp(vars, v) };
   if e.first_pass || len(e.refused) > 0 {
     return ex(ir::NdNull, vt);
   }
@@ -1021,7 +1021,9 @@ pub struct KeyRange {
   // range `k1..=k1`, its step block named "Partial key match".
   pub partial: boolean = false,
   // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
-  pub pre: vector<ir::Node> = []
+  pub pre: vector<ir::Node> = [],
+  // The store type `OpRemove` takes inside a key range walk (`1272`).
+  pub rm_tp: integer = 0
 }
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
@@ -1227,7 +1229,8 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   args += from;
   args += [ir::NdInt { n: len(to) }];
   args += to;
-  KeyRange { iter: it, start: el_ir::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial }
+  rm_tp = if (ct is TyIndex) { known } else { el::def(e, el_d).known_type };
+  KeyRange { iter: it, start: el_ir::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp }
 }
 
 pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
@@ -1245,10 +1248,12 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
+  vars.key_loops += [el_vars::KeyLoop { lv: lv, iter: kr.iter, coll: kr.coll, on: kr.on, rm_tp: kr.rm_tp }];
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
+  vars.key_loops = vars.key_loops[..-1];
   if cnt >= 0 {
     el::refuse(e, "a key range walk whose body asks its loop's `#count` or `#first`");
     return ex(ir::NdNull, ir::TyVoid);
@@ -1574,7 +1579,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if v >= 0 && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if in_t is TyText || made_vec { b.tp } else { rec_t }, dep: [] }) {
+  elem_tp = if in_t is TyText || made_vec { b.tp } else { rec_t };
+  if v >= 0 && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && (in_t is TyText) { in_t } else { elem_tp }, dep: [] }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1589,7 +1595,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   rows = if v >= 0 && made_tup { el_ex_base::tuple_vector_rows(e, in_t, n, vars.annotated.contains(v)) } else if v >= 0 { vector_rows(e, in_t, n, false) } else { field_rows(dest) };
   if e.first_pass {
-    return ex(ir::NdNull, ir::TyVoid);
+    return ex(ir::NdNull, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   if v >= 0 && !made_tup {
     el_ex_pattern::vector_of(e, in_t);
@@ -1765,11 +1771,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, value)),
       el_ir::cl(e, "OpAppendCopy", [dest, count.code, ir::NdInt { n: r.vec_known }])
     ];
-    return ex(ir::NdInsert { items: items }, ir::TyVoid);
+    return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   // `try_const_unroll_comprehension`: a constant empty range builds the empty vector, no loop.
   if ranged && rw!.empty {
-    return ex(ir::NdInsert { items: items }, ir::TyVoid);
+    return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   // (A field's build keeps a range start of more than one statement as a group of its own,
   // as the value form does.)
@@ -1782,7 +1788,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if snap {
     items += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];
   }
-  ex(ir::NdInsert { items: items }, ir::TyVoid)
+  ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid })
 }
 
 // A block whose one statement is a constant (`const_eval` answers it): the body a constant fill

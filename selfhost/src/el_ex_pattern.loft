@@ -803,7 +803,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   r = rows!;
   // (A narrow element's temp is typed as Rust's `ref(integer)`: the width names no definition.)
-  enr = if match vt_inner { TyInteger { spec: nsp2 } => el_types::narrow_width(nsp2) > 0, _ => false } { el::def_nr(e, "integer") } else { el::def_nr(e, nm) };
+  enr = if el_types::base(vt_inner) is TyInteger { el::def_nr(e, "integer") } else { el::def_nr(e, nm) };
   ev = el_vars::create_unique(vars, "elm", ir::TyReference { n: enr, dep: [rv] });
   // A record element is a view of the subject's element (`Vector Index`'s dep on the vector).
   record = proj == null && (sed >= 0 || psd >= 0);
@@ -817,6 +817,11 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   el_vars::set_var_type(vars, ev, ir::TyReference { n: enr, dep: [if in_buffer { rv } else { db }] });
   w = ir::NdVar { n: ev };
+  narrow_elem = match vt_inner {
+    TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp),
+    TyOptional { inner: noi } => match noi { TyInteger { spec: nsp3 } => el_types::narrow_width(nsp3) > 0, _ => false },
+    _ => false
+  };
   body = [
     el_ir::v_set(fv, read),
     el_ir::v_set(ev, el_ir::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
@@ -824,7 +829,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     if record {
       place = if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
       el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, el_ir::cl(e, "OpGetField", [w, ir::NdInt { n: 0 }, ir::NdInt { n: place }]), ir::NdInt { n: place }])
-    } else if match vt_inner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false } {
+    } else if narrow_elem {
       // (A narrow element is written with its width's setter at its range's start.)
       elem_write(e, vt_inner, w, ir::NdVar { n: fv })
     } else {
