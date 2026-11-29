@@ -23,7 +23,7 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>mesh3d source</h1>
 <article>
-<p><a href="lib-mesh3d.html">← mesh3d</a> · <a href="lib-mesh3d-api.html">API reference</a> · version 0.1.5</p>
+<p><a href="lib-mesh3d.html">← mesh3d</a> · <a href="lib-mesh3d-api.html">API reference</a> · version 0.1.6</p>
 <p class="lib-legend">8 file(s), 1157 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
@@ -234,20 +234,20 @@
 <span id="src-math-loft-L142"><span class="cm">// Multiply two 4x4 matrices (A * B). Result = A applied after B.</span></span>
 <span id="src-math-loft-L143"><span class="cm">// Example: @MSH-004</span></span>
 <span id="src-math-loft-L144"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_mul</span>(ma: const <span class="en">Mat4</span>, mb: const <span class="en">Mat4</span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L145">  mul_r = <span class="en">Mat4</span> { m: [</span>
+<span id="src-math-loft-L145">  r = <span class="en">Mat4</span> { m: [</span>
 <span id="src-math-loft-L146">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
 <span id="src-math-loft-L147">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span></span>
 <span id="src-math-loft-L148">  ] };</span>
-<span id="src-math-loft-L149">  <span class="kw">for</span> mul_col <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-math-loft-L150">    <span class="kw">for</span> mul_row <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-math-loft-L151">      mul_sum = <span class="nm">0.0</span>;</span>
-<span id="src-math-loft-L152">      <span class="kw">for</span> mul_k <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-math-loft-L153">        mul_sum += ma.m[mul_k * <span class="nm">4</span> + mul_row] * mb.m[mul_col * <span class="nm">4</span> + mul_k];</span>
+<span id="src-math-loft-L149">  <span class="kw">for</span> col <span class="kw">in</span> <span class="nm">0..4</span> {</span>
+<span id="src-math-loft-L150">    <span class="kw">for</span> row <span class="kw">in</span> <span class="nm">0..4</span> {</span>
+<span id="src-math-loft-L151">      sum = <span class="nm">0.0</span>;</span>
+<span id="src-math-loft-L152">      <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">0..4</span> {</span>
+<span id="src-math-loft-L153">        sum += ma.m[k * <span class="nm">4</span> + row] * mb.m[col * <span class="nm">4</span> + k];</span>
 <span id="src-math-loft-L154">      }</span>
-<span id="src-math-loft-L155">      mul_r.m[mul_col * <span class="nm">4</span> + mul_row] = mul_sum;</span>
+<span id="src-math-loft-L155">      r.m[col * <span class="nm">4</span> + row] = sum;</span>
 <span id="src-math-loft-L156">    }</span>
 <span id="src-math-loft-L157">  }</span>
-<span id="src-math-loft-L158">  mul_r</span>
+<span id="src-math-loft-L158">  r</span>
 <span id="src-math-loft-L159">}</span>
 <span id="src-math-loft-L160"></span>
 <span id="src-math-loft-L161"><span class="cm">// Transform a Vec3 by a Mat4 (as a point, w=1).</span></span>
@@ -263,10 +263,10 @@
 <span id="src-math-loft-L171"><span class="cm">// Perspective projection matrix.</span></span>
 <span id="src-math-loft-L172"><span class="cm">// fov_y = vertical field of view in radians, aspect = width/height.</span></span>
 <span id="src-math-loft-L173"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_perspective</span>(fov_y: <span class="ty"><a href="stdlib-types.html">float</a></span>, aspect: <span class="ty"><a href="stdlib-types.html">float</a></span>, near: <span class="ty"><a href="stdlib-types.html">float</a></span>, far: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L174">  per_f = <span class="nm">1.0</span> / <span class="fn-call"><a href="stdlib-math.html">tan</a></span>(fov_y / <span class="nm">2.0</span>) ?? <span class="nm">0.0</span>;</span>
+<span id="src-math-loft-L174">  f = <span class="nm">1.0</span> / <span class="fn-call"><a href="stdlib-math.html">tan</a></span>(fov_y / <span class="nm">2.0</span>) ?? <span class="nm">0.0</span>;</span>
 <span id="src-math-loft-L175">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L176">    per_f / aspect ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L177">    <span class="nm">0.0</span>, per_f, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L176">    f / aspect ?? <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L177">    <span class="nm">0.0</span>, f, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
 <span id="src-math-loft-L178">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, (far + near) / (near - far) ?? <span class="nm">0.0</span>, -<span class="nm">1.0</span>,</span>
 <span id="src-math-loft-L179">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, (<span class="nm">2.0</span> * far * near) / (near - far) ?? <span class="nm">0.0</span>, <span class="nm">0.0</span></span>
 <span id="src-math-loft-L180">  ] }</span>
@@ -275,38 +275,38 @@
 <span id="src-math-loft-L183"><span class="cm">// View matrix looking from eye towards target with up direction.</span></span>
 <span id="src-math-loft-L184"><span class="cm">// Example: @MSH-005</span></span>
 <span id="src-math-loft-L185"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_look_at</span>(eye: const <span class="en">Vec3</span>, target: const <span class="en">Vec3</span>, up: const <span class="en">Vec3</span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L186">  la_f = <span class="fn-call">normalize3</span>(<span class="fn-call">sub3</span>(target, eye));</span>
-<span id="src-math-loft-L187">  la_s = <span class="fn-call">normalize3</span>(<span class="fn-call">cross</span>(la_f, up));</span>
-<span id="src-math-loft-L188">  la_u = <span class="fn-call">cross</span>(la_s, la_f);</span>
+<span id="src-math-loft-L186">  f = <span class="fn-call">normalize3</span>(<span class="fn-call">sub3</span>(target, eye));</span>
+<span id="src-math-loft-L187">  s = <span class="fn-call">normalize3</span>(<span class="fn-call">cross</span>(f, up));</span>
+<span id="src-math-loft-L188">  u = <span class="fn-call">cross</span>(s, f);</span>
 <span id="src-math-loft-L189">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L190">    la_s.x,  la_u.x,  -la_f.x, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L191">    la_s.y,  la_u.y,  -la_f.y, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L192">    la_s.z,  la_u.z,  -la_f.z, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L193">    -<span class="fn-call">dot3</span>(la_s, eye), -<span class="fn-call">dot3</span>(la_u, eye), <span class="fn-call">dot3</span>(la_f, eye), <span class="nm">1.0</span></span>
+<span id="src-math-loft-L190">    s.x,  u.x,  -f.x, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L191">    s.y,  u.y,  -f.y, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L192">    s.z,  u.z,  -f.z, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L193">    -<span class="fn-call">dot3</span>(s, eye), -<span class="fn-call">dot3</span>(u, eye), <span class="fn-call">dot3</span>(f, eye), <span class="nm">1.0</span></span>
 <span id="src-math-loft-L194">  ] }</span>
 <span id="src-math-loft-L195">}</span>
 <span id="src-math-loft-L196"></span>
 <span id="src-math-loft-L197"><span class="cm">// Rotation around the Y axis by angle radians.</span></span>
 <span id="src-math-loft-L198"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_y</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L199">  ry_c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
-<span id="src-math-loft-L200">  ry_s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
+<span id="src-math-loft-L199">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
+<span id="src-math-loft-L200">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
 <span id="src-math-loft-L201">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L202">    ry_c,  <span class="nm">0.0</span>, ry_s, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L203">    <span class="nm">0.0</span>,   <span class="nm">1.0</span>, <span class="nm">0.0</span>,  <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L204">    -ry_s, <span class="nm">0.0</span>, ry_c, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L205">    <span class="nm">0.0</span>,   <span class="nm">0.0</span>, <span class="nm">0.0</span>,  <span class="nm">1.0</span></span>
+<span id="src-math-loft-L202">    c,  <span class="nm">0.0</span>, s, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L203">    <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L204">    -s, <span class="nm">0.0</span>, c, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L205">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
 <span id="src-math-loft-L206">  ] }</span>
 <span id="src-math-loft-L207">}</span>
 <span id="src-math-loft-L208"></span>
 <span id="src-math-loft-L209"><span class="cm">// Rotation around the X axis by angle radians.</span></span>
 <span id="src-math-loft-L210"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_rotate_x</span>(angle: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L211">  rx_c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
-<span id="src-math-loft-L212">  rx_s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
+<span id="src-math-loft-L211">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(angle);</span>
+<span id="src-math-loft-L212">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(angle);</span>
 <span id="src-math-loft-L213">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L214">    <span class="nm">1.0</span>, <span class="nm">0.0</span>,   <span class="nm">0.0</span>,  <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L215">    <span class="nm">0.0</span>, rx_c, -rx_s, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L216">    <span class="nm">0.0</span>, rx_s,  rx_c, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L217">    <span class="nm">0.0</span>, <span class="nm">0.0</span>,   <span class="nm">0.0</span>,  <span class="nm">1.0</span></span>
+<span id="src-math-loft-L214">    <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L215">    <span class="nm">0.0</span>, c,  -s,   <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L216">    <span class="nm">0.0</span>, s,   c,   <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L217">    <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span></span>
 <span id="src-math-loft-L218">  ] }</span>
 <span id="src-math-loft-L219">}</span>
 <span id="src-math-loft-L220"></span>
@@ -324,13 +324,13 @@
 <span id="src-math-loft-L232"><span class="cm">// Combined translate + rotate_y + scale in one call.</span></span>
 <span id="src-math-loft-L233"><span class="cm">// Example: @MSH-004</span></span>
 <span id="src-math-loft-L234"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mat4_trs</span>(tx: <span class="ty"><a href="stdlib-types.html">float</a></span>, ty: <span class="ty"><a href="stdlib-types.html">float</a></span>, tz: <span class="ty"><a href="stdlib-types.html">float</a></span>, ry: <span class="ty"><a href="stdlib-types.html">float</a></span>, sx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sy: <span class="ty"><a href="stdlib-types.html">float</a></span>, sz: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Mat4</span> {</span>
-<span id="src-math-loft-L235">  trs_c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(ry);</span>
-<span id="src-math-loft-L236">  trs_s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(ry);</span>
+<span id="src-math-loft-L235">  c = <span class="bi"><a href="stdlib-math.html">cos</a></span>(ry);</span>
+<span id="src-math-loft-L236">  s = <span class="bi"><a href="stdlib-math.html">sin</a></span>(ry);</span>
 <span id="src-math-loft-L237">  <span class="en">Mat4</span> { m: [</span>
-<span id="src-math-loft-L238">    trs_c * sx, <span class="nm">0.0</span>,     trs_s * sx, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L239">    <span class="nm">0.0</span>,        sy,      <span class="nm">0.0</span>,        <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L240">    -trs_s * sz, <span class="nm">0.0</span>,    trs_c * sz, <span class="nm">0.0</span>,</span>
-<span id="src-math-loft-L241">    tx,         ty,      tz,         <span class="nm">1.0</span></span>
+<span id="src-math-loft-L238">    c * sx,  <span class="nm">0.0</span>, s * sx, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L239">    <span class="nm">0.0</span>,     sy,  <span class="nm">0.0</span>,    <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L240">    -s * sz, <span class="nm">0.0</span>, c * sz, <span class="nm">0.0</span>,</span>
+<span id="src-math-loft-L241">    tx,      ty,  tz,     <span class="nm">1.0</span></span>
 <span id="src-math-loft-L242">  ] }</span>
 <span id="src-math-loft-L243">}</span>
 </code></pre>
@@ -508,34 +508,34 @@
 <span id="src-mesh-loft-L171"><span class="cm">// Returns the flat buffer suitable for gl_upload_vertices(data, 8).</span></span>
 <span id="src-mesh-loft-L172"><span class="cm">// Example: @MSH-002</span></span>
 <span id="src-mesh-loft-L173"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mesh_to_floats_uv</span>(mu: const <span class="en">Mesh</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; {</span>
-<span id="src-mesh-loft-L174">  mu_buf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
-<span id="src-mesh-loft-L175">  <span class="kw">for</span> mu_tri <span class="kw">in</span> mu.triangles {</span>
-<span id="src-mesh-loft-L176">    <span class="kw">for</span> mu_idx <span class="kw">in</span> [mu_tri.a, mu_tri.b, mu_tri.c] {</span>
-<span id="src-mesh-loft-L177">      mu_v = mu.vertices[mu_idx];</span>
-<span id="src-mesh-loft-L178">      <span class="kw">if</span> mu_v != <span class="kw">null</span> {</span>
-<span id="src-mesh-loft-L179">        mu_buf += [mu_v.pos.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mu_v.pos.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mu_v.pos.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
-<span id="src-mesh-loft-L180">        mu_buf += [mu_v.normal.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mu_v.normal.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mu_v.normal.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
-<span id="src-mesh-loft-L181">        mu_buf += [mu_v.uv.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mu_v.uv.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
+<span id="src-mesh-loft-L174">  buf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
+<span id="src-mesh-loft-L175">  <span class="kw">for</span> tri <span class="kw">in</span> mu.triangles {</span>
+<span id="src-mesh-loft-L176">    <span class="kw">for</span> idx <span class="kw">in</span> [tri.a, tri.b, tri.c] {</span>
+<span id="src-mesh-loft-L177">      v = mu.vertices[idx];</span>
+<span id="src-mesh-loft-L178">      <span class="kw">if</span> v != <span class="kw">null</span> {</span>
+<span id="src-mesh-loft-L179">        buf += [v.pos.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.pos.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.pos.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
+<span id="src-mesh-loft-L180">        buf += [v.normal.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.normal.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.normal.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
+<span id="src-mesh-loft-L181">        buf += [v.uv.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.uv.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
 <span id="src-mesh-loft-L182">      }</span>
 <span id="src-mesh-loft-L183">    }</span>
 <span id="src-mesh-loft-L184">  }</span>
-<span id="src-mesh-loft-L185">  mu_buf</span>
+<span id="src-mesh-loft-L185">  buf</span>
 <span id="src-mesh-loft-L186">}</span>
 <span id="src-mesh-loft-L187"></span>
 <span id="src-mesh-loft-L188"><span class="cm">// Flatten a mesh to a vector&lt;single&gt; for GL upload.</span></span>
 <span id="src-mesh-loft-L189"><span class="cm">// Example: @MSH-002</span></span>
 <span id="src-mesh-loft-L190"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">mesh_to_floats</span>(mf: const <span class="en">Mesh</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; {</span>
-<span id="src-mesh-loft-L191">  mf_buf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
-<span id="src-mesh-loft-L192">  <span class="kw">for</span> mf_tri <span class="kw">in</span> mf.triangles {</span>
-<span id="src-mesh-loft-L193">    <span class="kw">for</span> mf_idx <span class="kw">in</span> [mf_tri.a, mf_tri.b, mf_tri.c] {</span>
-<span id="src-mesh-loft-L194">      mf_v = mf.vertices[mf_idx];</span>
-<span id="src-mesh-loft-L195">      <span class="kw">if</span> mf_v != <span class="kw">null</span> {</span>
-<span id="src-mesh-loft-L196">        mf_buf += [mf_v.pos.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mf_v.pos.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mf_v.pos.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
-<span id="src-mesh-loft-L197">        mf_buf += [mf_v.normal.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mf_v.normal.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, mf_v.normal.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
+<span id="src-mesh-loft-L191">  buf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [];</span>
+<span id="src-mesh-loft-L192">  <span class="kw">for</span> tri <span class="kw">in</span> mf.triangles {</span>
+<span id="src-mesh-loft-L193">    <span class="kw">for</span> idx <span class="kw">in</span> [tri.a, tri.b, tri.c] {</span>
+<span id="src-mesh-loft-L194">      v = mf.vertices[idx];</span>
+<span id="src-mesh-loft-L195">      <span class="kw">if</span> v != <span class="kw">null</span> {</span>
+<span id="src-mesh-loft-L196">        buf += [v.pos.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.pos.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.pos.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
+<span id="src-mesh-loft-L197">        buf += [v.normal.x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.normal.y <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>, v.normal.z <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">single</a></span>];</span>
 <span id="src-mesh-loft-L198">      }</span>
 <span id="src-mesh-loft-L199">    }</span>
 <span id="src-mesh-loft-L200">  }</span>
-<span id="src-mesh-loft-L201">  mf_buf</span>
+<span id="src-mesh-loft-L201">  buf</span>
 <span id="src-mesh-loft-L202">}</span>
 </code></pre>
 <h2 id="src-mesh3d-loft">src/mesh3d.loft</h2>

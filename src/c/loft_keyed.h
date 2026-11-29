@@ -986,15 +986,22 @@ static loft_ref loft_ref_from_child_rec(loft_cx *cx, loft_ref f) {
     return r;
 }
 
-/* @PLN219 slot cells (keys::SLOT_FIELD_BIT): a `&S` parameter whose `S` is held out of line points
- * at a cell holding a view, or the address of an out-of-line field with this bit in its position. */
+/* @PLN219 slot cells (keys::SLOT_FIELD_BIT, `@FR-B-RefType-Return`, `@FR-B-OutOfLine`): a `&S`
+ * parameter whose `S` is held out of line points at a cell holding a view, or the address of an
+ * out-of-line field with this bit in its position (including `{ 0xFFFF, 0xFFFFFFFFu,
+ * 0x80000000u | LOFT_SLOT_FIELD_BIT, 0 }` for an absent host / `null` slot-return exit). */
 #define LOFT_SLOT_FIELD_BIT 0x40000000u
 static inline int loft_slot_is_field(loft_cx *cx, loft_ref c) {
-    return c.store_nr != 0xFFFF && (c.pos & LOFT_SLOT_FIELD_BIT) != 0;
+    (void) cx;
+    return (c.pos & LOFT_SLOT_FIELD_BIT) != 0;
 }
-/* OpSlotTag (keys::slot_tag): the cell content naming field `f`; null for an absent field. */
+/* OpSlotTag (keys::slot_tag): the cell content naming field `f`; tagged absent sentinel for null host. */
 static inline loft_ref loft_slot_tag(loft_cx *cx, loft_ref f) {
-    if (f.store_nr == 0xFFFF || f.rec == 0) return loft_ref_null(cx);
+    (void) cx;
+    if (f.store_nr == 0xFFFF || f.rec == 0) {
+        loft_ref absent = { 0xFFFF, 0xFFFFFFFFu, 0x80000000u | LOFT_SLOT_FIELD_BIT, 0 };
+        return absent;
+    }
     f.pos |= LOFT_SLOT_FIELD_BIT;
     return f;
 }

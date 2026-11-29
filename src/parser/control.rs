@@ -3338,6 +3338,7 @@ impl Parser {
                 {
                     let t_nr = *tmp;
                     bl.operators[n - 1] = self.cl("OpVarRef", &[Value::Var(t_nr)]);
+                    bl.result = self.vars.tp(t_nr).clone();
                     bl.name = "place_ref_ret";
                 }
             }
@@ -3557,7 +3558,21 @@ impl Parser {
             self.data.definitions[self.context as usize].returned = updated_ret;
         }
 
-        if has_ool_leaf && !has_non_ool_leaf && !had_error {
+        if self.data.is_slot_place_return(self.context) && !had_error {
+            let expected = self.data.def(self.context).returned().clone();
+            for op in l.iter_mut() {
+                self.lower_slot_in_returns(op, &expected);
+            }
+            if !matches!(tail_tp.base(), Type::Void | Type::Never)
+                && let Some(last) = l
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                && !matches!(last.unspan(), Value::Return(_))
+            {
+                self.lower_slot_return_leaf(last, &expected);
+            }
+        } else if has_ool_leaf && !has_non_ool_leaf && !had_error {
             self.data.definitions[self.context as usize].returned_ref_ool = true;
             let null_sentinel = self.cl("OpNullRefSentinel", &[]);
             for op in l.iter_mut() {
@@ -3652,7 +3667,18 @@ impl Parser {
                         inner_env.push((*v, (**rhs).clone()));
                     }
                 }
-                if let Some(tail) = bl
+                if let Some(inner) = Value::place_ref_call_inner(val) {
+                    self.check_place_return_value(
+                        inner,
+                        &inner_env,
+                        at,
+                        depth + 1,
+                        param_roots,
+                        has_ool_leaf,
+                        has_non_ool_leaf,
+                        had_error,
+                    );
+                } else if let Some(tail) = bl
                     .operators
                     .iter()
                     .rev()
@@ -3719,6 +3745,11 @@ impl Parser {
                     // Local view/link returned: mark it `set_amp_link` so reshape refusals guard
                     // it, and trace its bound RHS to verify it aliases a parameter place.
                     self.vars.set_amp_link(*v);
+                    if self.first_pass {
+                        self.slot_links
+                            .note(self.context, *v, self.vars.name(*v))
+                            .passed = true;
+                    }
                     self.check_place_return_value(
                         rhs,
                         env,
@@ -3862,6 +3893,10 @@ impl Parser {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "traces place roots across vars, calls, fn-refs, and blocks"
+    )]
     fn resolve_place_leaf_root(
         &mut self,
         leaf: &Value,
@@ -3921,6 +3956,7 @@ impl Parser {
                         "OpVectorRef"
                             | "OpVectorRefNullable"
                             | "OpRefFromChildRec"
+                            | "OpSlotTag"
                             | "OpVarRef"
                             | "OpCreateStack"
                     );
@@ -3951,21 +3987,127 @@ impl Parser {
                     PlaceRoot::NotAPlace
                 }
             }
-            Value::Block(bl) => bl
-                .operators
-                .iter()
-                .rev()
-                .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                .map_or(PlaceRoot::NotAPlace, |tail| {
-                    let mut inner_env = env.to_vec();
-                    for op in &bl.operators {
-                        if let Value::Set(v, rhs) = op.unspan() {
-                            inner_env.push((*v, (**rhs).clone()));
-                        }
+            Value::Block(bl) => {
+                let mut inner_env = env.to_vec();
+                for op in &bl.operators {
+                    if let Value::Set(v, rhs) = op.unspan() {
+                        inner_env.push((*v, (**rhs).clone()));
                     }
-                    self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
-                }),
+                }
+                if let Some(inner) = Value::place_ref_call_inner(leaf) {
+                    self.resolve_place_leaf_root(inner, &inner_env, depth + 1)
+                } else {
+                    bl.operators
+                        .iter()
+                        .rev()
+                        .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                        .map_or(PlaceRoot::NotAPlace, |tail| {
+                            self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
+                        })
+                }
+            }
             _ => PlaceRoot::NotAPlace,
+        }
+    }
+
+    pub(super) fn lower_slot_in_returns(&mut self, node: &mut Value, expected: &Type) {
+        match node {
+            Value::Return(inner) => self.lower_slot_return_leaf(inner, expected),
+            Value::Span(b) => self.lower_slot_in_returns(&mut b.1, expected),
+            Value::If(_, t, e) => {
+                self.lower_slot_in_returns(t, expected);
+                self.lower_slot_in_returns(e, expected);
+            }
+            Value::Loop(lp) => {
+                for op in &mut lp.operators {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            Value::Block(bl) => {
+                for op in &mut bl.operators {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — lower an exit expression of an
+    /// `is_slot_place_return` function to the raw 12-byte slot `DbRef`: `*slot` via
+    /// `OpGetStackRef(OpVarRef(slot), 0)` for a `&S?` slot link, `OpSlotTag(field)` for a direct
+    /// or `slot_vars` out-of-line field, and `OpSlotTag(OpNullRefSentinel())` for `null`.
+    pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
+        match node {
+            Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),
+            Value::If(_, t, e) => {
+                self.lower_slot_return_leaf(t, expected);
+                self.lower_slot_return_leaf(e, expected);
+            }
+            Value::Block(bl) if bl.name == "place_ref_call" => {
+                if let Some(Value::Var(tmp)) = bl.operators.last().map(Value::unspan).cloned() {
+                    let vref = self.cl("OpVarRef", &[Value::Var(tmp)]);
+                    let raw = self.cl("OpGetStackRef", &[vref, Value::Int(0)]);
+                    if let Some(last) = bl.operators.last_mut() {
+                        *last = raw;
+                    }
+                    bl.result = expected.clone();
+                    bl.name = "place_ref_ret";
+                }
+            }
+            Value::Block(bl) if bl.name != "ncr" => {
+                if let Some(last) = bl
+                    .operators
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.lower_slot_return_leaf(last, expected);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.lower_slot_return_leaf(last, expected);
+                }
+            }
+            Value::Null => {
+                let null_ref = self.cl("OpNullRefSentinel", &[]);
+                *node = self.cl("OpSlotTag", &[null_ref]);
+            }
+            Value::Call(d, args)
+                if args.is_empty()
+                    && matches!(
+                        self.data.def(*d).name(),
+                        "OpNullRefSentinel" | "OpConvRefFromNull"
+                    ) =>
+            {
+                let null_ref = self.cl("OpNullRefSentinel", &[]);
+                *node = self.cl("OpSlotTag", &[null_ref]);
+            }
+            Value::Var(v) if self.data.slot_link_def(self.vars.tp(*v)).is_some() => {
+                let v_nr = *v;
+                let vref = self.cl("OpVarRef", &[Value::Var(v_nr)]);
+                *node = self.cl("OpGetStackRef", &[vref, Value::Int(0)]);
+            }
+            Value::Var(v) => {
+                let v_nr = *v;
+                if let Some(&(slot_v, _)) = self.slot_vars.get(&(self.context, v_nr)) {
+                    *node = self.cl("OpSlotTag", &[Value::Var(slot_v)]);
+                }
+            }
+            leaf => {
+                if let Some((field, _)) = self.out_of_line_place(leaf) {
+                    *leaf = self.cl("OpSlotTag", &[field]);
+                }
+            }
         }
     }
 
@@ -3991,7 +4133,11 @@ impl Parser {
         }
     }
 
-    fn strip_ool_leaf(node: &mut Value, data: &crate::data::Data, null_sentinel: &Value) {
+    pub(super) fn strip_ool_leaf(
+        node: &mut Value,
+        data: &crate::data::Data,
+        null_sentinel: &Value,
+    ) {
         match node {
             Value::Span(b) => Self::strip_ool_leaf(&mut b.1, data, null_sentinel),
             Value::If(_, t, e) => {
@@ -8778,7 +8924,11 @@ impl Parser {
     /// Does `v` yield a STACK tuple — a tuple literal, a local of tuple type, or a
     /// branch/block whose tail does — where `tail` says the value is in tail position (so a
     /// bare leaf counts) rather than a statement (where only a `return` counts)?
-    fn yields_stack_tuple(v: &Value, vars: &crate::variables::Function, tail: bool) -> bool {
+    pub(crate) fn yields_stack_tuple(
+        v: &Value,
+        vars: &crate::variables::Function,
+        tail: bool,
+    ) -> bool {
         match v.unspan() {
             Value::Return(inner) => Self::yields_stack_tuple(inner, vars, true),
             Value::Tuple(_) => tail,
@@ -9290,7 +9440,7 @@ impl Parser {
     /// read records that were no longer there (a second fold beside it made the first one's
     /// answer shrink).  Its concrete twin copies.
     fn generic_collection_copy(&mut self, v: u16, u: u16) -> Option<Value> {
-        let src = self.vars.tp(u).base().clone();
+        let src = self.vars.tp(u).peel_link().base().clone();
         if let Type::Vector(elm, _) = &src {
             let rec_tp = self.append_elem_tp(elm);
             return Some(self.cl(
@@ -9398,10 +9548,24 @@ impl Parser {
         for op in ops {
             ViewWalk::collect_sets(op, &mut sets);
         }
+        let rebound = ViewWalk::amp_rebound_vars(ops, data);
+        let kept_xs: Vec<u16> = xs
+            .iter()
+            .copied()
+            .filter(|x| {
+                !rebound.contains(x)
+                    && !sets
+                        .iter()
+                        .any(|(v, rhs)| v == x && !matches!(rhs.unspan(), Value::Null))
+            })
+            .collect();
+        if kept_xs.is_empty() {
+            return false;
+        }
         let w = ViewWalk {
             data,
             sets: &sets,
-            xs,
+            xs: &kept_xs,
             self_d,
             assumed: &[],
             whole_bind_views,
@@ -17353,6 +17517,21 @@ impl Parser {
                         || list.get(p).is_some_and(|a| self.is_text_place(a))
                 }
             };
+        let slot_ret_param = if param_consts.ret_ref()
+            && let Some(d) = self.data.out_of_line_def(ret_type.as_ref())
+        {
+            let cands = slot_tp
+                .base()
+                .fn_return_deps_attrs()
+                .unwrap_or_else(|| vec![0]);
+            (cands.len() == 1
+                && param_types
+                    .get(cands[0])
+                    .is_some_and(|pt| self.data.slot_link_def(pt) == Some(d)))
+            .then(|| cands[0])
+        } else {
+            None
+        };
         let work_vars = self.fnref_text_buffer_vars(param_types.len(), ret_type.as_ref());
         if self.first_pass {
             // Pass 1 answers the call's shape, as the zero-argument twin above does.
@@ -17366,6 +17545,9 @@ impl Parser {
                 }
             }
             *val = Value::CallRef(v_nr, list.to_vec());
+            if let Some(p) = slot_ret_param {
+                return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
+            }
             if param_consts.ret_ref() && matches!(ret_type.base(), Type::RefVar(_)) {
                 return Some(self.wrap_refvar_place_call(
                     val,
@@ -17492,6 +17674,9 @@ impl Parser {
                 }
             }
             *val = call_ir;
+            if let Some(p) = slot_ret_param {
+                return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
+            }
             if param_consts.ret_ref() && matches!(ret_type.base(), Type::RefVar(_)) {
                 return Some(self.wrap_refvar_place_call(
                     val,
@@ -17796,6 +17981,8 @@ impl Parser {
         } else {
             fn_param_types[0].without_deps()
         };
+        // @FR-D-iter-19 (loft#2712) — non-vector `reduce` does not yet fold into a non-`text`
+        // heap accumulator (`reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`).
         if !matches!(types[0], Type::Vector(_, _))
             && Self::is_heap_storage(&acc_named)
             && !matches!(acc_named.base(), Type::Text(_))
@@ -18502,6 +18689,9 @@ impl Parser {
                         if !self.first_pass {
                             self.report_selection(name, &routed, &sel, None);
                         }
+                        if *fallback == u32::MAX {
+                            self.reported_dynamic_refusal = true;
+                        }
                         return *fallback;
                     }
                     // `Disp-Exhaustive`, as the bare spelling asks it (`Parser::call`): no
@@ -18523,7 +18713,8 @@ impl Parser {
                         // Nor is there one when several members take this receiver: the
                         // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
                         if !self.reported_dynamic_refusal
-                            && (self.data.def(*fallback).def_type == DefType::Dynamic
+                            && (*fallback == u32::MAX
+                                || self.data.def(*fallback).def_type == DefType::Dynamic
                                 || self.data.receiver_shared_in_set(name, dispatch))
                         {
                             if !self.first_pass {
@@ -18615,6 +18806,9 @@ impl Parser {
     /// The method a `t_<LEN><type>_<method>` key names — the spelling a call wrote.  A key of
     /// any other shape is answered whole.
     pub(crate) fn method_spelling(key: &str) -> String {
+        if let Some((_, _, m)) = crate::data::Data::parse_iface_default_fn(key) {
+            return m.to_string();
+        }
         crate::data::Data::split_key(key)
             .filter(|k| k.kind == crate::data::KeyKind::Method)
             .map_or_else(|| key.to_string(), |k| k.rest.to_string())
@@ -19164,6 +19358,50 @@ impl<'a> ViewWalk<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Variables passed via `OpCreateStack(Var(v))` to a `&` callee that rebinds that parameter
+    /// to an owned store (`@FR-F-ParamRebind`): such a parameter does not view its entry store
+    /// on every path.
+    fn amp_rebound_vars(ops: &[Value], data: &crate::data::Data) -> Vec<u16> {
+        fn walk(
+            n: &Value,
+            data: &crate::data::Data,
+            cs: u32,
+            cache: &mut std::collections::HashMap<u32, Vec<bool>>,
+            out: &mut Vec<u16>,
+        ) {
+            if let Value::Call(callee, args) = n.unspan()
+                && (*callee as usize) < data.definitions.len()
+            {
+                for (i, a) in args.iter().enumerate() {
+                    if let Value::Call(op, cargs) = a.unspan()
+                        && *op == cs
+                        && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
+                        && !out.contains(v)
+                        && data
+                            .def(*callee)
+                            .attributes
+                            .get(i)
+                            .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                        && crate::parser::callee_param_rebinds_owned(*callee, data, cache)
+                            .get(i)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        out.push(*v);
+                    }
+                }
+            }
+            n.for_each_child(&mut |c| walk(c, data, cs, cache, out));
+        }
+        let cs = data.def_nr("OpCreateStack");
+        let mut cache = std::collections::HashMap::new();
+        let mut out = Vec::new();
+        for op in ops {
+            walk(op, data, cs, &mut cache, &mut out);
+        }
+        out
     }
 
     /// Does local `y`, through projections and self calls alone, still view one of `xs`?

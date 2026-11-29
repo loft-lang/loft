@@ -1,19 +1,18 @@
 diff --git a/src/parser/generics.rs b/src/parser/generics.rs
-index 348b7ee9a..4799c5ee3 100644
+index ce22343ccf..9c6a075383 100644
 --- a/src/parser/generics.rs
 +++ b/src/parser/generics.rs
-@@ -886,13 +886,8 @@ impl Parser {
-                 if self.convert_admitting(&mut trial, &types[i], &expected) {
+@@ -1176,13 +1176,6 @@ impl Parser {
                      continue;
                  }
--                let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
+                 let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
 -                // The SAME type through both: what failed is not the variable but the rest of
 -                // the parameter (`fn(D)` for `fn(const T)`), and the argument check names it.
+-                // Checked before `convert_admitting` so a `&T` trial never mints a work buffer
+-                // for `Value::Null`.
 -                if other == *bound {
 -                    continue;
 -                }
-                 let spelled = Data::type_var_spelling(self.data.def(*v).name()).to_string();
-+                let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
-                 diagnostic!(
-                     self.lexer,
-                     Level::Error,
+                 // Closed: `b: Grid<T>` at `T = text` is `Grid<text>`, where a plain substitution
+                 // leaves the open instance `Grid<T>`, which no argument converts to.
+                 let expected = self.close_open(&params[i].1, var_bindings);

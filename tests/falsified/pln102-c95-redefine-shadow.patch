@@ -1,9 +1,9 @@
 diff --git a/src/data.rs b/src/data.rs
-index 3adce95b5..b12856642 100644
+index 9ee89dda35..3a349528cf 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -9309,7 +9309,7 @@ impl Data {
-                 Type::optional(tp.clone())
+@@ -10474,7 +10474,7 @@ impl Data {
+                 Type::optional(tp.peel_link().clone())
              }
          };
 -        let shadowed_method = if is_both || is_self {

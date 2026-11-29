@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-B-RefType-Return`, `@FR-B-View`:
+// `compose_param_at` and `grown_containers` preserve the root container's field offset once an
+// outer step has crossed an element read (`base_at.depth > 0`), so a disturbance of an inner
+// element's vector (`grow_subs(g.row_mut(0))`, `replace_sub(g.rows[0]!)`) materialises views into
+// that element without falsely materialising views of unrelated sibling fields on the outer record,
+// while dead `&` links, sibling growths, and dead-at-disturbance `&` parameters keep compiling.
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// HOLDS: make falsify GUARD=tests/scripts/2708-place-return-chain-and-link-reshape.loft
+
+struct Sub { vals: vector<integer>, tag: integer }
+struct Row { pad: integer, cells: vector<integer>, subs: vector<Sub> }
+struct Grid { rows: vector<Row>, dummy: vector<Sub>, others: vector<Sub> }
+
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+
+fn bump_dead_then_grow(c: &integer, r: Row) {
+  c += 5;
+  r.cells += [99];
+}
+
+fn set_dead_then_grow(c: &integer, r: Row) {
+  c = 77;
+  r.cells += [88];
+}
+
+fn grow_subs(r: Row) {
+  for k in 0..8 {
+    r.subs += [Sub { vals: [1000 + k], tag: 2000 + k }];
+  }
+}
+
+fn replace_sub(r: Row) {
+  r.subs.remove(0);
+  r.subs += [Sub { vals: [999], tag: 888 }];
+}
+
+fn main() {
+  g = Grid {
+    rows: [Row { pad: 7, cells: [10, 20], subs: [Sub { vals: [11, 22], tag: 33 }] }],
+    dummy: [],
+    others: [Sub { vals: [77], tag: 88 }]
+  };
+
+  // 1. A 2-hop `&` link whose last use precedes the container growth is allowed.
+  p = &g.row_mut(0).cell_mut(0);
+  p += 1;
+  g.rows += [Row { pad: 9, cells: [30], subs: [] }];
+  assert((g.rows[0].cells[0] ?? -1) == 11, "dead 2-hop link before growth");
+
+  // 2. Growing an unrelated sibling field on `Grid` spares a live 2-hop `&` link into `g.rows`.
+  q = &g.row_mut(0).cell_mut(1);
+  g.others += [Sub { vals: [55], tag: 66 }];
+  q += 2;
+  assert((g.rows[0].cells[1] ?? -1) == 22, "sibling growth spares 2-hop link");
+
+  // 3. Single-call `&integer` arguments that die before the callee grows `r.cells` compile.
+  bump_dead_then_grow(g.row_mut(0).cell_mut(0), g.row_mut(0));
+  assert((g.rows[0].cells[0] ?? -1) == 16 and len(g.rows[0].cells) == 3, "dead += before grow");
+  set_dead_then_grow(g.row_mut(0).cell_mut(0), g.row_mut(0));
+  assert((g.rows[0].cells[0] ?? -1) == 77 and len(g.rows[0].cells) == 4, "dead = before grow");
+
+  // 4. Loop mutating `-> &integer` and then growing `cells` on each turn stays valid.
+  for i in 0..3 {
+    g.row_mut(0).cell_mut(0) += 1;
+    g.row_mut(0).cells += [100 + i];
+  }
+  assert((g.rows[0].cells[0] ?? -1) == 80 and len(g.rows[0].cells) == 7, "loop place mutation");
+
+  // 5. A `&` link to an unrelated local scalar passed alongside a grown container compiles.
+  loc = 41;
+  lref = &loc;
+  bump_dead_then_grow(lref, g.row_mut(0));
+  assert(loc == 46, "unrelated local scalar link");
+
+  // 6. Plain view `o = g.others[0]!` keeps write-through when `grow_subs(g.row_mut(0))` grows
+  //    `Row.subs` (`+8` inside `Row`, which must not collide with `Grid.others` at `+8`).
+  o = g.others[0]!;
+  grow_subs(g.row_mut(0));
+  o.tag = 999;
+  assert((g.others[0].tag ?? -1) == 999, "sibling view kept write-through: {g.others[0].tag ?? -1}");
+
+  // 7. Plain view `s = g.rows[0].subs[0]` materialises when `replace_sub(g.rows[0]!)` reshapes
+  //    `Row.subs` inside element 0 of `g.rows`.
+  s = g.rows[0].subs[0];
+  replace_sub(g.rows[0]!);
+  assert(
+    (s.vals[0] ?? -1) == 11 and (s.vals[1] ?? -1) == 22 and (s.tag ?? -1) == 33,
+    "inner element view materialised: {s.vals} {s.tag ?? -1}"
+  );
+}

@@ -159,6 +159,16 @@ fn view_place_in<'a>(
             view_place_in(t, data, function, env, depth + 1, out);
             view_place_in(e, data, function, env, depth + 1, out);
         }
+        Value::Block(_) if Value::place_ref_call_inner(value).is_some() => {
+            view_place_in(
+                Value::place_ref_call_inner(value).unwrap(),
+                data,
+                function,
+                env,
+                depth + 1,
+                out,
+            );
+        }
         Value::Block(b) => block_tail_place(&b.operators, data, function, env, depth, out),
         Value::Insert(ops) => block_tail_place(ops, data, function, env, depth, out),
         Value::Var(x) => {
@@ -226,13 +236,19 @@ fn view_place_in<'a>(
                         None => out.push((base_place, d_el)),
                     }
                 } else {
+                    let slot_place = data.is_slot_place_return(*d_nr);
                     for (cf, cel, cidx, _) in callee_places {
+                        let eff_depth = if slot_place && cf == ANY_FIELD {
+                            cel.max(1)
+                        } else {
+                            cel
+                        };
                         let (composed, cat) = compose_param_at(
                             base_place,
                             base_at,
                             cf,
                             ContainerAt {
-                                depth: cel,
+                                depth: eff_depth,
                                 index: cidx,
                             },
                         );
@@ -356,10 +372,10 @@ pub fn compose_param_place(base: (u16, u32), inner: u32) -> Option<ParamPlace> {
 /// views the same statement written in the caller ends, and no others:
 ///
 /// - the depth is the sum — `f(vv[0])` growing its `p` is a container one element read deep;
-/// - the field is the root's run: the sum when the callee's container is a field run of its
-///   parameter itself, either side's when the other names none.  When both name one and the
-///   callee's sits past an element read, the root run cannot be told from here and the whole
-///   variable stands in — the side that copies a view rather than keeping a stale one;
+/// - the field is the root's run: the sum when `base` read no element (`base_at.depth == 0`, so
+///   the callee's parameter sits inline in the caller's record), or `base.1` once `base` has
+///   already crossed into a container element (`base_at.depth > 0`, where `inner` is an offset
+///   inside the element's record rather than the root's);
 /// - the index is the caller's when its argument read an element, else the callee's, read out
 ///   of the composed run.
 pub fn compose_param_at(
@@ -368,10 +384,13 @@ pub fn compose_param_at(
     inner: u32,
     inner_at: ContainerAt,
 ) -> (ParamPlace, ContainerAt) {
-    let field = if inner_at.depth == 0 || base.1 == ANY_FIELD || inner == ANY_FIELD {
+    // @FR-B-Disturb, @FR-B-Ref-Reshape — match `use_analysis::place_return_walk` and
+    // `ViewWalk::resolve_view_root`: once `base` crossed an element read, `inner` offsets the
+    // element record, not the root container's record.
+    let field = if base_at.depth == 0 {
         add_offset(base.1, inner)
     } else {
-        ANY_FIELD
+        base.1
     };
     let index = if base_at.depth > 0 {
         base_at.index
@@ -455,6 +474,18 @@ pub fn call_arg_at(arg: &Value, data: &Data) -> Option<(ParamPlace, ContainerAt)
         return Some(found);
     }
     let v = peel_stack_ref(arg, data);
+    // @FR-B-Disturb, @FR-B-Ref-Reshape — a `!`-unwrapped element argument (`f(g.rows[0]!)`)
+    // lowers to `{#ncr _ncr = OpGetVectorNullable(...); if !_ncr panic; _ncr }`, which hands the
+    // callee the same element place `f(g.rows[0])` does on the surviving path.
+    if let Value::Block(bl) = v
+        && bl.name == "ncr"
+        && let [Value::Set(tmp, rhs), test, tail] = bl.operators.as_slice()
+        && matches!(test.unspan(), Value::If(_, _, e) if matches!(e.unspan(), Value::Null))
+        && matches!(tail.unspan(), Value::Var(tv) if tv == tmp)
+        && let Some((place, depth)) = crate::use_analysis::view_source_place_depth(data, rhs)
+    {
+        return Some((place, at(rhs, depth)));
+    }
     let (place, depth) = named_place_depth(v, data)?;
     Some((place, at(v, depth)))
 }

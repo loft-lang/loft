@@ -1,8 +1,8 @@
-diff --git b/src/parser/builtins.rs a/src/parser/builtins.rs
-index 406995f9d..d1310c782 100644
---- b/src/parser/builtins.rs
-+++ a/src/parser/builtins.rs
-@@ -812,28 +812,9 @@ impl Parser {
+diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
+index cf7b1696ab..c27ba0506b 100644
+--- a/src/parser/builtins.rs
++++ b/src/parser/builtins.rs
+@@ -1007,28 +1007,9 @@ impl Parser {
      /// types (`vector<T>` + `fn(R, T) -> R`) await a follow-up
      /// when the runtime relaxes its V1 gate.
      ///
@@ -34,7 +34,7 @@ index 406995f9d..d1310c782 100644
      pub(crate) fn parse_par_fold(
          &mut self,
          val: &mut Value,
-@@ -905,9 +886,6 @@ impl Parser {
+@@ -1105,9 +1086,6 @@ impl Parser {
              );
              return Type::Unknown(0);
          }
@@ -42,5 +42,5 @@ index 406995f9d..d1310c782 100644
 -            return Type::Unknown(0);
 -        }
          // threads must be integer.
-         if !matches!(types[3], Type::Integer(_)) {
+         if !is_plain_int(&types[3]) {
              diagnostic!(

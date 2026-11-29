@@ -2421,6 +2421,25 @@ impl<'a> Ownership<'a> {
             return c;
         }
         let def = self.data.def(d_nr);
+        if def.returned_ref {
+            // `@FR-B-RefType-Return` — a `-> &T` function always borrows from its single place
+            // parameter (never mints an owned store), even when its lowered exit uses `OpVarRef`,
+            // `OpGetStackRef`, or `OpSlotTag`.
+            let attrs = def.attributes();
+            let base = if def.returned_ref_param == u16::MAX {
+                def.returned()
+                    .depend()
+                    .iter()
+                    .find(|&&a| (a as usize) < attrs.len() && !attrs[a as usize].hidden)
+                    .map_or(u16::MAX, |&a| a)
+            } else {
+                def.returned_ref_param
+            };
+            let c = Own::Borrowed { base };
+            self.ret_memo.insert(d_nr, (c, usize::MAX));
+            span_put_return_class(self.data, d_nr, c);
+            return c;
+        }
         let tail = fn_body_tail(&def.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
@@ -2732,6 +2751,12 @@ impl<'a> Ownership<'a> {
                         Some(base) => Own::Borrowed { base },
                         None => Own::Owned,
                     }
+                } else if args.len() == 1 && self.data.def(*d).name() == "OpSlotTag" {
+                    if holds_no_store(self.data, &args[0]) {
+                        Own::Owned
+                    } else {
+                        self.classify(&args[0], func, defs)
+                    }
                 } else {
                     self.call_ownership(*d, args, func, defs)
                 }
@@ -2750,6 +2775,10 @@ impl<'a> Ownership<'a> {
                 } else {
                     self.classify(seen, func, defs)
                 }
+            }
+            // `@FR-B-RefType-Return` — a `place_ref_call` block evaluates as its underlying call.
+            Value::Block(_) if Value::place_ref_call_inner(node).is_some() => {
+                self.classify(Value::place_ref_call_inner(node).unwrap(), func, defs)
             }
             // A block's value is its tail before trailing scope-exit releases and line markers
             // (`scalar_match` ends with `OpFreeRef(___arm_call_N)` after the arm `if`).
@@ -2940,12 +2969,27 @@ impl<'a> Ownership<'a> {
             // projection does, one frame further out.  `Owned` — the callee minted the
             // store — leaves the base unnameable, which is the right answer there, because
             // then no caller variable holds it.
-            Err(arg) => match self.classify(arg, func, defs) {
-                Own::Borrowed { base } | Own::Join { base } => base,
-                // `u16::MAX` is this function's "no caller variable holds it", which is what
-                // both an owned argument and an underivable one mean here (@PLN155 phase 2).
-                Own::Owned | Own::Unknown => u16::MAX,
-            },
+            Err(arg) => {
+                let peeled = if let Value::Call(cs, cargs) = arg.unspan()
+                    && self.data.def(*cs).name() == "OpCreateStack"
+                    && let Some(inner) = cargs.first()
+                {
+                    if let Some([root]) = view_root_slots(self.data, inner).as_deref()
+                        && !func.is_compiler_generated(*root)
+                    {
+                        return *root;
+                    }
+                    inner
+                } else {
+                    arg
+                };
+                match self.classify(peeled, func, defs) {
+                    Own::Borrowed { base } | Own::Join { base } => base,
+                    // `u16::MAX` is this function's "no caller variable holds it", which is what
+                    // both an owned argument and an underivable one mean here (@PLN155 phase 2).
+                    Own::Owned | Own::Unknown => u16::MAX,
+                }
+            }
         }
     }
     /// loft#1248 — the caller variable a return that borrows the closure may be handing back.
@@ -3917,15 +3961,31 @@ fn projection_place_of(
 
 /// [`projection_place_of`] with a fifth answer: the offset of the field read NEAREST the root
 /// alone, not summed with the run it sits in (`g.h.c` answers `off_h`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "single projection loop across field, element, and place-return hops"
-)]
+///
+/// Fallback (`None`, including `depth > 8` across recursive `-> &T` calls): a cyclic or non-projection
+/// expression has no bounded static field path; every caller handles `None` conservatively (whole
+/// container confinement/disturbance rather than narrowing to one field).
 fn projection_walk(
     data: &Data,
     value: &Value,
     nullable_reads: bool,
 ) -> Option<(u16, u32, u8, Option<(u32, i32)>, u32)> {
+    projection_walk_depth(data, value, nullable_reads, 0)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single projection loop across field, element, and place-return hops"
+)]
+fn projection_walk_depth(
+    data: &Data,
+    value: &Value,
+    nullable_reads: bool,
+    depth: u8,
+) -> Option<(u16, u32, u8, Option<(u32, i32)>, u32)> {
+    if depth > 8 {
+        return None;
+    }
     let mut cur = value;
     let mut field = ANY_FIELD;
     let mut nearest = ANY_FIELD;
@@ -3966,6 +4026,10 @@ fn projection_walk(
             cur = payload;
             continue;
         }
+        if let Some(inner) = Value::place_ref_call_inner(cur) {
+            cur = inner;
+            continue;
+        }
         // @FR-B-RefType-Return — an `ncr` `!`-unwrap around a place-returning call
         // (`maybe_first(s)!` lowers to `{ _ncr = maybe_first(s); if ...; _ncr }`) yields the
         // call's own place on the surviving path.
@@ -3973,24 +4037,40 @@ fn projection_walk(
             && bl.name == "ncr"
             && let Some(Value::Set(tmp, rhs)) = bl.operators.first().map(Value::unspan)
             && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if v == tmp)
-            && matches!(rhs.unspan(), Value::Call(d, _)
-                if (*d as usize) < data.definitions.len() && data.def(*d).returned_ref)
         {
-            cur = rhs;
-            continue;
+            let inner_rhs = Value::place_ref_call_inner(rhs).unwrap_or(rhs);
+            if matches!(inner_rhs.unspan(), Value::Call(d, _)
+                if (*d as usize) < data.definitions.len() && data.def(*d).returned_ref)
+            {
+                cur = inner_rhs;
+                continue;
+            }
         }
         let Value::Call(d, args) = cur.unspan() else {
             return None;
         };
         let name = data.def(*d).name();
-        // Peel `OpRefFromChildRec` only around an out-of-line `-> &Tree?` call (`returned_ref`);
-        // plain `OpRefFromChildRec(OpGetField(...))` stays `None` here so `@FR-B-OutOfLine`'s
-        // dedicated child-record rules handle it.
+        // Peel `OpRefFromChildRec` around an out-of-line `-> &Tree?` call (`returned_ref`), and
+        // `OpSlotTag` around a non-null field projection; plain `OpRefFromChildRec(OpGetField(...))`
+        // stays `None` here so `@FR-B-OutOfLine`'s dedicated child-record rules handle it.
         if name == "OpRefFromChildRec"
             && let Some(inner) = args.first()
             && matches!(inner.unspan(), Value::Call(cd, _)
                 if (*cd as usize) < data.definitions.len() && data.def(*cd).returned_ref)
         {
+            cur = inner;
+            continue;
+        }
+        if name == "OpSlotTag"
+            && let Some(inner) = args.first()
+            && !holds_no_store(data, inner)
+        {
+            if !matches!(inner.unspan(), Value::Call(cd, _)
+                if (*cd as usize) < data.definitions.len() && data.def(*cd).returned_ref)
+            {
+                elems = elems.saturating_add(1);
+                in_run = false;
+            }
             cur = inner;
             continue;
         }
@@ -4006,7 +4086,7 @@ fn projection_walk(
                 root_index,
                 run_since_elem,
                 nearest,
-                0,
+                depth + 1,
             );
         }
         let projects = is_projection_op(data, *d)
@@ -4105,16 +4185,11 @@ fn place_return_walk(
     {
         arg = first.unspan();
     }
-    // Collect the callee's return projections rooted at parameter `p`.
+    // Collect the callee's return projections rooted at parameter `p`.  Inside a `-> &T` body, a
+    // `!`-discharged index read (`self.rows[r]!`) lowers to an `ncr` block over
+    // `OpGetVectorNullable`, which is guaranteed non-null on the returning path.
     let mut callee_places: Vec<(u32, u8, Option<(u32, i32)>, u32)> = Vec::new();
-    collect_callee_param_projections(
-        data,
-        def.code(),
-        p,
-        nullable_reads,
-        depth,
-        &mut callee_places,
-    );
+    collect_callee_param_projections(data, def.code(), p, true, depth, &mut callee_places);
     let (cal_field, cal_elems, cal_idx, cal_nearest) = if callee_places.is_empty() {
         // Whole parameter returned (`fn id(e: &Enemy) -> &Enemy { e }`), or body not yet parsed.
         (ANY_FIELD, 0u8, None, ANY_FIELD)
@@ -4172,7 +4247,7 @@ fn place_return_walk(
         return Some((*c, comb_field, comb_elems, comb_idx, comb_nearest));
     }
     let (base_c, base_f, base_elems, base_idx, base_nearest) =
-        projection_walk(data, arg_unwrapped, nullable_reads)?;
+        projection_walk_depth(data, arg_unwrapped, nullable_reads, depth + 1)?;
     let final_elems = base_elems.saturating_add(comb_elems);
     let final_field = if base_elems > 0 {
         base_f
@@ -4212,10 +4287,10 @@ pub(crate) fn collect_callee_param_projections(
     code: &Value,
     param_var: u16,
     nullable_reads: bool,
-    depth: u8,
+    call_depth: u8,
     out: &mut Vec<(u32, u8, Option<(u32, i32)>, u32)>,
 ) {
-    if depth > 8 {
+    if call_depth > 8 {
         return;
     }
     let mut env: Vec<(u16, &Value)> = Vec::new();
@@ -4232,12 +4307,30 @@ pub(crate) fn collect_callee_param_projections(
             .find(|o| !matches!(o.unspan(), Value::Line(_)))
             && !matches!(tail.unspan(), Value::Return(_))
         {
-            collect_leaf_param_proj(data, tail, param_var, nullable_reads, &env, depth, out);
+            collect_leaf_param_proj(
+                data,
+                tail,
+                param_var,
+                nullable_reads,
+                &env,
+                call_depth,
+                0,
+                out,
+            );
         }
     }
     code.walk(&mut |n| {
         if let Value::Return(inner) = n.unspan() {
-            collect_leaf_param_proj(data, inner, param_var, nullable_reads, &env, depth, out);
+            collect_leaf_param_proj(
+                data,
+                inner,
+                param_var,
+                nullable_reads,
+                &env,
+                call_depth,
+                0,
+                out,
+            );
         }
     });
 }
@@ -4246,23 +4339,46 @@ pub(crate) fn collect_callee_param_projections(
     clippy::too_many_lines,
     reason = "recursively collects callee return projections across branches and blocks"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps inter-frame call_depth separate from intra-frame AST wrapper step"
+)]
 fn collect_leaf_param_proj<'a>(
     data: &Data,
     val: &'a Value,
     param_var: u16,
     nullable_reads: bool,
     env: &[(u16, &'a Value)],
-    depth: u8,
+    call_depth: u8,
+    step: u8,
     out: &mut Vec<(u32, u8, Option<(u32, i32)>, u32)>,
 ) {
-    if depth > 12 {
+    if step > 12 {
         return;
     }
     match val.unspan() {
         Value::Null => {}
         Value::If(_, t, e) => {
-            collect_leaf_param_proj(data, t, param_var, nullable_reads, env, depth + 1, out);
-            collect_leaf_param_proj(data, e, param_var, nullable_reads, env, depth + 1, out);
+            collect_leaf_param_proj(
+                data,
+                t,
+                param_var,
+                nullable_reads,
+                env,
+                call_depth,
+                step + 1,
+                out,
+            );
+            collect_leaf_param_proj(
+                data,
+                e,
+                param_var,
+                nullable_reads,
+                env,
+                call_depth,
+                step + 1,
+                out,
+            );
         }
         Value::Block(bl) => {
             let mut inner_env = env.to_vec();
@@ -4283,7 +4399,8 @@ fn collect_leaf_param_proj<'a>(
                     param_var,
                     nullable_reads,
                     &inner_env,
-                    depth + 1,
+                    call_depth,
+                    step + 1,
                     out,
                 );
             }
@@ -4306,7 +4423,8 @@ fn collect_leaf_param_proj<'a>(
                     param_var,
                     nullable_reads,
                     &inner_env,
-                    depth + 1,
+                    call_depth,
+                    step + 1,
                     out,
                 );
             }
@@ -4315,34 +4433,46 @@ fn collect_leaf_param_proj<'a>(
             if *v == param_var {
                 out.push((ANY_FIELD, 0, None, ANY_FIELD));
             } else if let Some((_, rhs)) = env.iter().rev().find(|(x, _)| x == v) {
-                collect_leaf_param_proj(data, rhs, param_var, nullable_reads, env, depth + 1, out);
+                collect_leaf_param_proj(
+                    data,
+                    rhs,
+                    param_var,
+                    nullable_reads,
+                    env,
+                    call_depth,
+                    step + 1,
+                    out,
+                );
             }
         }
         other => {
-            // Handle `OpGetStackRef(OpVarRef(p), 0)` / `OpVarRef(p)` (`&` parameter forward).
+            // Handle `OpGetStackRef(OpVarRef(p), 0)` / `OpVarRef(p)` (`&` parameter or `_plink` forward).
             if let Value::Call(d, args) = other {
                 let nm = data.def(*d).name();
-                if nm == "OpVarRef"
-                    && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == param_var)
+                if matches!(nm, "OpVarRef" | "OpGetStackRef" | "OpGetSlotRef")
+                    && let Some(first) = args.first()
                 {
-                    out.push((ANY_FIELD, 0, None, ANY_FIELD));
-                    return;
-                }
-                if (nm == "OpGetStackRef" || nm == "OpGetSlotRef")
-                    && let Some(Value::Call(vd, vargs)) = args.first().map(Value::unspan)
-                    && data.def(*vd).name() == "OpVarRef"
-                    && matches!(vargs.first().map(Value::unspan), Some(Value::Var(v)) if *v == param_var)
-                {
-                    out.push((ANY_FIELD, 0, None, ANY_FIELD));
+                    collect_leaf_param_proj(
+                        data,
+                        first,
+                        param_var,
+                        nullable_reads,
+                        env,
+                        call_depth,
+                        step + 1,
+                        out,
+                    );
                     return;
                 }
             }
-            if let Some((c, f, el, idx, nr)) = projection_walk(data, other, nullable_reads) {
+            if let Some((c, f, el, idx, nr)) =
+                projection_walk_depth(data, other, nullable_reads, call_depth + 1)
+            {
                 if c == param_var {
                     out.push((f, el, idx, nr));
                 } else if let Some((_, rhs)) = env.iter().rev().find(|(x, _)| *x == c)
                     && let Some((bc, bf, bel, bidx, bnr)) =
-                        projection_walk(data, rhs, nullable_reads)
+                        projection_walk_depth(data, rhs, nullable_reads, call_depth + 1)
                     && bc == param_var
                 {
                     let tf = if bel > 0 {
@@ -4641,7 +4771,7 @@ pub fn nullable_join_first_bind(
         return None;
     };
     let callee = data.def(*fn_nr);
-    if !callee.is_loft_defined() || !callee.returns_borrowed_view() {
+    if !callee.is_loft_defined() || callee.returned_ref || !callee.returns_borrowed_view() {
         return None;
     }
     // loft#1550 — a borrow of ONE OF SEVERAL arguments has no witness, and the bind copies on
@@ -5529,6 +5659,9 @@ pub fn callref_captures(data: &Data, d_nr: u32, call: &Value) -> bool {
 /// ambiguous — callers read that as "keep the pre-existing conservative emit".
 #[must_use]
 pub fn callee_of(data: &Data, d_nr: u32, value: &Value) -> Option<u32> {
+    if let Some(inner) = Value::place_ref_call_inner(value) {
+        return callee_of(data, d_nr, inner);
+    }
     match value.unspan() {
         Value::Call(fn_nr, _) => Some(*fn_nr),
         // ⚠ A `-> τ?` fn-ref answers `None`, so every reader above keeps its pre-existing
@@ -5636,7 +5769,7 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
         return None;
     }
     // An argument REBOUND in the body to a value of this frame (`v = o` copies `o` into a store
-    // the frame owns and frees: `v: vector<text>["__vdb_1"]`) no longer holds the caller's
+    // the frame owns and frees: `v: vector<text>["__vdb_1"]`) does not hold only the caller's
     // store, so a text read out of it is frame-local text, not a borrow of the argument
     // (loft#2645).  `LOFT_NO_REBOUND_ARG_TEXT_COPY=1` reads it as the argument again.
     let rebound_to_frame = |base: u16| {

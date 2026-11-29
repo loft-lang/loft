@@ -23,23 +23,23 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>hex_form source</h1>
 <article>
-<p><a href="lib-hex_form.html">← hex_form</a> · <a href="lib-hex_form-api.html">API reference</a> · version 0.1.9</p>
-<p class="lib-legend">5 file(s), 1375 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-hex_form.html">← hex_form</a> · <a href="lib-hex_form-api.html">API reference</a> · version 0.1.10</p>
+<p class="lib-legend">5 file(s), 1374 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>form_write</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L37">37</a></td><td><a href="#src-hexform-loft-L1">HXF-001</a></td><td><a href="#src-formtext-loft-L119">119</a> <a href="#tests-01-hex-form-loft-L26">26</a> <a href="#tests-01-hex-form-loft-L29">29</a> <a href="#tests-01-hex-form-loft-L40">40</a> <a href="#tests-02-worked-examples-loft-L41">41</a> <a href="#tests-02-worked-examples-loft-L53">53</a> … (10 total)</td></tr>
-<tr><td><code>form_canon</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L92">92</a></td><td><a href="#tests-02-worked-examples-loft-L114">HXF-004</a></td><td><a href="#src-formtext-loft-L119">119</a></td></tr>
-<tr><td><code>form_canon_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L119">119</a></td><td><a href="#tests-02-worked-examples-loft-L114">HXF-004</a></td><td><a href="#tests-01-hex-form-loft-L41">41</a> <a href="#tests-01-hex-form-loft-L42">42</a> <a href="#tests-02-worked-examples-loft-L136">136</a> <a href="#tests-02-worked-examples-loft-L137">137</a> <a href="#tests-02-worked-examples-loft-L148">148</a></td></tr>
-<tr><td><code>form_read_name</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L167">167</a></td><td><a href="#tests-02-worked-examples-loft-L92">HXF-003</a></td><td><a href="#tests-02-worked-examples-loft-L101">101</a></td></tr>
-<tr><td><code>form_read</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L176">176</a></td><td><a href="#tests-02-worked-examples-loft-L56">HXF-002</a></td><td><a href="#tests-01-hex-form-loft-L27">27</a> <a href="#tests-02-worked-examples-loft-L51">51</a> <a href="#tests-02-worked-examples-loft-L68">68</a> <a href="#tests-02-worked-examples-loft-L72">72</a> <a href="#tests-02-worked-examples-loft-L76">76</a> <a href="#tests-02-worked-examples-loft-L82">82</a> … (10 total)</td></tr>
-<tr><td><code>form_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L207">207</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L28">28</a> <a href="#tests-02-worked-examples-loft-L52">52</a> <a href="#tests-02-worked-examples-loft-L105">105</a></td></tr>
-<tr><td><code>HEAD_N</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L49">49</a></td><td>—</td><td><a href="#src-hexform-loft-L64">64</a> <a href="#src-hexform-loft-L116">116</a> <a href="#tests-01-hex-form-loft-L54">54</a></td></tr>
+<tr><td><code>form_write</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L37">37</a></td><td><a href="#src-hexform-loft-L1">HXF-001</a></td><td><a href="#src-formtext-loft-L115">115</a> <a href="#tests-01-hex-form-loft-L26">26</a> <a href="#tests-01-hex-form-loft-L29">29</a> <a href="#tests-01-hex-form-loft-L40">40</a> <a href="#tests-02-worked-examples-loft-L41">41</a> <a href="#tests-02-worked-examples-loft-L53">53</a> … (10 total)</td></tr>
+<tr><td><code>form_canon</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L92">92</a></td><td><a href="#tests-02-worked-examples-loft-L114">HXF-004</a></td><td><a href="#src-formtext-loft-L115">115</a> <a href="#tests-01-hex-form-loft-L44">44</a></td></tr>
+<tr><td><code>form_canon_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L115">115</a></td><td><a href="#tests-02-worked-examples-loft-L114">HXF-004</a></td><td><a href="#tests-01-hex-form-loft-L41">41</a> <a href="#tests-01-hex-form-loft-L42">42</a> <a href="#tests-02-worked-examples-loft-L136">136</a> <a href="#tests-02-worked-examples-loft-L137">137</a> <a href="#tests-02-worked-examples-loft-L148">148</a></td></tr>
+<tr><td><code>form_read_name</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L163">163</a></td><td><a href="#tests-02-worked-examples-loft-L92">HXF-003</a></td><td><a href="#tests-02-worked-examples-loft-L101">101</a></td></tr>
+<tr><td><code>form_read</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L172">172</a></td><td><a href="#tests-02-worked-examples-loft-L56">HXF-002</a></td><td><a href="#tests-01-hex-form-loft-L27">27</a> <a href="#tests-02-worked-examples-loft-L51">51</a> <a href="#tests-02-worked-examples-loft-L68">68</a> <a href="#tests-02-worked-examples-loft-L72">72</a> <a href="#tests-02-worked-examples-loft-L76">76</a> <a href="#tests-02-worked-examples-loft-L82">82</a> … (10 total)</td></tr>
+<tr><td><code>form_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formtext-loft-L203">203</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L28">28</a> <a href="#tests-02-worked-examples-loft-L52">52</a> <a href="#tests-02-worked-examples-loft-L105">105</a></td></tr>
+<tr><td><code>HEAD_N</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L49">49</a></td><td>—</td><td><a href="#src-hexform-loft-L64">64</a> <a href="#src-hexform-loft-L116">116</a> <a href="#tests-01-hex-form-loft-L57">57</a></td></tr>
 <tr><td><code>EDGE_N2_4</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L53">53</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>VERTEX_N2_4</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L54">54</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>head_norm</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L64">64</a></td><td>—</td><td><a href="#src-formtext-loft-L71">71</a> <a href="#src-formtext-loft-L186">186</a> <a href="#src-hexform-loft-L71">71</a> <a href="#src-hexform-loft-L95">95</a> <a href="#src-hexform-loft-L152">152</a> <a href="#src-hexform-loft-L164">164</a></td></tr>
-<tr><td><code>head_step</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L70">70</a></td><td>—</td><td><a href="#src-hexform-loft-L90">90</a> <a href="#src-hexform-loft-L117">117</a> <a href="#src-hexform-loft-L184">184</a> <a href="#src-hexform-loft-L307">307</a> <a href="#src-hexform-loft-L324">324</a> <a href="#tests-01-hex-form-loft-L55">55</a> … (8 total)</td></tr>
+<tr><td><code>head_norm</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L64">64</a></td><td>—</td><td><a href="#src-formtext-loft-L71">71</a> <a href="#src-formtext-loft-L182">182</a> <a href="#src-hexform-loft-L71">71</a> <a href="#src-hexform-loft-L95">95</a> <a href="#src-hexform-loft-L152">152</a> <a href="#src-hexform-loft-L164">164</a></td></tr>
+<tr><td><code>head_step</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L70">70</a></td><td>—</td><td><a href="#src-hexform-loft-L90">90</a> <a href="#src-hexform-loft-L117">117</a> <a href="#src-hexform-loft-L184">184</a> <a href="#src-hexform-loft-L307">307</a> <a href="#src-hexform-loft-L324">324</a> <a href="#tests-01-hex-form-loft-L58">58</a> … (8 total)</td></tr>
 <tr><td><code>head_n2_4</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L89">89</a></td><td><a href="#tests-02-worked-examples-loft-L201">HXF-007</a></td><td><a href="#tests-02-worked-examples-loft-L213">213</a> <a href="#tests-02-worked-examples-loft-L214">214</a> <a href="#tests-02-worked-examples-loft-L215">215</a></td></tr>
 <tr><td><code>head_is_edge</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L95">95</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L216">216</a> <a href="#tests-02-worked-examples-loft-L225">225</a></td></tr>
 <tr><td><code>rot60_k</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L102">102</a></td><td>—</td><td>none in this package</td></tr>
@@ -47,19 +47,19 @@
 <tr><td><code>refl_k</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L108">108</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>refl_m</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L111">111</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>head_of_step</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L115">115</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>Form</code> <span class="search-kind">struct</span></td><td><a href="#src-hexform-loft-L140">140</a></td><td>—</td><td><a href="#src-formtext-loft-L37">37</a> <a href="#src-formtext-loft-L67">67</a> <a href="#src-formtext-loft-L92">92</a> <a href="#src-formtext-loft-L119">119</a> <a href="#src-formtext-loft-L176">176</a> <a href="#src-formtext-loft-L207">207</a> … (19 total)</td></tr>
+<tr><td><code>Form</code> <span class="search-kind">struct</span></td><td><a href="#src-hexform-loft-L140">140</a></td><td>—</td><td><a href="#src-formtext-loft-L37">37</a> <a href="#src-formtext-loft-L67">67</a> <a href="#src-formtext-loft-L92">92</a> <a href="#src-formtext-loft-L115">115</a> <a href="#src-formtext-loft-L172">172</a> <a href="#src-formtext-loft-L203">203</a> … (19 total)</td></tr>
 <tr><td><code>TURN_FULL</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L147">147</a></td><td>—</td><td><a href="#src-hexform-loft-L199">199</a></td></tr>
-<tr><td><code>form_new</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L151">151</a></td><td>—</td><td><a href="#src-formtext-loft-L98">98</a> <a href="#src-formtext-loft-L113">113</a> <a href="#src-formtext-loft-L179">179</a> <a href="#src-formtext-loft-L181">181</a> <a href="#src-formtext-loft-L182">182</a> <a href="#src-formtext-loft-L183">183</a> … (34 total)</td></tr>
+<tr><td><code>form_new</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L151">151</a></td><td>—</td><td><a href="#src-formtext-loft-L109">109</a> <a href="#src-formtext-loft-L175">175</a> <a href="#src-formtext-loft-L177">177</a> <a href="#src-formtext-loft-L178">178</a> <a href="#src-formtext-loft-L179">179</a> <a href="#src-formtext-loft-L180">180</a> … (34 total)</td></tr>
 <tr><td><code>form_sides</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L157">157</a></td><td>—</td><td><a href="#src-hexform-loft-L197">197</a> <a href="#tests-02-worked-examples-loft-L68">68</a> <a href="#tests-02-worked-examples-loft-L72">72</a> <a href="#tests-02-worked-examples-loft-L76">76</a> <a href="#tests-02-worked-examples-loft-L82">82</a> <a href="#tests-02-worked-examples-loft-L88">88</a> … (8 total)</td></tr>
 <tr><td><code>form_heading</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L160">160</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L223">223</a> <a href="#tests-02-worked-examples-loft-L224">224</a> <a href="#tests-02-worked-examples-loft-L225">225</a></td></tr>
 <tr><td><code>form_turn_sum</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L169">169</a></td><td>—</td><td><a href="#src-hexform-loft-L199">199</a> <a href="#tests-02-worked-examples-loft-L190">190</a> <a href="#tests-02-worked-examples-loft-L196">196</a></td></tr>
 <tr><td><code>form_close</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L177">177</a></td><td>—</td><td><a href="#src-hexform-loft-L198">198</a> <a href="#tests-02-worked-examples-loft-L188">188</a> <a href="#tests-02-worked-examples-loft-L195">195</a></td></tr>
 <tr><td><code>form_closes</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L196">196</a></td><td><a href="#tests-02-worked-examples-loft-L177">HXF-006</a></td><td><a href="#src-hexform-loft-L381">381</a> <a href="#src-hexform-loft-L632">632</a> <a href="#tests-02-worked-examples-loft-L164">164</a> <a href="#tests-02-worked-examples-loft-L191">191</a> <a href="#tests-02-worked-examples-loft-L198">198</a></td></tr>
-<tr><td><code>perp_k</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L219">219</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L58">58</a></td></tr>
-<tr><td><code>perp_m</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L222">222</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L58">58</a></td></tr>
-<tr><td><code>vec_n2_4</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L225">225</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L57">57</a> <a href="#tests-01-hex-form-loft-L61">61</a></td></tr>
-<tr><td><code>vec_dot_4</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L230">230</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L57">57</a> <a href="#tests-01-hex-form-loft-L58">58</a> <a href="#tests-01-hex-form-loft-L59">59</a> <a href="#tests-01-hex-form-loft-L61">61</a></td></tr>
-<tr><td><code>sign_root3</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L235">235</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L68">68</a> <a href="#tests-01-hex-form-loft-L69">69</a> <a href="#tests-01-hex-form-loft-L70">70</a> <a href="#tests-01-hex-form-loft-L71">71</a> <a href="#tests-01-hex-form-loft-L72">72</a> <a href="#tests-01-hex-form-loft-L77">77</a></td></tr>
+<tr><td><code>perp_k</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L219">219</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L61">61</a></td></tr>
+<tr><td><code>perp_m</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L222">222</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L61">61</a></td></tr>
+<tr><td><code>vec_n2_4</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L225">225</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L60">60</a> <a href="#tests-01-hex-form-loft-L64">64</a></td></tr>
+<tr><td><code>vec_dot_4</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L230">230</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L60">60</a> <a href="#tests-01-hex-form-loft-L61">61</a> <a href="#tests-01-hex-form-loft-L62">62</a> <a href="#tests-01-hex-form-loft-L64">64</a></td></tr>
+<tr><td><code>sign_root3</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L235">235</a></td><td>—</td><td><a href="#tests-01-hex-form-loft-L71">71</a> <a href="#tests-01-hex-form-loft-L72">72</a> <a href="#tests-01-hex-form-loft-L73">73</a> <a href="#tests-01-hex-form-loft-L74">74</a> <a href="#tests-01-hex-form-loft-L75">75</a> <a href="#tests-01-hex-form-loft-L80">80</a></td></tr>
 <tr><td><code>plan_holds</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L263">263</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>plan_u_can_tie</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L269">269</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>form_poly_k</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L299">299</a></td><td>—</td><td><a href="#src-hexform-loft-L382">382</a> <a href="#src-hexform-loft-L615">615</a></td></tr>
@@ -77,7 +77,7 @@
 <tr><td><code>REBUILD_LANDED</code> <span class="search-kind">const</span></td><td><a href="#src-hexform-loft-L581">581</a></td><td>—</td><td>none in this package</td></tr>
 <tr><td><code>form_is_convex</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L606">606</a></td><td><a href="#tests-02-worked-examples-loft-L151">HXF-005</a></td><td><a href="#src-hexform-loft-L632">632</a> <a href="#tests-02-worked-examples-loft-L166">166</a></td></tr>
 <tr><td><code>form_is_simple</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L614">614</a></td><td>—</td><td><a href="#src-hexform-loft-L632">632</a> <a href="#tests-02-worked-examples-loft-L165">165</a></td></tr>
-<tr><td><code>form_admissible</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L631">631</a></td><td><a href="#tests-02-worked-examples-loft-L151">HXF-005</a></td><td><a href="#tests-01-hex-form-loft-L18">18</a> <a href="#tests-01-hex-form-loft-L48">48</a> <a href="#tests-02-worked-examples-loft-L127">127</a> <a href="#tests-02-worked-examples-loft-L146">146</a> <a href="#tests-02-worked-examples-loft-L167">167</a> <a href="#tests-02-worked-examples-loft-L168">168</a> … (7 total)</td></tr>
+<tr><td><code>form_admissible</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L631">631</a></td><td><a href="#tests-02-worked-examples-loft-L151">HXF-005</a></td><td><a href="#tests-01-hex-form-loft-L18">18</a> <a href="#tests-01-hex-form-loft-L51">51</a> <a href="#tests-02-worked-examples-loft-L127">127</a> <a href="#tests-02-worked-examples-loft-L146">146</a> <a href="#tests-02-worked-examples-loft-L167">167</a> <a href="#tests-02-worked-examples-loft-L168">168</a> … (7 total)</td></tr>
 <tr><td><code>cell_x</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L648">648</a></td><td>—</td><td><a href="#src-hexform-loft-L705">705</a> <a href="#src-hexform-loft-L715">715</a> <a href="#src-hexform-loft-L766">766</a> <a href="#src-hexform-loft-L813">813</a></td></tr>
 <tr><td><code>cell_y</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L650">650</a></td><td>—</td><td><a href="#src-hexform-loft-L706">706</a> <a href="#src-hexform-loft-L716">716</a> <a href="#src-hexform-loft-L767">767</a> <a href="#src-hexform-loft-L814">814</a></td></tr>
 <tr><td><code>fabs</code> <span class="search-kind">fn</span></td><td><a href="#src-hexform-loft-L652">652</a></td><td>—</td><td><a href="#src-hexform-loft-L817">817</a> <a href="#src-hexform-loft-L818">818</a></td></tr>
@@ -188,129 +188,125 @@
 <span id="src-formtext-loft-L91"><span class="cm">// Example: @HXF-004</span></span>
 <span id="src-formtext-loft-L92"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_canon</span>(f: <span class="en">Form</span>) -&gt; <span class="en">Form</span> {</span>
 <span id="src-formtext-loft-L93">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(f.fm_len);</span>
-<span id="src-formtext-loft-L94">  <span class="cm">// A FRESH value on this path too, never the parameter itself. Returning a by-value struct</span></span>
-<span id="src-formtext-loft-L95">  <span class="cm">// PARAMETER on one path and a fresh value on another leaks the fresh one -- one store per</span></span>
-<span id="src-formtext-loft-L96">  <span class="cm">// call, on the path that IS taken, on both backends (loft#982). `form_canon` is called once</span></span>
-<span id="src-formtext-loft-L97">  <span class="cm">// per admitted form by every enumerator, so the census leaked thousands of `Form`s.</span></span>
-<span id="src-formtext-loft-L98">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(f.fm_h0, f.fm_len, f.fm_turn); }</span>
-<span id="src-formtext-loft-L99">  bt = <span class="fn-call">shift_turns</span>(f.fm_turn, <span class="nm">0</span>);</span>
-<span id="src-formtext-loft-L100">  bl = <span class="fn-call">shift_lens</span>(f.fm_len, <span class="nm">0</span>);</span>
-<span id="src-formtext-loft-L101">  bh = <span class="fn-call">shift_h0</span>(f, <span class="nm">0</span>);</span>
-<span id="src-formtext-loft-L102">  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">1..</span>n {</span>
-<span id="src-formtext-loft-L103">    ct = <span class="fn-call">shift_turns</span>(f.fm_turn, si);</span>
-<span id="src-formtext-loft-L104">    cl = <span class="fn-call">shift_lens</span>(f.fm_len, si);</span>
-<span id="src-formtext-loft-L105">    ch = <span class="fn-call">shift_h0</span>(f, si);</span>
-<span id="src-formtext-loft-L106">    ord = <span class="fn-call">cmp_vec</span>(ct, bt);</span>
-<span id="src-formtext-loft-L107">    <span class="kw">if</span> ord == <span class="nm">0</span> { ord = <span class="fn-call">cmp_vec</span>(cl, bl); }</span>
-<span id="src-formtext-loft-L108">    <span class="kw">if</span> ord == <span class="nm">0</span> {</span>
-<span id="src-formtext-loft-L109">      <span class="kw">if</span> ch &lt; bh { ord = -<span class="nm">1</span>; } <span class="kw">else</span> { ord = <span class="nm">1</span>; }</span>
-<span id="src-formtext-loft-L110">    }</span>
-<span id="src-formtext-loft-L111">    <span class="kw">if</span> ord &lt; <span class="nm">0</span> { bt = ct; bl = cl; bh = ch; }</span>
-<span id="src-formtext-loft-L112">  }</span>
-<span id="src-formtext-loft-L113">  <span class="fn-call">form_new</span>(bh, bl, bt)</span>
-<span id="src-formtext-loft-L114">}</span>
-<span id="src-formtext-loft-L115"></span>
-<span id="src-formtext-loft-L116"><span class="cm">// The canonical text of a form, whichever corner it happened to be written from.</span></span>
-<span id="src-formtext-loft-L117"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L118"><span class="cm">// Example: @HXF-004</span></span>
-<span id="src-formtext-loft-L119"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_canon_text</span>(f: <span class="en">Form</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">form_write</span>(<span class="fn-call">form_canon</span>(f), name) }</span>
-<span id="src-formtext-loft-L120"></span>
-<span id="src-formtext-loft-L121"><span class="cm">// ── the parser ─────────────────────────────────────────────────────────────</span></span>
+<span id="src-formtext-loft-L94">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> f; }</span>
+<span id="src-formtext-loft-L95">  bt = <span class="fn-call">shift_turns</span>(f.fm_turn, <span class="nm">0</span>);</span>
+<span id="src-formtext-loft-L96">  bl = <span class="fn-call">shift_lens</span>(f.fm_len, <span class="nm">0</span>);</span>
+<span id="src-formtext-loft-L97">  bh = <span class="fn-call">shift_h0</span>(f, <span class="nm">0</span>);</span>
+<span id="src-formtext-loft-L98">  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">1..</span>n {</span>
+<span id="src-formtext-loft-L99">    ct = <span class="fn-call">shift_turns</span>(f.fm_turn, si);</span>
+<span id="src-formtext-loft-L100">    cl = <span class="fn-call">shift_lens</span>(f.fm_len, si);</span>
+<span id="src-formtext-loft-L101">    ch = <span class="fn-call">shift_h0</span>(f, si);</span>
+<span id="src-formtext-loft-L102">    ord = <span class="fn-call">cmp_vec</span>(ct, bt);</span>
+<span id="src-formtext-loft-L103">    <span class="kw">if</span> ord == <span class="nm">0</span> { ord = <span class="fn-call">cmp_vec</span>(cl, bl); }</span>
+<span id="src-formtext-loft-L104">    <span class="kw">if</span> ord == <span class="nm">0</span> {</span>
+<span id="src-formtext-loft-L105">      <span class="kw">if</span> ch &lt; bh { ord = -<span class="nm">1</span>; } <span class="kw">else</span> { ord = <span class="nm">1</span>; }</span>
+<span id="src-formtext-loft-L106">    }</span>
+<span id="src-formtext-loft-L107">    <span class="kw">if</span> ord &lt; <span class="nm">0</span> { bt = ct; bl = cl; bh = ch; }</span>
+<span id="src-formtext-loft-L108">  }</span>
+<span id="src-formtext-loft-L109">  <span class="fn-call">form_new</span>(bh, bl, bt)</span>
+<span id="src-formtext-loft-L110">}</span>
+<span id="src-formtext-loft-L111"></span>
+<span id="src-formtext-loft-L112"><span class="cm">// The canonical text of a form, whichever corner it happened to be written from.</span></span>
+<span id="src-formtext-loft-L113"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L114"><span class="cm">// Example: @HXF-004</span></span>
+<span id="src-formtext-loft-L115"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_canon_text</span>(f: <span class="en">Form</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">form_write</span>(<span class="fn-call">form_canon</span>(f), name) }</span>
+<span id="src-formtext-loft-L116"></span>
+<span id="src-formtext-loft-L117"><span class="cm">// ── the parser ─────────────────────────────────────────────────────────────</span></span>
+<span id="src-formtext-loft-L118"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L119"><span class="cm">// Strict by design: the reader accepts exactly what `form_write` emits. A lenient reader would</span></span>
+<span id="src-formtext-loft-L120"><span class="cm">// let a non-canonical spelling in and the byte-diff gate would stop meaning anything — the text</span></span>
+<span id="src-formtext-loft-L121"><span class="cm">// IS the contract, so anything it cannot round-trip must be refused rather than repaired.</span></span>
 <span id="src-formtext-loft-L122"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L123"><span class="cm">// Strict by design: the reader accepts exactly what `form_write` emits. A lenient reader would</span></span>
-<span id="src-formtext-loft-L124"><span class="cm">// let a non-canonical spelling in and the byte-diff gate would stop meaning anything — the text</span></span>
-<span id="src-formtext-loft-L125"><span class="cm">// IS the contract, so anything it cannot round-trip must be refused rather than repaired.</span></span>
-<span id="src-formtext-loft-L126"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L127"><span class="cm">// THAT WAS A CLAIM BEFORE IT WAS A TEST, and the claim was wrong in seven ways: a trailing</span></span>
-<span id="src-formtext-loft-L128"><span class="cm">// space, an extra field, junk after the header, a non-integer length, an empty length, an</span></span>
-<span id="src-formtext-loft-L129"><span class="cm">// unnormalised `h0` and a non-integer `h0` were all ADMITTED and then re-written differently.</span></span>
-<span id="src-formtext-loft-L130"><span class="cm">// Six of those were spelling; one was not — `len x` became `len 0`, a side that is not there,</span></span>
-<span id="src-formtext-loft-L131"><span class="cm">// admitted into the model without a word. What pins it now is a RE-SPELLING IDENTITY: a field</span></span>
-<span id="src-formtext-loft-L132"><span class="cm">// is an integer only if printing the parse reproduces the original characters, and a line is a</span></span>
-<span id="src-formtext-loft-L133"><span class="cm">// record only if it carries exactly the fields the writer emits.</span></span>
-<span id="src-formtext-loft-L134"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L135"><span class="cm">// Example: @HXF-002</span></span>
-<span id="src-formtext-loft-L136"><span class="kw">fn</span> <span class="fn-call">nth_word</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-formtext-loft-L137">  parts = line.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>);</span>
-<span id="src-formtext-loft-L138">  parts[i] ?? <span class="st">""</span></span>
-<span id="src-formtext-loft-L139">}</span>
+<span id="src-formtext-loft-L123"><span class="cm">// THAT WAS A CLAIM BEFORE IT WAS A TEST, and the claim was wrong in seven ways: a trailing</span></span>
+<span id="src-formtext-loft-L124"><span class="cm">// space, an extra field, junk after the header, a non-integer length, an empty length, an</span></span>
+<span id="src-formtext-loft-L125"><span class="cm">// unnormalised `h0` and a non-integer `h0` were all ADMITTED and then re-written differently.</span></span>
+<span id="src-formtext-loft-L126"><span class="cm">// Six of those were spelling; one was not — `len x` became `len 0`, a side that is not there,</span></span>
+<span id="src-formtext-loft-L127"><span class="cm">// admitted into the model without a word. What pins it now is a RE-SPELLING IDENTITY: a field</span></span>
+<span id="src-formtext-loft-L128"><span class="cm">// is an integer only if printing the parse reproduces the original characters, and a line is a</span></span>
+<span id="src-formtext-loft-L129"><span class="cm">// record only if it carries exactly the fields the writer emits.</span></span>
+<span id="src-formtext-loft-L130"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L131"><span class="cm">// Example: @HXF-002</span></span>
+<span id="src-formtext-loft-L132"><span class="kw">fn</span> <span class="fn-call">nth_word</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-formtext-loft-L133">  parts = line.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>);</span>
+<span id="src-formtext-loft-L134">  parts[i] ?? <span class="st">""</span></span>
+<span id="src-formtext-loft-L135">}</span>
+<span id="src-formtext-loft-L136"></span>
+<span id="src-formtext-loft-L137"><span class="cm">// The parens must NOT wrap the cast: loft wants the `??` discharged at the parse site</span></span>
+<span id="src-formtext-loft-L138"><span class="cm">// itself (`s as integer ?? 0`), not applied to an already-parenthesised fallible cast.</span></span>
+<span id="src-formtext-loft-L139"><span class="kw">fn</span> <span class="fn-call">word_int</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="fn-call">nth_word</span>(line, i) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> ?? <span class="nm">0</span> }</span>
 <span id="src-formtext-loft-L140"></span>
-<span id="src-formtext-loft-L141"><span class="cm">// The parens must NOT wrap the cast: loft wants the `??` discharged at the parse site</span></span>
-<span id="src-formtext-loft-L142"><span class="cm">// itself (`s as integer ?? 0`), not applied to an already-parenthesised fallible cast.</span></span>
-<span id="src-formtext-loft-L143"><span class="kw">fn</span> <span class="fn-call">word_int</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="fn-call">nth_word</span>(line, i) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> ?? <span class="nm">0</span> }</span>
+<span id="src-formtext-loft-L141"><span class="cm">// How many space-separated fields the line has. The layout (C4) fixes this per record, so a</span></span>
+<span id="src-formtext-loft-L142"><span class="cm">// line carrying MORE is a different line — trailing junk and a trailing space both land here.</span></span>
+<span id="src-formtext-loft-L143"><span class="kw">fn</span> <span class="fn-call">word_count</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="bi"><a href="stdlib-text.html">len</a></span>(line.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>)) }</span>
 <span id="src-formtext-loft-L144"></span>
-<span id="src-formtext-loft-L145"><span class="cm">// How many space-separated fields the line has. The layout (C4) fixes this per record, so a</span></span>
-<span id="src-formtext-loft-L146"><span class="cm">// line carrying MORE is a different line — trailing junk and a trailing space both land here.</span></span>
-<span id="src-formtext-loft-L147"><span class="kw">fn</span> <span class="fn-call">word_count</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="bi"><a href="stdlib-text.html">len</a></span>(line.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">' '</span>)) }</span>
-<span id="src-formtext-loft-L148"></span>
-<span id="src-formtext-loft-L149"><span class="cm">// Is field `i` an integer SPELLED THE WAY `form_write` spells one?</span></span>
-<span id="src-formtext-loft-L150"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L151"><span class="cm">// Not a character class: the parse has to reproduce the original characters. That is the C1</span></span>
-<span id="src-formtext-loft-L152"><span class="cm">// rule ("integers only") and the C4 rule ("fixed layout") in one test, and it refuses `""`,</span></span>
-<span id="src-formtext-loft-L153"><span class="cm">// `x`, `007` and `+1` — each of which a fallible cast would otherwise hand back as a plausible</span></span>
-<span id="src-formtext-loft-L154"><span class="cm">// number. `x` becoming `0` was the sharpest of them: not a spelling slip but a SIDE THAT IS</span></span>
-<span id="src-formtext-loft-L155"><span class="cm">// NOT THERE, admitted into the model without a word.</span></span>
-<span id="src-formtext-loft-L156"><span class="kw">fn</span> <span class="fn-call">word_is_int</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formtext-loft-L157">  w = <span class="fn-call">nth_word</span>(line, i);</span>
-<span id="src-formtext-loft-L158">  v = w <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> ?? <span class="nm">0</span>;</span>
-<span id="src-formtext-loft-L159">  <span class="st">"{v}"</span> == w</span>
-<span id="src-formtext-loft-L160">}</span>
-<span id="src-formtext-loft-L161"></span>
-<span id="src-formtext-loft-L162"><span class="cm">// The name a text was written with. It is NOT part of the model — `Form` has no name field —</span></span>
-<span id="src-formtext-loft-L163"><span class="cm">// so a round trip carries it only if the caller carries it.  Names are ONE WORD: the layout puts</span></span>
-<span id="src-formtext-loft-L164"><span class="cm">// `h0` in the third field, so a name with a space writes a text this reader refuses.</span></span>
-<span id="src-formtext-loft-L165"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L166"><span class="cm">// Example: @HXF-003</span></span>
-<span id="src-formtext-loft-L167"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_read_name</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-formtext-loft-L168">  lines = t.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
-<span id="src-formtext-loft-L169">  <span class="fn-call">nth_word</span>(lines[<span class="nm">0</span>] ?? <span class="st">""</span>, <span class="nm">1</span>)</span>
-<span id="src-formtext-loft-L170">}</span>
-<span id="src-formtext-loft-L171"></span>
-<span id="src-formtext-loft-L172"><span class="cm">// Parse a canonical text back into a Form. Returns a 0-sided form if the text does not have the</span></span>
-<span id="src-formtext-loft-L173"><span class="cm">// canonical shape — the caller checks, and the gate treats that as a refusal.</span></span>
-<span id="src-formtext-loft-L174"><span class="cm">//</span></span>
-<span id="src-formtext-loft-L175"><span class="cm">// Example: @HXF-002</span></span>
-<span id="src-formtext-loft-L176"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_read</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Form</span> {</span>
-<span id="src-formtext-loft-L177">  lines = t.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
-<span id="src-formtext-loft-L178">  nl = <span class="bi"><a href="stdlib-text.html">len</a></span>(lines);</span>
-<span id="src-formtext-loft-L179">  <span class="kw">if</span> nl &lt; <span class="nm">2</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L180">  head = lines[<span class="nm">0</span>] ?? <span class="st">""</span>;</span>
-<span id="src-formtext-loft-L181">  <span class="kw">if</span> <span class="fn-call">word_count</span>(head) != <span class="nm">4</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }        <span class="cm">// C4: `stencil &lt;name&gt; h0 &lt;n&gt;`</span></span>
-<span id="src-formtext-loft-L182">  <span class="kw">if</span> <span class="fn-call">nth_word</span>(head, <span class="nm">0</span>) != <span class="st">"stencil"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L183">  <span class="kw">if</span> <span class="fn-call">nth_word</span>(head, <span class="nm">2</span>) != <span class="st">"h0"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L184">  <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(head, <span class="nm">3</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }        <span class="cm">// C1: integers only</span></span>
-<span id="src-formtext-loft-L185">  h0 = <span class="fn-call">word_int</span>(head, <span class="nm">3</span>);</span>
-<span id="src-formtext-loft-L186">  <span class="kw">if</span> <span class="fn-call">head_norm</span>(h0) != h0 { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }          <span class="cm">// C3: one heading, one spelling</span></span>
-<span id="src-formtext-loft-L187">  lens: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formtext-loft-L188">  turns: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formtext-loft-L189">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">1..</span>nl {</span>
-<span id="src-formtext-loft-L190">    ln = lines[ri] ?? <span class="st">""</span>;</span>
-<span id="src-formtext-loft-L191">    <span class="kw">if</span> <span class="fn-call">word_count</span>(ln) != <span class="nm">6</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }         <span class="cm">// C4: `side &lt;i&gt; len &lt;l&gt; turn &lt;t&gt;`</span></span>
-<span id="src-formtext-loft-L192">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">0</span>) != <span class="st">"side"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L193">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">2</span>) != <span class="st">"len"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L194">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">4</span>) != <span class="st">"turn"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L195">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">1</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }         <span class="cm">// C1: integers only</span></span>
-<span id="src-formtext-loft-L196">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">3</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L197">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">5</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
-<span id="src-formtext-loft-L198">    <span class="kw">if</span> <span class="fn-call">word_int</span>(ln, <span class="nm">1</span>) != ri - <span class="nm">1</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }   <span class="cm">// C2: index order</span></span>
-<span id="src-formtext-loft-L199">    lens += [<span class="fn-call">word_int</span>(ln, <span class="nm">3</span>)];</span>
-<span id="src-formtext-loft-L200">    turns += [<span class="fn-call">word_int</span>(ln, <span class="nm">5</span>)];</span>
-<span id="src-formtext-loft-L201">  }</span>
-<span id="src-formtext-loft-L202">  <span class="fn-call">form_new</span>(h0, lens, turns)</span>
-<span id="src-formtext-loft-L203">}</span>
-<span id="src-formtext-loft-L204"></span>
-<span id="src-formtext-loft-L205"><span class="cm">// Are two forms the same shape?  Compares the model rather than the text, which is what</span></span>
-<span id="src-formtext-loft-L206"><span class="cm">// makes `form_eq(f, form_read(form_write(f)))` a round-trip check and not a tautology.</span></span>
-<span id="src-formtext-loft-L207"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_eq</span>(a: <span class="en">Form</span>, b: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formtext-loft-L208">  <span class="kw">if</span> a.fm_h0 != b.fm_h0 { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formtext-loft-L209">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a.fm_len) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b.fm_len) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formtext-loft-L210">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a.fm_turn) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b.fm_turn) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formtext-loft-L211">  <span class="kw">for</span> ei <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(a.fm_len) {</span>
-<span id="src-formtext-loft-L212">    <span class="kw">if</span> (a.fm_len[ei] ?? <span class="nm">0</span>) != (b.fm_len[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formtext-loft-L213">    <span class="kw">if</span> (a.fm_turn[ei] ?? <span class="nm">0</span>) != (b.fm_turn[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formtext-loft-L214">  }</span>
-<span id="src-formtext-loft-L215">  <span class="kw">true</span></span>
-<span id="src-formtext-loft-L216">}</span>
+<span id="src-formtext-loft-L145"><span class="cm">// Is field `i` an integer SPELLED THE WAY `form_write` spells one?</span></span>
+<span id="src-formtext-loft-L146"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L147"><span class="cm">// Not a character class: the parse has to reproduce the original characters. That is the C1</span></span>
+<span id="src-formtext-loft-L148"><span class="cm">// rule ("integers only") and the C4 rule ("fixed layout") in one test, and it refuses `""`,</span></span>
+<span id="src-formtext-loft-L149"><span class="cm">// `x`, `007` and `+1` — each of which a fallible cast would otherwise hand back as a plausible</span></span>
+<span id="src-formtext-loft-L150"><span class="cm">// number. `x` becoming `0` was the sharpest of them: not a spelling slip but a SIDE THAT IS</span></span>
+<span id="src-formtext-loft-L151"><span class="cm">// NOT THERE, admitted into the model without a word.</span></span>
+<span id="src-formtext-loft-L152"><span class="kw">fn</span> <span class="fn-call">word_is_int</span>(line: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formtext-loft-L153">  w = <span class="fn-call">nth_word</span>(line, i);</span>
+<span id="src-formtext-loft-L154">  v = w <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> ?? <span class="nm">0</span>;</span>
+<span id="src-formtext-loft-L155">  <span class="st">"{v}"</span> == w</span>
+<span id="src-formtext-loft-L156">}</span>
+<span id="src-formtext-loft-L157"></span>
+<span id="src-formtext-loft-L158"><span class="cm">// The name a text was written with. It is NOT part of the model — `Form` has no name field —</span></span>
+<span id="src-formtext-loft-L159"><span class="cm">// so a round trip carries it only if the caller carries it.  Names are ONE WORD: the layout puts</span></span>
+<span id="src-formtext-loft-L160"><span class="cm">// `h0` in the third field, so a name with a space writes a text this reader refuses.</span></span>
+<span id="src-formtext-loft-L161"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L162"><span class="cm">// Example: @HXF-003</span></span>
+<span id="src-formtext-loft-L163"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_read_name</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-formtext-loft-L164">  lines = t.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
+<span id="src-formtext-loft-L165">  <span class="fn-call">nth_word</span>(lines[<span class="nm">0</span>] ?? <span class="st">""</span>, <span class="nm">1</span>)</span>
+<span id="src-formtext-loft-L166">}</span>
+<span id="src-formtext-loft-L167"></span>
+<span id="src-formtext-loft-L168"><span class="cm">// Parse a canonical text back into a Form. Returns a 0-sided form if the text does not have the</span></span>
+<span id="src-formtext-loft-L169"><span class="cm">// canonical shape — the caller checks, and the gate treats that as a refusal.</span></span>
+<span id="src-formtext-loft-L170"><span class="cm">//</span></span>
+<span id="src-formtext-loft-L171"><span class="cm">// Example: @HXF-002</span></span>
+<span id="src-formtext-loft-L172"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_read</span>(t: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Form</span> {</span>
+<span id="src-formtext-loft-L173">  lines = t.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
+<span id="src-formtext-loft-L174">  nl = <span class="bi"><a href="stdlib-text.html">len</a></span>(lines);</span>
+<span id="src-formtext-loft-L175">  <span class="kw">if</span> nl &lt; <span class="nm">2</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L176">  head = lines[<span class="nm">0</span>] ?? <span class="st">""</span>;</span>
+<span id="src-formtext-loft-L177">  <span class="kw">if</span> <span class="fn-call">word_count</span>(head) != <span class="nm">4</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }        <span class="cm">// C4: `stencil &lt;name&gt; h0 &lt;n&gt;`</span></span>
+<span id="src-formtext-loft-L178">  <span class="kw">if</span> <span class="fn-call">nth_word</span>(head, <span class="nm">0</span>) != <span class="st">"stencil"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L179">  <span class="kw">if</span> <span class="fn-call">nth_word</span>(head, <span class="nm">2</span>) != <span class="st">"h0"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L180">  <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(head, <span class="nm">3</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }        <span class="cm">// C1: integers only</span></span>
+<span id="src-formtext-loft-L181">  h0 = <span class="fn-call">word_int</span>(head, <span class="nm">3</span>);</span>
+<span id="src-formtext-loft-L182">  <span class="kw">if</span> <span class="fn-call">head_norm</span>(h0) != h0 { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }          <span class="cm">// C3: one heading, one spelling</span></span>
+<span id="src-formtext-loft-L183">  lens: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formtext-loft-L184">  turns: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formtext-loft-L185">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">1..</span>nl {</span>
+<span id="src-formtext-loft-L186">    ln = lines[ri] ?? <span class="st">""</span>;</span>
+<span id="src-formtext-loft-L187">    <span class="kw">if</span> <span class="fn-call">word_count</span>(ln) != <span class="nm">6</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }         <span class="cm">// C4: `side &lt;i&gt; len &lt;l&gt; turn &lt;t&gt;`</span></span>
+<span id="src-formtext-loft-L188">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">0</span>) != <span class="st">"side"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L189">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">2</span>) != <span class="st">"len"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L190">    <span class="kw">if</span> <span class="fn-call">nth_word</span>(ln, <span class="nm">4</span>) != <span class="st">"turn"</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L191">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">1</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }         <span class="cm">// C1: integers only</span></span>
+<span id="src-formtext-loft-L192">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">3</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L193">    <span class="kw">if</span> !<span class="fn-call">word_is_int</span>(ln, <span class="nm">5</span>) { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }</span>
+<span id="src-formtext-loft-L194">    <span class="kw">if</span> <span class="fn-call">word_int</span>(ln, <span class="nm">1</span>) != ri - <span class="nm">1</span> { <span class="kw">return</span> <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []); }   <span class="cm">// C2: index order</span></span>
+<span id="src-formtext-loft-L195">    lens += [<span class="fn-call">word_int</span>(ln, <span class="nm">3</span>)];</span>
+<span id="src-formtext-loft-L196">    turns += [<span class="fn-call">word_int</span>(ln, <span class="nm">5</span>)];</span>
+<span id="src-formtext-loft-L197">  }</span>
+<span id="src-formtext-loft-L198">  <span class="fn-call">form_new</span>(h0, lens, turns)</span>
+<span id="src-formtext-loft-L199">}</span>
+<span id="src-formtext-loft-L200"></span>
+<span id="src-formtext-loft-L201"><span class="cm">// Are two forms the same shape?  Compares the model rather than the text, which is what</span></span>
+<span id="src-formtext-loft-L202"><span class="cm">// makes `form_eq(f, form_read(form_write(f)))` a round-trip check and not a tautology.</span></span>
+<span id="src-formtext-loft-L203"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_eq</span>(a: <span class="en">Form</span>, b: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formtext-loft-L204">  <span class="kw">if</span> a.fm_h0 != b.fm_h0 { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formtext-loft-L205">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a.fm_len) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b.fm_len) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formtext-loft-L206">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a.fm_turn) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b.fm_turn) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formtext-loft-L207">  <span class="kw">for</span> ei <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(a.fm_len) {</span>
+<span id="src-formtext-loft-L208">    <span class="kw">if</span> (a.fm_len[ei] ?? <span class="nm">0</span>) != (b.fm_len[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formtext-loft-L209">    <span class="kw">if</span> (a.fm_turn[ei] ?? <span class="nm">0</span>) != (b.fm_turn[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formtext-loft-L210">  }</span>
+<span id="src-formtext-loft-L211">  <span class="kw">true</span></span>
+<span id="src-formtext-loft-L212">}</span>
 </code></pre>
 <h2 id="src-hex-form-loft">src/hex_form.loft</h2>
 <pre class="src"><code><span id="src-hex-form-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -1211,44 +1207,47 @@
 <span id="tests-01-hex-form-loft-L40">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">form_write</span>(a, <span class="st">"s"</span>) != <span class="fn-call">form_write</span>(b, <span class="st">"s"</span>), <span class="st">"three corners, three texts"</span>);</span>
 <span id="tests-01-hex-form-loft-L41">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">form_canon_text</span>(a, <span class="st">"s"</span>) == <span class="fn-call">form_canon_text</span>(b, <span class="st">"s"</span>), <span class="st">"one shape, one canonical text"</span>);</span>
 <span id="tests-01-hex-form-loft-L42">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">form_canon_text</span>(a, <span class="st">"s"</span>) == <span class="fn-call">form_canon_text</span>(c, <span class="st">"s"</span>), <span class="st">"from every corner"</span>);</span>
-<span id="tests-01-hex-form-loft-L43">}</span>
-<span id="tests-01-hex-form-loft-L44"></span>
-<span id="tests-01-hex-form-loft-L45"><span class="kw">fn</span> <span class="fn-call">test_a_non_closing_walk_is_refused</span>() {</span>
-<span id="tests-01-hex-form-loft-L46">  <span class="cm">// turns that do not sum to a full revolution do not close -- and an open walk is not a form.</span></span>
-<span id="tests-01-hex-form-loft-L47">  f = <span class="fn-call">form_new</span>(<span class="nm">0</span>, [<span class="nm">1</span>, <span class="nm">1</span>, <span class="nm">1</span>], [<span class="nm">4</span>, <span class="nm">4</span>, <span class="nm">5</span>]);</span>
-<span id="tests-01-hex-form-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">form_admissible</span>(f), <span class="st">"a walk whose turns miss closure is refused"</span>);</span>
-<span id="tests-01-hex-form-loft-L49">}</span>
-<span id="tests-01-hex-form-loft-L50"></span>
-<span id="tests-01-hex-form-loft-L51"><span class="cm">// The dot product of two doubled vectors, exact: a vector with itself is `vec_n2_4`, a step and</span></span>
-<span id="tests-01-hex-form-loft-L52"><span class="cm">// its perpendicular give 0, and two headings three steps apart are at a right angle.</span></span>
-<span id="tests-01-hex-form-loft-L53"><span class="kw">fn</span> <span class="fn-call">test_the_dot_product_is_exact</span>() {</span>
-<span id="tests-01-hex-form-loft-L54">  <span class="kw">for</span> h <span class="kw">in</span> <span class="nm">0..</span><span class="en">HEAD_N</span> {</span>
-<span id="tests-01-hex-form-loft-L55">    a = <span class="fn-call">head_step</span>(h);</span>
-<span id="tests-01-hex-form-loft-L56">    b = <span class="fn-call">head_step</span>(h + <span class="nm">3</span>);</span>
-<span id="tests-01-hex-form-loft-L57">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, a.<span class="nm">0</span>, a.<span class="nm">1</span>) == <span class="fn-call">vec_n2_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="st">"heading {h}: a step with itself is its length squared"</span>);</span>
-<span id="tests-01-hex-form-loft-L58">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, <span class="fn-call">perp_k</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="fn-call">perp_m</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>)) == <span class="nm">0</span>, <span class="st">"heading {h}: a step and its perpendicular"</span>);</span>
-<span id="tests-01-hex-form-loft-L59">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, b.<span class="nm">0</span>, b.<span class="nm">1</span>) == <span class="nm">0</span>, <span class="st">"heading {h} and {h + 3}: a right angle"</span>);</span>
-<span id="tests-01-hex-form-loft-L60">    c = <span class="fn-call">head_step</span>(h + <span class="nm">6</span>);</span>
-<span id="tests-01-hex-form-loft-L61">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, c.<span class="nm">0</span>, c.<span class="nm">1</span>) == <span class="nm">0</span> - <span class="fn-call">vec_n2_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="st">"heading {h} and its opposite"</span>);</span>
-<span id="tests-01-hex-form-loft-L62">  }</span>
-<span id="tests-01-hex-form-loft-L63">}</span>
-<span id="tests-01-hex-form-loft-L64"></span>
-<span id="tests-01-hex-form-loft-L65"><span class="cm">// The sign of a + b*sqrt(3) against the float it stands for, and where a float could not say:</span></span>
-<span id="tests-01-hex-form-loft-L66"><span class="cm">// 7 - 4*sqrt(3) is 0.0718 (49 against 48), 26 - 15*sqrt(3) is 0.019 (676 against 675).</span></span>
-<span id="tests-01-hex-form-loft-L67"><span class="kw">fn</span> <span class="fn-call">test_the_sign_of_a_plus_b_root3</span>() {</span>
-<span id="tests-01-hex-form-loft-L68">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">0</span>, <span class="nm">0</span>) == <span class="nm">0</span>, <span class="st">"0 is 0"</span>);</span>
-<span id="tests-01-hex-form-loft-L69">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">7</span>, -<span class="nm">4</span>) == <span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">7</span>, <span class="nm">4</span>) == -<span class="nm">1</span>, <span class="st">"7 - 4*sqrt(3) &gt; 0"</span>);</span>
-<span id="tests-01-hex-form-loft-L70">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">5</span>, -<span class="nm">3</span>) == -<span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">5</span>, <span class="nm">3</span>) == <span class="nm">1</span>, <span class="st">"5 - 3*sqrt(3) &lt; 0"</span>);</span>
-<span id="tests-01-hex-form-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">26</span>, -<span class="nm">15</span>) == <span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">26</span>, <span class="nm">15</span>) == -<span class="nm">1</span>, <span class="st">"26 - 15*sqrt(3) &gt; 0"</span>);</span>
-<span id="tests-01-hex-form-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">1351</span>, -<span class="nm">780</span>) == <span class="nm">1</span>, <span class="st">"1351 - 780*sqrt(3) &gt; 0, by 0.00037"</span>);</span>
-<span id="tests-01-hex-form-loft-L73">  <span class="kw">for</span> a <span class="kw">in</span> -<span class="nm">9..10</span> {</span>
-<span id="tests-01-hex-form-loft-L74">    <span class="kw">for</span> b <span class="kw">in</span> -<span class="nm">9..10</span> {</span>
-<span id="tests-01-hex-form-loft-L75">      v = (a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) + (b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) * <span class="nm">1.7320508075688772</span>;</span>
-<span id="tests-01-hex-form-loft-L76">      want = <span class="kw">if</span> v &gt; <span class="nm">0.0</span> { <span class="nm">1</span> } <span class="kw">else</span> <span class="kw">if</span> v &lt; <span class="nm">0.0</span> { -<span class="nm">1</span> } <span class="kw">else</span> { <span class="nm">0</span> };</span>
-<span id="tests-01-hex-form-loft-L77">      <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(a, b) == want, <span class="st">"the sign of {a} + {b}*sqrt(3)"</span>);</span>
-<span id="tests-01-hex-form-loft-L78">    }</span>
-<span id="tests-01-hex-form-loft-L79">  }</span>
-<span id="tests-01-hex-form-loft-L80">}</span>
+<span id="tests-01-hex-form-loft-L43">  empty = <span class="fn-call">form_new</span>(<span class="nm">3</span>, [], []);</span>
+<span id="tests-01-hex-form-loft-L44">  ce = <span class="fn-call">form_canon</span>(empty);</span>
+<span id="tests-01-hex-form-loft-L45">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(ce.fm_len) == <span class="nm">0</span> &amp;&amp; ce.fm_h0 == <span class="nm">3</span>, <span class="st">"empty form comes back unchanged"</span>);</span>
+<span id="tests-01-hex-form-loft-L46">}</span>
+<span id="tests-01-hex-form-loft-L47"></span>
+<span id="tests-01-hex-form-loft-L48"><span class="kw">fn</span> <span class="fn-call">test_a_non_closing_walk_is_refused</span>() {</span>
+<span id="tests-01-hex-form-loft-L49">  <span class="cm">// turns that do not sum to a full revolution do not close -- and an open walk is not a form.</span></span>
+<span id="tests-01-hex-form-loft-L50">  f = <span class="fn-call">form_new</span>(<span class="nm">0</span>, [<span class="nm">1</span>, <span class="nm">1</span>, <span class="nm">1</span>], [<span class="nm">4</span>, <span class="nm">4</span>, <span class="nm">5</span>]);</span>
+<span id="tests-01-hex-form-loft-L51">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">form_admissible</span>(f), <span class="st">"a walk whose turns miss closure is refused"</span>);</span>
+<span id="tests-01-hex-form-loft-L52">}</span>
+<span id="tests-01-hex-form-loft-L53"></span>
+<span id="tests-01-hex-form-loft-L54"><span class="cm">// The dot product of two doubled vectors, exact: a vector with itself is `vec_n2_4`, a step and</span></span>
+<span id="tests-01-hex-form-loft-L55"><span class="cm">// its perpendicular give 0, and two headings three steps apart are at a right angle.</span></span>
+<span id="tests-01-hex-form-loft-L56"><span class="kw">fn</span> <span class="fn-call">test_the_dot_product_is_exact</span>() {</span>
+<span id="tests-01-hex-form-loft-L57">  <span class="kw">for</span> h <span class="kw">in</span> <span class="nm">0..</span><span class="en">HEAD_N</span> {</span>
+<span id="tests-01-hex-form-loft-L58">    a = <span class="fn-call">head_step</span>(h);</span>
+<span id="tests-01-hex-form-loft-L59">    b = <span class="fn-call">head_step</span>(h + <span class="nm">3</span>);</span>
+<span id="tests-01-hex-form-loft-L60">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, a.<span class="nm">0</span>, a.<span class="nm">1</span>) == <span class="fn-call">vec_n2_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="st">"heading {h}: a step with itself is its length squared"</span>);</span>
+<span id="tests-01-hex-form-loft-L61">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, <span class="fn-call">perp_k</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="fn-call">perp_m</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>)) == <span class="nm">0</span>, <span class="st">"heading {h}: a step and its perpendicular"</span>);</span>
+<span id="tests-01-hex-form-loft-L62">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, b.<span class="nm">0</span>, b.<span class="nm">1</span>) == <span class="nm">0</span>, <span class="st">"heading {h} and {h + 3}: a right angle"</span>);</span>
+<span id="tests-01-hex-form-loft-L63">    c = <span class="fn-call">head_step</span>(h + <span class="nm">6</span>);</span>
+<span id="tests-01-hex-form-loft-L64">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">vec_dot_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>, c.<span class="nm">0</span>, c.<span class="nm">1</span>) == <span class="nm">0</span> - <span class="fn-call">vec_n2_4</span>(a.<span class="nm">0</span>, a.<span class="nm">1</span>), <span class="st">"heading {h} and its opposite"</span>);</span>
+<span id="tests-01-hex-form-loft-L65">  }</span>
+<span id="tests-01-hex-form-loft-L66">}</span>
+<span id="tests-01-hex-form-loft-L67"></span>
+<span id="tests-01-hex-form-loft-L68"><span class="cm">// The sign of a + b*sqrt(3) against the float it stands for, and where a float could not say:</span></span>
+<span id="tests-01-hex-form-loft-L69"><span class="cm">// 7 - 4*sqrt(3) is 0.0718 (49 against 48), 26 - 15*sqrt(3) is 0.019 (676 against 675).</span></span>
+<span id="tests-01-hex-form-loft-L70"><span class="kw">fn</span> <span class="fn-call">test_the_sign_of_a_plus_b_root3</span>() {</span>
+<span id="tests-01-hex-form-loft-L71">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">0</span>, <span class="nm">0</span>) == <span class="nm">0</span>, <span class="st">"0 is 0"</span>);</span>
+<span id="tests-01-hex-form-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">7</span>, -<span class="nm">4</span>) == <span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">7</span>, <span class="nm">4</span>) == -<span class="nm">1</span>, <span class="st">"7 - 4*sqrt(3) &gt; 0"</span>);</span>
+<span id="tests-01-hex-form-loft-L73">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">5</span>, -<span class="nm">3</span>) == -<span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">5</span>, <span class="nm">3</span>) == <span class="nm">1</span>, <span class="st">"5 - 3*sqrt(3) &lt; 0"</span>);</span>
+<span id="tests-01-hex-form-loft-L74">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">26</span>, -<span class="nm">15</span>) == <span class="nm">1</span> &amp;&amp; <span class="fn-call">sign_root3</span>(-<span class="nm">26</span>, <span class="nm">15</span>) == -<span class="nm">1</span>, <span class="st">"26 - 15*sqrt(3) &gt; 0"</span>);</span>
+<span id="tests-01-hex-form-loft-L75">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(<span class="nm">1351</span>, -<span class="nm">780</span>) == <span class="nm">1</span>, <span class="st">"1351 - 780*sqrt(3) &gt; 0, by 0.00037"</span>);</span>
+<span id="tests-01-hex-form-loft-L76">  <span class="kw">for</span> a <span class="kw">in</span> -<span class="nm">9..10</span> {</span>
+<span id="tests-01-hex-form-loft-L77">    <span class="kw">for</span> b <span class="kw">in</span> -<span class="nm">9..10</span> {</span>
+<span id="tests-01-hex-form-loft-L78">      v = (a <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) + (b <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">float</a></span>) * <span class="nm">1.7320508075688772</span>;</span>
+<span id="tests-01-hex-form-loft-L79">      want = <span class="kw">if</span> v &gt; <span class="nm">0.0</span> { <span class="nm">1</span> } <span class="kw">else</span> <span class="kw">if</span> v &lt; <span class="nm">0.0</span> { -<span class="nm">1</span> } <span class="kw">else</span> { <span class="nm">0</span> };</span>
+<span id="tests-01-hex-form-loft-L80">      <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">sign_root3</span>(a, b) == want, <span class="st">"the sign of {a} + {b}*sqrt(3)"</span>);</span>
+<span id="tests-01-hex-form-loft-L81">    }</span>
+<span id="tests-01-hex-form-loft-L82">  }</span>
+<span id="tests-01-hex-form-loft-L83">}</span>
 </code></pre>
 <h2 id="tests-02-worked-examples-loft">tests/02-worked-examples.loft</h2>
 <pre class="src"><code><span id="tests-02-worked-examples-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

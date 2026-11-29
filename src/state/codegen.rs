@@ -225,6 +225,7 @@ impl State {
             data.definitions[def_nr as usize].code_position = start;
             data.definitions[def_nr as usize].code_length = self.code_pos - start;
             self.record_frame_headroom(def_nr);
+            self.patch_forward_calls(def_nr, start);
             return;
         }
         let is_empty_stub = body_is_empty_block;
@@ -304,6 +305,7 @@ impl State {
                     .set_stack(v_nr, pos);
             }
             self.record_frame_headroom(def_nr);
+            self.patch_forward_calls(def_nr, start);
             return;
         }
         // Plan-04 Phase B.3 atomic bundle: single function-entry
@@ -450,17 +452,7 @@ impl State {
         data.definitions[def_nr as usize].code_position = start;
         data.definitions[def_nr as usize].code_length = self.code_pos - start;
         self.record_frame_headroom(def_nr);
-        if let Some(v) = self.calls.get(&def_nr) {
-            let old = self.code_pos;
-            for pos in v.clone() {
-                // `pos` IS the address of the i64 target operand — recorded at
-                // emission rather than re-derived from the opcode, which is not a
-                // fixed width (loft#1032).
-                self.code_pos = pos;
-                self.code_add(i64::from(start));
-            }
-            self.code_pos = old;
-        }
+        self.patch_forward_calls(def_nr, start);
         // @PLN120 A — every slotted USER local must have produced a store span.
         // `assign_slots_v2` gives a slot only to a variable with a live interval, and
         // `compute_intervals` derives one only from a `Set` or a `TuplePut` — the two
@@ -534,6 +526,20 @@ impl State {
             // armed build.
             true,
         );
+    }
+
+    fn patch_forward_calls(&mut self, def_nr: u32, start: u32) {
+        if let Some(v) = self.calls.get(&def_nr) {
+            let old = self.code_pos;
+            for pos in v.clone() {
+                // `pos` IS the address of the i64 target operand — recorded at
+                // emission rather than re-derived from the opcode, which is not a
+                // fixed width (loft#1032).
+                self.code_pos = pos;
+                self.code_add(i64::from(start));
+            }
+            self.code_pos = old;
+        }
     }
 
     /**
@@ -4738,8 +4744,10 @@ impl State {
             }
         }
         // push extra Call args beyond the declared parameter count.
-        // Only for n_parallel_for / n_parallel_for_light / n_parallel_discard —
-        // each forwards extra context args + n_extra count.
+        // For `n_parallel_*`, record the exact stepped stack bytes of `extra_0 .. extra_{k-1}`
+        // in the upper 32 bits of the trailing count word when `n_extra > 0` (`@PLN234` P3),
+        // so the queue native can read `func` below `extras` and pop non-8-byte extras cleanly.
+        let mut par_extra_stack = 0u16;
         if stack.data.def(op).name() == "n_parallel_for"
             || stack.data.def(op).name() == "n_parallel_for_light"
             || stack.data.def(op).name() == "n_parallel_discard"
@@ -4751,9 +4759,23 @@ impl State {
             || stack.data.def(op).name() == "n_parallel_fold"
         {
             let n_declared = stack.data.def(op).attributes().len();
-            for extra in parameters.iter().skip(n_declared) {
-                self.generate(extra, stack, false);
+            let before_extras = stack.position;
+            let extras_slice = &parameters[n_declared..];
+            if let Some((last_count, real_extras)) = extras_slice.split_last() {
+                for extra in real_extras {
+                    self.generate(extra, stack, false);
+                }
+                let real_extra_bytes = u32::from(stack.position - before_extras);
+                if let Value::Int(n_ex) = last_count
+                    && *n_ex > 0
+                {
+                    let hdr = (i64::from(real_extra_bytes) << 32) | i64::from(*n_ex);
+                    self.generate(&Value::Long(hdr), stack, false);
+                } else {
+                    self.generate(last_count, stack, false);
+                }
             }
+            par_extra_stack = stack.position - before_extras;
         }
         match stack.data.def(op).name() {
             "OpGetRecord" => {
@@ -5015,23 +5037,7 @@ impl State {
                 stack.position -= stack.step(size(&a.typedef, &Context::Argument));
             }
             // also subtract the extra args pushed beyond declared params.
-            if stack.data.def(op).name() == "n_parallel_for"
-                || stack.data.def(op).name() == "n_parallel_for_light"
-                || stack.data.def(op).name() == "n_parallel_discard"
-                || stack.data.def(op).name() == "n_parallel_queue"
-                || stack.data.def(op).name() == "n_parallel_queue_text"
-                || stack.data.def(op).name() == "n_parallel_queue_ref"
-                || stack.data.def(op).name() == "n_parallel_queue_narrow"
-                || stack.data.def(op).name() == "n_parallel_queue_fn"
-                || stack.data.def(op).name() == "n_parallel_fold"
-            {
-                let n_declared = stack.data.def(op).attributes().len();
-                for extra in parameters.iter().skip(n_declared) {
-                    // Extra args are always integer (8 bytes post-2c).
-                    let _ = extra;
-                    stack.position -= stack.step(8);
-                }
-            }
+            stack.position -= par_extra_stack;
             // add the result to the stack
             stack.grow(stack.step(size(stack.data.def(op).returned(), &Context::Argument)));
             stack.data.def(op).returned().clone()

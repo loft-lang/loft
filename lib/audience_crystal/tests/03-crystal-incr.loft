@@ -1,28 +1,19 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// gridmesh C3 — CrystalIncr two-level reuse.  Validates the FULL-BUILD path:
+// gridmesh C3 — CrystalIncr two-level reuse.  Validates:
 //   1. crystal_incr_full_mesh(crystal_incr_new(snap)) produces the SAME SET of
 //      segments as the C1 golden crystal_segments_aged_tuned (same chunk dials).
 //   2. The per-group meshes (crystal_incr_group_meshes, assembled on demand from
 //      the cached chunk meshes) sum to the same segment count as the full mesh.
-//
-// NOTE: the INCREMENTAL path (crystal_incr_paint + crystal_incr_rebuild reusing
-// non-dirty cached chunks) is NOT yet asserted equal to a full rebuild — it
-// currently DIVERGES in geometry (a halo/dirty-propagation reuse bug, @P314).
-// The projector uses the full build meanwhile.
 
 use audience_crystal::*;
 use gridmesh::*;
 
 fn qcoord(v: float) -> integer { ((v as single) as float * 1000.0) as integer }
 
-// Order-independent (commutative) checksum over the segment set.  Uses
-// `cell_ix` (integer) rather than `kinds`/`colors` (u8): reading a u8 vector
-// element with `?? <int-default>` mis-compiles under `--native` (@P316), and
-// `cell_ix` + the six `single` coords already pin each segment uniquely.
-// `single` defaults use the `f`-suffix single literal (`0.0f`) so the `??`
-// branches match the element type (no float→single mismatch).
+// Order-independent (commutative) checksum over the segment set, keyed on
+// `cell_ix` and the six `single` coordinates.
 fn gsum(m: SegMesh) -> integer {
   s = 0;
   for i in 0..len(m.kinds) {

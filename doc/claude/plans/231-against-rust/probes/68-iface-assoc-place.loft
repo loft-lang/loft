@@ -1,0 +1,52 @@
+// @PLN231 probe — FAILS (@GH2711)
+// Probe 68 — Interface with associated type `Self.Item` + default method returning `-> &Self.Item`
+// crossed with bounded generics at Struct, integer, and text.
+interface Bumpable {
+  fn bump_self(self: &Self);
+}
+
+struct Entry { n: integer }
+fn bump_self(self: &Entry) { self.n += 100; }
+fn bump_self(self: &integer) { self += 100; }
+fn bump_self(self: &text) { self += "_bumped"; }
+
+struct EntryShelf { data: vector<Entry> }
+struct IntShelf { data: vector<integer> }
+struct TextShelf { data: vector<text> }
+
+interface MutShelf {
+  type Item: Bumpable;
+  fn slot_at(self: Self, i: integer) -> &Self.Item;
+  fn first_slot(self: Self) -> &Self.Item { self.slot_at(0) }
+}
+
+fn slot_at(self: EntryShelf, i: integer) -> &Entry { self.data[i] }
+fn slot_at(self: IntShelf, i: integer) -> &integer { self.data[i] }
+fn slot_at(self: TextShelf, i: integer) -> &text { self.data[i] }
+
+fn bump_first<S: MutShelf>(s: S) {
+  s.first_slot().bump_self();
+}
+
+fn main() {
+  es = EntryShelf { data: [Entry { n: 1 }, Entry { n: 2 }] };
+  is_ = IntShelf { data: [10, 20] };
+  ts = TextShelf { data: ["old", "keep"] };
+
+  // Direct default method call on concrete types
+  es.first_slot().n = 50;
+  is_.first_slot() += 5;
+  ts.first_slot() += "!";
+  assert(es.data[0].n == 50, "direct default EntryShelf: {es.data[0].n}");
+  assert(is_.data[0] == 15, "direct default IntShelf: {is_.data[0]}");
+  assert(ts.data[0] == "old!", "direct default TextShelf: {ts.data[0]}");
+
+  // Bounded generic caller mutating through `s.first_slot().bump_self()`
+  bump_first(es);
+  bump_first(is_);
+  bump_first(ts);
+  assert(es.data[0].n == 150, "generic bump_first EntryShelf: {es.data[0].n}");
+  assert(is_.data[0] == 115, "generic bump_first IntShelf: {is_.data[0]}");
+  assert(ts.data[0] == "old!_bumped", "generic bump_first TextShelf: {ts.data[0]}");
+  println("probe 68 PASSED");
+}

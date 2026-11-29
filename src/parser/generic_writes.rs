@@ -676,7 +676,8 @@ impl Parser {
             matches!(v.unspan(), Value::Call(d, _)
                 if *d != u32::MAX
                     && (*d as usize) < data.definitions.len()
-                    && matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable"))
+                    && (matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable")
+                        || data.def(*d).returned_ref))
         };
         if is_element_read(dest) {
             return Some(dest.clone());

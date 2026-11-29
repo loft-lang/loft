@@ -58,9 +58,25 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
      is on BOTH parameters, so the caller's reshape check must hold both arguments.
   4. The rule text: `(F-Ret)` says "an addressable input" — the lift above is that rule, so the
      rule needs no change; LOFT_DECLARATIONS.md's "no `&T` return type" does.
-- **Verdict.** Liftable, narrowly, and the formal rule already describes it.  Out of the plan as
-  [loft#2659](https://github.com/loft-lang/loft/issues/2659) (the probe table and the four
-  questions) and the deviation **D-call-32** in `formal/calls.md`.
+- **Verdict.** Liftable, narrowly, and the formal rule already describes it.  **Shipped** via
+  `@PLN232` / [loft#2659](https://github.com/loft-lang/loft/issues/2659) (`@FR-B-RefType-Return`
+  in `formal/binding.md`, closing **D-call-32** in `formal/calls.md`); `VS_RUST.md` and
+  `00-vs-rust.html` § 3 updates are tracked under W1a/W1b.
+- **Post-ship crossing pass (probes 61–71).** Crossing `-> &T` with `00-vs-rust` idioms
+  verified 2-hop/3-hop struct/scalar/text chains (probe 61), multi-hop generic `-> &T` /
+  `-> const &T` (probe 67), and `match`-arm struct-enum place returns (probe 69), and surfaced
+  five grouped compiler defects (`#2708`–`#2711` fixed; `#2707` in progress):
+  - [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (probe 62): `-> &vector<T>` and
+    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write (in progress).
+  - [`@GH2708`](https://github.com/loft-lang/loft/issues/2708) (probes 63, 71): `@FR-B-Ref-Reshape`
+    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at` (fixed).
+  - [`@GH2709`](https://github.com/loft-lang/loft/issues/2709) (probes 64, 65): `&Tree? -> &Tree?`
+    slot walkers lose `SLOT_FIELD_BIT` on absent-child insert / `= null` unlink and overflow
+    `use_analysis::projection_walk` on recursion (fixed in `1940edeb2`).
+  - [`@GH2710`](https://github.com/loft-lang/loft/issues/2710) (probe 66): synthesized `enum`
+    and dynamic dispatchers omit `returned_ref` lowering and panic at `variables[65535]` (fixed in `99751b854`).
+  - [`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (probes 68, 70): `infer_associated_for`
+    drops non-struct `Self.Assoc` companions and monomorphs miss `RefVar` place-return lowering (fixed in `723ce7967`).
 
 ### R11 — restrictions consumers still work around, which loft has lifted
 
@@ -94,10 +110,14 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
 - **Can we lift it?**  The restrictions are already lifted; what is left is the consumers'
   notes.  Their trees are read-only to this stream, so the report lands here, for their agents:
   each row above is a line in their notes to retire, and the probe beside it is the evidence.
-  Nine of the thirteen issues are re-measured, and every one holds.  Four are closed and not yet
-  re-run, because their shapes need more than one file: #935 (a very large function), #962 (a
-  const read through an aggregator module), #969 (two library functions over one field), and
-  #876's JSON-cast half.
+  Nine of the thirteen issues are re-measured here, and every one holds.  The other four multi-file
+  issues already carry active CI guards in the tree (`876-declared-field-default-in-cast.loft`,
+  `935-stack-store-growth.loft`, `962-const-initialised-from-a-later-name.loft`, and
+  `tests/loop_binding_view.rs` for #969).  `origin/tuxedo-pr2700-next` (`6982f6c6f`..`aeee2ee8a`)
+  wired `doc/claude/CONSUMER_REVIEW.md`, `scripts/consumer_review.py`, and `A-consumer-review`
+  across all 18 targets (`bench`, `lib`, 8 `loft-libs-*`, 8 consumers) and launched the `2026-12`
+  library/consumer upgrade PR waves; mechanical `--done` enforcement, scanner fixes, and
+  `consumer-main-health.yml` promotion for the newly migrated consumers are tracked in W4a–W4c.
 
 ### R1 — aliasing and data races
 
@@ -139,14 +159,19 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   inheritance are listed as out of scope "for now" in INTERFACES.md, not refused by a decision.
 - **Is it one?**  Partly.  A closed set of types dispatches through an enum's per-variant
   functions.  An open set — a library user adding a type — can be built by hand as a struct of
-  `fn` fields, and those fields may capture (probe 09).  What is missing is the convenience: the
-  compiler building that struct from an interface, and default bodies (probe 06).
+  non-capturing `fn` fields alongside data fields holding per-instance state (probe 09; a
+  collection of structs carrying *capturing* closures violates `#318` / `@C116` and is refused).
+  What is missing is the convenience: the compiler building that dispatch table from an interface.
 - **Still to probe.** The enum route when a library's enum is extended by its user: can it be,
   or is the open-set case only the `fn`-field form?
-- **What we could do.** Default method bodies are the cheapest step: the body is an ordinary
-  generic function, so no new runtime mechanism.  An interface value (`x: Named`) is a struct of
+- **What we could do.** Default `fn` method bodies **shipped** in
+  [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235),
+  `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion
+  `&T`/`&Self` defects filed as
+  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703)).
+  An interface value (`x: Named`) is a struct of
   fn-refs the compiler fills from the concrete type.  That is a real feature, M or larger, and
-  it needs a decision.  Both are the owner's call.
+  it needs a decision (the owner's call).
 
 ### R4 — metaprogramming
 
@@ -207,9 +232,10 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   natural form owes its speed, probes 59–60), but goal F owes speed only to a natural spelling,
   and in loft the natural one is the comprehension — written about 56 times across the
   libraries and consumers, `map`/`filter` never (the owner's ruling).
-- **Verdict.**  Liftable, and the rules already say how.  Out of the plan as
-  [loft#2658](https://github.com/loft-lang/loft/issues/2658) and the deviation **D-iter-18** in
-  `formal/iteration.md`.
+- **Verdict.**  Liftable, and the rules already say how.  **Shipped on `main`** via
+  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18** in
+  `formal/iteration.md` and leaving **D-iter-19** for collection-accumulator `reduce` over a
+  non-vector source, tracked in W2c; `VS_RUST.md` row 5 update tracked in W1a).
 
 ### R6 — closure limits
 
@@ -217,21 +243,24 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   (@C116).  A shared mutable scalar cell has no owner in the store model (@C74).  A closure holds
   a copy of the value, not of the binding (@C115).  A `par` worker reads an isolated clone, so a
   captured reference would point into a store it does not have.
-- **Is it one?**  Partly.  The cure @C116 names works: a vector of structs whose `fn` fields
-  capture runs on both backends (probe 09).  So the restriction is one wrapper struct deep.  For
-  `par`, a scalar or the loop element may be passed; a struct cannot (probe 14).
+- **Is it one?**  Partly.  A standalone struct's `fn` field holds any capturing closure (`@C75`,
+  `1874-a-fn-field-holds-any-closure.loft`), while inside a collection (`@C116`, `#318`) open-set
+  dispatch puts per-element state in data fields beside a non-capturing `fn` field (probe 09,
+  `open-set-dispatch-via-fn-field-structs.loft`).  An earlier unannotated `[Shape { area: |s| s * k }]`
+  bypassed `sub_type` and caused a use-after-free on heap captures; W2b closed that loophole across
+  literals, comprehensions, `map`, `filter`, and generic instances.
 - **Settled by the rules.** Probe 15 has a `par` worker `println`.  `@FR-C-Impure` makes an impure
   worker's result undefined and says loft does not check it, which is what `00-vs-rust.html` § 14
   says.  So the page is right, and the open choice is whether to CHECK purity: refuse a worker
   that reaches I/O, or keep it a documented programmer obligation.
 - **What we could do.** For collections: let the compiler box a capturing closure into the
   wrapper struct by itself (the shape probe 09 builds by hand).  That is cheap if @C116's
-  layout argument is the whole cause, and it needs the owner's call.  For `par`: no copy is
-  needed.  `(C-Shared)` gives a worker its starter's stores shared and read-only, and
-  `(C-Det)` admits context arguments; the refusal's reason, *"a par worker runs on an isolated
-  store clone"*, predates @PLN226, which made the stores shared.  The loop element is already a
-  struct read that way.  A struct context argument is the same read — a representation-layer
-  refusal with an out-of-date reason, recorded here and not filed, for want of a consumer.
+  layout argument is the whole cause, and it needs the owner's call.  For `par`: shipped in
+  [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234))
+  — `par` worker calls now type-check and convert extra arguments, refuse `&T` and
+  parent-mutating closures, allow mutating helpers on worker-owned locals, and forward read-only
+  structs, collections, `text`, tuples and non-capturing `fn` values across both backends and
+  selfhost.
 
 ### R7 — speed
 

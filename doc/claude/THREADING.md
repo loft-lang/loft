@@ -308,8 +308,10 @@ the threads would still have to come from the host — which is what @PLN117 alr
 | First `parallel_for` arg is `Type::Function` | `parse_parallel_for` | `"first argument must be a function — pass its name"` |
 | Second arg is `Type::Vector` | `parse_parallel_for` | `"second argument must be a vector"` |
 | Extra arg count matches worker | `parse_parallel_for` | `"wrong number of extra arguments"` |
-| Every captured argument but the element is a scalar | `parse_parallel_worker_fn` | `"captured argument '<c>' is a reference (<T>)…"` |
-| A worker does not write captured state | `parse_parallel_worker_fn` | `"writes captured '<c>' — a par worker's captured state is READ-ONLY"` |
+| Worker declares no `&` write-back parameter | `parse_parallel_worker_fn` | `"parameter '<p>' is a '&' write-back parameter (<T>); a par worker's inputs are read-only"` |
+| Every extra argument matches or converts to its parameter | `parse_parallel_worker_fn` | `"argument for '<p>' expected <T>, got <U>"` |
+| A `fn` extra argument is a named or non-capturing function | `parse_parallel_worker_fn` | `"function argument for '<p>' must be a named function or non-capturing fn(...)"` |
+| A worker does not write captured state (taint-aware across helpers) | `par_writes.rs` | `"writes captured '<c>' — a par worker's captured state is READ-ONLY"` |
 | Worker's first argument IS the loop element | `parse_parallel_worker_fn` | `"its first argument is the loop element '<a>'"` |
 | Worker declares a parameter to receive it | `parse_parallel_worker_fn` | `"it declares no parameters"` |
 | Worker's first parameter accepts the element type | `parse_parallel_worker_fn` | `"receives the loop element, but expected <T>, got <U>"` |
@@ -370,9 +372,8 @@ and a worker whose first parameter type cannot take it — the check the sequent
 `b = func(a)` always made.  Read what you need INSIDE the worker (`func(a)` then `a.n`),
 and pass anything else after the element as a context argument.
 
-Form 3 (`c.method(a)` — captured receiver) is refused: a worker is a function, and a context
-argument must be a scalar (the worker runs on an isolated store clone), so read what the method
-needs from `c` into scalars first and pass those after the element, `f(a, k)`.
+Form 3 (`c.method(a)` — receiver not the element) is refused because a worker's first parameter
+is always the loop element; pass `c` after the element to a function (`f(a, c)`) instead.
 
 ### Desugaring
 
@@ -392,15 +393,19 @@ for b#index in 0..par_len {
 nullable form `τ?` of each: a `τ?` worker rides τ's result lane, a `null` it answers
 reaches the body as `null`, and the loop variable keeps the declared `?` (`@FR-N-Shape`; one
 exception to "τ's lane" — a nullable NARROW integer such as `i32?` rides the wide lane, whose
-row carries the stack value's `null`).  Extra context arguments are forwarded to workers: `par(b = scale(a, mult), N)` — here `mult`
-is an extra argument beyond the element `a`.  **An extra context argument must be a SCALAR**
-(`integer` / `float` / `single` / `boolean` / `character` / inline `enum`) — this is load-bearing:
-each extra is pushed to the worker as a raw `i64` (`state/mod.rs` `run_parallel_*`, "Push each
-extra as a raw i64"), so a struct / vector / text context value is **not** a forwardable extra
-arg.  Larger state is not passed as an argument at all — the worker **captures** it (read-only;
-see § Multi-threading Safety), which is also cheaper than copying it into every call.
-Struct returns use deep-copy (`copy_block` + `copy_claims`) to transfer worker-created
-data inline into the result vector; field access on the loop variable works directly.
+row carries the stack value's `null`).Extra context arguments are forwarded to workers: `par(b = scale(a, cfg), N)` — here `cfg` is an
+extra argument beyond the element `a`.  Any read-only context value may cross (`integer`, `float`,
+`single`, `boolean`, `character`, inline or struct `enum`, `text`, `struct`, `vector<T>`, keyed
+collections, `tuple` up to 64 bytes, non-capturing `fn(...)`, and `τ?` of each): `par_facts::worker_extra_kinds`
+derives each parameter's `InputKind` once from the worker's `Definition`, the interpreter pops
+typed `WorkerExtra` values (`Ref`, `Primitive`, `Text`, `Wide`) via `parallel_natives::pop_worker_extras`
+and pushes them onto each worker frame, and C codegen packs them into `loft_parctx` (`passed`
+shapes, `&loft_c->x{i}` for pointer-passed tuples).  `scopes::par_writes` tracks a parameter-taint
+bitmask across helper calls so mutating worker-owned locals is allowed at any call depth while
+any write reaching a worker parameter is refused (`@C93`).
+Struct returns use deep-copy (`copy_block` + `copy_claims`, or store adoption) to transfer
+worker-created data, and pass-through returns borrowing an extra argument keep the caller's store
+live across the `par` block (`par_result_borrows`).
 
 ### Limitations
 

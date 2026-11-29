@@ -345,7 +345,7 @@ fn max&lt;T: PartialOrd&gt;(a: T, b: T) -&gt; T {
 </div>
 </div>
 <div class="verdict">
-<p class="up"><strong>Upside</strong> Basic generic functions (<code>identity</code>, <code>pick_second</code>, wrappers) work out of the box. Collections (<code>vector&lt;T&gt;</code>, <code>hash&lt;T&gt;</code>, <code>sorted&lt;T&gt;</code>) are generic at the engine level, covering the most common need. No <code>dyn Trait</code>, <code>impl Trait</code>, or associated types to learn.</p>
+<p class="up"><strong>Upside</strong> Basic generic functions (<code>identity</code>, <code>pick_second</code>, wrappers) work out of the box, and <code>interface</code> declarations can carry default <code>fn</code> method bodies that implementors inherit or override with zero runtime overhead. Collections (<code>vector&lt;T&gt;</code>, <code>hash&lt;T&gt;</code>, <code>sorted&lt;T&gt;</code>) are generic at the engine level, covering the most common need. No <code>dyn Trait</code> or <code>impl Trait</code> to learn.</p>
 <p class="down"><strong>Downside</strong> Interface bounds (<code>&lt;T: Ordered&gt;</code>, <code>&lt;T: Addable&gt;</code>, <code>&lt;T: Printable&gt;</code>) are <em>structural</em> and <em>static-dispatch only</em> — a type satisfies an interface implicitly by defining the required operators, and there are no trait objects (<code>dyn Trait</code>), associated types, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.</p>
 </div>
 
@@ -404,7 +404,7 @@ let sum: i32 = scores.par_iter()
 </div>
 <div class="verdict">
 <p class="up"><strong>Upside</strong> Built into the language — no external crate, no <code>Cargo.toml</code> edit. The compiler validates the worker function signature at the call site. Results are delivered in the original vector order. The thread count is set per call, making it easy to tune for the hardware at hand.</p>
-<p class="down"><strong>Downside</strong> A worker is a named function, not a closure: context from the calling scope reaches it only as extra <em>scalar</em> arguments, because each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's. Nor may it touch shared state (no <code>println</code>, no file access) — a rule the compiler does not check. For multi-stage transformations, use <code>map()</code> / <code>filter()</code> / <code>reduce()</code> sequentially — each stage allocates a new intermediate vector.</p>
+<p class="down"><strong>Downside</strong> A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing <code>fn</code> values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no <code>println</code>, no file access) — a rule the compiler does not check. For multi-stage transformations, use <code>map()</code> / <code>filter()</code> / <code>reduce()</code> sequentially — each stage allocates a new intermediate vector.</p>
 </div>
 
 <h2 id="slots">15. Tree slots — <code>&amp;Tree?</code> instead of <code>&amp;mut Option&lt;Box&lt;Tree&gt;&gt;</code></h2>

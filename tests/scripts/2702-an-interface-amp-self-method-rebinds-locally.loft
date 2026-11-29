@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_AMP_PARAM_WITNESS — leaves a plain heap parameter handed to a late-settled `&` callee without its entry witness.
+//
+// Calling a `&` mutator on a plain heap parameter rebinds the parameter locally without
+// freeing or overwriting the caller's store (@FR-F-ParamRebind, @FR-G-Mono), whether the
+// call goes through an interface `self: &Self` / `dst: &Self` bound in a generic or reaches
+// a concrete `&` callee declared below its caller.
+//
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// HOLDS: leak, panic, expectations are equal on both trees; on main 488fde84e `run_twice` reuses the prematurely freed caller slot so `c2.n == 7` fails first (single-call shapes fail the freed-twice refusal).
+
+interface Mutator {
+  fn reset(self: &Self)
+  fn bump_new(self: &Self, v: integer)
+  fn val(self: Self) -> integer
+}
+
+interface Copier {
+  fn copy_into(self: Self, dst: &Self)
+  fn cval(self: Self) -> integer
+}
+
+struct Counter { n: integer }
+
+fn reset(self: &Counter) {
+  self = Counter { n: 42 };
+}
+
+fn bump_new(self: &Counter, v: integer) {
+  self = Counter { n: self.n + v };
+}
+
+fn val(self: Counter) -> integer {
+  self.n
+}
+
+fn copy_into(self: Counter, dst: &Counter) {
+  dst = Counter { n: self.n + 100 };
+}
+
+fn cval(self: Counter) -> integer {
+  self.n
+}
+
+fn run_it<T: Mutator>(x: T) -> integer {
+  x.reset();
+  x.val()
+}
+
+fn run_twice<T: Mutator>(x: T) -> integer {
+  x.bump_new(10);
+  x.bump_new(20);
+  x.val()
+}
+
+fn run_cond<T: Mutator>(x: T, flag: boolean) -> integer {
+  if flag {
+    x.reset();
+  }
+  x.val()
+}
+
+fn run_ret<T: Mutator>(x: T, flag: boolean) -> T {
+  if flag {
+    x.reset();
+  }
+  x
+}
+
+fn run_second<T: Copier>(src: T, dst: T) -> integer {
+  src.copy_into(dst);
+  dst.cval()
+}
+
+fn run_early_concrete(x: Counter) -> integer {
+  x.late_reset();
+  x.n
+}
+
+fn test_basic_and_repeated_amp_self_rebind() {
+  c = Counter { n: 7 };
+  got = run_it(c);
+  assert(got == 42, "got {got}, want 42");
+  assert(c.n == 7, "caller c.n={c.n}, want 7");
+
+  c2 = Counter { n: 7 };
+  got2 = run_twice(c2);
+  assert(got2 == 37, "got2 {got2}, want 37");
+  assert(c2.n == 7, "caller c2.n={c2.n}, want 7");
+}
+
+fn test_conditional_and_returned_amp_self_rebind() {
+  c1 = Counter { n: 7 };
+  c2 = Counter { n: 8 };
+  r_false = run_cond(c1, false);
+  r_true = run_cond(c2, true);
+  assert(r_false == 7 && c1.n == 7, "false arm: {r_false} {c1.n}");
+  assert(r_true == 42 && c2.n == 8, "true arm: {r_true} {c2.n}");
+
+  c3 = Counter { n: 9 };
+  a = run_ret(c3, true);
+  b = run_ret(c3, false);
+  run_ret(c3, true);
+  run_ret(c3, false);
+  assert(a.n == 42 && b.n == 9 && c3.n == 9, "ret: {a.n} {b.n} {c3.n}");
+}
+
+fn test_second_param_and_declaration_order() {
+  s = Counter { n: 5 };
+  d = Counter { n: 9 };
+  r = run_second(s, d);
+  assert(r == 105 && s.n == 5 && d.n == 9, "second: {r} {s.n} {d.n}");
+
+  c4 = Counter { n: 11 };
+  rb = run_below(c4);
+  assert(rb == 42 && c4.n == 11, "below: {rb} {c4.n}");
+
+  c5 = Counter { n: 13 };
+  rc = run_early_concrete(c5);
+  assert(rc == 99 && c5.n == 13, "early concrete: {rc} {c5.n}");
+}
+
+fn run_below<T: Mutator>(x: T) -> integer {
+  x.reset();
+  x.val()
+}
+
+fn late_reset(self: &Counter) {
+  self = Counter { n: 99 };
+}
+
+fn main() {
+  test_basic_and_repeated_amp_self_rebind();
+  test_conditional_and_returned_amp_self_rebind();
+  test_second_param_and_declaration_order();
+}

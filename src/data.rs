@@ -924,14 +924,31 @@ impl Value {
                 false
             }
             Value::Block(bl) if bl.name == "place_ref_call" || bl.name == "place_ref_ret" => {
-                bl.operators.len() >= 2
-                    && matches!(
-                        bl.operators[bl.operators.len() - 2].unspan(),
-                        Value::Set(_, c) if c.is_place_read(data)
-                    )
+                Self::place_ref_call_inner(self).is_some_and(|c| c.is_place_read(data))
             }
             _ => false,
         }
+    }
+
+    /// `@FR-B-RefType-Return` — the underlying `Call` or `CallRef` inside a `place_ref_call` or
+    /// `place_ref_ret` block, scanning setup statements in reverse past any `slot_tag_repoint`.
+    #[must_use]
+    pub fn place_ref_call_inner(&self) -> Option<&Value> {
+        let Value::Block(bl) = self.unspan() else {
+            return None;
+        };
+        if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || bl.operators.len() < 2 {
+            return None;
+        }
+        bl.operators[..bl.operators.len() - 1]
+            .iter()
+            .rev()
+            .find_map(|op| match op.unspan() {
+                Value::Set(_, c) if matches!(c.unspan(), Value::Call(..) | Value::CallRef(..)) => {
+                    Some(c.unspan())
+                }
+                _ => None,
+            })
     }
 
     /// @PLN87 P2.2 — the terminal/result variable of a value expression: a bare
@@ -5031,7 +5048,7 @@ impl Definition {
     /// `contains`.  Used by diagnostics (the @PLN102 arc-C steer + fold lint).
     #[must_use]
     pub fn display_name(&self) -> &str {
-        let mut name = self.name.as_str();
+        let mut name = self.name.split('@').next().unwrap_or(self.name.as_str());
         // An instance displays as its template.
         while let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Instance) {
             name = parts.rest;
@@ -5040,8 +5057,7 @@ impl Definition {
             return parts.rest;
         }
         // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`.
-        let bare = name.strip_prefix("n_").unwrap_or(name);
-        bare.split('@').next().unwrap_or(bare)
+        name.strip_prefix("n_").unwrap_or(name)
     }
 
     /// Source-file id this definition was parsed from.
@@ -5799,12 +5815,11 @@ impl Definition {
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> String {
-        // A store instance (`n_grow@st1`, @PLN167 C3) is the author's `grow`; `@` occurs in no
-        // other key.
-        if let Some(rest) = key.strip_prefix("n_")
-            && let Some((base, _)) = rest.split_once('@')
-        {
-            return base.to_string();
+        // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
+        // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
+        let key = key.split('@').next().unwrap_or(key);
+        if let Some(rest) = key.strip_prefix("n_") {
+            return rest.to_string();
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
@@ -7985,17 +8000,28 @@ impl Data {
     #[must_use]
     pub fn params_fit(&self, d_nr: u32, params: &[Type]) -> bool {
         let have = self.visible_params(d_nr);
-        have.len() == params.len() && have.iter().zip(params).all(|(h, w)| self.param_fits(h, w))
+        have.len() == params.len()
+            && have.iter().zip(params).all(|(h, w)| {
+                self.param_fits(h, w)
+                    && (w.is_unknown()
+                        || self.mentions_type_var(w)
+                        || self.mentions_type_var(h)
+                        || matches!(h.base(), Type::RefVar(_))
+                            == matches!(w.base(), Type::RefVar(_)))
+            })
     }
 
     /// One position of [`Self::params_fit`]: does the declared parameter `have` take the
     /// wanted type `want`?
     #[must_use]
     pub fn param_fits(&self, have: &Type, want: &Type) -> bool {
-        if want.is_unknown() || self.mentions_type_var(want) || self.mentions_type_var(have) {
+        if want.peel_link().is_unknown()
+            || self.mentions_type_var(want)
+            || self.mentions_type_var(have)
+        {
             return true;
         }
-        let (h, w) = (self.type_def_nr(have), self.type_def_nr(want));
+        let (h, w) = (self.referent_def_nr(have), self.referent_def_nr(want));
         let variant_of = |v: u32, e: u32| {
             v != u32::MAX && self.def(v).def_type == DefType::EnumValue && self.def(v).parent == e
         };
@@ -8038,9 +8064,34 @@ impl Data {
     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
         // and the monomorph that binds the answer has no step that would instantiate it.
-        self.overload_routines(start)
-            .into_iter()
-            .find(|&d| self.def(d).def_type != DefType::Generic && self.params_fit(d, params))
+        // Prefer an exact parameter-identity match (`u8` over widened `integer`, `@FR-G-Mono`)
+        // before falling back to widened `params_fit`.
+        let routines = self.overload_routines(start);
+        routines
+            .iter()
+            .copied()
+            .find(|&d| {
+                if self.def(d).def_type == DefType::Generic {
+                    return false;
+                }
+                let vis: Vec<&Type> = self
+                    .def(d)
+                    .attributes
+                    .iter()
+                    .filter(|a| !a.hidden)
+                    .map(|a| &a.typedef)
+                    .collect();
+                vis.len() == params.len()
+                    && vis
+                        .iter()
+                        .zip(params)
+                        .all(|(a, p)| self.key_identity(a) == self.key_identity(p))
+            })
+            .or_else(|| {
+                routines.into_iter().find(|&d| {
+                    self.def(d).def_type != DefType::Generic && self.params_fit(d, params)
+                })
+            })
     }
 
     /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
@@ -8106,7 +8157,7 @@ impl Data {
             .into_iter()
             .filter(|&d| {
                 self.visible_params(d).first().is_some_and(|h| {
-                    let h = self.type_def_nr(h);
+                    let h = self.referent_def_nr(h);
                     h == receiver || variant_of(h, receiver) || variant_of(receiver, h)
                 })
             })
@@ -8661,12 +8712,77 @@ impl Data {
         let Type::RefVar(inner) = tp.base() else {
             return None;
         };
-        let d = match inner.base() {
+        self.out_of_line_def(inner)
+    }
+
+    /// `@FR-B-OutOfLine`, `@FR-B-RefType-Return` — the definition `d` of an out-of-line struct or
+    /// struct-enum named by `tp` (peeling `&` and `?`), or `None` for any other type.
+    #[must_use]
+    pub fn out_of_line_def(&self, tp: &Type) -> Option<u32> {
+        let d = match tp.peel_link().base() {
             Type::Reference(d, deps) if !deps.is_pointer_marker() => *d,
             Type::Enum(d, true, _) => *d,
             _ => return None,
         };
         self.held_out_of_line(d).then_some(d)
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — borrowed parameter index `p` when `d_nr` is a
+    /// `-> &S` / `-> &S?` function whose out-of-line return borrows a `&S` / `&S?` slot parameter
+    /// (`slot_link_def == Some(d)`).  Returns `None` when `d_nr` borrows a by-value record (`t.left`,
+    /// handled by `returned_ref_ool`) or a collection (`v[0]`).
+    #[must_use]
+    pub fn slot_place_return_param(&self, d_nr: u32) -> Option<usize> {
+        if (d_nr as usize) >= self.definitions.len() {
+            return None;
+        }
+        let def = self.def(d_nr);
+        if !def.returned_ref {
+            return None;
+        }
+        let d = self.out_of_line_def(def.returned())?;
+        if def.returned_ref_param != u16::MAX {
+            let p = def.returned_ref_param as usize;
+            return def
+                .attributes
+                .get(p)
+                .filter(|a| self.slot_link_def(&a.typedef) == Some(d))
+                .map(|_| p);
+        }
+        let place_params: Vec<(usize, &Attribute)> = def
+            .attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                !a.hidden
+                    && !a.name.starts_with("__")
+                    && matches!(
+                        a.typedef.base(),
+                        Type::RefVar(_)
+                            | Type::Reference(_, _)
+                            | Type::Enum(_, true, _)
+                            | Type::Vector(_, _)
+                            | Type::Sorted(_, _, _)
+                            | Type::Hash(_, _, _)
+                            | Type::Index(_, _, _)
+                            | Type::Radix(_, _, _)
+                            | Type::Trie(_, _, _)
+                    )
+            })
+            .collect();
+        (!place_params.is_empty()
+            && place_params
+                .iter()
+                .all(|(_, a)| self.slot_link_def(&a.typedef) == Some(d)))
+        .then(|| place_params[0].0)
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — true when `d_nr` returns an out-of-line slot
+    /// cell value (`DbRef` carrying `SLOT_FIELD_BIT` for fields / absent exits, raw `*slot` for a
+    /// depth-0 caller variable).
+    #[must_use]
+    pub fn is_slot_place_return(&self, d_nr: u32) -> bool {
+        self.slot_place_return_param(d_nr).is_some()
     }
 
     /// Does a type reachable from `from` through inline edges (embedded fields, tuple members,
@@ -9232,13 +9348,15 @@ impl Data {
         }
         match Self::split_key(name) {
             Some(key) if key.kind == KeyKind::Method && !key.rest.is_empty() => {
-                format!("{}.{}", key.spelling, key.rest)
+                let rest = key.rest.split('@').next().unwrap_or(key.rest);
+                format!("{}.{rest}", key.spelling)
             }
             // An instance is the generic its author wrote (`i_7integer_n_gen` is `gen`).
             Some(key) if key.kind == KeyKind::Instance && !key.rest.is_empty() => {
-                let template = self.def_nr(key.rest);
+                let rest = key.rest.split('@').next().unwrap_or(key.rest);
+                let template = self.def_nr(rest);
                 if template == u32::MAX {
-                    key.rest.strip_prefix("n_").unwrap_or(key.rest).to_string()
+                    rest.strip_prefix("n_").unwrap_or(rest).to_string()
                 } else {
                     self.user_facing_name(template)
                 }
@@ -9288,7 +9406,7 @@ impl Data {
             .def(d_nr)
             .attributes()
             .first()
-            .map(|a| a.typedef.base())
+            .map(|a| a.typedef.peel_link())
         {
             Some(Type::Reference(nr, _)) => *nr,
             _ => u32::MAX,
@@ -9650,7 +9768,7 @@ impl Data {
         if !is_self && !is_both {
             return Some(format!("n_{fn_name}"));
         }
-        let type_nr = self.type_def_nr(&arguments[0].typedef);
+        let type_nr = self.referent_def_nr(&arguments[0].typedef);
         if type_nr == u32::MAX {
             return None;
         }
@@ -9977,6 +10095,175 @@ impl Data {
                 .is_some_and(|r| r.ends_with(Self::HOLDER_MARK))
     }
 
+    /// Prefix of a compiler-synthesised generic default-method template (`@FR-G-Default`):
+    /// `n___iface_dflt_<LEN><Interface>_<arity>_<method>`.  Lives in `definitions` as an
+    /// ordinary `DefType::Generic` over `Self#N: Interface` so no serialized `Definition`
+    /// field or IR-store schema change is needed.
+    pub const IFACE_DEFAULT_PREFIX: &'static str = "n___iface_dflt_";
+
+    #[must_use]
+    pub fn iface_default_fn_name(iface_name: &str, arity: usize, method: &str) -> String {
+        format!(
+            "{}{}{iface_name}_{arity}_{method}",
+            Self::IFACE_DEFAULT_PREFIX,
+            iface_name.len()
+        )
+    }
+
+    /// Parse `n___iface_dflt_<LEN><Interface>_<arity>_<method>` into `(iface_name, arity, method)`.
+    #[must_use]
+    pub fn parse_iface_default_fn(name: &str) -> Option<(&str, usize, &str)> {
+        let rest = name.strip_prefix(Self::IFACE_DEFAULT_PREFIX)?;
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let iface_len: usize = rest[..digits].parse().ok()?;
+        let after_len = rest.get(digits..)?;
+        let iface_name = after_len.get(..iface_len)?;
+        let after_iface = after_len.get(iface_len..)?.strip_prefix('_')?;
+        let (arity_str, method) = after_iface.split_once('_')?;
+        let arity: usize = arity_str.parse().ok()?;
+        Some((iface_name, arity, method))
+    }
+
+    /// `@FR-G-Default` — the synthesised `DefType::Generic` default body for interface member
+    /// stub `child_nr` (`__iface_<d_nr>#<arity>_<method>`), or `u32::MAX` when bodyless.
+    #[must_use]
+    pub fn interface_default_fn(&self, child_nr: u32) -> u32 {
+        if (child_nr as usize) >= self.definitions.len() {
+            return u32::MAX;
+        }
+        let iface_nr = self.def(child_nr).parent;
+        if (iface_nr as usize) >= self.definitions.len()
+            || self.def_type(iface_nr) != DefType::Interface
+        {
+            return u32::MAX;
+        }
+        let Some(rest) = self.def(child_nr).name().strip_prefix("__iface_") else {
+            return u32::MAX;
+        };
+        let Some((_, after_hash)) = rest.split_once('#') else {
+            return u32::MAX;
+        };
+        let Some((arity_s, method)) = after_hash.split_once('_') else {
+            return u32::MAX;
+        };
+        let Ok(arity) = arity_s.parse::<usize>() else {
+            return u32::MAX;
+        };
+        let key = Self::iface_default_fn_name(self.def(iface_nr).name(), arity, method);
+        let src = self.def(iface_nr).source;
+        let d = self.source_nr(src, &key);
+        if d == u32::MAX {
+            self.any_source_nr(&key)
+        } else {
+            d
+        }
+    }
+
+    /// `@FR-G-Default` — the default-method template backing bound stub `stub_nr`
+    /// (`t_<LEN><holder>#g<arity>_<method>`), or `u32::MAX` when no bound supplies a default.
+    #[must_use]
+    pub fn bound_stub_default_fn(&self, stub_nr: u32) -> u32 {
+        if (stub_nr as usize) >= self.definitions.len()
+            || !Self::is_bound_stub_name(self.def(stub_nr).name())
+        {
+            return u32::MAX;
+        }
+        let Some(first) = self.def(stub_nr).attributes.first() else {
+            return u32::MAX;
+        };
+        let holder_nr = self.type_def_nr(first.typedef.base());
+        if holder_nr == u32::MAX || (holder_nr as usize) >= self.definitions.len() {
+            return u32::MAX;
+        }
+        let Some(k) =
+            Self::split_key(self.def(stub_nr).name()).filter(|k| k.kind == KeyKind::Method)
+        else {
+            return u32::MAX;
+        };
+        let method = k.rest;
+        let arity = self
+            .def(stub_nr)
+            .attributes
+            .iter()
+            .filter(|a| !a.hidden)
+            .count();
+        for &iface_nr in &self.def(holder_nr).bounds {
+            let stub_key = format!("__iface_{iface_nr}#{arity}_{method}");
+            let child_nr = match self.source_nr(self.def(iface_nr).source, &stub_key) {
+                u32::MAX => self.any_source_nr(&stub_key),
+                found => found,
+            };
+            if child_nr != u32::MAX {
+                let dflt = self.interface_default_fn(child_nr);
+                if dflt != u32::MAX {
+                    return dflt;
+                }
+            }
+        }
+        u32::MAX
+    }
+
+    /// `@FR-G-Default` × `@C98` — every default-method template for `method_name` whose owning
+    /// `interface` is visible at the call site.  Under bare `use lib;`, `lib`'s interfaces are
+    /// not bound in the caller's scope, so their default methods do not hijack unqualified calls.
+    #[must_use]
+    pub fn visible_iface_defaults(
+        &self,
+        call_source: u16,
+        own_only: bool,
+        method_name: &str,
+    ) -> Vec<u32> {
+        let caller_src = if own_only && call_source != u16::MAX {
+            call_source
+        } else {
+            self.source
+        };
+        let mut out = Vec::new();
+        for d_nr in 0..self.definitions.len() as u32 {
+            let def = &self.definitions[d_nr as usize];
+            if def.def_type != DefType::Generic {
+                continue;
+            }
+            let Some((iface_name, _, m_name)) = Self::parse_iface_default_fn(&def.name) else {
+                continue;
+            };
+            if m_name != method_name {
+                continue;
+            }
+            let iface_nr = self.source_nr(def.source, iface_name);
+            if iface_nr == u32::MAX || self.def_type(iface_nr) != DefType::Interface {
+                continue;
+            }
+            let visible = if own_only {
+                def.source == caller_src
+                    && (self.def(iface_nr).pub_visible || self.source == caller_src)
+            } else {
+                def.source == caller_src
+                    || def.source == STD_SOURCE
+                    || self.def_names.get(iface_name, caller_src) == Some(iface_nr)
+                    || self
+                        .ambiguous
+                        .get(&(iface_name.to_string(), caller_src))
+                        .is_some_and(|v| v.contains(&iface_nr))
+                    || self.applied.iter().any(|imp| {
+                        imp.into_source == caller_src
+                            && imp.lib_source == def.source
+                            && imp
+                                .name
+                                .as_ref()
+                                .is_some_and(|(orig, _)| orig == iface_name)
+                    })
+            };
+            if visible {
+                out.push(d_nr);
+            }
+        }
+        out
+    }
+
     /// Is `name` taken by a definition in ANY source?
     ///
     /// [`Self::def_nr`] answers for the CURRENT source plus the stdlib, which is the right
@@ -10167,7 +10454,7 @@ impl Data {
         // `x.doit()` and `doit(x)` must not reach two different functions.  The method key a
         // first parameter of type `tp` gives this name:
         let receiver_key = |data: &Self, tp: &Type| -> Option<String> {
-            let tn = data.type_def_nr(tp);
+            let tn = data.referent_def_nr(tp);
             (tn != u32::MAX).then(|| {
                 Self::mangle_method(&Self::sig_type_name(&data.key_type_name(tn), tp), fn_name)
             })
@@ -10181,10 +10468,10 @@ impl Data {
         // `fn m(self: P)` was reached by neither spelling, dead in silence.  Both method keys
         // are asked; a `self`/`self` pair over `τ` and `τ?` never reaches this test.
         let nullability_twin = |tp: &Type| -> Type {
-            if matches!(tp, Type::Optional(_)) {
-                tp.base().clone()
+            if tp.link_nullable() {
+                tp.peel_link().clone()
             } else {
-                Type::optional(tp.clone())
+                Type::optional(tp.peel_link().clone())
             }
         };
         let shadowed_method = if is_both || is_self {
@@ -10296,7 +10583,7 @@ impl Data {
             && crate::keys::shadowed_by_method_lint_enabled()
             && let Some(arg) = arguments.first()
         {
-            let tn = self.type_def_nr(&arg.typedef);
+            let tn = self.referent_def_nr(&arg.typedef);
             if tn != u32::MAX {
                 let sig = Self::sig_type_name(&self.key_type_name(tn), &arg.typedef);
                 let m_nr = self.def_nr(&Self::mangle_method(&sig, fn_name));
@@ -10545,7 +10832,7 @@ impl Data {
             let slot_reports = (is_self || is_both)
                 && self.def(d_nr).source == STD_SOURCE
                 && arguments.first().is_some_and(|a| {
-                    let t = self.method_family(self.type_def_nr(&a.typedef));
+                    let t = self.method_family(self.referent_def_nr(&a.typedef));
                     t != u32::MAX && {
                         let at = self.attr(t, fn_name);
                         at != usize::MAX
@@ -10594,7 +10881,7 @@ impl Data {
         if is_self || is_both {
             // A method of a generic struct is a member of the TEMPLATE, where it is keyed
             // (`key_type_name`, @PLN165 D6): every instance, open or concrete, reaches it there.
-            let type_nr = self.method_family(self.type_def_nr(&arguments[0].typedef));
+            let type_nr = self.method_family(self.referent_def_nr(&arguments[0].typedef));
             let existing = self.attr(type_nr, fn_name) != usize::MAX;
             // @FR-F-Recv — `m(τ)` and `m(τ?)` are TWO definitions: the mangled key carries the
             // `?` (@PLN25), so they never collide there.  They do collide HERE, because a `τ?`
@@ -10611,14 +10898,15 @@ impl Data {
             // was accepted, nullable-first was refused as a redefinition (loft#1432).  A true
             // duplicate — the same nullability twice — is caught by the mangled-name check
             // above, and the two arms below are what that check's own reporting leaves.
-            let new_is_optional = matches!(&arguments[0].typedef, Type::Optional(_));
+            let new_is_optional = arguments[0].typedef.link_nullable();
             let existing_is_optional = existing && {
                 let attr_idx = self.attr(type_nr, fn_name);
                 match &self.def(type_nr).attributes[attr_idx].typedef {
-                    Type::Routine(nr) => matches!(
-                        self.def(*nr).attributes.first().map(|a| &a.typedef),
-                        Some(Type::Optional(_))
-                    ),
+                    Type::Routine(nr) => self
+                        .def(*nr)
+                        .attributes
+                        .first()
+                        .is_some_and(|a| a.typedef.link_nullable()),
                     _ => false,
                 }
             };
@@ -10692,7 +10980,7 @@ impl Data {
                 // An overload is labelled by its full spelling, the key it lives under.
                 full
             } else {
-                let type_nr = self.type_def_nr(&arguments[0].typedef);
+                let type_nr = self.referent_def_nr(&arguments[0].typedef);
                 assert_ne!(
                     type_nr,
                     u32::MAX,
@@ -10720,7 +11008,7 @@ impl Data {
     /// constructed, so the result is always the base name — byte-identical.
     #[must_use]
     fn sig_type_name(base: &str, typedef: &Type) -> String {
-        if matches!(typedef, Type::Optional(_)) {
+        if typedef.link_nullable() {
             format!("{base}?")
         } else {
             base.to_string()
@@ -10732,7 +11020,7 @@ impl Data {
         let is_self = !arguments.is_empty() && arguments[0].name == "self";
         let is_both = !arguments.is_empty() && arguments[0].name == "both";
         if is_self || is_both {
-            let type_nr = self.type_def_nr(&arguments[0].typedef);
+            let type_nr = self.referent_def_nr(&arguments[0].typedef);
             let base = self.key_type_name(type_nr);
             let sig = Self::sig_type_name(&base, &arguments[0].typedef);
             let struct_source = self.definitions[type_nr as usize].source;
@@ -10808,7 +11096,7 @@ impl Data {
         let Some(receiver) = self.def(d_nr).attributes.first() else {
             return true;
         };
-        let declared = self.type_def_nr(&receiver.typedef);
+        let declared = self.referent_def_nr(&receiver.typedef);
         // @PLN165 D6 — the instances of one generic struct are one receiver family, as every
         // `vector<τ>` is `vector`: `fn at<T>(self: Grid<T>)` receives a `Grid<integer>`.
         declared == u32::MAX
@@ -11071,7 +11359,7 @@ impl Data {
     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
     #[must_use]
     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
-        let type_nr = self.type_def_nr(tp);
+        let type_nr = self.referent_def_nr(tp);
         if type_nr == u32::MAX {
             return u32::MAX;
         }
@@ -11396,10 +11684,31 @@ impl Data {
     /// (`parse_errors::a_reference_self_tuple_member_is_not_a_cycle`). So the normalisation
     /// applies to an INFERRED dep list only, and a marked list is left exactly as written.
     pub fn tuple_member_stored(t: &Type) -> Type {
+        // `@FR-T-Record`, `@FR-L-Tuple` — a stored tuple's global `__tuple<…>` record owns its
+        // inline members, so frame-local deps on `text`, collections, records, enums, functions
+        // and nested tuples never enter the shared definition; only the `u16::MAX` pointer/share
+        // marker on `Reference` (`@FR-L-Ref`) is a layout property and stays.
         match t {
+            Type::Text(_) => Type::Text(Deps::none()),
             Type::Reference(d, deps) if !deps.is_empty() && !deps.contains(&u16::MAX) => {
                 Type::Reference(*d, Deps::none())
             }
+            Type::Enum(d, is_ref, _) => Type::Enum(*d, *is_ref, Deps::none()),
+            Type::Index(d, keys, _) => Type::Index(*d, keys.clone(), Deps::none()),
+            Type::Radix(d, keys, _) => Type::Radix(*d, keys.clone(), Deps::none()),
+            Type::Trie(d, key, _) => Type::Trie(*d, key.clone(), Deps::none()),
+            Type::Hash(d, keys, _) => Type::Hash(*d, keys.clone(), Deps::none()),
+            Type::Sorted(d, keys, _) => Type::Sorted(*d, keys.clone(), Deps::none()),
+            Type::Vector(elem, _) => {
+                Type::Vector(Box::new(Self::tuple_member_stored(elem)), Deps::none())
+            }
+            Type::Function(params, ret, _, consts) => Type::Function(
+                params.iter().map(Self::tuple_member_stored).collect(),
+                Box::new(Self::tuple_member_stored(ret)),
+                Deps::none(),
+                *consts,
+            ),
+            Type::RefVar(inner) => Type::RefVar(Box::new(Self::tuple_member_stored(inner))),
             Type::Optional(inner) => {
                 let base = Self::tuple_member_stored(inner);
                 if &base == inner.as_ref() {
@@ -11408,7 +11717,20 @@ impl Data {
                     Type::Optional(Box::new(base))
                 }
             }
+            Type::Tuple(elems) => {
+                Type::Tuple(elems.iter().map(Self::tuple_member_stored).collect())
+            }
             _ => t.clone(),
+        }
+    }
+
+    /// Normalize member-level frame deps on a tuple (or nullable-in-flight tuple) element type via
+    /// [`Self::tuple_member_stored`], leaving non-tuple types untouched.
+    pub fn normalize_stored_tuple_type(t: &Type) -> Type {
+        if matches!(t.base(), Type::Tuple(_)) {
+            Self::tuple_member_stored(t)
+        } else {
+            t.clone()
         }
     }
 
@@ -14876,6 +15198,15 @@ impl Data {
             Type::Iterator(_, _) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
+    }
+
+    /// `@FR-F-Recv` / `@FR-F-ParamRef` — the definition a parameter or receiver NAMES once any
+    /// `&` link and `?` wrapper are peeled (`self: &integer` → `integer`, `self: &Tree?` → `Tree`).
+    /// [`Self::type_def_nr`] keeps `RefVar(τ) → reference` for layout; method keying, receiver
+    /// lookup and interface parameter checks ask this instead.
+    #[must_use]
+    pub fn referent_def_nr(&self, tp: &Type) -> u32 {
+        self.type_def_nr(tp.peel_link())
     }
 
     /// May a record of def `src` be COPIED into a binding declared as def `dst`?

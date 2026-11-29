@@ -1,25 +1,11 @@
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
-index a38611b16..65c52a75f 100644
+index 3a3b02e1af..531038293a 100644
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
-@@ -4216,44 +4216,6 @@ use a separate collection or add after the loop"
-             )
-     }
- 
--    /// loft#1862, `@FR-L-CapRebind` — the mint a keyed whole-value rebind of local `v` owes:
--    /// `if <a closure record built over v still holds v's store> { fresh store for v }`.
--    ///
--    /// `(L-CapRebind)`: a rebind is not a mutation-through, so a record keeps the store it was
--    /// built with.  A keyed rebind otherwise clears and refills the local's store IN PLACE
--    /// (`gen_keyed_null(first = false)` keeps `store_nr`), which the record reads too: it
--    /// answered the new contents, and once `@FR-O-Latest` let the frame free the store the
--    /// local named last, an escaping record read a released store.  Asked by STORE IDENTITY at
--    /// run time, so the mint happens exactly while a record shares the store: a second rebind
--    /// finds the local on its own fresh store and clears that in place, rather than minting
--    /// again and leaving the first fresh store to nobody.
--    ///
--    /// `None` while no record over `v` has been built earlier in this pass — every assignment
--    /// after such a build is a REASSIGNMENT, which keeps a declaration's own init untouched.
+@@ -5402,28 +5402,8 @@ use a separate collection or add after the loop"
+     ///
+     /// `None` while no record over `v` has been built earlier in this pass — every assignment
+     /// after such a build is a REASSIGNMENT, which keeps a declaration's own init untouched.
 -    pub(crate) fn keyed_rebind_mint(&mut self, v: u16, kt: u16) -> Option<Value> {
 -        if self.first_pass || !self.vars.rebind_must_mint(v) {
 -            return None;
@@ -42,135 +28,32 @@ index a38611b16..65c52a75f 100644
 -        let init = self.cl("OpInitRefSentinel", &[Value::Var(v)]);
 -        let alloc = self.cl("OpDatabase", &[Value::Var(v), Value::Int(i32::from(kt))]);
 -        Some(v_if(held, Value::Insert(vec![init, alloc]), Value::Null))
--    }
--
++    pub(crate) fn keyed_rebind_mint(&mut self, _v: u16, _kt: u16) -> Option<Value> {
++        None
+     }
+ 
      #[allow(clippy::too_many_arguments)] // the wrapper's list, unchanged from before the split
-     #[expect(clippy::too_many_lines, reason = "inherited")]
-     fn parse_assign_op_inner(
-@@ -6930,15 +6892,6 @@ use a separate collection or add after the loop"
-         // Falls through to the standard assign path which emits
-         // Set(v, code) — codegen then takes the Null arm.
-         if var_nr != u16::MAX && !self.first_pass && Self::create_keyed(code, f_type, op, var_nr) {
--            // `@FR-L-CapRebind` — `c = []` over a store a closure record holds empties a FRESH
--            // store, as every other keyed rebind does ([`Parser::keyed_rebind_mint`]).
--            if crate::parser::vectors::owns_keyed_store(f_type)
--                && let Some(kt) = self.keyed_type_id(f_type)
--                && let Some(mint) = self.keyed_rebind_mint(var_nr, kt)
--            {
--                *code = Value::Insert(vec![mint, v_set(var_nr, Value::Null)]);
--                return Type::Void;
--            }
-             // Don't return here — let the standard pipeline emit
-             // Set(v, Null) so codegen sees it.  No further special-
-             // case handling needed: the rest of the pipeline tolerates
-@@ -7415,16 +7368,45 @@ use a separate collection or add after the loop"
-         if let Some(kt) = keyed_kt
-             && matches!(code, Value::Insert(ls) if !ls.is_empty())
-         {
--            // `@FR-L-CapRebind` (loft#1447, loft#1862) — a store a closure record holds is
--            // not cleared in place: the rebind mints a fresh one first, see
--            // [`Parser::keyed_rebind_mint`].  The `Set(v, Null)` stays, after the mint:
--            // `@FR-O-Latest`'s scan reads `Value::Set` nodes to learn that a local was
--            // reassigned after its capture was built, which is what makes the frame free the
--            // store the local now names (`1324-a-reassigned-capture-suppresses-the-store-the-
--            // record-holds`); ordered mint-then-clear so the clear lands on the FRESH store.
--            let clear = match self.keyed_rebind_mint(var_nr, kt) {
--                Some(mint) => Value::Insert(vec![mint, v_set(var_nr, Value::Null)]),
--                None => v_set(var_nr, Value::Null),
-+            // @FR-L-CapHeap (loft#1447) — a CAPTURED local's rebind MINTS a fresh store
-+            // instead of clearing this one in place.  `(L-CapHeap)` says a reassignment is
-+            // not a mutation-through: the closure keeps the `DbRef` it was built with and
-+            // answers the BUILD-time value, which is what the vector and struct spellings
-+            // already do.  `Set(v, Null)` reaches `gen_keyed_null(first = false)`, whose
-+            // `OpDatabase` clears the store IN PLACE and reuses `store_nr` — so the record's
-+            // own handle sees the rebind, and `h = [Row{k:1,v:9}]` after a build over `v: 5`
-+            // answered 9 on `hash`, `sorted` and `index`, both backends.
-+            //
-+            // Emitted HERE rather than decided in codegen because the licence is POSITIONAL
-+            // and only the parser knows the position: `is_captured` is a whole-FUNCTION fact
-+            // (`set_captured` runs when the closure BODY is parsed), so it is true for
-+            // assignments that PRECEDE the build as well.  This site is reached only by a
-+            // NON-EMPTY keyed literal — `h = [Row{…}]`, loft#895's local replace — while a
-+            // declaration's `= []` goes through `create_keyed`, so the two cannot be
-+            // confused and the declaration keeps its in-place init.
-+            let clear = if self.vars.rebind_must_mint(var_nr) {
-+                // `OpInitRefSentinel` rather than `OpInitRef`: it nulls the slot to the
-+                // sentinel, and `OpDatabase`'s `store_nr == u16::MAX` arm then allocates a
-+                // FRESH store from it — the same pair `parse_object` emits for the dense
-+                // param rebind.  `OpInitRef` has no native emitter (it is codegen-internal),
-+                // so the generated Rust called a function that does not exist.
+@@ -9075,11 +9055,12 @@ use a separate collection or add after the loop"
+                 } else {
+                     clear
+                 }
++            } else if self.vars.rebind_must_mint(var_nr) {
 +                let init = self.cl("OpInitRefSentinel", &[Value::Var(var_nr)]);
-+                let alloc = self.cl(
-+                    "OpDatabase",
-+                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
-+                );
-+                // The `Set(v, Null)` STAYS, after the mint rather than instead of it.
-+                // `@FR-O-Latest`'s scan reads `Value::Set` nodes to learn that a local was
-+                // reassigned after its capture was built, and that fact is what turns OFF
-+                // `capture_adoption_owns_free` so the frame frees the store the local now
-+                // names.  Dropping the node minted a fresh store and then suppressed its
-+                // free — the record kept the build-time store and the new one leaked
-+                // (`1324-a-reassigned-capture-suppresses-the-store-the-record-holds`).
-+                // Ordered mint-then-clear so the clear lands on the FRESH store: the other
-+                // way round it would empty the store the record still holds.
++                let alloc = self.cl("OpDatabase", &[Value::Var(var_nr), Value::Int(i32::from(kt))]);
 +                Value::Insert(vec![init, alloc, v_set(var_nr, Value::Null)])
-+            } else {
+             } else {
+-                match self.keyed_rebind_mint(var_nr, kt) {
+-                    Some(mint) => Value::Insert(vec![mint, v_set(var_nr, Value::Null)]),
+-                    None => v_set(var_nr, Value::Null),
+-                }
 +                v_set(var_nr, Value::Null)
              };
              if let Value::Insert(ls) = code {
                  ls.insert(0, clear);
-@@ -7508,27 +7490,10 @@ use a separate collection or add after the loop"
-             };
-             #[cfg(feature = "wasm")]
-             let tp_val = i32::from(kt);
--            // `@FR-L-CapRebind` — a right-hand side that reads the local runs BEFORE the mint
--            // (`@FR-O-Detach`): the mint rides in the destination operand, which is evaluated
--            // after the source.  Its `Set(v, Null)` lands on the fresh store and is what tells
--            // `@FR-O-Latest`'s scan that the local was reassigned.
--            let mint = self.keyed_rebind_mint(var_nr, kt);
--            let dest = match &mint {
--                Some(m) if code.reads_var(var_nr) => {
--                    let Value::If(held, then, _) = m.clone() else {
--                        unreachable!("keyed_rebind_mint answers an `if`")
--                    };
--                    let mut then = vec![*then];
--                    then.push(v_set(var_nr, Value::Null));
--                    v_block(
--                        vec![v_if(*held, Value::Insert(then), Value::Null), to.clone()],
--                        f_type.clone(),
--                        "keyed rebind",
--                    )
--                }
--                _ => to.clone(),
--            };
--            let replace = self.cl("OpReplaceKeyed", &[code.clone(), dest, Value::Int(tp_val)]);
-+            let replace = self.cl(
-+                "OpReplaceKeyed",
-+                &[code.clone(), to.clone(), Value::Int(tp_val)],
-+            );
-             // loft#1840 — `(B-Copy)` for the keyed kinds, as `lower_vec_copy_bind` records it.
-             if self.is_copied_place(code)
-                 && let Value::Var(v) = to.unspan()
-@@ -7607,10 +7572,7 @@ use a separate collection or add after the loop"
-             let mut seq = if code.reads_var(var_nr) {
-                 Vec::new()
-             } else {
--                mint.clone()
--                    .into_iter()
--                    .chain([Value::Set(var_nr, Box::new(Value::Null))])
--                    .collect()
-+                vec![Value::Set(var_nr, Box::new(Value::Null))]
-             };
-             // A JOIN's witnesses are its ARMS' — `protectable_ref_args` reads a call's
-             // arguments and a join has none of its own (loft#1154).
-@@ -7628,25 +7590,6 @@ use a separate collection or add after the loop"
-             for av in &guarded {
-                 seq.push(self.cl("n_unprotect_store_frees", &[Value::Var(*av)]));
-             }
--            // `@FR-L-CapRebind` — a mint inside the destination moved the local off the store
--            // the bracket protected, so `unprotect(v)` above reached the FRESH one.  The old
--            // store is the one a record's slot still names; left protected, its release at
--            // the local's scope exit was refused and it leaked once per pass.
+@@ -9305,21 +9286,6 @@ use a separate collection or add after the loop"
+             // the bracket protected, so `unprotect(v)` above reached the FRESH one.  The old
+             // store is the one a record's slot still names; left protected, its release at
+             // the local's scope exit was refused and it leaked once per pass.
 -            if mint.is_some() && guarded.contains(&var_nr) && code.reads_var(var_nr) {
 -                let records = self
 -                    .capture_records
@@ -189,36 +72,11 @@ index a38611b16..65c52a75f 100644
              *code = Value::Insert(seq);
              return Type::Void;
          }
-diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index 632cf205e..7ed2df406 100644
---- a/src/parser/mod.rs
-+++ b/src/parser/mod.rs
-@@ -1368,12 +1368,6 @@ pub struct Parser {
-     /// those were yielded and took a copy (`yield_owned_closure`).  Equal counts mean the local
-     /// is the generator's own again.
-     pub(crate) closure_capture_builds: std::collections::HashMap<(u32, u16), u32>,
--    /// loft#1862, `@FR-L-CapRebind` — per (function, local): the closure records built over it
--    /// so far in THIS pass, as (record local, capture slot position).  A keyed rebind asks them
--    /// whether a record still holds the store the local names ([`Parser::keyed_rebind_mint`]).
--    /// Entries carry the pass, so pass 2 reads only the builds it has already parsed — every
--    /// assignment after one of them is a reassignment.
--    pub(crate) capture_records: std::collections::HashMap<(bool, u32, u16), Vec<(u16, u16)>>,
-     pub(crate) yield_copied_captures: std::collections::HashMap<(u32, u16), u32>,
-     /// `@FR-H-RefHome` — the local vectors a stored `reference<T>` was set into, as (function,
-     /// local).  Kept across both passes, so a reassignment parsed before the write that names
-@@ -2106,7 +2100,6 @@ impl Parser {
-             last_closure_alloc: None,
-             last_closure_captured_vars: vec![],
-             closure_capture_builds: std::collections::HashMap::new(),
--            capture_records: std::collections::HashMap::new(),
-             yield_copied_captures: std::collections::HashMap::new(),
-             referenced_locals: crate::fxhash::FxHashSet::default(),
-             referenced_assigned: crate::fxhash::FxHashSet::default(),
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index 5f5e2057a..aa86549ac 100644
+index e9339bf7d7..9a949ae1f4 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -2596,18 +2596,6 @@ or build a local and use that."
+@@ -2788,18 +2788,6 @@ or build a local and use that."
                          Value::Var(w),
                          fill,
                      ));
@@ -238,10 +96,10 @@ index 5f5e2057a..aa86549ac 100644
                      // holds a DbRef into the captured heap cell (`Reference(__cell_*,
                      // _)`) via the auto-Reference attribute, and the record OWNS that
 diff --git a/src/scopes/capture_builds.rs b/src/scopes/capture_builds.rs
-index 7ad9dec8c..86123e05b 100644
+index 8d53ebab81..ce4f9db6b3 100644
 --- a/src/scopes/capture_builds.rs
 +++ b/src/scopes/capture_builds.rs
-@@ -595,48 +595,6 @@ pub(super) fn reassigned_join_capture_slot(
+@@ -678,48 +678,6 @@ pub(super) fn reassigned_join_capture_slot(
      slot
  }
  
@@ -291,7 +149,7 @@ index 7ad9dec8c..86123e05b 100644
  /// join: a `??` temp's value chain with its default arm's owners (`Function::join_owners`,
  /// loft#1721), else a value branch's per-arm constructions ([`construction_work_refs`]).
 diff --git a/src/scopes/get_free_vars.rs b/src/scopes/get_free_vars.rs
-index d1d1f9e18..7a5e38d4a 100644
+index f796b56b8c..50e9ecd2f2 100644
 --- a/src/scopes/get_free_vars.rs
 +++ b/src/scopes/get_free_vars.rs
 @@ -13,7 +13,7 @@ use super::capture_adoption::{
@@ -303,7 +161,7 @@ index d1d1f9e18..7a5e38d4a 100644
  };
  use super::free_vars::Delivered;
  use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
-@@ -700,38 +700,6 @@ impl Scopes<'_> {
+@@ -843,38 +843,6 @@ impl Scopes<'_> {
                      );
                  }
                  if emit {

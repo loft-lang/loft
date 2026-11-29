@@ -6,9 +6,10 @@
 # native.rs) — no cdylib; this package declares it and carries the meaning.
 
 [package]
-name    = "git"
-version = "0.1.0"
-loft    = ">=0.8"
+name        = "git"
+version     = "0.1.0"
+loft        = ">=0.8"
+description = "Typed git history and working-tree queries isolated in a placed worker process."
 
 [library]
 entry = "src/git.loft"

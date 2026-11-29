@@ -102,9 +102,14 @@ impl Parser {
                 .operators
                 .len()
                 >= 2
-                && bl.operators[..bl.operators.len() - 1].iter().all(
-                    |op| matches!(op.unspan(), Value::Set(_, rhs) if Self::is_amp_place(rhs, data)),
-                ),
+                && bl.operators[..bl.operators.len() - 1].iter().all(|op| {
+                    matches!(op.unspan(), Value::Set(_, rhs) if Self::is_amp_place(rhs, data))
+                        || matches!(
+                            op.unspan(),
+                            Value::If(_, t, _)
+                                if matches!(t.unspan(), Value::Block(tb) if tb.name == "slot_tag_repoint")
+                        )
+                }),
             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
             Value::Call(d_nr, args) => {
                 let def = data.def(*d_nr);
@@ -138,6 +143,7 @@ impl Parser {
                         | "OpGetVectorNullable"
                         // An out-of-line field's child record (`@FR-L-OutOfLine`).
                         | "OpRefFromChildRec"
+                        | "OpSlotTag"
                         // A text field or element (@PLN167 C1), and the base of a mention of
                         // a store-kind text link (`OpGetText(OpVarRef(t), 0)`).
                         | "OpGetText"
@@ -724,7 +730,8 @@ impl Parser {
         let refused_already = body_refused;
         for (a_nr, a) in arguments.iter().enumerate() {
             let returned_as_place = self.data.def(self.context).returned_ref
-                && self.data.def(self.context).returned_ref_param == a_nr as u16;
+                && (self.data.def(self.context).returned_ref_param == a_nr as u16
+                    || self.data.def_type(self.context) == crate::data::DefType::Generic);
             if matches!(a.typedef, Type::RefVar(_))
                 && !a.constant
                 && !refused_already

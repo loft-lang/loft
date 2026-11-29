@@ -4470,6 +4470,49 @@ fn b_ref_reshape_call_site_growth_of_a_sibling_field_compiles() {
     .result(Value::Int(100));
 }
 
+/// `@FR-B-Ref-Reshape` — a local bound through a borrowing call on a SIBLING field (`d.code[0]!`)
+/// does not alias a vector grown in another field (`d.variables`), even when the callee's body
+/// walks elements of its parameter across nested calls (`selfhost/src/scope.loft:60`).
+#[test]
+fn b_ref_reshape_call_site_borrowed_call_on_sibling_field_compiles() {
+    code!(
+        "struct Block { operators: vector<Node> } \
+         enum Node { NdNull, NdBlock { block: vector<Block> }, NdSet { inner: Node } } \
+         struct Variable { name: text } \
+         struct Function { name: text, variables: vector<Variable> } \
+         struct Definition { code: vector<Node>, variables: Function } \
+         struct Bundle { definitions: vector<Definition> } \
+         fn number(x: Node) -> Node { x } \
+         fn sweep_block(bl: Block, f: Function) -> Block { \
+           f.variables += [Variable { name: \"tmp\" }]; \
+           out: vector<Node> = []; \
+           for op in bl.operators { out += [sweep_node(op, f)]; } \
+           bl.operators = out; bl \
+         } \
+         fn sweep_node(n: Node, f: Function) -> Node { \
+           match n { \
+             NdBlock { block } => NdBlock { block: [sweep_block(block[0], f)] }, \
+             NdSet { inner } => NdSet { inner: sweep_node(inner, f) }, \
+             _ => n \
+           } \
+         } \
+         fn check() -> integer { \
+           b = Bundle { definitions: [Definition { \
+             code: [NdBlock { block: [Block { operators: [NdNull] }] }], \
+             variables: Function { name: \"g\", variables: [] } \
+           }] }; \
+           for d in b.definitions { \
+             code = number(d.code[0]!); \
+             code = sweep_node(code, d.variables); \
+             if !(code is NdBlock) { return 0; } \
+           } \
+           len(b.definitions[0].variables.variables) \
+         }"
+    )
+    .expr("check()")
+    .result(Value::Int(1));
+}
+
 /// loft#1554 — …nor a callee that disturbs a DIFFERENT container parameter than the one the
 /// element lives in…
 #[test]
@@ -6256,4 +6299,355 @@ fn h(n: N2312) -> integer { 5 }"
     )
     .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43")
     .warning("Parameter n is never read at a_match_statement_ending_in_a_value_below_needs_its_semicolon:10:28");
+}
+
+// loft#2703 — `@FR-F-ParamRef` / `@FR-G-Mono`: a generic `&T` parameter still refuses a
+// non-place literal argument and reports a binding clash when two `&T` arguments have distinct
+// types or integer widths.
+#[test]
+fn a_generic_amp_param_refuses_a_literal_argument() {
+    code!("fn set_gen<T>(a: &T, b: T) { a = b; }")
+        .expr("set_gen(1, 2)")
+        .error(
+            "Cannot pass a literal or expression to a '&' parameter — assign to a variable first \
+             at a_generic_amp_param_refuses_a_literal_argument:4:19",
+        );
+}
+
+#[test]
+fn a_generic_amp_param_clash_names_both_bindings() {
+    code!(
+        "fn swap_gen<T>(a: &T, b: &T) { tmp = a; a = b; b = tmp; }
+fn bad_width() { x: u8 = 1; y = 2; swap_gen(x, y); }"
+    )
+    .expr("0")
+    .error(
+        "`swap_gen` binds T to u8 through `a` and to integer through `b` — a type variable is one \
+         type at a call; pass `b` a value of the same type, or give the two parameters a variable \
+         each at a_generic_amp_param_clash_names_both_bindings:2:51",
+    );
+}
+
+// loft#2701 — `@FR-F-Recv`, `@FR-F-ParamRef`, `@FR-F-OneBody`, `@FR-G-Gen`, `@FR-G-Sat`:
+// a `self: &T` method on a non-struct or nullable type keeps the `&` place, one-body,
+// generic-receiver, and interface-signature refusals.
+#[test]
+fn a_self_amp_method_refuses_a_literal_receiver() {
+    code!("fn inc_int(self: &integer) { self += 1; }")
+        .expr("5.inc_int()")
+        .error(
+            "Cannot pass a literal or expression to a '&' parameter — assign to a variable first \
+             at a_self_amp_method_refuses_a_literal_receiver:4:17",
+        );
+}
+
+#[test]
+fn a_self_amp_method_cannot_name_a_type_variable_receiver() {
+    code!("fn bad_m<T>(self: &T, x: T) { self = x; }")
+        .expr("0")
+        .error(
+            "a method's receiver cannot be the type variable T itself — a method is found on the \
+             receiver's type, and T is not a type until it is instantiated; write `fn bad_m<T>(x: \
+             T)` and call it as `bad_m(x)` at \
+             a_self_amp_method_cannot_name_a_type_variable_receiver:1:30",
+        );
+}
+
+#[test]
+fn a_self_amp_method_and_free_function_share_one_body_slot() {
+    code!(
+        "fn dup_m(self: &integer) { self += 1; }
+fn dup_m(x: integer) { assert(x >= 0); }"
+    )
+    .expr("0")
+    .error(
+        "Cannot redefine 'dup_m' (already defined at \
+         a_self_amp_method_and_free_function_share_one_body_slot:1:27) — a name has one body per \
+         receiver type, and `x.dup_m(…)` and `dup_m(x, …)` would reach different functions; \
+         declare it once as a `self` method, which takes both spellings, or rename one at \
+         a_self_amp_method_and_free_function_share_one_body_slot:2:23",
+    );
+}
+
+#[test]
+fn interface_satisfaction_distinguishes_amp_self_from_plain_self() {
+    code!(
+        "interface Reader { fn show_r(self: Self) -> text }
+fn show_r(self: &float) -> text { self = 0.0; \"{self}\" }
+fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
+    )
+    .expr("read_it(1.5)")
+    .error(
+        "'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface \
+         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:17",
+    );
+
+    code!(
+        "interface Resettable { fn reset_r(self: &Self) }
+fn reset_r(self: float) { assert(self == self); }
+fn do_reset<T: Resettable>(x: &T) { x.reset_r(); }
+fn call_it() { f = 1.5; do_reset(f); }"
+    )
+    .expr("0")
+    .error(
+        "'float' does not satisfy interface 'Resettable': 'reset_r' takes 'float' where the \
+         interface declares '&float' at \
+         interface_satisfaction_distinguishes_amp_self_from_plain_self:4:36",
+    );
+}
+
+// loft#2705 — `@FR-N-Join`, `@FR-N-Opt`, `@FR-N-Store`: an enum or struct-enum `match` joining a
+// `null` arm with a record, collection, or enum arm widens to `T?`, so storing or returning it
+// into a non-null `T` slot emits the `(N-Store)` warning, while a nested enum `match` with a
+// `null` arm does not leak `null_literal_arms` into an enclosing non-null `match`.
+#[test]
+fn an_enum_match_with_a_null_arm_warns_into_a_non_null_slot() {
+    code!(
+        "enum Col { Red, Green }
+enum Subj { SA { k: integer }, SB { k: integer } }
+struct Rec { v: integer, s: text }
+fn make_rec(c: Col) -> Rec {
+  match c { Red => Rec { v: 7, s: \"ok\" }, Green => null }
+}
+fn make_vec(s: Subj) -> vector<integer> {
+  match s { SA { k } => [k], SB { k: _ } => null }
+}
+fn make_col(c: Col) -> Col {
+  match c { Red => Col.Red, Green => null }
+}
+fn test() {
+  r: Rec = match (SB { k: 2 }) { SA { k } => Rec { v: k, s: \"ok\" }, SB { k: _ } => null };
+  assert(make_rec(Col.Green) == null && len(make_vec(SB { k: 1 })) == 0 && make_col(Col.Green) == null && r == null, \"\");
+}"
+    )
+    .warning(
+        "a nullable `Rec?` is stored into the return value of the non-null type `Rec` — it \
+         becomes null there; write `!` when it cannot be null here; handle null with a guard or \
+         `match`, or give `?? <value>`; or declare the return value `Rec?` (`?` takes the type's \
+         default — only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:5:3",
+    )
+    .warning(
+        "a nullable `vector<integer>?` is stored into the return value of the non-null type \
+         `vector<integer>` — it becomes null there; write `!` when it cannot be null here; handle \
+         null with a guard or `match`, or give `?? <value>`; or declare the return value \
+         `vector<integer>?` (`?` takes the type's default — only when that default is the answer) \
+         at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:8:3",
+    )
+    .warning(
+        "a nullable `Col?` is stored into the return value of the non-null type `Col` — it \
+         becomes null there; write `!` when it cannot be null here; handle null with a guard or \
+         `match`, or give `?? <value>`; or declare the return value `Col?` (`?` takes the type's \
+         default — only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:11:3",
+    )
+    .warning(
+        "a nullable `Rec?` is stored into the local `r` of the non-null type `Rec` — it becomes \
+         null there; write `!` when it cannot be null here; handle null with a guard or `match`, \
+         or give `?? <value>`; or declare the local `r` `Rec?` (`?` takes the type's default — \
+         only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:14:12",
+    );
+}
+
+#[test]
+fn a_nested_enum_match_null_arm_does_not_widen_an_outer_match() {
+    code!(
+        "enum Col { Red, Green }
+fn nested_scalar(k: integer, c: Col) -> integer {
+  v = match k {
+    0 => {
+      m = match c { Red => [1], Green => null };
+      m ?? [9]
+    }
+    _ => [2, 3]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn nested_tuple(t: (integer, integer), c: Col) -> integer {
+  v = match t {
+    (0, _) => {
+      m = match c { Red => [10], Green => null };
+      m ?? [20]
+    }
+    _ => [30]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn test() {
+  assert(nested_scalar(0, Col.Green) == 9 && nested_tuple((0, 1), Col.Green) == 20, \"\");
+}"
+    );
+}
+
+#[test]
+fn b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: `&r.cell_mut(0)` and
+    // `&r.label_mut(0)` copy `_plink_N` via `OpVarRef` and must refuse container growth while live.
+    code!(
+        "struct Row { cells: vector<integer>, labels: vector<text> }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn test_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused:4:1",
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused:5:1",
+    );
+}
+
+#[test]
+fn b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: outer growth, inner scalar growth,
+    // inner `OpNewRecord` struct growth with non-zero field offset, inner scalar-field link,
+    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.
+    code!(
+        "struct Sub { v: integer }
+struct Row { pad: integer, tag: integer, cells: vector<integer>, subs: vector<Sub> }
+struct Grid { rows: vector<Row>, dummy: vector<Sub>, others: vector<Sub> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn sub_mut(self: Row, c: integer) -> &Sub { self.subs[c]! }
+fn tag_mut(self: Row) -> &integer { self.tag }
+fn grid_cell(g: Grid, r: integer, c: integer) -> &integer { g.row_mut(r).cell_mut(c) }
+fn outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.rows += [Row { pad: 3, tag: 4, cells: [30], subs: [] }]; p += 1; }
+fn inner_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).cell_mut(0); g.row_mut(0).cells += [30]; p += 1; }
+fn inner_rec_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [Sub { v: 10 }] }], dummy: [], others: [] }; p = &g.row_mut(0).sub_mut(0); g.row_mut(0).subs += [Sub { v: 40 }]; p.v += 1; }
+fn inner_field_outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).tag_mut(); g.rows += [Row { pad: 3, tag: 4, cells: [], subs: [] }]; p += 1; }
+fn callee_chain_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &grid_cell(g, 0, 0); g.row_mut(0).cells += [40]; p += 1; }
+fn link_to_link() { r = Row { pad: 1, tag: 2, cells: [10, 20], subs: [] }; b = &r.cells[0]; p = &b; r.cells += [40]; p += 1; }"
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:9:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:10:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:11:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:12:1",
+    )
+    .error(
+        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:13:1",
+    )
+    .error(
+        "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
+         allocation moves every element, so a write through `p` would no longer reach the element \
+         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
+         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:14:1",
+    );
+}
+
+#[test]
+fn b_ref_reshape_call_site_place_return_arguments_are_refused() {
+    // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: Producer 2 refuses passing both a
+    // container (or 2-hop element container) and a `-> &scalar` / `-> &text` place inside it when
+    // the `&` parameter is written (`+=` or `=`) after the callee's growth.
+    code!(
+        "struct Row { pad: integer, cells: vector<integer>, labels: vector<text> }
+struct Grid { rows: vector<Row>, dummy: vector<integer>, others: vector<integer> }
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r]! }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
+fn bump_and_grow(c: &integer, r: Row) { r.cells += [40]; c += 1; }
+fn set_after_grow(c: &integer, r: Row) { r.cells += [40]; c = 99; }
+fn bump_text_and_grow(s: &text, r: Row) { r.labels += [\"z\"]; s += \"!\"; }
+fn t1() { r = Row { pad: 1, cells: [10], labels: [] }; bump_and_grow(r.cell_mut(0), r); }
+fn t2() { r = Row { pad: 1, cells: [10], labels: [] }; set_after_grow(r.cell_mut(0), r); }
+fn t3() { r = Row { pad: 1, cells: [], labels: [\"a\"] }; bump_text_and_grow(r.label_mut(0), r); }
+fn t4() { g = Grid { rows: [Row { pad: 1, cells: [10], labels: [] }], dummy: [], others: [] }; bump_and_grow(g.row_mut(0).cell_mut(0), g.row_mut(0)); }"
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `bump_and_grow` — `bump_and_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:9:1",
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `set_after_grow` — `set_after_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:10:1",
+    )
+    .error(
+        "cannot pass both `r` and a reference into it to `bump_text_and_grow` — \
+         `bump_text_and_grow` grows `r`, and a container that outgrows its allocation moves every \
+         element while `s` still references one, so a write through `s` would be lost. Pass the \
+         INDEX instead and read the element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:11:1",
+    )
+    .error(
+        "cannot pass both `g` and a reference into it to `bump_and_grow` — `bump_and_grow` grows \
+         `r`, and a container that outgrows its allocation moves every element while `c` still \
+         references one, so a write through `c` would be lost. Pass the INDEX instead and read the \
+         element again after the growth at \
+         b_ref_reshape_call_site_place_return_arguments_are_refused:12:1",
+    );
+}
+
+/// loft#2707 — `@FR-B-RefType-Return`, `@FR-Const-Value`: whole-value `=` and compound `+=` on a
+/// `-> const &vector<T>` or `-> const &keyed` collection place return are refused.
+#[test]
+fn const_collection_place_return_assign_and_append_are_refused() {
+    code!(
+        "struct Entry { key: text, val: integer }
+struct Boxed { vec: vector<integer>, by_hash: hash<Entry[key]> }
+fn vec_ro(self: const Boxed) -> const &vector<integer> { self.vec }
+fn hash_ro(self: const Boxed) -> const &hash<Entry[key]> { self.by_hash }
+fn t() {
+  b = Boxed { vec: [1, 2], by_hash: [Entry { key: \"a\", val: 1 }] };
+  b.vec_ro() = [7, 8];
+  b.vec_ro() += [9];
+  b.hash_ro() = [Entry { key: \"x\", val: 2 }];
+  b.hash_ro() += [Entry { key: \"y\", val: 3 }];
+}"
+    )
+    .error(
+        "Cannot modify place returned by 'vec_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:7:17",
+    )
+    .error(
+        "Cannot modify place returned by 'vec_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:8:18",
+    )
+    .error(
+        "Cannot modify place returned by 'hash_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:9:18",
+    )
+    .error(
+        "Cannot modify place returned by 'hash_ro': it is declared `-> const &…` \
+         at const_collection_place_return_assign_and_append_are_refused:10:19",
+    );
 }

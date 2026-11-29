@@ -356,8 +356,14 @@ pub fn join(e: el::El, name: text, d: integer) {
   set = own_set(e, name);
   dn = el::def(e, d).name;
   if set >= 0 && (dn.starts_with("f_") || dn.starts_with("t_")) && !carries(e, set, d) {
-    recv = if dn.starts_with("t_") { receiver_spelling(dn) } else { "" };
-    label = if recv != "" && dn == "t_{len(recv)}{recv}_{name}" { recv } else { full_spelling(e, visible_params(e, d)) };
+    vp = visible_params(e, d);
+    recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
+    plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_"), _ => false } { 1 }]) > 0;
+    if plain_recv_key && !has_free_or_same_recv {
+      return;
+    }
+    label = if plain_recv_key && len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") { 1 }]) == 0 { recv_id } else { full_spelling(e, vp) };
     carry(e, set, label, d);
   }
 }
@@ -1096,6 +1102,9 @@ fn satisfies(e: el::El, d: integer, b: el_ex_object::Binding) -> boolean {
 // `return_fits` would have to decide, are refused by name.
 fn satisfaction_failures(e: el::El, iface: integer, concrete: integer) -> vector<text> {
   out: vector<text> = [];
+  unoverridden: vector<integer> = [];
+  unoverridden_names: vector<text> = [];
+  unoverridden_tmpls: vector<integer> = [];
   cdef = el::def(e, concrete);
   concrete_type = cdef.returned[0] ?? ir::TyVoid;
   self_nr = el::def_nr(e, "Self");
@@ -1130,6 +1139,13 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer) -> vector
       }
     }
     if found < 0 {
+      dflt = el_ex_base::interface_default_fn(e, c#index);
+      if dflt >= 0 {
+        unoverridden += [c#index];
+        unoverridden_names += [method];
+        unoverridden_tmpls += [dflt];
+        continue;
+      }
       out += ["missing {method}"];
       continue;
     }
@@ -1169,7 +1185,66 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer) -> vector
       return out;
     }
   }
+  if len(out) == 0 && len(unoverridden) > 0 && has_default_cycle(e, unoverridden, unoverridden_names, unoverridden_tmpls) {
+    out += ["mutually recursive defaults"];
+  }
   out
+}
+
+fn stub_targets_member(cname: text, method: text, arity: integer) -> boolean {
+  cname.starts_with("t_") && cname.ends_with("#g{arity}_{method}")
+}
+
+fn collect_default_edges(e: el::El, n: ir::Node, arities: vector<integer>, names: vector<text>, edges: vector<integer>) {
+  match n {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        cn = el::def(e, def_nr).name;
+        for m in names {
+          if stub_targets_member(cn, m, arities[m#index] ?? 0) && !edges.contains(m#index) {
+            edges += [m#index];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_default_edges(e, c, arities, names, edges);
+  }
+}
+
+fn has_default_cycle(e: el::El, children: vector<integer>, names: vector<text>, tmpls: vector<integer>) -> boolean {
+  cnt = len(children);
+  arities = [for ch in children { len(visible_params(e, ch)) }];
+  // Flat adjacency matrix `cnt * cnt` so no nested vector indexing is needed.
+  adj: vector<boolean> = [for _k in 0..cnt * cnt { false }];
+  for t in tmpls {
+    edges: vector<integer> = [];
+    collect_default_edges(e, el::def(e, t).code[0] ?? ir::NdNull, arities, names, edges);
+    for w in edges {
+      adj[t#index * cnt + w] = true;
+    }
+  }
+  // Transitive closure (Floyd-Warshall): `cnt` is the number of un-overridden methods of one
+  // interface (typically 1..8), and any `i -> ... -> i` diagonal marks a cycle.
+  for k in 0..cnt {
+    for i in 0..cnt {
+      if adj[i * cnt + k]! {
+        for j in 0..cnt {
+          if adj[k * cnt + j]! {
+            adj[i * cnt + j] = true;
+          }
+        }
+      }
+    }
+  }
+  for i in 0..cnt {
+    if adj[i * cnt + i]! {
+      return true;
+    }
+  }
+  false
 }
 
 // port: bounds.rs var_bounds
@@ -1453,11 +1528,11 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     el::refuse(e, "a call of an overload set inside a generic");
     return -1;
   }
-  one = select_static(e, set, args, only, literals);
+  one = select_static(e, set, args, only, literals, name: name);
   if !e.first_pass {
     // `dynamic_positions(…, nullable: fallback.is_some())`: a nullable position decides by
     // variant only where the static types select a member, its null leaf.
-    decided = variant_positions(e, set, args, one >= 0);
+    decided = if set >= 0 { variant_positions(e, set, args, one >= 0) } else { [] };
     if len(decided) > 0 && only >= 0 {
       el::refuse(e, "a qualified call an enum's variant decides at run time");
       return -1;
@@ -1473,20 +1548,45 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
 }
 
 // `select_overload_from`: the unique minimal member taking `args`; -1 for none, -2 for two.
-pub fn select_static(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = []) -> integer {
+pub fn select_static(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = [], name: text = "") -> integer {
   taking: vector<Ranked> = [];
-  for a in el::def(e, set).attributes {
-    match a.typedef[0] {
-      TyRoutine { n } => {
-        if only >= 0 && el::def(e, n).source != only {
-          continue;
+  candidates: vector<integer> = [];
+  if set >= 0 {
+    for a in el::def(e, set).attributes {
+      match a.typedef[0] {
+        TyRoutine { n } => {
+          if only >= 0 && el::def(e, n).source != only {
+            continue;
+          }
+          if !candidates.contains(n) {
+            candidates += [n];
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  if name != "" {
+    on_holder = len(args) > 0 && el_types::type_var(e, el_types::base(args[0]!)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(args[0]!))).bounds) > 0;
+    defaults = if on_holder { [] } else { el_ex_base::visible_iface_defaults(e, only, name) };
+    if len(defaults) > 0 {
+      if len(args) > 0 {
+        conc = el_ex_object::find_fn(e, name, args[0]!, only);
+        if conc >= 0 && (el::def(e, conc).def_type == el::DT_FUNCTION || el::def(e, conc).def_type == el::DT_GENERIC) && !candidates.contains(conc) {
+          candidates += [conc];
         }
-        r = definition_ranks(e, n, args, literals);
-        if r != null {
-          taking += [Ranked { d: n, ranks: r! }];
+      }
+      for d in defaults {
+        if !candidates.contains(d) {
+          candidates += [d];
         }
-      },
-      _ => {}
+      }
+    }
+  }
+  for n in candidates {
+    r = definition_ranks(e, n, args, literals);
+    if r != null {
+      taking += [Ranked { d: n, ranks: r! }];
     }
   }
   // The minimal members: those no other taking member is strictly better than.
@@ -1598,13 +1698,23 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   }
   every = if null_leaf >= 0 { leaves + [null_leaf] } else { leaves };
   ret = el::def(e, leaves[0]!).returned[0] ?? ir::TyVoid;
+  ret_ref = el::def(e, leaves[0]!).returned_ref;
+  ret_const = false;
   for m in every {
-    if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret) {
+    if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
+      || el::def(e, m).returned_ref != ret_ref {
       el::refuse(e, "a call decided by variant whose members answer different types");
       return -1;
     }
+    if el::def(e, m).returned_const {
+      ret_const = true;
+    }
   }
-  null_ret = el_convert::null_of(e, ret);
+  null_ret = if ret_ref {
+    el_ir::cl(e, "OpNullRefSentinel", [])
+  } else {
+    el_convert::null_of(e, ret)
+  };
   if null_leaf < 0 && null_ret == null && !(ret is TyVoid) {
     el::refuse(e, "a call decided by variant answering a type with no null");
     return -1;
@@ -1651,7 +1761,16 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     fw.value = h.value;
     e.b.data.definitions[c].attributes += [fw];
   }
+  if ret_ref {
+    rb = el_types::base(ret);
+    if !(rb is TyTuple) && !(rb is TyRefVar) {
+      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+    }
+  }
   el::set_returned(e, c, ret);
+  e.b.data.definitions[c].returned_ref = ret_ref;
+  e.b.data.definitions[c].returned_const = ret_const;
   e.b.data.definitions[c].synthetic = "dynamic_dispatcher";
   vars = el_vars::new_vars(key, pos.file);
   dv: vector<integer> = [];
@@ -1756,6 +1875,20 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     return;
   }
   from = nrs[0]!;
+  ret_ref = el::def(e, from).returned_ref;
+  ret_mismatch = false;
+  ret_const = false;
+  for nr in nrs {
+    if el::def(e, nr).returned_ref != ret_ref {
+      ret_mismatch = true;
+    }
+    if el::def(e, nr).returned_const {
+      ret_const = true;
+    }
+  }
+  if ret_mismatch {
+    ret_ref = false;
+  }
   name = original_name(el::def(e, from).name);
   visible = [for a in el::def(e, from).attributes if a#index > 0 && !a.hidden { a }];
   common = len(visible);
@@ -1810,7 +1943,16 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   }
   e.b.data.definitions[fd].synthetic = "enum_dispatcher";
   ret = el::def(e, from).returned[0] ?? ir::TyVoid;
+  if ret_ref {
+    rb = el_types::base(ret);
+    if !(rb is TyTuple) && !(rb is TyRefVar) {
+      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+    }
+  }
   el::set_returned(e, fd, ret);
+  e.b.data.definitions[fd].returned_ref = ret_ref;
+  e.b.data.definitions[fd].returned_const = ret_const;
   vars = el_vars::new_vars(name, pos.file);
   av: vector<integer> = [];
   for a in args {
@@ -1820,18 +1962,20 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   }
   tag = el_ir::cl(e, "OpConvIntFromEnum", [el_ir::cl(e, "OpGetEnum", [ir::NdVar { n: av[0]! }, ir::NdInt { n: 0 }])]);
   ls: vector<ir::Node> = [];
-  for nr in nrs {
-    vr = receiver_def_nr(e, nr);
-    ord = if vr < 0 { 0 } else { match el::def(e, vr).attributes[0]!.value[0] ?? ir::NdNull { NdEnum { ord } => ord, _ => 0 } };
-    // (Visible parameters go to every arm, the hidden buffers only to an arm that declares any.)
-    has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
-    passed = if has_hidden { av } else { av[..common + 1] };
-    call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
-    ls += [el_ir::v_if(el_ir::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+  if !ret_mismatch {
+    for nr in nrs {
+      vr = receiver_def_nr(e, nr);
+      ord = if vr < 0 { 0 } else { match el::def(e, vr).attributes[0]!.value[0] ?? ir::NdNull { NdEnum { ord } => ord, _ => 0 } };
+      // (Visible parameters go to every arm, the hidden buffers only to an arm that declares any.)
+      has_hidden = len([for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }]) > 0;
+      passed = if has_hidden { av } else { av[..common + 1] };
+      call = ir::NdCall { def_nr: nr, args: [for v in passed { ir::NdVar { n: v } }] };
+      ls += [el_ir::v_if(el_ir::cl(e, "OpEqInt", [tag, ir::NdInt { n: ord }]), el_ir::v_block([ir::NdReturn { inner: call }], ir::TyVoid, "ret"), ir::NdNull)];
+    }
   }
   // `null_value`: a collection's and a struct enum's null is the reference sentinel.
   rb = el_types::base(ret);
-  ref_null = rb is TyVector || el_types::keyed_elem(rb) >= 0 || match rb { TyEnum { is_ref } => is_ref, _ => false };
+  ref_null = ret_ref || rb is TyVector || el_types::keyed_elem(rb) >= 0 || match rb { TyEnum { is_ref } => is_ref, _ => false };
   ls += [ir::NdReturn { inner: if ref_null { el_ir::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, ret) ?? ir::NdNull } }];
   e.b.data.definitions[fd].code = [el_ir::v_block(ls, ret, "dynamic_fn")];
   // (The between-passes return-buffer sweep finds the forwarded `__retbuf` and marks it hidden,

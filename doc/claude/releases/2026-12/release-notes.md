@@ -1,0 +1,13 @@
+loft 2026.12.0 completes the move to C: programs and libraries compile with a C compiler alone, with no Rust toolchain needed.
+
+**One compiled backend.** `--native`, `--ship`, `--html`, `--native-wasm`, and `--native-android` all build through C, and the Rust code generator is gone (`--native-rust` is refused, naming `--native`). Libraries your program imports compile through C the first time they run and ship prebuilt in releases so machines without a C compiler run them compiled too; a library's own native code is ANSI C under `[c] shim`, bound with `#c`. Under `loft debug`, libraries stay compiled except for functions where you set a breakpoint or step in, and `loft debug --native` compiles your own program's functions the same way.
+
+**Return a place, and build recursive structures in place.** A function or method can return a live place inside one of its parameters with `-> &T` (or `-> const &T`), so `first(s).hp -= 10`, `hurt(first(s), 10)`, and `e = &first(s)` reach the element directly across free functions, generics, interfaces, and function values. A `&Tree?` parameter now accepts struct fields directly (`take_min(t.right)`), and enum-variant lists and trees (`l = Cons { v, next: l }`, recursive tree rewrites) reuse and link nodes in place rather than copying whole subtrees — bringing list, tree-simplifier, insertion-sort, hex-walk, and text-blitting loops in line with or ahead of Rust.
+
+**Parallel loops in the browser, and isolated page instances.** A page built with `--html` runs `par` loops across a pool of Web Workers when served cross-origin isolated, falling back cleanly to the page thread with identical results otherwise. In `pkg/loft.js`, `new Game()` and `new Debugger()` replace the old module-global helpers so multiple loft programs can share one page without colliding.
+
+**May need a small change in your setup or code.** Release bundles cover Linux, Apple Silicon macOS, and Windows (on an Intel Mac, build from source with `make install-user` or stay on `2026.11.0`). Format holes with specs (`"{qx:.6}"`) now enforce the same declaration and scope rules as bare holes (`"{qx}"`), and a one-byte NUL string (`"\0"`) is now a valid `text` distinct from `null`. `store_memory()` counts only your program's stores identically on every backend, and `--ship` removes the 10 000-call recursion cap while development runs keep it and name the tail-call or work-stack fix.
+
+The whole list, and what to change in your code: [CHANGELOG.md](https://github.com/loft-lang/loft/blob/v2026.12.0/CHANGELOG.md#2026-12).
+
+**Downloads:** pick the `.zip` for your platform below, or on Linux and macOS run `curl -fsSL https://raw.githubusercontent.com/loft-lang/loft/main/scripts/install.sh | sh`. Each `.zip` has a `.sha256` beside it.

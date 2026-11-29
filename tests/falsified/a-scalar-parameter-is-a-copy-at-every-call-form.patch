@@ -89,20 +89,13 @@ index e01f2e17b1..c49e6b1d46 100644
              }
              // `@FR-N-Road` — the view carries the layout its own TYPE names: a view of `S` the
 diff --git a/src/parser/generics.rs b/src/parser/generics.rs
-index f7d88c016b..20a3e1594f 100644
+index ce22343ccf..a263df260a 100644
 --- a/src/parser/generics.rs
 +++ b/src/parser/generics.rs
-@@ -1509,91 +1509,6 @@ impl Parser {
-         code.for_each_child_mut(&mut |c| self.resolve_content_eq(c, bindings));
-     }
- 
--    /// @FR-F-ParamScalar / @FR-G-Mono — a generic's `p: T` is spelled as a reference to `T`'s
--    /// placeholder, so the template lowered `p = …` as a HEAP-parameter rebind: an entry
--    /// witness, a guarded release and a detach of `p` (`rebind_local_heap_param`).  That is
--    /// the twin's answer for a record instance and the wrong one for any other: an `integer`
--    /// or `float` instance was an internal error on the witness's slot, and a `text` one wrote
--    /// the borrowed argument.  An instance whose parameter is not a heap type drops the
--    /// witness's statements and its mapping, so the scope pass adds no exit release either.
+@@ -1566,93 +1566,6 @@ impl Parser {
+     /// or `float` instance was an internal error on the witness's slot, and a `text` one wrote
+     /// the borrowed argument.  An instance whose parameter is not a heap type drops the
+     /// witness's statements and its mapping, so the scope pass adds no exit release either.
 -    pub(super) fn strip_scalar_instance_rebinds(&mut self, code: &mut Value) {
 -        fn strip(code: &mut Value, data: &Data, p: u16, orig: u16) {
 -            let is_var = |v: &Value, n: u16| matches!(v.unspan(), Value::Var(x) if *x == n);
@@ -141,13 +134,16 @@ index f7d88c016b..20a3e1594f 100644
 -        }
 -    }
 -
--    /// @FR-F-ParamScalar / @FR-G-Mono — a `text` PARAMETER the instance body assigns gets the
--    /// owned shadow local a plain function's parse gives it (`__tp_<name>`, seeded from the
--    /// argument at entry, every use renamed).  The template decided its assignments while the
--    /// parameter was still `T`, so the instance wrote the BORROWED argument slot:
+-    /// @FR-F-ParamScalar / @FR-G-Mono — a `text` PARAMETER the instance body assigns or links
+-    /// (`OpCreateStack`, e.g. a `&Self` method call `x.reset_val()`) gets the owned shadow local
+-    /// a plain function's parse gives it (`__tp_<name>`, seeded from the argument at entry, every
+-    /// use renamed).  The template decided its assignments and `&` links while the parameter was
+-    /// still `T`, so the instance wrote or linked the BORROWED argument slot:
 -    /// `fn g<T>(p: T, q: T) -> T { p = q; p }` at `T = text` answered the argument on
--    /// `--interpret` and did not build on `--native`.  The instance takes the twin's answer.
+-    /// `--interpret` and did not build on `--native`, and `x.reset_val()` crashed reading the
+-    /// `Str` slot as an owned `String`.  The instance takes the twin's answer.
 -    pub(super) fn promote_assigned_text_params(&mut self, code: &mut Value) {
+-        let create_stack = self.data.def_nr("OpCreateStack");
 -        let params = self.vars.count();
 -        for p in 0..params {
 -            if !self.vars.is_argument(p)
@@ -157,12 +153,18 @@ index f7d88c016b..20a3e1594f 100644
 -                continue;
 -            }
 -            let mut assigned = false;
--            code.walk(&mut |n| {
--                if let Value::Set(v, _) = n.unspan()
--                    && *v == p
+-            code.walk(&mut |n| match n.unspan() {
+-                Value::Set(v, _) if *v == p => assigned = true,
+-                Value::Call(op, args)
+-                    if *op == create_stack
+-                        && matches!(
+-                            args.first().map(Value::unspan),
+-                            Some(Value::Var(v)) if *v == p
+-                        ) =>
 -                {
 -                    assigned = true;
 -                }
+-                _ => {}
 -            });
 -            if !assigned {
 -                continue;
@@ -184,17 +186,18 @@ index f7d88c016b..20a3e1594f 100644
      #[expect(
          clippy::too_many_lines,
          reason = "runs full monomorph body substitution and return finalisation"
-@@ -1725,8 +1640,6 @@ impl Parser {
+@@ -1785,8 +1698,7 @@ impl Parser {
                  }
              }
          }
 -        self.strip_scalar_instance_rebinds(&mut code);
 -        self.promote_assigned_text_params(&mut code);
++
          let vars = std::mem::replace(&mut self.vars, outer_vars);
          self.context = outer_context;
          self.data.definitions[d_nr as usize].code = code;
 diff --git a/src/scopes/free_vars.rs b/src/scopes/free_vars.rs
-index 6b21977d53..6fbbfdf47f 100644
+index 962c7b9491..f1895ca77f 100644
 --- a/src/scopes/free_vars.rs
 +++ b/src/scopes/free_vars.rs
 @@ -645,19 +645,6 @@ impl Scopes<'_> {
@@ -246,10 +249,10 @@ index 6b21977d53..6fbbfdf47f 100644
              return result;
          }
 diff --git a/src/scopes/get_free_vars.rs b/src/scopes/get_free_vars.rs
-index 663612f046..5d4271e035 100644
+index f796b56b8c..c22ff319f7 100644
 --- a/src/scopes/get_free_vars.rs
 +++ b/src/scopes/get_free_vars.rs
-@@ -1399,15 +1399,6 @@ impl Scopes<'_> {
+@@ -1434,15 +1434,6 @@ impl Scopes<'_> {
          if to_scope == 1 {
              let free_distinct = data.def_nr("OpFreeRefIfDistinct");
              for (param, orig) in function.rebind_params() {
@@ -266,10 +269,10 @@ index 663612f046..5d4271e035 100644
                      free_distinct,
                      vec![Value::Var(param), Value::Var(orig)],
 diff --git a/src/use_analysis.rs b/src/use_analysis.rs
-index 269c0a01d8..ab0d288111 100644
+index 811b39987c..0f24d9927d 100644
 --- a/src/use_analysis.rs
 +++ b/src/use_analysis.rs
-@@ -9466,77 +9466,10 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
+@@ -9898,77 +9898,10 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
          func.is_argument(v)
              && !matches!(func.tp(v), Type::RefVar(_))
              && !func.name(v).starts_with("__")
@@ -348,10 +351,10 @@ index 269c0a01d8..ab0d288111 100644
  ///
  /// This is the difference between a write that LOSES data and one that merely writes into
 diff --git a/src/variables/mod.rs b/src/variables/mod.rs
-index 95e1c7f96c..3ba57fe2e5 100644
+index 9a81c64a3d..f4aace9c92 100644
 --- a/src/variables/mod.rs
 +++ b/src/variables/mod.rs
-@@ -4968,12 +4968,6 @@ impl Function {
+@@ -5010,12 +5010,6 @@ impl Function {
      /// @PLN87 P2.1 — record that visible heap parameter `param` is
      /// whole-binding-reassigned in the body and `orig` is its caller-store
      /// witness (see [`Function::rebind_orig`]).  Idempotent — keyed on `param`.

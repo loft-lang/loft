@@ -872,6 +872,25 @@ impl NarrowIntKind {
         }
     }
 
+    /// Every `OpSet*` name [`Self::set_op`] can produce — the write-side twin of
+    /// [`Self::is_get_op`].
+    #[must_use]
+    pub fn is_set_op(name: &str) -> bool {
+        [
+            NarrowIntKind::Byte,
+            NarrowIntKind::ByteNullable,
+            NarrowIntKind::ShortRaw,
+            NarrowIntKind::Short,
+            NarrowIntKind::ShortFull,
+            NarrowIntKind::Int4,
+            NarrowIntKind::Int4Raw,
+            NarrowIntKind::Int4Full,
+            NarrowIntKind::Int,
+        ]
+        .iter()
+        .any(|k| k.set_op() == name)
+    }
+
     /// The schema `Parts` type id a slot of this kind stores under — the schema-side
     /// twin of [`Self::get_op`] / [`Self::set_op`], registering the type if it is new.
     ///

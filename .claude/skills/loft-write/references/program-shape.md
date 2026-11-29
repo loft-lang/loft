@@ -11,12 +11,16 @@ hand.
 ```grammar
 interface Comparable {
   fn less_than(self: Self, other: Self) -> boolean
+  fn greater_than(self: Self, other: Self) -> boolean { other.less_than(self) }
 }
 
 fn find_min<T: Comparable>(v: vector<T>) -> T { ... }
 ```
 
-Structural satisfaction: if the methods exist, the type satisfies the interface.
+Structural satisfaction: if the required (bodyless) methods exist, the type satisfies the
+interface; any `fn` member with a `{ … }` body supplies a default that the type inherits when
+omitted and overrides when it defines its own `fn` (`@FR-G-Default`; `operator` members stay
+signature-only).
 No `impl` block needed. The built-in interfaces are `Ordered`, `Equatable`, `Addable`,
 `Numeric`, `Subtractable`, `Scalable`, `Printable` and `Walkable`; each permits exactly the
 operations the Generics chapter's table lists (`tests/docs/25-generics.loft` — `Addable` is

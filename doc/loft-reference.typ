@@ -496,7 +496,7 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 // One function works for all comparable types.
 ```
 
-Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait, impl Trait, or associated types to learn.
+Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
 
 Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required operators, and there are no trait objects (dyn Trait), associated types, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
@@ -552,7 +552,7 @@ let sum: i32 = scores.par_iter()
 
 Upside Built into the language — no external crate, no Cargo.toml edit. The compiler validates the worker function signature at the call site. Results are delivered in the original vector order. The thread count is set per call, making it easy to tune for the hardware at hand.
 
-Downside A worker is a named function, not a closure: context from the calling scope reaches it only as extra scalar arguments, because each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's. Nor may it touch shared state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — each stage allocates a new intermediate vector.
+Downside A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing fn values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — each stage allocates a new intermediate vector.
 
 === Tree slots — &Tree? instead of &mut Option\<Box\<Tree\>\>
 
@@ -4307,11 +4307,14 @@ The compiler holds two of these for you, and you hold the third:
 `const` has nothing to freeze and the compiler says so, so leave it off.
 ```
 
-- \*\*Every OTHER argument must be a scalar.\*\* A worker runs on its own copy
+- \*\*Extra arguments are shared read-only.\*\* Numbers, `text`, tuples, structs,
 
 ```
-of the heap, so it cannot reach a struct or vector from the calling
-scope.  Read what you need into a number before the loop and forward that.
+collections and non-capturing `fn` values from the calling scope may be
+passed after the element (`par(b = func(a, cfg), 4)`).  Workers share the
+caller's stores read-only: mutating a worker's own local struct or vector is
+fine, while mutating a parameter or declaring a `&` write-back parameter is
+a compile error.
 ```
 
 - \*\*The worker must not touch anything shared\*\* — no global state, no
@@ -4351,6 +4354,13 @@ struct DoubledScore {
 ```
 
 ```rust
+struct ScoreRule {
+  mult: integer,
+  unit: text
+}
+```
+
+```rust
 fn double_score(thr_r: const Score) -> integer {
   thr_r.value * 2
 }
@@ -4359,6 +4369,12 @@ fn double_score(thr_r: const Score) -> integer {
 ```rust
 fn scale_score(thr_r: const Score, thr_factor: integer) -> integer {
   thr_r.value * thr_factor
+}
+```
+
+```rust
+fn format_with_rule(thr_r: const Score, thr_rule: ScoreRule) -> text {
+  "{thr_r.value * thr_rule.mult}{thr_rule.unit}"
 }
 ```
 
@@ -4406,7 +4422,7 @@ Each Score's value is doubled by `double\_score` across 4 threads. The loop body
 
 === Extra Arguments
 
-The worker function can take extra arguments from the calling scope, as long as each is a number, a boolean or a character.  Here `scale\_score(a, factor)` passes `factor=3` to every worker.
+The worker function can take extra read-only arguments from the calling scope — numbers, text, tuples, structs or collections.  Here `scale\_score(a, factor)` forwards a scalar and `format\_with\_rule(a, rule)` forwards a `ScoreRule` struct shared across all 4 threads.
 
 ```rust
   q1b = make_scores();
@@ -4421,6 +4437,15 @@ The worker function can take extra arguments from the calling scope, as long as 
 
 ```rust
   assert(scaled_sum == 180, "extra arg: scaled sum == 180");
+```
+
+```rust
+  rule = ScoreRule { mult: 2, unit: "pt" };
+  summary = "";
+  for thr_a in q1b.items par(thr_tag = format_with_rule(thr_a, rule), 4) {
+    summary += "{thr_tag},";
+  }
+  assert(summary == "20pt,40pt,60pt,", "struct context arg: {summary}");
 ```
 
 === Struct Return
@@ -5645,6 +5670,30 @@ fn test_walkable() {
 }
 ```
 
+=== Declaring your own interface and default methods
+
+An `interface` lists the methods a bound requires, using `Self` for the implementing type.  A `fn` member may also supply a default `{ … }` body written in terms of `self`'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.
+
+```rust
+interface Summarizable {
+  fn title(self: Self) -> text
+  fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+struct Note { body: text }
+fn title(self: Note) -> text { self.body }
+struct Headline { body: text }
+fn title(self: Headline) -> text { self.body }
+fn summary(self: Headline) -> text { "=== {self.body} ===" }
+fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn test_default_interface_methods() {
+  note = Note { body: "buy milk" };
+  head = Headline { body: "shipped" };
+  assert(render_summary(note) == "[buy milk]", "inherited default");
+  assert(render_summary(head) == "=== shipped ===", "concrete override");
+  assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+}
+```
+
 === Generic structs
 
 A struct may declare type variables: `struct Box\<T\> { v: T }`.  `Box\<integer\>` names an INSTANCE — an ordinary struct whose `v` is an `integer`, laid out as a hand-written `struct BoxInteger { v: integer }` would be.  A literal builds the instance its annotation names, or else the one its field values bind: `Box { v: 1 }` is a `Box\<integer\>`, as `identity(1)` makes T an integer.  A literal with nothing to bind a variable from (`Box {}`, `Box { v: \[\] }` for a `vector\<T\>` field) is refused, naming the variable; give the binding its type.
@@ -5705,6 +5754,7 @@ fn main() {
   test_combined_bounds();
   test_user_type_bounds();
   test_walkable();
+  test_default_interface_methods();
   test_generic_struct();
   test_two_variables();
 }

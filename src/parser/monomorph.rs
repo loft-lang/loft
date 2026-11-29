@@ -93,7 +93,8 @@ impl Parser {
             // `diff<T: Subtractable>(a, b)` at `V` bound the integer member and passed it a
             // record (loft#1817).  The stub's own parameters, at this instance, name the member.
             let eq_stub = Data::is_bound_stub_for(def.name(), "OpEq", 2);
-            if eq_stub || data.has_overload_set(fn_name) {
+            let has_iface_default = data.bound_stub_default_fn(d_nr) != u32::MAX;
+            if eq_stub || has_iface_default || data.has_overload_set(fn_name) {
                 let params: Vec<Type> = def
                     .attributes()
                     .iter()
@@ -106,17 +107,27 @@ impl Parser {
                     .collect();
                 // A template member fits any list at its variables, and nothing here can
                 // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                // Also consult `overload_with_params` when an overload set holds a narrower
+                // exact match (`u8` beside `integer`, `@FR-G-Mono`).
                 if data.def(resolved).def_type == DefType::Generic
                     || !data.params_fit(resolved, &params)
+                    || data.has_overload_set(fn_name)
                 {
                     if let Some(by_params) = data.overload_with_params(fn_name, &params) {
                         resolved = by_params;
-                    } else if eq_stub {
-                        // `(G-Sat-Eq)`: an `OpEq` that does not take `(Self, Self)` is not the
-                        // type's own `==`, and `satisfaction_failures` admitted the type for
-                        // its CONTENT comparison — which the caller lowers for a stub left as
-                        // it is, as the concrete `a == b` does (loft#1818).
-                        return d_nr;
+                    } else if !data.params_fit(resolved, &params) {
+                        if eq_stub {
+                            // `(G-Sat-Eq)`: an `OpEq` that does not take `(Self, Self)` is not the
+                            // type's own `==`, and `satisfaction_failures` admitted the type for
+                            // its CONTENT comparison — which the caller lowers for a stub left as
+                            // it is, as the concrete `a == b` does (loft#1818).
+                            return d_nr;
+                        } else if has_iface_default {
+                            // `@FR-G-Default` — `resolved` was an unrelated free function (`n_<name>`)
+                            // whose parameters do not fit `concrete`; leave the bound stub intact so
+                            // `instantiate_nested_generics` instantiates the interface's default body.
+                            resolved = u32::MAX;
+                        }
                     }
                 }
             }
@@ -674,7 +685,14 @@ impl Parser {
                 let template = if self.data.def(*d).def_type() == DefType::Generic {
                     *d
                 } else {
-                    self.placeholder_instance_template(*d)
+                    let ph = self.placeholder_instance_template(*d);
+                    if ph == u32::MAX {
+                        // `@FR-G-Default` — an un-overridden bound-method stub whose bound
+                        // supplies a default `{ … }` body instantiates that default template.
+                        self.data.bound_stub_default_fn(*d)
+                    } else {
+                        ph
+                    }
                 };
                 if template == u32::MAX {
                     return;
@@ -698,6 +716,13 @@ impl Parser {
                     .filter(|t| !t.is_unknown() && !self.data.mentions_type_var(t));
                 let arg_tp = match args.first().map(Value::unspan) {
                     Some(Value::Var(a)) if *a < mono_vars.count() => mono_vars.tp(*a).clone(),
+                    Some(Value::Call(op, inner))
+                        if self.data.def(*op).name() == "OpCreateStack"
+                            && let Some(Value::Var(a)) = inner.first().map(Value::unspan)
+                            && *a < mono_vars.count() =>
+                    {
+                        mono_vars.tp(*a).clone()
+                    }
                     _ => from_param.unwrap_or_else(|| concrete.clone()),
                 };
                 targets.push((*d, arg_tp));
@@ -756,10 +781,14 @@ impl Parser {
             // A free template is stored `n_<name>`; a METHOD template under its receiver's
             // key, `t_6vector_head` (loft#1539).  Both instantiate from the template itself.
             let key = self.data.def(t).name().to_string();
-            let name = match key.strip_prefix("n_") {
-                Some(free) => free.to_string(),
-                None if key.starts_with("t_") => Self::method_spelling(&key),
-                None => continue,
+            let name = if let Some((_, _, m)) = Data::parse_iface_default_fn(&key) {
+                m.to_string()
+            } else {
+                match key.strip_prefix("n_") {
+                    Some(free) => free.to_string(),
+                    None if key.starts_with("t_") => Self::method_spelling(&key),
+                    None => continue,
+                }
             };
             // The call's own first argument, and — for a variable named in a LATER parameter
             // (`D-Every-Var`) — the callee's parameters with this instance's bindings: the
@@ -789,14 +818,42 @@ impl Parser {
         // lookup-retargeted call reaches it without ever having been in `remap`. So the
         // set is every call this body makes that is short of its target's arity.
         let mut short_calls: crate::fxhash::FxHashSet<u32> = crate::fxhash::FxHashSet::default();
+        let mut needs_abi_reconcile = false;
         self.data.def(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v {
                 let target = remap.get(d).copied().unwrap_or(*d);
                 if target != u32::MAX
                     && (target as usize) < self.data.definitions.len()
-                    && args.len() < self.data.attributes(target)
+                    && self.data.def(target).def_type() == DefType::Function
+                    && !self.data.def(target).name().starts_with("Op")
                 {
-                    short_calls.insert(target);
+                    let n_attrs = self.data.attributes(target);
+                    if args.len() < n_attrs {
+                        short_calls.insert(target);
+                    } else if args.len() > n_attrs
+                        && args[n_attrs..].iter().all(|a| {
+                            matches!(a.unspan(), Value::Var(v) if {
+                                let nm = mono_vars.name(*v);
+                                nm.starts_with("__ref_") || nm.starts_with("__work_")
+                            })
+                        })
+                    {
+                        needs_abi_reconcile = true;
+                    } else {
+                        for (i, attr) in self.data.def(target).attributes().iter().enumerate() {
+                            if attr.hidden
+                                && matches!(
+                                    attr.typedef.base(),
+                                    Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                                )
+                                && let Some(arg) = args.get(i)
+                                && let Value::Var(vr) = arg.unspan()
+                                && !matches!(mono_vars.tp(*vr).base(), Type::RefVar(_))
+                            {
+                                needs_abi_reconcile = true;
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -811,7 +868,7 @@ impl Parser {
                 short_calls.len()
             );
         }
-        if remap.is_empty() && short_calls.is_empty() {
+        if remap.is_empty() && short_calls.is_empty() && !needs_abi_reconcile {
             return;
         }
         let promoted = short_calls;
@@ -858,6 +915,7 @@ impl Parser {
         // same mismatch `patch_tret_callers` fixes for a directly-parsed caller, so it is
         // the same repair.
         self.patch_tret_call(&mut code, &promoted);
+        self.reconcile_monomorph_call_abis(&mut code);
         // A minted retbuf is not declared at the top level, so `scopes::check` would
         // scope it to the arg block and free it there — before the callee fills it.
         // Replay the hoist `patch_tret_callers` does for exactly this reason.
@@ -875,6 +933,110 @@ impl Parser {
             &mut self.data.definitions[d_nr as usize].variables,
         );
         self.context = saved_ctx;
+    }
+
+    /// Reconcile hidden return-buffer arguments after monomorphisation (`#2704`, `@PLN235`):
+    /// - trim excess trailing hidden `__retbuf` arguments when a `-> Self` / `-> T` callee
+    ///   specialised to a stack-returned type (or an unpromoted `-> text` callee);
+    /// - wrap a substituted `Type::Text` `__ref_N` variable in `OpCreateStack` (`#default ref`)
+    ///   when a `-> Self` bound stub's `__retbuf` specialised to a `&text` (`RefVar(Text)`)
+    ///   work buffer, and initialise `__ref_N` to `""` rather than `null`.
+    fn reconcile_monomorph_call_abis(&mut self, code: &mut Value) {
+        let ref_def = self.data.def_nr("reference");
+        let mut promoted_text_refs: std::collections::HashSet<u16> =
+            std::collections::HashSet::new();
+        let mut retired_retbufs: std::collections::HashSet<u16> = std::collections::HashSet::new();
+        code.map_nodes(&mut |v| {
+            let Value::Call(d, args) = v else {
+                return;
+            };
+            let callee = *d;
+            if callee == u32::MAX
+                || (callee as usize) >= self.data.definitions.len()
+                || self.data.def(callee).def_type() != DefType::Function
+                || self.data.def(callee).name().starts_with("Op")
+            {
+                return;
+            }
+            let n_attrs = self.data.attributes(callee);
+            if args.len() > n_attrs
+                && args[n_attrs..].iter().all(|a| {
+                    matches!(a.unspan(), Value::Var(v) if {
+                        let nm = self.vars.name(*v);
+                        nm.starts_with("__ref_") || nm.starts_with("__work_")
+                    })
+                })
+            {
+                for dropped in &args[n_attrs..] {
+                    if let Value::Var(buf_v) = dropped.unspan() {
+                        retired_retbufs.insert(*buf_v);
+                    }
+                }
+                args.truncate(n_attrs);
+            }
+            for i in 0..n_attrs.min(args.len()) {
+                let is_hidden_text_buf = {
+                    let attr = &self.data.def(callee).attributes()[i];
+                    attr.hidden
+                        && matches!(
+                            attr.typedef.base(),
+                            Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
+                        )
+                };
+                if !is_hidden_text_buf {
+                    continue;
+                }
+                let Value::Var(vr) = args[i].unspan() else {
+                    continue;
+                };
+                let vr = *vr;
+                if matches!(self.vars.tp(vr).base(), Type::RefVar(_)) {
+                    continue;
+                }
+                promoted_text_refs.insert(vr);
+                let stack_call = self.cl("OpCreateStack", &[Value::Var(vr)]);
+                args[i] = v_block(
+                    vec![v_set(vr, Value::Text(String::new())), stack_call],
+                    Type::Reference(ref_def, crate::data::Deps::frame1(vr)),
+                    "default ref",
+                );
+            }
+        });
+        if !promoted_text_refs.is_empty() {
+            code.map_nodes(&mut |v| {
+                if let Value::Set(vr, rhs) = v
+                    && promoted_text_refs.contains(vr)
+                    && matches!(rhs.unspan(), Value::Null)
+                {
+                    **rhs = Value::Text(String::new());
+                }
+            });
+        }
+        if !retired_retbufs.is_empty() {
+            for v in 0..self.vars.count() {
+                let cur = self.vars.tp(v).depend();
+                if cur.iter().any(|d| retired_retbufs.contains(d)) {
+                    let kept: Vec<u16> = cur
+                        .into_iter()
+                        .filter(|d| !retired_retbufs.contains(d))
+                        .collect();
+                    let updated = self.vars.tp(v).with_deps(&crate::data::Deps::frame(kept));
+                    self.vars.set_type(v, updated);
+                }
+            }
+            code.map_nodes(&mut |v| {
+                if let Value::Block(bl) = v {
+                    let cur = bl.result.depend();
+                    if cur.iter().any(|d| retired_retbufs.contains(d)) {
+                        let kept: Vec<u16> = cur
+                            .into_iter()
+                            .filter(|d| !retired_retbufs.contains(d))
+                            .collect();
+                        bl.result = bl.result.with_deps(&crate::data::Deps::frame(kept));
+                    }
+                }
+            });
+        }
     }
 
     /// Re-point every `Call` in the tree whose target appears in `remap`.
@@ -939,6 +1101,7 @@ impl Parser {
             return None;
         }
         let elem = Self::substitute_all((**elem).clone(), bindings);
+        self.refuse_closure_carrying_collection(&elem);
         let fresh = self.data.vector_def(&mut self.lexer, &elem);
         self.vector_wrapper_known_type(fresh);
         let fresh = Type::Reference(fresh, deps.clone());
@@ -1217,7 +1380,11 @@ impl Parser {
                 // I9-text fixup: when a T-stub had an extra __work_1 parameter
                 // (for text-returning interface methods) but the concrete method
                 // doesn't, drop the trailing argument to match the concrete signature.
-                if new_d != d && new_d != u32::MAX && (new_d as usize) < data.definitions.len() {
+                if new_d != d
+                    && new_d != u32::MAX
+                    && (new_d as usize) < data.definitions.len()
+                    && data.def(new_d).def_type() != DefType::Generic
+                {
                     let concrete_params = data.def(new_d).attributes().len();
                     if new_args.len() > concrete_params {
                         let mut trimmed = new_args;
@@ -2137,5 +2304,197 @@ impl Parser {
             return Some(self.subparse_default("[]", &base));
         }
         self.build_default(&base)
+    }
+
+    /// `@FR-B-RefType-Return` × `@FR-G-Mono` — once every bound-method stub and nested generic
+    /// call in monomorph `d_nr` names its concrete definition, wrap value-position calls whose
+    /// callee now returns `Type::RefVar(inner)` (`-> &scalar` / `-> &text`) in
+    /// [`Self::wrap_vector_get_val`] so value reads unpack the 12-byte `DbRef` slot, while
+    /// leaving genuine place slots (`OpGet*` / `OpSet*` target, `OpCopyRecord` operands, `&`
+    /// parameters, first local `&` link init, and `returned_ref` exits) as the `DbRef` place.
+    ///
+    /// Every `Value` variant not named in [`Self::lower_place_calls_in`] (`Loop`, `Iter`,
+    /// `Tuple`, `TuplePut`, scalar literals) evaluates its children as values, so its fallback
+    /// recurses with `in_place_slot = false` — none of those shapes can hold an addressable
+    /// `&` place slot directly.
+    pub(super) fn lower_monomorph_place_calls(&mut self, d_nr: u32) {
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mono_vars = self.data.def(d_nr).variables.clone();
+        let ret_ref = self.data.def(d_nr).returned_ref;
+        let saved_ctx = std::mem::replace(&mut self.context, d_nr);
+        let mut seen_refvar_init = std::collections::HashSet::new();
+        self.lower_place_calls_in(&mut code, &mono_vars, ret_ref, &mut seen_refvar_init);
+        self.context = saved_ctx;
+        self.data.definitions[d_nr as usize].code = code;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single recursive walk classifying place-slot vs value-slot positions across Value forms"
+    )]
+    fn lower_place_calls_in(
+        &mut self,
+        node: &mut Value,
+        mono_vars: &Function,
+        in_place_slot: bool,
+        seen_refvar_init: &mut std::collections::HashSet<u16>,
+    ) {
+        match node {
+            Value::Span(boxed) => {
+                self.lower_place_calls_in(&mut boxed.1, mono_vars, in_place_slot, seen_refvar_init);
+                return;
+            }
+            Value::Block(bl) => {
+                let tail_idx = bl
+                    .operators
+                    .iter()
+                    .rposition(|o| !matches!(o.unspan(), Value::Line(_)));
+                for (i, op) in bl.operators.iter_mut().enumerate() {
+                    let child_place = Some(i) == tail_idx && in_place_slot;
+                    self.lower_place_calls_in(op, mono_vars, child_place, seen_refvar_init);
+                }
+                if !in_place_slot && matches!(bl.result.base(), Type::RefVar(_)) {
+                    bl.result = bl.result.peel_link().clone();
+                }
+                return;
+            }
+            Value::Insert(ops) => {
+                let tail_idx = ops
+                    .iter()
+                    .rposition(|o| !matches!(o.unspan(), Value::Line(_)));
+                for (i, op) in ops.iter_mut().enumerate() {
+                    let child_place = Some(i) == tail_idx && in_place_slot;
+                    self.lower_place_calls_in(op, mono_vars, child_place, seen_refvar_init);
+                }
+                return;
+            }
+            Value::If(cond, t_br, f_br) => {
+                self.lower_place_calls_in(cond, mono_vars, false, seen_refvar_init);
+                self.lower_place_calls_in(t_br, mono_vars, in_place_slot, seen_refvar_init);
+                self.lower_place_calls_in(f_br, mono_vars, in_place_slot, seen_refvar_init);
+                return;
+            }
+            Value::Return(inner) => {
+                let fn_ret_ref = self.context != u32::MAX
+                    && (self.context as usize) < self.data.definitions.len()
+                    && self.data.def(self.context).returned_ref;
+                let ret_place = in_place_slot || fn_ret_ref;
+                self.lower_place_calls_in(inner, mono_vars, ret_place, seen_refvar_init);
+                return;
+            }
+            Value::Set(v, rhs) => {
+                let init_link = *v < mono_vars.count()
+                    && !mono_vars.is_argument(*v)
+                    && matches!(mono_vars.tp(*v).base(), Type::RefVar(_))
+                    && seen_refvar_init.insert(*v);
+                self.lower_place_calls_in(rhs, mono_vars, init_link, seen_refvar_init);
+                return;
+            }
+            Value::Call(callee, args) => {
+                let callee_nr = *callee;
+                let valid =
+                    callee_nr != u32::MAX && (callee_nr as usize) < self.data.definitions.len();
+                let callee_name = if valid {
+                    self.data.def(callee_nr).name().to_string()
+                } else {
+                    String::new()
+                };
+                let is_op = callee_name.starts_with("Op");
+                for (i, arg) in args.iter_mut().enumerate() {
+                    let arg_place = if !valid {
+                        false
+                    } else if is_op {
+                        match callee_name.as_str() {
+                            "OpCopyRecord" => i == 0 || i == 1,
+                            "OpGetInt" | "OpGetLong" | "OpGetFloat" | "OpGetSingle"
+                            | "OpGetText" | "OpGetBoolean" | "OpGetCharacter" | "OpGetEnum"
+                            | "OpGetField" | "OpGetStackRef" | "OpSetInt" | "OpSetLong"
+                            | "OpSetFloat" | "OpSetSingle" | "OpSetText" | "OpSetBoolean"
+                            | "OpSetCharacter" | "OpSetEnum" => i == 0,
+                            other
+                                if crate::narrow::NarrowIntKind::is_get_op(other)
+                                    || crate::narrow::NarrowIntKind::is_set_op(other) =>
+                            {
+                                i == 0
+                            }
+                            _ => self
+                                .data
+                                .def(callee_nr)
+                                .attributes
+                                .get(i)
+                                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_))),
+                        }
+                    } else {
+                        let attr_tp = self
+                            .data
+                            .def(callee_nr)
+                            .attributes
+                            .get(i)
+                            .map(|a| a.typedef.clone());
+                        let is_ref = attr_tp
+                            .as_ref()
+                            .is_some_and(|tp| matches!(tp.base(), Type::RefVar(_)));
+                        if is_ref
+                            && attr_tp.as_ref().is_some_and(|tp| {
+                                matches!(tp.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+                            })
+                            && self.data.is_store_text_arg(arg)
+                        {
+                            self.store_text_args = true;
+                        }
+                        is_ref
+                    };
+                    self.lower_place_calls_in(arg, mono_vars, arg_place, seen_refvar_init);
+                }
+                if !in_place_slot
+                    && valid
+                    && !is_op
+                    && self.data.def(callee_nr).returned_ref
+                    && let Type::RefVar(inner) = self.data.def(callee_nr).returned().base().clone()
+                {
+                    let call_val = std::mem::replace(node, Value::Null);
+                    *node = Self::wrap_vector_get_val(call_val, &inner, &self.data);
+                }
+                return;
+            }
+            Value::CallRef(fv, args) => {
+                let fn_tp = if *fv < mono_vars.count() {
+                    Some(mono_vars.tp(*fv).base().clone())
+                } else {
+                    None
+                };
+                for (i, arg) in args.iter_mut().enumerate() {
+                    let param_tp = match &fn_tp {
+                        Some(Type::Function(params, ..)) => params.get(i).cloned(),
+                        _ => None,
+                    };
+                    let arg_place = param_tp
+                        .as_ref()
+                        .is_some_and(|tp| matches!(tp.base(), Type::RefVar(_)));
+                    if arg_place
+                        && param_tp.as_ref().is_some_and(|tp| {
+                            matches!(tp.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+                        })
+                        && self.data.is_store_text_arg(arg)
+                    {
+                        self.store_text_args = true;
+                    }
+                    self.lower_place_calls_in(arg, mono_vars, arg_place, seen_refvar_init);
+                }
+                if !in_place_slot
+                    && let Some(Type::Function(_, ret, _, _)) = fn_tp
+                    && let Type::RefVar(inner) = ret.base()
+                {
+                    let call_val = std::mem::replace(node, Value::Null);
+                    *node = Self::wrap_vector_get_val(call_val, inner, &self.data);
+                }
+                return;
+            }
+            _ => {}
+        }
+        node.for_each_child_mut(&mut |child| {
+            self.lower_place_calls_in(child, mono_vars, false, seen_refvar_init);
+        });
     }
 }

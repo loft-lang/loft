@@ -3214,14 +3214,15 @@ impl Function {
         // `__nullable<Pt>` layout).
         if (name == "elm"
             || name == "vec"
+            || name == "_vplace"
             || (name.starts_with("mv_")
                 && self
                     .names
                     .get(&full)
                     .is_some_and(|v| self.variables[*v as usize].blind_capture)))
             && let Some(&v) = self.names.get(&full)
-            && (name == "vec" || !type_def.is_unknown())
-            && (if name == "vec" {
+            && (name == "vec" || name == "_vplace" || !type_def.is_unknown())
+            && (if name == "vec" || name == "_vplace" {
                 self.variables[v as usize].type_def != *type_def
             } else {
                 self.variables[v as usize].type_def.without_deps() != type_def.without_deps()

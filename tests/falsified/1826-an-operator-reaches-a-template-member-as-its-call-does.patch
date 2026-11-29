@@ -1,25 +1,52 @@
 diff --git a/src/data.rs b/src/data.rs
-index 668a7df3c..ec7906c8c 100644
+index 9ee89dda35..5d99ae3dd8 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -7193,11 +7193,9 @@ impl Data {
+@@ -8062,36 +8062,9 @@ impl Data {
      /// member was declared first (`@FR-F-Recv`, loft#1817).
      #[must_use]
      pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
 -        // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
 -        // and the monomorph that binds the answer has no step that would instantiate it.
-         self.overload_routines(start)
-             .into_iter()
--            .find(|&d| self.def(d).def_type != DefType::Generic && self.params_fit(d, params))
+-        // Prefer an exact parameter-identity match (`u8` over widened `integer`, `@FR-G-Mono`)
+-        // before falling back to widened `params_fit`.
+-        let routines = self.overload_routines(start);
+-        routines
+-            .iter()
+-            .copied()
+-            .find(|&d| {
+-                if self.def(d).def_type == DefType::Generic {
+-                    return false;
+-                }
+-                let vis: Vec<&Type> = self
+-                    .def(d)
+-                    .attributes
+-                    .iter()
+-                    .filter(|a| !a.hidden)
+-                    .map(|a| &a.typedef)
+-                    .collect();
+-                vis.len() == params.len()
+-                    && vis
+-                        .iter()
+-                        .zip(params)
+-                        .all(|(a, p)| self.key_identity(a) == self.key_identity(p))
+-            })
+-            .or_else(|| {
+-                routines.into_iter().find(|&d| {
+-                    self.def(d).def_type != DefType::Generic && self.params_fit(d, params)
+-                })
+-            })
++        self.overload_routines(start)
++            .into_iter()
 +            .find(|&d| self.params_fit(d, params))
      }
  
      /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
 diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
-index e5a158394..2e2f14a4c 100644
+index bc82447fe6..1aa4206c43 100644
 --- a/src/parser/bounds.rs
 +++ b/src/parser/bounds.rs
-@@ -447,28 +447,7 @@ impl Parser {
+@@ -469,28 +469,7 @@ impl Parser {
              let mut misfit = None;
              if found != u32::MAX {
                  let params = self.bound_params_at(child_nr, &concrete_type);
@@ -50,10 +77,10 @@ index e5a158394..2e2f14a4c 100644
                          found = member;
                      } else {
 diff --git a/src/parser/compare.rs b/src/parser/compare.rs
-index f21150d37..845a831c1 100644
+index 00dd0b1ee1..70023e38fc 100644
 --- a/src/parser/compare.rs
 +++ b/src/parser/compare.rs
-@@ -741,24 +741,6 @@ impl Parser {
+@@ -740,24 +740,6 @@ impl Parser {
                          Type::Never
                      };
                  };
@@ -79,19 +106,16 @@ index f21150d37..845a831c1 100644
                      let tp = self.call_nr(code, m, list, types, false, &[], None);
                      if tp != Type::Null {
 diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
-index 840f615ac..50b0c433b 100644
+index a4d5ad2c33..20728fa7ab 100644
 --- a/src/parser/monomorph.rs
 +++ b/src/parser/monomorph.rs
-@@ -104,11 +104,7 @@ impl Parser {
-                             .clone()
-                     })
-                     .collect();
--                // A template member fits any list at its variables, and nothing here can
--                // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+@@ -109,8 +109,7 @@ impl Parser {
+                 // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                 // Also consult `overload_with_params` when an overload set holds a narrower
+                 // exact match (`u8` beside `integer`, `@FR-G-Mono`).
 -                if data.def(resolved).def_type == DefType::Generic
 -                    || !data.params_fit(resolved, &params)
--                {
-+                if !data.params_fit(resolved, &params) {
++                if !data.params_fit(resolved, &params)
+                     || data.has_overload_set(fn_name)
+                 {
                      if let Some(by_params) = data.overload_with_params(fn_name, &params) {
-                         resolved = by_params;
-                     } else if eq_stub {

@@ -162,6 +162,22 @@ at its line instead of taking the machine along, and the message now says what t
 a call that is the last thing its function does runs as a loop, and a walk over deep data can keep
 the work still to do in a vector.
 
+**`par` workers accept read-only structs, collections, `text`, tuples and pure `fn` arguments.**
+Write `for x in items par(r = score(x, cfg), 4) { … }` with `cfg` a struct, a `vector`, a `hash`
+or `sorted` table, a `text`, a tuple, or a non-capturing `fn(...)`: every worker shares the
+caller's stores read-only without copying them.  Inside a worker, calling a mutating method or
+helper on a struct or vector the worker built itself (`b = Box { … }; b.add(x)`) now compiles,
+while any direct or helper write to a worker parameter remains a compile error.
+
+**Interfaces can provide default `fn` method bodies.**  Write `fn summary(self: Self) -> text { "[{self.title()}]" }`
+inside an `interface` when most types share one implementation built from the interface's other
+methods.  A type that omits `summary` inherits the default automatically — both inside bounded
+generics (`<T: Summarizable>`) and at concrete calls (`note.summary()`, `summary(note)`) when the
+interface is in scope — and a type that defines its own `fn summary(self: Headline) -> text`
+replaces it everywhere, including when another default method on the interface calls
+`self.summary()`.  Mutually recursive defaults with none of the cycle's methods implemented are
+reported at compile time.
+
 ### Bug fixes
 
 **A recursive function's result is freed when a `match` arm answers it.**  In
@@ -218,6 +234,17 @@ comprehension and for an `if` whose one arm is `[]`.
 its hook when a variable was copied — `b = a`, `v += [a]`, `S { h: a }`, a by-value parameter
 bound to a local — so the copy kept the original's values.  The hook now runs on each copy,
 and still not on a fresh value placed where it is built (`S { h: mk() }`).
+
+**`par` worker calls check every argument and align struct returns with extra arguments.**  An
+extra argument of the wrong type (`par(r = f(x, true), 2)` where `f` expects an `integer`), or a
+worker declaring a `&` parameter, is now reported at compile time on both backends instead of
+converting or faulting at run time, and a struct-returning worker with extra arguments no longer
+misaligns its return buffer on `--interpret`.
+
+**Bounded generic methods returning `Self` work at `text`.**  Calling an interface method declared
+`-> Self` on a `text` value inside a bounded generic (`fn call_clamp<T: Clampable>(x: T, hi: T) -> T`)
+previously panicked on `--interpret` and returned an empty `""` on `--native`; it now delivers the
+returned `text` on both backends.
 
 ## 2026-11
 

@@ -79,7 +79,10 @@ actually moved, not all ~350 public functions.
 - **What:** the whole distribution — the loft stdlib (`default/`), the in-tree
   libraries (`lib/*`), and every package in the registry. `make libraries-review`
   names the population and says which part of it this pass owes; you never pick
-  the list by hand.
+  the list by hand.  This pass covers **documentation and worked-example quality**;
+  retired `loft#` code workarounds, speed rewrites, reinvented helpers and C-shim
+  target stubs across `loft-libs-*` and `lib/*` are checked by
+  [CONSUMER_REVIEW.md](CONSUMER_REVIEW.md) (`make consumer-review`).
 - **The other half of the pass:** the feature catalogue (`@F`/`@I`) is reviewed with
   the same release through `make features-review SINCE=<previous release tag>`, with
   `make features-check` as its pre-flight — the previous tag is its watermark. Same two

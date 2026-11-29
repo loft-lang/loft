@@ -1,0 +1,195 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2703 — `@FR-G-Mono`, `@FR-F-ParamRef`, `@FR-B-Copy`, `@FR-G-Select`:
+// generic type inference binds a type variable through a `&T` parameter (and compound `&vector<T>`
+// / `&T?` parameters), settles the monomorph's `&T` writes across scalars, `text`, records,
+// struct-enums, nullable slots, vectors, keyed collections and tuples, forwards bounded `&T`
+// links, and ranks concrete `&` overloads ahead of `&T`.
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, native exit 1 -> 0
+// HOLDS: make falsify GUARD=tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft
+
+enum Color { Red, Blue }
+struct Counter { n: integer }
+enum Shape { Circle { r: float }, Rect { w: float, h: float } }
+struct Tree { val: integer, left: Tree?, right: Tree? }
+struct Row { id: integer, label: text }
+struct TextPair { a: text, b: text }
+
+interface Mutator {
+  fn reset(self: &Self)
+}
+
+fn reset(self: &Counter) {
+  self = Counter { n: 42 };
+}
+
+fn swap_gen<T>(a: &T, b: &T) {
+  tmp = a;
+  a = b;
+  b = tmp;
+}
+
+fn push_pair<T>(v: &vector<T>, x: T, y: T) {
+  v += [x, y];
+}
+
+fn take_opt<T>(slot: &T?) -> T? {
+  prev = slot;
+  slot = null;
+  prev
+}
+
+fn reset_in_place<T: Mutator>(x: &T) {
+  x.reset();
+}
+
+fn outer_swap<A, B>(a: A, b1: &B, b2: &B) -> A {
+  swap_gen(b1, b2);
+  a
+}
+
+fn touch(x: &integer, y: integer) -> text {
+  x = y + 100;
+  "int"
+}
+
+fn touch(x: &u8, y: u8) -> text {
+  x = y;
+  "u8"
+}
+
+fn touch<T>(x: &T, y: T) -> text {
+  x = y;
+  "gen"
+}
+
+fn main() {
+  xi = 1;
+  yi = 2;
+  swap_gen(xi, yi);
+  assert(xi == 2 && yi == 1, "int: {xi},{yi}");
+
+  xb: u8 = 3;
+  yb: u8 = 9;
+  swap_gen(xb, yb);
+  assert(xb == 9 && yb == 3, "u8: {xb},{yb}");
+
+  xf = 1.5;
+  yf = 4.5;
+  swap_gen(xf, yf);
+  assert(xf == 4.5 && yf == 1.5, "float");
+
+  xbl = true;
+  ybl = false;
+  swap_gen(xbl, ybl);
+  assert(!xbl && ybl, "bool");
+
+  xc = 'A';
+  yc = 'Z';
+  swap_gen(xc, yc);
+  assert(xc == 'Z' && yc == 'A', "char");
+
+  xcol = Red;
+  ycol = Blue;
+  swap_gen(xcol, ycol);
+  assert(xcol == Blue && ycol == Red, "enum");
+
+  xs = "alpha-heap-string-1234567890";
+  ys = "omega-heap-string-0987654321";
+  swap_gen(xs, ys);
+  assert(
+    xs == "omega-heap-string-0987654321" && ys == "alpha-heap-string-1234567890",
+    "text"
+  );
+
+  tp = TextPair { a: "left-side-long-string", b: "right-side-long-string" };
+  swap_gen(tp.a, tp.b);
+  assert(
+    tp.a == "right-side-long-string" && tp.b == "left-side-long-string",
+    "store_text: {tp.a}|{tp.b}"
+  );
+
+  c1 = Counter { n: 10 };
+  c2 = Counter { n: 20 };
+  swap_gen(c1, c2);
+  assert(c1.n == 20 && c2.n == 10, "struct");
+
+  sh1: Shape = Circle { r: 2.0 };
+  sh2: Shape = Rect { w: 3.0, h: 4.0 };
+  swap_gen(sh1, sh2);
+  assert(sh1 is Rect && sh2 is Circle, "struct-enum");
+
+  t1: Tree? = Tree { val: 1 };
+  t2: Tree? = Tree { val: 2 };
+  swap_gen(t1, t2);
+  assert(t1?.val == 2 && t2?.val == 1, "tree? local");
+
+  root = Tree { val: 0, left: Tree { val: 7 }, right: Tree { val: 8 } };
+  swap_gen(root.left, root.right);
+  assert(root.left?.val == 8 && root.right?.val == 7, "tree? field");
+
+  got = take_opt(root.left);
+  assert(got?.val == 8 && root.left == null, "take_opt");
+
+  v1 = [1, 2];
+  v2 = [9];
+  swap_gen(v1, v2);
+  assert("{v1}" == "[9]" && "{v2}" == "[1,2]", "vec<int>: {v1} {v2}");
+
+  vc1 = [Counter { n: 1 }];
+  vc2 = [Counter { n: 2 }, Counter { n: 3 }];
+  swap_gen(vc1, vc2);
+  assert(len(vc1) == 2 && vc1[1].n == 3 && len(vc2) == 1 && vc2[0].n == 1, "vec<Counter>");
+
+  push_pair(v1, 10, 11);
+  assert("{v1}" == "[9,10,11]", "push_pair: {v1}");
+
+  h1: hash<Row[id]> = [Row { id: 1, label: "one" }];
+  h2: hash<Row[id]> = [Row { id: 2, label: "two" }];
+  swap_gen(h1, h2);
+  assert(h1[2]?.label == "two" && h1[1] == null && h2[1]?.label == "one", "hash");
+
+  p1 = (10, 20);
+  p2 = (30, 40);
+  swap_gen(p1, p2);
+  assert(p1.0 == 30 && p1.1 == 40 && p2.0 == 10 && p2.1 == 20, "tuple scalar");
+
+  pt1 = (1, "first-long-tuple-text-value");
+  pt2 = (2, "second-long-tuple-text-value");
+  swap_below(pt1, pt2);
+  assert(
+    pt1.0 == 2
+      && pt1.1 == "second-long-tuple-text-value"
+      && pt2.0 == 1
+      && pt2.1 == "first-long-tuple-text-value",
+    "tuple heap below"
+  );
+
+  pc1 = (1, Counter { n: 11 });
+  pc2 = (2, Counter { n: 22 });
+  swap_gen(pc1, pc2);
+  assert(pc1.0 == 2 && pc1.1.n == 22 && pc2.0 == 1 && pc2.1.n == 11, "tuple struct");
+
+  cm = Counter { n: 5 };
+  reset_in_place(cm);
+  assert(cm.n == 42, "bounded &T: {cm.n}");
+
+  nb1 = "left";
+  nb2 = "right";
+  keep = outer_swap(77, nb1, nb2);
+  assert(keep == 77 && nb1 == "right" && nb2 == "left", "nested &B");
+
+  oi = 5;
+  ob: u8 = 6;
+  os = "hi";
+  assert(touch(oi, 7) == "int" && oi == 107, "overload int");
+  assert(touch(ob, 19 as u8) == "u8" && ob == 19, "overload u8");
+  assert(touch(os, "bye") == "gen" && os == "bye", "overload gen");
+}
+
+fn swap_below<T>(a: &T, b: &T) {
+  tmp = a;
+  a = b;
+  b = tmp;
+}

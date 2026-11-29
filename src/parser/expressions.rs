@@ -2182,8 +2182,308 @@ use a separate collection or add after the loop"
     /// own, whatever the classifier says about it.
     fn keyed_projection_views(&self, code: &Value, var_nr: u16) -> bool {
         let projection = matches!(code.unspan(), Value::TupleGet(_, _))
-            || matches!(code.unspan(), Value::Call(d, _) if *d == self.data.def_nr("OpGetField"));
+            || matches!(code.unspan(), Value::Call(d, _) if *d == self.data.def_nr("OpGetField"))
+            || self.is_place_returning_call_expr(code);
         projection && matches!(self.collection_bind_source(code, var_nr), VecBind::NotABind)
+    }
+
+    /// `@FR-B-RefType-Return` — is `code` a call to a `-> &…` place-returning function or fn-ref?
+    fn is_place_returning_call_expr(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Call(d, _) => {
+                (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
+            }
+            Value::CallRef(fv, _) => self
+                .vars
+                .tp(*fv)
+                .function_consts()
+                .is_some_and(crate::data::ConstParams::ret_ref),
+            _ => false,
+        }
+    }
+
+    fn owned_base_place_arg(&self, arg: &Value) -> bool {
+        match arg.unspan() {
+            Value::Var(bv) if matches!(self.vars.tp(*bv).base(), Type::Reference(_, _)) => {
+                // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free
+                self.vars.tp(*bv).base().depend().is_empty()
+            }
+            Value::Var(bv) if matches!(self.vars.tp(*bv).base(), Type::Tuple(_)) => {
+                !self.vars.is_argument(*bv)
+            }
+            // A fresh temporary record (`mk_box().vec_mut()`) owns its store for the
+            // statement; copying detaches `cp` before that temporary store is released.
+            Value::Call(cd, _)
+                if (*cd as usize) < self.data.definitions.len()
+                    && !self.data.def(*cd).returned_ref
+                    && !self.data.def(*cd).returns_borrowed_view() =>
+            {
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn place_call_bind_from_param_type(
+        &self,
+        param_tp: &Type,
+        arg: &Value,
+        var_nr: u16,
+    ) -> VecBind {
+        if crate::parser::vectors::is_collection(param_tp.peel_link().base()) {
+            let res = self.collection_bind_source(arg, var_nr);
+            return if matches!(res, VecBind::SelfAssign) {
+                VecBind::CopyVar
+            } else {
+                res
+            };
+        }
+        if self.owned_base_place_arg(arg) {
+            VecBind::CopyOwnedField
+        } else {
+            VecBind::NotABind
+        }
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-Copy`, `@FR-B-View-Base`, `@FR-B-View-Depth` — classify a
+    /// plain collection bind whose source is a `-> &…` place-returning call (`cp = b.vec_mut()`)
+    /// by substituting the caller's argument into the callee's returned place shape: a direct
+    /// `&collection` parameter forwards `collection_bind_source` on that argument, a one-level
+    /// field/tuple read copies when the argument is an owned base (`CopyOwnedField`) and views
+    /// when borrowed (`NotABind`), and a deeper or indexed projection views (`NotABind`).
+    fn place_call_bind_source(&self, code: &Value, var_nr: u16, depth: u8) -> Option<VecBind> {
+        if depth > 8 {
+            return Some(VecBind::NotABind);
+        }
+        let (callee_def, args): (Option<u32>, &[Value]) = match code.unspan() {
+            Value::Call(d, args)
+                if (*d as usize) < self.data.definitions.len()
+                    && self.data.def(*d).returned_ref =>
+            {
+                (Some(*d), args)
+            }
+            Value::CallRef(fv, args)
+                if self
+                    .vars
+                    .tp(*fv)
+                    .function_consts()
+                    .is_some_and(crate::data::ConstParams::ret_ref) =>
+            {
+                (self.vars.fn_lambda_of(*fv), args)
+            }
+            _ => return None,
+        };
+        let Some(d) = callee_def else {
+            // Dynamic `fn(…) -> &collection` with no known lambda body: inspect the parameter
+            // index recorded on the function's return deps (or parameter 0 when unambiguous).
+            if let Value::CallRef(fv, _) = code.unspan()
+                && let Type::Function(params, ret, ..) = self.vars.tp(*fv).base()
+                && let Some(idx) = ret
+                    .depend()
+                    .first()
+                    .map(|p| *p as usize)
+                    .or_else(|| (params.len() == 1).then_some(0))
+                && let Some(arg) = args.get(idx)
+            {
+                return Some(self.place_call_bind_from_param_type(&params[idx], arg, var_nr));
+            }
+            return Some(VecBind::NotABind);
+        };
+        let n_params = self.data.def(d).attributes.len();
+        let body = &self.data.def(d).code;
+        if matches!(body, Value::Null) {
+            if n_params > 0
+                && let Some(arg) = args.first()
+            {
+                let p0_tp = &self.data.def(d).attributes[0].typedef;
+                return Some(self.place_call_bind_from_param_type(p0_tp, arg, var_nr));
+            }
+            return Some(VecBind::NotABind);
+        }
+        let mut leaves = Vec::new();
+        Self::collect_return_place_leaves(body, &mut leaves);
+        if leaves.is_empty() {
+            return Some(VecBind::NotABind);
+        }
+        let mut combined: Option<VecBind> = None;
+        for leaf in leaves {
+            let verdict = self.classify_callee_place_leaf(leaf, n_params, args, var_nr, depth);
+            let verdict = if matches!(verdict, VecBind::SelfAssign) {
+                VecBind::CopyVar
+            } else {
+                verdict
+            };
+            match &combined {
+                None => combined = Some(verdict),
+                Some(prev)
+                    if matches!(
+                        (prev, &verdict),
+                        (VecBind::NotABind, _) | (_, VecBind::NotABind)
+                    ) =>
+                {
+                    return Some(VecBind::NotABind);
+                }
+                Some(_) => {}
+            }
+        }
+        Some(combined.unwrap_or(VecBind::NotABind))
+    }
+
+    fn collect_return_place_leaves<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
+        match val.unspan() {
+            Value::Return(inner) => {
+                if !matches!(inner.unspan(), Value::Null) {
+                    Self::collect_return_place_leaves(inner, out);
+                }
+            }
+            Value::Block(bl) => {
+                if bl.name == "ncr"
+                    && let Some(Value::Set(tmp, rhs)) = bl.operators.first().map(Value::unspan)
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if v == tmp)
+                {
+                    Self::collect_return_place_leaves(rhs, out);
+                    return;
+                }
+                for op in &bl.operators {
+                    Self::scan_explicit_returns(op, out);
+                }
+                if let Some(last) = bl.operators.last()
+                    && !matches!(last.unspan(), Value::Return(_))
+                {
+                    Self::collect_return_place_leaves(last, out);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    Self::scan_explicit_returns(op, out);
+                }
+                if let Some(last) = ops.last()
+                    && !matches!(last.unspan(), Value::Return(_))
+                {
+                    Self::collect_return_place_leaves(last, out);
+                }
+            }
+            Value::If(_, t, e) => {
+                Self::collect_return_place_leaves(t, out);
+                if !matches!(e.unspan(), Value::Null) {
+                    Self::collect_return_place_leaves(e, out);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+
+    fn scan_explicit_returns<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
+        match val.unspan() {
+            Value::Return(inner) => {
+                if !matches!(inner.unspan(), Value::Null) {
+                    Self::collect_return_place_leaves(inner, out);
+                }
+            }
+            Value::Block(bl) => {
+                for op in &bl.operators {
+                    Self::scan_explicit_returns(op, out);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    Self::scan_explicit_returns(op, out);
+                }
+            }
+            Value::If(_, t, e) => {
+                Self::scan_explicit_returns(t, out);
+                Self::scan_explicit_returns(e, out);
+            }
+            _ => {}
+        }
+    }
+
+    fn peel_callee_param_var(&self, v: &Value, n_params: usize) -> Option<usize> {
+        match v.unspan() {
+            Value::Var(p) if (*p as usize) < n_params => Some(*p as usize),
+            Value::Call(d, a)
+                if (*d as usize) < self.data.definitions.len()
+                    && self.data.def(*d).name() == "OpVarRef"
+                    && a.len() == 1 =>
+            {
+                self.peel_callee_param_var(&a[0], n_params)
+            }
+            Value::Call(d, a)
+                if (*d as usize) < self.data.definitions.len()
+                    && self.data.def(*d).name() == "OpGetField"
+                    && a.len() >= 2
+                    && matches!(a[1].unspan(), Value::Int(0))
+                    && matches!(a[0].unspan(), Value::Call( inner_d, _)
+                        if (*inner_d as usize) < self.data.definitions.len()
+                            && self.data.def(*inner_d).name() == "OpVarRef") =>
+            {
+                self.peel_callee_param_var(&a[0], n_params)
+            }
+            _ => None,
+        }
+    }
+
+    fn classify_callee_place_leaf(
+        &self,
+        leaf: &Value,
+        n_params: usize,
+        args: &[Value],
+        var_nr: u16,
+        depth: u8,
+    ) -> VecBind {
+        if let Some(p) = self.peel_callee_param_var(leaf, n_params) {
+            return args.get(p).map_or(VecBind::NotABind, |arg| {
+                self.collection_bind_source(arg, var_nr)
+            });
+        }
+        match leaf.unspan() {
+            Value::Call(op_d, op_args)
+                if *op_d == self.data.def_nr("OpGetField") && !op_args.is_empty() =>
+            {
+                let Some(p) = self.peel_callee_param_var(&op_args[0], n_params) else {
+                    return VecBind::NotABind;
+                };
+                let Some(arg) = args.get(p) else {
+                    return VecBind::NotABind;
+                };
+                if self.owned_base_place_arg(arg) {
+                    VecBind::CopyOwnedField
+                } else {
+                    VecBind::NotABind
+                }
+            }
+            Value::TupleGet(p, _) if (*p as usize) < n_params => {
+                if args
+                    .get(*p as usize)
+                    .is_some_and(|arg| self.owned_base_place_arg(arg))
+                {
+                    VecBind::CopyOwnedField
+                } else {
+                    VecBind::NotABind
+                }
+            }
+            Value::Call(inner_d, inner_args)
+                if (*inner_d as usize) < self.data.definitions.len()
+                    && self.data.def(*inner_d).returned_ref =>
+            {
+                // Substitute any bare parameter args of the outer callee with the outer caller's
+                // arguments; any non-param projection inside `inner_args` means >= 2 hops -> view.
+                let mut subst_args = Vec::with_capacity(inner_args.len());
+                for ia in inner_args {
+                    if let Some(p) = self.peel_callee_param_var(ia, n_params)
+                        && let Some(outer_arg) = args.get(p)
+                    {
+                        subst_args.push(outer_arg.clone());
+                    } else {
+                        subst_args.push(Value::Null);
+                    }
+                }
+                let synthetic = Value::Call(*inner_d, subst_args);
+                self.place_call_bind_source(&synthetic, var_nr, depth + 1)
+                    .unwrap_or(VecBind::NotABind)
+            }
+            _ => VecBind::NotABind,
+        }
     }
 
     /// `@FR-B-Copy` vs `@FR-B-View` / `@FR-B-View-Base` / `@FR-B-View-Depth` for a bind of a
@@ -2247,6 +2547,9 @@ use a separate collection or add after the loop"
         }
         if owned_field_read || owned_tuple_member {
             return VecBind::CopyOwnedField;
+        }
+        if let Some(v) = self.place_call_bind_source(code, var_nr, 0) {
+            return v;
         }
         VecBind::NotABind
     }
@@ -2409,29 +2712,32 @@ use a separate collection or add after the loop"
             // @P314 — narrow-aware element type (see `append_elem_tp`).
             let rec_tp = Value::Int(self.append_elem_tp(&elm_tp_clone));
             let mut stmts = Vec::new();
-            if self.vec_copy_needs_db(var_nr, &elm_tp_clone, in_arm) {
-                // First assignment: v owns no store yet — allocate one.
-                let elm_var = self.unique_elm_var(lhs_parent_tp, &elm_tp_clone, var_nr);
-                let db = self.insert_new(var_nr, elm_var, &elm_tp_clone, &mut stmts);
-                self.vars.depend(var_nr, db);
-            } else {
-                // Reassignment: v already owns a store — clear, then refill.
-                stmts.push(self.cl("OpClearVector", std::slice::from_ref(to)));
-            }
-            // A NULLABLE destination takes the whole-value REPLACE rather than the
-            // append, for the one thing the append cannot express: an ABSENT source
-            // must leave the destination absent, not holding the empty store the alloc
-            // above just gave it.  `Stores::vector_replace` carries that rule, the same
-            // one `replace_keyed` carries for the keyed kinds — which is why the keyed
-            // sibling of this bind has been answering `b == null` correctly all along.
-            // A dense destination cannot be absent, so it keeps the append and its IR is
-            // unchanged.
             let op = if matches!(self.vars.tp(var_nr), Type::Optional(_)) {
                 "OpReplaceVector"
             } else {
                 "OpAppendVector"
             };
-            stmts.push(self.cl(op, &[to.clone(), code.clone(), rec_tp]));
+            if self.vec_copy_needs_db(var_nr, &elm_tp_clone, in_arm) {
+                // First assignment: v owns no store yet — allocate one.
+                let elm_var = self.unique_elm_var(lhs_parent_tp, &elm_tp_clone, var_nr);
+                let db = self.insert_new(var_nr, elm_var, &elm_tp_clone, &mut stmts);
+                self.vars.depend(var_nr, db);
+                stmts.push(self.cl(op, &[to.clone(), code.clone(), rec_tp]));
+            } else if code.reads_var(var_nr) {
+                // Reassignment whose RHS reads `var_nr` (`cp = id_vec(cp)`): copy the RHS into
+                // a scratch store before clearing `var_nr` so the clear does not wipe the source.
+                let dep_free = Type::Vector(Box::new(elm_tp_clone.clone()), Deps::none());
+                let tmp = self.create_unique("_vcopy_rhs", &dep_free);
+                self.vars.defined(tmp);
+                stmts.extend(self.vector_db(&elm_tp_clone, tmp));
+                stmts.push(self.cl(op, &[Value::Var(tmp), code.clone(), rec_tp.clone()]));
+                stmts.push(self.cl("OpClearVector", std::slice::from_ref(to)));
+                stmts.push(self.cl(op, &[to.clone(), Value::Var(tmp), rec_tp]));
+            } else {
+                // Reassignment: v already owns a store — clear, then refill.
+                stmts.push(self.cl("OpClearVector", std::slice::from_ref(to)));
+                stmts.push(self.cl(op, &[to.clone(), code.clone(), rec_tp]));
+            }
             *code = Value::Insert(stmts);
         }
     }
@@ -4113,6 +4419,7 @@ use a separate collection or add after the loop"
             || matches!(rhs.unspan(), Value::Call(d, _)
             if (*d as usize) < self.data.definitions.len()
                 && self.data.def(*d).returned_ref
+                && !self.data.def(*d).attributes.iter().any(|a| !a.hidden && matches!(a.typedef.base(), Type::RefVar(_)))
                 && self.data.def(*d).returned().is_optional()
                 && matches!(
                     self.data.def(*d).returned().base(),
@@ -5941,6 +6248,7 @@ use a separate collection or add after the loop"
             };
             let synth = self.data.tuple_def(&mut self.lexer, &types);
             if synth != u32::MAX {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, synth);
                 let synth_ref = Type::Reference(synth, Deps::none());
                 let w = self.vars.work_refs(&synth_ref, &mut self.lexer);
                 let kt = self.data.def(synth).known_type();
@@ -6564,7 +6872,11 @@ use a separate collection or add after the loop"
         {
             self.vars.set_skip_free(var_nr);
         }
-        if amp_vector_replace {
+        if amp_vector_replace
+            && (matches!(code, Value::Insert(_))
+                || (matches!(code, Value::Block(_))
+                    && self.value_writes_into(code, &Value::Var(var_nr))))
+        {
             let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
             // After the build's snapshot of the destination, when it took one
             // (`build_snapshot_len`): the clear is the detach the snapshot must precede, as
@@ -8224,6 +8536,30 @@ use a separate collection or add after the loop"
         // Falls through to the standard assign path which emits
         // Set(v, code) — codegen then takes the Null arm.
         if var_nr != u16::MAX && !self.first_pass && Self::create_keyed(code, f_type, op, var_nr) {
+            // `@FR-B-Ref-Write`, `@FR-B-RefType-Return` — a `&`-linked keyed container
+            // (`a = &b.h` or a hoisted `-> &hash/sorted/index` place-return `__vplace_N`)
+            // shares its host's slot rather than owning a dedicated wrapper store: `Set(v, Null)`
+            // would either no-op (`inline_ref`) or reset the host's whole store (`OpDatabase`).
+            // Clear the keyed claim pointer in place instead.
+            if self.vars.is_amp_container_link(var_nr)
+                && let Some(kt) = self.keyed_type_id(f_type)
+            {
+                let clear = self.cl(
+                    "OpClearKeyed",
+                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
+                );
+                if matches!(f_type, Type::Optional(_)) {
+                    let reset = self.cl(
+                        "OpSetInt4",
+                        &[Value::Var(var_nr), Value::Int(0), Value::Int(0)],
+                    );
+                    let test = self.cl("OpRefIsNull", &[Value::Var(var_nr)]);
+                    *code = crate::data::v_if(test, Value::Null, Value::Insert(vec![clear, reset]));
+                } else {
+                    *code = Value::Insert(vec![clear]);
+                }
+                return Type::Void;
+            }
             // `@FR-L-CapRebind` — `c = []` over a store a closure record holds empties a FRESH
             // store, as every other keyed rebind does ([`Parser::keyed_rebind_mint`]).
             if crate::parser::vectors::owns_keyed_store(f_type)
@@ -8719,6 +9055,9 @@ use a separate collection or add after the loop"
         if let Some(kt) = keyed_kt
             && matches!(code, Value::Insert(ls) if !ls.is_empty())
         {
+            // `@FR-B-Ref-Write`, `@FR-B-RefType-Return` — a `&`-linked keyed container clears
+            // its shared slot in place with `OpClearKeyed` rather than `Set(v, Null)` (which
+            // resets a standalone wrapper store via `OpDatabase`).
             // `@FR-L-CapRebind` (loft#1447, loft#1862) — a store a closure record holds is
             // not cleared in place: the rebind mints a fresh one first, see
             // [`Parser::keyed_rebind_mint`].  The `Set(v, Null)` stays, after the mint:
@@ -8726,9 +9065,25 @@ use a separate collection or add after the loop"
             // reassigned after its capture was built, which is what makes the frame free the
             // store the local now names (`1324-a-reassigned-capture-suppresses-the-store-the-
             // record-holds`); ordered mint-then-clear so the clear lands on the FRESH store.
-            let clear = match self.keyed_rebind_mint(var_nr, kt) {
-                Some(mint) => Value::Insert(vec![mint, v_set(var_nr, Value::Null)]),
-                None => v_set(var_nr, Value::Null),
+            let clear = if self.vars.is_amp_container_link(var_nr) {
+                let clear = self.cl(
+                    "OpClearKeyed",
+                    &[Value::Var(var_nr), Value::Int(i32::from(kt))],
+                );
+                if matches!(f_type, Type::Optional(_)) {
+                    let reset = self.cl(
+                        "OpSetInt4",
+                        &[Value::Var(var_nr), Value::Int(0), Value::Int(0)],
+                    );
+                    Value::Insert(vec![clear, reset])
+                } else {
+                    clear
+                }
+            } else {
+                match self.keyed_rebind_mint(var_nr, kt) {
+                    Some(mint) => Value::Insert(vec![mint, v_set(var_nr, Value::Null)]),
+                    None => v_set(var_nr, Value::Null),
+                }
             };
             if let Value::Insert(ls) = code {
                 ls.insert(0, clear);
@@ -8743,6 +9098,7 @@ use a separate collection or add after the loop"
             && crate::parser::vectors::is_keyed(&s_type)
             && !matches!(code, Value::Insert(_) | Value::Null)
             && !amp_collection_bind
+            && !self.vars.is_amp_container_link(var_nr)
             && self.keyed_projection_views(code, var_nr)
         {
             self.vars.keyed_views.insert(var_nr);
@@ -8759,8 +9115,10 @@ use a separate collection or add after the loop"
             // (a nested field read, a read through an element, a read off a borrowed base)
             // is a view for the keyed kinds too, and takes the same handle share.  Deep-copied
             // here, `g = n.inn.h; n.inn.h += [r]` left `g` one record short (loft#1759).  A
-            // call, a branch and a whole variable are not projections and keep the copy.
-            && !self.keyed_projection_views(code, var_nr)
+            // call, a branch and a whole variable are not projections and keep the copy — as
+            // does a write THROUGH an existing `&` container link (`@FR-B-Ref-Write`).
+            && (self.vars.is_amp_container_link(var_nr)
+                || !self.keyed_projection_views(code, var_nr))
         {
             // `s = s` self-assign — emit nothing rather than clear+recopy
             // off the same storage.
@@ -8865,11 +9223,13 @@ use a separate collection or add after the loop"
             // READ side an `Optional` short, so `hash<S[k]>?` kept the borrow it had just
             // deep-copied away from and took the sentinel path the paragraph above describes
             // (loft#1143).
-            if let Value::Var(rhs) = code.unspan() {
-                self.vars.make_independent(var_nr, *rhs);
-            } else {
-                for d in self.vars.tp(var_nr).depend() {
-                    self.vars.make_independent(var_nr, d);
+            if !self.vars.is_amp_container_link(var_nr) {
+                if let Value::Var(rhs) = code.unspan() {
+                    self.vars.make_independent(var_nr, *rhs);
+                } else {
+                    for d in self.vars.tp(var_nr).depend() {
+                        self.vars.make_independent(var_nr, d);
+                    }
                 }
             }
             // @P300 — prepend `Set(v, Null)` so the destination keeps a
@@ -8908,7 +9268,7 @@ use a separate collection or add after the loop"
             // assignment cannot read its own local, so a right-hand side that does is a
             // reassignment, and there the prepend is dropped: `OpReplaceKeyed` clears as part
             // of its copy, after the right-hand side ran.
-            let mut seq = if code.reads_var(var_nr) {
+            let mut seq = if code.reads_var(var_nr) || self.vars.is_amp_container_link(var_nr) {
                 Vec::new()
             } else {
                 mint.clone()
@@ -11565,6 +11925,44 @@ use a separate collection or add after the loop"
                     f2_setup.extend(setup);
                     to = tail.clone();
                     *code = tail;
+                } else if self.is_collection_place_ref_call(&to, &f_type) {
+                    // `@FR-B-RefType-Return`, `@FR-B-Ref-Write`, `@FR-E-Asgn-Compound` — a
+                    // collection place-returning call (`-> &vector<T>`, `-> &hash<T[k]>`, …)
+                    // carries no `place_ref_call` `RefVar` wrapper because a collection handle is
+                    // already its own `DbRef`.  Bind that handle once into a non-owning `&`
+                    // container-link temp (`__vplace_N`) ahead of the statement so whole-value
+                    // `=` and compound `+=` evaluate the call once and clear/append into the
+                    // returned collection place in place rather than doubling, appending without
+                    // clearing, or dropping the write.
+                    if !self.first_pass && self.call_is_const_place_ref(&to) {
+                        let fn_name = match to.unspan() {
+                            Value::Call(d, _) => self.data.def(*d).original_name(),
+                            Value::CallRef(fv, _) => self.vars.written_name(*fv).to_string(),
+                            _ => String::new(),
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Cannot modify place returned by '{fn_name}': it is declared `-> const &…`"
+                        );
+                    }
+                    let tmp = self.create_unique("_vplace", &f_type);
+                    if tmp != u16::MAX {
+                        self.vars.defined(tmp);
+                        self.vars.set_amp_container_link(tmp);
+                        if !self.first_pass {
+                            self.vars.set_skip_free(tmp);
+                            self.vars.mark_inline_ref(tmp);
+                            if matches!(f_type.base(), Type::Vector(_, _)) {
+                                let name = self.vars.name(tmp).to_string();
+                                self.amp_vector_locals.insert((self.context, name));
+                            }
+                            f2_setup.push(v_set(tmp, to.clone()));
+                        }
+                        f2_hoisted = true;
+                        to = Value::Var(tmp);
+                        *code = Value::Var(tmp);
+                    }
                 }
                 if let Some((get_d, accessor, offset, field_tp)) = f2_place {
                     // The hoist rewrites `to` to reference a fresh temp, which hides the
@@ -12839,7 +13237,7 @@ use a separate collection or add after the loop"
     }
 
     /// `@FR-B-RefType-Return` — extract `(setup_ops, last_call, tail)` from a `place_ref_call`
-    /// block synthesized for a `-> &scalar` / `-> &text` call.
+    /// block synthesized for a `-> &scalar`, `-> &text`, or `-> &S?` out-of-line slot call.
     pub(crate) fn peel_place_ref_call(val: &Value) -> Option<(Vec<Value>, Value, Value)> {
         let Value::Block(bl) = val.unspan() else {
             return None;
@@ -12848,14 +13246,36 @@ use a separate collection or add after the loop"
             return None;
         }
         let n = bl.operators.len();
-        let Value::Set(_, call) = &bl.operators[n - 2] else {
-            return None;
-        };
+        let call = bl.operators[..n - 1]
+            .iter()
+            .rev()
+            .find_map(|op| match op.unspan() {
+                Value::Set(_, c) if matches!(c.unspan(), Value::Call(..) | Value::CallRef(..)) => {
+                    Some((**c).clone())
+                }
+                _ => None,
+            })?;
         Some((
             bl.operators[..n - 1].to_vec(),
-            (**call).clone(),
+            call,
             bl.operators[n - 1].clone(),
         ))
+    }
+
+    /// `@FR-B-RefType-Return` — does `call` invoke a `-> &…` callee returning a collection place?
+    pub(crate) fn is_collection_place_ref_call(&self, call: &Value, f_type: &Type) -> bool {
+        crate::parser::vectors::is_collection(f_type.base())
+            && match call.unspan() {
+                Value::Call(d, _) => {
+                    (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
+                }
+                Value::CallRef(fv, _) => self
+                    .vars
+                    .tp(*fv)
+                    .function_consts()
+                    .is_some_and(crate::data::ConstParams::ret_ref),
+                _ => false,
+            }
     }
 
     /// `@FR-B-RefType-Return`, `@FR-Const-Value` — does `call` invoke a `-> const &T` callee?
@@ -13651,9 +14071,15 @@ use a separate collection or add after the loop"
         if op != "+=" && op != "=" {
             return false;
         }
-        // Bracket-form [elem] and vector comprehensions produce Insert/Block; leave those
-        // to the existing parse_block expansion path which uses OpFinishRecord.
-        if matches!(code, Value::Insert(_) | Value::Block(_)) {
+        // In-place bracket literals (`Value::Insert`) and blocks that already constructed into
+        // `var_nr` stay on the `create_vector` / `OpFinishRecord` path; a value-producing
+        // `Value::Block` (an own-buffer comprehension, a staged literal, a `match`, a `??`, or a
+        // slice) has not touched `var_nr` yet and must clear + refill the shared store instead of
+        // re-pointing `var_nr` (`@FR-B-Ref-Write`).
+        if matches!(code, Value::Insert(_))
+            || (matches!(code, Value::Block(_))
+                && (self.first_pass || self.value_writes_into(code, &Value::Var(var_nr))))
+        {
             return false;
         }
         // A non-vector right-hand side is a type error the general path reports; do not

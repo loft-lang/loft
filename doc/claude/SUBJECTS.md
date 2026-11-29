@@ -37,32 +37,18 @@ subject.
 | `formal/<chapter>` rule | a `@FR-` rule with cited enforcement sites (`scripts/rule_tags.py sites`) |
 | **`UNVERIFIED`** | nothing runs the code that states this claim |
 
-## ⚠ The verification gap, measured 2026-09-23
+## How the hand-written comparison pages stay verified
 
 Of the reference pages, **`00-vs-rust.html` and `00-vs-python.html` are the only two with no
-`.loft` source**. Every other page is generated from `tests/docs/*.loft` and therefore executed
-by `make ci` — that is the property OCAML_BAR's tier G relies on when it calls the reference
-pages a regression floor already gated.
+`tests/docs/*.loft` source**, because converting them to generated pages would lose their
+side-by-side comparison columns. Instead, each `<h2 id>` subject on those two pages has a
+working program in [`tests/comparisons/`](../../tests/comparisons/README.md) executed by
+`wrap::comparisons` in `make ci` through the same `run_test` harness the reference pages use.
 
-These two are hand-written HTML. Between them they carry **28 loft code samples that nothing
-runs**, on the two pages a newcomer reads first. `scripts/doc_review.py` and
-`scripts/reference-review.py` both name them, but those schedule a by-hand read; neither
-executes anything.
-
-**The cure is built, and it is `tests/comparisons/`.** Rather than convert the two pages to
-generated ones — which would cost them the side-by-side column that is their whole value — each
-subject gets a **working loft program that asserts the claim**, run by `wrap::comparisons` in
-`make ci` through the same `run_test` the reference pages use. The other language's snippet
-lives in a comment beside it, so the file reads as the documentation it is.
-
-Every subject on the two pages has its program — twenty files, one per `<h2 id>`, each holding
-the page's block verbatim (`rule_tags.py fences` reads all 28 blocks against them).
-Writing one is cheap: the contract is [`tests/comparisons/README.md`](../../tests/comparisons/README.md).
-
-**And the code ON the page is checked against the code IN the file**: `rule_tags.py fences`
-reads each loft block of the two pages as a window of `tests/comparisons/<section id>.loft`,
-verbatim, and reports one that has drifted or has no program (@PLN176 phase 2; `make ci`
-prints it, and it gates once every block is kept).
+**The code on the page is checked against the code in the file:** `scripts/rule_tags.py fences`
+verifies that every loft block on `00-vs-rust.html` and `00-vs-python.html` is a verbatim
+window of `tests/comparisons/<section id>.loft`. History of closed subject gaps:
+[SUBJECTS-history.md](SUBJECTS-history.md).
 
 ---
 
@@ -97,22 +83,14 @@ OCAML_BAR D1
 ### `variables` — declaration and mutability
 
 **loft's answer.** No `let`, no `mut`; first assignment declares and infers, and a variable is
-mutable. `const` is opt-in and is a *semantic* claim judged from the line, not an optimisation
-hint.
+mutable. A local bound inside a block or a `for` loop header ends at its closing `}`; reading it
+after is `local-out-of-scope`. `const` is opt-in and is a *semantic* claim judged from the line,
+not an optimisation hint.
 
 **Rationale.** [@C124](DESIGN_DECISIONS.md) (a `const` value reaches only a `const` parameter;
 semantics is judged by the line) · the mutable-by-default choice itself is **— none recorded**
 
-**Verified by.** `tests/docs/01-keywords.loft` · **`tests/comparisons/variables.loft`**
-
-**⚠ In flight — do not write a scope cell against today's behaviour.** loft#1600 (owner ruling,
-rustc's rule) makes a local bound inside a block end at its `}`; reading it after is the hard
-error `local-out-of-scope`. That half is live. An extension ruled the same day takes the LOOP
-VARIABLE with it — `for i in 0..3 { } i` becomes out of scope — and is not live yet: measured
-2026-09-23 it still answers `2`, the last value, which is Python's behaviour and the opposite
-of the rule about to land. Scope is a real axis of this subject and both comparison pages
-should carry it; the cell is worth writing **after** the extension lands, not against a value
-that is about to change.
+**Verified by.** `formal/binding.md` `@FR-B-Scope` · `tests/docs/01-keywords.loft` · **`tests/comparisons/variables.loft`**
 
 **Seen from.** vs Rust §1 · vs Python §1
 
@@ -121,15 +99,18 @@ that is about to change.
 ### `parameters` — ownership at the call boundary
 
 **loft's answer.** Ownership exists and is internal. A heap value binds by copy, aliasing is a
-last-use elision, a collection parameter is already shared, and `&` binds a live reference for
-the cases that need write-back. There is no user-facing borrow checker.
+last-use elision, a collection parameter is already shared, `&` binds a live reference for
+write-back, and `-> &T` returns a live place into an argument. There is no user-facing borrow
+checker.
 
 **Rationale.** [@C79](DESIGN_DECISIONS.md) (ownership is internal; no user-facing borrow
-checker) · [@C77](DESIGN_DECISIONS.md) (heap aliases by default; `&` binds a live reference) ·
-[@C86](DESIGN_DECISIONS.md) (whole-value heap binds COPY; aliasing is a last-use elision)
+checker) · [@C77](DESIGN_DECISIONS.md) (heap aliases by default; `&` and `-> &T` bind a live
+reference) · [@C86](DESIGN_DECISIONS.md) (whole-value heap binds COPY; aliasing is a last-use
+elision)
 
 **Verified by.** `formal/ownership.md` and `formal/binding.md` (the `@FR-B-*` / `@FR-O-*`
-families, with cited sites) · `doc/claude/OWNERSHIP_MODEL.md` is the north star · **`tests/comparisons/parameters.loft`**
+families, incl. `@FR-B-RefType-Return`, with cited sites) · `doc/claude/OWNERSHIP_MODEL.md` is
+the north star · **`tests/comparisons/parameters.loft`**
 
 **Seen from.** vs Rust §3
 
@@ -155,14 +136,16 @@ Julia* holds the non-goals
 
 ### `closures` — what a closure may capture
 
-**loft's answer.** Capture is copy-at-definition. Same-scope capture works. A mutated scalar
-may be captured by exactly one closure; a capturing closure cannot be stored in a collection;
-a closure cannot write through a captured `&` scalar parameter.
+**loft's answer.** Capture is picked from the variable's type and usage. Same-scope capture
+works, and a closure stored in a struct field may leave the frame because the struct's store
+adopts its captures (`(L-Escape)`). A mutated scalar may be captured by at most one closure; a
+collection element holds a plain `fn`-ref rather than a capturing closure; a closure cannot
+write through a captured `&` scalar parameter or rebind a captured by-value heap parameter.
 
 **Rationale.** [@C38](DESIGN_DECISIONS.md) (copy-at-definition) ·
 [@C74](DESIGN_DECISIONS.md) (a mutated scalar captured by only ONE closure) ·
-[@C75](DESIGN_DECISIONS.md) (closure-carrying struct values are frame-bound) ·
-[@C115](DESIGN_DECISIONS.md) (no write through a captured `&` scalar) ·
+[@C75](DESIGN_DECISIONS.md) (a closure-carrying struct owns what its closures adopted) ·
+[@C115](DESIGN_DECISIONS.md) (no write through a captured `&` scalar or rebind of a by-value heap parameter) ·
 [@C116](DESIGN_DECISIONS.md) (a collection element holds a plain fn-ref, never a capturing
 closure) · [@C62](DESIGN_DECISIONS.md) / [@C63](DESIGN_DECISIONS.md) (no `|x|` annotations, no
 nested `fn`)
@@ -176,22 +159,20 @@ nested `fn`)
 
 ### `generics` — type variables and bounds
 
-**loft's answer.** Inferred, with structural interface bounds. Type variables are unrestricted
-and a keyed collection stays a record set. Several type variables and generic types are
-**in flight**, not absent by decision.
+**loft's answer.** Inferred across one or more type variables (`<T, U>`), with structural
+interface bounds, ranked overload selection alongside concrete definitions, and generic `struct`
+and `enum` declarations across library boundaries. Type variables are unrestricted and a keyed
+collection stays a record set.
 
 **Rationale.** [@C126](DESIGN_DECISIONS.md) (a generic's type variables are unrestricted; a
 keyed collection stays a record set) — which *revised* [@C110](DESIGN_DECISIONS.md), so read
 them in that order
 
-**Planned.** [@PLN165](https://github.com/loft-lang/plans/issues/165) — arc C (several
-variables, a variable in any parameter), arc D (generic structs and enums), arc E (`map` /
-`reduce` as library generics). **OPEN.**
+**Verified by.** `formal/interfaces.md` (`G-Mono`, `G-Select`, `G-Type`, `G-Regular`) ·
+`tests/docs/25-generics.loft` · `tests/scripts/the-goal-program-of-flexible-generics.loft` ·
+`INTERFACES.md` · **`tests/comparisons/generics.loft`**
 
-**Verified by.** `tests/docs/25-generics.loft` · `INTERFACES.md`
-
-**Seen from.** vs Rust §12 · vs Python §11 · OCAML_BAR tier A (A1–A6, B6 — all `planned`
-against @PLN165)
+**Seen from.** vs Rust §12 · vs Python §11 · OCAML_BAR tier A (A1–A6, B6)
 
 ---
 
@@ -264,8 +245,9 @@ is read-only and a write to it is a compile error. Under WASM it runs sequential
 ### `ecosystem` — what ships and what is bound
 
 **loft's answer.** A minimal standard library; capability comes from libraries under their own
-module namespace, and the Rust ecosystem is BOUND rather than reimplemented. `server` ships TCP
-and WS primitives, not an HTTP framework.
+module namespace, and native libraries bind C through `#c` declarations and small C99 shims
+([PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md)); Rust crates cannot be bound. `server` ships
+TCP and WS primitives, not an HTTP framework.
 
 **Rationale.** [@C84](DESIGN_DECISIONS.md) (`server` ships minimal primitives) ·
 [@C97](DESIGN_DECISIONS.md) / [@C98](DESIGN_DECISIONS.md) / [@C101](DESIGN_DECISIONS.md) (module

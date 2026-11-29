@@ -1,12 +1,23 @@
 diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
+index cf7b1696ab..8049f542b6 100644
 --- a/src/parser/builtins.rs
 +++ b/src/parser/builtins.rs
-@@ -420,7 +420,7 @@
-             // (B) captured (context) params must be scalars, not references.
-             for &a in real_params.iter().skip(1) {
-                 let tp = self.data.attr_type(d_nr, a);
--                if is_heap_ref(&tp) {
-+                if false && is_heap_ref(&tp) {
-                     diagnostic!(
-                         self.lexer,
-                         Level::Error,
+@@ -441,7 +441,7 @@ impl Parser {
+                      to receive the loop element '{elem_var}' with.  A par worker's first \
+                      parameter IS the element."
+                 );
+-            } else if !first_arg_is_element {
++            } else if false && !first_arg_is_element {
+                 diagnostic!(
+                     self.lexer,
+                     Level::Error,
+@@ -486,7 +486,8 @@ impl Parser {
+                     // the declared parameter carries none — `can_convert`'s `!=` gate reads that
+                     // as two different types and refuses `Num` against `Num`.  `can_convert` then
+                     // covers the conversions an ordinary argument gets.
+-                    if !boxed_tuple
++                    if false
++                        && !boxed_tuple
+                         && !elem_tp.is_equal(&p0_tp)
+                         && !self.can_convert(elem_tp, &p0_tp)
+                     {

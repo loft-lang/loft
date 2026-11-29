@@ -405,9 +405,12 @@ local is fine too.)
 
 ## Interfaces and bounded generics
 
-Structural: a type satisfies `interface Comparable { … }` when the methods exist — no `impl`
-block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Every type is
-`Equatable`.  Declaring one: [references/program-shape.md](references/program-shape.md).
+Structural: a type satisfies `interface Comparable { … }` when the required methods exist — no
+`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Plain `fn`
+members inside an `interface` may carry a default `{ … }` body (`fn ne_v(self: Self, o: Self) ->
+boolean { !self.eq_v(o) }`), inherited when omitted and overridden by a concrete `fn` on the type
+(`@FR-G-Default`); `operator` members stay signature-only.  Every type is `Equatable`.  Declaring
+one: [references/program-shape.md](references/program-shape.md).
 
 ---
 
@@ -531,6 +534,14 @@ for i in rev(0..n) { }    // reverse range
 
 `v#index`, `v#count`, `v#first`, `v#next` and `v#remove` (filtered loops) inside a `for`:
 [references/program-shape.md](references/program-shape.md).
+
+### Parallel for-loops (`par`)
+
+`for a in src par(b = f(a, ctx…), N) { … }` runs named function `f` across `N` threads and
+delivers `b` in `src` order (`a.method()` also works when `a` is the receiver).  Extra arguments
+`ctx…` may be scalars, `text`, tuples, read-only structs/collections, or non-capturing `fn`
+values; `&` parameters and capturing closures are refused, while worker-allocated locals may be
+mutated freely inside `f` and its helpers.
 ---
 
 ## Match

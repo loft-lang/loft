@@ -948,6 +948,43 @@ pub enum WorkerArg {
     Wide { buf: [u8; 64], size: u32 },
 }
 
+/// Thread-safe (`Send + Sync`) representation of a `par` worker's extra context argument
+/// popped from the caller's stack once before spawning worker threads (`@FR-C-Det`,
+/// `@FR-C-Shared`).  Each worker materialises a [`WorkerArg`] per call via [`Self::as_worker_arg`].
+#[derive(Clone, Debug)]
+pub enum WorkerExtra {
+    Ref(DbRef),
+    Primitive {
+        value: u64,
+        size: u32,
+    },
+    /// `None` encodes the null text sentinel (`Str::null`, `@C171`).
+    Text(Option<std::sync::Arc<str>>),
+    Wide {
+        buf: [u8; 64],
+        size: u32,
+    },
+}
+
+impl WorkerExtra {
+    #[must_use]
+    pub fn as_worker_arg(&self) -> WorkerArg {
+        match self {
+            Self::Ref(r) => WorkerArg::Ref(*r),
+            Self::Primitive { value, size } => WorkerArg::Primitive {
+                value: *value,
+                size: *size,
+            },
+            Self::Text(Some(s)) => WorkerArg::Text(crate::keys::Str::new(s)),
+            Self::Text(None) => WorkerArg::Text(crate::keys::Str::null()),
+            Self::Wide { buf, size } => WorkerArg::Wide {
+                buf: *buf,
+                size: *size,
+            },
+        }
+    }
+}
+
 /// What a host call expects the target function to return — selects how the
 /// return value is read off the stack after the call.  Used by `execute_host`
 /// (the `loft::host` Rust→loft entry).
@@ -9652,14 +9689,9 @@ impl State {
         self.get_stack::<i64>()
     }
 
-    /// Execute a worker function at `fn_pos`, return raw result bits as `u64`.
-    pub fn execute_at_raw(
-        &mut self,
-        fn_pos: u32,
-        arg: &DbRef,
-        extra_args: &[u64],
-        return_size: u32,
-    ) -> u64 {
+    /// Refresh `data_ptr`, `stack_trace_lib_nr`, and `fn_positions` on a worker `State` from
+    /// its [`crate::parallel::ParallelCtx`], returning the worker's definition index.
+    fn prime_worker_context(&mut self, fn_pos: u32) -> u32 {
         if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
             self.data_ptr = ctx.data.clone();
             self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
@@ -9670,195 +9702,43 @@ impl State {
                 self.worker_fn_memo = (u32::MAX, u32::MAX);
             }
         }
-        let d_nr = self.worker_d_nr(fn_pos);
-        self.push_frame(CallFrame {
-            d_nr,
-            call_pos: 0,
-            args_base: self.stack_step(4),
-            args_size: 12,
-        });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
-        // Push extra context args first (they precede the element arg in the
-        // function's parameter list: fn worker(element, extra1, extra2, ...)).
-        // The stack grows upward; the function reads params from low to high offset.
-        // Element arg (DbRef) occupies the first parameter slot; extras follow.
-        self.put_stack(*arg); // 12 bytes
-        for &extra in extra_args {
-            // Push each extra as a raw i64 (integer context args, post-2c).
-            self.put_stack(extra as i64);
-        }
-        self.put_stack(u32::MAX); // return address sentinel
-        self.code_pos = fn_pos;
-        self.run_to_return(Self::WORKER_OP_CEILING);
-        match return_size {
-            8 => self.get_stack::<u64>(),
-            1 => u64::from(self.get_stack::<u8>()),
-            _ => u64::from(self.get_stack::<u32>()),
+        self.worker_d_nr(fn_pos)
+    }
+
+    fn extras_args_size(&self, extras: &[WorkerExtra]) -> u16 {
+        extras
+            .iter()
+            .map(|e| self.worker_arg_size(&e.as_worker_arg()))
+            .sum()
+    }
+
+    fn push_worker_extras(&mut self, extras: &[WorkerExtra]) {
+        for extra in extras {
+            self.push_worker_arg(extra.as_worker_arg());
         }
     }
 
-    /// Plan-06 phase 1 G2 — primitive-input worker dispatch.
-    /// Same as `execute_at_raw` but pushes a primitive value of
-    /// `input_size` bytes (1, 4, or 8) instead of a 12-byte
-    /// `DbRef`, so workers whose first param is a primitive type
-    /// (bool/byte/integer/single/float/character/non-payload enum)
-    /// see the actual element value in slot 0 instead of a ref to
-    /// the row record.  Used by `run_parallel_*` when the dispatch
-    /// detects a primitive input.
-    pub fn execute_at_raw_primitive_input(
-        &mut self,
-        fn_pos: u32,
-        input_value: u64,
-        input_size: u32,
-        extra_args: &[u64],
-        return_size: u32,
-    ) -> u64 {
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
-        self.push_frame(CallFrame {
-            d_nr,
-            call_pos: 0,
-            args_base: self.stack_step(4),
-            args_size: input_size as u16,
-        });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
-        // Push the primitive input value at its native byte width.
-        // `put_stack` advances stack_pos by `size_of::<T>()`, so we
-        // pick the type by `input_size` to match the worker's
-        // expected slot 0 width.
-        match input_size {
-            1 => self.put_stack(input_value as u8),
-            4 => self.put_stack(input_value as u32),
-            _ => self.put_stack(input_value),
-        }
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
-        }
-        self.put_stack(u32::MAX); // return address sentinel
-        self.code_pos = fn_pos;
-        self.run_to_return(Self::WORKER_OP_CEILING);
-        match return_size {
-            8 => self.get_stack::<u64>(),
-            1 => u64::from(self.get_stack::<u8>()),
-            _ => u64::from(self.get_stack::<u32>()),
-        }
-    }
-
-    /// Run a worker whose return is read as a raw `u64`, delivering its slot-0
-    /// argument by kind.
-    ///
-    /// The dispatch twin of [`crate::parallel::worker_row_arg`]: that function decides
-    /// what the argument IS, this one decides which entry point takes it.  Two families
-    /// used to spell this ladder out themselves, which is how they came to cover
-    /// different sets of input shapes.
+    /// Run a worker whose return is read as a raw `u64` (1, 4, or 8 bytes), delivering its
+    /// slot-0 row argument and all extra context arguments via [`Self::push_worker_arg`].
     pub fn execute_at_raw_worker_arg(
         &mut self,
         fn_pos: u32,
         arg: WorkerArg,
-        extra_args: &[u64],
+        extra_args: &[WorkerExtra],
         return_size: u32,
     ) -> u64 {
-        match arg {
-            WorkerArg::Text(t) => {
-                self.execute_at_raw_text_input(fn_pos, t, extra_args, return_size)
-            }
-            WorkerArg::Primitive { value, size } => {
-                self.execute_at_raw_primitive_input(fn_pos, value, size, extra_args, return_size)
-            }
-            WorkerArg::Wide { buf, size } => self.execute_at_raw_primitive_input_wide(
-                fn_pos,
-                &buf[..size as usize],
-                extra_args,
-                return_size,
-            ),
-            WorkerArg::Ref(r) => self.execute_at_raw(fn_pos, &r, extra_args, return_size),
-        }
-    }
-
-    /// Plan-06 phase 4d.A — wide-inline-input worker dispatch.
-    /// Same as `execute_at_raw_primitive_input` but accepts an
-    /// arbitrary-width slot 0 (1..=64 bytes) instead of a u64.
-    /// Used for tuple inputs, fn-ref inputs, and any inline-typed
-    /// first arg whose stack representation exceeds 8 bytes.
-    ///
-    /// `input_bytes.len()` is the slot 0 width; `args_size` becomes
-    /// `input_bytes.len() + 8 * extra_args.len()` so the call frame
-    /// accounting matches what the worker frame's variable table
-    /// expects.
-    ///
-    /// Return value is read as a u64 (worker returning ≤ 8 bytes).
-    /// Wide-return cases use `execute_at_raw_to` instead.
-    pub fn execute_at_raw_primitive_input_wide(
-        &mut self,
-        fn_pos: u32,
-        input_bytes: &[u8],
-        extra_args: &[u64],
-        return_size: u32,
-    ) -> u64 {
-        debug_assert!(
-            input_bytes.len() <= 64,
-            "wide input slot {} exceeds 64-byte cap",
-            input_bytes.len()
-        );
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
-        // @PLAN53 cluster 2 / 2i: the worker body's frame reserves the tuple arg
-        // at a STEPPED span (codegen advances each arg by stack_step(size)), so a
-        // tuple whose raw total is not a multiple of 8 (e.g. (integer, character) =
-        // 12) must occupy stack_step(12) = 16 here too.  Providing the raw 12 left
-        // the body's frame 4 bytes short and underflowed the worker stack.  The
-        // copied DATA is still the raw `input_bytes`; only the reserved frame span
-        // (args_size + the TOS advance) is rounded up.  Identity flag-OFF (step==id).
-        let stepped_size = self.stack_step(input_bytes.len() as u32);
+        let d_nr = self.prime_worker_context(fn_pos);
+        let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args);
+        let entry = self.stack_step(4);
         self.push_frame(CallFrame {
             d_nr,
             call_pos: 0,
-            args_base: self.stack_step(4),
-            args_size: stepped_size as u16,
+            args_base: entry,
+            args_size,
         });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
-        self.ensure_stack(stepped_size);
-        // @PLAN53 cluster 2 / 2h: copy the input bytes as ONE CONTIGUOUS chunk.
-        // A byte-by-byte `put_stack::<u8>` advanced stack_pos by stack_step(1) = 8
-        // PER BYTE under LOFT_ALIGN, smearing the packed tuple buffer (p.0@0, p.1@8)
-        // across 16 separate 8-byte slots; the worker body then reads tuple fields at
-        // the raw `element_stack_offsets` [0, 8] into that smeared layout → padding zeros →
-        // every worker returned 0 (sum collected as 0).  A block copy keeps the buffer
-        // byte-identical to `read_tuple_at_wide`'s raw layout the worker reads.
-        // Identity when off (step(1) == 1, so the old byte loop was already contiguous).
-        self.ensure_stack(input_bytes.len() as u32);
-        let dst = self.database.store_mut(&self.stack_cur).addr_span_mut(
-            self.stack_cur.rec,
-            self.stack_cur.pos + self.stack_pos,
-            input_bytes.len(),
-        );
-        unsafe {
-            std::ptr::copy_nonoverlapping(input_bytes.as_ptr(), dst, input_bytes.len());
-        }
-        // Advance past the STEPPED arg span (not the raw byte count) so locals /
-        // extra args / the return sentinel land where the body's frame expects them.
-        self.stack_pos = self.stack_step(4) + stepped_size;
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
-        }
+        self.stack_pos = entry;
+        self.push_worker_arg(arg);
+        self.push_worker_extras(extra_args);
         self.put_stack(u32::MAX); // return address sentinel
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
@@ -9869,65 +9749,37 @@ impl State {
         }
     }
 
-    /// Plan-06 phase 1 G4 — variable-width-return worker dispatch.
-    /// Same as `execute_at_raw` but copies the worker's return
-    /// value as `return_size` raw bytes from the top of the stack
-    /// to `dst`, instead of reading at most 8 bytes.  Used for
-    /// fn-ref returns (20 bytes), large-tuple returns, and other
-    /// inline returns that exceed the u64 width.
+    /// Variable-width-return worker dispatch (`fn`-ref returns of 20 bytes, wide inline
+    /// returns).  Copies `return_size` raw bytes from the top of the worker stack into `dst`.
     ///
     /// # Panics
-    /// Panics if `return_size` exceeds the worker's current stack
-    /// depth at the moment of return — that would mean the worker
-    /// fn left less data on the stack than its declared return
-    /// width, which is a codegen bug rather than a runtime input.
+    /// Panics if `return_size` exceeds the worker's stack depth at return.
     ///
     /// # Safety
-    /// Caller must ensure `dst` points to at least `return_size`
-    /// writable bytes.  The function does no bounds checking on
-    /// the destination buffer.
+    /// Caller must ensure `dst` points to at least `return_size` writable bytes.
     pub unsafe fn execute_at_raw_to(
         &mut self,
         fn_pos: u32,
         arg: WorkerArg,
-        extra_args: &[u64],
+        extra_args: &[WorkerExtra],
         return_size: u32,
         dst: *mut u8,
     ) {
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
+        let d_nr = self.prime_worker_context(fn_pos);
+        let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args);
+        let entry = self.stack_step(4);
         self.push_frame(CallFrame {
             d_nr,
             call_pos: 0,
-            args_base: self.stack_step(4),
-            args_size: self.worker_arg_size(&arg),
+            args_base: entry,
+            args_size,
         });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
+        self.stack_pos = entry;
         self.push_worker_arg(arg);
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
-        }
+        self.push_worker_extras(extra_args);
         self.put_stack(u32::MAX); // return address sentinel
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
-        // Copy `return_size` bytes from the top of the worker
-        // stack to `dst`.  Stack grows upward; the return value
-        // occupies the topmost `return_size` bytes.
-        // @PLAN53 cluster 2: the worker's `copy_result`/`fn_return` advanced TOS by
-        // the STEPPED width (`fn_stack + stack_step(size)` = +24 for a 20-byte fn-ref
-        // under V2), so the real value sits at the LOW end of a stepped slot with
-        // padding on top.  Backing up by the RAW `return_size` read 4 bytes into the
-        // value → a 4-byte-shifted (garbage) closure DbRef → OOB free.  Back up by the
-        // stepped width to land on the real bytes.  Identity flag-OFF (step == size).
         assert!(
             self.stack_step(return_size) <= self.stack_pos,
             "execute_at_raw_to: return_size {} exceeds stack_pos {}",
@@ -9945,78 +9797,20 @@ impl State {
         self.stack_pos = src_offset;
     }
 
-    /// Plan-06 phase 1 G3 — text-input worker dispatch.
-    /// Same as `execute_at_raw` but the first param is a `text`
-    /// argument: pushes a 16-byte `Str { ptr, len }` slot built
-    /// from the input row's `&str` instead of a 12-byte `DbRef`.
-    /// `args_size` is fixed at 16 (Str width).
-    pub fn execute_at_raw_text_input(
-        &mut self,
-        fn_pos: u32,
-        input_str: crate::keys::Str,
-        extra_args: &[u64],
-        return_size: u32,
-    ) -> u64 {
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
-        self.push_frame(CallFrame {
-            d_nr,
-            call_pos: 0,
-            args_base: self.stack_step(4),
-            // The one argument is the `Str` pushed below, and a `Str` is
-            // pointer-sized: 16 bytes natively, 8 on wasm32.  Stack-trace and
-            // variable-snapshot readers scan `args_size` bytes of the frame, so a
-            // hardcoded 16 sends them past the argument in a browser build.
-            args_size: size_of::<Str>() as u16,
-        });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
-        self.put_stack(input_str);
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
-        }
-        self.put_stack(u32::MAX); // return address sentinel
-        self.code_pos = fn_pos;
-        self.run_to_return(Self::WORKER_OP_CEILING);
-        match return_size {
-            8 => self.get_stack::<u64>(),
-            1 => u64::from(self.get_stack::<u8>()),
-            _ => u64::from(self.get_stack::<u32>()),
-        }
-    }
-
-    /// The stack width of a worker's slot-0 argument — the ONE place that fact lives.
+    /// The stepped stack width of a worker argument — the ONE place that fact lives.
     ///
-    /// Every `execute_at_*` entry point needs it twice (for the frame's `args_size` and
-    /// for the push), and it used to be spelled out at each of them.  Four hand-written
-    /// copies is how a wide element ended up with no answer at three of them and the
-    /// worker read a `DbRef` as its tuple (loft#1055).
-    ///
-    /// A wide slot is STEPPED, matching `execute_at_raw_primitive_input_wide`: the
-    /// worker's own frame advances each argument by `stack_step`, so a tuple whose raw
-    /// total is not a multiple of 8 (`(integer, character)` = 12) must occupy
-    /// `stack_step(12)` here too, or the body's frame is short and the stack underflows.
+    /// Every `execute_at_*` and `execute_host` entry point needs it for `CallFrame::args_size`
+    /// and matches [`Self::push_worker_arg`] byte-for-byte, so multi-argument frames never drift.
     fn worker_arg_size(&self, arg: &WorkerArg) -> u16 {
         match *arg {
-            WorkerArg::Ref(_) => 12,
-            WorkerArg::Primitive { size, .. } => size as u16,
-            WorkerArg::Text(_) => 16,
+            WorkerArg::Ref(_) => self.stack_step(size_of::<DbRef>() as u32) as u16,
+            WorkerArg::Primitive { size, .. } => self.stack_step(size) as u16,
+            WorkerArg::Text(_) => self.stack_step(size_of::<Str>() as u32) as u16,
             WorkerArg::Wide { size, .. } => self.stack_step(size) as u16,
         }
     }
 
     /// Push a worker's argument at `stack_pos`, advancing it by [`Self::worker_arg_size`].
-    ///
-    /// The twin of that function, and its only caller-visible partner: whatever width the
-    /// frame reserved is exactly what this writes, so the two cannot drift.
     fn push_worker_arg(&mut self, arg: WorkerArg) {
         match arg {
             WorkerArg::Ref(r) => self.put_stack(r),
@@ -10029,9 +9823,7 @@ impl State {
             WorkerArg::Wide { buf, size } => {
                 // ONE contiguous copy, never a byte-at-a-time `put_stack::<u8>` — under
                 // `LOFT_ALIGN` that advances by `stack_step(1)` = 8 PER BYTE and smears a
-                // packed tuple across 16 separate slots, which the worker then reads at
-                // the raw element offsets and finds padding.  Same rationale, and the same
-                // shape, as `execute_at_raw_primitive_input_wide`.
+                // packed tuple across separate slots.
                 let stepped = self.stack_step(size);
                 self.ensure_stack(stepped);
                 let n = size as usize;
@@ -10048,54 +9840,31 @@ impl State {
         }
     }
 
-    /// Execute a worker function that returns a struct reference (`DbRef`).
-    /// Returns the 12-byte `DbRef` from the worker's stack.  The referenced
-    /// record lives in `self.database` (the worker's cloned stores).
-    ///
-    /// `hidden_dests` is the slice of pre-allocated destination `DbRef`s
-    /// for the worker's hidden caller-supplied destination params (added
-    /// by `ref_return` for `Type::Vector` / `Type::Reference` /
-    /// `Type::Enum(_, true, _)` returns).  Each destination is pushed
-    /// as 12 bytes after the input arg and before regular extras —
-    /// matching the parameter order the codegen assumes.  Pass `&[]`
-    /// when the worker has no hidden args.
+    /// Execute a worker function that returns a struct/collection reference (`DbRef`).
     pub fn execute_at_ref(
         &mut self,
         fn_pos: u32,
         arg: WorkerArg,
         hidden_dests: &[DbRef],
-        extra_args: &[u64],
+        extra_args: &[WorkerExtra],
     ) -> DbRef {
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
-        let args_size = self.worker_arg_size(&arg);
+        let d_nr = self.prime_worker_context(fn_pos);
+        let hidden_size =
+            hidden_dests.len() as u16 * self.stack_step(size_of::<DbRef>() as u32) as u16;
+        let args_size =
+            self.worker_arg_size(&arg) + hidden_size + self.extras_args_size(extra_args);
+        let entry = self.stack_step(4);
         self.push_frame(CallFrame {
             d_nr,
             call_pos: 0,
-            args_base: self.stack_step(4),
+            args_base: entry,
             args_size,
         });
-        self.stack_pos = self.stack_step(4); // @PLAN53 2j: stepped par-worker entry base (guard-clean; identity flag-OFF)
+        self.stack_pos = entry;
         self.push_worker_arg(arg);
+        self.push_worker_extras(extra_args);
         for &dest in hidden_dests {
-            // ARC.md A6.a — push hidden destination DbRefs as 12 bytes
-            // (NOT 8-byte i64 like extras).  The codegen for the
-            // worker's body computes the next param's offset assuming
-            // 12-byte hidden DbRefs; pushing 8 bytes here would
-            // misalign every subsequent slot read in the worker.
             self.put_stack(dest);
-        }
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
         }
         self.put_stack(u32::MAX);
         self.code_pos = fn_pos;
@@ -10103,29 +9872,18 @@ impl State {
         self.get_stack::<DbRef>()
     }
 
-    /// Execute a text-returning worker function; copy the `Str` result to an owned
-    /// `String` before the worker state is dropped. Allocates `String` buffers in the
-    /// stack store for hidden `__work_N` parameters.
+    /// Execute a text-returning worker function; copy the `Str` result to an owned `String`
+    /// before the worker state is dropped.
     pub fn execute_at_text(
         &mut self,
         fn_pos: u32,
         arg: WorkerArg,
-        extra_args: &[u64],
+        extra_args: &[WorkerExtra],
         n_hidden_text: usize,
     ) -> String {
-        if let Some(ctx) = crate::parallel::ParallelCtx::of(&self.database) {
-            self.data_ptr = ctx.data.clone();
-            self.stack_trace_lib_nr = ctx.stack_trace_lib_nr;
-            if self.fn_positions.is_empty()
-                && let Some(data) = ctx.data.get()
-            {
-                self.fn_positions = data.definitions.iter().map(|d| d.code_position).collect();
-                self.worker_fn_memo = (u32::MAX, u32::MAX);
-            }
-        }
-        let d_nr = self.worker_d_nr(fn_pos);
-        let args_size = self.worker_arg_size(&arg);
-        // String buffers for the hidden RefVar(Text) params, below the entry frame.
+        let d_nr = self.prime_worker_context(fn_pos);
+        let work_size = n_hidden_text as u16 * self.stack_step(size_of::<DbRef>() as u32) as u16;
+        let args_size = self.worker_arg_size(&arg) + self.extras_args_size(extra_args) + work_size;
         let (work_crs, entry) = self.stack_work_buffers(n_hidden_text);
         self.push_frame(CallFrame {
             d_nr,
@@ -10133,22 +9891,17 @@ impl State {
             args_base: entry,
             args_size,
         });
-        self.stack_pos = entry; // @PLAN53 2j: stepped par-worker entry base
+        self.stack_pos = entry;
         self.push_worker_arg(arg);
-        for &extra in extra_args {
-            self.put_stack(extra as i64);
-        }
-        // Push the work buffer DbRefs as the hidden parameters.
+        self.push_worker_extras(extra_args);
         for cr in &work_crs {
             self.put_stack(*cr);
         }
         self.put_stack(u32::MAX);
         self.code_pos = fn_pos;
         self.run_to_return(Self::WORKER_OP_CEILING);
-        // Pop the Str return value (16 bytes) and copy into owned String.
         let s = self.get_stack::<Str>();
         let result = crate::text_null::own(s.str());
-        // Drop the String buffers to free their heap allocations.
         for cr in work_crs.iter().rev() {
             unsafe {
                 let p = self

@@ -2873,11 +2873,11 @@ pub fn ref_from_child_rec(field: DbRef) -> DbRef {
   }
 }
 
-// `keys::slot_tag`: a field's address as a slot cell names it — its position tagged with
-// `SLOT_FIELD_BIT`; the null reference for none.
+// `keys::slot_tag` (`@FR-B-RefType-Return`, `@FR-B-OutOfLine`): a field's address as a slot cell
+// names it — its position tagged with `SLOT_FIELD_BIT`, including an absent host (`rec = u32::MAX`).
 pub fn slot_tag(field: DbRef) -> DbRef {
   if field.store_nr == NULL_STORE || field.rec == 0 {
-    DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 }
+    DbRef { store_nr: NULL_STORE, rec: 4294967295, pos: 3221225472 }
   } else {
     DbRef { store_nr: field.store_nr, rec: field.rec, pos: field.pos | 1073741824 }
   }

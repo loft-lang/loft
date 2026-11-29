@@ -78,7 +78,7 @@ The structure floor's bar reads MET without a caveat, and the soundness floor is
 on substance but currently **red on its own gate**, so **the pause is at its end, not its
 middle** — held open by a regression to clear, not by a body of work still to do.
 
-## Goal E — reference counting removed
+## Goal E — reference counting removed, then compile-time store verification landed
 
 **Progress — reference counting removed** (plan-57,
 [`@PLN2`](https://github.com/loft-lang/plans/issues/2), closed 2026-06). The store
@@ -88,5 +88,24 @@ end plus a closure-record cascade. This advances Goal E directly: **no hidden
 counter decides when a value dies — the scope does**, which is the plain reading of
 the source. The reference count was the clearest case of sound-looking machinery
 that hid the real lifetime; removing it makes the lifetime visible.
+
+**Shift — from "runtime discipline only" to compile-time store-records verification**
+([`@PLN228`](https://github.com/loft-lang/plans/issues/228), 2026-11;
+[STORE_RECORDS.md](STORE_RECORDS.md)). Goal E and Goal F originally contrasted Rust's
+borrow checker against "safety from a runtime discipline instead of a static proof."
+Once store frees were placed statically at scope end and last use, leaks, double frees,
+and use-after-frees became compile-time properties of the IR, verified before a program
+runs by `src/store_records/` (`tests/ownership_oracle.rs`) alongside the runtime guards.
+What stayed unchanged is **who carries the proof**: the compiler verifies its own
+placement over the IR with zero user-facing annotations.
+
+## Dependency model — from bound Rust crates to `#c` and ANSI-C shims
+
+Until [`@PLN225`](https://github.com/loft-lang/plans/issues/225) retired the `rustc`
+native writer (2026-11), `GOALS.md` § *The deeper aim* described loft's dependency story
+as inheriting the `cargo` / safe-Rust crate ecosystem in-language. Retiring the `rustc`
+backend (`@C170`, `@PLN91`) shifted native library bindings strictly to `#c` declarations
+and thin ANSI-C shims built by the C backend's own C compiler
+([PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md), [THIRDPARTY.md](THIRDPARTY.md)).
 
 

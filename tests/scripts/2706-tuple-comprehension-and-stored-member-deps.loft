@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`, `@FR-L-Ref`:
+// `Data::tuple_member_stored` strips frame-local deps from `text`, collection, record, enum,
+// function, and nested tuple members when registering global `__tuple<...>` definitions (keeping
+// only the `u16::MAX` pointer marker on `reference<T>`), and tuple comprehensions, vector
+// literals, and `map` normalize their tuple element types so member-level frame borrows (`__work_N`)
+// do not leak onto the vector's element type.
+// @falsified-at: none — the defect stamped frame-local variable numbers onto `STD_SOURCE` `__tuple<...>` attributes and `Vector comprehension` IR block types without changing runtime output; falsified directly on `Parser::data` by `tests/issue_1109_tuple_return_single_copy.rs`.
+// HOLDS: cargo test --test issue_1109_tuple_return_single_copy
+
+enum Tag { TNone, TVal { k: integer } }
+struct Rec { v: integer }
+struct KeyRec { k: integer, w: text }
+struct Node { n: integer, p: (integer, reference<Node>?) }
+
+// Inferred comprehension first in file (no prior `(integer, text)` annotation).
+fn seed(a: integer, b: integer, c: integer, d: integer, e: integer) -> text {
+  xs = [for i in 0..2 { (i + a + b + c + d + e, "x{i}") }];
+  n = len(xs);
+  "{n}:{xs[0].0}:{xs[0].1}:{xs[1].0}:{xs[1].1}"
+}
+
+// Declared return buffer comprehension.
+fn mk() -> vector<(integer, text)> {
+  [for i in 0..3 { (i, "x{i}") }]
+}
+
+// Inferred vector literal with formatted first tuple member.
+fn lit_first(k: integer) -> text {
+  ys = [(0, "x{k}"), (1, "b")];
+  n = len(ys);
+  "{n}:{ys[0].1}:{ys[1].1}"
+}
+
+// Stored tuple literal spanning text, vector, record, struct-enum, keyed hash, and nested tuple.
+fn lit_all_kinds(k: integer) -> text {
+  outer = Rec { v: 99 };
+  h: hash<KeyRec[k]> = [KeyRec { k: k, w: "hk" }];
+  a = [(1, "s{k}", [k, k + 1], outer, Tag::TVal { k: k + 5 }, h, (k, "t{k}"))];
+  n = len(a);
+  v3 = match a[0].4 { TNone => -1, TVal { k: vk } => vk };
+  hw = if a[0].5[k] != null { a[0].5[k].w } else { "miss" };
+  "{n}:{a[0].1}:{a[0].2[1]}:{a[0].3.v}:{v3}:{hw}:{a[0].6.1}"
+}
+
+fn make_pair(i: integer) -> (integer, Rec, text) {
+  (i * 3, Rec { v: i + 20 }, "p{i}")
+}
+
+fn comp_minted_call() -> text {
+  ps = [for i in 0..3 { make_pair(i) }];
+  n = len(ps);
+  "{n}:{ps[2].0}:{ps[2].1.v}:{ps[2].2}"
+}
+
+fn comp_nested_text(k: integer) -> text {
+  zs = [for i in 0..2 { (i + k, ("y{i}", "z{i + k}")) }];
+  n = len(zs);
+  "{n}:{zs[1].0}:{zs[1].1.0}:{zs[1].1.1}"
+}
+
+fn map_and_filter_tuples() -> text {
+  ms = [0, 1, 2].map(|i| { (i, "m{i}") });
+  fs = ms.filter(|p| { p.0 >= 1 });
+  n = len(fs);
+  "{n}:{fs[0].0}:{fs[0].1}:{fs[1].0}:{fs[1].1}"
+}
+
+fn ref_self_tuple_member() -> integer {
+  leaf = Node { n: 7, p: (1, null) };
+  root = Node { n: 3, p: (2, leaf) };
+  root.n + root.p.0
+}
+
+fn main() {
+  r_seed = seed(1, 2, 3, 4, 5);
+  assert(r_seed == "2:15:x0:16:x1", "seed: {r_seed}");
+
+  v_mk = mk();
+  mk_len = len(v_mk);
+  mk_last = v_mk[2].1;
+  assert(mk_len == 3 && v_mk[0].1 == "x0" && mk_last == "x2", "mk: {mk_len}:{mk_last}");
+
+  r_lit = lit_first(7);
+  assert(r_lit == "2:x7:b", "lit: {r_lit}");
+
+  r_all = lit_all_kinds(10);
+  assert(r_all == "1:s10:11:99:15:hk:t10", "all kinds: {r_all}");
+
+  r_mc = comp_minted_call();
+  assert(r_mc == "3:6:22:p2", "minted call: {r_mc}");
+
+  r_nest = comp_nested_text(5);
+  assert(r_nest == "2:6:y1:z6", "nested text: {r_nest}");
+
+  r_mf = map_and_filter_tuples();
+  assert(r_mf == "2:1:m1:2:m2", "map/filter: {r_mf}");
+
+  r_node = ref_self_tuple_member();
+  assert(r_node == 5, "node: {r_node}");
+}

@@ -127,8 +127,7 @@ pub fn palette_b(idx: integer) -> float {
 
 // ── Cell snapshot — input to all crystal generation ──────────────────
 //
-// Parallel arrays so the builder doesn't iterate a hash inside a fn
-// taking a struct parameter (sidesteps @P290).
+// Parallel arrays of cell coordinates and palette colour indices in placement order.
 
 pub struct CellSnap {
   pub const xs: vector<integer>,
@@ -184,10 +183,10 @@ pub struct CrystalState {
 // if this main has never been recorded (caller treats as "newborn
 // this tick").
 pub fn lookup_main_birth(state: CrystalState, cx: integer, cy: integer, d: integer) -> integer {
-  for lb_i in 0..len(state.main_x) {
-    if state.main_x[lb_i] == cx
-    && state.main_y[lb_i] == cy
-    && state.main_d[lb_i] == d { return state.birth_tick[lb_i]; }
+  for i in 0..len(state.main_x) {
+    if state.main_x[i] == cx
+    && state.main_y[i] == cy
+    && state.main_d[i] == d { return state.birth_tick[i]; }
   }
   0 - 1
 }
@@ -198,10 +197,10 @@ pub fn lookup_main_birth(state: CrystalState, cx: integer, cy: integer, d: integ
 // `parent` comes from `assign_cells(snap)`.
 pub fn update_state(state: CrystalState, snap: CellSnap, tick: integer) {
   parent = assign_cells(snap);
-  for us_i in 0..len(snap.xs) {
-    if parent[us_i] != us_i { continue; } // skip supporters
-    cx = snap.xs[us_i] ?? 0;
-    cy = snap.ys[us_i] ?? 0;
+  for i in 0..len(snap.xs) {
+    if parent[i] != i { continue; } // skip supporters
+    cx = snap.xs[i] ?? 0;
+    cy = snap.ys[i] ?? 0;
     for d in 0..6 {
       existing = lookup_main_birth(state, cx, cy, d);
       if existing >= 0 { continue; }
@@ -330,8 +329,8 @@ pub fn is_hex_nbr(x1: integer, y1: integer, x2: integer, y2: integer) -> boolean
 // Number of filled neighbours of cell (cx, cy) within the snapshot.
 pub fn snap_nbr_count(snap: CellSnap, cx: integer, cy: integer) -> integer {
   count = 0;
-  for snc_j in 0..len(snap.xs) {
-    if is_hex_nbr(cx, cy, snap.xs[snc_j] ?? 0, snap.ys[snc_j] ?? 0) { count = count + 1; }
+  for j in 0..len(snap.xs) {
+    if is_hex_nbr(cx, cy, snap.xs[j] ?? 0, snap.ys[j] ?? 0) { count = count + 1; }
   }
   count
 }
@@ -447,35 +446,35 @@ pub MAX_AXIS_GAP = 2;
 pub fn assign_cells(snap: CellSnap) -> vector<integer> {
   n = len(snap.xs);
   parent: vector<integer> = [];
-  for _ac_m in 0..n { parent += [0 - 1]; }
-  for ac_s in 0..n {
-    cx = snap.xs[ac_s] ?? 0;
-    cy = snap.ys[ac_s] ?? 0;
+  for _m in 0..n { parent += [0 - 1]; }
+  for s in 0..n {
+    cx = snap.xs[s] ?? 0;
+    cy = snap.ys[s] ?? 0;
     joined = false;
-    for ac_a in 0..ac_s {
-      if parent[ac_a] != ac_a { continue; } // skip non-centres
-      ax = snap.xs[ac_a] ?? 0;
-      ay = snap.ys[ac_a] ?? 0;
+    for a in 0..s {
+      if parent[a] != a { continue; } // skip non-centres
+      ax = snap.xs[a] ?? 0;
+      ay = snap.ys[a] ?? 0;
       d = hex_axis_dir(ax, ay, cx, cy);
       if d < 0 { continue; }
       // Furthest A-axis-d distance among PRIOR cells in A's chain
       // (= A itself at dist 0, plus any supporters whose parent is A).
       furthest = 0;
-      for ac_b in 0..ac_s {
-        if ac_b == ac_a { continue; }
-        if parent[ac_b] != ac_a { continue; }
-        if hex_axis_dir(ax, ay, snap.xs[ac_b] ?? 0, snap.ys[ac_b] ?? 0) != d { continue; }
-        dist_b = hex_distance(ax, ay, snap.xs[ac_b] ?? 0, snap.ys[ac_b] ?? 0);
+      for b in 0..s {
+        if b == a { continue; }
+        if parent[b] != a { continue; }
+        if hex_axis_dir(ax, ay, snap.xs[b] ?? 0, snap.ys[b] ?? 0) != d { continue; }
+        dist_b = hex_distance(ax, ay, snap.xs[b] ?? 0, snap.ys[b] ?? 0);
         if dist_b > furthest { furthest = dist_b; }
       }
       this_dist = hex_distance(ax, ay, cx, cy);
       if this_dist - furthest <= MAX_AXIS_GAP {
-        parent[ac_s] = ac_a;
+        parent[s] = a;
         joined = true;
         break;
       }
     }
-    if !joined { parent[ac_s] = ac_s; }
+    if !joined { parent[s] = s; }
   }
   parent
 }
@@ -484,7 +483,7 @@ pub fn assign_cells(snap: CellSnap) -> vector<integer> {
 pub fn pick_centers(snap: CellSnap) -> vector<boolean> {
   parent = assign_cells(snap);
   out: vector<boolean> = [];
-  for pc_i in 0..len(parent) { out += [parent[pc_i] == pc_i]; }
+  for i in 0..len(parent) { out += [parent[i] == i]; }
   out
 }
 
@@ -497,17 +496,17 @@ pub fn find_furthest_supporter(snap: CellSnap, parent: vector<integer>, a_ix: in
   ay = snap.ys[a_ix] ?? 0;
   best_ix = 0 - 1;
   best_dist = 0;
-  for ff_b in 0..len(snap.xs) {
-    if ff_b == a_ix { continue; }
-    if parent[ff_b] != a_ix { continue; }
-    bx = snap.xs[ff_b] ?? 0;
-    by = snap.ys[ff_b] ?? 0;
+  for b in 0..len(snap.xs) {
+    if b == a_ix { continue; }
+    if parent[b] != a_ix { continue; }
+    bx = snap.xs[b] ?? 0;
+    by = snap.ys[b] ?? 0;
     axis_d = hex_axis_dir(ax, ay, bx, by);
     if axis_d != d { continue; }
     dist = hex_distance(ax, ay, bx, by);
     if dist > best_dist {
       best_dist = dist;
-      best_ix = ff_b;
+      best_ix = b;
     }
   }
   best_ix
@@ -522,14 +521,14 @@ pub fn find_furthest_on_axis(snap: CellSnap, a_ix: integer, d: integer) -> integ
   ay = snap.ys[a_ix] ?? 0;
   best_ix = 0 - 1;
   best_dist = 0;
-  for fa_b in 0..len(snap.xs) {
-    if fa_b == a_ix { continue; }
-    axis_d = hex_axis_dir(ax, ay, snap.xs[fa_b] ?? 0, snap.ys[fa_b] ?? 0);
+  for b in 0..len(snap.xs) {
+    if b == a_ix { continue; }
+    axis_d = hex_axis_dir(ax, ay, snap.xs[b] ?? 0, snap.ys[b] ?? 0);
     if axis_d != d { continue; }
-    dist = hex_distance(ax, ay, snap.xs[fa_b] ?? 0, snap.ys[fa_b] ?? 0);
+    dist = hex_distance(ax, ay, snap.xs[b] ?? 0, snap.ys[b] ?? 0);
     if dist > best_dist {
       best_dist = dist;
-      best_ix = fa_b;
+      best_ix = b;
     }
   }
   best_ix
@@ -553,11 +552,11 @@ pub fn find_furthest_on_axis(snap: CellSnap, a_ix: integer, d: integer) -> integ
 // from (cx, cy).  Self is excluded.
 fn nbr_colors_at(snap: CellSnap, cx: integer, cy: integer, dist: integer) -> vector<integer> {
   out: vector<integer> = [];
-  for nc_i in 0..len(snap.xs) {
-    nx = snap.xs[nc_i] ?? 0;
-    ny = snap.ys[nc_i] ?? 0;
+  for i in 0..len(snap.xs) {
+    nx = snap.xs[i] ?? 0;
+    ny = snap.ys[i] ?? 0;
     if nx == cx && ny == cy { continue; }
-    if hex_distance(cx, cy, nx, ny) == dist { out += [snap.colors[nc_i] ?? 0]; }
+    if hex_distance(cx, cy, nx, ny) == dist { out += [snap.colors[i] ?? 0]; }
   }
   out
 }
@@ -575,23 +574,14 @@ pub fn pick_segment_color(
 ) -> integer {
   hh = (cell_x * 73856093)^ (cell_y * 19349663)^ (seg_id * 83492791);
   if hh < 0 { hh = 0 - hh; }
-  bucket = hh - (hh / 100)*100; // 0..99
+  bucket = hh % 100; // 0..99
   pick_seed = hh / 100; // independent stream
   if bucket < 70 { return self_c; }
-  // Hoist len() AND the modulo expression to locals — native codegen
-  // otherwise mutably borrows `stores` twice in a single subscript:
-  // once for `&one_away`, again for the divide-by-zero check on
-  // `pick_seed / len(one_away)`.  Computing the index outside the
-  // subscript dissolves the alias.  See @P293 for the broader pattern.
-  one_n = len(one_away);
-  two_n = len(two_away);
-  if bucket < 95 && one_n > 0 {
-    one_ix = pick_seed - (pick_seed / one_n)*one_n;
-    return one_away[one_ix] ?? self_c;
+  if bucket < 95 && len(one_away) > 0 {
+    return one_away[(pick_seed % len(one_away))!] ?? self_c;
   }
-  if two_n > 0 {
-    two_ix = pick_seed - (pick_seed / two_n)*two_n;
-    return two_away[two_ix] ?? self_c;
+  if len(two_away) > 0 {
+    return two_away[(pick_seed % len(two_away))!] ?? self_c;
   }
   self_c
 }
@@ -809,33 +799,6 @@ pub fn crystal_segments_aged_tuned(
 // can cache one GPU VBO per group and re-upload only dirty groups.
 // Flat O(dirty) per-edit rebuild under bounded density.  Design in
 // lib_plans/19-gridmesh/DESIGN.md (step 6).
-//
-// Status 2026-05-22: fully re-enabled — was blocked on @P311 (keyed cache of
-// nested struct-of-vectors crashed — fixed) + @P312 (native E0503 when a call
-// passed `c` (&-ref) AND a `c.field` read — fixed: native codegen now hoists the
-// aliasing read into a temp before the `&mut` borrow, so the inline
-// `rebuild_chunks(c, all_inputs(c.field, …), …)` calls compile cleanly).
-// FULL-BUILD path is correct: crystal_incr_full_mesh(crystal_incr_new(snap))
-// matches the C1 golden crystal_segments_aged exactly, and group_meshes
-// partitions it (regression: tests/scripts/133-crystal-incr.loft).
-// INCREMENTAL path (build from EMPTY, paint + rebuild reusing non-dirty cached
-// chunks) is now CORRECT on BOTH backends — its mesh matches a full rebuild
-// exactly (@P314 fixed the u8-concat stride; @P317 symptom 2 fixed a native
-// codegen store-leak that exhausted the store pool during the rebuild's keyed
-// churn — regression tests/scripts/133, native re-enabled).
-// @P317 FULLY FIXED 2026-05-22.  The all-at-once build (crystal_incr_new with a
-// NON-empty snap) used to produce a non-deterministic inflated mesh: building
-// the struct deep-copied a POPULATED field, which corrupted the nested `cidx`
-// spatial-index hash (layout-dependent — buckets copied fine, cidx entries did
-// not), so the rule found no neighbours and every cell emitted as an isolated
-// stub.  crystal_incr_new now builds its field IN PLACE via field_add_cell (the
-// same proven path the incremental build uses), so the cidx is never
-// deep-copied; deterministic == golden on both backends at all sizes
-// (regression tests/scripts/133::test_c3_all_at_once_side24_equals_golden).
-// The underlying CORE bug — deep-copying a populated hash corrupted its entries
-// when Store::claim over-sized the dest bucket record — is FIXED (@P318:
-// copy_claims_hash_body re-inserts via hash::add).  This in-place build stays
-// because it is also faster (no deep-copy of a populated field).
 
 struct ChunkMeshEntry {
   const ck: integer,
@@ -883,27 +846,15 @@ pub fn crystal_incr_new(
   state: CrystalState,
   tick: integer
 ) -> CrystalIncr {
-  // @P317 — build the field IN PLACE via field_add_cell rather than
-  // deep-copying a POPULATED `field_new(snap)` into `c.field`.  Deep-copying a
-  // ChunkField whose `cidx` spatial-index hash is non-empty corrupts the cidx
-  // (layout-dependent — buckets copy fine, cidx entries do not), so the rule
-  // finds no neighbours and every cell emits as an isolated stub → an inflated,
-  // non-deterministic mesh (the @P317 symptom-1 bug).  The incremental
-  // paint+rebuild path already builds cidx in place, which is why it is
-  // correct; this constructor now does the same.  The underlying core deep-copy
-  // bug (@P318) is now fixed too (copy_claims_hash_body re-inserts via hash::add);
-  // building in place is kept because it is also faster.
+  // Build the spatial field in place via field_add_cell to avoid copying a populated field.
   c = CrystalIncr {
     snap: snap,
-    field: field_new(0, [], [], chunk_shift, halo_k), // empty — built in place below
+    field: field_new(0, [], [], chunk_shift, halo_k),
     group_dim: group_dim,
     chunks: [],
   };
-  for cn_i in 0..len(snap.xs) { field_add_cell(c.field, snap.xs[cn_i] ?? 0, snap.ys[cn_i] ?? 0); }
+  for i in 0..len(snap.xs) { field_add_cell(c.field, snap.xs[i] ?? 0, snap.ys[i] ?? 0); }
   clear_dirty(c.field); // the per-cell adds marked everything dirty; we full-build below
-  // @P312 fixed (2026-05-22): native codegen now hoists a `c.field`-derived argument
-  // into a temp before forming the `&mut c` borrow, so passing `c` (&-ref) AND a
-  // `c.field` read to the same call no longer trips E0503 — inline form is fine.
   crystal_incr_rebuild_chunks(c, all_inputs(c.field, halo_k), state, tick);
   c
 }
@@ -940,7 +891,6 @@ pub fn crystal_incr_recolor(c: CrystalIncr, x: integer, y: integer, color: integ
 // Re-run ONLY the dirty chunks, then clear dirty.  O(dirty chunks · density),
 // flat in N under bounded density.
 pub fn crystal_incr_rebuild(c: CrystalIncr, state: CrystalState, tick: integer) {
-  // @P312 fixed (2026-05-22) — inline form is fine (see crystal_incr_new).
   crystal_incr_rebuild_chunks(c, collect_dirty_inputs(c.field, c.field.halo_k), state, tick);
   clear_dirty(c.field);
 }
@@ -1004,15 +954,15 @@ pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: i
   // merges them.  A cell with no older on-axis neighbour at all (a fresh
   // seed / the oldest in its crystal) gets a small six-way starburst stub so
   // it is visible while it waits for company.
-  for cs_i in 0..n {
-    cell_c = snap.colors[cs_i] ?? 0;
-    cell_x = snap.xs[cs_i] ?? 0;
-    cell_y = snap.ys[cs_i] ?? 0;
+  for i in 0..n {
+    cell_c = snap.colors[i] ?? 0;
+    cell_x = snap.xs[i] ?? 0;
+    cell_y = snap.ys[i] ?? 0;
     one_away = nbr_colors_idx(snap, cidx, cell_x, cell_y, 1);
     two_away = nbr_colors_idx(snap, cidx, cell_x, cell_y, 2);
     wx = cell_wx(cell_x, cell_y);
     wz = cell_wz(cell_y);
-    cell_yh = cell_h_at(snap, cidx, cs_i);
+    cell_yh = cell_h_at(snap, cidx, i);
     // Nearest OLDER on-axis cell within MAX_MAIN_HEXES, per axis 0..5.
     // PF2: O(1) per-axis lookups against the coord→index hash — for each
     // axis, probe the cells 1 then 2 steps along it and take the nearest
@@ -1022,7 +972,7 @@ pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: i
     for jd in 0..6 {
       for jk in 1.. (MAX_MAIN_HEXES + 1) {
         jj = idx_at(cidx, step_x(cell_x, cell_y, jd, jk), step_y(cell_x, cell_y, jd, jk));
-        if jj >= 0 && jj < cs_i {
+        if jj >= 0 && jj < i {
           best_dist[jd] = jk; best_ix[jd] = jj;
           break; // nearest older on this axis
         }
@@ -1071,7 +1021,7 @@ pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: i
       mesh.x0s += [src_x]; mesh.y0s += [src_y]; mesh.z0s += [src_z];
       mesh.x1s += [tip_x]; mesh.y1s += [tip_y]; mesh.z1s += [tip_z];
       mesh.colors += [main_col];
-      mesh.cell_ix += [cs_i];
+      mesh.cell_ix += [i];
       // Per-main age factor (0 = newborn, 1 = fully grown), keyed on the
       // NEWER cell + axis.  Empty CrystalState ⇒ DEFAULT_AGE (static).
       main_birth = lookup_main_birth(state, cell_x, cell_y, d);
@@ -1098,7 +1048,7 @@ pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: i
           fork_z + blen * sin(plus_ang)
         ];
         mesh.colors += [plus_col];
-        mesh.cell_ix += [cs_i];
+        mesh.cell_ix += [i];
         minus_ang = ray_ang - deg30;
         minus_seg_id = d * 100 + f * 10 + 1;
         minus_col = pick_segment_color(cell_c, one_away, two_away, cell_x, cell_y, minus_seg_id);
@@ -1108,7 +1058,7 @@ pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: i
           fork_z + blen * sin(minus_ang)
         ];
         mesh.colors += [minus_col];
-        mesh.cell_ix += [cs_i];
+        mesh.cell_ix += [i];
       }
     }
   }
@@ -1144,15 +1094,15 @@ pub fn hex_at_world(wx: float, wz: float) -> (integer, integer) {
   best_cx = 0;
   best_cy = 0;
   best_d2 = 1000000000.0;
-  for haw_dcy in - 1..=1 {
-    cy = iround(cy_f)+haw_dcy;
+  for dcy in - 1..=1 {
+    cy = iround(cy_f)+dcy;
     par = cy - (cy / 2)*2;
     if par < 0 { par = par + 2; }
     shift = 0.0;
     if par == 1 { shift = SQRT3 / 2.0 * HEX_SIZE; }
     cx_f = (wx - shift) / (SQRT3 * HEX_SIZE);
-    for haw_dcx in - 1..=1 {
-      cx = iround(cx_f)+haw_dcx;
+    for dcx in - 1..=1 {
+      cx = iround(cx_f)+dcx;
       ccx = cell_wx(cx, cy);
       ccz = cell_wz(cy);
       dx = wx - ccx;
@@ -1175,13 +1125,13 @@ pub fn hex_at_world(wx: float, wz: float) -> (integer, integer) {
 // Example: @ACR-002
 pub fn crystal_mesh_to_lines(m: SegMesh) -> vector<single> {
   out: vector<single> = [];
-  for cml_i in 0..seg_len(m) {
-    ci = m.colors[cml_i] as integer;
+  for i in 0..seg_len(m) {
+    ci = m.colors[i] as integer;
     r = palette_r(ci) as single;
     g = palette_g(ci) as single;
     b = palette_b(ci) as single;
-    out += [m.x0s[cml_i], m.y0s[cml_i], m.z0s[cml_i], 0.0f, 0.0f, 0.0f, r, g, b, 1.0f];
-    out += [m.x1s[cml_i], m.y1s[cml_i], m.z1s[cml_i], 0.0f, 0.0f, 0.0f, r, g, b, 1.0f];
+    out += [m.x0s[i], m.y0s[i], m.z0s[i], 0.0f, 0.0f, 0.0f, r, g, b, 1.0f];
+    out += [m.x1s[i], m.y1s[i], m.z1s[i], 0.0f, 0.0f, 0.0f, r, g, b, 1.0f];
   }
   out
 }
@@ -1198,24 +1148,24 @@ pub fn ground_hexes_to_verts(snap: CellSnap, alpha: single) -> vector<single> {
   // pointy-top corner offsets (dx, dz), clockwise from -30 degrees.
   cdx: vector<float> = [hh, hh, 0.0, 0.0 - hh, 0.0 - hh, 0.0];
   cdz: vector<float> = [0.0 - half, half, HEX_SIZE, half, 0.0 - half, 0.0 - HEX_SIZE];
-  for gh_i in 0..len(snap.xs) {
-    ci = snap.colors[gh_i] ?? 0;
+  for i in 0..len(snap.xs) {
+    ci = snap.colors[i] ?? 0;
     r = palette_r(ci) as single;
     g = palette_g(ci) as single;
     b = palette_b(ci) as single;
-    wx = cell_wx(snap.xs[gh_i] ?? 0, snap.ys[gh_i] ?? 0);
-    wz = cell_wz(snap.ys[gh_i] ?? 0);
+    wx = cell_wx(snap.xs[i] ?? 0, snap.ys[i] ?? 0);
+    wz = cell_wz(snap.ys[i] ?? 0);
     cxs = wx as single;
     czs = wz as single;
-    for gh_k in 0..6 {
-      kk = gh_k + 1;
+    for k in 0..6 {
+      kk = k + 1;
       if kk > 5 { kk = 0; }
       // triangle: centre, corner k, corner k+1
       out += [cxs, 0.0f, czs, 0.0f, 0.0f, 0.0f, r, g, b, alpha];
       out += [
-        (wx + cdx[gh_k]) as single,
+        (wx + cdx[k]) as single,
         0.0f,
-        (wz + cdz[gh_k]) as single,
+        (wz + cdz[k]) as single,
         0.0f,
         0.0f,
         0.0f,
@@ -1292,15 +1242,15 @@ pub fn crystal_mesh_to_beams(m: SegMesh, width: float) -> vector<single> {
   hw = width / 2.0;
   // wedge length so the taper half-angle is exactly 30° (tan 30° = 1/√3).
   tlen = hw * SQRT3;
-  for cb_i in 0..seg_len(m) {
-    ci = m.colors[cb_i] as integer;
+  for i in 0..seg_len(m) {
+    ci = m.colors[i] as integer;
     r = palette_r(ci) as single;
     g = palette_g(ci) as single;
     b = palette_b(ci) as single;
-    x0 = m.x0s[cb_i] as float;
-    z0 = m.z0s[cb_i] as float;
-    x1 = m.x1s[cb_i] as float;
-    z1 = m.z1s[cb_i] as float;
+    x0 = m.x0s[i] as float;
+    z0 = m.z0s[i] as float;
+    x1 = m.x1s[i] as float;
+    z1 = m.z1s[i] as float;
     sdx = x1 - x0;
     sdz = z1 - z0;
     len2 = sdx * sdx + sdz * sdz;
@@ -1310,7 +1260,7 @@ pub fn crystal_mesh_to_beams(m: SegMesh, width: float) -> vector<single> {
     uz = sdz / seglen ?? 0.0;
     ox = (0.0 - uz)*hw; // perpendicular offset (× half-width)
     oz = ux * hw;
-    if(m.kinds[cb_i] as integer) == KIND_MAIN {
+    if(m.kinds[i] as integer) == KIND_MAIN {
       if seglen > tlen {
         wx2 = x0 + ux * tlen;
         wz2 = z0 + uz * tlen;

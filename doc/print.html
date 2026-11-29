@@ -1808,7 +1808,7 @@ entry = "src/mylib.loft"   override the default entry path
 <p>The compiler holds two of these for you, and you hold the third:</p>
 <ul>
 <li><strong>The loop element may be a reference</strong> — a struct, say.  Marking it <code>const</code> documents that the worker only reads it.  For a plain number the <code>const</code> has nothing to freeze and the compiler says so, so leave it off.</li>
-<li><strong>Every OTHER argument must be a scalar.</strong> A worker runs on its own copy of the heap, so it cannot reach a struct or vector from the calling scope.  Read what you need into a number before the loop and forward that.</li>
+<li><strong>Extra arguments are shared read-only.</strong> Numbers, <code>text</code>, tuples, structs, collections and non-capturing <code>fn</code> values from the calling scope may be passed after the element (<code>par(b = func(a, cfg), 4)</code>).  Workers share the caller's stores read-only: mutating a worker's own local struct or vector is fine, while mutating a parameter or declaring a <code>&amp;</code> write-back parameter is a compile error.</li>
 <li><strong>The worker must not touch anything shared</strong> — no global state, no <code>println</code>, no file access.  This one is yours to keep: a worker that writes shared state is a program loft does not define, and it will not stop you.  Three workers appending to one file leave one line, and which line survives changes from run to run.</li>
 </ul>
 <p>The compiler does refuse the case it can see: a worker that writes to state captured from around the loop.</p>
@@ -1825,11 +1825,18 @@ entry = "src/mylib.loft"   override the default entry path
   label: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   doubled: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
+<pre><code><span class="kw">struct</span> <span class="en">ScoreRule</span> {
+  mult: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
+  unit: <span class="ty"><a href="stdlib-types.html">text</a></span>
+}</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">double_score</span>(thr_r: const <span class="en">Score</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   thr_r.value * <span class="nm">2</span>
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">scale_score</span>(thr_r: const <span class="en">Score</span>, thr_factor: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   thr_r.value * thr_factor
+}</code></pre>
+<pre><code><span class="kw">fn</span> <span class="fn-call">format_with_rule</span>(thr_r: const <span class="en">Score</span>, thr_rule: <span class="en">ScoreRule</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  <span class="st">"{thr_r.value * thr_rule.mult}{thr_rule.unit}"</span>
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">make_doubled</span>(thr_r: const <span class="en">Score</span>) -&gt; <span class="en">DoubledScore</span> {
   <span class="en">DoubledScore</span> { label: <span class="st">"v{thr_r.value}"</span>, doubled: thr_r.value * <span class="nm">2</span> }
@@ -1853,7 +1860,7 @@ entry = "src/mylib.loft"   override the default entry path
 <p>10*2 + 20*2 + 30*2 = 120</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">120</span>, <span class="st">"parallel double: sum == 120"</span>);</code></pre>
 <h2 id="extra-arguments">Extra Arguments</h2>
-<p>The worker function can take extra arguments from the calling scope, as long as each is a number, a boolean or a character.  Here <code>scale_score(a, factor)</code> passes <code>factor=3</code> to every worker.</p>
+<p>The worker function can take extra read-only arguments from the calling scope — numbers, text, tuples, structs or collections.  Here <code>scale_score(a, factor)</code> forwards a scalar and <code>format_with_rule(a, rule)</code> forwards a <code>ScoreRule</code> struct shared across all 4 threads.</p>
 <pre><code>  q1b = <span class="fn-call">make_scores</span>();
   factor = <span class="nm">3</span>;
   scaled_sum = <span class="nm">0</span>;
@@ -1862,6 +1869,12 @@ entry = "src/mylib.loft"   override the default entry path
   }</code></pre>
 <p>10*3 + 20*3 + 30*3 = 180</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(scaled_sum == <span class="nm">180</span>, <span class="st">"extra arg: scaled sum == 180"</span>);</code></pre>
+<pre><code>  rule = <span class="en">ScoreRule</span> { mult: <span class="nm">2</span>, unit: <span class="st">"pt"</span> };
+  summary = <span class="st">""</span>;
+  <span class="kw">for</span> thr_a <span class="kw">in</span> q1b.items <span class="fn-call">par</span>(thr_tag = <span class="fn-call">format_with_rule</span>(thr_a, rule), <span class="nm">4</span>) {
+    summary += <span class="st">"{thr_tag},"</span>;
+  }
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(summary == <span class="st">"20pt,40pt,60pt,"</span>, <span class="st">"struct context arg: {summary}"</span>);</code></pre>
 <h2 id="struct-return">Struct Return</h2>
 <p>A worker returns whatever its own type says: a number, a boolean, a character, a text, a struct, or a vector.  Text and struct results are deep-copied, so they stay valid after the worker thread exits.</p>
 <pre><code>  q2 = <span class="fn-call">make_scores</span>();
@@ -2568,6 +2581,25 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">for</span> node <span class="kw">in</span> <span class="fn-call"><a href="stdlib-vector-aggregates.html">tree_walk</a></span>(tree, <span class="nm">10</span>) { seen += <span class="st">"{node.label} "</span>; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(seen == <span class="st">"root a b "</span>, <span class="st">"Walkable on a user type: {seen}"</span>);
 }</code></pre>
+<h2 id="declaring-your-own-interface-and-default-methods">Declaring your own interface and default methods</h2>
+<p>An <code>interface</code> lists the methods a bound requires, using <code>Self</code> for the implementing type.  A <code>fn</code> member may also supply a default <code>{ … }</code> body written in terms of <code>self</code>'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.</p>
+<pre><code>interface <span class="en">Summarizable</span> {
+  <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
+  <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
+}
+<span class="kw">struct</span> <span class="en">Note</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
+<span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">struct</span> <span class="en">Headline</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
+<span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"=== {self.body} ==="</span> }
+<span class="kw">fn</span> render_summary&lt;<span class="en">T</span>: <span class="en">Summarizable</span>&gt;(item: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { item.<span class="fn-call">summary</span>() }
+<span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
+  note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
+  head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(note) == <span class="st">"[buy milk]"</span>, <span class="st">"inherited default"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(head) == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete override"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(note.<span class="fn-call">summary</span>() == <span class="st">"[buy milk]"</span> &amp;&amp; head.<span class="fn-call">summary</span>() == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete call"</span>);
+}</code></pre>
 <h2 id="generic-structs">Generic structs</h2>
 <p>A struct may declare type variables: <code>struct Box&lt;T&gt; { v: T }</code>.  <code>Box&lt;integer&gt;</code> names an INSTANCE — an ordinary struct whose <code>v</code> is an <code>integer</code>, laid out as a hand-written <code>struct BoxInteger { v: integer }</code> would be.  A literal builds the instance its annotation names, or else the one its field values bind: <code>Box { v: 1 }</code> is a <code>Box&lt;integer&gt;</code>, as <code>identity(1)</code> makes T an integer.  A literal with nothing to bind a variable from (<code>Box {}</code>, <code>Box { v: [] }</code> for a <code>vector&lt;T&gt;</code> field) is refused, naming the variable; give the binding its type.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Box</span>&lt;<span class="en">T</span>&gt; { v: <span class="en">T</span> }
@@ -2608,6 +2640,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="fn-call">test_combined_bounds</span>();
   <span class="fn-call">test_user_type_bounds</span>();
   <span class="fn-call">test_walkable</span>();
+  <span class="fn-call">test_default_interface_methods</span>();
   <span class="fn-call">test_generic_struct</span>();
   <span class="fn-call">test_two_variables</span>();
 }</code></pre>

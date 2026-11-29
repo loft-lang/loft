@@ -8,9 +8,11 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
+use el_convert;
 use el_expressions;
 use el_ex_base;
 use el_ex_assign;
+use el_ex_match;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -77,12 +79,15 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return void;
   }
   extras: vector<ir::Node> = [];
+  extra_tps: vector<ir::TypeT> = [];
   given = lv;
   if !is_method {
     first = el_ex_assign::expression(e, vars, args[0]!);
     for a in args {
       if a#index > 0 {
-        extras += [el_ex_assign::expression(e, vars, a).code];
+        ex_a = el_ex_assign::expression(e, vars, a);
+        extras += [ex_a.code];
+        extra_tps += [ex_a.tp];
       }
     }
     given = match el_ir::unspan(first.code) { NdVar { n } => n, _ => -1 };
@@ -90,6 +95,62 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && given != lv {
     el::refuse(e, "a `par` worker whose first argument is not the element");
     return void;
+  }
+  if !e.first_pass && d >= 0 {
+    vis = visible_params(e, d);
+    if len(vis) == 0 {
+      el::refuse(e, "a `par` worker with no parameters");
+      return void;
+    }
+    if !is_method && len(extras) != len(vis) - 1 {
+      el::refuse(e, "a `par` worker called with the wrong number of extra arguments");
+      return void;
+    }
+    p0_tp = el::def(e, d).attributes[vis[0]!]!.typedef[0] ?? ir::TyVoid;
+    if el_types::base(p0_tp) is TyRefVar {
+      el::refuse(e, "a `par` worker with a `&` parameter");
+      return void;
+    }
+    for k in 1..len(vis) {
+      pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
+      if el_types::base(pt) is TyRefVar {
+        el::refuse(e, "a `par` worker with a `&` parameter");
+        return void;
+      }
+      if !supported_extra_type(e, pt) {
+        el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(pt)}");
+        return void;
+      }
+      at = extra_tps[k - 1] ?? ir::TyVoid;
+      if !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
+        c = el_convert::convert_store(e, vars, extras[k - 1]!, at, pt);
+        if c == null {
+          el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(at)} to {el_ex_base::type_kind(pt)}");
+          return void;
+        }
+        extras[k - 1] = c!;
+      }
+      if !el_types::is_unknown(at) && (el_types::base(pt) is TyFunction) {
+        if !non_capturing_fn_arg(e, extras[k - 1]!) {
+          el::refuse(e, "a `par` worker with a closure or function-variable extra argument");
+          return void;
+        }
+        extras[k - 1] = el_ex_match::widen_bare_fn_ref(extras[k - 1]!, el_types::base(pt));
+      }
+    }
+  }
+  ex_inits: vector<ir::Node> = [];
+  if !e.first_pass {
+    for j in 0..len(extras) {
+      at = extra_tps[j] ?? ir::TyVoid;
+      if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
+        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::name_of(vars, dep_v), "__ref_p2_") { dep_v }];
+        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept));
+        el_vars::set_defined(vars, ex_v);
+        ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
+        extras[j] = ir::NdVar { n: ex_v };
+      }
+    }
   }
   th = el_ex_assign::expression(e, vars, threads).code;
   ret = if d < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
@@ -104,8 +165,12 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_defined(vars, idx);
   len_var = el_vars::create_unique(vars, "par_len", int_t);
   el_vars::set_defined(vars, len_var);
-  // (A text answer, `text?` alike, borrows nothing of the worker's frame.)
-  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret });
+  // port: collections.rs par_result_borrows (`@FR-O-Borrow-Final`)
+  b_tp = par_result_borrows(vars, if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret }, lv, extras);
+  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp);
+  if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
+    el_vars::set_type(vars, bv, b_tp);
+  }
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
   el_vars::set_name(vars, result, bv);
@@ -122,28 +187,37 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   }
   v = ir::NdVar { n: vec };
   // (A materialised source's fill is its own statements, `materialise_iter_for_par`.)
-  fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
+  base_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
+  fill = if len(ex_inits) == 0 { base_fill } else { ir::NdInsert { items: [base_fill] + ex_inits } };
   fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: d }];
-  if empty_body(b.code) && len(extras) == 0 {
-    discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + [ir::NdInt { n: 0 }] };
+  if empty_body(b.code) {
+    discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
     return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
   // (A function value stays in its variable, set first thing in the body; any other result is
   // read where the body names it.)
-  code = if ln.label == " fn" { match b.code { NdBlock { block: fbl } => { fb0 = fbl[0]; fb0.operators = [el_ir::v_set(bv, lane_read(e, ln, i))] + fb0.operators; ir::NdBlock { block: [fb0] } }, _ => b.code } } else { rc = el_ir::replace_var(b.code, bv, lane_read(e, ln, i)); rc };
-  row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
-  // A body variable BOUND to the element holds a borrowed view of the input vector, as the loop
-  // variable did before the element read replaces it: the loop does not own what it looks at,
-  // so it is skip-free.  A text binding copies its bytes and keeps its free (loft#1357).
-  views: vector<integer> = [];
-  elem_borrow_bindings(code, lv, views);
-  for bvv in views {
-    if !(el_types::base(el_vars::tp(vars, bvv)) is TyText) {
-      el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
+  res_read = lane_read(e, ln, i);
+  code = if ln.label == " fn" {
+    match b.code { NdBlock { block: fbl } => { fb0 = fbl[0]; fb0.operators = [el_ir::v_set(bv, res_read)] + fb0.operators; ir::NdBlock { block: [fb0] } }, _ => b.code }
+  } else {
+    rviews: vector<integer> = [];
+    rc0 = lower_whole_binds(e, vars, b.code, bv, res_read, rviews);
+    rc = el_ir::replace_var(rc0, bv, res_read);
+    for rvv in rviews {
+      el_vars::set_skip_free(vars, rvv, "build_parallel_for_ir");
     }
+    rc
+  };
+  row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
+  acc = if (elem is TyReference) { row } else { el_ex_base::elem_read(e, elem, row) };
+  // port: collections.rs lower_whole_binds (loft#2670, `@FR-B-Copy`)
+  views: vector<integer> = [];
+  code = lower_whole_binds(e, vars, code, lv, acc, views);
+  code = el_ir::replace_var(code, lv, acc);
+  for bvv in views {
+    el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
   }
-  code = el_ir::replace_var(code, lv, if (elem is TyReference) { row } else { el_ex_base::elem_read(e, elem, row) });
   stop = el_ir::v_if(el_ir::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
   step = el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
   queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
@@ -170,6 +244,70 @@ fn elem_borrow_bindings(n: ir::Node, elem_var: integer, out: &vector<integer>) {
   }
   for c in el_ir::children(n) {
     elem_borrow_bindings(c, elem_var, out);
+  }
+}
+
+fn lower_whole_binds(e: el::El, vars: el_vars::Vars, block: ir::Node, var: integer, accessor: ir::Node, views: &vector<integer>) -> ir::Node {
+  binds: vector<integer> = [];
+  elem_borrow_bindings(block, var, binds);
+  copy_vars: vector<integer> = [];
+  copy_kts: vector<integer> = [];
+  for t in binds {
+    tp = el_vars::tp(vars, t);
+    if el_types::base(tp) is TyText {
+      continue;
+    }
+    td = if tp is TyOptional { -1 } else {
+      match el_types::base(tp) {
+        TyReference { n } => n,
+        TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+        _ => -1
+      }
+    };
+    if td >= 0 && !vars.vars[t].skip_free {
+      copy_vars += [t];
+      copy_kts += [el::def(e, td).known_type];
+    } else {
+      views += [t];
+    }
+  }
+  if len(copy_vars) == 0 {
+    return block;
+  }
+  rewrite_whole_binds(e, block, var, accessor, copy_vars, copy_kts)
+}
+
+fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node, copy_vars: vector<integer>, copy_kts: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_whole_binds(e, inner, var, accessor, copy_vars, copy_kts) },
+    NdSet { var: t, inner } => {
+      if el_ir::unspan(inner) == ir::NdVar { n: var } && copy_vars.contains(t) {
+        kt = 0;
+        for cv in copy_vars {
+          if cv == t { kt = copy_kts[cv#index]!; }
+        }
+        return ir::NdInsert { items: [
+          el_ir::v_set(t, ir::NdNull),
+          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: t }, ir::NdInt { n: kt }]),
+          el_ir::cl(e, "OpCopyRecord", [accessor, ir::NdVar { n: t }, ir::NdInt { n: kt }])
+        ] };
+      }
+      ir::NdSet { var: t, inner: rewrite_whole_binds(e, inner, var, accessor, copy_vars, copy_kts) }
+    },
+    NdBlock { block } => {
+      b0 = block[0];
+      b0.operators = [for op in b0.operators { rewrite_whole_binds(e, op, var, accessor, copy_vars, copy_kts) }];
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0];
+      b0.operators = [for op in b0.operators { rewrite_whole_binds(e, op, var, accessor, copy_vars, copy_kts) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { rewrite_whole_binds(e, x, var, accessor, copy_vars, copy_kts) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: rewrite_whole_binds(e, cond, var, accessor, copy_vars, copy_kts), t: rewrite_whole_binds(e, t, var, accessor, copy_vars, copy_kts), f: rewrite_whole_binds(e, f, var, accessor, copy_vars, copy_kts) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_whole_binds(e, inner, var, accessor, copy_vars, copy_kts) },
+    _ => n
   }
 }
 
@@ -355,4 +493,144 @@ fn empty_body(n: ir::Node) -> boolean {
     NdInsert { items } => len(items) == 0,
     _ => false
   }
+}
+
+fn visible_params(e: el::El, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    if !starts_with(a.name, "__") && !a.hidden {
+      out += [a#index];
+    }
+  }
+  out
+}
+
+fn supported_extra_type(e: el::El, tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  match b {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyEnum { n: _, is_ref: _ } => true,
+    TyText { dep: _ } => true,
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyFunction { args: _ } => true,
+    TyTuple { elems: _ } => extra_arg_bytes(b) <= 64,
+    _ => el_ex_base::keyed_kind(b)
+  }
+}
+
+fn extra_arg_bytes(tp: ir::TypeT) -> integer {
+  b = el_types::base(tp);
+  match b {
+    TyInteger { spec } => el_ex_base::byte_width(spec, true),
+    TyFloat => 8,
+    TySingle => 4,
+    TyCharacter => 4,
+    TyBoolean => 1,
+    TyEnum { n: _, is_ref } => if is_ref { 12 } else { 1 },
+    TyText { dep: _ } => 16,
+    TyFunction { args: _ } => 20,
+    TyTuple { elems } => {
+      total = 0;
+      for m in elems {
+        total += extra_arg_bytes(m);
+      }
+      total
+    },
+    _ => 12
+  }
+}
+
+fn is_dbref_extra(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => el_ex_base::keyed_kind(tp)
+  }
+}
+
+fn non_capturing_fn_arg(e: el::El, n: ir::Node) -> boolean {
+  cur = n;
+  for _ in 0..64 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdInt { n: d } => return d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record == el::NONE,
+      NdLong { n: d } => return d != null && d! >= 0 && d! < len(e.b.data.definitions) && el::def(e, d!).closure_record == el::NONE,
+      NdFnRef { def_nr: d, var, t: _ } => return var == el::NO_TYPE && d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record == el::NONE,
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return false;
+        }
+        cur = items[-1]!;
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
+fn arg_root_var(n: ir::Node) -> integer {
+  cur = n;
+  for _ in 0..64 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => return v,
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return -1;
+        }
+        cur = block[0].operators[-1]!;
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return -1;
+        }
+        cur = items[-1]!;
+      },
+      _ => return -1
+    }
+  }
+  -1
+}
+
+fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer, extras: vector<ir::Node>) -> ir::TypeT {
+  deps = el_types::deps(b_type);
+  if len(deps) == 0 {
+    return b_type;
+  }
+  roots: vector<integer> = [];
+  for d in deps {
+    if d == 0 {
+      viewed = el_types::deps(el_vars::tp(vars, elem_var));
+      here = if len(viewed) == 0 { [elem_var] } else { viewed };
+      for r in here {
+        if !roots.contains(r) {
+          roots += [r];
+        }
+      }
+    } else if d - 1 >= 0 && d - 1 < len(extras) {
+      rv = arg_root_var(extras[d - 1]!);
+      if rv >= 0 {
+        viewed = el_types::deps(el_vars::tp(vars, rv));
+        here = if len(viewed) == 0 { [rv] } else { viewed };
+        for r in here {
+          if !roots.contains(r) {
+            roots += [r];
+          }
+        }
+      }
+    }
+  }
+  el_types::with_deps(el_types::without_deps(b_type), roots)
 }

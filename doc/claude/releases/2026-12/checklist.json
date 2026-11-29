@@ -1,8 +1,18 @@
 {
+  "M-changelog-read": {
+    "at": "2026-11-29 11:51",
+    "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
+    "note": "Read CHANGELOG.md ## 2026-12 (lines 23-221) in full at dba016d19e: covers setup/code migration notes (no Intel Mac bundle, C-only backend and library [c] shims, new Game()/Debugger() JS API, format-hole scope check, NUL text vs null), new features (-> &T place returns, Web Worker par, compiled C libraries + debug --native, store_memory(), &Tree? field links, in-place enum list/tree rewrites, ship recursion depth), and user-facing bug fixes, with no leftover 2026-11 entries."
+  },
   "M-close-plans": {
-    "at": "2026-11-14 18:10",
-    "commit": "d242b2a4937d4faa21567f91f2c8ab54321ec35a",
-    "note": "close-shipped-plans.sh --range v2026.11.0..HEAD --dry-run at d242b2a49: no plan-close directive in the range; nothing to close."
+    "at": "2026-11-29 11:51",
+    "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
+    "note": "Re-ran scripts/close-shipped-plans.sh --range v2026.11.0..HEAD --dry-run at dba016d19e: directives found for loft-lang/plans #219 and #232; both already closed with status:finished."
+  },
+  "M-docs-review": {
+    "at": "2026-11-29 11:51",
+    "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
+    "note": "RELEASE.md steps 1-4 + 8 at dba016d19e: PLANNING.md holds only open sketches (CO1, A2, A12, game_client); working doc/claude/ docs have 0 broken src/ paths, 0 broken links (fix_broken_links.py), and 100% <= 2-hop reachability from CLAUDE.md; cargo clippy -- -D warnings clean; make clippy-review across all 3 CI legs measured 353 clippy attributes (288 live, 43 dead, 14 partly dead, 8 unmeasured, 36 redundant with crate-root #![allow]) and 319 too_many_lines expectations (96 explained, 223 inherited)."
   },
   "M-falsify-receipts": {
     "at": "2026-11-14 18:10",
@@ -38,5 +48,15 @@
     "at": "2026-11-14 18:09",
     "commit": "d242b2a4937d4faa21567f91f2c8ab54321ec35a",
     "note": "make ops-census at d242b2a49: 366 declared / 345 emitted / 21 unexercised / 0 orphan (2562 of 2935 .loft files produced bytecode); last cycle 343 / 315 / 28. The 23 new operators are the run image's and the float-bits four; unexercised fell by 7."
+  },
+  "M-perf-pass": {
+    "at": "2026-11-29 11:51",
+    "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
+    "note": "Read committed C-ship bench table bench/portal/results/laptop.tsv (2026-11-11 @ c3209a110, 220 routines, all result hashes agreeing with Rust twins): median 1.30x, 198/220 (90%) <= 2x, 0 over 3x (worst: 23_lru/lru_mixed at 2.96x), 0 over the 5x release rule. PERF_PORTAL.md arm64-darwin (firewall02) table is pre-PLN210/PLN229 (2026-10-19 @ 6dc9c64a6, median 1.84x, 2 over 5x) and queued for refresh on idle hardware."
+  },
+  "M-windows-parity": {
+    "at": "2026-11-29 11:48",
+    "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
+    "note": "make windows-parity at dba016d19e: 0 migrating lint opt-outs (A), 18 src/ gates (B), 50 tests/ gates (C), 0 unexempted CI jobs (E), 0 gates without an approved exemption. All new exemptions (lib_placement mmap wire cfg(unix) with in-process fallback on Windows) hold."
   }
 }

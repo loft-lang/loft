@@ -342,6 +342,10 @@ impl FnWriter<'_> {
 
     /// The out-of-line field operators (@PLN219): the move, the in-place child, the demote and
     /// the slot tag.  The end of the operator chain: an operator not carried is refused by name.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single dispatch table for out-of-line field and slot operators"
+    )]
     fn out_of_line_operator(
         &mut self,
         name: &str,
@@ -439,6 +443,23 @@ impl FnWriter<'_> {
             ("OpSlotTag", [f]) => {
                 let f = self.expr(f, ind)?;
                 Ok(E::new(format!("loft_slot_tag(cx, {})", as_ref(f)?), K::Ref))
+            }
+            ("OpGetStackRef", [r, fld]) if matches!(fld.unspan(), Value::Int(0)) => {
+                if let Value::Call(vd, vargs) = r.unspan()
+                    && self.cx.data.def(*vd).name() == "OpVarRef"
+                    && let [Value::Var(v)] = vargs.as_slice()
+                    && self.links[*v as usize]
+                {
+                    return Ok(E::new(
+                        format!("(*{})", super::var_name(self.vars.name(*v), *v)),
+                        K::Ref,
+                    ));
+                }
+                let r = self.expr(r, ind)?;
+                Ok(E::new(
+                    format!("loft_get_dbref(cx, {}, 0)", as_ref(r)?),
+                    K::Ref,
+                ))
             }
             _ => Err(format!("operator {name}")),
         }

@@ -62,7 +62,7 @@
 //! - [`inline_returns`] — whether an inline call result is fresh and owned
 //! - [`text_return_check`] — debug check: a returned text is never freed
 //! - [`leak_check`] — who releases each local, and the debug leak checks
-//! - [`par_safety`] — par safety from purity
+//! - [`par_safety`] — sub-rule purity for speculative cursor matching
 //! - [`par_writes`] — par workers writing parent state
 //! - [`confinement`] — the block a store is confined to
 //! - [`last_use`] — last-use freeing
@@ -138,10 +138,8 @@ use last_use::{
     reclaim_unfreed_eligible, tag_stores,
 };
 use move_elide::{elide_borrows, move_elide};
-pub use par_safety::{
-    analyse_par_safety_fixpoint, is_par_safe, par_unsafe_reason, sub_rule_is_pure,
-};
-pub use par_writes::{worker_calls_parent_write, worker_calls_parent_write_deep};
+pub use par_safety::sub_rule_is_pure;
+pub use par_writes::worker_calls_parent_write_deep;
 pub(crate) use phase::{collect_fnref_captures, collect_fnref_targets, multi_assigned_in};
 use phase::{hidden_return_buffer_var, run_scan_phase};
 pub(crate) use places::value_view_places_depth;

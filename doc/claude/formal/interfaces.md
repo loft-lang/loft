@@ -26,40 +26,64 @@ generic header; a **bound** `T: I₁ + … + Iₖ` constrains it. `C ⊨ I` read
 
 ## Rules
 
-### Interface declaration — signatures only, `self: Self`
+### Interface declaration — method signatures and `fn` defaults, `self: Self`
 
 ```
   (G-Iface)   interface I { fn m₁(self: Self, p̄₁) -> R₁  …  fn mₙ(self: Self, p̄ₙ) -> Rₙ }
-              declares I as the set {m₁ … mₙ} of method SIGNATURES.  Each method's first
-              parameter is `self: Self` (Self = the implementing type, filled in per instance);
-              the interface has NO bodies.  A member requiring an operator is spelled as the
+              declares I as the set {m₁ … mₙ} of method members.  Each member's first parameter
+              is `self: Self` (or `self: const Self`; Self = the implementing type, filled in per
+              instance).  A `fn` member is either a bare signature or carries a default `{ body }`
+              (G-Default).  A member requiring an operator is spelled as the signature-only
               `operator` definition that meets it (`<` ⟶ `operator compare(self: Self, other:
-              Self) -> Ordering`, formal/operators.md (Op-Bound)); a program's `op <tok>`
-              member is refused, naming that spelling.
+              Self) -> Ordering`, formal/operators.md (Op-Bound)); a `{ … }` body on an `operator`
+              member is refused naming `fn`, and `op <tok>` is refused naming the `operator`
+              spelling.
+
+  (G-Default) a member `fn m(self: Self, p̄) -> R { body }` on interface I defines a DEFAULT
+              template `m<Self: I>(self: Self, p̄) -> R { body }` typed at I's declaration against
+              I's full member and companion list (independent of member order in I).
+              · Inside `<T: … + I + …>`, a call to m specialises C's concrete m when C provides
+                one, and specialises I's default template at C otherwise (G-Mono); if two bounds
+                on T both supply an un-overridden default for m, instantiating at C is refused
+                naming both interfaces.
+              · At a concrete call `c.m(…)` or `m(c, …)`, each VISIBLE interface I (calls.md
+                (F-Visible)) with C ⊨ I whose default m takes the arguments enters m's overload
+                set at GENERIC rank (G-Select) — yielding to any concrete m on C, and refused as
+                ambiguous when two unrelated visible interfaces tie.
 ```
 
-**In words.** An interface is a named list of method shapes a type must provide — for example
-`interface Ordered { operator compare(self: Self, other: Self) -> Ordering }`. It states *what*,
-never *how* (no method has a body). `Self` is a placeholder standing for whatever concrete type
-ends up satisfying it. An operator requirement is written as the `operator` member that meets it,
-and brings the symbolic member a generic body's `<` reaches (formal/operators.md (Op-Bound)).
+**In words.** An interface is a named contract of method shapes — for example
+`interface Ordered { operator compare(self: Self, other: Self) -> Ordering }`. `Self` stands for
+whatever concrete type satisfies the interface. Plain `fn` members may also supply a default
+`{ … }` body written in terms of `Self`'s other interface members; implementors inherit that
+default automatically or override it by defining their own `fn m(self: C, …)` — including when
+another default method in `I` calls `m` on `self`, which reaches `C`'s override in the specialised
+copy. Operator requirements stay signature-only `operator` members (formal/operators.md
+`(Op-Bound)`).
 
 ### Satisfaction — structural, at the use site
 
 ```
-  (G-Sat)   C ⊨ I   iff for every  fn m(self: Self, p̄) -> R  in I,  a concrete function m with
-            receiver type C and signature [Self ↦ C](p̄ -> R) is VISIBLE at the point of use.
+  (G-Sat)   C ⊨ I   iff at the point of use:
+            · every bodyless member in I has a visible concrete definition on receiver C with
+              signature [Self ↦ C](p̄ -> R);
+            · every defaulted member in I that C ALSO defines matches [Self ↦ C](p̄ -> R);
+            · every companion `type A` of I is bound by a concrete member C defines (G-Companion);
+            · the call graph restricted to the defaulted members of I that C omits is ACYCLIC
+              (satisfying I solely through mutually recursive defaults is a static error).
             No `impl` declaration is written or needed — having the methods IS satisfying.
   (G-Sat-Eq) every type satisfies `Equatable`: one with no `OpEq` of its own is compared by
             (E-Eq)'s content `==` in the monomorph, one with an `OpEq` by that.
 ```
 
-**In words.** A type satisfies an interface exactly when the required methods exist for it — loft
-reads the functions in scope, it does not want an `impl` block. A `struct Box` with
-`fn size(self: Box) -> integer` automatically satisfies `interface Sizable { fn size(self:
-Self) -> integer }`. Built-in types satisfy the stdlib interfaces (`Ordered`, `Equatable`,
-`Addable`, `Numeric`, `Scalable`, `Printable`) through their existing operators. Satisfaction is judged with
-the functions visible *where the generic is used*, not where the interface was declared.
+**In words.** A type satisfies an interface when every required (bodyless) method exists for it with
+the declared signature, any override of a defaulted method matches the interface's signature, and
+un-overridden defaults do not form a cycle — loft reads the functions in scope with no `impl`
+block. Symmetric defaults (`eq` calling `ne` and `ne` calling `eq`) are valid as long as `C`
+implements at least one of them. Built-in types satisfy the stdlib interfaces (`Ordered`,
+`Equatable`, `Addable`, `Numeric`, `Scalable`, `Printable`) through their existing operators.
+Satisfaction is judged with the functions visible *where the generic is used*, not where the
+interface was declared.
 
 ### Generic functions — a bounded type variable
 
@@ -233,14 +257,14 @@ kind cannot be half-read.
   (G-Scope)  interfaces are COMPILE-TIME bounds, not runtime types.  Out of scope by design
              (each a decided edge, not a deviation): an interface-typed VALUE / variable
              (`x: I = …` — dynamic dispatch); interface INHERITANCE (`interface A extends B`);
-             DEFAULT method bodies; a GENERIC method inside an interface; a FACTORY method (a
-             `Self` return with no `self` parameter); naming an associated type (G-Companion)
-             outside its interface (`S.Rows` in a generic's own signature).
+             a GENERIC method inside an interface; a FACTORY method (a `Self` return with no
+             `self` parameter); naming an associated type (G-Companion) outside its interface
+             (`S.Rows` in a generic's own signature).
 ```
 
 **In words.** You cannot store a value at its interface type and dispatch on it at runtime
 (`x: Sizable = …` is rejected) — an interface only ever appears as a generic *bound*. Inheritance,
-default bodies, generic interface methods, no-`self` factory methods and a companion type named
+generic interface methods, no-`self` factory methods and a companion type named
 outside its interface are deliberately not in the language (see [INTERFACES.md § out of scope](../INTERFACES.md)); each is a
 decided boundary, so it belongs here as a scope rule, not as a deviation to close.
 
@@ -256,6 +280,12 @@ The record, and every closed deviation, are in the companion
 
 - **Declare + structurally satisfy (`G-Iface` / `G-Sat`)** — `interface Sizable { fn size(self:
   Self) -> integer }` with `fn size(self: Box) -> integer` makes `Box ⊨ Sizable` — no `impl`.
+- **Default `fn` bodies (`G-Default` / `G-Sat`)** — a defaulted `fn` member is checked at the
+  interface declaration, satisfies `(G-Sat)` when omitted, yields to a concrete `fn` on `C` (both
+  directly and when called from a sibling default), enters concrete `c.m(…)` / `m(c, …)` selection
+  at `GENERIC` rank when `I` is visible (`@C98`), and refuses mutual-default cycles, conflicting
+  diamond-bound defaults, and `{ … }` bodies on `operator` members
+  (`loft-suite/rules/interfaces/G-Default/`).
 - **An instance has a key of its own (`G-Key`)** — `an-instance-is-not-a-method-on-its-bound-type`,
   `a-generic-declares-several-type-variables` (two instances at swapped types),
   `a-narrower-pattern-is-the-more-specific-generic` (two templates at one type).

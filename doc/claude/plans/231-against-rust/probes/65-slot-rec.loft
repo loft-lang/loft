@@ -1,0 +1,31 @@
+// @PLN231 probe — PASSES on both backends (@GH2709 fixed)
+// Probe 65 — Recursive BST slot walker (`fn find_slot_rec(slot: &Tree?, k: integer) -> &Tree?`).
+struct Tree { k: integer, v: text, left: Tree?, right: Tree? }
+
+fn find_slot_rec(slot: &Tree?, k: integer) -> &Tree? {
+  if slot == null or slot.k == k {
+    return slot;
+  }
+  if k < slot.k! {
+    return find_slot_rec(slot.left, k);
+  }
+  find_slot_rec(slot.right, k)
+}
+
+fn main() {
+  root: Tree? = Tree {
+    k: 50, v: "fifty",
+    left: Tree { k: 30, v: "thirty" },
+    right: Tree { k: 70, v: "seventy", left: Tree { k: 60, v: "sixty" } }
+  };
+
+  find_slot_rec(root, 65) = Tree { k: 65, v: "sixty-five" };
+  assert((root.right.left.right.v ?? "missing") == "sixty-five", "rec deep insert 65");
+
+  find_slot_rec(root, 60).v += "!";
+  assert((root.right.left.v ?? "") == "sixty!", "rec deep edit 60");
+
+  find_slot_rec(root, 65) = null;
+  assert(root.right.left.right == null, "rec deep unlink 65");
+  println("probe 65 PASSED");
+}

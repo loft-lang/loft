@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2705 — `@FR-N-Join`, `@FR-N-Opt`, `@FR-Col-Insert-Absent`:
+// joining a `null` arm (bare `null`, `{ ...; null }`, wildcard `_ => null`, or multi-pattern
+// `A | B => null`) with a collection, record, struct-enum, or plain-enum arm in an enum or
+// plain-struct `match` widens the match result type to `T?`, so `a += [...]` instantiates an
+// absent collection instead of dropping the write through a null handle, and `??` discharges
+// absence across every kind.
+// @falsified-at: 488fde84e — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// HOLDS: make falsify GUARD=tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft
+
+enum Col { Red, Green, Blue }
+enum Subj { SA { k: integer }, SB { k: integer }, SC }
+struct Rec { v: integer, s: text }
+struct KeyRec { k: integer, w: text }
+struct Pt { x: integer, y: integer }
+
+// 1. Plain-enum match × vector `+=` (null arm second, block-null, null arm first, multi-pattern).
+fn enum_vec_append(c: Col) -> text {
+  a = match c { Red => [1, 2], Green => null, Blue => { _tmp = 3; null } };
+  a += [9];
+  n = len(a ?? []);
+  "{n}:{a}"
+}
+
+fn enum_vec_null_first(c: Col) -> text {
+  a = match c { Red => null, Green | Blue => [4, 5] };
+  a += [8];
+  n = len(a ?? []);
+  "{n}:{a}"
+}
+
+// 2. Struct-enum match × vector `+=`, keyed hash `+=`, and record `??`.
+fn struct_enum_vec_append(s: Subj) -> text {
+  v = match s { SA { k } => [k, k + 1], _ => null };
+  v += [77];
+  n = len(v ?? []);
+  "{n}:{v}"
+}
+
+fn struct_enum_hash_append(s: Subj) -> text {
+  h = match s {
+    SA { k } => {
+      m: hash<KeyRec[k]> = [KeyRec { k: k, w: "a" }];
+      m
+    },
+    _ => null
+  };
+  h += [KeyRec { k: 99, w: "z" }];
+  got = if h != null && h[99] != null { "{len(h!)}:{h![99].w}" } else { "miss" };
+  got
+}
+
+fn struct_enum_rec_coalesce(s: Subj) -> text {
+  r = match s {
+    SA { k } => Rec { v: k * 10, s: "s{k}" },
+    SB { k } => { _u = k; null },
+    SC => null
+  };
+  d = r ?? Rec { v: -1, s: "none" };
+  "{d.v}:{d.s}"
+}
+
+// 3. Plain-struct subject × vector `+=`, and nullable enum subject with `null =>` arm.
+fn plain_struct_vec_append(p: Pt) -> text {
+  a = match p { Pt { x: 0, y: _ } => null, Pt { x, y } => [x, y] };
+  a += [9];
+  n = len(a ?? []);
+  "{n}:{a}"
+}
+
+fn nullable_enum_subj_vec_append(c: Col?) -> text {
+  a = match c { null => null, Red => [1], Green => [2], Blue => null };
+  a += [6];
+  n = len(a ?? []);
+  "{n}:{a}"
+}
+
+// 4. Plain-enum and struct-enum results joined with `null`.
+fn enum_plain_enum_coalesce(c: Col) -> text {
+  e = match c { Red => Col.Blue, _ => null };
+  "{e ?? Col.Green}"
+}
+
+fn enum_struct_enum_result(c: Col) -> integer {
+  v: Subj? = match c { Red => Subj::SA { k: 42 }, Green => null, Blue => Subj::SC };
+  match v {
+    null => -10,
+    SA { k } => k,
+    SB { k } => k,
+    SC => 0
+  }
+}
+
+// 5. Controls: comprehension arm and forward-call arm with no `null` arm stay non-null.
+fn enum_comprehension_control(c: Col) -> integer {
+  v = match c { Red => [for i in 1..4 { i }], _ => [10] };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+
+fn enum_forward_call_control(c: Col) -> integer {
+  v = match c { Red => later_vec(3), _ => [10] };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+
+fn later_vec(n: integer) -> vector<integer> {
+  [n, n * 2]
+}
+
+fn main() {
+  r_red = enum_vec_append(Col.Red);
+  assert(r_red == "3:[1,2,9]", "enum vec red: {r_red}");
+  r_green = enum_vec_append(Col.Green);
+  assert(r_green == "1:[9]", "enum vec green: {r_green}");
+  r_blue = enum_vec_append(Col.Blue);
+  assert(r_blue == "1:[9]", "enum vec blue: {r_blue}");
+
+  nf_red = enum_vec_null_first(Col.Red);
+  assert(nf_red == "1:[8]", "null first red: {nf_red}");
+  nf_green = enum_vec_null_first(Col.Green);
+  assert(nf_green == "3:[4,5,8]", "null first green: {nf_green}");
+
+  sv_sa = struct_enum_vec_append(SA { k: 5 });
+  assert(sv_sa == "3:[5,6,77]", "struct-enum vec sa: {sv_sa}");
+  sv_sc = struct_enum_vec_append(SC);
+  assert(sv_sc == "1:[77]", "struct-enum vec sc: {sv_sc}");
+
+  sh_sa = struct_enum_hash_append(SA { k: 1 });
+  assert(sh_sa == "2:z", "struct-enum hash sa: {sh_sa}");
+  sh_sc = struct_enum_hash_append(SC);
+  assert(sh_sc == "1:z", "struct-enum hash sc: {sh_sc}");
+
+  sr_sa = struct_enum_rec_coalesce(SA { k: 3 });
+  assert(sr_sa == "30:s3", "struct-enum rec sa: {sr_sa}");
+  sr_sb = struct_enum_rec_coalesce(SB { k: 3 });
+  assert(sr_sb == "-1:none", "struct-enum rec sb: {sr_sb}");
+  sr_sc = struct_enum_rec_coalesce(SC);
+  assert(sr_sc == "-1:none", "struct-enum rec sc: {sr_sc}");
+
+  ps_null = plain_struct_vec_append(Pt { x: 0, y: 5 });
+  assert(ps_null == "1:[9]", "plain-struct vec null: {ps_null}");
+  ps_val = plain_struct_vec_append(Pt { x: 2, y: 5 });
+  assert(ps_val == "3:[2,5,9]", "plain-struct vec val: {ps_val}");
+
+  ns_null = nullable_enum_subj_vec_append(null);
+  assert(ns_null == "1:[6]", "nullable subj null: {ns_null}");
+  ns_red = nullable_enum_subj_vec_append(Col.Red);
+  assert(ns_red == "2:[1,6]", "nullable subj red: {ns_red}");
+  ns_blue = nullable_enum_subj_vec_append(Col.Blue);
+  assert(ns_blue == "1:[6]", "nullable subj blue: {ns_blue}");
+
+  pe_red = enum_plain_enum_coalesce(Col.Red);
+  assert(pe_red == "Blue", "plain-enum res red: {pe_red}");
+  pe_green = enum_plain_enum_coalesce(Col.Green);
+  assert(pe_green == "Green", "plain-enum res green: {pe_green}");
+
+  se_red = enum_struct_enum_result(Col.Red);
+  assert(se_red == 42, "struct-enum res red: {se_red}");
+  se_green = enum_struct_enum_result(Col.Green);
+  assert(se_green == -10, "struct-enum res green: {se_green}");
+  se_blue = enum_struct_enum_result(Col.Blue);
+  assert(se_blue == 0, "struct-enum res blue: {se_blue}");
+
+  cc_red = enum_comprehension_control(Col.Red);
+  assert(cc_red == 6, "comp control red: {cc_red}");
+  cc_green = enum_comprehension_control(Col.Green);
+  assert(cc_green == 10, "comp control green: {cc_green}");
+
+  fc_red = enum_forward_call_control(Col.Red);
+  assert(fc_red == 9, "fwd call control red: {fc_red}");
+  fc_green = enum_forward_call_control(Col.Green);
+  assert(fc_green == 10, "fwd call control green: {fc_green}");
+}

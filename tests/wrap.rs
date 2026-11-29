@@ -887,6 +887,48 @@ script_test!(
     "tests/scripts/162-plan53-remove-vector-oob.loft"
 );
 
+// loft#2703 — `@FR-G-Mono`, `@FR-F-ParamRef`: generic type inference through `&T` across every
+// value and heap shape.
+script_test!(
+    generic_amp_param_inference,
+    "tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft"
+);
+
+// loft#2701 — `@FR-F-Recv`, `@FR-F-ParamRef`, `@FR-G-Sat`: `self: &T` methods across non-struct
+// and nullable types, in both method and free-call spellings and under `&Self` bounds.
+script_test!(
+    self_amp_method_every_type,
+    "tests/scripts/2701-a-self-amp-method-works-on-every-type.loft"
+);
+
+// loft#2705 — `@FR-N-Join`, `@FR-N-Opt`, `@FR-Col-Insert-Absent`: enum and plain-struct `match`
+// joining a `null` arm with a collection, record, or enum arm widens to `T?`.
+script_test!(
+    enum_match_null_arm_widens,
+    "tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft"
+);
+
+// loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`: tuple comprehensions, literals, and `map` strip
+// frame-local borrows from stored `__tuple<...>` fields and vector element types.
+script_test!(
+    tuple_comprehension_stored_member_deps,
+    "tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft"
+);
+
+// loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-B-RefType-Return`, `@FR-B-View`:
+// container offset composition and liveness across `-> &T` links and 2-hop chains.
+script_test!(
+    place_return_chain_and_link_reshape,
+    "tests/scripts/2708-place-return-chain-and-link-reshape.loft"
+);
+
+// loft#2707 — `@FR-B-RefType-Return`, `@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`, `@FR-B-Copy`:
+// whole-value `=` and compound `+=` on `-> &vector<T>` and `-> &keyed` collection place returns.
+script_test!(
+    collection_place_return_assign_and_append,
+    "tests/scripts/2707-collection-place-return-assign-and-append.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

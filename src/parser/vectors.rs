@@ -231,6 +231,7 @@ impl Parser {
                 .into_iter()
                 .any(|w| code.reads_var(w));
         !self.vars.is_inline_ref(orig_var)
+            && !self.is_amp_vector_local(orig_var)
             && !appending
             && !reads_destination
             && self.value_is_fresh(code, tp)
@@ -4213,6 +4214,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // type; pass 2 converts.  The nullable-hint arm above is outside all of this: its
         // body is built AS the declared element (the `Some` variant), so the type the block
         // answers is what the vector holds.
+        // `@FR-T-Record` — each tuple element is copied member by member into the vector's own
+        // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
+        // vector's element type.
+        elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
@@ -4255,11 +4260,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
         // Finalise vector element type (same as parse_vector post-loop)
+        let already_checked = is_field || self.has_declared_collection_type(vec);
         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if !is_field {
             self.vars
                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
             self.data.vector_def(&mut self.lexer, in_t);
+        }
+        if !already_checked {
+            self.refuse_closure_carrying_collection(in_t);
         }
         let tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if self.first_pass {
@@ -4458,6 +4467,36 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         )
     }
 
+    /// `@FR-T-Record` — `_comp_N` holds a comprehension body's tuple for the step before its
+    /// members are copied into `_elm_N`.  `text` members stay dep-free like `in_t`
+    /// (`tuple_owns_text` is false on compiler temporaries), while store-backed members keep any
+    /// frame borrow from `body_tp` so `tuple_owned_elem_frees` does not release a body work-ref or
+    /// outer local at iteration end.
+    fn comprehension_tuple_slot_type(in_t: &Type, body_tp: &Type) -> Type {
+        match in_t {
+            Type::Optional(inner) => {
+                Type::optional(Self::comprehension_tuple_slot_type(inner, body_tp))
+            }
+            Type::Tuple(in_elems) => match body_tp.base() {
+                Type::Tuple(body_elems) if in_elems.len() == body_elems.len() => Type::Tuple(
+                    in_elems
+                        .iter()
+                        .zip(body_elems.iter())
+                        .map(|(ie, be)| match ie.base() {
+                            Type::Tuple(_) => Self::comprehension_tuple_slot_type(ie, be),
+                            Type::Text(_) => ie.clone(),
+                            Type::Reference(_, d) if d.is_pointer_marker() => ie.clone(),
+                            _ if !be.depend().is_empty() => ie.with_deps_of(be),
+                            _ => ie.clone(),
+                        })
+                        .collect(),
+                ),
+                _ => in_t.clone(),
+            },
+            _ => in_t.clone(),
+        }
+    }
+
     /// Build the second-pass bytecode for a `[for ... { body }]` vector comprehension.
     // parser helper threading IR-construction params alongside &mut self; no sensible grouping reduces the count
     #[allow(clippy::too_many_arguments)]
@@ -4525,9 +4564,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //
         // Narrowed to a bare `Var` on purpose: that is the only shape where the slot is an
         // ALIAS rather than a fresh value, so it is exactly the case where the free is wrong.
-        let comp_tp = match &body {
+        let comp_tp = match body.unspan() {
             Value::Var(v) if *v != u16::MAX && !self.vars.tp(*v).depend().is_empty() => {
                 in_t.depending(*v)
+            }
+            Value::Block(bl) => {
+                let raw = bl.result.clone().unrewritten();
+                Self::comprehension_tuple_slot_type(in_t, &raw)
             }
             _ => in_t.clone(),
         };
@@ -5070,11 +5113,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             *val = Value::Insert(Vec::new());
             return Type::Unknown(0);
         }
+        let already_checked = is_field || keyed_dest || self.has_declared_collection_type(vec);
         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if !is_field && !keyed_dest && !self.append_leaves_untyped(vec) {
             self.vars
                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
             self.data.vector_def(&mut self.lexer, &in_t);
+        }
+        if !already_checked {
+            self.refuse_closure_carrying_collection(&in_t);
         }
         let tp = if keyed_dest {
             // `.base()` — a CONSTRUCTED literal is never absent, so it does not wear the
@@ -5096,13 +5143,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // a buffer of its own, and the field's assignment hands that over AFTER every part
         // has been read, the delivery the comprehension takes for the same question.  A
         // scalar or text element is staged into temps instead (`snapshot_read_destination`).
-        // @FR-E-Asgn-Compound @FR-I-Comp
+        // A `&` vector parameter or `&`-linked vector local (including a hoisted `-> &vector`
+        // place-return `__vplace_N`) takes the same fresh-buffer build whenever any item may
+        // read that shared vector place (`@FR-B-Ref-Write`, `@FR-E-Asgn-Compound`, `@FR-I-Comp`).
         if !self.first_pass
-            && is_field
             && !keyed_dest
-            && !crate::data::is_scalar(&in_t)
-            && !matches!(in_t.base(), Type::Text(_))
-            && self.reads_destination_by_another_name(val, &in_t, &res.iter().collect::<Vec<_>>())
+            && ((is_field
+                && !crate::data::is_scalar(&in_t)
+                && !matches!(in_t.base(), Type::Text(_))
+                && self.reads_destination_by_another_name(
+                    val,
+                    &in_t,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
+                || (is_var
+                    && (self.is_amp_vector_local(vec)
+                        || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
+                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p))))
         {
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
@@ -5770,13 +5827,50 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && self.vars.tp(vec).depend().iter().all(|d| *d == vec)
     }
 
+    /// Is `vec` a `&`-linked vector local (`amp_vector_locals`, including a hoisted `-> &vector`
+    /// place-return `__vplace_N`) that shares its source's store rather than owning a `__vdb_N`?
+    /// `@FR-B-Ref-Write`, `@FR-B-RefType-Return`
+    pub(crate) fn is_amp_vector_local(&self, vec: u16) -> bool {
+        vec != u16::MAX
+            && self
+                .amp_vector_locals
+                .contains(&(self.context, self.vars.name(vec).to_string()))
+    }
+
+    /// May `val` read the shared vector place named by `vec` — directly, through a `&` link
+    /// partner, or (when `vec` is a hoisted `-> &vector` place-return `__vplace_N`) through its
+    /// receiver's roots or another user call?  `@FR-E-Asgn-Compound`, `@FR-I-Comp`
+    pub(crate) fn value_may_read_vector_place(&self, vec: u16, val: &Value) -> bool {
+        if vec == u16::MAX {
+            return false;
+        }
+        if val.reads_var(vec)
+            || self
+                .vector_link_partner_vars(vec)
+                .into_iter()
+                .any(|pv| val.reads_var(pv))
+        {
+            return true;
+        }
+        if self.vars.name(vec).starts_with("__vplace") {
+            let deps = self.vars.tp(vec).depend();
+            return if deps.is_empty() {
+                self.ir_has_user_call(val)
+            } else {
+                deps.into_iter().any(|r| val.reads_var(r))
+            };
+        }
+        false
+    }
+
     /// Is `vec` a local that would hold a `__vdb_N` backing of its own — a vector variable,
     /// not keyed, not a `&` link, not an argument — whatever it holds at this statement?
     fn vector_may_own_db(&self, vec: u16, in_t: &Type, is_var: bool) -> bool {
         is_var
             && *in_t != Type::Void
             && !self.keyed_local(vec)
-            && !matches!(self.vars.tp(vec), Type::RefVar(_))
+            && !matches!(self.vars.tp(vec).base(), Type::RefVar(_))
+            && !self.is_amp_vector_local(vec)
             // Argument vectors already have a caller-provided backing store; do not
             // allocate a local __vdb_N store that would be freed before the return.
             && !self.vars.is_argument(vec)
@@ -6626,8 +6720,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         is_var
             && vec != u16::MAX
             && vec == self.assign_target
-            && !self.assign_replaces
-            && parts.iter().any(|v| v.reads_var(vec))
+            && (!self.assign_replaces
+                || self.is_amp_vector_local(vec)
+                || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
+            && parts
+                .iter()
+                .any(|v| self.value_may_read_vector_place(vec, v))
     }
 
     /// The element variable of a literal no context typed, once its items are read.
@@ -7007,6 +7105,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     t.without_deps()
                 }
                 Type::Text(_) => t.without_deps(),
+                Type::Tuple(_) => crate::data::Data::tuple_member_stored(&t),
                 _ => t.clone(),
             };
         }
@@ -9158,6 +9257,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             || vec == u16::MAX
             || (self.vars.is_argument(vec) && !rebind)
             || self.keyed_local(vec)
+            || self.is_amp_vector_local(vec)
         {
             Vec::new()
         } else {
@@ -9265,6 +9365,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             || self.assign_target != vec
             || self.vars.is_argument(vec)
             || self.keyed_local(vec)
+            || self.is_amp_vector_local(vec)
             || !matches!(self.vars.tp(vec), Type::Optional(_))
         {
             return None;

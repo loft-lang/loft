@@ -90,27 +90,38 @@ impl Parser {
     /// The rank of passing an argument of type `arg` to a parameter of type `param`, or
     /// `None` when the argument cannot satisfy the parameter.
     fn dispatch_rank(&mut self, arg: &Type, param: &Type) -> Option<Rank> {
+        // `@FR-F-ParamRef` / `@FR-Disp-Applicable` — a `&τ` parameter links to a place of type
+        // `τ`, so it ranks on `τ`'s identity without value conversions or integer width steps
+        // (and a `null` literal has no place to link).
+        let param_is_ref = matches!(param.base(), Type::RefVar(_));
+        let (arg_opt, param_opt) = (arg.link_nullable(), param.link_nullable());
+        let (a, p) = (arg.peel_link(), param.peel_link());
         // A `null` literal fits a `τ?` slot as it is, and a dense one only by storing a null
         // where none is declared — `(N-Store)`'s step, LOSSY.  So a declared `τ?` member is
         // the selection, and two of them tie (loft#2081, `@FR-Disp-Applicable`).
-        if matches!(arg.base(), Type::Null) {
-            return Some(if matches!(param, Type::Optional(_)) {
-                EXACT
-            } else {
-                LOSSY
-            });
+        if matches!(a.base(), Type::Null) {
+            if param_is_ref {
+                return None;
+            }
+            return Some(if param_opt { EXACT } else { LOSSY });
         }
-        let (arg_opt, param_opt) = (
-            matches!(arg, Type::Optional(_)),
-            matches!(param, Type::Optional(_)),
-        );
-        let (a, p) = (arg.base(), param.base());
         let same = self.data.key_identity(a).is_some()
             && self.data.key_identity(a) == self.data.key_identity(p);
         // The base relation first, then the nullability step on top of it.
         let base: Rank = if same {
             EXACT
-        } else if let (Type::Integer(_), Type::Integer(_)) = (arg.base(), param.base())
+        } else if param_is_ref {
+            // The one cross-spelling place link `convert` honours (`__nullable<S>` into `&S`).
+            if let (Type::Enum(enum_d, true, _), Type::Reference(struct_d, _)) =
+                (a.base(), p.base())
+                && self.data.def(*enum_d).name
+                    == format!("__nullable<{}>", self.data.def(*struct_d).name())
+            {
+                LOSSY
+            } else {
+                return None;
+            }
+        } else if let (Type::Integer(_), Type::Integer(_)) = (a.base(), p.base())
             && crate::keys::element_key_enabled()
         {
             // `@FR-C-Int` — an integer into a range that holds all of it is the widening the
@@ -127,8 +138,7 @@ impl Parser {
                 return None;
             }
             WIDENED
-        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) =
-            (arg.base(), param.base())
+        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) = (a.base(), p.base())
             && self.data.def_type(*v_nr) == DefType::EnumValue
             && self.data.def(*v_nr).parent() == *e_nr
         {
@@ -181,9 +191,20 @@ impl Parser {
         source: u16,
         name: &str,
         routed: &[Type],
+        own_only: bool,
     ) -> Option<Vec<(u32, Vec<Rank>)>> {
+        let on_bound_holder = routed.first().is_some_and(|t| {
+            let tn = self.data.type_def_nr(t.base());
+            tn != u32::MAX && self.data.def(tn).bound_holder
+        });
+        let defaults = if on_bound_holder {
+            Vec::new()
+        } else {
+            self.data.visible_iface_defaults(source, own_only, name)
+        };
         let main = self.data.source_nr(source, name);
-        if main == u32::MAX || self.data.def_type(main) != DefType::Dynamic {
+        let has_dynamic = main != u32::MAX && self.data.def_type(main) == DefType::Dynamic;
+        if !has_dynamic && defaults.is_empty() {
             return None;
         }
         // A `null` literal has no spelling of its own, yet it is the plainest argument a call
@@ -195,16 +216,38 @@ impl Parser {
         {
             return None;
         }
-        let routines: Vec<u32> = self
-            .data
-            .def(main)
-            .attributes
-            .iter()
-            .filter_map(|a| match a.typedef.base() {
-                Type::Routine(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
+        let mut routines: Vec<u32> = if has_dynamic {
+            self.data
+                .def(main)
+                .attributes
+                .iter()
+                .filter_map(|a| match a.typedef.base() {
+                    Type::Routine(r) => Some(*r),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // `@FR-G-Default` × `@FR-G-Select` — when visible interface defaults participate, also
+        // pull any concrete `t_` method or free candidate on the receiver so concrete overrides
+        // (`EXACT`..`LOSSY`) always rank alongside and strictly beat `GENERIC` defaults.
+        if !defaults.is_empty() {
+            if let Some(first) = routed.first() {
+                for c in self.data.candidates(source, name, first) {
+                    if matches!(self.data.def_type(c), DefType::Function | DefType::Generic)
+                        && !routines.contains(&c)
+                    {
+                        routines.push(c);
+                    }
+                }
+            }
+            for d in defaults {
+                if !routines.contains(&d) {
+                    routines.push(d);
+                }
+            }
+        }
         let mut ranked = Vec::new();
         for r in routines {
             if let Some(ranks) = self.definition_ranks(r, routed) {
@@ -581,7 +624,7 @@ impl Parser {
         routed: &[Type],
         own_only: bool,
     ) -> Selection {
-        let Some(mut ranked) = self.ranked_overloads(source, name, routed) else {
+        let Some(mut ranked) = self.ranked_overloads(source, name, routed, own_only) else {
             return Selection::NotDecidable;
         };
         if own_only && source != u16::MAX {
@@ -854,15 +897,26 @@ impl Parser {
             }
             Selection::NoneApplicable => {
                 let bare = self.data.def_nr(name);
-                let declared: Vec<String> = self
-                    .data
-                    .def(bare)
-                    .attributes
-                    .iter()
-                    .filter_map(|a| match a.typedef.base() {
-                        Type::Routine(r) => Some(*r),
-                        _ => None,
-                    })
+                let mut routines: Vec<u32> = if bare == u32::MAX {
+                    Vec::new()
+                } else {
+                    self.data
+                        .def(bare)
+                        .attributes
+                        .iter()
+                        .filter_map(|a| match a.typedef.base() {
+                            Type::Routine(r) => Some(*r),
+                            _ => None,
+                        })
+                        .collect()
+                };
+                for d in self.data.visible_iface_defaults(u16::MAX, false, name) {
+                    if !routines.contains(&d) {
+                        routines.push(d);
+                    }
+                }
+                let declared: Vec<String> = routines
+                    .into_iter()
                     .map(|r| self.data.overload_signature(name, r))
                     .collect();
                 format!(
@@ -1142,12 +1196,26 @@ impl Parser {
         // `Fireball` leaf answering `integer` beside an enum-level leaf answering `text` read the
         // text through the integer's frame on the interpreter and did not compile on `--native`.
         // A static site calls one definition and is not this question.
+        let ret_ref = self.data.def(leaves[0].1).returned_ref;
+        let p_attr = if self.data.def(leaves[0].1).returned_ref_param == u16::MAX {
+            0
+        } else {
+            self.data.def(leaves[0].1).returned_ref_param
+        };
         let differs = leaves
             .iter()
             .map(|(_, d, _)| *d)
             .chain(null_leaf)
             .find(|d| {
-                self.data.key_identity(self.data.def(*d).returned()) != self.data.key_identity(&ret)
+                let def = self.data.def(*d);
+                let dp = if def.returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    def.returned_ref_param
+                };
+                self.data.key_identity(def.returned()) != self.data.key_identity(&ret)
+                    || def.returned_ref != ret_ref
+                    || (ret_ref && dp != p_attr)
             });
         if let Some(other) = differs {
             self.report_mixed_returns(name, routed, leaves[0].1, other);
@@ -1251,12 +1319,33 @@ impl Parser {
         let saved_vars = std::mem::replace(&mut self.vars, Function::new(dyn_name, file.as_str()));
         let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let fn_nr = self.data.add_fn(&mut self.lexer, dyn_name, &args);
+        let ret_const = leaves
+            .iter()
+            .map(|(_, d, _)| *d)
+            .chain(null_leaf)
+            .any(|d| self.data.def(d).returned_const);
+        let ret_ool = ret_ref
+            && leaves
+                .iter()
+                .map(|(_, d, _)| *d)
+                .chain(null_leaf)
+                .all(|d| self.data.def(d).returned_ref_ool);
+        let mut ret = ret;
+        if ret_ref && !matches!(ret.base(), Type::Tuple(_)) {
+            ret = ret.rewrap_deps(&Deps::attrs(vec![p_attr]));
+        }
         let built = if fn_nr == u32::MAX {
             None
         } else {
             self.data.mark_synthetic(fn_nr, "dynamic_dispatcher");
             self.context = fn_nr;
             self.data.set_returned(fn_nr, ret.clone());
+            self.data.definitions[fn_nr as usize].returned_ref = ret_ref;
+            self.data.definitions[fn_nr as usize].returned_const = ret_const;
+            self.data.definitions[fn_nr as usize].returned_ref_ool = ret_ool;
+            if ret_ref {
+                self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
+            }
             for a in &args {
                 let v = self.create_var(&a.name, &a.typedef);
                 if v != u16::MAX {
@@ -1317,7 +1406,16 @@ impl Parser {
                 // the nullable-subject paragraph), and it must be the TYPED null: a bare
                 // `Value::Null` pushes nothing, which the interpreter returned as stale stack
                 // bytes and native as `0` (loft#1778).
-                let null = self.null_value(&ret);
+                let null = if ret_ref {
+                    let sentinel = self.cl("OpNullRefSentinel", &[]);
+                    if self.data.is_slot_place_return(self.context) {
+                        self.cl("OpSlotTag", &[sentinel])
+                    } else {
+                        sentinel
+                    }
+                } else {
+                    self.null_value(&ret)
+                };
                 ls.push(Value::Return(Box::new(null)));
             }
             self.data.definitions[fn_nr as usize].code = v_block(ls, ret, "dynamic_fn");
@@ -1368,7 +1466,7 @@ impl Parser {
         let at = *self.lexer.pos();
         let arg_pos = vec![at; call_args.len()];
         let mut code = Value::Null;
-        self.call_nr(
+        let call_tp = self.call_nr(
             &mut code,
             d,
             &call_args,
@@ -1377,6 +1475,16 @@ impl Parser {
             &arg_pos,
             Some(&at),
         );
+        if self.data.def(self.context).returned_ref {
+            let expected = self.data.def(self.context).returned().clone();
+            let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
+            if self.data.is_slot_place_return(self.context) {
+                self.lower_slot_return_leaf(&mut code, &expected);
+            } else if self.data.def(self.context).returned_ref_ool {
+                let null_sentinel = self.cl("OpNullRefSentinel", &[]);
+                Self::strip_ool_leaf(&mut code, &self.data, &null_sentinel);
+            }
+        }
         code
     }
 }
@@ -1453,10 +1561,16 @@ impl Parser {
             .collect::<Vec<_>>()
             .join(", ");
         let shown = |data: &crate::data::Data, d: u32| {
+            let def = data.def(d);
+            let amp = if def.returned_ref && !matches!(def.returned().base(), Type::RefVar(_)) {
+                "&"
+            } else {
+                ""
+            };
             format!(
-                "{} -> {}",
+                "{} -> {amp}{}",
                 data.overload_signature(name, d),
-                data.def(d).returned().source_name(data)
+                def.returned().source_name(data)
             )
         };
         let (a, b) = (shown(&self.data, one), shown(&self.data, other));

@@ -31,6 +31,7 @@ use el_ex_deliver;
 use narrow;
 use el_ex_into;
 use el_ex_link;
+use el_ex_name;
 
 // `Parser::write_to_file` (`f += value`): the value bound to a fresh `_wf_N` that borrows what it
 // borrows, then `OpWriteFile(f, OpCreateStack(_wf_N), row)` with the value's store row
@@ -157,12 +158,12 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return keyed_slice(e, vars, x, lo, hi, null);
   }
   if bound && el_types::base(x.tp) is TyVector {
-    return vector_slice(e, vars, x, lo, hi, inclusive);
+    return vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit);
   }
   // A vector slice in any other value position (an argument, a concatenation's operand) is the
   // fresh vector its range copies (`___iter_vec_N`), as a block's value is.
   if el_types::base(x.tp) is TyVector {
-    it = vector_slice(e, vars, x, lo, hi, inclusive);
+    it = vector_slice(e, vars, x, lo, hi, inclusive, vec_lit: e.p.nodes[c!] is SVecLit);
     step = match it.tp { TyIterator { step: st } => st, _ => ir::TyVoid };
     if step is TyVoid {
       return it;
@@ -228,8 +229,12 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 // How a sliced subject that is no local is named (`parse_in_range_body`): 1 for a projection of
 // a call's answer kept in its inline container (the name borrows it), 2 for a call that is no
 // operator and whose answer borrows nothing (`fresh`: the name owns it), 0 for neither.
-fn sliced_subject(e: el::El, x: Ex) -> integer {
+fn sliced_subject(e: el::El, x: Ex, vec_lit: boolean = false) -> integer {
+  if vec_lit {
+    return 1;
+  }
   match el_ir::unspan(x.code) {
+    NdBlock { block } => if block[0].name == "Vector" { 1 } else { 0 },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // (On the first pass the call's answer has no inline container yet: the call itself.)
@@ -250,12 +255,12 @@ fn sliced_subject(e: el::El, x: Ex) -> integer {
 // clamped (`slice_clamp_bound`), the walk's `_next_N` and `_index_N` — carried as an `NdIter`
 // whose `init` the bind keeps (`materialize_iterator`).  Any other subject, a record element and
 // a nullable bound are refused by name.
-pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex {
+pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean, vec_lit: boolean = false) -> Ex {
   elem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
   sv = match el_ir::unspan(x.code) { NdVar { n } => n, _ => -1 };
-  // A field of a local (`b.xs[1..3]`) is a place read again where the walk needs it, as Rust
-  // reads it (`OpGetField(b, …)` in the preamble and per element).
-  place = sv < 0 && el_ex_match::getter_place(e, x.code);
+  // A field or element of a local (`b.xs[1..3]`, `vv[-1][-2..]`) is a repeatable place read again
+  // where the walk needs it (`is_repeatable_place`).
+  place = sv < 0 && el_ex_name::repeatable_place(e, el_ir::unspan(x.code));
   // A text or a plain record element is carried for a slice of a LOCAL: its walk reads the
   // element whole, its bind materialises element by element (`Slice materialise`).
   plain_record = struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__");
@@ -263,6 +268,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // subject wherever a local would be: `__ref_N = null; __ref_N = {#inline_container …}`.
   held = -1;
   held_at: vector<ir::Node> = [];
+  ssubj = sliced_subject(e, x, vec_lit: vec_lit);
   if sv < 0 && !place && !(x.tp is TyOptional) && (is_scalar(elem) || plain_record || elem is TyText) && el_ex_assign::minting_call(e, x.code) {
     cw = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, cw, "bind_inline_container");
@@ -274,7 +280,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     // (Its `= null` is declared where the statement's other inline work refs are.)
     held_at = [el_ir::v_set(held, el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(x.tp, [cw]), "inline_container"))];
     sv = held;
-  } else if sv < 0 && !place && !(x.tp is TyOptional) && (is_scalar(elem) || plain_record || elem is TyText) && sliced_subject(e, x) != 0 {
+  } else if sv < 0 && !place && !(x.tp is TyOptional) && (is_scalar(elem) || plain_record || elem is TyText) && ssubj != 0 {
     // `parse_in_range_body`'s naming (loft#1521): a subject that is no repeatable place is
     // named once.  A projection of a call's answer (`held(c, h).v[1..3]`) is a VIEW of the store
     // the call's inline container keeps — the name borrows (skip-free, inline); any other call
@@ -286,7 +292,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       NdCall { def_nr: pd, args: pa } => {
         match el_ir::unspan(pa[0] ?? ir::NdNull) {
           NdCall { def_nr: cd } => {
-            if sliced_subject(e, x) == 1 && el_ex_assign::minting_call(e, pa[0]!) {
+            if ssubj == 1 && el_ex_assign::minting_call(e, pa[0]!) {
               rt = el::def(e, cd).returned[0] ?? ir::TyVoid;
               cw = el_vars::work_ref_p2(vars, el_types::without_deps(rt));
               el_vars::mark_inline(vars, cw, "bind_inline_container");
@@ -300,7 +306,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       _ => {}
     }
     held = el_vars::work_ref(vars, el_types::without_deps(x.tp));
-    if sliced_subject(e, x) == 1 {
+    if ssubj == 1 {
       el_vars::mark_inline(vars, held, "parse_in_range_body");
       el_vars::set_skip_free(vars, held, "parse_in_range_body");
     }
@@ -311,7 +317,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // (…and a struct enum's: its record read through its handle, `OpGetField(…, 0, <enum>)`.)
   heap_elem = (sv >= 0 || (place && !(elem is TyText))) && (elem is TyText || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)));
   nested = sv >= 0 && held < 0 && el_types::base(elem) is TyVector && !(elem is TyOptional);
-  if (sv < 0 && !place) || x.tp is TyOptional || !(is_scalar(elem) || heap_elem || nested) {
+  if (sv < 0 && !place) || (x.tp is TyOptional && !place) || !(is_scalar(elem) || heap_elem || nested) {
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -443,8 +449,9 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   // A record element walked is a view of the vector's local.
   match elem {
     TyReference { n: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
-    // (…as is a struct enum's.)
+    // (…as is a struct enum's and a local's text.)
     TyEnum { is_ref: er } => { if er { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } } },
+    TyText { dep: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::name_of(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } },
     _ => {}
   }
   SliceStart { init: rename_var(init, walk, idx), subj: subj, idx: idx, elem: elem }
@@ -762,8 +769,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     viewed = if fresh_root { el_types::without_deps(elem) } else { el_types::with_deps(elem, [root]) };
     el_vars::set_var_type(vars, se, viewed);
     el_vars::set_defined(vars, se);
-    // (A DECLARED local keeps the element its declaration names: `s: vector<text> = big[0..2]`.)
-    vbt: ir::TypeT = ir::TyVector { inner: if vars.annotated.contains(v) { elem } else { viewed }, dep: [db] };
+    // (`materialize_iterator` adds `db` to `v`'s own type: pass 2 stripped a bound local's
+    // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
+    vin = if starts_with(el_vars::name_of(vars, v), "___iter_vec_") { viewed } else { el_types::without_deps(elem) };
+    vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
     el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
     // `_elm_N` of another site the name reuses (`add_variable(reuse)`) — its borrow the store's,
@@ -1696,6 +1705,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       // (`OpVarRef`), typed as it: a link to it would point at this frame's slot
       // (`formal/binding.md` D-bind-41).
       if vt is TyRefVar {
+        vinner = match vt { TyRefVar { inner: vi } => vi, _ => ir::TyVoid };
+        if el_types::base(vinner) is TyVector || keyed_kind(el_types::base(vinner)) {
+          if el_types::base(vinner) is TyVector && !vars.amp_vectors.contains(lv) {
+            vars.amp_vectors += [lv];
+          }
+          link_origin(e, vars, lv, a.code);
+          return ex(a.code, el_types::with_deps(el_types::without_deps(vinner), [lv]));
+        }
         return ex(el_ir::cl(e, "OpVarRef", [a.code]), vt);
       }
       // A scalar local, nullable or narrow, is linked by its slot, typed by its declaration.
@@ -1944,7 +1961,15 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   }
   dest = vars.concat_dest;
   vars.concat_dest = -1;
-  a = el_ex_assign::expression(e, vars, first);
+  lit_first = dest >= 0 && (e.p.nodes[first] is SVecLit);
+  // A vector literal leading a bound `+` chain builds directly into `dest` (`parse_append_vector`'s
+  // `Value::Insert(elms)` arm).
+  a = if lit_first {
+    flit = el_ex_pattern::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
+    ex(flit.code, el_vars::tp(vars, dest))
+  } else {
+    el_ex_assign::expression(e, vars, first)
+  };
   // `@FR-B-Ref-Uniform`: a `&τ` first operand concatenates as its `τ`.
   match a.tp {
     // (A scalar link's read is its place's value with no absence of its own: `c + 1` on a
@@ -1969,7 +1994,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     for n in rights {
       parts += [if narrow_elm && !e.first_pass && e.p.nodes[n] is SVecLit { el_ex_pattern::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
-    return vector_concat(e, vars, dest, a, parts);
+    return vector_concat(e, vars, dest, a, parts, lit_first: lit_first);
   }
   // A nullable text on the left PROPAGATES (`text? + …`, @PLN25): the concatenation is built
   // into a fresh work text off the left where it is present, and is the null text where it is
@@ -2024,7 +2049,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
 // to borrow its store), else into a `_vec_N` an "Append Vector" block answers.  A first operand
 // that is a literal (built into the destination), a call (adopted), the destination itself (an
 // in-place grow), an element type with no rows and mixed element types are refused by name.
-pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>) -> Ex {
+pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false) -> Ex {
   vt = el_types::without_deps(el_types::base(a.tp));
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
   for p in parts {
@@ -2040,14 +2065,16 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector",
     _ => false
   };
+  built_in_dest = dest >= 0 && ((first is NdInsert) || (e.first_pass && lit_first));
+  self_concat = dest >= 0 && match first { NdVar { n: fnr } => fnr == dest, _ => false };
   // (A place or a call — `h[0]`, `w.v`, `first(h)` — is appended as it stands, like a local:
   // the concatenation copies, never views.)
-  ok_first = fresh || match first {
+  ok_first = fresh || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
     _ => false
   };
-  if !e.first_pass && (!ok_first || !is_scalar(elm)) {
+  if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText))) {
     el::refuse(e, "a vector concatenation of this shape: a first operand that is no other local, or elements that are no plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -2066,6 +2093,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     // of a place, naming itself as `depending` does: `q = a + [3]` borrows `a`, `b[0] + [3]`
     // `b`.  A concatenation that is no bind — a `for` loop's source — borrows nothing.)
     if dest >= 0 {
+      if lit_first || self_concat {
+        return ex(ir::NdNull, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
+      }
       fpr = place_root(e, first);
       return ex(ir::NdNull, ir::TyRewritten { inner: if fpr >= 0 { el_types::with_deps(vt, [fpr]) } else { vt } });
     }
@@ -2085,12 +2115,54 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  if dest >= 0 && (first is NdInsert) {
+    elms = match first { NdInsert { items: fis } => fis, _ => [] };
+    for p in parts {
+      elms += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
+    }
+    return ex(ir::NdInsert { items: elms }, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
+  }
+  if self_concat {
+    if !el_vars::rebind_must_mint(vars, dest) {
+      sls: vector<ir::Node> = [];
+      for p in parts {
+        sls += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
+      }
+      return ex(ir::NdInsert { items: sls }, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
+    }
+    // `concat_into_a_held_store`: a local a closure holds keeps its old store for the closure,
+    // copying its elements through `__trail_tmp_N` into a fresh backing for `dest`.
+    tmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
+    el_vars::set_defined(vars, tmp);
+    tdb = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+    el_vars::set_var_type(vars, tmp, ir::TyVector { inner: elm, dep: [tdb] });
+    db0 = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+    tt0 = ir::TyVector { inner: elm, dep: [db0] };
+    el_vars::set_var_type(vars, dest, tt0);
+    w0 = ir::NdVar { n: dest };
+    tw = ir::NdVar { n: tmp };
+    hls: vector<ir::Node> = [
+      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: tdb }, ir::NdInt { n: r.main_known }]),
+      el_ir::v_set(tmp, el_ir::cl(e, "OpGetField", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      el_ir::cl(e, "OpAppendVector", [tw, w0, ir::NdInt { n: rec }]),
+      el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db0 }, ir::NdInt { n: r.main_known }]),
+      el_ir::v_set(dest, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db0 }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+      el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db0 }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      el_ir::cl(e, "OpAppendVector", [w0, tw, ir::NdInt { n: rec }])
+    ];
+    for p in parts {
+      hls += [el_ir::cl(e, "OpAppendVector", [w0, p.code, ir::NdInt { n: rec }])];
+    }
+    return ex(ir::NdInsert { items: hls }, ir::TyRewritten { inner: tt0 });
+  }
   if dest >= 0 && fresh {
     adopt: vector<ir::Node> = [el_ir::v_set(dest, a.code)];
     for p in parts {
       adopt += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
-    return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: vt });
+    atp = if el_ir::reads_var(a.code, dest) { el_types::with_deps(vt, el_types::deps(el_vars::tp(vars, dest))) } else { el_types::base(a.tp) };
+    return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }
   target = if dest >= 0 { dest } else { el_vars::create_unique(vars, "vec", vt) };
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
@@ -2192,7 +2264,8 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
   stack = el_vars::tp(vars, acc) is TyRefVar;
   // (A `text?` operand appends as a text does — a null one makes the accumulator null, the
   // store's own rule; a nullable scalar renders as its scalar, under the null test below.)
-  if el_types::base(x.tp) is TyText {
+  ref_text = match x.tp { TyRefVar { inner: rti } => el_types::base(rti) is TyText, _ => false };
+  if ref_text || (el_types::base(x.tp) is TyText) {
     list += [el_ir::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [w, x.code])];
     return;
   }

@@ -73,7 +73,8 @@ pub struct BoundAt {
   // The loop the binding was made in (its loop variable on this pass), -1 outside every loop.
   pub in_loop: integer,
   // (The loop it was first bound in: `Variable::created_in_loop` for the per-loop split.)
-  pub first_loop: integer = -1
+  pub first_loop: integer = -1,
+  pub first_depth: integer = 0
 }
 
 // The spellings a block's split bindings took over, restored when it ends.
@@ -102,6 +103,14 @@ pub struct LoopSpelling {
   pub prior: integer
 }
 
+pub struct KeyLoop {
+  pub lv: integer,
+  pub iter: integer,
+  pub coll: ir::Node,
+  pub on: integer,
+  pub rm_tp: integer
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -116,6 +125,8 @@ pub struct Vars {
   pub names: hash<VarName[name]>,
   // `Variable::defined`, per variable
   pub defined: vector<boolean>,
+  // `Variable::pass1_deps` (`@FR-O-Borrow-Final`): each local's final pass-1 borrows, stripped on pass 2
+  pub pass1_deps: vector<vector<integer>> = [],
   // `Function::work_texts`: the `__work_N` text buffers this body minted, in order
   pub work_texts: vector<integer>,
   pub work_text: integer = 0,
@@ -207,6 +218,7 @@ pub struct Vars {
   // `Iterator::value` of each open loop, beside `active_loops`: the vector a `for` walks, or
   // null for any other loop
   pub active_values: vector<ir::Node>,
+  pub key_loops: vector<KeyLoop> = [],
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
   // Set when an index read was trusted through a length local (`Parser::length_local_read`)
@@ -302,6 +314,7 @@ pub struct Vars {
   pub lit_root: integer = -1,
   // `literal_into_place`'s field notes of the literal being built into `lit_place` (`{field}:staged`).
   pub lit_notes: vector<text> = [],
+  pub lit_declined: text = "",
   // How many ops at the END of the list `object_fields` answered are the omitted fields'
   // defaults and what follows them (-1: unknown): the staging of `parse_object_field` covers
   // the written fields only.
@@ -322,8 +335,10 @@ pub struct Vars {
   // The slot variable of a `&` link to a child record (`_slot_<name>_N`), per link, in step.
   pub slot_vars: vector<integer> = [],
   pub slot_of: vector<integer> = [],
-  // `Parser::pending_arg_posts` (loft#2146): what a call's arguments store back once it returns
-  // (a slot link read again, `n = OpRefFromChildRec(_slot_n_N)`), taken by `call_args`.
+  // `Parser::pending_arg_pres` / `pending_arg_posts` (loft#2146): setup before a call and
+  // store-back once it returns (a nullable struct slot linked through an owned temp, a slot link
+  // read again), taken by `call_args`.
+  pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped
   // `[]` is read against its parameter at its own `]` (`parse_vector` under the hint).
@@ -460,6 +475,7 @@ pub struct Vars {
   // `parse_var`'s `into` arm: the syntax node of a local bind's right-hand side read first,
   // into the destination — a text read there keeps its own type (-1: none)
   pub read_into: integer = -1,
+  pub copy_into: integer = -1,
   // Parsing the value of a plain local's `=` (`Parser::in_bind_rhs`).
   pub bind_rhs: boolean = false,
   // The `??` being read is a bind's whole right side (`b = x ?? f()`): its join borrows nothing
@@ -525,6 +541,7 @@ pub fn new_var(v: Vars, name: text, tp: ir::TypeT) -> integer {
   }
   v.vars += [fresh_variable(name, tp)];
   v.defined += [false];
+  v.pass1_deps += [[]];
   v.viewed += [[]];
   if len(v.active_loops) > 0 || v.whiles > 0 {
     v.loop_made += [nr];
@@ -538,6 +555,7 @@ pub fn copy_variable(v: Vars, nr: integer) -> integer {
   c = len(v.vars);
   v.vars += [v.vars[nr]!];
   v.defined += [v.defined[nr] ?? false];
+  v.pass1_deps += [v.pass1_deps[nr] ?? []];
   v.viewed += [[]];
   c
 }
@@ -1032,16 +1050,22 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
   v.defined = [];
+  v.pass1_deps = [];
   for x in kept.variables {
     y = x;
     y.uses = 0;
-    // (A vector local's pass-1 self-borrow — an untyped `v = []` — is the first pass's alone:
-    // the second starts without it and re-adds it only where its own rebind says so, the
-    // return buffer emptied in place.)
+    // port: variables/mod.rs strip_carried_deps (`@FR-O-Borrow-Final`) — pass 2 starts with clean
+    // dep lists on every non-argument local, keeping pass 1's final deps in `pass1_deps` as lookahead.
     xt = x.type_def[0] ?? ir::TyVoid;
-    xi = len(v.vars);
-    if xt is TyVector && el_types::deps(xt).contains(xi) {
-      y.type_def = [el_types::with_deps(xt, [for xd in el_types::deps(xt) if xd != xi { xd }])];
+    if !x.argument {
+      p1d = el_types::deps(xt);
+      v.pass1_deps += [p1d];
+      stripped = el_types::without_deps(xt);
+      if stripped != xt {
+        y.type_def = [stripped];
+      }
+    } else {
+      v.pass1_deps += [[]];
     }
     v.vars += [y];
     v.defined += [false];
@@ -1097,6 +1121,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.whiles = 0;
   v.reversed = [];
   v.active_values = [];
+  v.key_loops = [];
   v.len_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
@@ -1235,7 +1260,27 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
       set_type(v, old!.nr, el_types::with_deps(tp(v, old!.nr), el_types::deps(t)));
     }
   }
+  adopt_remint_deps(v, "_{name}_{n}", t);
   add_variable(v, "_{name}_{n}", t)
+}
+
+// port: variables/mod.rs viewed_in_pass_one (`@FR-O-Borrow-Final`)
+pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
+  if nr < 0 || nr >= len(v.vars) {
+    return false;
+  }
+  d = v.pass1_deps[nr] ?? [];
+  tb = el_types::base(tp(v, nr));
+  rec = tb is TyReference || match tb { TyEnum { is_ref } => is_ref, _ => false };
+  !(len(d) == 0 || (len(d) == 1 && d[0] == nr && !rec))
+}
+
+// port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)
+pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT) {
+  e = v.names[full];
+  if e != null && !is_unknown(t) && tp(v, e!.nr) != t && el_types::without_deps(tp(v, e!.nr)) == el_types::without_deps(t) {
+    set_type(v, e!.nr, t);
+  }
 }
 
 // A type without its borrows, for comparing shapes.
@@ -1457,6 +1502,21 @@ pub fn load(f: ir::Function) -> Vars {
         v.work_ctext = k;
       }
     }
+    if starts_with(n.name, "__work_") && !starts_with(n.name, "__work_c") && n.name != "__work_ret" {
+      k = (n.name[7..] as integer?) ?? -1;
+      if k > v.work_text {
+        v.work_text = k;
+      }
+      if !v.work_texts.contains(n.nr) {
+        v.work_texts += [n.nr];
+      }
+    }
+    if starts_with(n.name, "__ref_p2_") {
+      k = (n.name[9..] as integer?) ?? -1;
+      if k > v.work_ref_p2 {
+        v.work_ref_p2 = k;
+      }
+    }
   }
   v.inline_refs = f.inline_refs;
   v
@@ -1575,7 +1635,21 @@ pub fn record_binding(v: Vars, nr: integer) {
       return;
     }
   }
-  v.bound_in += [BoundAt { nr: nr, block: b, in_loop: l, first_loop: l }];
+  v.bound_in += [BoundAt { nr: nr, block: b, in_loop: l, first_loop: l, first_depth: len(v.active_loops) + v.whiles }];
+}
+
+// `Function::created_in_current_loop`: was `nr` first bound inside the innermost open loop?
+pub fn created_in_current_loop(v: Vars, nr: integer) -> boolean {
+  d = len(v.active_loops) + v.whiles;
+  if d <= 0 {
+    return false;
+  }
+  for x in v.bound_in {
+    if x.nr == nr {
+      return x.first_depth == d;
+    }
+  }
+  false
 }
 
 // The loop `nr`'s binding was FIRST recorded in, or -1.

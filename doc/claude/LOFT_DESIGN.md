@@ -311,6 +311,24 @@ assert(total(10, 20) == 30, "integer satisfies Summable automatically");
 
 Multiple bounds: `<T: Ordered + Printable>`.
 
+Plain `fn` members in an `interface` may carry a default `{ … }` body (`@FR-G-Default`); a type
+inherits the default when it omits the method and overrides it by defining its own:
+
+<!-- from tests/reference/interfaces.loft -->
+```loft
+interface Summarizable {
+  fn title(self: Self) -> text
+  fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+
+struct Note { body: text }
+fn title(self: Note) -> text { self.body }
+
+struct Headline { body: text }
+fn title(self: Headline) -> text { self.body }
+fn summary(self: Headline) -> text { "=== {self.body} ===" }
+```
+
 **Stdlib interfaces** (defined in `default/01_code.loft`): `Ordered`, `Equatable`,
 `Addable`, `Numeric`, `Scalable`, `Printable`.  Built-in types (`integer`, `float`,
 `text`) satisfy them automatically via their existing operator definitions.

@@ -1,10 +1,11 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 24f78fb691..28b71d6889 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -16970,7 +16970,7 @@ impl Parser {
+@@ -9566,7 +9566,7 @@ impl Parser {
              data,
              sets: &sets,
-             xs,
+             xs: &kept_xs,
 -            self_d,
 +            self_d: u32::MAX,
              assumed: &[],

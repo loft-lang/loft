@@ -243,6 +243,44 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
   if is_default_ref {
     return arg;
   }
+  // port: convert.rs (`__nullable<S>` slot -> `&S?`, loft#2146, `@FR-B-Ref-Lvalue`):
+  // linked through an owned temp copied from a borrowed view of the slot, then written back,
+  // freed and reset to the sentinel once the call returns (`call_args` wraps both halves).
+  ns_struct = match pt { TyRefVar { inner: rti } => match rti { TyOptional { inner: oin } => match oin { TyReference { n: sdn } => sdn, _ => -1 }, _ => -1 }, _ => -1 };
+  ns_enum = match at { TyEnum { n: edn, is_ref } => if is_ref { edn } else { -1 }, _ => -1 };
+  // (On pass 1 an inline struct field `b.s` still has its unwrapped `S?` type before `wrap_nullable_struct_fields`.)
+  if e.first_pass && ns_struct >= 0 && calls(e, el_ir::unspan(arg), "OpGetField") && match at { TyOptional { inner: ain } => match ain { TyReference { n: adn } => adn == ns_struct, _ => false }, _ => false } {
+    return arg;
+  }
+  if ns_struct >= 0 && ns_enum >= 0 && el::def(e, ns_enum).name == "__nullable<{el::def(e, ns_struct).name}>" {
+    if e.first_pass {
+      return arg;
+    }
+    rx = el_ex_into::read_through_tag(e, vars, ex(arg, at));
+    if rx == null {
+      return null;
+    }
+    kt = ir::NdInt { n: el::def(e, ns_struct).known_type };
+    held = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: [] } };
+    viewed = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: el_types::deps(at) } };
+    view = el_vars::work_ref(vars, viewed);
+    el_vars::set_skip_free(vars, view, reason);
+    el_vars::mark_inline(vars, view, reason);
+    tmp = el_vars::work_ref(vars, held);
+    sentinel = el_ir::cl(e, "OpNullRefSentinel", []);
+    present = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: view }])]);
+    vars.arg_pres += [
+      el_ir::v_set(view, rx!.code),
+      el_ir::v_set(tmp, sentinel),
+      el_ir::v_if(present, ir::NdInsert { items: [el_ir::cl(e, "OpDatabase", [ir::NdVar { n: tmp }, kt]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: tmp }, kt])] }, ir::NdNull)
+    ];
+    vars.arg_posts += [
+      el_ex_into::nullable_slot_write_from(e, ns_enum, arg, tmp),
+      el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: tmp }]),
+      el_ir::v_set(tmp, sentinel)
+    ];
+    return el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: tmp }]);
+  }
   v = match arg {
     NdVar { n } => n,
     _ => -1
@@ -275,10 +313,12 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
     is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector");
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
-    // (`scalar_place_ref` of a TUPLE member, `@FR-B-Ref-Lvalue` / `@FR-T-Record`: a wide plain
-    // scalar member of a stack tuple is linked where it lies, `OpCreateStack(t.i)`, as a scalar
-    // local is.  Rust refuses a narrow member by name, as here.)
-    if same && !narrow && el_convert::plain_scalar(el_types::base(inner)) && place is NdTupleGet {
+    // (`scalar_place_ref` / `tuple_member_type` of a TUPLE member, `@FR-B-Ref-Lvalue` /
+    // `@FR-T-Record`: any scalar member of a by-value stack tuple — narrow included — is a full
+    // stack slot linked where it lies, `OpCreateStack(t.i)`; through a `&(…)` link only a wide
+    // scalar is.)
+    by_val_tuple = match place { NdTupleGet { var: btv } => el_types::base(el_vars::tp(vars, btv)) is TyTuple, _ => false };
+    if same && (!narrow || by_val_tuple) && el_convert::plain_scalar(el_types::base(inner)) && place is NdTupleGet {
       return el_ir::cl(e, "OpCreateStack", [place]);
     }
     if same && !narrow && el_convert::plain_scalar(el_types::base(inner)) && !(place is NdTupleGet) {
@@ -381,9 +421,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
   }
   match el_types::base(vt) {
     TyInteger { spec } => {
-      if spec.forced_size > 0 {
-        el::refuse(e, "a narrow local handed to a `&` parameter");
-        return null;
+      // port: convert.rs (@PLN167 decision 1): a narrow local handed to a `&` parameter holds its field encoding.
+      if el_types::narrow_width(spec) > 0 || spec.forced_size > 0 && spec.forced_size < 8 {
+        vars.vars[v].linked_narrow = true;
       }
     },
     _ => {}

@@ -4329,3 +4329,33 @@ fn leading_port(rest: &str, close: char) -> Option<u32> {
     let after = rest.trim_start()[digits.len()..].trim_start();
     ((4..=5).contains(&digits.len()) && after.starts_with(close)).then(|| digits.parse().ok())?
 }
+
+/// Every `hit-by:` consumer in `.github/LABELS.md`, every matrix job in
+/// `consumer-main-health.yml`, and every `loft-libs-*` repository has a row in
+/// `doc/claude/CONSUMER_REVIEW.md` so no codebase built on loft drops out of the
+/// per-release workaround and drift pass.
+#[test]
+fn consumer_review_census_matches_labels_and_gate() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = match loft::platform::process::harness_command("python3")
+        .arg(root.join("scripts/consumer_review.py"))
+        .arg("--guard")
+        .current_dir(root)
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!(
+                "SKIP consumer_review_census_matches_labels_and_gate: python3 unavailable ({e})"
+            );
+            return;
+        }
+    };
+    assert!(
+        out.status.success(),
+        "consumer-review census drifted:\n{}{}\n\
+         Run `python3 scripts/consumer_review.py --guard` to reproduce.",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}

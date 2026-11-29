@@ -1,0 +1,66 @@
+// @PLN231 probe — PASSES on both backends
+// Probe 61 — 2-hop and 3-hop chained `-> &T` place accessors across struct, scalar, and text.
+struct Cell { v: integer, tag: text }
+struct Row { cells: vector<Cell>, nums: vector<integer>, names: vector<text> }
+struct Grid { rows: vector<Row> }
+
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r] }
+fn cell_mut(self: Row, c: integer) -> &Cell { self.cells[c] }
+fn num_mut(self: Row, c: integer) -> &integer { self.nums[c] }
+fn name_mut(self: Row, c: integer) -> &text { self.names[c] }
+fn val_mut(self: Cell) -> &integer { self.v }
+fn tag_mut(self: Cell) -> &text { self.tag }
+
+fn add_int(x: &integer, d: integer) { x += d; }
+fn add_sfx(s: &text, sfx: text) { s += sfx; }
+
+fn main() {
+  g = Grid {
+    rows: [
+      Row {
+        cells: [Cell { v: 10, tag: "a0" }, Cell { v: 20, tag: "a1" }],
+        nums: [1, 2],
+        names: ["x", "y"]
+      },
+      Row {
+        cells: [Cell { v: 30, tag: "b0" }],
+        nums: [3],
+        names: ["z"]
+      }
+    ]
+  };
+
+  // 2-hop struct + field write
+  g.row_mut(0).cell_mut(1).v += 5;
+  assert(g.rows[0].cells[1].v == 25, "2-hop struct field += failed: {g.rows[0].cells[1].v}");
+
+  // 2-hop whole-struct replacement
+  g.row_mut(1).cell_mut(0) = Cell { v: 77, tag: "b0_new" };
+  assert(g.rows[1].cells[0].v == 77 and g.rows[1].cells[0].tag == "b0_new", "2-hop whole struct write");
+
+  // 2-hop scalar & text direct, compound, & link, and &T arg
+  g.row_mut(0).num_mut(0) = 100;
+  g.row_mut(0).num_mut(1) += 40;
+  add_int(g.row_mut(1).num_mut(0), 7);
+  ln = &g.row_mut(0).num_mut(0);
+  ln += 11;
+  assert(g.rows[0].nums[0] == 111, "2-hop scalar link: {g.rows[0].nums[0]}");
+  assert(g.rows[0].nums[1] == 42, "2-hop scalar +=: {g.rows[0].nums[1]}");
+  assert(g.rows[1].nums[0] == 10, "2-hop scalar &arg: {g.rows[1].nums[0]}");
+
+  g.row_mut(0).name_mut(0) = "hello";
+  g.row_mut(0).name_mut(1) += "_world";
+  add_sfx(g.row_mut(1).name_mut(0), "!");
+  ls = &g.row_mut(0).name_mut(0);
+  ls += "?";
+  assert(g.rows[0].names[0] == "hello?", "2-hop text link: {g.rows[0].names[0]}");
+  assert(g.rows[0].names[1] == "y_world", "2-hop text +=: {g.rows[0].names[1]}");
+  assert(g.rows[1].names[0] == "z!", "2-hop text &arg: {g.rows[1].names[0]}");
+
+  // 3-hop chain -> &Row -> &Cell -> &integer / &text
+  g.row_mut(0).cell_mut(0).val_mut() += 9;
+  g.row_mut(0).cell_mut(0).tag_mut() += "_ok";
+  assert(g.rows[0].cells[0].v == 19, "3-hop int: {g.rows[0].cells[0].v}");
+  assert(g.rows[0].cells[0].tag == "a0_ok", "3-hop text: {g.rows[0].cells[0].tag}");
+  println("probe 61 PASSED");
+}

@@ -1,7 +1,8 @@
 [package]
-name    = "audience_crystal"
-version = "0.1.0"
-loft    = ">=2026.10.0"
+name        = "audience_crystal"
+version     = "0.1.0"
+loft        = ">=2026.10.0"
+description = "Interactive hex-grid crystal segment generator and incremental chunk cache."
 
 [library]
 entry = "src/audience_crystal.loft"

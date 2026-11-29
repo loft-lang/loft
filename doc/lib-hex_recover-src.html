@@ -23,31 +23,31 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>hex_recover source</h1>
 <article>
-<p><a href="lib-hex_recover.html">← hex_recover</a> · <a href="lib-hex_recover-api.html">API reference</a> · version 0.1.7</p>
-<p class="lib-legend">5 file(s), 1407 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-hex_recover.html">← hex_recover</a> · <a href="lib-hex_recover-api.html">API reference</a> · version 0.1.8</p>
+<p class="lib-legend">5 file(s), 1405 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>orient_k</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L40">40</a></td><td>—</td><td><a href="#src-formcensus-loft-L111">111</a></td></tr>
-<tr><td><code>orient_m</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L55">55</a></td><td>—</td><td><a href="#src-formcensus-loft-L112">112</a></td></tr>
-<tr><td><code>field_digest</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L133">133</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#tests-02-worked-examples-loft-L93">93</a> <a href="#tests-02-worked-examples-loft-L100">100</a> <a href="#tests-02-worked-examples-loft-L405">405</a></td></tr>
-<tr><td><code>digest_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L144">144</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L91">91</a> <a href="#tests-02-worked-examples-loft-L93">93</a> <a href="#tests-02-worked-examples-loft-L98">98</a> <a href="#tests-02-worked-examples-loft-L100">100</a> <a href="#tests-02-worked-examples-loft-L405">405</a> … (7 total)</td></tr>
-<tr><td><code>digest_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L152">152</a></td><td>—</td><td><a href="#src-formcensus-loft-L239">239</a> <a href="#src-formcensus-loft-L255">255</a></td></tr>
-<tr><td><code>form_key</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L166">166</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L167">167</a></td></tr>
-<tr><td><code>form_key_noturn</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L177">177</a></td><td><a href="#src-formfit-loft-L185">HXV-002</a></td><td><a href="#tests-02-worked-examples-loft-L168">168</a></td></tr>
-<tr><td><code>count_digest</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L188">188</a></td><td><a href="#src-formfit-loft-L185">HXV-002</a></td><td><a href="#tests-02-worked-examples-loft-L104">104</a> <a href="#tests-02-worked-examples-loft-L145">145</a></td></tr>
-<tr><td><code>turns_cyclic_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L198">198</a></td><td><a href="#tests-02-worked-examples-loft-L358">HXV-006</a></td><td><a href="#src-formcensus-loft-L331">331</a> <a href="#tests-02-worked-examples-loft-L368">368</a> <a href="#tests-02-worked-examples-loft-L370">370</a> <a href="#tests-02-worked-examples-loft-L372">372</a> <a href="#tests-02-worked-examples-loft-L376">376</a> <a href="#tests-02-worked-examples-loft-L378">378</a> … (7 total)</td></tr>
-<tr><td><code>field_exact</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L227">227</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#src-formcensus-loft-L239">239</a> <a href="#tests-02-worked-examples-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L90">90</a></td></tr>
-<tr><td><code>field_exact_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L239">239</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L83">83</a> <a href="#tests-02-worked-examples-loft-L84">84</a></td></tr>
-<tr><td><code>field_norm</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L251">251</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#src-formcensus-loft-L255">255</a> <a href="#src-formfit-loft-L144">144</a> <a href="#src-formfit-loft-L152">152</a> <a href="#src-formfit-loft-L430">430</a> <a href="#tests-02-worked-examples-loft-L91">91</a> <a href="#tests-02-worked-examples-loft-L92">92</a> … (12 total)</td></tr>
-<tr><td><code>field_norm_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L255">255</a></td><td>—</td><td><a href="#src-formfit-loft-L203">203</a> <a href="#src-formfit-loft-L224">224</a> <a href="#src-formfit-loft-L244">244</a></td></tr>
-<tr><td><code>form_maxlen</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L267">267</a></td><td>—</td><td><a href="#src-formcensus-loft-L312">312</a> <a href="#tests-02-worked-examples-loft-L499">499</a></td></tr>
-<tr><td><code>forms_upto</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L276">276</a></td><td><a href="#tests-02-worked-examples-loft-L462">HXV-009</a></td><td><a href="#src-formcensus-loft-L308">308</a> <a href="#src-formfit-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L162">162</a> <a href="#tests-02-worked-examples-loft-L476">476</a> <a href="#tests-02-worked-examples-loft-L477">477</a> <a href="#tests-02-worked-examples-loft-L478">478</a></td></tr>
-<tr><td><code>forms_at_level</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L307">307</a></td><td><a href="#tests-02-worked-examples-loft-L462">HXV-009</a></td><td><a href="#tests-02-worked-examples-loft-L481">481</a> <a href="#tests-02-worked-examples-loft-L482">482</a> <a href="#tests-02-worked-examples-loft-L483">483</a> <a href="#tests-02-worked-examples-loft-L484">484</a> <a href="#tests-02-worked-examples-loft-L485">485</a> <a href="#tests-02-worked-examples-loft-L504">504</a> … (7 total)</td></tr>
-<tr><td><code>turns_reverse_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L325">325</a></td><td><a href="#tests-02-worked-examples-loft-L382">HXV-007</a></td><td><a href="#tests-02-worked-examples-loft-L402">402</a> <a href="#tests-02-worked-examples-loft-L411">411</a> <a href="#tests-02-worked-examples-loft-L413">413</a></td></tr>
-<tr><td><code>forms_sides</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L350">350</a></td><td>—</td><td><a href="#src-formcensus-loft-L396">396</a></td></tr>
-<tr><td><code>forms_a3</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L393">393</a></td><td>—</td><td><a href="#src-formfit-loft-L90">90</a></td></tr>
+<tr><td><code>orient_k</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L40">40</a></td><td>—</td><td><a href="#src-formcensus-loft-L107">107</a></td></tr>
+<tr><td><code>orient_m</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L55">55</a></td><td>—</td><td><a href="#src-formcensus-loft-L108">108</a></td></tr>
+<tr><td><code>field_digest</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L130">130</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#tests-02-worked-examples-loft-L93">93</a> <a href="#tests-02-worked-examples-loft-L100">100</a> <a href="#tests-02-worked-examples-loft-L405">405</a></td></tr>
+<tr><td><code>digest_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L141">141</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L91">91</a> <a href="#tests-02-worked-examples-loft-L93">93</a> <a href="#tests-02-worked-examples-loft-L98">98</a> <a href="#tests-02-worked-examples-loft-L100">100</a> <a href="#tests-02-worked-examples-loft-L405">405</a> … (7 total)</td></tr>
+<tr><td><code>digest_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L149">149</a></td><td>—</td><td><a href="#src-formcensus-loft-L237">237</a> <a href="#src-formcensus-loft-L253">253</a></td></tr>
+<tr><td><code>form_key</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L163">163</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L167">167</a></td></tr>
+<tr><td><code>form_key_noturn</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L174">174</a></td><td><a href="#src-formfit-loft-L185">HXV-002</a></td><td><a href="#tests-02-worked-examples-loft-L168">168</a></td></tr>
+<tr><td><code>count_digest</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L185">185</a></td><td><a href="#src-formfit-loft-L185">HXV-002</a></td><td><a href="#tests-02-worked-examples-loft-L104">104</a> <a href="#tests-02-worked-examples-loft-L145">145</a></td></tr>
+<tr><td><code>turns_cyclic_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L195">195</a></td><td><a href="#tests-02-worked-examples-loft-L358">HXV-006</a></td><td><a href="#src-formcensus-loft-L329">329</a> <a href="#tests-02-worked-examples-loft-L368">368</a> <a href="#tests-02-worked-examples-loft-L370">370</a> <a href="#tests-02-worked-examples-loft-L372">372</a> <a href="#tests-02-worked-examples-loft-L376">376</a> <a href="#tests-02-worked-examples-loft-L378">378</a> … (7 total)</td></tr>
+<tr><td><code>field_exact</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L224">224</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#src-formcensus-loft-L237">237</a> <a href="#tests-02-worked-examples-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L90">90</a></td></tr>
+<tr><td><code>field_exact_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L237">237</a></td><td>—</td><td><a href="#tests-02-worked-examples-loft-L83">83</a> <a href="#tests-02-worked-examples-loft-L84">84</a></td></tr>
+<tr><td><code>field_norm</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L249">249</a></td><td><a href="#tests-02-worked-examples-loft-L63">HXV-001</a></td><td><a href="#src-formcensus-loft-L253">253</a> <a href="#src-formfit-loft-L144">144</a> <a href="#src-formfit-loft-L152">152</a> <a href="#src-formfit-loft-L430">430</a> <a href="#tests-02-worked-examples-loft-L91">91</a> <a href="#tests-02-worked-examples-loft-L92">92</a> … (12 total)</td></tr>
+<tr><td><code>field_norm_text</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L253">253</a></td><td>—</td><td><a href="#src-formfit-loft-L203">203</a> <a href="#src-formfit-loft-L224">224</a> <a href="#src-formfit-loft-L244">244</a></td></tr>
+<tr><td><code>form_maxlen</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L265">265</a></td><td>—</td><td><a href="#src-formcensus-loft-L310">310</a> <a href="#tests-02-worked-examples-loft-L499">499</a></td></tr>
+<tr><td><code>forms_upto</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L274">274</a></td><td><a href="#tests-02-worked-examples-loft-L462">HXV-009</a></td><td><a href="#src-formcensus-loft-L306">306</a> <a href="#src-formfit-loft-L89">89</a> <a href="#tests-02-worked-examples-loft-L162">162</a> <a href="#tests-02-worked-examples-loft-L476">476</a> <a href="#tests-02-worked-examples-loft-L477">477</a> <a href="#tests-02-worked-examples-loft-L478">478</a></td></tr>
+<tr><td><code>forms_at_level</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L305">305</a></td><td><a href="#tests-02-worked-examples-loft-L462">HXV-009</a></td><td><a href="#tests-02-worked-examples-loft-L481">481</a> <a href="#tests-02-worked-examples-loft-L482">482</a> <a href="#tests-02-worked-examples-loft-L483">483</a> <a href="#tests-02-worked-examples-loft-L484">484</a> <a href="#tests-02-worked-examples-loft-L485">485</a> <a href="#tests-02-worked-examples-loft-L504">504</a> … (7 total)</td></tr>
+<tr><td><code>turns_reverse_eq</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L323">323</a></td><td><a href="#tests-02-worked-examples-loft-L382">HXV-007</a></td><td><a href="#tests-02-worked-examples-loft-L402">402</a> <a href="#tests-02-worked-examples-loft-L411">411</a> <a href="#tests-02-worked-examples-loft-L413">413</a></td></tr>
+<tr><td><code>forms_sides</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L348">348</a></td><td>—</td><td><a href="#src-formcensus-loft-L394">394</a></td></tr>
+<tr><td><code>forms_a3</code> <span class="search-kind">fn</span></td><td><a href="#src-formcensus-loft-L391">391</a></td><td>—</td><td><a href="#src-formfit-loft-L90">90</a></td></tr>
 <tr><td><code>fit_chunk</code> <span class="search-kind">fn</span></td><td><a href="#src-formfit-loft-L38">38</a></td><td><a href="#tests-02-worked-examples-loft-L187">HXV-003</a></td><td><a href="#src-formfit-loft-L150">150</a> <a href="#src-formfit-loft-L221">221</a> <a href="#src-formfit-loft-L428">428</a> <a href="#tests-02-worked-examples-loft-L143">143</a> <a href="#tests-02-worked-examples-loft-L259">259</a></td></tr>
 <tr><td><code>REGIME_R1</code> <span class="search-kind">const</span></td><td><a href="#src-formfit-loft-L62">62</a></td><td>—</td><td><a href="#src-formfit-loft-L69">69</a> <a href="#src-formfit-loft-L161">161</a> <a href="#src-formfit-loft-L173">173</a> <a href="#src-formfit-loft-L181">181</a> <a href="#src-formfit-loft-L246">246</a> <a href="#src-formfit-loft-L256">256</a> … (18 total)</td></tr>
 <tr><td><code>REGIME_R2</code> <span class="search-kind">const</span></td><td><a href="#src-formfit-loft-L63">63</a></td><td>—</td><td><a href="#src-formfit-loft-L69">69</a> <a href="#src-formfit-loft-L166">166</a> <a href="#src-formfit-loft-L392">392</a> <a href="#src-formfit-loft-L413">413</a> <a href="#src-formfit-loft-L424">424</a> <a href="#src-formfit-loft-L434">434</a> … (11 total)</td></tr>
@@ -139,338 +139,336 @@
 <span id="src-formcensus-loft-L66">}</span>
 <span id="src-formcensus-loft-L67"></span>
 <span id="src-formcensus-loft-L68"><span class="cm">// Insertion sort on integers — the cell counts here are tens, and a sort that is obviously</span></span>
-<span id="src-formcensus-loft-L69"><span class="cm">// correct beats a fast one. (Scalars only: loft's #338 in-place struct swap does not apply.)</span></span>
-<span id="src-formcensus-loft-L70"><span class="kw">fn</span> <span class="fn-call">sort_keys</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
-<span id="src-formcensus-loft-L71">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L72">  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(v) {</span>
-<span id="src-formcensus-loft-L73">    x = v[si] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L74">    out += [x];</span>
-<span id="src-formcensus-loft-L75">    pos = <span class="bi"><a href="stdlib-text.html">len</a></span>(out) - <span class="nm">1</span>;</span>
-<span id="src-formcensus-loft-L76">    while pos &gt; <span class="nm">0</span> &amp;&amp; (out[pos - <span class="nm">1</span>] ?? <span class="nm">0</span>) &gt; (out[pos] ?? <span class="nm">0</span>) {</span>
-<span id="src-formcensus-loft-L77">      tmp = out[pos - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L78">      out[pos - <span class="nm">1</span>] = out[pos] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L79">      out[pos] = tmp;</span>
-<span id="src-formcensus-loft-L80">      pos = pos - <span class="nm">1</span>;</span>
-<span id="src-formcensus-loft-L81">    }</span>
-<span id="src-formcensus-loft-L82">  }</span>
-<span id="src-formcensus-loft-L83">  out</span>
-<span id="src-formcensus-loft-L84">}</span>
-<span id="src-formcensus-loft-L85"></span>
-<span id="src-formcensus-loft-L86"><span class="cm">// Lexicographic order on two sorted key vectors — shorter is smaller on a common prefix.</span></span>
-<span id="src-formcensus-loft-L87"><span class="kw">fn</span> <span class="fn-call">vec_less</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formcensus-loft-L88">  na = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
-<span id="src-formcensus-loft-L89">  nb2 = <span class="bi"><a href="stdlib-text.html">len</a></span>(b);</span>
-<span id="src-formcensus-loft-L90">  lim = <span class="kw">if</span> na &lt; nb2 { na } <span class="kw">else</span> { nb2 };</span>
-<span id="src-formcensus-loft-L91">  <span class="kw">for</span> li <span class="kw">in</span> <span class="nm">0..l</span>im {</span>
-<span id="src-formcensus-loft-L92">    av = a[li] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L93">    bv = b[li] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L94">    <span class="kw">if</span> av &lt; bv { <span class="kw">return</span> <span class="kw">true</span>; }</span>
-<span id="src-formcensus-loft-L95">    <span class="kw">if</span> av &gt; bv { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formcensus-loft-L96">  }</span>
-<span id="src-formcensus-loft-L97">  na &lt; nb2</span>
-<span id="src-formcensus-loft-L98">}</span>
-<span id="src-formcensus-loft-L99"></span>
-<span id="src-formcensus-loft-L100"><span class="cm">// The cell set under orientation `o`, translated so its bounding-box corner sits at the origin,</span></span>
-<span id="src-formcensus-loft-L101"><span class="cm">// as a SORTED key vector. Translation normalisation makes the digest position-free; sorting makes</span></span>
-<span id="src-formcensus-loft-L102"><span class="cm">// it independent of the scan order the cells happened to be found in.</span></span>
-<span id="src-formcensus-loft-L103"><span class="kw">fn</span> <span class="fn-call">oriented_keys</span>(cells: <span class="en">HexSet</span>, o: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
-<span id="src-formcensus-loft-L104">  ks: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L105">  ms: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L106">  <span class="kw">for</span> gr <span class="kw">in</span> <span class="fn-call">hexset_r0</span>(cells)..<span class="fn-call">hexset_r0</span>(cells) + <span class="fn-call">hexset_h</span>(cells) {</span>
-<span id="src-formcensus-loft-L107">    <span class="kw">for</span> gq <span class="kw">in</span> <span class="fn-call">hexset_q0</span>(cells)..<span class="fn-call">hexset_q0</span>(cells) + <span class="fn-call">hexset_w</span>(cells) {</span>
-<span id="src-formcensus-loft-L108">      <span class="kw">if</span> <span class="fn-call">hexset_get</span>(cells, gq, gr) {</span>
-<span id="src-formcensus-loft-L109">        rk = <span class="fn-call">lattice_k</span>(gq, gr);</span>
-<span id="src-formcensus-loft-L110">        rm = <span class="fn-call">lattice_m</span>(gq, gr);</span>
-<span id="src-formcensus-loft-L111">        ks += [<span class="fn-call">orient_k</span>(rk, rm, o)];</span>
-<span id="src-formcensus-loft-L112">        ms += [<span class="fn-call">orient_m</span>(rk, rm, o)];</span>
-<span id="src-formcensus-loft-L113">      }</span>
-<span id="src-formcensus-loft-L114">    }</span>
-<span id="src-formcensus-loft-L115">  }</span>
-<span id="src-formcensus-loft-L116">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(ks);</span>
-<span id="src-formcensus-loft-L117">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> ks; }</span>
-<span id="src-formcensus-loft-L118">  mink = ks[<span class="nm">0</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L119">  minm = ms[<span class="nm">0</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L120">  <span class="kw">for</span> mi <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-formcensus-loft-L121">    <span class="kw">if</span> (ks[mi] ?? <span class="nm">0</span>) &lt; mink { mink = ks[mi] ?? <span class="nm">0</span>; }</span>
-<span id="src-formcensus-loft-L122">    <span class="kw">if</span> (ms[mi] ?? <span class="nm">0</span>) &lt; minm { minm = ms[mi] ?? <span class="nm">0</span>; }</span>
-<span id="src-formcensus-loft-L123">  }</span>
-<span id="src-formcensus-loft-L124">  raw: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L125">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">0..</span>n { raw += [<span class="fn-call">ckey</span>((ks[ri] ?? <span class="nm">0</span>) - mink, (ms[ri] ?? <span class="nm">0</span>) - minm)]; }</span>
-<span id="src-formcensus-loft-L126">  <span class="fn-call">sort_keys</span>(raw)</span>
-<span id="src-formcensus-loft-L127">}</span>
-<span id="src-formcensus-loft-L128"></span>
-<span id="src-formcensus-loft-L129"><span class="cm">// THE DIGEST: the lexicographically smallest of the 12 oriented, translated, sorted key vectors.</span></span>
-<span id="src-formcensus-loft-L130"><span class="cm">// Two cell sets have the same digest **iff** one is an orientation-image of the other — which is</span></span>
-<span id="src-formcensus-loft-L131"><span class="cm">// exactly "the same stencil", and makes law I visible from the census side.</span></span>
-<span id="src-formcensus-loft-L132"><span class="cm">// Example: @HXV-001</span></span>
-<span id="src-formcensus-loft-L133"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_digest</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
-<span id="src-formcensus-loft-L134">  best = <span class="fn-call">oriented_keys</span>(cells, <span class="nm">0</span>);</span>
-<span id="src-formcensus-loft-L135">  <span class="kw">for</span> di <span class="kw">in</span> <span class="nm">1..12</span> {</span>
-<span id="src-formcensus-loft-L136">    cand = <span class="fn-call">oriented_keys</span>(cells, di);</span>
-<span id="src-formcensus-loft-L137">    <span class="kw">if</span> <span class="fn-call">vec_less</span>(cand, best) { best = cand; }</span>
-<span id="src-formcensus-loft-L138">  }</span>
-<span id="src-formcensus-loft-L139">  best</span>
-<span id="src-formcensus-loft-L140">}</span>
-<span id="src-formcensus-loft-L141"></span>
-<span id="src-formcensus-loft-L142"><span class="cm">// Are two digests the same?  Compares the shape rather than its spelling, which is what</span></span>
-<span id="src-formcensus-loft-L143"><span class="cm">// makes a digest usable as an identity.</span></span>
-<span id="src-formcensus-loft-L144"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">digest_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formcensus-loft-L145">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formcensus-loft-L146">  <span class="kw">for</span> ei <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(a) { <span class="kw">if</span> (a[ei] ?? <span class="nm">0</span>) != (b[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; } }</span>
-<span id="src-formcensus-loft-L147">  <span class="kw">true</span></span>
-<span id="src-formcensus-loft-L148">}</span>
-<span id="src-formcensus-loft-L149"></span>
-<span id="src-formcensus-loft-L150"><span class="cm">// A digest as text, for a key, a log line or a diff.  The rendering is stable, so two runs</span></span>
-<span id="src-formcensus-loft-L151"><span class="cm">// that found the same shape write the same string.</span></span>
-<span id="src-formcensus-loft-L152"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">digest_text</span>(d: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-formcensus-loft-L153">  s = <span class="st">""</span>;</span>
-<span id="src-formcensus-loft-L154">  <span class="kw">for</span> ti <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(d) {</span>
-<span id="src-formcensus-loft-L155">    <span class="kw">if</span> ti &gt; <span class="nm">0</span> { s = s + <span class="st">"."</span>; }</span>
-<span id="src-formcensus-loft-L156">    s = s + <span class="st">"{d[ti] ?? 0}"</span>;</span>
-<span id="src-formcensus-loft-L157">  }</span>
-<span id="src-formcensus-loft-L158">  s</span>
-<span id="src-formcensus-loft-L159">}</span>
-<span id="src-formcensus-loft-L160"></span>
-<span id="src-formcensus-loft-L161"><span class="cm">// ── the form's own identity, and the DEGRADED key the control needs ────────</span></span>
-<span id="src-formcensus-loft-L162"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L163"><span class="cm">// A collision is two forms with DIFFERENT identities that draw the SAME field. The identity is the</span></span>
-<span id="src-formcensus-loft-L164"><span class="cm">// form as written; `form_key_noturn` drops the turn sequence from it, which is the control</span></span>
-<span id="src-formcensus-loft-L165"><span class="cm">// `DESIGN.md` §9 names — a key that cannot see corners makes distinct shapes look like one form.</span></span>
-<span id="src-formcensus-loft-L166"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_key</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-formcensus-loft-L167">  s = <span class="st">"h{f.fm_h0}|"</span>;</span>
-<span id="src-formcensus-loft-L168">  lens = f.fm_len;</span>
-<span id="src-formcensus-loft-L169">  turns = f.fm_turn;</span>
-<span id="src-formcensus-loft-L170">  <span class="kw">for</span> ki <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { s = s + <span class="st">"{lens[ki] ?? 0},"</span>; }</span>
-<span id="src-formcensus-loft-L171">  s = s + <span class="st">"|"</span>;</span>
-<span id="src-formcensus-loft-L172">  <span class="kw">for</span> kj <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(turns) { s = s + <span class="st">"{turns[kj] ?? 0},"</span>; }</span>
-<span id="src-formcensus-loft-L173">  s</span>
-<span id="src-formcensus-loft-L174">}</span>
-<span id="src-formcensus-loft-L175"></span>
-<span id="src-formcensus-loft-L176"><span class="cm">// Example: @HXV-002</span></span>
-<span id="src-formcensus-loft-L177"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_key_noturn</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-formcensus-loft-L178">  s = <span class="st">"h{f.fm_h0}|"</span>;</span>
-<span id="src-formcensus-loft-L179">  lens = f.fm_len;</span>
-<span id="src-formcensus-loft-L180">  <span class="kw">for</span> kl <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { s = s + <span class="st">"{lens[kl] ?? 0},"</span>; }</span>
-<span id="src-formcensus-loft-L181">  s</span>
-<span id="src-formcensus-loft-L182">}</span>
-<span id="src-formcensus-loft-L183"></span>
-<span id="src-formcensus-loft-L184"><span class="cm">// The DEGRADED digest for the second control: cell COUNT alone. A census keyed on a summary</span></span>
-<span id="src-formcensus-loft-L185"><span class="cm">// instead of the shape collides immediately — both level-1 triangle classes have 3 cells — which</span></span>
-<span id="src-formcensus-loft-L186"><span class="cm">// is what proves the real digest is carrying the weight.</span></span>
-<span id="src-formcensus-loft-L187"><span class="cm">// Example: @HXV-002</span></span>
-<span id="src-formcensus-loft-L188"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">count_digest</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="fn-call">hexset_count</span>(cells) }</span>
-<span id="src-formcensus-loft-L189"></span>
-<span id="src-formcensus-loft-L190"><span class="cm">// Are two turn sequences the SAME CLOSED CYCLE, written from a different corner?</span></span>
-<span id="src-formcensus-loft-L191"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L192"><span class="cm">// A cycle has no distinguished first corner: `[2,5,5]`, `[5,5,2]` and `[5,2,5]` are one shape</span></span>
-<span id="src-formcensus-loft-L193"><span class="cm">// walked from three different starting points.  The enumeration cannot know that — it sweeps</span></span>
-<span id="src-formcensus-loft-L194"><span class="cm">// (h0, turns) — so the census MUST, or it reports a stencil as several and its collisions as law F</span></span>
-<span id="src-formcensus-loft-L195"><span class="cm">// failures.  This is the census discovering a requirement on the canonical text (S6): fixing the</span></span>
-<span id="src-formcensus-loft-L196"><span class="cm">// winding (C3) is not enough, the starting CORNER has to be fixed too.</span></span>
-<span id="src-formcensus-loft-L197"><span class="cm">// Example: @HXV-006</span></span>
-<span id="src-formcensus-loft-L198"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">turns_cyclic_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formcensus-loft-L199">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
-<span id="src-formcensus-loft-L200">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(b) != n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formcensus-loft-L201">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> <span class="kw">true</span>; }</span>
-<span id="src-formcensus-loft-L202">  <span class="kw">for</span> cs <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-formcensus-loft-L203">    same = <span class="kw">true</span>;</span>
-<span id="src-formcensus-loft-L204">    <span class="kw">for</span> ci <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-formcensus-loft-L205">      <span class="kw">if</span> (a[(ci + cs) % n] ?? <span class="nm">0</span>) != (b[ci] ?? <span class="nm">0</span>) { same = <span class="kw">false</span>; }</span>
-<span id="src-formcensus-loft-L206">    }</span>
-<span id="src-formcensus-loft-L207">    <span class="kw">if</span> same { <span class="kw">return</span> <span class="kw">true</span>; }</span>
-<span id="src-formcensus-loft-L208">  }</span>
-<span id="src-formcensus-loft-L209">  <span class="kw">false</span></span>
-<span id="src-formcensus-loft-L210">}</span>
-<span id="src-formcensus-loft-L211"></span>
-<span id="src-formcensus-loft-L212"><span class="cm">// ── THE FAITHFUL DIGEST — a different question, and it must be a different function ─</span></span>
+<span id="src-formcensus-loft-L69"><span class="cm">// correct beats a fast one.</span></span>
+<span id="src-formcensus-loft-L70"><span class="kw">fn</span> <span class="fn-call">sort_keys</span>(v: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {</span>
+<span id="src-formcensus-loft-L71">  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">1..l</span><span class="fn-call">en</span>(v) {</span>
+<span id="src-formcensus-loft-L72">    pos = si;</span>
+<span id="src-formcensus-loft-L73">    while pos &gt; <span class="nm">0</span> &amp;&amp; (v[pos - <span class="nm">1</span>] ?? <span class="nm">0</span>) &gt; (v[pos] ?? <span class="nm">0</span>) {</span>
+<span id="src-formcensus-loft-L74">      tmp = v[pos - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L75">      v[pos - <span class="nm">1</span>] = v[pos] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L76">      v[pos] = tmp;</span>
+<span id="src-formcensus-loft-L77">      pos = pos - <span class="nm">1</span>;</span>
+<span id="src-formcensus-loft-L78">    }</span>
+<span id="src-formcensus-loft-L79">  }</span>
+<span id="src-formcensus-loft-L80">}</span>
+<span id="src-formcensus-loft-L81"></span>
+<span id="src-formcensus-loft-L82"><span class="cm">// Lexicographic order on two sorted key vectors — shorter is smaller on a common prefix.</span></span>
+<span id="src-formcensus-loft-L83"><span class="kw">fn</span> <span class="fn-call">vec_less</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formcensus-loft-L84">  na = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
+<span id="src-formcensus-loft-L85">  nb2 = <span class="bi"><a href="stdlib-text.html">len</a></span>(b);</span>
+<span id="src-formcensus-loft-L86">  lim = <span class="kw">if</span> na &lt; nb2 { na } <span class="kw">else</span> { nb2 };</span>
+<span id="src-formcensus-loft-L87">  <span class="kw">for</span> li <span class="kw">in</span> <span class="nm">0..l</span>im {</span>
+<span id="src-formcensus-loft-L88">    av = a[li] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L89">    bv = b[li] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L90">    <span class="kw">if</span> av &lt; bv { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-formcensus-loft-L91">    <span class="kw">if</span> av &gt; bv { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formcensus-loft-L92">  }</span>
+<span id="src-formcensus-loft-L93">  na &lt; nb2</span>
+<span id="src-formcensus-loft-L94">}</span>
+<span id="src-formcensus-loft-L95"></span>
+<span id="src-formcensus-loft-L96"><span class="cm">// The cell set under orientation `o`, translated so its bounding-box corner sits at the origin,</span></span>
+<span id="src-formcensus-loft-L97"><span class="cm">// as a SORTED key vector. Translation normalisation makes the digest position-free; sorting makes</span></span>
+<span id="src-formcensus-loft-L98"><span class="cm">// it independent of the scan order the cells happened to be found in.</span></span>
+<span id="src-formcensus-loft-L99"><span class="kw">fn</span> <span class="fn-call">oriented_keys</span>(cells: <span class="en">HexSet</span>, o: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
+<span id="src-formcensus-loft-L100">  ks: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L101">  ms: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L102">  <span class="kw">for</span> gr <span class="kw">in</span> <span class="fn-call">hexset_r0</span>(cells)..<span class="fn-call">hexset_r0</span>(cells) + <span class="fn-call">hexset_h</span>(cells) {</span>
+<span id="src-formcensus-loft-L103">    <span class="kw">for</span> gq <span class="kw">in</span> <span class="fn-call">hexset_q0</span>(cells)..<span class="fn-call">hexset_q0</span>(cells) + <span class="fn-call">hexset_w</span>(cells) {</span>
+<span id="src-formcensus-loft-L104">      <span class="kw">if</span> <span class="fn-call">hexset_get</span>(cells, gq, gr) {</span>
+<span id="src-formcensus-loft-L105">        rk = <span class="fn-call">lattice_k</span>(gq, gr);</span>
+<span id="src-formcensus-loft-L106">        rm = <span class="fn-call">lattice_m</span>(gq, gr);</span>
+<span id="src-formcensus-loft-L107">        ks += [<span class="fn-call">orient_k</span>(rk, rm, o)];</span>
+<span id="src-formcensus-loft-L108">        ms += [<span class="fn-call">orient_m</span>(rk, rm, o)];</span>
+<span id="src-formcensus-loft-L109">      }</span>
+<span id="src-formcensus-loft-L110">    }</span>
+<span id="src-formcensus-loft-L111">  }</span>
+<span id="src-formcensus-loft-L112">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(ks);</span>
+<span id="src-formcensus-loft-L113">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> ks; }</span>
+<span id="src-formcensus-loft-L114">  mink = ks[<span class="nm">0</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L115">  minm = ms[<span class="nm">0</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L116">  <span class="kw">for</span> mi <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-formcensus-loft-L117">    <span class="kw">if</span> (ks[mi] ?? <span class="nm">0</span>) &lt; mink { mink = ks[mi] ?? <span class="nm">0</span>; }</span>
+<span id="src-formcensus-loft-L118">    <span class="kw">if</span> (ms[mi] ?? <span class="nm">0</span>) &lt; minm { minm = ms[mi] ?? <span class="nm">0</span>; }</span>
+<span id="src-formcensus-loft-L119">  }</span>
+<span id="src-formcensus-loft-L120">  raw: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L121">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">0..</span>n { raw += [<span class="fn-call">ckey</span>((ks[ri] ?? <span class="nm">0</span>) - mink, (ms[ri] ?? <span class="nm">0</span>) - minm)]; }</span>
+<span id="src-formcensus-loft-L122">  <span class="fn-call">sort_keys</span>(raw);</span>
+<span id="src-formcensus-loft-L123">  raw</span>
+<span id="src-formcensus-loft-L124">}</span>
+<span id="src-formcensus-loft-L125"></span>
+<span id="src-formcensus-loft-L126"><span class="cm">// THE DIGEST: the lexicographically smallest of the 12 oriented, translated, sorted key vectors.</span></span>
+<span id="src-formcensus-loft-L127"><span class="cm">// Two cell sets have the same digest **iff** one is an orientation-image of the other — which is</span></span>
+<span id="src-formcensus-loft-L128"><span class="cm">// exactly "the same stencil", and makes law I visible from the census side.</span></span>
+<span id="src-formcensus-loft-L129"><span class="cm">// Example: @HXV-001</span></span>
+<span id="src-formcensus-loft-L130"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_digest</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
+<span id="src-formcensus-loft-L131">  best = <span class="fn-call">oriented_keys</span>(cells, <span class="nm">0</span>);</span>
+<span id="src-formcensus-loft-L132">  <span class="kw">for</span> di <span class="kw">in</span> <span class="nm">1..12</span> {</span>
+<span id="src-formcensus-loft-L133">    cand = <span class="fn-call">oriented_keys</span>(cells, di);</span>
+<span id="src-formcensus-loft-L134">    <span class="kw">if</span> <span class="fn-call">vec_less</span>(cand, best) { best = cand; }</span>
+<span id="src-formcensus-loft-L135">  }</span>
+<span id="src-formcensus-loft-L136">  best</span>
+<span id="src-formcensus-loft-L137">}</span>
+<span id="src-formcensus-loft-L138"></span>
+<span id="src-formcensus-loft-L139"><span class="cm">// Are two digests the same?  Compares the shape rather than its spelling, which is what</span></span>
+<span id="src-formcensus-loft-L140"><span class="cm">// makes a digest usable as an identity.</span></span>
+<span id="src-formcensus-loft-L141"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">digest_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formcensus-loft-L142">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(a) != <span class="bi"><a href="stdlib-text.html">len</a></span>(b) { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formcensus-loft-L143">  <span class="kw">for</span> ei <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(a) { <span class="kw">if</span> (a[ei] ?? <span class="nm">0</span>) != (b[ei] ?? <span class="nm">0</span>) { <span class="kw">return</span> <span class="kw">false</span>; } }</span>
+<span id="src-formcensus-loft-L144">  <span class="kw">true</span></span>
+<span id="src-formcensus-loft-L145">}</span>
+<span id="src-formcensus-loft-L146"></span>
+<span id="src-formcensus-loft-L147"><span class="cm">// A digest as text, for a key, a log line or a diff.  The rendering is stable, so two runs</span></span>
+<span id="src-formcensus-loft-L148"><span class="cm">// that found the same shape write the same string.</span></span>
+<span id="src-formcensus-loft-L149"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">digest_text</span>(d: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-formcensus-loft-L150">  s = <span class="st">""</span>;</span>
+<span id="src-formcensus-loft-L151">  <span class="kw">for</span> ti <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(d) {</span>
+<span id="src-formcensus-loft-L152">    <span class="kw">if</span> ti &gt; <span class="nm">0</span> { s = s + <span class="st">"."</span>; }</span>
+<span id="src-formcensus-loft-L153">    s = s + <span class="st">"{d[ti] ?? 0}"</span>;</span>
+<span id="src-formcensus-loft-L154">  }</span>
+<span id="src-formcensus-loft-L155">  s</span>
+<span id="src-formcensus-loft-L156">}</span>
+<span id="src-formcensus-loft-L157"></span>
+<span id="src-formcensus-loft-L158"><span class="cm">// ── the form's own identity, and the DEGRADED key the control needs ────────</span></span>
+<span id="src-formcensus-loft-L159"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L160"><span class="cm">// A collision is two forms with DIFFERENT identities that draw the SAME field. The identity is the</span></span>
+<span id="src-formcensus-loft-L161"><span class="cm">// form as written; `form_key_noturn` drops the turn sequence from it, which is the control</span></span>
+<span id="src-formcensus-loft-L162"><span class="cm">// `DESIGN.md` §9 names — a key that cannot see corners makes distinct shapes look like one form.</span></span>
+<span id="src-formcensus-loft-L163"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_key</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-formcensus-loft-L164">  s = <span class="st">"h{f.fm_h0}|"</span>;</span>
+<span id="src-formcensus-loft-L165">  lens = f.fm_len;</span>
+<span id="src-formcensus-loft-L166">  turns = f.fm_turn;</span>
+<span id="src-formcensus-loft-L167">  <span class="kw">for</span> ki <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { s = s + <span class="st">"{lens[ki] ?? 0},"</span>; }</span>
+<span id="src-formcensus-loft-L168">  s = s + <span class="st">"|"</span>;</span>
+<span id="src-formcensus-loft-L169">  <span class="kw">for</span> kj <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(turns) { s = s + <span class="st">"{turns[kj] ?? 0},"</span>; }</span>
+<span id="src-formcensus-loft-L170">  s</span>
+<span id="src-formcensus-loft-L171">}</span>
+<span id="src-formcensus-loft-L172"></span>
+<span id="src-formcensus-loft-L173"><span class="cm">// Example: @HXV-002</span></span>
+<span id="src-formcensus-loft-L174"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_key_noturn</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-formcensus-loft-L175">  s = <span class="st">"h{f.fm_h0}|"</span>;</span>
+<span id="src-formcensus-loft-L176">  lens = f.fm_len;</span>
+<span id="src-formcensus-loft-L177">  <span class="kw">for</span> kl <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { s = s + <span class="st">"{lens[kl] ?? 0},"</span>; }</span>
+<span id="src-formcensus-loft-L178">  s</span>
+<span id="src-formcensus-loft-L179">}</span>
+<span id="src-formcensus-loft-L180"></span>
+<span id="src-formcensus-loft-L181"><span class="cm">// The DEGRADED digest for the second control: cell COUNT alone. A census keyed on a summary</span></span>
+<span id="src-formcensus-loft-L182"><span class="cm">// instead of the shape collides immediately — both level-1 triangle classes have 3 cells — which</span></span>
+<span id="src-formcensus-loft-L183"><span class="cm">// is what proves the real digest is carrying the weight.</span></span>
+<span id="src-formcensus-loft-L184"><span class="cm">// Example: @HXV-002</span></span>
+<span id="src-formcensus-loft-L185"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">count_digest</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="fn-call">hexset_count</span>(cells) }</span>
+<span id="src-formcensus-loft-L186"></span>
+<span id="src-formcensus-loft-L187"><span class="cm">// Are two turn sequences the SAME CLOSED CYCLE, written from a different corner?</span></span>
+<span id="src-formcensus-loft-L188"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L189"><span class="cm">// A cycle has no distinguished first corner: `[2,5,5]`, `[5,5,2]` and `[5,2,5]` are one shape</span></span>
+<span id="src-formcensus-loft-L190"><span class="cm">// walked from three different starting points.  The enumeration cannot know that — it sweeps</span></span>
+<span id="src-formcensus-loft-L191"><span class="cm">// (h0, turns) — so the census MUST, or it reports a stencil as several and its collisions as law F</span></span>
+<span id="src-formcensus-loft-L192"><span class="cm">// failures.  This is the census discovering a requirement on the canonical text (S6): fixing the</span></span>
+<span id="src-formcensus-loft-L193"><span class="cm">// winding (C3) is not enough, the starting CORNER has to be fixed too.</span></span>
+<span id="src-formcensus-loft-L194"><span class="cm">// Example: @HXV-006</span></span>
+<span id="src-formcensus-loft-L195"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">turns_cyclic_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formcensus-loft-L196">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
+<span id="src-formcensus-loft-L197">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(b) != n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formcensus-loft-L198">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-formcensus-loft-L199">  <span class="kw">for</span> cs <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-formcensus-loft-L200">    same = <span class="kw">true</span>;</span>
+<span id="src-formcensus-loft-L201">    <span class="kw">for</span> ci <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-formcensus-loft-L202">      <span class="kw">if</span> (a[(ci + cs) % n] ?? <span class="nm">0</span>) != (b[ci] ?? <span class="nm">0</span>) { same = <span class="kw">false</span>; }</span>
+<span id="src-formcensus-loft-L203">    }</span>
+<span id="src-formcensus-loft-L204">    <span class="kw">if</span> same { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-formcensus-loft-L205">  }</span>
+<span id="src-formcensus-loft-L206">  <span class="kw">false</span></span>
+<span id="src-formcensus-loft-L207">}</span>
+<span id="src-formcensus-loft-L208"></span>
+<span id="src-formcensus-loft-L209"><span class="cm">// ── THE FAITHFUL DIGEST — a different question, and it must be a different function ─</span></span>
+<span id="src-formcensus-loft-L210"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L211"><span class="cm">// `field_digest` above quotients by orientation, because the CENSUS asks "how many distinct</span></span>
+<span id="src-formcensus-loft-L212"><span class="cm">// SHAPES does this level hold?" and an orientation-image is the same stencil (law I).</span></span>
 <span id="src-formcensus-loft-L213"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L214"><span class="cm">// `field_digest` above quotients by orientation, because the CENSUS asks "how many distinct</span></span>
-<span id="src-formcensus-loft-L215"><span class="cm">// SHAPES does this level hold?" and an orientation-image is the same stencil (law I).</span></span>
-<span id="src-formcensus-loft-L216"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L217"><span class="cm">// LAW F ASKS SOMETHING ELSE: is `draw` injective — do two distinct models produce two distinct</span></span>
-<span id="src-formcensus-loft-L218"><span class="cm">// FIELDS? That is about the cells actually written, not about the shape class. A stencil at h0=0</span></span>
-<span id="src-formcensus-loft-L219"><span class="cm">// and the same stencil at h0=6 draw genuinely different cells; the shape digest calls them equal,</span></span>
-<span id="src-formcensus-loft-L220"><span class="cm">// and law F would look violated when nothing is wrong.</span></span>
-<span id="src-formcensus-loft-L221"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L222"><span class="cm">// So the corpus `.f` uses THIS one: the field exactly as drawn, no orientation quotient and no</span></span>
-<span id="src-formcensus-loft-L223"><span class="cm">// translation quotient (every entry is drawn at the same anchor, so position is part of the</span></span>
-<span id="src-formcensus-loft-L224"><span class="cm">// answer). The census digest here would report a stencil and its turned copy as a law F</span></span>
-<span id="src-formcensus-loft-L225"><span class="cm">// failure when nothing is wrong.</span></span>
-<span id="src-formcensus-loft-L226"><span class="cm">// Example: @HXV-001</span></span>
-<span id="src-formcensus-loft-L227"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_exact</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
-<span id="src-formcensus-loft-L228">  raw: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L229">  <span class="kw">for</span> xr <span class="kw">in</span> <span class="fn-call">hexset_r0</span>(cells)..<span class="fn-call">hexset_r0</span>(cells) + <span class="fn-call">hexset_h</span>(cells) {</span>
-<span id="src-formcensus-loft-L230">    <span class="kw">for</span> xq <span class="kw">in</span> <span class="fn-call">hexset_q0</span>(cells)..<span class="fn-call">hexset_q0</span>(cells) + <span class="fn-call">hexset_w</span>(cells) {</span>
-<span id="src-formcensus-loft-L231">      <span class="kw">if</span> <span class="fn-call">hexset_get</span>(cells, xq, xr) { raw += [<span class="fn-call">ckey</span>(<span class="fn-call">lattice_k</span>(xq, xr), <span class="fn-call">lattice_m</span>(xq, xr))]; }</span>
-<span id="src-formcensus-loft-L232">    }</span>
-<span id="src-formcensus-loft-L233">  }</span>
-<span id="src-formcensus-loft-L234">  <span class="fn-call">sort_keys</span>(raw)</span>
-<span id="src-formcensus-loft-L235">}</span>
-<span id="src-formcensus-loft-L236"></span>
-<span id="src-formcensus-loft-L237"><span class="cm">// The cell set's EXACT digest as text: this shape at this position and orientation.</span></span>
-<span id="src-formcensus-loft-L238"><span class="cm">// Use it when position matters — two placements of one shape differ here.</span></span>
-<span id="src-formcensus-loft-L239"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_exact_text</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">digest_text</span>(<span class="fn-call">field_exact</span>(cells)) }</span>
-<span id="src-formcensus-loft-L240"></span>
-<span id="src-formcensus-loft-L241"><span class="cm">// The TRANSLATION-normalised, orientation-SENSITIVE digest — orientation 0 only.</span></span>
-<span id="src-formcensus-loft-L242"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L243"><span class="cm">// This is the one `rebuild` matches on: a recovered stencil must be the same shape at the same</span></span>
-<span id="src-formcensus-loft-L244"><span class="cm">// heading (h0 is authored, X39), but WHERE it was drawn is placement's business, so position is</span></span>
-<span id="src-formcensus-loft-L245"><span class="cm">// quotiented and orientation is not. Three digests now, three questions:</span></span>
-<span id="src-formcensus-loft-L246"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L247"><span class="cm">//   field_digest   quotient orientation + translation   "how many SHAPES?"        (census, law I)</span></span>
-<span id="src-formcensus-loft-L248"><span class="cm">//   field_exact    quotient nothing                     "is draw INJECTIVE?"      (corpus, law F)</span></span>
-<span id="src-formcensus-loft-L249"><span class="cm">//   field_norm     quotient translation only            "which STENCIL is this?"  (rebuild, R1)</span></span>
-<span id="src-formcensus-loft-L250"><span class="cm">// Example: @HXV-001</span></span>
-<span id="src-formcensus-loft-L251"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_norm</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { <span class="fn-call">oriented_keys</span>(cells, <span class="nm">0</span>) }</span>
-<span id="src-formcensus-loft-L252"></span>
-<span id="src-formcensus-loft-L253"><span class="cm">// The cell set's NORMALISED digest as text: the same shape wherever it sits and however it</span></span>
-<span id="src-formcensus-loft-L254"><span class="cm">// is turned.  Use it to recognise a shape you have seen before.</span></span>
-<span id="src-formcensus-loft-L255"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_norm_text</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">digest_text</span>(<span class="fn-call">field_norm</span>(cells)) }</span>
-<span id="src-formcensus-loft-L256"></span>
-<span id="src-formcensus-loft-L257"><span class="cm">// ── THE LEVEL LADDER — the enumeration, parameterised ──────────────────────</span></span>
-<span id="src-formcensus-loft-L258"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L259"><span class="cm">// A1 fixed every side at length 1.  A2 grows `len` on the same shape, and asks the question the</span></span>
-<span id="src-formcensus-loft-L260"><span class="cm">// rung ladder poses: **does length alone ever collide?**  The enumeration is otherwise identical —</span></span>
-<span id="src-formcensus-loft-L261"><span class="cm">// 3 sides, all 12 starting headings, every turn triple summing to 12, filtered by law J — so the</span></span>
-<span id="src-formcensus-loft-L262"><span class="cm">// levels nest: `forms_upto(1)` is a subset of `forms_upto(2)`.</span></span>
-<span id="src-formcensus-loft-L263"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L264"><span class="cm">// A form's LEVEL is its longest side, so level `n` is exactly what `forms_upto(n)` adds to</span></span>
-<span id="src-formcensus-loft-L265"><span class="cm">// `forms_upto(n-1)`.  That keeps `corpus/a1` untouched forever (the never-regenerate rule) while</span></span>
-<span id="src-formcensus-loft-L266"><span class="cm">// `corpus/a2` holds only what is new.</span></span>
-<span id="src-formcensus-loft-L267"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_maxlen</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-formcensus-loft-L268">  lens = f.fm_len;</span>
-<span id="src-formcensus-loft-L269">  mx = <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L270">  <span class="kw">for</span> mi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { <span class="kw">if</span> (lens[mi] ?? <span class="nm">0</span>) &gt; mx { mx = lens[mi] ?? <span class="nm">0</span>; } }</span>
-<span id="src-formcensus-loft-L271">  mx</span>
-<span id="src-formcensus-loft-L272">}</span>
-<span id="src-formcensus-loft-L273"></span>
-<span id="src-formcensus-loft-L274"><span class="cm">// Every admitted 3-sided form with all side lengths in 1..maxlen, canonicalised and deduplicated.</span></span>
-<span id="src-formcensus-loft-L275"><span class="cm">// Example: @HXV-009</span></span>
-<span id="src-formcensus-loft-L276"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_upto</span>(maxlen: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
-<span id="src-formcensus-loft-L277">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
-<span id="src-formcensus-loft-L278">  texts: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L279">  <span class="kw">for</span> la <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
-<span id="src-formcensus-loft-L280">    <span class="kw">for</span> lb <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
-<span id="src-formcensus-loft-L281">      <span class="kw">for</span> lc <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
-<span id="src-formcensus-loft-L282">        <span class="kw">for</span> eh <span class="kw">in</span> <span class="nm">0..12</span> {</span>
-<span id="src-formcensus-loft-L283">          <span class="kw">for</span> ea <span class="kw">in</span> <span class="nm">1..12</span> {</span>
-<span id="src-formcensus-loft-L284">            <span class="kw">for</span> eb <span class="kw">in</span> <span class="nm">1..12</span> {</span>
-<span id="src-formcensus-loft-L285">              ec = <span class="nm">12</span> - ea - eb;</span>
-<span id="src-formcensus-loft-L286">              <span class="kw">if</span> ec &gt;= <span class="nm">1</span> &amp;&amp; ec &lt;= <span class="nm">11</span> {</span>
-<span id="src-formcensus-loft-L287">                ef = <span class="fn-call">form_new</span>(eh, [la, lb, lc], [ea, eb, ec]);</span>
-<span id="src-formcensus-loft-L288">                <span class="kw">if</span> <span class="fn-call">form_admissible</span>(ef) {</span>
-<span id="src-formcensus-loft-L289">                  cf = <span class="fn-call">form_canon</span>(ef);</span>
-<span id="src-formcensus-loft-L290">                  ct = <span class="fn-call">form_write</span>(cf, <span class="st">"x"</span>);</span>
-<span id="src-formcensus-loft-L291">                  seen = <span class="kw">false</span>;</span>
-<span id="src-formcensus-loft-L292">                  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(texts) { <span class="kw">if</span> (texts[si] ?? <span class="st">""</span>) == ct { seen = <span class="kw">true</span>; } }</span>
-<span id="src-formcensus-loft-L293">                  <span class="kw">if</span> !seen { texts += [ct]; out += [cf]; }</span>
-<span id="src-formcensus-loft-L294">                }</span>
-<span id="src-formcensus-loft-L295">              }</span>
-<span id="src-formcensus-loft-L296">            }</span>
-<span id="src-formcensus-loft-L297">          }</span>
-<span id="src-formcensus-loft-L298">        }</span>
-<span id="src-formcensus-loft-L299">      }</span>
-<span id="src-formcensus-loft-L300">    }</span>
-<span id="src-formcensus-loft-L301">  }</span>
-<span id="src-formcensus-loft-L302">  out</span>
-<span id="src-formcensus-loft-L303">}</span>
-<span id="src-formcensus-loft-L304"></span>
-<span id="src-formcensus-loft-L305"><span class="cm">// Only the forms NEW at this level — longest side exactly `n`.</span></span>
-<span id="src-formcensus-loft-L306"><span class="cm">// Example: @HXV-009</span></span>
-<span id="src-formcensus-loft-L307"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_at_level</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
-<span id="src-formcensus-loft-L308">  all = <span class="fn-call">forms_upto</span>(n);</span>
-<span id="src-formcensus-loft-L309">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
-<span id="src-formcensus-loft-L310">  <span class="kw">for</span> fi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(all) {</span>
-<span id="src-formcensus-loft-L311">    ff = all[fi] ?? <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []);</span>
-<span id="src-formcensus-loft-L312">    <span class="kw">if</span> <span class="fn-call">form_maxlen</span>(ff) == n { out += [ff]; }</span>
-<span id="src-formcensus-loft-L313">  }</span>
-<span id="src-formcensus-loft-L314">  out</span>
-<span id="src-formcensus-loft-L315">}</span>
-<span id="src-formcensus-loft-L316"></span>
-<span id="src-formcensus-loft-L317"><span class="cm">// Is `b` a cyclic shift of `a` REVERSED — the signature of a MIRROR pair?</span></span>
-<span id="src-formcensus-loft-L318"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L319"><span class="cm">// The flip is one of the 12 orientations (`O` = 6 rotations x {id, flip}), and mirroring a turtle</span></span>
-<span id="src-formcensus-loft-L320"><span class="cm">// walk reverses its turn sequence.  At level 1 this never shows: every admitted form has equal</span></span>
-<span id="src-formcensus-loft-L321"><span class="cm">// sides, so it is achiral and its mirror is just a rotation.  Unequal sides make a form and its</span></span>
-<span id="src-formcensus-loft-L322"><span class="cm">// mirror genuinely different texts — `turn 3,5,4` against `turn 3,4,5` — that draw mirror-image</span></span>
-<span id="src-formcensus-loft-L323"><span class="cm">// fields and therefore share a SHAPE digest.  That is law **I**, not a law F failure.</span></span>
-<span id="src-formcensus-loft-L324"><span class="cm">// Example: @HXV-007</span></span>
-<span id="src-formcensus-loft-L325"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">turns_reverse_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-formcensus-loft-L326">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
-<span id="src-formcensus-loft-L327">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(b) != n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
-<span id="src-formcensus-loft-L328">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> <span class="kw">true</span>; }</span>
-<span id="src-formcensus-loft-L329">  <span class="bi">rev</span>: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L330">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">0..</span>n { <span class="bi">rev</span> += [a[n - <span class="nm">1</span> - ri] ?? <span class="nm">0</span>]; }</span>
-<span id="src-formcensus-loft-L331">  <span class="fn-call">turns_cyclic_eq</span>(<span class="bi">rev</span>, b)</span>
-<span id="src-formcensus-loft-L332">}</span>
-<span id="src-formcensus-loft-L333"></span>
-<span id="src-formcensus-loft-L334"><span class="cm">// ── THE SECOND GROWTH AXIS: SIDE COUNT (rung A3) ───────────────────────────</span></span>
-<span id="src-formcensus-loft-L335"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L336"><span class="cm">// A2 grew `len`; A3 grows the number of SIDES — 4 (a house's side count), 5, 6.  The two axes are</span></span>
-<span id="src-formcensus-loft-L337"><span class="cm">// orthogonal and they MULTIPLY, which is the practical frontier this rung found: see §10.20.</span></span>
-<span id="src-formcensus-loft-L338"><span class="cm">//</span></span>
-<span id="src-formcensus-loft-L339"><span class="cm">// The turn tuple is enumerated with a mixed-radix odometer rather than nested loops, so the side</span></span>
-<span id="src-formcensus-loft-L340"><span class="cm">// count is a parameter instead of a shape baked into the code.  `sides - 1` digits in 1..11, the</span></span>
-<span id="src-formcensus-loft-L341"><span class="cm">// last determined by `sum = 12` (law J's turn condition, imposed by construction).</span></span>
-<span id="src-formcensus-loft-L342"><span class="kw">fn</span> <span class="fn-call">ipow</span>(b: <span class="ty"><a href="stdlib-types.html">integer</a></span>, e: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-formcensus-loft-L343">  r = <span class="nm">1</span>;</span>
-<span id="src-formcensus-loft-L344">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>e { r = r * b; }</span>
-<span id="src-formcensus-loft-L345">  r</span>
-<span id="src-formcensus-loft-L346">}</span>
-<span id="src-formcensus-loft-L347"></span>
-<span id="src-formcensus-loft-L348"><span class="cm">// Every form with this many sides up to this side length — the candidate set a recovery</span></span>
-<span id="src-formcensus-loft-L349"><span class="cm">// searches.  Generated rather than stored, so a bigger search is a bigger argument.</span></span>
-<span id="src-formcensus-loft-L350"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_sides</span>(sides: <span class="ty"><a href="stdlib-types.html">integer</a></span>, maxlen: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
-<span id="src-formcensus-loft-L351">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
-<span id="src-formcensus-loft-L352">  texts: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L353">  ncomb = <span class="fn-call">ipow</span>(<span class="nm">11</span>, sides - <span class="nm">1</span>);</span>
-<span id="src-formcensus-loft-L354">  nlen = <span class="fn-call">ipow</span>(maxlen, sides);</span>
-<span id="src-formcensus-loft-L355">  <span class="kw">for</span> ci <span class="kw">in</span> <span class="nm">0..</span>ncomb {</span>
-<span id="src-formcensus-loft-L356">    turns: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L357">    rest = ci;</span>
-<span id="src-formcensus-loft-L358">    tot = <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L359">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>sides - <span class="nm">1</span> {</span>
-<span id="src-formcensus-loft-L360">      dg = ((rest % <span class="nm">11</span>) ?? <span class="nm">0</span>) + <span class="nm">1</span>;</span>
-<span id="src-formcensus-loft-L361">      rest = (rest / <span class="nm">11</span>) ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L362">      turns += [dg];</span>
-<span id="src-formcensus-loft-L363">      tot = tot + dg;</span>
-<span id="src-formcensus-loft-L364">    }</span>
-<span id="src-formcensus-loft-L365">    last = <span class="nm">12</span> - tot;</span>
-<span id="src-formcensus-loft-L366">    <span class="kw">if</span> last &gt;= <span class="nm">1</span> &amp;&amp; last &lt;= <span class="nm">11</span> {</span>
-<span id="src-formcensus-loft-L367">      turns += [last];</span>
-<span id="src-formcensus-loft-L368">      <span class="kw">for</span> li <span class="kw">in</span> <span class="nm">0..</span>nlen {</span>
-<span id="src-formcensus-loft-L369">        lens: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-formcensus-loft-L370">        lrest = li;</span>
-<span id="src-formcensus-loft-L371">        <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>sides {</span>
-<span id="src-formcensus-loft-L372">          lens += [((lrest % maxlen) ?? <span class="nm">0</span>) + <span class="nm">1</span>];</span>
-<span id="src-formcensus-loft-L373">          lrest = (lrest / maxlen) ?? <span class="nm">0</span>;</span>
-<span id="src-formcensus-loft-L374">        }</span>
-<span id="src-formcensus-loft-L375">        <span class="kw">for</span> eh <span class="kw">in</span> <span class="nm">0..12</span> {</span>
-<span id="src-formcensus-loft-L376">          ef = <span class="fn-call">form_new</span>(eh, lens, turns);</span>
-<span id="src-formcensus-loft-L377">          <span class="kw">if</span> <span class="fn-call">form_admissible</span>(ef) {</span>
-<span id="src-formcensus-loft-L378">            cf = <span class="fn-call">form_canon</span>(ef);</span>
-<span id="src-formcensus-loft-L379">            ct = <span class="fn-call">form_write</span>(cf, <span class="st">"x"</span>);</span>
-<span id="src-formcensus-loft-L380">            seen = <span class="kw">false</span>;</span>
-<span id="src-formcensus-loft-L381">            <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(texts) { <span class="kw">if</span> (texts[si] ?? <span class="st">""</span>) == ct { seen = <span class="kw">true</span>; } }</span>
-<span id="src-formcensus-loft-L382">            <span class="kw">if</span> !seen { texts += [ct]; out += [cf]; }</span>
-<span id="src-formcensus-loft-L383">          }</span>
-<span id="src-formcensus-loft-L384">        }</span>
-<span id="src-formcensus-loft-L385">      }</span>
-<span id="src-formcensus-loft-L386">    }</span>
-<span id="src-formcensus-loft-L387">  }</span>
-<span id="src-formcensus-loft-L388">  out</span>
-<span id="src-formcensus-loft-L389">}</span>
-<span id="src-formcensus-loft-L390"></span>
-<span id="src-formcensus-loft-L391"><span class="cm">// The A3 set: side counts 4..6 at unit length — the rung's own axis, held at `len 1` so it stays</span></span>
-<span id="src-formcensus-loft-L392"><span class="cm">// orthogonal to A2's.  Growing BOTH at once is what does not fit (§10.20).</span></span>
-<span id="src-formcensus-loft-L393"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_a3</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
-<span id="src-formcensus-loft-L394">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
-<span id="src-formcensus-loft-L395">  <span class="kw">for</span> sd <span class="kw">in</span> <span class="nm">4..7</span> {</span>
-<span id="src-formcensus-loft-L396">    fs = <span class="fn-call">forms_sides</span>(sd, <span class="nm">1</span>);</span>
-<span id="src-formcensus-loft-L397">    <span class="kw">for</span> fi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(fs) { out += [fs[fi] ?? <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], [])]; }</span>
-<span id="src-formcensus-loft-L398">  }</span>
-<span id="src-formcensus-loft-L399">  out</span>
-<span id="src-formcensus-loft-L400">}</span>
+<span id="src-formcensus-loft-L214"><span class="cm">// LAW F ASKS SOMETHING ELSE: is `draw` injective — do two distinct models produce two distinct</span></span>
+<span id="src-formcensus-loft-L215"><span class="cm">// FIELDS? That is about the cells actually written, not about the shape class. A stencil at h0=0</span></span>
+<span id="src-formcensus-loft-L216"><span class="cm">// and the same stencil at h0=6 draw genuinely different cells; the shape digest calls them equal,</span></span>
+<span id="src-formcensus-loft-L217"><span class="cm">// and law F would look violated when nothing is wrong.</span></span>
+<span id="src-formcensus-loft-L218"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L219"><span class="cm">// So the corpus `.f` uses THIS one: the field exactly as drawn, no orientation quotient and no</span></span>
+<span id="src-formcensus-loft-L220"><span class="cm">// translation quotient (every entry is drawn at the same anchor, so position is part of the</span></span>
+<span id="src-formcensus-loft-L221"><span class="cm">// answer). The census digest here would report a stencil and its turned copy as a law F</span></span>
+<span id="src-formcensus-loft-L222"><span class="cm">// failure when nothing is wrong.</span></span>
+<span id="src-formcensus-loft-L223"><span class="cm">// Example: @HXV-001</span></span>
+<span id="src-formcensus-loft-L224"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_exact</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
+<span id="src-formcensus-loft-L225">  raw: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L226">  <span class="kw">for</span> xr <span class="kw">in</span> <span class="fn-call">hexset_r0</span>(cells)..<span class="fn-call">hexset_r0</span>(cells) + <span class="fn-call">hexset_h</span>(cells) {</span>
+<span id="src-formcensus-loft-L227">    <span class="kw">for</span> xq <span class="kw">in</span> <span class="fn-call">hexset_q0</span>(cells)..<span class="fn-call">hexset_q0</span>(cells) + <span class="fn-call">hexset_w</span>(cells) {</span>
+<span id="src-formcensus-loft-L228">      <span class="kw">if</span> <span class="fn-call">hexset_get</span>(cells, xq, xr) { raw += [<span class="fn-call">ckey</span>(<span class="fn-call">lattice_k</span>(xq, xr), <span class="fn-call">lattice_m</span>(xq, xr))]; }</span>
+<span id="src-formcensus-loft-L229">    }</span>
+<span id="src-formcensus-loft-L230">  }</span>
+<span id="src-formcensus-loft-L231">  <span class="fn-call">sort_keys</span>(raw);</span>
+<span id="src-formcensus-loft-L232">  raw</span>
+<span id="src-formcensus-loft-L233">}</span>
+<span id="src-formcensus-loft-L234"></span>
+<span id="src-formcensus-loft-L235"><span class="cm">// The cell set's EXACT digest as text: this shape at this position and orientation.</span></span>
+<span id="src-formcensus-loft-L236"><span class="cm">// Use it when position matters — two placements of one shape differ here.</span></span>
+<span id="src-formcensus-loft-L237"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_exact_text</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">digest_text</span>(<span class="fn-call">field_exact</span>(cells)) }</span>
+<span id="src-formcensus-loft-L238"></span>
+<span id="src-formcensus-loft-L239"><span class="cm">// The TRANSLATION-normalised, orientation-SENSITIVE digest — orientation 0 only.</span></span>
+<span id="src-formcensus-loft-L240"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L241"><span class="cm">// This is the one `rebuild` matches on: a recovered stencil must be the same shape at the same</span></span>
+<span id="src-formcensus-loft-L242"><span class="cm">// heading (h0 is authored, X39), but WHERE it was drawn is placement's business, so position is</span></span>
+<span id="src-formcensus-loft-L243"><span class="cm">// quotiented and orientation is not. Three digests now, three questions:</span></span>
+<span id="src-formcensus-loft-L244"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L245"><span class="cm">//   field_digest   quotient orientation + translation   "how many SHAPES?"        (census, law I)</span></span>
+<span id="src-formcensus-loft-L246"><span class="cm">//   field_exact    quotient nothing                     "is draw INJECTIVE?"      (corpus, law F)</span></span>
+<span id="src-formcensus-loft-L247"><span class="cm">//   field_norm     quotient translation only            "which STENCIL is this?"  (rebuild, R1)</span></span>
+<span id="src-formcensus-loft-L248"><span class="cm">// Example: @HXV-001</span></span>
+<span id="src-formcensus-loft-L249"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_norm</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { <span class="fn-call">oriented_keys</span>(cells, <span class="nm">0</span>) }</span>
+<span id="src-formcensus-loft-L250"></span>
+<span id="src-formcensus-loft-L251"><span class="cm">// The cell set's NORMALISED digest as text: the same shape wherever it sits and however it</span></span>
+<span id="src-formcensus-loft-L252"><span class="cm">// is turned.  Use it to recognise a shape you have seen before.</span></span>
+<span id="src-formcensus-loft-L253"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">field_norm_text</span>(cells: <span class="en">HexSet</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="fn-call">digest_text</span>(<span class="fn-call">field_norm</span>(cells)) }</span>
+<span id="src-formcensus-loft-L254"></span>
+<span id="src-formcensus-loft-L255"><span class="cm">// ── THE LEVEL LADDER — the enumeration, parameterised ──────────────────────</span></span>
+<span id="src-formcensus-loft-L256"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L257"><span class="cm">// A1 fixed every side at length 1.  A2 grows `len` on the same shape, and asks the question the</span></span>
+<span id="src-formcensus-loft-L258"><span class="cm">// rung ladder poses: **does length alone ever collide?**  The enumeration is otherwise identical —</span></span>
+<span id="src-formcensus-loft-L259"><span class="cm">// 3 sides, all 12 starting headings, every turn triple summing to 12, filtered by law J — so the</span></span>
+<span id="src-formcensus-loft-L260"><span class="cm">// levels nest: `forms_upto(1)` is a subset of `forms_upto(2)`.</span></span>
+<span id="src-formcensus-loft-L261"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L262"><span class="cm">// A form's LEVEL is its longest side, so level `n` is exactly what `forms_upto(n)` adds to</span></span>
+<span id="src-formcensus-loft-L263"><span class="cm">// `forms_upto(n-1)`.  That keeps `corpus/a1` untouched forever (the never-regenerate rule) while</span></span>
+<span id="src-formcensus-loft-L264"><span class="cm">// `corpus/a2` holds only what is new.</span></span>
+<span id="src-formcensus-loft-L265"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">form_maxlen</span>(f: <span class="en">Form</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-formcensus-loft-L266">  lens = f.fm_len;</span>
+<span id="src-formcensus-loft-L267">  mx = <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L268">  <span class="kw">for</span> mi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(lens) { <span class="kw">if</span> (lens[mi] ?? <span class="nm">0</span>) &gt; mx { mx = lens[mi] ?? <span class="nm">0</span>; } }</span>
+<span id="src-formcensus-loft-L269">  mx</span>
+<span id="src-formcensus-loft-L270">}</span>
+<span id="src-formcensus-loft-L271"></span>
+<span id="src-formcensus-loft-L272"><span class="cm">// Every admitted 3-sided form with all side lengths in 1..maxlen, canonicalised and deduplicated.</span></span>
+<span id="src-formcensus-loft-L273"><span class="cm">// Example: @HXV-009</span></span>
+<span id="src-formcensus-loft-L274"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_upto</span>(maxlen: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
+<span id="src-formcensus-loft-L275">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
+<span id="src-formcensus-loft-L276">  texts: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L277">  <span class="kw">for</span> la <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
+<span id="src-formcensus-loft-L278">    <span class="kw">for</span> lb <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
+<span id="src-formcensus-loft-L279">      <span class="kw">for</span> lc <span class="kw">in</span> <span class="nm">1..</span>maxlen + <span class="nm">1</span> {</span>
+<span id="src-formcensus-loft-L280">        <span class="kw">for</span> eh <span class="kw">in</span> <span class="nm">0..12</span> {</span>
+<span id="src-formcensus-loft-L281">          <span class="kw">for</span> ea <span class="kw">in</span> <span class="nm">1..12</span> {</span>
+<span id="src-formcensus-loft-L282">            <span class="kw">for</span> eb <span class="kw">in</span> <span class="nm">1..12</span> {</span>
+<span id="src-formcensus-loft-L283">              ec = <span class="nm">12</span> - ea - eb;</span>
+<span id="src-formcensus-loft-L284">              <span class="kw">if</span> ec &gt;= <span class="nm">1</span> &amp;&amp; ec &lt;= <span class="nm">11</span> {</span>
+<span id="src-formcensus-loft-L285">                ef = <span class="fn-call">form_new</span>(eh, [la, lb, lc], [ea, eb, ec]);</span>
+<span id="src-formcensus-loft-L286">                <span class="kw">if</span> <span class="fn-call">form_admissible</span>(ef) {</span>
+<span id="src-formcensus-loft-L287">                  cf = <span class="fn-call">form_canon</span>(ef);</span>
+<span id="src-formcensus-loft-L288">                  ct = <span class="fn-call">form_write</span>(cf, <span class="st">"x"</span>);</span>
+<span id="src-formcensus-loft-L289">                  seen = <span class="kw">false</span>;</span>
+<span id="src-formcensus-loft-L290">                  <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(texts) { <span class="kw">if</span> (texts[si] ?? <span class="st">""</span>) == ct { seen = <span class="kw">true</span>; } }</span>
+<span id="src-formcensus-loft-L291">                  <span class="kw">if</span> !seen { texts += [ct]; out += [cf]; }</span>
+<span id="src-formcensus-loft-L292">                }</span>
+<span id="src-formcensus-loft-L293">              }</span>
+<span id="src-formcensus-loft-L294">            }</span>
+<span id="src-formcensus-loft-L295">          }</span>
+<span id="src-formcensus-loft-L296">        }</span>
+<span id="src-formcensus-loft-L297">      }</span>
+<span id="src-formcensus-loft-L298">    }</span>
+<span id="src-formcensus-loft-L299">  }</span>
+<span id="src-formcensus-loft-L300">  out</span>
+<span id="src-formcensus-loft-L301">}</span>
+<span id="src-formcensus-loft-L302"></span>
+<span id="src-formcensus-loft-L303"><span class="cm">// Only the forms NEW at this level — longest side exactly `n`.</span></span>
+<span id="src-formcensus-loft-L304"><span class="cm">// Example: @HXV-009</span></span>
+<span id="src-formcensus-loft-L305"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_at_level</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
+<span id="src-formcensus-loft-L306">  all = <span class="fn-call">forms_upto</span>(n);</span>
+<span id="src-formcensus-loft-L307">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
+<span id="src-formcensus-loft-L308">  <span class="kw">for</span> fi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(all) {</span>
+<span id="src-formcensus-loft-L309">    ff = all[fi] ?? <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], []);</span>
+<span id="src-formcensus-loft-L310">    <span class="kw">if</span> <span class="fn-call">form_maxlen</span>(ff) == n { out += [ff]; }</span>
+<span id="src-formcensus-loft-L311">  }</span>
+<span id="src-formcensus-loft-L312">  out</span>
+<span id="src-formcensus-loft-L313">}</span>
+<span id="src-formcensus-loft-L314"></span>
+<span id="src-formcensus-loft-L315"><span class="cm">// Is `b` a cyclic shift of `a` REVERSED — the signature of a MIRROR pair?</span></span>
+<span id="src-formcensus-loft-L316"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L317"><span class="cm">// The flip is one of the 12 orientations (`O` = 6 rotations x {id, flip}), and mirroring a turtle</span></span>
+<span id="src-formcensus-loft-L318"><span class="cm">// walk reverses its turn sequence.  At level 1 this never shows: every admitted form has equal</span></span>
+<span id="src-formcensus-loft-L319"><span class="cm">// sides, so it is achiral and its mirror is just a rotation.  Unequal sides make a form and its</span></span>
+<span id="src-formcensus-loft-L320"><span class="cm">// mirror genuinely different texts — `turn 3,5,4` against `turn 3,4,5` — that draw mirror-image</span></span>
+<span id="src-formcensus-loft-L321"><span class="cm">// fields and therefore share a SHAPE digest.  That is law **I**, not a law F failure.</span></span>
+<span id="src-formcensus-loft-L322"><span class="cm">// Example: @HXV-007</span></span>
+<span id="src-formcensus-loft-L323"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">turns_reverse_eq</span>(a: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-formcensus-loft-L324">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(a);</span>
+<span id="src-formcensus-loft-L325">  <span class="kw">if</span> <span class="bi"><a href="stdlib-text.html">len</a></span>(b) != n { <span class="kw">return</span> <span class="kw">false</span>; }</span>
+<span id="src-formcensus-loft-L326">  <span class="kw">if</span> n == <span class="nm">0</span> { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-formcensus-loft-L327">  <span class="bi">rev</span>: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L328">  <span class="kw">for</span> ri <span class="kw">in</span> <span class="nm">0..</span>n { <span class="bi">rev</span> += [a[n - <span class="nm">1</span> - ri] ?? <span class="nm">0</span>]; }</span>
+<span id="src-formcensus-loft-L329">  <span class="fn-call">turns_cyclic_eq</span>(<span class="bi">rev</span>, b)</span>
+<span id="src-formcensus-loft-L330">}</span>
+<span id="src-formcensus-loft-L331"></span>
+<span id="src-formcensus-loft-L332"><span class="cm">// ── THE SECOND GROWTH AXIS: SIDE COUNT (rung A3) ───────────────────────────</span></span>
+<span id="src-formcensus-loft-L333"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L334"><span class="cm">// A2 grew `len`; A3 grows the number of SIDES — 4 (a house's side count), 5, 6.  The two axes are</span></span>
+<span id="src-formcensus-loft-L335"><span class="cm">// orthogonal and they MULTIPLY, which is the practical frontier this rung found: see §10.20.</span></span>
+<span id="src-formcensus-loft-L336"><span class="cm">//</span></span>
+<span id="src-formcensus-loft-L337"><span class="cm">// The turn tuple is enumerated with a mixed-radix odometer rather than nested loops, so the side</span></span>
+<span id="src-formcensus-loft-L338"><span class="cm">// count is a parameter instead of a shape baked into the code.  `sides - 1` digits in 1..11, the</span></span>
+<span id="src-formcensus-loft-L339"><span class="cm">// last determined by `sum = 12` (law J's turn condition, imposed by construction).</span></span>
+<span id="src-formcensus-loft-L340"><span class="kw">fn</span> <span class="fn-call">ipow</span>(b: <span class="ty"><a href="stdlib-types.html">integer</a></span>, e: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-formcensus-loft-L341">  r = <span class="nm">1</span>;</span>
+<span id="src-formcensus-loft-L342">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>e { r = r * b; }</span>
+<span id="src-formcensus-loft-L343">  r</span>
+<span id="src-formcensus-loft-L344">}</span>
+<span id="src-formcensus-loft-L345"></span>
+<span id="src-formcensus-loft-L346"><span class="cm">// Every form with this many sides up to this side length — the candidate set a recovery</span></span>
+<span id="src-formcensus-loft-L347"><span class="cm">// searches.  Generated rather than stored, so a bigger search is a bigger argument.</span></span>
+<span id="src-formcensus-loft-L348"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_sides</span>(sides: <span class="ty"><a href="stdlib-types.html">integer</a></span>, maxlen: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
+<span id="src-formcensus-loft-L349">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
+<span id="src-formcensus-loft-L350">  texts: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L351">  ncomb = <span class="fn-call">ipow</span>(<span class="nm">11</span>, sides - <span class="nm">1</span>);</span>
+<span id="src-formcensus-loft-L352">  nlen = <span class="fn-call">ipow</span>(maxlen, sides);</span>
+<span id="src-formcensus-loft-L353">  <span class="kw">for</span> ci <span class="kw">in</span> <span class="nm">0..</span>ncomb {</span>
+<span id="src-formcensus-loft-L354">    turns: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L355">    rest = ci;</span>
+<span id="src-formcensus-loft-L356">    tot = <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L357">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>sides - <span class="nm">1</span> {</span>
+<span id="src-formcensus-loft-L358">      dg = ((rest % <span class="nm">11</span>) ?? <span class="nm">0</span>) + <span class="nm">1</span>;</span>
+<span id="src-formcensus-loft-L359">      rest = (rest / <span class="nm">11</span>) ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L360">      turns += [dg];</span>
+<span id="src-formcensus-loft-L361">      tot = tot + dg;</span>
+<span id="src-formcensus-loft-L362">    }</span>
+<span id="src-formcensus-loft-L363">    last = <span class="nm">12</span> - tot;</span>
+<span id="src-formcensus-loft-L364">    <span class="kw">if</span> last &gt;= <span class="nm">1</span> &amp;&amp; last &lt;= <span class="nm">11</span> {</span>
+<span id="src-formcensus-loft-L365">      turns += [last];</span>
+<span id="src-formcensus-loft-L366">      <span class="kw">for</span> li <span class="kw">in</span> <span class="nm">0..</span>nlen {</span>
+<span id="src-formcensus-loft-L367">        lens: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-formcensus-loft-L368">        lrest = li;</span>
+<span id="src-formcensus-loft-L369">        <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>sides {</span>
+<span id="src-formcensus-loft-L370">          lens += [((lrest % maxlen) ?? <span class="nm">0</span>) + <span class="nm">1</span>];</span>
+<span id="src-formcensus-loft-L371">          lrest = (lrest / maxlen) ?? <span class="nm">0</span>;</span>
+<span id="src-formcensus-loft-L372">        }</span>
+<span id="src-formcensus-loft-L373">        <span class="kw">for</span> eh <span class="kw">in</span> <span class="nm">0..12</span> {</span>
+<span id="src-formcensus-loft-L374">          ef = <span class="fn-call">form_new</span>(eh, lens, turns);</span>
+<span id="src-formcensus-loft-L375">          <span class="kw">if</span> <span class="fn-call">form_admissible</span>(ef) {</span>
+<span id="src-formcensus-loft-L376">            cf = <span class="fn-call">form_canon</span>(ef);</span>
+<span id="src-formcensus-loft-L377">            ct = <span class="fn-call">form_write</span>(cf, <span class="st">"x"</span>);</span>
+<span id="src-formcensus-loft-L378">            seen = <span class="kw">false</span>;</span>
+<span id="src-formcensus-loft-L379">            <span class="kw">for</span> si <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(texts) { <span class="kw">if</span> (texts[si] ?? <span class="st">""</span>) == ct { seen = <span class="kw">true</span>; } }</span>
+<span id="src-formcensus-loft-L380">            <span class="kw">if</span> !seen { texts += [ct]; out += [cf]; }</span>
+<span id="src-formcensus-loft-L381">          }</span>
+<span id="src-formcensus-loft-L382">        }</span>
+<span id="src-formcensus-loft-L383">      }</span>
+<span id="src-formcensus-loft-L384">    }</span>
+<span id="src-formcensus-loft-L385">  }</span>
+<span id="src-formcensus-loft-L386">  out</span>
+<span id="src-formcensus-loft-L387">}</span>
+<span id="src-formcensus-loft-L388"></span>
+<span id="src-formcensus-loft-L389"><span class="cm">// The A3 set: side counts 4..6 at unit length — the rung's own axis, held at `len 1` so it stays</span></span>
+<span id="src-formcensus-loft-L390"><span class="cm">// orthogonal to A2's.  Growing BOTH at once is what does not fit (§10.20).</span></span>
+<span id="src-formcensus-loft-L391"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">forms_a3</span>() -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; {</span>
+<span id="src-formcensus-loft-L392">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Form</span>&gt; = [];</span>
+<span id="src-formcensus-loft-L393">  <span class="kw">for</span> sd <span class="kw">in</span> <span class="nm">4..7</span> {</span>
+<span id="src-formcensus-loft-L394">    fs = <span class="fn-call">forms_sides</span>(sd, <span class="nm">1</span>);</span>
+<span id="src-formcensus-loft-L395">    <span class="kw">for</span> fi <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(fs) { out += [fs[fi] ?? <span class="fn-call">form_new</span>(<span class="nm">0</span>, [], [])]; }</span>
+<span id="src-formcensus-loft-L396">  }</span>
+<span id="src-formcensus-loft-L397">  out</span>
+<span id="src-formcensus-loft-L398">}</span>
 </code></pre>
 <h2 id="src-formfit-loft">src/formfit.loft</h2>
 <pre class="src"><code><span id="src-formfit-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

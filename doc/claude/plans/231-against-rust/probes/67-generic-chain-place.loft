@@ -1,0 +1,28 @@
+// @PLN231 probe — PASSES on both backends
+// Probe 67 — Multi-hop generic `-> &T` and `-> const &T` instantiated at struct, integer, and text.
+struct Boxed { n: integer, s: text }
+
+fn hop1<T>(v: vector<T>, i: integer) -> &T { v[i] }
+fn hop2<T>(v: vector<T>, i: integer) -> &T { hop1(v, i) }
+fn peek_const<T>(v: const vector<T>, i: integer) -> const &T { v[i] }
+
+fn main() {
+  vi = [10, 20, 30];
+  vs = ["aa", "bb"];
+  vb = [Boxed { n: 1, s: "one" }, Boxed { n: 2, s: "two" }];
+
+  hop2(vi, 1) += 5;
+  assert(vi[1] == 25, "hop2 int: {vi[1]}");
+
+  hop2(vs, 0) += "_ok";
+  assert(vs[0] == "aa_ok", "hop2 text: {vs[0]}");
+
+  hop2(vb, 1).n += 10;
+  hop2(vb, 1).s += "!";
+  assert(vb[1].n == 12 and vb[1].s == "two!", "hop2 struct: {vb[1].n} {vb[1].s}");
+
+  assert(peek_const(vi, 1) == 25, "peek_const int");
+  assert(peek_const(vs, 0) == "aa_ok", "peek_const text");
+  assert(peek_const(vb, 1).s == "two!", "peek_const struct");
+  println("probe 67 PASSED");
+}

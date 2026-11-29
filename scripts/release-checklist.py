@@ -660,6 +660,26 @@ def check_skills_review():
     )
 
 
+def check_consumer_review(version: str):
+    """Per-release code & workaround pass over consumers and `loft-libs-*` (CONSUMER_REVIEW.md)."""
+    cyc = cycle_of(version)
+    code, out = sh(sys.executable, os.path.join(ROOT, "scripts", "consumer_review.py"), "--cycle", cyc)
+    if "CENSUS DRIFT" in out:
+        return FAIL, "consumer-review census drifted from LABELS.md / consumer-main-health — `make consumer-review ARGS=--guard`"
+    if code != 0:
+        return UNKNOWN, "scripts/consumer_review.py failed"
+    m = re.search(r"(\d+)/(\d+) targets reviewed for ", out)
+    if not m:
+        return UNKNOWN, "could not read the consumer-review count"
+    done, total = int(m.group(1)), int(m.group(2))
+    if done == total:
+        return OK, f"all {total} consumer and library targets reviewed for {cyc}"
+    return FAIL, (
+        f"{total - done} of {total} consumer/library targets owe a pass for {cyc} — "
+        f"`make consumer-review`"
+    )
+
+
 def check_docs_lint():
     """The documentation lint did not grow since its baseline (DOC_CONTRACT.md, @PLN172).
 
@@ -1447,6 +1467,14 @@ def build_items(version: str, network: bool) -> list[tuple[str, list[Item]]]:
             report=True,
         ),
         Item(
+            "A-consumer-review",
+            "Every consumer project and `loft-libs-*` repo audited for lifted workarounds & drift",
+            "make consumer-review   # CONSUMER_REVIEW.md",
+            check=lambda: check_consumer_review(version),
+            cadence="mid pre",
+            report=True,
+        ),
+        Item(
             "A-ignores",
             "Every shipped `#[ignore]` carries a rationale",
             "tests/ignored_tests.baseline",
@@ -1722,7 +1750,7 @@ def build_items(version: str, network: bool) -> list[tuple[str, list[Item]]]:
     # branch already holds main and nothing uncommitted — then merged tree == gated tree.
     pr_prereqs = ("A-main", "A-clean",
                   "A-changelog", "A-release-notes", "M-changelog-read", "A-pdf", "A-pdf-version", "A-pdf-content",
-                  "A-reference-review", "A-skills-review", "A-docs-lint", "M-doc-validation",
+                  "A-reference-review", "A-skills-review", "A-consumer-review", "A-docs-lint", "M-doc-validation",
                   "M-ndb", "M-wasm", "A-ci", "A-release-gate")
 
     def check_release_pr_ready():

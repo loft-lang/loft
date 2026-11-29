@@ -73,6 +73,18 @@ fn test_the_body_sees_the_element_and_its_result_together() {
   assert((pairs[2] ?? -1) == 12, "3 + 9 — the element is still readable beside its result");
 }
 
+struct ScaleCfg { mult: integer, bias: integer }
+fn scaled_score(r: const Score, cfg: ScaleCfg) -> integer { r.value * cfg.mult + cfg.bias }
+
+fn test_par_worker_reads_struct_context_argument() {
+  pts = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }];
+  cfg = ScaleCfg { mult: 10, bias: 1 };
+  got = 0;
+  for item in pts par(b = scaled_score(item, cfg), 2) { got += b; }
+  assert(got == 63, "11 + 21 + 31 — read-only struct context passed to par worker");
+}
+
 // The cells, run in order (a script runs nothing by itself).
 test_par_computes_the_same_values_as_a_serial_loop();
 test_the_body_sees_the_element_and_its_result_together();
+test_par_worker_reads_struct_context_argument();

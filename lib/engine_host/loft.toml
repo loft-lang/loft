@@ -6,9 +6,10 @@
 # package only declares them and ships the run() loop skeleton.
 
 [package]
-name    = "engine_host"
-version = "0.1.0"
-loft    = ">=0.8"
+name        = "engine_host"
+version     = "0.1.0"
+loft        = ">=0.8"
+description = "Multiplayer tick-loop, WebSocket/UDP lane transport, and live hot-swap host surface."
 
 [library]
 entry = "src/engine_host.loft"

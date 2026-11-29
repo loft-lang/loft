@@ -380,7 +380,7 @@ impl Parser {
                                 && *d == append_nr
                                 && args.len() == 3
                                 && matches!(args[0].unspan(), Value::Var(t) if *t == var_nr)
-                                && args[1].reads_var(var_nr)
+                                && self.value_may_read_vector_place(var_nr, &args[1])
                             {
                                 let rec = args[2].clone();
                                 let tmp = self.create_unique("__trail_tmp", f_type);
@@ -457,11 +457,7 @@ impl Parser {
                         // it in place.  `vector_db` DOES allocate for a local, so this arm
                         // drops `db_ops` rather than finding it empty.  The empty literal
                         // (`pe = []`) takes its clear from the `ls.is_empty()` block below.
-                        let amp_linked = !self.first_pass
-                            && var_nr != u16::MAX
-                            && self
-                                .amp_vector_locals
-                                .contains(&(self.context, self.vars.name(var_nr).to_string()));
+                        let amp_linked = !self.first_pass && self.is_amp_vector_local(var_nr);
                         if amp_linked {
                             if !ls.is_empty() {
                                 front.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
@@ -483,10 +479,12 @@ impl Parser {
                     for (i, p) in front.into_iter().enumerate() {
                         ls.insert(at + i, p);
                     }
+                    // `@FR-N-Shape` — peel `Optional` so `= []` clears a nullable vector
+                    // local or `&` place link too.
                     if ls.is_empty()
                         && !self.first_pass
                         && var_nr != u16::MAX
-                        && matches!(f_type, Type::Vector(_, _))
+                        && matches!(f_type.base(), Type::Vector(_, _))
                     {
                         ls.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
                     }
@@ -7233,6 +7231,9 @@ impl Parser {
             if var == u16::MAX
                 || self.vars.uses(var) == 0
                 || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || (self.data.def(self.context).returned_ref
+                    && (self.data.def(self.context).returned_ref_param == var
+                        || self.data.def_type(self.context) == crate::data::DefType::Generic))
             {
                 continue;
             }
@@ -7241,7 +7242,8 @@ impl Parser {
             // writes stay in the callee, so the `&` is what makes them land (tuples.md T-Ref).
             if let Type::RefVar(inner) = self.vars.tp(var)
                 && let Type::Reference(d, _) = **inner
-                && self.data.def(d).name().starts_with("__tuple<")
+                && (self.data.def(d).name().starts_with("__tuple<")
+                    || self.data.is_type_var_placeholder(d))
             {
                 continue;
             }

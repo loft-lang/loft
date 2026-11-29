@@ -567,13 +567,13 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
   if !plain_scalar(src) || !plain_scalar(should) {
     return null;
   }
-  if narrowing_int(src, should) {
+  if !e.first_pass && narrowing_int(src, should) {
     if value_fits(e, vars, code, should) {
       return code;
     }
     return if !explicit { into_u32_with_default(e, code, should) } else { null };
   }
-  if !explicit && store_narrows(src, should) {
+  if !explicit && !e.first_pass && store_narrows(src, should) {
     w = width32_store(e, code, src, should);
     if w != null {
       return w;
@@ -763,7 +763,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   match should {
     TyOptional { inner } => {
       if src is TyNull {
-        if sentinel_value(inner) {
+        if sentinel_value(inner) || plain_enum(inner) {
           return null_of(e, inner);
         }
         // `convert`'s collection, struct-enum and record arms: the slot is a twelve-byte
@@ -799,6 +799,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     _ => {}
   }
   if src is TyNull {
+    narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
+    if !narrow_int && (sentinel_value(should) || plain_enum(should)) {
+      return null_of(e, should);
+    }
     return null;
   }
   // `@FR-C-Var`: a variant's record is a value of the enum it belongs to, stored as it is.

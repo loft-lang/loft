@@ -175,18 +175,17 @@ printf '%s\n' \
 1. **Default is `--native`** — pass `--interpret` for the seeing loop (§ Running a bug down).
 2. **No C compiler.** `--native` without one interprets and says so (`LOFT_REQUIRE_NATIVE=1`
    makes that a refusal); `loft --version`'s second line names the compiler it found.
-3. **Stale dependency rlibs.** After a rebase / `Cargo.lock` bump, a `--lib`-only build
-   leaves dep rlibs stale → native tests fail `crate rustls / ureq / webpki / ring
-   required to be available in rlib format, but was not found`. Fix: a **full**
-   `cargo build --release` (NOT `--lib`) — the native harness links the whole dep
-   tree. These are FALSE failures.
-4. **Linker flakes under parallel native compiles** (seen as `rust-lld` SIGBUS in a
-   tmpfs `/tmp` on Linux). Native tests flake under `find_problems`' parallelism.
-   Confirm any native failure **serially**
-   (`cargo test --release --test <bin> <name> -- --test-threads=1`) before trusting it.
-5. **A stale build.** After changing the `loft` crate's runtime code, rebuild the binary the
-   native tests spawn (`cargo build --release --bin loft`) before trusting them; a stale one
-   is a wave of false failures.
+3. **A stale `loft` binary or embedded C runtime header.** `src/c/*.h` and `src/c/*.c` are
+   embedded into the `loft` binary at compile time (`include_str!`), and native test binaries
+   spawn `target/release/loft`. After changing `src/` or `src/c/`, rebuild `cargo build --release --bin loft`
+   before trusting spawned `--native` runs; a stale binary emits yesterday's C runtime and looks
+   like a wave of native regressions.
+4. **Parallel native test contention.** Native tests compile and link many C units concurrently
+   under `find_problems` (`tmpfs` / port / cache contention). Confirm any surprise native failure
+   **serially** (`cargo test --release --test <bin> <name> -- --test-threads=1`) before trusting it.
+5. **Cached library C units (`native-auto/`).** Hosted C library units are content-keyed, including
+   the `LOFT_CC` compiler path; if a custom wrapper script changed in place without its path or
+   reported version moving, rebuild with a fresh cache or `--no-cache`.
 
 Pattern: a sudden wave of native-compile/link failures right after a rebase / dep /
 toolchain change is almost always 2–5, not a regression. Rebuild fully + re-run

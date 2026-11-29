@@ -60,19 +60,11 @@ pub(crate) fn tuple_first_arg_types(
     }
 }
 
-pub(crate) fn input_kind_for_first_arg(def: &crate::data::Definition) -> InputKind {
+pub(crate) fn input_kind_for_type(tp: &crate::data::Type) -> InputKind {
     use crate::data::Type;
-    let Some(first) = def.attributes.first() else {
-        // No args — treat as Ref (the dispatcher won't push anything
-        // either way; this matches the legacy fall-through to the
-        // DbRef-passing path).
-        return InputKind::Ref;
-    };
-    // A worker taking `τ?` reads a row exactly as one taking `τ`: a nullable value has its
-    // plain form's bytes (`@FR-L-Null`), so the class is the base type's.  Matching the
-    // declared type sent `text?` to the record arm, and the worker read the row's pointer
-    // bits as a text.
-    let typedef = first.typedef.base();
+    // A worker taking `τ?` reads its argument as one taking `τ`: a nullable value has its
+    // plain form's bytes (`@FR-L-Null`), so the class is the base type's.
+    let typedef = tp.base();
     match typedef {
         Type::Text(_) => InputKind::Text,
         Type::Boolean | Type::Enum(_, false, _) => InputKind::Primitive { size: 1 },
@@ -88,6 +80,25 @@ pub(crate) fn input_kind_for_first_arg(def: &crate::data::Definition) -> InputKi
         }
         _ => InputKind::Ref,
     }
+}
+
+pub(crate) fn input_kind_for_first_arg(def: &crate::data::Definition) -> InputKind {
+    let Some(first) = def.attributes.first() else {
+        return InputKind::Ref;
+    };
+    input_kind_for_type(&first.typedef)
+}
+
+/// Stack dispatch kinds for every visible extra context parameter (`1..n`) of a `par` worker,
+/// in declaration order (`@FR-C-Det`).
+#[must_use]
+pub(crate) fn worker_extra_kinds(def: &crate::data::Definition) -> Vec<InputKind> {
+    def.attributes
+        .iter()
+        .filter(|a| !a.name.starts_with("__") && !a.hidden)
+        .skip(1)
+        .map(|a| input_kind_for_type(&a.typedef))
+        .collect()
 }
 
 /// A `par` worker's hidden parameters, classified by TYPE (a name-prefix rule misclassified

@@ -1065,6 +1065,15 @@ reference-review:  ## Which reference chapters owe a human read (and which have 
 skills-review:  ## Which agent skills owe a human read (and which moved under their sources)
 	@python3 scripts/skills-review.py $(ARGS)
 
+# The per-release code & workaround pass over consumer applications and `loft-libs-*`
+# (CONSUMER_REVIEW.md): closed `loft#` workarounds, retired flags/manifests, UTF-8 byte_at
+# hazards, unverified gotchas, speed-canon rewrites, and reinvented helpers / C-shim stubs.
+#   make consumer-review                              # census + what owes a pass this cycle
+#   make consumer-review ARGS="lifted routing"        # check 1 candidates
+#   make consumer-review ARGS="--done routing"        # stamp once releases/<cycle>/consumers/ lands
+consumer-review:  ## Per-release consumer & library workaround/drift pass (CONSUMER_REVIEW.md)
+	@python3 scripts/consumer_review.py $(ARGS)
+
 # RELEASE.md § 8, measured instead of grepped.  Every `#[allow(clippy::…)]` under
 # src/ becomes an `#[expect]` in a throwaway worktree and clippy runs the way CI
 # runs it, so the compiler itself names each suppression nothing fulfils — the

@@ -23,3 +23,20 @@ fn max_int(a: integer, b: integer) -> integer {
 }
 assert(identity(42) == 42 and identity("hello") == "hello", "pass-through");
 assert(largest(3, 9) == 9 and largest("ada", "bob") == "bob" and max_int(2, 1) == 2, "bounded and per-type");
+
+interface Sizable {
+    fn size(self: Self) -> integer
+}
+interface HasHead {
+    type Item: Sizable
+    fn head_of(self: Self) -> Self.Item
+}
+
+struct Cell { w: integer }
+fn size(self: Cell) -> integer { self.w }
+
+struct Row { first: Cell }
+fn head_of(self: Row) -> Cell { self.first }
+
+fn head_size<C: HasHead>(c: C) -> integer { c.head_of().size() }
+assert(head_size(Row { first: Cell { w: 7 } }) == 7, "companion type Item deduced structurally");

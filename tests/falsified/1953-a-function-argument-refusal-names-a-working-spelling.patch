@@ -1,8 +1,8 @@
-diff --git b/src/parser/builtins.rs a/src/parser/builtins.rs
-index cf20aef88..2ead94308 100644
---- b/src/parser/builtins.rs
-+++ a/src/parser/builtins.rs
-@@ -803,7 +803,7 @@ impl Parser {
+diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
+index cf7b1696ab..e706491a6f 100644
+--- a/src/parser/builtins.rs
++++ b/src/parser/builtins.rs
+@@ -882,7 +882,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -11,16 +11,16 @@ index cf20aef88..2ead94308 100644
              );
              return Type::Unknown(0);
          }
-@@ -814,7 +814,7 @@ impl Parser {
-                 "parallel_for: first argument",
-                 list.first(),
-                 false,
--                "parallel_for: first argument must be a function — pass its name",
-+                "parallel_for: first argument must be a function reference (use fn <name>)",
-             );
-             return Type::Unknown(0);
-         };
-@@ -963,7 +963,7 @@ impl Parser {
+@@ -894,7 +894,7 @@ impl Parser {
+                     "parallel_for: first argument",
+                     list.first(),
+                     false,
+-                    "parallel_for: first argument must be a function — pass its name",
++                    "parallel_for: first argument must be a function reference (use fn <name>)",
+                 );
+                 return Type::Unknown(0);
+             };
+@@ -1044,7 +1044,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -29,7 +29,7 @@ index cf20aef88..2ead94308 100644
              );
              return Type::Unknown(0);
          }
-@@ -1005,7 +1005,7 @@ impl Parser {
+@@ -1089,7 +1089,7 @@ impl Parser {
                  "par_fold: third argument",
                  list.get(2),
                  false,
@@ -38,11 +38,11 @@ index cf20aef88..2ead94308 100644
              );
              return Type::Unknown(0);
          };
-diff --git b/src/parser/collections.rs a/src/parser/collections.rs
-index ebdccf389..e8787e8c3 100644
---- b/src/parser/collections.rs
-+++ a/src/parser/collections.rs
-@@ -6656,7 +6656,7 @@ use #count instead"
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 38eb91dcc2..1691cae2e1 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -7094,7 +7094,7 @@ use #count instead"
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -51,7 +51,7 @@ index ebdccf389..e8787e8c3 100644
              );
              return placeholder;
          }
-@@ -6703,7 +6703,7 @@ use #count instead"
+@@ -7135,7 +7135,7 @@ use #count instead"
                  "map: second argument",
                  list.get(1),
                  true,
@@ -60,7 +60,7 @@ index ebdccf389..e8787e8c3 100644
              );
              return placeholder;
          };
-@@ -6859,7 +6859,7 @@ use #count instead"
+@@ -7288,7 +7288,7 @@ use #count instead"
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -69,7 +69,7 @@ index ebdccf389..e8787e8c3 100644
              );
              return Err(placeholder);
          }
-@@ -6887,7 +6887,7 @@ use #count instead"
+@@ -7310,7 +7310,7 @@ use #count instead"
                  "filter: second argument",
                  list.get(1),
                  true,
@@ -78,7 +78,7 @@ index ebdccf389..e8787e8c3 100644
              );
              return Err(placeholder);
          };
-@@ -7955,7 +7955,7 @@ use #count instead"
+@@ -8332,7 +8332,7 @@ use #count instead"
                  diagnostic!(
                      self.lexer,
                      Level::Error,
@@ -87,7 +87,7 @@ index ebdccf389..e8787e8c3 100644
                  );
              }
              return None;
-@@ -7999,7 +7999,7 @@ use #count instead"
+@@ -8376,7 +8376,7 @@ use #count instead"
                  &format!("{name}: second argument"),
                  list.get(1),
                  true,
@@ -96,11 +96,11 @@ index ebdccf389..e8787e8c3 100644
              );
              return None;
          }
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index b8318a563..de14bee35 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -21437,7 +21437,7 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 24f78fb691..d4a47365d5 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -17782,7 +17782,7 @@ impl Parser {
      //
      // The parser intercepts calls by name "parallel_for" before normal overload
      // resolution.  Compile-time checks performed here:
@@ -109,7 +109,7 @@ index b8318a563..de14bee35 100644
      // - Second arg must be `Type::Vector(T, _)`.
      // - Worker's first parameter must be a reference to T (type checked by name).
      // - Return type must be a primitive: integer, long, float, or boolean.
-@@ -21536,7 +21536,7 @@ impl Parser {
+@@ -17882,7 +17882,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -118,7 +118,7 @@ index b8318a563..de14bee35 100644
              );
              return Type::Unknown(0);
          }
-@@ -21556,7 +21556,7 @@ impl Parser {
+@@ -17903,7 +17903,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
