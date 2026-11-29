@@ -1034,8 +1034,8 @@ impl Scopes<'_> {
                 // fn-ref` in native codegen, @P258/@P259 territory).
                 //
                 // The A5.6 null-init preamble ([`Self::is_null_init_preamble`]) is the
-                // second shape that must survive to `scan_args`, and it is just as
-                // narrow: exactly two ops, led by an owned-heap `Set(v, Null)`.
+                // second shape that must survive to `scan_args`, and it stays narrow:
+                // a pre-init `Set` sequence containing at least one owned-heap `Set(v, Null)`.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
                     if ops.first().is_some_and(|op| matches!(op,
                         Value::Set(v, _) if function.name(*v).starts_with("__lift_")))
@@ -1516,7 +1516,7 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
 /// Every local a value tail hands out: [`tail_var_through_blocks`] through both arms of an
 /// `if` as well.  An arm that is not a local — a literal, a leaving `return`, a call — adds
 /// nothing: what it delivers is not a local this block owns.
-fn tail_vars_through_arms(v: &Value, out: &mut Vec<u16>) {
+pub(super) fn tail_vars_through_arms(v: &Value, out: &mut Vec<u16>) {
     match v.unspan() {
         Value::Var(x) => {
             if !out.contains(x) {

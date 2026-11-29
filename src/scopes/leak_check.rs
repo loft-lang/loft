@@ -28,18 +28,26 @@ use std::collections::BTreeMap;
 pub(super) fn check_arg_ref_allocs(ir: &Value, function: &Function, fn_name: &str) {
     fn check_args(args: &[Value], function: &Function, fn_name: &str) {
         for a in args {
-            if let Value::Insert(ops) = a
+            if let Value::Insert(ops) = a.unspan()
                 && ops.len() >= 2
-                && let Value::Set(v, val) = &ops[0]
-                && matches!(val.as_ref(), Value::Null)
-                && function.tp(*v).is_heap_owned()
+                && let Some(v) = ops[..ops.len() - 1]
+                    .iter()
+                    .find_map(|op| match op.unspan() {
+                        Value::Set(v, val)
+                            if matches!(val.unspan(), Value::Null)
+                                && function.tp(*v).is_heap_owned() =>
+                        {
+                            Some(*v)
+                        }
+                        _ => None,
+                    })
             {
                 panic!(
                     "[check_arg_ref_allocs] Set('{name}', Null) for owned heap type \
                      is nested inside a Call/CallRef argument in '{fn_name}'. \
                      This corrupts the CallRef arg layout (A5.6). \
                      scan_args in scopes.rs must bubble it out.",
-                    name = function.name(*v),
+                    name = function.name(v),
                 );
             }
             walk_check(a, function, fn_name);

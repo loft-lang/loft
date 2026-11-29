@@ -79,7 +79,8 @@ jobs:
         include:
           # repo, branch, the package directories that carry tests (a glob), and whether
           # the job only BUILDS (no tests/ anywhere).  `siblings` are repos the consumer's
-          # own tests read by a RELATIVE path beside its clone (moros's field_io reads
+          # manifest or tests reach by a RELATIVE path beside its clone (dryopea's
+          # `../moros/lib/moros_map` path dependency; moros's field_io reading
           # loft-libs-world's hex_field fixtures as `../../../../loft-libs-world/…`), cloned
           # next to it read-only; without them those tests fail with a load error that says
           # nothing about loft.
@@ -93,6 +94,7 @@ jobs:
             repo: jjstwerff/dryopea
             ref: main
             packages: '.'
+            siblings: 'jjstwerff/moros'
             private: false
           - name: moros-economy
             repo: hstellingwerff-jpg/Moros-Economy-Development
