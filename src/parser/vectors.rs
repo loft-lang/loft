@@ -1105,6 +1105,9 @@ impl Parser {
                         }
                     }
                     for (i, v) in values.iter_mut().enumerate() {
+                        if !self.first_pass {
+                            crate::parser::widen_bare_fn_ref(v, &types[i]);
+                        }
                         if let Some(owned) = self.tuple_member_owned_copy(v, &types[i]) {
                             types[i] = owned;
                         }

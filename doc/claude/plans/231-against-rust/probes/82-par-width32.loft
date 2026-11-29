@@ -1,0 +1,113 @@
+// @PLN231 probe — PASSES (Pass 3, W0c)
+#width 32
+// W0c Probe 82 — `par` under `#width 32` (`i32` default integer, `single` default float, `i64`/`f64` wide)
+struct Rule32 {
+  scale: integer,
+  wide_bias: i64,
+  tag: text
+}
+
+struct Entry32 {
+  key: text,
+  val: integer
+}
+
+struct Db32 {
+  rule: Rule32,
+  by_key: hash<Entry32[key]>,
+  by_val: sorted<Entry32[-val]>
+}
+
+fn view_rule32(self: const Db32) -> const &Rule32 {
+  self.rule
+}
+
+fn view_scale32(self: const Rule32) -> const &integer {
+  self.scale
+}
+
+fn step32(x: integer) -> integer {
+  x * 3
+}
+
+fn w_int32(x: integer, k: integer, small: u8, db: Db32, f: fn(integer) -> integer) -> integer {
+  sc = db.view_rule32().view_scale32();
+  f(x) + k + (small as integer) + sc
+}
+
+fn w_overflow32(x: integer, base: integer) -> integer? {
+  base + x
+}
+
+fn w_wide64(x: integer, tup: (integer, i64, text)) -> i64 {
+  (x as i64) * 1000000000l + tup.1 + (tup.0 as i64) + (len(tup.2) as i64)
+}
+
+fn w_flt32(x: float, scale: float, wide: f64) -> float {
+  x * scale + (wide as float)
+}
+
+fn w_keyed_text32(k: text, db: Db32, pfx: (integer, text)) -> text {
+  v = db.by_key[k].val ?? -1;
+  top = 0;
+  for e in db.by_val {
+    top = e.val;
+    break;
+  }
+  "{pfx.1}#{pfx.0}:{v}/{top}"
+}
+
+fn main() {
+  e1 = Entry32 { key: "a", val: 12 };
+  e2 = Entry32 { key: "b", val: 45 };
+  db = Db32 {
+    rule: Rule32 { scale: 100, wide_bias: 5000000000l, tag: "r32" },
+    by_key: [e1, e2]
+  };
+  u: u8 = 7 as u8;
+
+  // 1. 32-bit `integer` return (including negative elements!) + `u8`, `Db32`, `fn` extras across N=1, 4
+  for n in [1, 4] {
+    sum32 = 0;
+    for x in [10, -4, 7, 25] par(r = w_int32(x, 20, u, db, step32), n) {
+      // f(x)=3x + 20 + 7 + 100 = 3x + 127:
+      // x=10 -> 157; x=-4 -> 115; x=7 -> 148; x=25 -> 202 => sum = 622
+      sum32 += r;
+    }
+    assert_eq(sum32, 622, "width32 int return + negative rows + extras N={n}");
+  }
+
+  // 2. 32-bit overflow inside `par` worker returns 32-bit null (`i32::MIN`), preserved across queue!
+  ov_out = "";
+  for x in [0, 1, -2] par(r = w_overflow32(x, 2147483647), 2) {
+    ov_out += "{r},";
+  }
+  assert_eq(ov_out, "2147483647,null,2147483645,", "width32 i32::MAX overflow null in par");
+
+  // 3. Explicit `i64` return + `(integer, i64, text)` tuple extra in `#width 32`
+  sum64: i64 = 0l;
+  for x in [1, -2, 3] par(r = w_wide64(x, (10, 5000000000l, "hi")), 2) {
+    // x=1:  1_000_000_000 + 5_000_000_000 + 12 = 6_000_000_012
+    // x=-2: -2_000_000_000 + 5_000_000_012 = 3_000_000_012
+    // x=3:  3_000_000_000 + 5_000_000_012 = 8_000_000_012 => total = 17_000_000_036
+    sum64 += r;
+  }
+  assert_eq(sum64, 17000000036l, "width32 explicit i64 + tuple extra");
+
+  // 4. 32-bit `float` (= `single`) + `f64` extra
+  fsum = 0.0;
+  for x in [1.5, 2.5] par(r = w_flt32(x, 2.0, 0.5d), 2) {
+    fsum += r;
+  }
+  assert_eq(fsum, 9.0, "width32 float(single) + f64 extra");
+
+  // 5. Keyed + tuple + text return under `#width 32`
+  tout = "";
+  for k in ["b", "z", "a"] par(s = w_keyed_text32(k, db, (9, "p")), 2) {
+    tout += "{s}|";
+  }
+  assert_eq(tout, "p#9:45/45|p#9:-1/45|p#9:12/45|", "width32 keyed + tuple + text");
+
+  // 6. Discard body under `#width 32`
+  for x in [1, -2, 3] par(_ = w_int32(x, 1, u, db, step32), 2) {}
+}

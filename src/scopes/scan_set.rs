@@ -2969,14 +2969,19 @@ fn call_view_root(value: &Value, data: &Data) -> Option<u16> {
         return None;
     };
     let def = data.def(*d);
-    // A DECLARED view only: a function with a loft body answers what its bind's lowering
-    // decides (a copy, or a join on the argument), and the local then owns it.
+    // A DECLARED view (`-> T[p]` native or `@FR-B-RefType-Return` `-> &T` place return) answers
+    // into its argument without copying; any other loft-defined function answers what its bind's
+    // lowering decides (a copy, or a join on the argument), and the local then owns it.
     // Nor an operator: a field or element read is a projection, the other half's.
-    if def.is_loft_defined() || def.name().starts_with("Op") {
+    if (def.is_loft_defined() && !def.returned_ref) || def.name().starts_with("Op") {
         return None;
     }
     let attrs = def.attributes();
-    def.returned().depend().into_iter().find_map(|dep| {
+    let mut deps = def.returned().depend();
+    if deps.is_empty() && def.returned_ref && def.returned_ref_param != u16::MAX {
+        deps.push(def.returned_ref_param);
+    }
+    deps.into_iter().find_map(|dep| {
         let i = usize::from(dep);
         if i >= args.len() || i >= attrs.len() || attrs[i].name.starts_with("__") {
             return None;

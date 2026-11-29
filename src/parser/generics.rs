@@ -1931,7 +1931,7 @@ impl Parser {
         self.retarget_parametric_type_rows(d_nr, bindings, tmpl_vars);
         // loft#1040 — and lower any `par` clause the template could not: it needs the
         // types this body now carries, so it runs after every substitution above.
-        self.expand_deferred_par(d_nr);
+        self.expand_deferred_par(d_nr, bindings);
     }
 
     /// `(G-Own)`, @FR-G-Own — decide every `yield` copy the TEMPLATE made again, now that this
@@ -1983,7 +1983,78 @@ impl Parser {
     ///
     /// Runs in the MONOMORPH's frame: the lowering creates its own index / length /
     /// result variables, and they belong to the function the code lands in.
-    pub(super) fn expand_deferred_par(&mut self, d_nr: u32) {
+    fn resolve_deferred_par_worker(
+        &mut self,
+        d_nr: u32,
+        id: usize,
+        bindings: &[(u32, Type)],
+    ) -> (u32, Type, Type, Vec<Type>) {
+        let plan = self.par_deferred[id].clone();
+        let elem_tp = self.data.def(d_nr).variables.tp(plan.elem_var).clone();
+        let extra_types: Vec<Type> = plan
+            .extra_types
+            .iter()
+            .map(|tp| Self::substitute_all(tp.clone(), bindings))
+            .collect();
+        let template = if matches!(self.data.def_type(plan.worker), DefType::Generic) {
+            plan.worker
+        } else {
+            let ph = self.placeholder_instance_template(plan.worker);
+            if ph == u32::MAX {
+                self.data.bound_stub_default_fn(plan.worker)
+            } else {
+                ph
+            }
+        };
+        let raw_worker = if template == u32::MAX {
+            plan.worker
+        } else {
+            let key = self.data.def(template).name().to_string();
+            let name = if let Some((_, _, m)) = Data::parse_iface_default_fn(&key) {
+                m.to_string()
+            } else if let Some(free) = key.strip_prefix("n_") {
+                free.to_string()
+            } else if key.starts_with("t_") {
+                Self::method_spelling(&key)
+            } else {
+                key
+            };
+            let mut call_tps = vec![elem_tp.clone()];
+            call_tps.extend(extra_types.iter().cloned());
+            let inst = self.instantiate_template(template, &name, &call_tps);
+            if inst == u32::MAX { plan.worker } else { inst }
+        };
+        // Re-attach template return deps (`substitute_type` drops deps from the monomorph's
+        // signature, and return deps are frame-independent attribute indices).
+        let mut ret_type = self.data.def(raw_worker).returned().clone();
+        for d in self.data.def(plan.worker).returned().depend() {
+            ret_type = ret_type.depending(d);
+        }
+        let worker = self.maybe_wrap_par_elem_worker(&elem_tp, raw_worker, &ret_type, "deferred");
+        self.data.def_used(raw_worker);
+        self.data.def_used(worker);
+        self.par_worker_defs.insert(raw_worker);
+        self.par_worker_defs.insert(worker);
+        if !self.first_pass
+            && raw_worker != plan.worker
+            && worker != u32::MAX
+            && crate::scopes::worker_calls_parent_write_deep(&self.data, plan.worker).is_none()
+            && let Some(chain) = crate::scopes::worker_calls_parent_write_deep(&self.data, worker)
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "par() worker {} — a par worker's captured state is READ-ONLY: a \
+                     write to shared parent state is a data race, which loft disallows rather \
+                     than run.  Return the value from the worker and accumulate it in the fold \
+                     body instead.",
+                chain
+            );
+        }
+        (worker, ret_type, elem_tp, extra_types)
+    }
+
+    pub(super) fn expand_deferred_par(&mut self, d_nr: u32, bindings: &[(u32, Type)]) {
         let marker = self.data.def_nr(crate::parser::collections::PAR_MARKER_FN);
         if marker == u32::MAX || self.par_deferred.is_empty() {
             return;
@@ -2007,40 +2078,11 @@ impl Parser {
         // Instantiate the workers BEFORE the context swap below: instantiation parses
         // against `self.vars` / `self.context` and must see the ordinary ones, not this
         // monomorph's (the same ordering `instantiate_nested_generics` keeps).
-        let mut plans: Vec<(usize, Vec<Value>, u32, Type, Type)> = Vec::new();
+        let mut plans: Vec<(usize, Vec<Value>, u32, Type, Type, Vec<Type>)> = Vec::new();
         for (id, args) in sites {
-            let plan = self.par_deferred[id].clone();
-            // The element type IS the loop variable's type, and this table has been
-            // substituted — so `T` is whatever this monomorph bound it to.
-            let elem_tp = self.data.def(d_nr).variables.tp(plan.elem_var).clone();
-            // The worker is generic for the same reason this clause was deferred; give it
-            // the element type an ordinary call site would have given it.
-            let worker = if matches!(self.data.def_type(plan.worker), DefType::Generic) {
-                let name = self
-                    .data
-                    .def(plan.worker)
-                    .name()
-                    .strip_prefix("n_")
-                    .unwrap_or_default()
-                    .to_string();
-                let inst =
-                    self.try_generic_instantiation(u16::MAX, &name, std::slice::from_ref(&elem_tp));
-                if inst == u32::MAX { plan.worker } else { inst }
-            } else {
-                plan.worker
-            };
-            // The monomorph's signature was built with `substitute_type`, which replaces
-            // the type variable and DROPS its deps — and a worker's RETURN deps are what
-            // say "this result borrows argument 0".  Losing them makes the par result
-            // binding look owned, so the body frees it: with the identity worker a
-            // generic often is (`fn w(x: T) -> T { x }`), that frees the very element the
-            // caller handed in.  The template still declares them, and they are ATTRIBUTE
-            // indices — frame-independent — so re-attaching them is exact.
-            let mut ret_type = self.data.def(worker).returned().clone();
-            for d in self.data.def(plan.worker).returned().depend() {
-                ret_type = ret_type.depending(d);
-            }
-            plans.push((id, args, worker, ret_type, elem_tp));
+            let (worker, ret_type, elem_tp, extra_types) =
+                self.resolve_deferred_par_worker(d_nr, id, bindings);
+            plans.push((id, args, worker, ret_type, elem_tp, extra_types));
         }
         // Now the monomorph's frame: the lowering creates its own index / length / result
         // variables, and they belong to the function the code lands in.
@@ -2050,8 +2092,10 @@ impl Parser {
             &mut self.data.definitions[d_nr as usize].variables,
         );
         self.context = d_nr;
+        let before_work: std::collections::HashSet<u16> =
+            self.vars.work_texts().into_iter().collect();
         let mut built: Vec<(usize, Value)> = Vec::new();
-        for (id, args, worker, ret_type, elem_tp) in plans {
+        for (id, args, worker, ret_type, elem_tp, extra_types) in plans {
             let plan = self.par_deferred[id].clone();
             let return_size = self.par_return_size(&ret_type, worker);
             let elem_size = self.par_elem_size(&elem_tp);
@@ -2076,12 +2120,20 @@ impl Parser {
                 fill,
                 plan.loop_nr,
                 extra_args,
+                extra_types,
                 plan.elem_var,
                 &elem_tp,
             );
             self.par_replay_body = None;
+            self.wrap_value_text_dest(&mut out);
             built.push((id, out));
         }
+        let new_work: Vec<u16> = self
+            .vars
+            .work_texts()
+            .into_iter()
+            .filter(|wt| !before_work.contains(wt))
+            .collect();
         std::mem::swap(
             &mut self.vars,
             &mut self.data.definitions[d_nr as usize].variables,
@@ -2099,6 +2151,12 @@ impl Parser {
                 *v = lowered.clone();
             }
         });
+        if let Value::Block(bl) = &mut code {
+            for wt in new_work {
+                bl.operators
+                    .insert(0, v_set(wt, Value::Text(String::new())));
+            }
+        }
         self.data.definitions[d_nr as usize].code = code;
     }
 

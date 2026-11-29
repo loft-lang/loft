@@ -754,20 +754,43 @@ impl Parser {
                             && let Ok(w) = u32::try_from(*w)
                             && (w as usize) < self.data.definitions.len()
                             && self.par_worker_defs.contains(&w)
-                            && self.data.def(w).def_type() == DefType::Generic
                             && !found.iter().any(|(t, _)| *t == w)
                         {
-                            // The worker's first parameter takes the loop ELEMENT, so the
-                            // type that resolves `T` is the element type of the collection
-                            // this monomorph iterates — `concrete` for the ordinary
-                            // `vector<T>` spelling, which is what every par worker here is.
-                            found.push((w, concrete.clone()));
+                            let template = if self.data.def(w).def_type() == DefType::Generic {
+                                w
+                            } else {
+                                let ph = self.placeholder_instance_template(w);
+                                if ph == u32::MAX {
+                                    self.data.bound_stub_default_fn(w)
+                                } else {
+                                    ph
+                                }
+                            };
+                            if template != u32::MAX {
+                                if template != w {
+                                    via_template.push((w, template));
+                                }
+                                let first_tp = self
+                                    .data
+                                    .def(w)
+                                    .attributes
+                                    .iter()
+                                    .find(|attr| !attr.hidden)
+                                    .map(|attr| {
+                                        Self::substitute_all(attr.typedef.clone(), bindings)
+                                    })
+                                    .filter(|t| !t.is_unknown() && !self.data.mentions_type_var(t))
+                                    .unwrap_or_else(|| concrete.clone());
+                                found.push((w, first_tp));
+                            }
                         }
                     }
                 }
             });
             found
         };
+        let par_worker_callees: std::collections::HashSet<u32> =
+            par_workers.iter().map(|(w, _)| *w).collect();
         targets.extend(par_workers);
         // Create the monomorphs FIRST, before the context swap below: instantiation
         // parses against `self.vars` / `self.context`, and it must see the ordinary
@@ -806,6 +829,10 @@ impl Parser {
             );
             let inst = self.instantiate_template(t, &name, &arg_types);
             if inst != u32::MAX && inst != t && inst != callee {
+                if par_worker_callees.contains(&callee) {
+                    self.data.def_used(inst);
+                    self.par_worker_defs.insert(inst);
+                }
                 remap.insert(callee, inst);
             }
         }

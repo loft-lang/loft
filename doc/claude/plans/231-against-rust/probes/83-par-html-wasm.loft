@@ -1,0 +1,75 @@
+// @PLN231 probe — PASSES (Pass 3, W0c)
+// W0c Probe 83 — `par` × `-> const &T`, nested keyed collections, tuples, and `fn` refs for `--html` (wasm32)
+struct Rule {
+  scale: integer,
+  tag: text
+}
+
+struct Row {
+  cat: integer,
+  key: text,
+  val: integer
+}
+
+struct Bundle {
+  rule: Rule,
+  by_key: hash<Row[key]>,
+  by_val: sorted<Row[-val]>,
+  by_cat: index<Row[cat, -val]>
+}
+
+struct OutRec {
+  tag: text,
+  score: integer
+}
+
+fn view_rule(self: const Bundle) -> const &Rule {
+  self.rule
+}
+
+fn view_tag(self: const Rule) -> const &text {
+  self.tag
+}
+
+fn dbl(x: integer) -> integer {
+  x * 2
+}
+
+fn w_html_rec(k: text, b: Bundle, tup: (integer, text), f: fn(integer) -> integer) -> OutRec {
+  const r = &b.view_rule();
+  hit = b.by_key[k].val ?? 0;
+  top = 0;
+  for e in b.by_val {
+    top = e.val;
+    break;
+  }
+  cat_sum = 0;
+  for c in b.by_cat[1] {
+    cat_sum += c.val;
+  }
+  OutRec {
+    tag: "{r.view_tag()}/{tup.1}/{k}",
+    score: f(hit) * r.scale + top + cat_sum + tup.0
+  }
+}
+
+fn main() {
+  r1 = Row { cat: 1, key: "a", val: 10 };
+  r2 = Row { cat: 1, key: "b", val: 25 };
+  r3 = Row { cat: 2, key: "c", val: 40 };
+  b = Bundle {
+    rule: Rule { scale: 3, tag: "wasm" },
+    by_key: [r1, r2, r3]
+  };
+  out = "";
+  for k in ["b", "x", "c"] par(o = w_html_rec(k, b, (7, "t"), dbl), 4) {
+    out += "{o.tag}={o.score}|";
+  }
+  // top = 40, cat_sum (cat 1) = 10 + 25 = 35, tup.0 = 7 => base = 82
+  // "b": hit=25 -> dbl(25)*3 + 82 = 150 + 82 = 232
+  // "x": hit=0  -> 0 + 82 = 82
+  // "c": hit=40 -> dbl(40)*3 + 82 = 240 + 82 = 322
+  expected = "wasm/t/b=232|wasm/t/x=82|wasm/t/c=322|";
+  println("w0c_html={out}");
+  assert_eq(out, expected, "w0c html wasm32 par");
+}

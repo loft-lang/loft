@@ -1071,8 +1071,11 @@ impl Parser {
             // and appended at the end.  Unrecognised, every `for (a, b) in v par(…)` stopped
             // the compiler with this assertion on both backends, while the `code!` harness,
             // which does not run H5, kept its tests green (loft#1802's matrix).
-            let lazy_par_wrapper =
-                matches!(dt, DefType::Function) && name.starts_with("__par_destructure_w_");
+            let lazy_par_wrapper = matches!(dt, DefType::Function)
+                && (name.starts_with("__par_destructure_w_")
+                    || name.starts_with("__par_nullable_w_")
+                    || name.starts_with("__par_linked_w_")
+                    || name.starts_with("__par_narrow_w_"));
             assert!(
                 lazy_wrapper
                     || lazy_instantiation

@@ -920,6 +920,16 @@ field expressions run between the element's mint and its finish again — with i
 that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
 the bisect step for a lost or overwritten element out of such an append.
 
+**`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-RefType-Return`, `@FR-H-FreeTwice`, default-ON, scope pass,
+BOTH backends) omits `returned_ref` user accessors (`make_holder().view_pool()`) from
+`call_view_root`, leaving a single-bind local or `_par_ex` slot without its dep on `__lift_N` so
+both release the store; it is the bisect step for a view bound directly to a lifted temporary's
+place-returning call.
+
+**`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
+skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
+frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and

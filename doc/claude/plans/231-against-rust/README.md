@@ -92,7 +92,7 @@ revisit trigger).
 | R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`, Pass 2 crossing `W0b` clean) | INTERFACES.md § What is out of scope | 05, 06, 09, 72–77 |
 | R4 | No metaprogramming | no consumer evidence | real; no decision recorded | none written down | 17 |
 | R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | a deviation from `(I-Map)`/`(I-Filter)`/`(I-Reduce)` | their own parsing in `src/parser/` | 31–41 |
-| R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15 |
+| R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial (`par` read-only context arguments shipped in `@PLN234`, Pass 3 crossing `W0c` clean) | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15, 78–83 |
 | R7 | Slower than `rustc -O` | yes — every consumer's speed; @C136 owns it | real, and a defect past 3× | @C136; the keyed and alloc-temp classes | perf portal |
 | R8 | No Rust ecosystem, a small own one | not measured | by design | @C170, @C78 (@PLN225) | — |
 | R9 | The compatibility promise is not in force | not a code restriction | real until 1.0 | contract 0 (@PLN102) | — |
@@ -116,7 +116,7 @@ runtime's representation.  A restriction is lifted differently depending on wher
 | R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
 | R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the chaining speed half is representation / cost | **sources shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); **lazy `map`/`filter` and friends** queued for inspection (`W3e`) so single-pass chaining falls out automatically |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` refuses both a capturing closure and a struct carrying one, `#318`) for a REPRESENTATION reason — one element layout per collection | open-set dispatch uses data fields beside a non-capturing `fn` field (`probes/09-vtable.loft`); lifting capturing closures in collections would reopen @C116/@C75, so the owner's call |
-| R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |
+| R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | **shipped** (`@PLN234`, `@FR-C-Det` / `@FR-C-Shared`), and Pass 3 crossing probes `78`–`83` (`W0c`) verified `-> const &T` views, nested keyed stores, `Parts::Array` vectors, tuples, `fn` refs, `#width 32`, and `wasm32` `--html` COI Web Workers |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
 | R6 no write through a captured `&` scalar | semantic (@C115, @C38 copy-at-definition) | a capture that carries the BINDING would change the meaning |
 | R1 `both(a, a)` | semantic — no rule says what it answers | the rule comes first; the `restrict` idea is cost and needs that rule |
@@ -196,9 +196,20 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
   `wrap_predicted_place_call`, inner-block carrier/dep/`store_text` fixes for `-> &T`, per-variant
   `&Variant` enum dispatchers, and late-declared return types + `pass2_bodies` monomorph tracking)
   and guarded them in `loft-suite/rules/interfaces/G-Default/default-methods-cross-place-returns-enums-closures-and-late-types.loft`.
-- [ ] **W0c (`S`) — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
-  Probe worker reads through `-> const &T` accessors, nested keyed collections, and `width32` /
-  `--html` layouts.
+- [x] **W0c — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
+  Built crossing probes [`probes/78`](probes/78-par-const-views.loft)–[`probes/83`](probes/83-par-html-wasm.loft)
+  across `--interpret` (store-reuse and `LOFT_STRICT_STORES=1`), `--native-c`, `#width 32` /
+  `LOFT_WIDTH=32`, and `loft --html` (`wasm32` COI Web Workers), uncovered and fixed 8 compiler/runtime
+  defects (`-> const &T` false `@FR-Const-Foreign` marking, `make_holder().view_pool()` lifted-temp
+  double-free + `h.mut_pool()` `@FR-B-Copy`, `par_writes` `&T` / `returned_ref` / `op_writes_*`
+  soundness, `materialise_iter_for_par` + `Parts::Array` `OpGetRef` / `OpVectorRefNullable` element
+  dispatch, destructured `par` context args + hidden buffers + repeated loop binders, bare `fn`
+  widening and `@C93` closure checks inside tuple arguments + `_par_ex` tuple frame rooting,
+  `expand_deferred_par` parametric extras + `def_used` + `wrap_value_text_dest`, and narrow-stored /
+  `#width 32` integer `par` rows + `CType::Int32` C worker dispatch), and graduated
+  `par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft` and
+  `par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft` in
+  `loft-suite/rules/concurrency/C-Det/`.
 - [ ] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
   Verify captures, temporary lifetimes, and generator/keyed sources across both backends.
 
@@ -262,8 +273,12 @@ consumer repos.  Still required so future release cycles enforce the same closed
   Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `consumer_review.py` now requires a non-empty, actioned `## Outcome` section without `TODO`/`TBD`/`pending`, outcomes are recorded across all 10 `in-tree` + `loft-libs-*` reports, and all 33 merged library releases (`crypto 0.5.2`, `cbor 0.1.15`, `zttext 0.1.7`, `stage 0.21.3`, `drawing 0.5.4`, `graphics 0.14.5`, etc.) are published and re-signed in `loft-lang/registry` (`6f672bc`).
 - [x] **W4b — Fix `scripts/consumer_review.py` issue scanners:**
   Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `closed_issues_in_git()` restricted to `(?:Fixes|Closes|Resolves) #(N)` trailers + `PROBLEMS.md`, and `scan_lifted` widened to bare `#NNN` / `issues/NNN` citations.
-- [ ] **W4c (`S`) — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
-  Third-party consumer handoff (`Moros-Economy-Development`) documented in `CONSUMER_REVIEW.md` (`9ed7ab1f00`); once the `2026-12` upgrade PRs merge on `routing`, `tile-world-game`, `zero-trust-shared-files`, and `hexbody`, add them to `.github/workflows/consumer-main-health.yml` (`gate = yes` in `CONSUMER_REVIEW.md`).
+- [x] **W4c — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
+  Landed on `tuxedo-pr2700-next` (`097a8a6ada`): all 8 owned project PRs (`routing#74`,
+  `zero-trust-shared-files#122`, `tile-world-game#1`, `crawler#23`, `dryopea#6`, `moros#30`,
+  `hexbody#2`, `crew_punk#1`) merged to `main`, `Moros-Economy-Development#16` opened for external
+  maintainer approval, and `tile-world-game`, `hexbody`, `routing`, and `zero-trust-shared-files`
+  promoted to `gate = yes` in `.github/workflows/consumer-main-health.yml` and `CONSUMER_REVIEW.md`.
 
 ### W5 — Final value pass and clean closure (`XS`)
 

@@ -673,7 +673,7 @@ impl Parser {
     /// directly, so we skip wrapping a *bare* native that is the value of a
     /// `Set` (set_var) or the appended operand of `OpAppendText`
     /// (try_text_dest_pass) — but still recurse into their sub-arguments.
-    fn wrap_value_text_dest(&mut self, v: &mut Value) {
+    pub(super) fn wrap_value_text_dest(&mut self, v: &mut Value) {
         // A text-dest native reached here (not via a fast-path skip) is in
         // value position — recurse into its args (nested natives), then wrap.
         let wrap_here = matches!(
@@ -2518,15 +2518,27 @@ use a separate collection or add after the loop"
         let is_bare_var = matches!(code, Value::Var(_))
             || self.reads_a_capture_whole(code)
             || self.is_const_view(code);
-        // @FR-O-Proxy asks copy — the verdict is a `VecBind` (`CopyVar` / `CopyOwnedField` /
-        // `SelfAssign`), and every arm of it copies or does nothing.  A wrong answer picks the
-        // wrong lowering, not a release.
-        let owned_field_read = if let Value::Call(d, args) = code.unspan()
-            && *d == self.data.def_nr("OpGetField")
-            && let Some(Value::Var(bv)) = args.first().map(Value::unspan)
-            && matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
-        {
-            self.vars.tp(*bv).base().depend().is_empty()
+        let owned_field_read = if let Value::Call(d, args) = code.unspan() {
+            let root_arg = if *d == self.data.def_nr("OpGetField") {
+                args.first()
+            } else if (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
+            {
+                let p = if self.data.def(*d).returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    self.data.def(*d).returned_ref_param as usize
+                };
+                args.get(p)
+            } else {
+                None
+            };
+            matches!(
+                root_arg.map(Value::unspan),
+                Some(Value::Var(bv))
+                    if matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
+                        // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free.
+                        && self.vars.tp(*bv).base().depend().is_empty()
+            )
         } else {
             false
         };
@@ -10486,7 +10498,9 @@ use a separate collection or add after the loop"
     fn value_is_foreign_from(&self, v: &Value, scope: &[Value], asked: &mut Vec<u16>) -> bool {
         match v.unspan() {
             Value::Call(d, _) => {
-                (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_const
+                (*d as usize) < self.data.definitions.len()
+                    && !self.data.def(*d).returned_ref
+                    && self.data.def(*d).returned_const
             }
             Value::If(_, a, b) => {
                 self.value_is_foreign_from(a, scope, asked)

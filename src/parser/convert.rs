@@ -1615,6 +1615,13 @@ impl Parser {
         if *test_type != *should && !test_type.is_unknown() {
             // `(Slice-Value)` — a vector slice is a value wherever a vector is expected
             // (`Parser::convert` materialises it); a keyed slice is refused at its own site.
+            if let Type::Optional(should_inner) = should {
+                let (ti, _) = test_type.peel_optional();
+                let fits = !matches!((ti, &**should_inner), (Type::Integer(a), Type::Integer(b)) if a.min < b.min || a.max > b.max);
+                if fits && (ti.is_equal(should_inner) || self.can_convert(ti, should_inner)) {
+                    return true;
+                }
+            }
             if let (Type::Iterator(elm, _), Type::Vector(want, _)) =
                 (test_type.base(), should.base())
                 && (elm.is_equal(want) || self.can_convert(elm, want))

@@ -1,0 +1,161 @@
+// @PLN231 probe — PASSES (Pass 3, W0c)
+// W0c Probe 80 — `par` × nested stores, `hash`, `sorted`, `index`, nested vectors, and struct-enums
+struct Section {
+  code: text,
+  prio: integer,
+  weights: vector<integer>
+}
+
+struct RecordRow {
+  cat: integer,
+  score: integer,
+  title: text
+}
+
+enum Payload {
+  Tags { names: vector<text> },
+  Pair { label: text, bonus: integer }
+}
+
+struct Catalog {
+  by_code: hash<Section[code]>,
+  by_prio: sorted<Section[-prio]>,
+  by_cat: index<RecordRow[cat, -score]>,
+  matrix: vector<vector<integer>>,
+  meta: Payload
+}
+
+struct SubStat {
+  key: text,
+  val: integer
+}
+
+struct OutSummary {
+  head: text,
+  total: integer,
+  stats: sorted<SubStat[key]>,
+  scores: vector<integer>
+}
+
+fn find_sec(self: const Catalog, code: text) -> const &Section? {
+  self.by_code[code]
+}
+
+fn w_query_catalog(q_cat: integer, code: text, cat: Catalog) -> OutSummary {
+  sec = cat.find_sec(code);
+  sec_sum = 0;
+  if sec != null {
+    for w in sec.weights {
+      sec_sum += w * sec.prio;
+    }
+  }
+  top_prio = 0;
+  for s in cat.by_prio {
+    top_prio = s.prio;
+    break;
+  }
+  cat_scores: vector<integer> = [];
+  cat_total = 0;
+  for r in cat.by_cat[q_cat] {
+    cat_scores += [r.score];
+    cat_total += r.score;
+  }
+  idx = (q_cat % len(cat.matrix))!;
+  row_vec = cat.matrix[idx]!;
+  mat_sum = 0;
+  for m in row_vec {
+    mat_sum += m;
+  }
+  meta_bonus = match cat.meta {
+    Tags { names } => len(names) * 100,
+    Pair { label, bonus } => len(label) + bonus
+  };
+  OutSummary {
+    head: "{code}#{q_cat}",
+    total: sec_sum + top_prio + cat_total + mat_sum + meta_bonus,
+    stats: [
+      SubStat { key: "cat", val: cat_total },
+      SubStat { key: "sec", val: sec_sum }
+    ],
+    scores: cat_scores
+  }
+}
+
+fn w_sec_score(sec: Section, cat: Catalog) -> integer {
+  extra = 0;
+  for r in cat.by_cat {
+    if r.score > sec.prio * 10 {
+      extra += r.score;
+    }
+  }
+  sec.prio * 100 + len(sec.weights) + extra
+}
+
+fn build_catalog() -> Catalog {
+  s1 = Section { code: "alpha", prio: 5, weights: [1, 2, 3] };
+  s2 = Section { code: "beta", prio: 9, weights: [4, 5] };
+  s3 = Section { code: "gamma", prio: 2, weights: [10] };
+  Catalog {
+    by_code: [s1, s2, s3],
+    by_cat: [
+      RecordRow { cat: 1, score: 70, title: "r1a" },
+      RecordRow { cat: 1, score: 40, title: "r1b" },
+      RecordRow { cat: 2, score: 95, title: "r2a" },
+      RecordRow { cat: 3, score: 15, title: "r3a" }
+    ],
+    matrix: [[1, 2], [3, 4, 5], [6]],
+    meta: Payload::Tags { names: ["x", "y", "z"] }
+  }
+}
+
+fn main() {
+  cat = build_catalog();
+  queries = [(1, "alpha"), (2, "beta"), (1, "missing"), (3, "gamma")];
+
+  for n in [1, 4] {
+    seq = "";
+    got = "";
+    for q in queries {
+      o = w_query_catalog(q.0, q.1, cat);
+      s_cat = o.stats["cat"].val ?? -1;
+      s_sec = o.stats["sec"].val ?? -1;
+      seq += "{o.head}:{o.total}:{s_cat}/{s_sec}:{o.scores}|";
+    }
+    for (qc, qk) in queries par(o = w_query_catalog(qc, qk, cat), n) {
+      s_cat = o.stats["cat"].val ?? -1;
+      s_sec = o.stats["sec"].val ?? -1;
+      got += "{o.head}:{o.total}:{s_cat}/{s_sec}:{o.scores}|";
+    }
+    assert_eq(got, seq, "nested catalog N={n} vs seq");
+    // Hand-computed:
+    // top_prio = 9, meta_bonus = 300
+    // (1, "alpha"): sec_sum = 6*5 = 30, cat 1 scores [70, 40] = 110, matrix[1] = 12 => 30+9+110+12+300 = 461
+    // (2, "beta"): sec_sum = 9*9 = 81, cat 2 scores [95] = 95, matrix[2] = 6 => 81+9+95+6+300 = 491
+    // (1, "missing"): sec_sum = 0, cat 1 = 110, matrix[1] = 12 => 0+9+110+12+300 = 431
+    // (3, "gamma"): sec_sum = 10*2 = 20, cat 3 scores [15] = 15, matrix[0] = 3 => 20+9+15+3+300 = 347
+    assert_eq(
+      got,
+      "alpha#1:461:110/30:[70,40]|beta#2:491:95/81:[95]|missing#1:431:110/0:[70,40]|gamma#3:347:15/20:[15]|",
+      "nested catalog N={n} exact"
+    );
+  }
+
+  // `par` over `sorted` source while also passing the enclosing `Catalog` as read-only context
+  sec_out = "";
+  for sec in cat.by_prio par(v = w_sec_score(sec, cat), 3) {
+    sec_out += "{sec.code}={v},";
+  }
+  // Order of by_prio (-prio): beta(9), alpha(5), gamma(2)
+  // beta(9): scores > 90 => 95; 900 + 2 + 95 = 997
+  // alpha(5): scores > 50 => 70 + 95 = 165; 500 + 3 + 165 = 668
+  // gamma(2): scores > 20 => 70 + 40 + 95 = 205; 200 + 1 + 205 = 406
+  assert_eq(sec_out, "beta=997,alpha=668,gamma=406,", "sorted source + catalog context");
+
+  // `par` directly over `vector<Section>` (`Parts::Array` — child-claiming struct elements!)
+  secs_vec = [for s in cat.by_prio { s }];
+  vec_out = "";
+  for sec in secs_vec par(v = w_sec_score(sec, cat), 2) {
+    vec_out += "{sec.code}={v},";
+  }
+  assert_eq(vec_out, "beta=997,alpha=668,gamma=406,", "vector<Section> Parts::Array + catalog context");
+}

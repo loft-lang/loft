@@ -2826,6 +2826,15 @@ LOFT_HOT_INLINE loft_ref loft_get_dbref(loft_cx *cx, loft_ref r, uint32_t fld) {
     return x;
 }
 
+LOFT_HOT_INLINE loft_ref loft_get_ref(loft_cx *cx, loft_ref r, uint32_t fld) {
+    if (r.rec == 0 || r.store_nr == 0xFFFF) return loft_ref_null(cx);
+    uint32_t rec = loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
+    if (rec == 0) return loft_ref_null(cx);
+    loft_ref x = { r.store_nr, rec, 8, 0 };
+    if (loft_record_removed(cx, x)) return loft_ref_null(cx);
+    return x;
+}
+
 LOFT_HOT_INLINE void loft_set_dbref(loft_cx *cx, loft_ref r, uint32_t fld, loft_ref x) {
     if (r.rec == 0) return;
     loft_store_t *s = loft_store_of(cx, r);

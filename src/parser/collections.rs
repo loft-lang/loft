@@ -4541,46 +4541,20 @@ use #count instead"
                 && kw == "par"
             {
                 self.lexer.has_identifier(); // consume "par"
-                // Plan-06 phase 4d.B — par-over-keyed-collection
-                // desugar.  When the input is sorted/hash/index/
-                // spatial, the par dispatcher's flat-vector iteration
-                // doesn't know how to walk the tree/hashmap layout.
-                // Pre-materialise into a `vector<reference<T>>` and
-                // re-route par() to use the materialised vector.
-                if crate::parser::vectors::is_keyed(&in_type)
-                    && let Some((mat_fill_ir, mat_var, mat_in_type)) =
-                        self.materialise_keyed_for_par(&in_type, &expr)
-                {
-                    let combined_fill = if fill == Value::Null {
-                        mat_fill_ir
-                    } else {
-                        // Inline (Insert), not a scoped Block — see the
-                        // materialise_keyed_for_par note: native codegen must see
-                        // `__par_mat`'s `let` in the enclosing function scope.
-                        Value::Insert(vec![fill, mat_fill_ir])
-                    };
-                    self.parse_parallel_for_loop(
-                        code,
-                        &id,
-                        &src_id,
-                        &mat_in_type,
-                        &Value::Var(mat_var),
-                        combined_fill,
-                        loop_nr,
-                        destructure_names.as_deref(),
-                    );
-                    return;
-                }
-                // A range / `iterator<T>` / text input has no flat vector for
-                // the par dispatcher to partition; materialise it into one via
-                // the same iterate-and-append the comprehension uses, then
-                // re-route par() over the materialised vector.
+                // Keyed collections (`sorted`/`hash`/`index`/`radix`/`trie`), ranges,
+                // `iterator<T>`, and `text` have no flat vector for the par dispatcher to
+                // partition; materialise them via `materialise_iter_for_par` (which reuses the
+                // comprehension builder `[for e in src { e }]` so child-claiming / linked-group
+                // records copy with `CLAIM_COPY_CLAIMS` and loop-keyed names never desync), then
+                // re-route `par()` over the materialised vector.
                 if let Some((mat_fill_ir, mat_var, mat_in_type)) =
                     self.materialise_iter_for_par(&in_type, &expr, loop_nr)
                 {
                     let combined_fill = if fill == Value::Null {
                         mat_fill_ir
                     } else {
+                        // Inline (Insert), not a scoped Block: native codegen must see `_par_mat`
+                        // in the enclosing function scope.
                         Value::Insert(vec![fill, mat_fill_ir])
                     };
                     self.parse_parallel_for_loop(
@@ -5037,146 +5011,20 @@ use #count instead"
     }
 
     /// Plan-06 phase 4d.B — materialise a keyed-collection input
-    /// (`sorted/hash/index/spatial<T[key]>`) into a temporary
-    /// `vector<reference<T>>` so the par dispatcher's flat-vector
-    /// path can iterate it.  Returns `(fill_ir, mat_var, mat_in_type)`
-    /// or None if the source can't be unwrapped.  Mirrors the IR
-    /// shape that the parser emits for the manual workaround
-    /// `refs += [s]`: OpPreAllocVector + OpNewRecord + OpCopyRecord
-    /// + OpFinishRecord per loop iteration.
-    pub(crate) fn materialise_keyed_for_par(
-        &mut self,
-        in_type: &Type,
-        source_expr: &Value,
-    ) -> Option<(Value, u16, Type)> {
-        let (content_d, dep) = match in_type {
-            Type::Sorted(c, _, dep)
-            | Type::Hash(c, _, dep)
-            | Type::Index(c, _, dep)
-            | Type::Radix(c, _, dep)
-            | Type::Trie(c, _, dep) => (*c, dep.clone()),
-            _ => return None,
-        };
-        let elem_ref_tp = Type::Reference(content_d, dep);
-        let vec_ref_tp = Type::Vector(Box::new(elem_ref_tp.clone()), crate::data::Deps::none());
-        let mat_var = self.create_unique("__par_mat", &vec_ref_tp);
-        self.vars.defined(mat_var);
-        // Register the wrapper struct EARLY (both passes) so the
-        // typedef pass between pass 1 and pass 2 runs fill_database
-        // and assigns a real `known_type`.
-        let _ = self.data.vector_def(&mut self.lexer, &elem_ref_tp);
-        if self.first_pass {
-            return Some((Value::Null, mat_var, vec_ref_tp));
-        }
-        // Allocate the backing store for __par_mat.
-        let db_setup = self.vector_db(&elem_ref_tp, mat_var);
-        let iter_idx = self.create_unique("__par_mat_idx", &self.count_type());
-        self.vars.defined(iter_idx);
-        let elm_var = self.create_unique("__par_mat_e", &elem_ref_tp);
-        self.vars.defined(elm_var);
-        // Drive the keyed-collection iterator via iterator() — same
-        // helper that powers `for x in sorted_items`.
-        let mut create_iter = source_expr.clone();
-        let it_marker = Type::Iterator(Box::new(elem_ref_tp.clone()), Box::new(Type::Null));
-        let iter_next = self.iterator(&mut create_iter, in_type, &it_marker, iter_idx, None);
-        if iter_next == Value::Null {
-            return None;
-        }
-        // Build the per-element append IR.  Mirrors the manual case
-        // `refs += [s]` which lowers to:
-        //   OpPreAllocVector(refs, 1, elem_size)
-        //   tmp = OpNewRecord(refs, vec_tp, u16::MAX)
-        //   OpCopyRecord(elm_var, tmp, content_tp)
-        //   OpFinishRecord(refs, tmp, vec_tp, u16::MAX)
-        let content_known = self.data.def(content_d).known_type();
-        let elem_size = if content_known == u16::MAX {
-            8
-        } else {
-            i32::from(self.database.size(content_known))
-        };
-        let vec_known = i32::from(self.vector_of(&elem_ref_tp));
-        let prealloc = self.cl(
-            "OpPreAllocVector",
-            &[Value::Var(mat_var), Value::Int(1), Value::Int(elem_size)],
-        );
-        let tmp_var = self.create_unique("__par_mat_t", &elem_ref_tp);
-        self.vars.defined(tmp_var);
-        let new_rec = self.cl(
-            "OpNewRecord",
-            &[
-                Value::Var(mat_var),
-                Value::Int(vec_known),
-                Value::Int(i32::from(u16::MAX)),
-            ],
-        );
-        let copy_rec = self.cl(
-            "OpCopyRecord",
-            &[
-                Value::Var(elm_var),
-                Value::Var(tmp_var),
-                Value::Int(i32::from(content_known)),
-            ],
-        );
-        let finish_rec = self.cl(
-            "OpFinishRecord",
-            &[
-                Value::Var(mat_var),
-                Value::Var(tmp_var),
-                Value::Int(vec_known),
-                Value::Int(i32::from(u16::MAX)),
-            ],
-        );
-        let body = Value::Insert(vec![
-            prealloc,
-            v_set(tmp_var, new_rec),
-            copy_rec,
-            finish_rec,
-        ]);
-        // Loop body: read next via iter_next into elm_var, break on
-        // null, otherwise append (body).
-        let for_next = v_set(elm_var, iter_next);
-        let mut lp = vec![for_next];
-        let mut test_for = Value::Var(elm_var);
-        self.convert(&mut test_for, &elem_ref_tp, &Type::Boolean);
-        test_for = self.cl("OpNot", &[test_for]);
-        lp.push(v_if(
-            test_for,
-            v_block(vec![Value::Break(0)], Type::Void, "break"),
-            Value::Null,
-        ));
-        lp.push(body);
-        // Assemble the materialisation Block.
-        let mut for_steps: Vec<Value> = Vec::new();
-        for s in &db_setup {
-            for_steps.push(s.clone());
-        }
-        for_steps.extend(iter_init_steps(create_iter));
-        for_steps.push(v_loop(lp, "Materialise par input"));
-        // Splice the steps inline (Insert), NOT a v_block: native codegen emits
-        // a Block as a Rust `{ }` scope, which would confine the `__par_mat`
-        // `let` to that scope so the following par dispatch can't see it
-        // (E0425).  The vector-input path likewise feeds a bare statement, not a
-        // scoped block.
-        let fill_ir = Value::Insert(for_steps);
-        let mat_in_type = vec_ref_tp.depending(mat_var);
-        Some((fill_ir, mat_var, mat_in_type))
-    }
-
-    /// Materialise a non-keyed iterable — a range / `iterator<T>` / text — into
-    /// a flat `vector<T>` so the par dispatcher's index-partitioned walk can run
-    /// over it.  This is the same "iterate, append" that the comprehension
-    /// `[for e in src { e }]` performs; we reuse `build_comprehension_code` so
-    /// element append is correct per kind (scalar / text / ref) on both
-    /// backends.  Returns `(fill_ir, mat_var, mat_in_type)`, or None when the
-    /// source isn't one of these iterables (a flat `vector` is dispatched
-    /// directly; keyed collections go through `materialise_keyed_for_par`).
+    /// Materialise a non-vector iterable — a keyed collection (`sorted`/`hash`/`index`/
+    /// `radix`/`trie`), range, `iterator<T>`, or `text` — into a flat `vector<T>` so the par
+    /// dispatcher's index-partitioned walk can run over it.  Reuses `build_comprehension_code`
+    /// (`[for e in src { e }]`) so element append is exact per kind (including child-claiming
+    /// struct deep copies via `0x4000` `CLAIM_COPY_CLAIMS`) on both backends.
     pub(crate) fn materialise_iter_for_par(
         &mut self,
         in_type: &Type,
         source_expr: &Value,
         loop_nr: u16,
     ) -> Option<(Value, u16, Type)> {
-        if !matches!(in_type, Type::Iterator(_, _) | Type::Text(_)) {
+        if !matches!(in_type, Type::Iterator(_, _) | Type::Text(_))
+            && !crate::parser::vectors::is_keyed(in_type)
+        {
             return None;
         }
         let elem_tp = self.for_type(in_type);
@@ -5319,12 +5167,12 @@ use #count instead"
             }
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         }
-        let mut user_args: Vec<Value> = Vec::new();
+        let mut user_args: Vec<(Value, Type)> = Vec::new();
         if !self.lexer.peek_token(")") {
             loop {
                 let mut arg = Value::Null;
-                self.expression(&mut arg);
-                user_args.push(arg);
+                let arg_tp = self.expression(&mut arg);
+                user_args.push((arg, arg_tp));
                 if !self.lexer.has_token(",") {
                     break;
                 }
@@ -5342,15 +5190,78 @@ use #count instead"
             diagnostic!(self.lexer, Level::Error, "'{work_id}' is not a function");
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         }
-        let ret_type = self.data.def(work_d_nr).returned().clone();
+        let raw_ret_type = self.data.def(work_d_nr).returned().clone();
+        if matches!(raw_ret_type.base(), Type::Iterator(_, _)) {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "parallel worker '{work_id}' returns {} — \
+                     generator functions cannot be used as parallel workers",
+                    raw_ret_type.source_name(&self.data)
+                );
+            }
+            return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
+        }
+        let real_params: Vec<usize> = (0..self.data.attributes(work_d_nr))
+            .filter(|&a| {
+                !self.data.attr_name(work_d_nr, a).starts_with("__")
+                    && !self.data.def(work_d_nr).attributes()[a].hidden
+            })
+            .collect();
+        // Map `work_d_nr` visible attribute indices to `wrapper_d_nr` attribute indices:
+        // destructured tuple elements map to `0` (`t`), and context extra args map to `1 + k`.
+        let mut attr_remap: Vec<(u16, u16)> = Vec::new();
+        let mut extra_count: u16 = 0;
+        for (i, (arg, _)) in user_args.iter().enumerate() {
+            let is_destr = matches!(arg.unspan(), Value::Var(v) if destructure_var_nrs.contains(v));
+            let target_attr = if is_destr {
+                0
+            } else {
+                extra_count += 1;
+                extra_count
+            };
+            if let Some(&src_attr) = real_params.get(i) {
+                attr_remap.push((src_attr as u16, target_attr));
+            }
+        }
+        let ret_deps = raw_ret_type.depend();
+        let ret_type = if ret_deps.is_empty() {
+            raw_ret_type
+        } else {
+            let mut mapped: Vec<u16> = Vec::new();
+            for d in ret_deps {
+                if let Some(&(_, w_attr)) = attr_remap.iter().find(|&&(sa, _)| sa == d)
+                    && !mapped.contains(&w_attr)
+                {
+                    mapped.push(w_attr);
+                }
+            }
+            raw_ret_type
+                .without_deps()
+                .with_deps(&crate::data::Deps::frame(mapped))
+        };
         if self.first_pass {
-            // First pass: return the user worker so the parser's
-            // downstream type-shape decisions (return_size, ladder
-            // routing) see realistic values.  Argcount checks in
-            // build_parallel_for_ir are gated on !first_pass, so
-            // mismatched extras don't fire here.  Second pass
-            // synthesizes the real wrapper.
-            return (work_d_nr, ret_type, Vec::new(), Vec::new());
+            let mut extra_vals = Vec::new();
+            let mut extra_types = Vec::new();
+            for (arg, arg_tp) in user_args {
+                let is_destr =
+                    matches!(arg.unspan(), Value::Var(v) if destructure_var_nrs.contains(v));
+                if !is_destr {
+                    extra_vals.push(arg);
+                    extra_types.push(arg_tp);
+                }
+            }
+            return (work_d_nr, ret_type, extra_vals, extra_types);
+        }
+        if user_args.len() != real_params.len() {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "par worker '{work_id}': expected {} arguments, got {}",
+                real_params.len(),
+                user_args.len()
+            );
         }
         self.data.def_used(work_d_nr);
 
@@ -5394,10 +5305,18 @@ use #count instead"
         wrapper_vars.become_argument(t_var);
         wrapper_vars.defined(t_var);
 
-        // Translate user_args: Var(destructure_var_nrs[i]) → tuple
-        // element read; other shapes pass through verbatim.
+        // Translate user_args: Var(destructure_var_nrs[i]) → tuple element read;
+        // non-destructured context args become visible extra parameters on `wrapper_d_nr`
+        // (forwarded by the `par` dispatcher instead of referencing caller-frame vars on workers).
         let mut wrapper_call_args: Vec<Value> = Vec::with_capacity(user_args.len());
-        for arg in &user_args {
+        let mut extra_vals: Vec<Value> = Vec::new();
+        let mut extra_types: Vec<Type> = Vec::new();
+        for (arg_i, (mut arg, arg_tp)) in user_args.into_iter().enumerate() {
+            let param_attr = real_params.get(arg_i).copied();
+            let param_tp = param_attr.map(|a| self.data.attr_type(work_d_nr, a));
+            let param_name = param_attr
+                .map(|a| self.data.attr_name(work_d_nr, a))
+                .unwrap_or_default();
             let arg_var_nr = if let Value::Var(v) = arg.unspan() {
                 Some(*v)
             } else {
@@ -5418,29 +5337,104 @@ use #count instead"
                 } else {
                     crate::data::element_stack_offsets(&elem_types)[idx] as u32
                 };
-                let read = self.get_val(
+                let mut read = self.get_val(
                     &elem_types[idx],
-                    false,
+                    matches!(elem_types[idx], Type::Optional(_)),
                     elem_offset,
                     Value::Var(t_var),
                     u32::MAX,
                 );
+                if let Some(ptp) = &param_tp {
+                    if matches!(ptp.base(), Type::RefVar(_)) {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "par worker '{work_id}': parameter '{param_name}' is a '&' write-back \
+                             parameter ({}); a par worker's inputs are read-only",
+                            ptp.source_name(&self.data)
+                        );
+                    } else if !elem_types[idx].is_equal(ptp)
+                        && !self.convert(&mut read, &elem_types[idx], ptp)
+                    {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "par worker '{work_id}': argument for '{param_name}' expected {}, got {}",
+                            ptp.source_name(&self.data),
+                            elem_types[idx].source_name(&self.data)
+                        );
+                    }
+                }
                 wrapper_call_args.push(read);
             } else {
-                wrapper_call_args.push(arg.clone());
+                let w_param_tp = param_tp.clone().unwrap_or_else(|| arg_tp.clone());
+                if param_tp.is_some() {
+                    self.validate_and_convert_par_extra_arg(
+                        &work_id,
+                        &param_name,
+                        &w_param_tp,
+                        Some(&mut arg),
+                        Some(&arg_tp),
+                    );
+                }
+                let ex_idx = extra_vals.len();
+                let ex_name = format!("ex_{ex_idx}");
+                let _ = self.data.add_attribute(
+                    &mut self.lexer,
+                    wrapper_d_nr,
+                    &ex_name,
+                    w_param_tp.clone(),
+                );
+                let ex_var = wrapper_vars.add_variable(&ex_name, &w_param_tp, &mut self.lexer);
+                wrapper_vars.become_argument(ex_var);
+                wrapper_vars.defined(ex_var);
+                wrapper_call_args.push(Value::Var(ex_var));
+                let caller_tp = if crate::data::is_dbref(w_param_tp.base()) {
+                    arg_tp
+                } else {
+                    w_param_tp
+                };
+                extra_vals.push(arg);
+                extra_types.push(caller_tp);
             }
+        }
+        // Mirror hidden / `__`-prefixed parameters (`__retbuf`, `__work_*`, `___tret_*`) from
+        // `work_d_nr` onto `wrapper_d_nr` and forward them, just as `synth_nullable_par_wrapper`
+        // does, so text/struct/vector-returning workers keep their destination buffers.
+        let work_attrs = self.data.attributes(work_d_nr);
+        for attr_i in 0..work_attrs {
+            let pname = self.data.attr_name(work_d_nr, attr_i);
+            let src_hidden = self.data.def(work_d_nr).attributes()[attr_i].hidden;
+            if !src_hidden && !pname.starts_with("__") {
+                continue;
+            }
+            let ptype = self.data.def(work_d_nr).attributes()[attr_i]
+                .typedef
+                .clone();
+            let a = self
+                .data
+                .add_attribute(&mut self.lexer, wrapper_d_nr, &pname, ptype.clone());
+            if src_hidden {
+                self.data.definitions[wrapper_d_nr as usize].attributes[a].hidden = true;
+            }
+            let pvar = wrapper_vars.add_variable(&pname, &ptype, &mut self.lexer);
+            wrapper_vars.become_argument(pvar);
+            wrapper_vars.defined(pvar);
+            wrapper_call_args.push(Value::Var(pvar));
         }
 
         let body_call = Value::Call(work_d_nr, wrapper_call_args);
-        let body = v_block(
-            vec![Value::Return(Box::new(body_call))],
-            ret_type.clone(),
-            "destructure_wrapper",
-        );
+        let ops = if matches!(ret_type.base(), Type::Void) {
+            vec![body_call, Value::Return(Box::new(Value::Null))]
+        } else {
+            vec![Value::Return(Box::new(body_call))]
+        };
+        let body = v_block(ops, ret_type.clone(), "destructure_wrapper");
         self.data.definitions[wrapper_d_nr as usize].code = body;
         self.data.definitions[wrapper_d_nr as usize].variables = wrapper_vars;
+        self.data.def_used(wrapper_d_nr);
 
-        (wrapper_d_nr, ret_type, Vec::new(), Vec::new())
+        (wrapper_d_nr, ret_type, extra_vals, extra_types)
     }
 
     // Desugar `for a in vec par(b = worker(a), N) { body }` into an
@@ -5588,7 +5582,15 @@ use #count instead"
                             .iter()
                             .enumerate()
                             .map(|(i, name)| {
-                                let var = self.create_var(name, &elem_types[i]);
+                                let id = self.vars.loop_binding(name);
+                                let var = if id == "_" {
+                                    self.create_unique("_", &elem_types[i])
+                                } else {
+                                    self.create_loop_var(&id, &elem_types[i])
+                                };
+                                if id != *name {
+                                    self.vars.set_name(name, var);
+                                }
                                 self.vars.served_as_loop_var(var);
                                 self.pending_loop_binders.push(var);
                                 self.vars.defined(var);
@@ -5623,14 +5625,30 @@ use #count instead"
             } else {
                 self.parse_parallel_worker(src_elem_var, elem_var_nr, &elem_tp)
             };
-        // Keep temporary heap context arguments (`Cfg { … }`, `make_pool()`) live across the
-        // entire `par` block so a worker return borrowing `extra_vals[j]` (`par_result_borrows`)
-        // views a frame variable that outlives the loop body.
+        // Keep temporary heap / store-carrying tuple context arguments (`Cfg { … }`,
+        // `make_pool()`, `(cfg, "p")`) live in a frame slot across the entire `par` block so:
+        // (1) a worker return borrowing `extra_vals[j]` (`par_result_borrows`) views a frame
+        //     variable that outlives the loop body, and
+        // (2) tuple member copies minted by `tuple_member_owned_copy` are owned by `_par_ex`
+        //     rather than left as unrooted call temporaries (`@FR-O-Borrow`).
+        fn par_extra_needs_frame_slot(tp: &Type) -> bool {
+            match tp.base() {
+                t if crate::data::is_dbref(t) => true,
+                Type::Tuple(elems)
+                    if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PAR_EX").is_none()) =>
+                {
+                    elems
+                        .iter()
+                        .any(|e| matches!(e.base(), Type::Text(_)) || par_extra_needs_frame_slot(e))
+                }
+                _ => false,
+            }
+        }
         let mut fill = fill;
         if !self.first_pass {
             for (j, (val, tp)) in extra_vals.iter_mut().zip(extra_types.iter()).enumerate() {
                 if !tp.is_unknown()
-                    && crate::data::is_dbref(tp.base())
+                    && par_extra_needs_frame_slot(tp)
                     && !matches!(val.unspan(), Value::Var(_))
                 {
                     let ex_name = format!("_par_ex{loop_nr}_{j}");
@@ -5714,6 +5732,7 @@ use #count instead"
             fill,
             loop_nr,
             extra_vals,
+            extra_types,
             elem_var_nr,
             &elem_tp,
         );
@@ -5803,9 +5822,7 @@ use #count instead"
             // dispatch in collections.rs:105-113 for non-par for loops.
             // Without this, var_size() returned 8 for any Integer
             // and par read garbage at row_idx*8 instead of row_idx*4.
-            if let Type::Integer(spec) = elem_tp
-                && let Some(n) = spec.vector_narrow_width(false)
-            {
+            if let Some((_, _, n)) = crate::data::Data::narrow_vector_element(elem_tp) {
                 i32::from(n)
             } else if matches!(elem_tp, Type::Function(..)) {
                 // Plan-06 phase 4d.A.2 — fn-ref vector storage is
@@ -5840,7 +5857,12 @@ use #count instead"
             } else {
                 let known = self.data.def(elm_td).known_type();
                 let db_size = i32::from(self.database.size(known));
-                if db_size > 0 {
+                if known != u16::MAX && self.database.is_linked(known) {
+                    // `Parts::Array` — a struct or struct-enum owning child claims (`vector`,
+                    // `hash`, `sorted`, `index`, `reference`) is stored in a vector as a 4-byte
+                    // record-id handle per slot (`vector_elem_iter_stride`), not inline.
+                    4
+                } else if db_size > 0 {
                     db_size
                 } else {
                     i32::from(var_size(elem_tp, &Context::Argument))
@@ -5857,14 +5879,23 @@ use #count instead"
     /// Both halves are load-bearing.  A par inside a template over a CONCRETE vector
     /// (`for x in [1, 2] par(…)` in a generic function) has real types and lowers here as
     /// it always did; and outside a template there is no variable to wait for.
-    fn defer_parametric_par(&mut self, ret_type: &Type, elem_tp: &Type) -> bool {
+    fn defer_parametric_par(
+        &mut self,
+        ret_type: &Type,
+        elem_tp: &Type,
+        extra_types: &[Type],
+    ) -> bool {
         if self.data.def_type(self.context) != DefType::Generic {
             return false;
         }
         Self::template_vars(&self.data, self.context)
             .iter()
             .any(|tv| {
-                self.data.type_mentions(ret_type, *tv) || self.data.type_mentions(elem_tp, *tv)
+                self.data.type_mentions(ret_type, *tv)
+                    || self.data.type_mentions(elem_tp, *tv)
+                    || extra_types
+                        .iter()
+                        .any(|et| self.data.type_mentions(et, *tv))
             })
     }
 
@@ -6003,6 +6034,7 @@ use #count instead"
         fill: Value,
         loop_nr: u16,
         extra_args: Vec<Value>,
+        extra_types: Vec<Type>,
         elem_var: u16,
         elem_tp: &Type,
     ) {
@@ -6255,7 +6287,7 @@ use #count instead"
         // it is what a monomorph inherits); the LOWERING waits for a monomorph, which has
         // the element and return types this clause is really about.  Everything the
         // re-lowering must see substituted rides in the marker's arguments.
-        if !is_replay && self.defer_parametric_par(ret_type, elem_tp) {
+        if !is_replay && self.defer_parametric_par(ret_type, elem_tp, &extra_types) {
             let id = self.par_deferred.len();
             self.par_deferred.push(crate::parser::DeferredPar {
                 result_name: result_name.to_string(),
@@ -6263,6 +6295,7 @@ use #count instead"
                 loop_nr,
                 elem_var,
                 count,
+                extra_types,
             });
             let marker = self.par_marker_def();
             let mut args = vec![
@@ -6728,18 +6761,32 @@ use #count instead"
         //
         // Plan-07 phase 4 step 4.6 — fused-for-par iteration site →
         // Nullable peer (consistent with all other iteration sites).
-        let a_get_vec = self.cl(
-            "OpGetVectorNullable",
-            &[vec_expr.clone(), Value::Int(elem_size), Value::Var(idx_var)],
-        );
-        let a_accessor = if matches!(elem_tp, Type::Reference(_, _)) {
-            a_get_vec
-        } else {
+        let elem_is_linked_array = !matches!(elem_tp.base(), Type::Vector(_, _)) && {
             let elm_td = self.data.type_def_nr(elem_tp);
-            if elm_td == u32::MAX {
+            elm_td != u32::MAX && {
+                let known = self.data.def(elm_td).known_type();
+                known != u16::MAX && self.database.is_linked(known)
+            }
+        };
+        let a_accessor = if elem_is_linked_array {
+            self.cl(
+                "OpVectorRefNullable",
+                &[vec_expr.clone(), Value::Var(idx_var)],
+            )
+        } else {
+            let a_get_vec = self.cl(
+                "OpGetVectorNullable",
+                &[vec_expr.clone(), Value::Int(elem_size), Value::Var(idx_var)],
+            );
+            if matches!(elem_tp, Type::Reference(_, _)) {
                 a_get_vec
             } else {
-                self.get_field(elm_td, usize::MAX, a_get_vec)
+                let elm_td = self.data.type_def_nr(elem_tp);
+                if elm_td == u32::MAX {
+                    a_get_vec
+                } else {
+                    self.get_field(elm_td, usize::MAX, a_get_vec)
+                }
             }
         };
         // A body variable BOUND to the element as a whole is a copy of it (`@FR-B-Copy`,
