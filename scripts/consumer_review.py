@@ -267,10 +267,8 @@ def closed_issues_in_git() -> set[int]:
         text=True,
     )
     if p.returncode == 0:
-        for m in re.finditer(r"(?:Fixes|Closes)\s+#(\d+)|#(\d+)", p.stdout):
-            g = m.group(1) or m.group(2)
-            if g:
-                closed.add(int(g))
+        for m in re.finditer(r"\b(?:Fixes|Closes|Resolves)\s+(?:loft-lang/loft)?#(\d+)\b", p.stdout, re.I):
+            closed.add(int(m.group(1)))
     return closed
 
 
@@ -288,7 +286,9 @@ RETIRED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 RUST_MANIFEST_RE = re.compile(
     r"^\s*(?:native\s*=\s*\"|\[native\]\s*$|crate\s*=\s*\"|\[wasm\.bridge\.routes\])", re.M
 )
-ISSUE_CITE_RE = re.compile(r"\bloft\s*#\s*(\d+)\b")
+ISSUE_CITE_RE = re.compile(r"(?:\bloft\s*#\s*(\d+)\b|loft-lang/loft/issues/(\d+))")
+BARE_ISSUE_CITE_RE = re.compile(r"(?:\bissues/|(?<![A-Za-z0-9_&#]))#?(\d{3,5})\b")
+BARE_ISSUE_CONTEXT_RE = re.compile(r"\b(?:bug|workaround|issue|blocked|fixed|regression|loft)\b", re.I)
 LEN_LOOP_RE = re.compile(r"\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+0\.\.len\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)")
 
 
@@ -302,14 +302,25 @@ def scan_lifted(row: TargetRow, closed: set[int]) -> list[str]:
             continue
         lines = text.splitlines()
         fn_name = rel.rsplit("/", 1)[-1]
+        fn_upper = fn_name.upper()
+        is_handoff_doc = rel.endswith(".md") and any(
+            k in fn_upper for k in ("GOTCHA", "HANDOFF", "WORR", "NOTE")
+        )
         if fn_name == "loft.toml":
             if "component =" not in text and RUST_MANIFEST_RE.search(text):
                 findings.append(f"  {rel}: retired Rust native/wasm-bridge manifest key")
             if "[library]" in text and "description" not in text and row.kind in ("library-repo", "in-tree"):
                 findings.append(f"  {rel}: missing `description = ...` in library manifest")
         for idx, line in enumerate(lines, 1):
+            cited_nums: list[int] = []
             for m in ISSUE_CITE_RE.finditer(line):
-                num = int(m.group(1))
+                cited_nums.append(int(m.group(1) or m.group(2)))
+            if not cited_nums and (
+                is_handoff_doc or (rel.endswith(".loft") and "//" in line and BARE_ISSUE_CONTEXT_RE.search(line))
+            ):
+                for m in re.finditer(r"(?:\bissues/(\d{2,5})\b|(?<![A-Za-z0-9_&#])#(\d{3,5})\b)", line):
+                    cited_nums.append(int(m.group(1) or m.group(2)))
+            for num in dict.fromkeys(cited_nums):
                 status = "closed" if num in closed else "check-tracker"
                 findings.append(f"  {rel}:{idx}: cites loft#{num} ({status}) — {line.strip()[:90]}")
             for label, pat in RETIRED_PATTERNS:
@@ -435,18 +446,51 @@ def scan_reinvented(row: TargetRow, std_fns: set[str]) -> list[str]:
     return findings or ["  0 reinvention / wasm-stub candidates matched"]
 
 
+OUTCOME_SECTION_RE = re.compile(r"^##\s+Outcome\b[^\n]*\n(.*?)(?=^##\s+|\Z)", re.M | re.S)
+OWNED_OUTCOME_RE = re.compile(
+    r"(?:pull/\d+|#[0-9]+\b|\b[0-9a-f]{7,40}\b|@PLN\d+\b|no code changes needed)",
+    re.I,
+)
+CONSUMER_OUTCOME_RE = re.compile(
+    r"(?:pull/\d+|#[0-9]+\b|\bbranch\b|@PLN\d+\b|\bhandoff\b|no code changes needed)",
+    re.I,
+)
+
+
+def validate_report_outcome(row: TargetRow, rp: Path) -> str | None:
+    if not rp.is_file():
+        return f"report {rp.relative_to(ROOT)} does not exist yet"
+    src = rp.read_text(encoding="utf-8", errors="replace")
+    m = OUTCOME_SECTION_RE.search(src)
+    if not m:
+        return f"{rp.relative_to(ROOT)} lacks a `## Outcome` section recording actioned disposition"
+    body = m.group(1).strip()
+    if not body or re.search(r"\b(?:TODO|TBD|PENDING)\b", body, re.I):
+        return f"{rp.relative_to(ROOT)} `## Outcome` is incomplete (`TODO`/`TBD`/`pending`)"
+    if row.kind in ("in-tree", "library-repo"):
+        if not OWNED_OUTCOME_RE.search(body):
+            return (
+                f"{rp.relative_to(ROOT)} (`{row.kind}`, owned here) `## Outcome` must cite a merged PR/commit, "
+                f"open issue (`loft#N` / `@PLN`), or `no code changes needed`"
+            )
+    elif not CONSUMER_OUTCOME_RE.search(body):
+        return (
+            f"{rp.relative_to(ROOT)} `## Outcome` must cite a PR/branch, handoff/issue, or `no code changes needed`"
+        )
+    return None
+
+
 def mark_done(target: str, cycle: str) -> int:
     rows = parse_census()
     by_target = {r.target: r for r in rows}
     if target not in by_target:
         print(f"unknown target `{target}` (expected one of: {', '.join(sorted(by_target))})", file=sys.stderr)
         return 2
+    row = by_target[target]
     rp = report_path(cycle, target)
-    if not rp.is_file():
-        print(
-            f"refusing `--done {target}`: report {rp.relative_to(ROOT)} does not exist yet",
-            file=sys.stderr,
-        )
+    err = validate_report_outcome(row, rp)
+    if err:
+        print(f"refusing `--done {target}`: {err}", file=sys.stderr)
         return 2
     text = DOC_PATH.read_text(encoding="utf-8")
     out_lines: list[str] = []
@@ -519,10 +563,12 @@ def main() -> int:
         owed_rows: list[ tuple[TargetRow, str] ] = []
         for r in selected:
             rp = report_path(cycle, r.target)
-            if r.reviewed_at == cycle and rp.is_file():
-                done_rows.append(r)
-            elif r.reviewed_at == cycle and not rp.is_file():
-                owed_rows.append((r, f"watermark says {cycle} but {rp.relative_to(ROOT)} is missing"))
+            if r.reviewed_at == cycle:
+                outcome_err = validate_report_outcome(r, rp)
+                if outcome_err is None:
+                    done_rows.append(r)
+                else:
+                    owed_rows.append((r, f"watermark says {cycle} but {outcome_err}"))
             else:
                 owed_rows.append((r, f"last reviewed: {r.reviewed_at}"))
         if owed_rows:

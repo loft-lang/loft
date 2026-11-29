@@ -28,3 +28,7 @@ Audited on `origin/main` @ `1cca065` (2026-11-24; 17 packages: `drawing`, `stage
 ## 4 — `reinvented`
 
 - `stage/src/stage.loft:609-632` duplicates `UiRect`/`DrawRect` from `lavition_ui` (`@PLN145 D0`, blocked on `lavition_ui` 0.1.0/0.1.1 being yanked in `loft-registry`).
+
+## Outcome
+
+- Opened with auto-merge armed in <https://github.com/loft-lang/loft-libs-graphics/pull/129> (`stage 0.21.3` `#1017` copy removal + `-> &StageNode` place accessors, `drawing 0.5.4` `DEFAULT_TOL` + 2026-12 C `--ship` README & bench refresh + `#915` renames, `graphics 0.14.5` `@P390` `draw_bezier` slice fix, `gridmesh 0.2.9` & `shapes 0.5.6` manifest metadata).

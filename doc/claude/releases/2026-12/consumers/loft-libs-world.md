@@ -26,3 +26,7 @@ Audited on `origin/main` @ `a18065b` (2026-11-20; 16 packages: `hex_*` family + 
 ## 4 — `reinvented`
 
 - None across `origin/main` (shared lattice primitives already sit in `hex_grid` and `hex_field`).
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-world/pull/63> (`tile_world 0.14.2`, `hex_field 0.1.12` & `hex_form 0.1.10` empty-input early returns `#982`, `hex_recover 0.1.8` in-place `sort_keys` `#338`, `hex_world 0.2.4` local renames, and all 14 `hex_*` `loft.toml` manifests populated from `registry/index.json`).

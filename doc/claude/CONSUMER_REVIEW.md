@@ -40,13 +40,17 @@ them teach every reader the wrong idiom.
 
 - **`bench/` and `lib/` (in-tree) + `loft-libs-*` (published libraries):** owned by **this**
   stream ([CLAUDE.md § Dogfood loop](../../CLAUDE.md)).  Findings are fixed on the library's
-  testbed, verified across its target matrix, merged via PR, and republished.
-- **Consumer applications (`moros`, `dryopea`, `crawler`, `moros-economy`, `tile-world-game`,
-  `hexbody`, `routing`, `zero-trust-shared-files`):** **read-only from here**
-  ([CLAUDE.md § Dogfood loop](../../CLAUDE.md)).  Never edit a consumer tree or run `loft test`
-  inside it; verify probes from a scratch directory pointing at its modules with `--lib`.
-  The committed report in `doc/claude/releases/<cycle>/consumers/<target>.md` is the handoff
-  that the consumer's own session applies.
+  testbed, verified across its target matrix, merged via PR, and republished to `loft-lang/registry`
+  before the target's `## Outcome` is stamped `--done`.
+- **Owned consumer applications (`moros`, `dryopea`, `crawler`, `tile-world-game`, `hexbody`,
+  `routing`, `zero-trust-shared-files`):** **read-only from here by default** during engine work
+  ([CLAUDE.md § Dogfood loop](../../CLAUDE.md) — never touch a sibling working copy or run `loft test`
+  inside it).  Either the consumer's own session applies `doc/claude/releases/<cycle>/consumers/<target>.md`,
+  or on an explicit owner ask an isolated worktree PR lands the upgrade; once green on current
+  `main`, add the repository to `.github/workflows/consumer-main-health.yml` (`gate = yes`).
+- **External / third-party consumer repositories (`moros-economy`):** never merged from here.
+  Record the handoff in `releases/<cycle>/consumers/<target>.md` (or deliver a review branch / PR
+  when asked) so the external maintainers review and approve it separately.
 
 ## The four checks
 
@@ -122,12 +126,16 @@ make consumer-review ARGS="--done routing"        # stamp watermark once report 
 ```
 
 What a completed target leaves in THIS repository:
-- **One report per target** (or one grouped report covering a family, linked from its target
-  file) at `doc/claude/releases/<cycle>/consumers/<target>.md`.  Because it lives under
-  `releases/<cycle>/`, it is a record doc and keeps its exact dates, shas and probe numbers.
-- **Updated watermark** in the table below (`--done <target>` refuses unless the cycle's report
-  file exists).  Stamp the watermark in its own commit after any code/doc fixes, following
-  [SKILLS_REVIEW.md § Do it early](SKILLS_REVIEW.md).
+- **One report per target** at `doc/claude/releases/<cycle>/consumers/<target>.md`, ending with a
+  **`## Outcome`** section that names the actioned disposition: for `in-tree` and `library-repo`
+  targets, the merged PR / commit sha, open tracking issue (`loft#N` / `@PLN`), or `no code changes
+  needed`; for consumer targets, the upgrade PR / branch, handoff, or `no code changes needed`.
+  Because it lives under `releases/<cycle>/`, it is a record doc and keeps its exact dates, shas
+  and probe numbers.
+- **Updated watermark** in the table below (`--done <target>` and `status` both refuse unless the
+  cycle's report file exists AND its `## Outcome` section records an actioned disposition without
+  `TODO`/`TBD`/`pending`).  Stamp the watermark in its own commit after code/library fixes land,
+  following [SKILLS_REVIEW.md § Do it early](SKILLS_REVIEW.md).
 
 ## Census and watermarks
 

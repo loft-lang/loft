@@ -28,3 +28,7 @@ Audited on `origin/main` @ `56dc055` (2026-11-25; packages `zttext`, `crypto`, `
 ## 4 — `reinvented`
 
 - Wire WASI CSPRNG in `crypto_glue.c` (`__wasm__` stub above).
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-core/pull/66> (`crypto 0.5.2` chunked WASI `__wasi_random_get` CSPRNG + `#2233` cleanup, `cbor 0.1.15` `encode_map` + `cbor::get -> const &CborValue`, `zttext 0.1.7` version string + in-place `sort_spans` + in-place field writes, `arguments 0.2.9` manifest metadata & `--ship` bench headers).

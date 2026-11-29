@@ -244,6 +244,10 @@ fn count(v: const vector<integer>) -> integer {
 fn add_to(n: &integer, delta: integer) {
     n += delta;
 }
+// -> &T: return a live place inside a parameter (no lifetime annotation)
+fn first_slot(v: vector<integer>) -> &integer {
+    v[0]
+}
 ```
 
 ```rust
@@ -257,9 +261,12 @@ fn count(v: &Vec<i32>) -> usize {
 fn add_to(n: &mut i32, delta: i32) {
     *n += delta;
 }
+fn first_slot(v: &mut Vec<i32>) -> &mut i32 {
+    &mut v[0]
+}
 ```
 
-Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds exactly one thing on top of that: whole-value replacement, v = \[...\], seen by the caller. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
+Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds whole-value replacement (v = \[...\] or scalar write-back), and -\> &T returns a live place inside a single parameter with no lifetime syntax. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
 
 Downside The compile-time guarantees are much weaker. Rust's borrow checker statically proves no aliased mutations, no dangling references, and no data races — before the program ever runs. Loft's const covers the name it marks and nothing more; aliasing is otherwise unchecked at compile time, and the engine's Rust runtime is what truly enforces memory safety.
 
@@ -496,9 +503,9 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 // One function works for all comparable types.
 ```
 
-Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait, impl Trait, or associated types to learn.
+Upside Generic functions (identity, pick\_second, wrappers) and structural interfaces with associated types (type Item, Self.Item) work without nominal impl boilerplate. Built-in collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level. No dyn Trait or impl Trait to learn.
 
-Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required operators, and there are no trait objects (dyn Trait), associated types, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
+Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods/operators, and there are no trait objects (dyn Trait), interface inheritance, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
 === String formatting — embedded expressions
 

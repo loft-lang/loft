@@ -23,3 +23,7 @@ Audited on `origin/main` @ `66fabda` (2026-11-02; package `pluginabi`).
 ## 4 — `reinvented`
 
 - Delegate map lookup (`pa_get`) to `cbor` once `cbor::get` lands.
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-plugins/pull/12> (`pluginabi 0.1.11` single-pass CBOR frame decode in `reply_is_ok` / `check_request`, `crypto >= 0.5.1` & `cbor >= 0.1.14` floors, retired `#651` / `pa_*` notes).

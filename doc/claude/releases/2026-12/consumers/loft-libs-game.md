@@ -20,3 +20,7 @@ Audited on `origin/main` @ `8225ce9` (2026-11-26; packages `fixstep`, `time`, `i
 ## 3 — `canon` & 4 — `reinvented`
 
 - Clean across all 6 packages (`audio` and `screen` C shims already cover desktop and 32-bit device targets).  *(Sibling UI package `lavition_ui` in `moros/lib/lavition_ui`: un-yank by publishing `0.1.2` with its queued `byte_after_chars` → `text.char_slice` cleanup and dropping closed `loft#976` / `#915` `pb_*` prefixes.)*
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-game/pull/44> (`time 0.4.2` `DateTime::to_text` simplified without retired `rustc E0308` wrappers, `input 0.3.2` dated incident header removed).

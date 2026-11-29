@@ -23,3 +23,7 @@ Audited on `origin/main` @ `dd260f0` (packages `markdown` and `html`).
 ## 4 — `reinvented`
 
 - **`markdown::html_escape` (`markdown.loft:81-97`) vs `html::escape_html` (`html.loft:21-40`):** `markdown::html_escape` escapes 4 entities (omitting `'`, requiring a `⚠` warning at `L78`), whereas `html::escape_html` escapes all 5 (`&#x27;`).  Have `markdown` delegate to `html::escape_html` (or escape `'` identically).
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-docs/pull/9> (`markdown 0.2.6` guarded byte-slice tag extraction + `html 0.1.4` manifest metadata, `width32`, and `--ship` bench headers).

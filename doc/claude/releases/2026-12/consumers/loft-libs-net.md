@@ -21,3 +21,7 @@ Audited on `origin/main` @ `ee2474a` (2026-11-23; packages `web`, `server`, `ssh
 ## 4 — `reinvented`
 
 - **`web::byte_at(idx, t)` (`web.loft:316-336`):** Reverses argument order relative to stdlib `t.byte_at(idx)` and pairs with stateful `pack_reset`/`pack_u8`/`pack_take() -> text`; consider adding `vector<u8>` WebSocket binary frame helpers matching `server::tcp_respond_bytes`.
+
+## Outcome
+
+- No code changes needed on `origin/main` (`web 0.5.0`, `server 0.8.0`, and `ssh 0.1.6` already run on the C `net` runtime component; prose-only NUL-byte doc refresh tracked for the next `web` doc pass under `LIBRARY_DOC_REVIEW.md`).

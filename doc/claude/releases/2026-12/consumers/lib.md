@@ -28,3 +28,7 @@ Audited at `9d7c5d515e` (`lib/{audience_crystal,engine_host,process,git,code.lof
 ## 4 — `reinvented`
 
 - Clean.
+
+## Outcome
+
+- Fixed and verified in `aeee2ee8ad` on `tuxedo-pr2700-next` (`lib/code.loft` OOB-safe `type_name`/`def_type`, `lib/audience_crystal` cleanup + `crystal_editor_gold` pass, `lib/engine_host` comment refresh, and `[package] description` across `lib/*/loft.toml`).

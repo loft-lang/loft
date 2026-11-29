@@ -24,3 +24,7 @@ Audited on `origin/main` @ `ca791ae` (2026-11-13; packages `assets`, `mesh3d`, `
 ## 4 — `reinvented`
 
 - None.
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/loft-libs-assets/pull/23> (`assets 0.5.3` single keyed write in `blob_put` + `#915` local renames, `mesh3d 0.1.6` & `glb 0.1.9` manifest metadata, `width32`, and local renames).

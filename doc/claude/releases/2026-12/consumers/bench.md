@@ -16,3 +16,7 @@ Audited at `9d7c5d515e` (`bench/`).
 ## 2 — `beliefs`, 3 — `canon`, & 4 — `reinvented`
 
 - `bench/stats.py` and `bench/portal/` now benchmark the C `--ship` lane directly (`laptop.tsv`: 220 routines, `1.30x` median, `0` routines > `3x`).  Keep bench programs synced as `#915` prefixes and `@P390` / `#425` workarounds are removed from `drawing`, `graphics`, and `pluginabi` so `(Perf-Teach)` canon stays clean.
+
+## Outcome
+
+- No code changes needed in `bench/` directly (the `@P390` `draw_bezier` temp-slice copy and `pluginabi` double-decode noted in `bench/portal/analysis/` were retired upstream in `loft-libs-graphics` pull/129 and `loft-libs-plugins` pull/12).
