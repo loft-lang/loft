@@ -836,7 +836,7 @@ pub(crate) fn parse_return<'a>(data: &Data, prod: &Producer, bl: &'a Block) -> O
                 };
                 if op_name(data, *op) != "OpSliceVector" || sargs.len() != 5 {
                     return None;
-                };
+                }
                 let Value::Call(get, get_args) = sargs[0].unspan() else {
                     return None;
                 };

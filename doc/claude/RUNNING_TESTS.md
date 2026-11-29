@@ -352,37 +352,29 @@ diff — only the second catches a map that nothing reads.
 `priority` override so the diff's binaries run first and a red gate says so in its first minute
 (the gate is fail-fast); what runs is unchanged.
 
-### Low-wait verification workflow (measured on loft#2707, 2026-11-29)
+### Low-wait verification workflow
 
-Verifying a cross-cutting parser + scopes fix (loft#2707) originally cost ~24 minutes of wall-clock
-waiting before three bottlenecks were removed without dropping a single test or invariant:
+Three rules keep local verification of a cross-cutting parser + scopes change fast without
+skipping any invariant:
 
-1. **Run `./scripts/find_problems.sh --preflight` (~15 s, zero compilation) BEFORE building test binaries.**
+1. **Run `./scripts/find_problems.sh --preflight` BEFORE building test binaries.**
    `doc_hygiene` checks `QUALITY.md`'s three walker-audit tables (`optional`, `unspan`,
    `spellings`), `@FR-O-Proxy` comment declarations (`scripts/o_proxy_check.py`), `@FR-*` rule
    citations (`scripts/rule_tags.py`), `doc_lint.py`, `slot_matrix.py`, `ci_shards.py proof`, and
-   `@falsified-at:` / `HOLDS:` headers on new `tests/scripts/*.loft` guards.  Discovering a moved
-   `QUALITY.md` ratchet (`spellings` 20 -> 21, `optional` 219 -> 218) *after* linking `doc_hygiene`
-   previously cost an extra 45–50 s test recompile; `--preflight` runs all of those in ~15 s with
-   `--no-fail-fast` before a single test binary is built.
-2. **Parallel `records_lifetime_ratchet` across declared nextest lanes (~220 s dev / ~55 s release vs 841.5 s).**
+   `@falsified-at:` / `HOLDS:` headers on new `tests/scripts/*.loft` guards.  `--preflight` runs
+   all of those static checks with `--no-fail-fast` before compiling a single test binary.
+2. **Parallel `records_lifetime_ratchet` across declared nextest lanes.**
    `find_problems.sh --changed` appends `ownership_oracle::records_lifetime_ratchet` whenever a
    diff touches `LIFETIME_PATHS` (`src/scopes*`, `src/store_records*`, `src/use_analysis.rs`,
-   `src/parser/control.rs`, `src/parser/operators.rs`).  Running its 3,340+ `loft --emit-image`
-   subprocesses serially on one thread exceeded nextest's 300 s `slow-timeout` (wasting 5 min) and
-   forced a separate `cargo test --release` build (2m 06s) plus a second serial sweep (415.5 s —
-   14m 01s total).  `ownership_oracle.rs` now fans the sweep across
-   `common::lanes::lanes(UNDER_NEXTEST)` worker threads (declared `threads-required = 8` in
-   `.config/nextest.toml`, overridable via `LOFT_LIFETIME_THREADS`), finishing inside
-   `--changed`'s single dev/test pass (~220 s on 8 debug-binary lanes, or ~55 s in `--release`)
+   `src/parser/control.rs`, `src/parser/operators.rs`).  `ownership_oracle.rs` fans the
+   `loft --emit-image` sweep across `common::lanes::lanes(UNDER_NEXTEST)` worker threads
+   (`threads-required = 8` in `.config/nextest.toml`, overridable via `LOFT_LIFETIME_THREADS`)
    with deterministic path-sorted diagnostics.
 3. **Keep starvation victims and `HEAVY_BINARIES` codec sweeps out of contended `--changed` passes.**
-   - `viewer_markdown` spawns an interpreted HTTP server (`tools/viewer.loft`) that starved to
-     172.1 s + 122.5 s when scheduled alongside C-compiler storms (`native`, `ownership_drop_gate`,
-     `slot_matrix`).  It now joins `[profile.ci-victims]`, running uncontended in ~3 s after the
-     main pass finishes (CI continues to run it in its isolated `viewer-smoke` job).
-   - Adding a `tests/scripts/*.loft` guard in `changed_filter` selects `wrap` and `native` without
-     pulling in `ir_schema_roundtrip` (360 s in `HEAVY_BINARIES`), and `--changed` carries the same
+   - `viewer_markdown` spawns an interpreted HTTP server (`tools/viewer.loft`); `[profile.ci-victims]`
+     runs it uncontended after the main pass finishes (CI runs it in the isolated `viewer-smoke` job).
+   - A `tests/scripts/*.loft` guard in `changed_filter` selects `wrap` and `native` without
+     pulling in `ir_schema_roundtrip` (`HEAVY_BINARIES`), and `--changed` carries the same
      `ci_test_filter.py nightly` (`not test(/(^|::)rust_writer::/)`) and dedicated-step stdlib
      round-trip exclusions as `curated_filter`.
 

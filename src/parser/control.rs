@@ -18247,7 +18247,7 @@ impl Parser {
         // H7's `self_feeding_call` looks for, so `rotate_loop_retbufs` already gives the
         // site a partner buffer and ping-pongs the pair.
         // A KEYED accumulator (`sorted`/`hash`/`index`/`radix`/`trie`) owns one dedicated
-        // store for its whole life (`@P295`): `Set(acc, call)` would enter `ReArm::OpaqueCallRef`
+        // store for its whole life: `Set(acc, call)` would enter `ReArm::OpaqueCallRef`
         // and overwrite the slot with the sentinel before the call runs, whereas the hand-written
         // loop lowers `acc = f(acc, x)` to `OpReplaceKeyed(f(acc, x), acc, kt)` (`src == dest`
         // is a no-op when `f` returns `acc`, and `CallRef`'s scope lift frees a fresh store).
