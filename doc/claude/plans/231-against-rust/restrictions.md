@@ -65,18 +65,18 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
 - **Post-ship crossing pass (probes 61–71).** Crossing `-> &T` with `00-vs-rust` idioms
   verified 2-hop/3-hop struct/scalar/text chains (probe 61), multi-hop generic `-> &T` /
   `-> const &T` (probe 67), and `match`-arm struct-enum place returns (probe 69), and surfaced
-  five grouped compiler defects:
+  five grouped compiler defects (`#2708`–`#2711` fixed; `#2707` in progress):
   - [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (probe 62): `-> &vector<T>` and
-    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write.
+    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write (in progress).
   - [`@GH2708`](https://github.com/loft-lang/loft/issues/2708) (probes 63, 71): `@FR-B-Ref-Reshape`
-    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at`.
+    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at` (fixed).
   - [`@GH2709`](https://github.com/loft-lang/loft/issues/2709) (probes 64, 65): `&Tree? -> &Tree?`
     slot walkers lose `SLOT_FIELD_BIT` on absent-child insert / `= null` unlink and overflow
-    `use_analysis::projection_walk` on recursion.
+    `use_analysis::projection_walk` on recursion (fixed in `1940edeb2`).
   - [`@GH2710`](https://github.com/loft-lang/loft/issues/2710) (probe 66): synthesized `enum`
-    and dynamic dispatchers omit `returned_ref` lowering and panic at `variables[65535]`.
+    and dynamic dispatchers omit `returned_ref` lowering and panic at `variables[65535]` (fixed in `99751b854`).
   - [`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (probes 68, 70): `infer_associated_for`
-    drops non-struct `Self.Assoc` companions and monomorphs miss `RefVar` place-return lowering.
+    drops non-struct `Self.Assoc` companions and monomorphs miss `RefVar` place-return lowering (fixed in `723ce7967`).
 
 ### R11 — restrictions consumers still work around, which loft has lifted
 
@@ -113,8 +113,11 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   Nine of the thirteen issues are re-measured here, and every one holds.  The other four multi-file
   issues already carry active CI guards in the tree (`876-declared-field-default-in-cast.loft`,
   `935-stack-store-growth.loft`, `962-const-initialised-from-a-later-name.loft`, and
-  `tests/loop_binding_view.rs` for #969).  The recurring monthly pass is specified in
-  `doc/claude/CONSUMER_REVIEW.md` (W4a).
+  `tests/loop_binding_view.rs` for #969).  `origin/tuxedo-pr2700-next` (`6982f6c6f`..`aeee2ee8a`)
+  wired `doc/claude/CONSUMER_REVIEW.md`, `scripts/consumer_review.py`, and `A-consumer-review`
+  across all 18 targets (`bench`, `lib`, 8 `loft-libs-*`, 8 consumers) and launched the `2026-12`
+  library/consumer upgrade PR waves; mechanical `--done` enforcement, scanner fixes, and
+  `consumer-main-health.yml` promotion for the newly migrated consumers are tracked in W4a–W4c.
 
 ### R1 — aliasing and data races
 

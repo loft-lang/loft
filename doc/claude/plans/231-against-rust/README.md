@@ -13,13 +13,32 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–71) |
-| C — Spinoffs, crossing passes, and open work | 🟡 R10 shipped (`@PLN232` / loft#2659, `@FR-B-RefType-Return`), crossing pass 1 (`probes 61–71`) filed [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711); R5 shipped on `main` (loft#2658 / #2666, leaving `D-iter-19`); R11 pass specified (`doc/claude/CONSUMER_REVIEW.md` on `laptop-superinstructions`); remaining passes and items tracked in [§ Open work](#open-work) |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`probes 61–71`) filed [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (`#2708`–`#2711` fixed, `#2707` in progress); R3 default bodies shipped (`@PLN235`, `#2701`–`#2704` fixed); R6b/c shipped (`@PLN234`); R5 shipped (`#2658`, leaving `D-iter-19`); R11 census/audits built on `tuxedo-pr2700-next` (`doc/claude/CONSUMER_REVIEW.md`, `18/18` reports) with library/handoff follow-through open in [§ Open work](#open-work) |
 
 ## Goal
 
 Find the restrictions that BITE us — the ones a real program written in loft runs into — and,
 for each, investigate whether we can lift it.  A restriction that only reads badly on a
 comparison page is not this plan's work.
+
+This plan stays open as a standing verification and hygiene instrument rather than rushing to
+closure:
+
+1. **Zero cruft accumulation across feature lifts.**  Every feature shipped from this comparison
+   (`@PLN232` `-> &T`, `@PLN234` `par` context arguments, `@PLN235` default interface bodies,
+   `#2658` non-vector `map`/`filter`/`reduce`) gets a dedicated crossing pass against
+   `00-vs-rust` idioms and `doc/claude/formal/` rules, and **all uncovered defects are fixed on
+   both backends before starting the next crossing pass or feature**.
+2. **Self-expiring negative claims.**  Positive claims have executable CI fences
+   (`tests/comparisons/*.loft`), while prose *"What loft lacks"* rows silently rot once a
+   restriction is lifted and teach both users and LLM agents stale workarounds.  Every refusal
+   claim in `VS_RUST.md` and `00-vs-rust.html` must cite an `@EXPECT_ERROR` guard cell that turns
+   red automatically the day the restriction is lifted.
+3. **Closed-loop retirement of downstream workarounds (`R11`).**  Discovering stale consumer
+   gotchas and library workarounds in `doc/claude/releases/<cycle>/consumers/*.md` only pays off
+   when owned `loft-libs-*` findings are fixed (or tracked as live issues) before stamping
+   watermarks, consumer handoffs actually reach consumer sessions, and active consumers are wired
+   into `consumer-main-health.yml`.
 
 Per restriction:
 
@@ -154,24 +173,43 @@ The cause, the measurements and the lift of each restriction are in
 
 ## Open work
 
-Work through these items in order, run a final pass for any remaining high-value lifts, and
-then close `@PLN231` cleanly under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
+Work through each crossing pass to zero open defects before advancing to the next topic, bring
+comparison docs and consumer/library follow-through into closed-loop enforcement, and only then
+close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 [`_INVESTIGATION_TEMPLATE.md`](../_INVESTIGATION_TEMPLATE.md#closing-an-investigation-plan-required).
 
-### W1 — Documentation and comparison-page accuracy (`XS`–`S`)
+### W0 — Staged feature crossing passes (zero-cruft rule: fix all found issues before next pass)
+
+- [ ] **W0a (`M`) — Pass 1 (`@FR-B-RefType-Return` × `00-vs-rust` idioms, `probes 61–71`):**
+  [`@GH2708`](https://github.com/loft-lang/loft/issues/2708)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)
+  fixed; land [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (`-> &vector<T>` /
+  `-> &keyed` whole-value `=` and `+=`) so Pass 1 has zero open defects.
+- [ ] **W0b (`S`–`M`) — Pass 2 (`@PLN235` `@FR-G-Default` interface default bodies × `-> &T`, generics, closures, associated types):**
+  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2704`](https://github.com/loft-lang/loft/issues/2704)
+  fixed; probe default bodies returning `-> &Self` / `-> &Self.Assoc`, calling sibling default
+  methods, and overriding across multi-bound generics on both backends.
+- [ ] **W0c (`S`) — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
+  Probe worker reads through `-> const &T` accessors, nested keyed collections, and `width32` /
+  `--html` layouts.
+- [ ] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
+  Verify captures, temporary lifetimes, and generator/keyed sources across both backends.
+
+### W1 — Documentation, comparison-page accuracy, and self-expiring negative guards (`XS`–`S`)
 
 - [ ] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) against shipped work:**
-  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only the eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
+  - Row 3 ("What loft lacks"): drop the stale *"an interface method cannot have a default body"* claim (shipped in `@PLN235`, `@FR-G-Default`).
+  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
   - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
-  - Row 1 ("What loft lacks"): replace pre-`@PLN226` *"each reads an isolated clone"* with shared read-only starter stores (`@FR-C-Shared`), and repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
+  - Row 1 ("What loft lacks"): repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
 - [ ] **W1b (`S`) — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
   - § 3 (`parameters`): cover `-> &T` / `-> const &T` place-returning accessors alongside `&` parameters.
-  - § 12 (`generics`): remove the false *"no associated types"* claim (associated types shipped in `@PLN125`).
-  - § 14 (`parallel`): replace *"each worker runs on its own copy of the heap and cannot reach a struct or vector of the caller's"* with `@FR-C-Shared` read-only store sharing and the actual context-argument rule.
+  - § 12 (`generics`): remove the false *"no associated types"* claim (associated types shipped in `@PLN125`) and cover default interface methods (`@PLN235`).
   - Keep `python3 scripts/rule_tags.py fences` and `wrap::comparisons` green.
 - [ ] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
-  - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model.
+  - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model (staged on `tuxedo-pr2700-next` `cf33c1cf0`).
   - [INTERFACES.md](../../INTERFACES.md) header note: verify and re-enable `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` on both backends.
+- [ ] **W1d (`S`) — Wire `@EXPECT_ERROR` CI guards to every refusal row in [VS_RUST.md](../../VS_RUST.md):**
+  - Replace prose *"a probe of the quoted shape"* checks on refusal rows ("What loft lacks" rows 3, 5, 6) with concrete `@EXPECT_ERROR` suite cells so lifting a restriction turns its negative doc check red automatically in CI.
 
 ### W2 — Formal rules, deviations and probe graduation (`XS`–`S`)
 
@@ -181,14 +219,37 @@ then close `@PLN231` cleanly under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 ### W3 — Design decisions and owner calls (`XS`–`M`)
 
-- [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn`, and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
+- [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn` (built-in `"{x}"`/`:j`, structural `==` `@C134`, schema JSON, and store layout upgrades absorb `derive`'s main jobs), and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
 - [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
 - [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
-- [ ] **W3d (`XS`) — R3 (Interfaces — interface values decision):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs tracked in [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703)). Remaining for R3: record a `@C` entry keeping interfaces compile-time-only ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
+- [ ] **W3d (`XS`) — R3 (Interfaces — interface values decision):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Remaining for R3: record a `@C` entry keeping interfaces compile-time-only ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
 
-### W4 — R11 consumer follow-through (`XS`–`S`)
+### W4 — R11 closed-loop consumer & library follow-through (`XS`–`S`)
 
-- [ ] **W4a (`XS`–`S`) — Retire stale consumer gotchas:** Land `doc/claude/CONSUMER_REVIEW.md` (from `origin/laptop-superinstructions`) and produce the initial consumer hand-off report from R11's verified table (all 13 cited dryopea issues — including `#876`, `#935`, `#962`, `#969` via their existing CI guards — plus crawler's 3 issues and the stale `FlowField` / index-loop speed notes).
+`origin/tuxedo-pr2700-next` (`6982f6c6f`..`aeee2ee8a`) landed `doc/claude/CONSUMER_REVIEW.md`,
+`scripts/consumer_review.py`, `A-consumer-review` on the release checklist, `in-tree lib/` fixes,
+`2026-12` audit reports across all 18 targets, and active PR waves across `loft-libs-*`
+(`loft-libs-core#66` `crypto 0.5.2`, `loft-libs-docs#9`, `loft-libs-plugins#12`,
+`loft-libs-game#44`, `loft-libs-assets#23`, `loft-libs-graphics#129`, `loft-libs-world`) and the
+consumer repos.  Still required so future release cycles enforce the same closed loop mechanically:
+
+- [ ] **W4a (`XS`–`S`) — Gate `--done` on actioned outcomes (not report file existence alone) + registry publish check:**
+  `caa6c2783` was able to stamp `18/18` `2026-12` watermarks before the library/consumer PR waves
+  ran because `consumer_review.py --done` only checks `rp.is_file()`.  Require `in-tree` and
+  `library-repo` targets (plus any upstream engine bug found) to carry merged PR / published
+  registry version or open tracking issue links (`loft#N`, `loft-libs-*#N`) before `--done`
+  stamps the watermark.
+- [ ] **W4b (`XS`) — Fix `scripts/consumer_review.py` issue scanners:**
+  Restrict `closed_issues_in_git()` to `PROBLEMS.md` + `(?:Fixes|Closes|Resolves)\s+#(\d+)` (drop
+  the bare `|#(\d+)` alternation on line 270 that marks every commit-mentioned `#NNN` as closed),
+  and widen `ISSUE_CITE_RE` (line 291) to match bare `#NNN` / `issues/NNN` citations inside
+  `*GOTCHAS*` / `*HANDOFF*` / `*NOTES*` docs.
+- [ ] **W4c (`S`) — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
+  Once the `2026-12` upgrade PRs merge on `routing`, `tile-world-game`,
+  `zero-trust-shared-files`, and `hexbody`, add them to `.github/workflows/consumer-main-health.yml`
+  (`gate = yes` in `CONSUMER_REVIEW.md`) so nightly CI and `release.yml` prevent multi-release
+  drift; for external/review-only consumers (`Moros-Economy-Development`), keep per-cycle PR or
+  issue handoff explicit in `CONSUMER_REVIEW.md`.
 
 ### W5 — Final value pass and clean closure (`XS`)
 
