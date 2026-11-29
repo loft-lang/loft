@@ -40,6 +40,7 @@ settles and the candidate's `release-gate.yml` is green.
 | `A-thirdparty` | ✅ | Tier-2 semver patch updates applied in `Cargo.lock` (12 crates incl. `cc` 1.12.0, `nix` 0.32.0, `zip` 9.9.0, `zlib-rs` 0.6.9 — `78431fb130`); `thirdparty.py --check --release` reports 0 actions needed |
 | `A-docs-lint` | ✅ | Aligned `GOALS.md`, `STRONG_POINTS.md`, `SUBJECTS.md`, and `VS_RUST.md` with C-only backend (`cf33c1cf03`), cleaned 8 comment stamps/narrations across 5 `src/` files, and re-pinned baseline (`3968 → 3514`, `-454` findings, `0` new — `78431fb130`) |
 | `A-skills-review` | ✅ | All 13 skills read on content / usability / conciseness; retired pre-`@PLN225` Rust-codegen / `[library] native` / `find_loft_rlib` / `rlib` claims fixed in `loft-library`, `loft-optimize`, `loft-debug`, and `loft-test` (`78431fb130`), watermarks stamped (`dba016d19e`, 13/13 current) |
+| `A-consumer-review` | ✅ | All 18 consumer and library targets (`8` consumer repos, `8` `loft-libs-*` repos on `origin/main`, `lib/`, `bench/`) audited in `consumers/*.md`; critical `__wasm__` `cr_random` stub found in `loft-libs-core/crypto` |
 | `A-changelog` / `A-changelog-tech` | ✅ | `CHANGELOG.md` (`## 2026-12`, +212 lines) and `CHANGELOG_TECHNICAL.md` (+274 lines) populated |
 | `A-release-notes` | ✅ | Written in [release-notes.md](release-notes.md) |
 | `M-changelog-read` | ✅ | Read `CHANGELOG.md` `## 2026-12` in full: migration notes, new features, and user-visible fixes verified with no leftover `2026-11` items |

@@ -793,10 +793,25 @@ reference does — [SKILLS_REVIEW.md](SKILLS_REVIEW.md) defines the three axes o
 read (content / usability / conciseness), `make skills-review` is the worklist, and
 `A-skills-review` reports the count.
 
+The same per-release discipline covers **the projects and libraries written in loft** —
+[CONSUMER_REVIEW.md](CONSUMER_REVIEW.md) defines the four checks (lifted workarounds and
+retired flags, unverified beliefs, speed-canon drift against [PERF_PORTAL.md](PERF_PORTAL.md),
+and reinvented routines or target stubs) over every consumer application and every
+`loft-libs-*` repository:
+
+```
+make consumer-review                                    # census + what owes a pass this cycle
+make consumer-review ARGS="lifted routing"              # mechanical candidates for check 1
+make consumer-review ARGS="--done routing"              # stamp once releases/<cycle>/consumers/routing.md lands
+```
+
+`A-consumer-review` reports the count on the release checklist (`[mid+pre]`, `[report]`).
+
 ## See also
 - [RELEASE_PUBLISH.md](RELEASE_PUBLISH.md) — tagging, the bundles, the registry entry, what the tag pipeline proves
 - [RELEASE-history.md](RELEASE-history.md) — the measurements behind these rules
 - [releases/](releases/README.md) — one directory per cycle
+- [CONSUMER_REVIEW.md](CONSUMER_REVIEW.md) — the per-release pass over consumers and `loft-libs-*`
 - [PLANNING.md](PLANNING.md) / [ROADMAP.md](ROADMAP.md) — the backlog and the milestones
 - [DEVELOPMENT.md](DEVELOPMENT.md) — branches, commits and CI
 - [INCONSISTENCIES.md](INCONSISTENCIES.md) — every known inconsistency is resolved or accepted before contract 1

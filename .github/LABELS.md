@@ -343,12 +343,15 @@ projects, so a find of our own is `hit-by:loft` — not a blank.
 | `hit-by:routing` | [jjstwerff/routing](https://github.com/jjstwerff/routing) | phone-first route planner | the NON-game axis — big read-only stores, `--native-wasm`, remote/paged stores |
 | `hit-by:zerotrust` | [jjstwerff/zero-trust-shared-files](https://github.com/jjstwerff/zero-trust-shared-files) | federated shared-file system | crypto, recursive enums, text-returning `cdylib` boundaries |
 | `hit-by:planets` | `loft_planet`, a package inside [hstellingwerff-jpg/Moros-Economy-Development](https://github.com/hstellingwerff-jpg/Moros-Economy-Development) | a loft re-implementation of that project's planet generator, plus the comparator that checks it against the C# original | the PORT axis — numeric parity against another language, and a loft package living inside a non-loft repo, which is what puts `--lib` and module resolution under pressure |
+| `hit-by:tile-world` | [jjstwerff/tile-world-game](https://github.com/jjstwerff/tile-world-game) | 3D hex-ground & tile adventure game | multi-backend `gpu` + `scene3d` + `tiles` + `#width 32` + `--ship` + `--html` |
 | `hit-by:loft` | [loft-lang/loft](https://github.com/loft-lang/loft) | the language itself | a nightly gate, a sanitizer, a sweep, a follow-on investigation |
 
 The libraries those consumers import are `loft-lang/loft-libs-*` (world, net, graphics,
 game, assets, core, plugins, docs) plus the registry — a defect surfaced there is still
 labelled by the APPLICATION that ran into it, because that is the project that can
-reproduce it.
+reproduce it.  The per-release pass that retires stale workarounds, speed hacks and
+reinvented helpers across every consumer AND `loft-libs-*` repository is
+[`doc/claude/CONSUMER_REVIEW.md`](../doc/claude/CONSUMER_REVIEW.md).
 
 Not every consumer is a repo of its own or even under the same owner: `planets` is a
 package inside someone else's project.  That is worth keeping visible rather than
