@@ -2948,10 +2948,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     return el_ex_bind::vec_copy_bind(e, vars, v, x);
   }
   // `sink_vec_bind_into_arms`, as for an inferred local: an arm copying a local binds per arm.
-  if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code) == 1 {
+  if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     return el_ex_bind::sink_arms(e, vars, v, x);
   }
-  if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code) == 1 {
+  if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     sunk = el_ex_bind::sink_arms(e, vars, v, x);
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);
   }

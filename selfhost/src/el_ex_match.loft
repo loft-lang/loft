@@ -2305,7 +2305,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       osg = el_vars::create_unique(vars, "cursor_seg", count_type(e));
       el_vars::set_defined(vars, osg);
       pre += [el_ir::v_set(osg, ir::NdInt { n: 0 })];
-      ocall = el_ex_call::call_args(e, vars, rule, [ir::NdVar { n: cur[0]! }], [el_vars::tp(vars, cur[0]!)]);
+      cur_tp = el_vars::tp(vars, cur[0]!);
+      cur_arg_tp = el_types::with_deps(cur_tp, if len(el_types::deps(cur_tp)) > 0 { el_types::deps(cur_tp) } else { [cur[0]!] });
+      ocall = el_ex_call::call_args(e, vars, rule, [ir::NdVar { n: cur[0]! }], [cur_arg_tp]);
       // `subrule_run` for `( xs: rule )*` / `+` over an integer rule: the answers gathered in
       // a vector of their own (`xs`), the rule called from where the last answer left the
       // cursor until it answers nothing or does not move.
@@ -2366,10 +2368,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         store = if int_rule { el_ir::cl(e, "OpSetInt", [ir::NdVar { n: relm }, ir::NdInt { n: 0 }, ir::NdVar { n: rx }]) } else { el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: rx }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: relm }, ir::NdInt { n: 0 }, ir::NdInt { n: rk }]), ir::NdInt { n: rk + 32768 }]) };
         after_elm: vector<ir::Node> = [];
         if view_rule {
-          // The answer borrows what the call's result does (`["d"]`), the run's elements too.
+          // The answer borrows what the call's result does (`["d"]`).
           vdeps = el_types::deps(ocall!.tp);
           el_vars::set_var_type(vars, rx, el_types::with_deps(rt, vdeps));
-          el_vars::set_var_type(vars, xs, ir::TyVector { inner: el_types::with_deps(rt, vdeps), dep: el_types::deps(el_vars::tp(vars, xs)) });
           cargs = match el_ir::unspan(ocall!.code) { NdCall { args: ca } => ca, _ => [] };
           wsubj = if len(cargs) > 0 { cargs[0]! } else { ir::NdNull };
           wbuf = if len(cargs) > 1 { cargs[-1]! } else { ir::NdNull };

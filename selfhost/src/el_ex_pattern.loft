@@ -3277,7 +3277,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // clears and refills it.
   // A literal rebinding a local that has a store takes a fresh one, as its first bind did —
   // unless an item reads the local, which Rust stages through `_build_val_N` first.
-  has_store = len(el_types::deps(el_vars::tp(vars, v))) > 0 || vars.vars[v].argument;
+  vdeps = el_types::deps(el_vars::tp(vars, v));
+  has_store = len([for dv0 in vdeps if dv0 != v { 1 }]) > 0 || vars.vars[v].argument;
   if append && !has_store && !value && !vars.vars[v].argument {
     el::refuse(e, "a vector append to a local with no store yet");
     return refused_build();
@@ -3324,7 +3325,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       self_only = false;
     }
   }
-  fresh_entry = !e.first_pass && !append && !value && !vars.vars[v].argument && self_only && e.unbacked.contains(e.context * 65536 + v);
+  fresh_entry = !e.first_pass && !append && !value && !vars.vars[v].argument && len(vdeps) > 0 && self_only;
   // A struct-literal item is built before the store is minted too: what it mints (a record
   // built apart, `__ref_p2_N`) is numbered ahead of the vector's `__vdb_N`.
   struct_items = !e.first_pass && len(borrows) == 0 && len([for it in items if (e.p.nodes[it] is SStructLit) { it }]) > 0;

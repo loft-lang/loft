@@ -152,7 +152,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         // (The default's arm is asked on both passes, its flags cumulative, as
         // `build_null_coalesce_default_inner` asks it.)
         el_ex_call::register_default_literal(e, vars, d.code, lhs);
-        return ex(ir::NdNull, lhs);
+        return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(ir::NdBoolean { b: true }, ir::NdVar { n: held }, d.code)], lhs, "ncc"), lhs);
       }
       h = ir::NdVar { n: held };
       present = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpVectorIsNull", [h])]);
@@ -189,7 +189,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         // (`build_null_coalesce_default_inner` is handed the subject's type as read — on this pass
         // a call's answer borrows what its callee's first pass declared, `callee_result_borrows`.)
         el_ex_call::register_default_literal(e, vars, d.code, lhs, borrows: el_ex_call::callee_result_borrows(e, x.code));
-        return ex(ir::NdNull, ht);
+        return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(ir::NdBoolean { b: true }, ir::NdVar { n: held }, d.code)], ht, "ncc"), ht);
       }
       // `@PLN102` (`build_null_coalesce`): an OWNED vector subject — every borrow one of this
       // frame's caller-minted buffers, or none — is the value the `??` block must free: the
@@ -1359,7 +1359,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
     if el_types::is_collection(vb) {
       // A temporary (a call answering a collection that borrows nothing) is held in a work ref
       // for its free, and tested there (`vec-null-workref`).
-      if !(v.code is NdVar) && len(el_types::deps(v.tp)) == 0 && !e.first_pass {
+      proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name), _ => false };
+      if !(el_ir::unspan(v.code) is NdVar) && !proj && len(el_types::deps(v.tp)) == 0 && !e.first_pass {
         w = el_vars::work_ref(vars, el_types::with_deps(v.tp, []));
         if !vars.inline_refs.contains(w) {
           vars.inline_refs += [w];

@@ -812,6 +812,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     if delivered == null {
       delivered = param_join_return(e, vars, code);
+      if delivered != null && !e.first_pass && el_types::struct_enum_def(result) >= 0 && len([for pjd in el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid) if pjd >= 0 && pjd < len(el::def(e, e.context).attributes) && !el::def(e, e.context).attributes[pjd].hidden { 1 }]) > 0 {
+        view_answer = true;
+      }
     }
     if delivered != null {
       code = delivered!;
@@ -1095,7 +1098,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             NdIf { cond: _, t: _, f: _ } => {
               rtd = struct_ref(e, el_types::base(result));
               if rtd >= 0 && branch_locals(e, vars, el_ir::last(bl.operators), buf) > 0 {
-                barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]));
+                bmay_alias = el_vars::name_of(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
                   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), barms!);
                 }
@@ -3438,7 +3442,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       // answer.
       if !e.first_pass {
         for ev in vars.vars {
-          if starts_with(ev.name, "_elm_") && len(el_types::deps(ev.type_def[0] ?? ir::TyVoid)) > 0 {
+          if starts_with(ev.name, "_elm_") {
             el_vars::mark_inline(vars, ev#index, "unique_elm_var");
           }
         }

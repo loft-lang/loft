@@ -2897,13 +2897,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return el_ex_bind::vec_copy_bind(e, vars, v, x);
   }
   // `sink_vec_bind_into_arms`: a vector `if` one of whose arms copies a local is bound arm by arm.
-  if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code) == 1 {
+  if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(x.tp), at);
     return el_ex_bind::sink_arms(e, vars, v, x);
   }
   // …and a vector `match` (its block holding the subject, its selecting `if` the tail) or value
   // block: the local set to null first, then bound in each arm (at the block's tail).
-  if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code) == 1 {
+  if el_types::base(x.tp) is TyVector && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(x.tp), at);
     sunk = el_ex_bind::sink_arms(e, vars, v, x);
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);

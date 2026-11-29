@@ -787,14 +787,48 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     // the buffer.
     bk = el_ex_copy::literal_backing(vars, rv);
     row = el_ex_vector::append_row(e, elem);
-    if bk < 0 || row < 0 {
-      el::refuse(e, "a vector `return` of a local with no literal backing, or of an element with no row");
-      return code;
+    rvdeps = el_types::deps(el_vars::tp(vars, rv));
+    if bk < 0 && row >= 0 && rvdeps.contains(rv) {
+      // port: control.rs ref_return + materialize_vector_return_into (loft#2694, @FR-F-Ret):
+      // a returned join local whose deps name itself beside a call's `__ref_N` or literal's
+      // `__vdb_N` walks its deps at BlockTail — renaming onto an unplaced backing ahead of `rv`,
+      // substituting a trailing `__ref_N`, and copying `rv` into the buffer under `OpDistinctStore`.
+      rv_bound = false;
+      for rc in rvdeps {
+        if rc == rv {
+          el_trace::retpromo(e, vars, rv, "Bind");
+          rv_bound = true;
+        } else if rc >= 0 && rc < len(vars.vars) && starts_with(el_vars::name_of(vars, rc), "__vdb_") && !rv_bound && buf == rb {
+          rename_onto(e, vars, rb, rc);
+          buf = rc;
+        } else if rc >= 0 && rc < len(vars.vars) && starts_with(el_vars::name_of(vars, rc), "__ref_") && !vars.vars[rc].argument {
+          if !rv_bound && buf == rb {
+            rename_onto(e, vars, rb, rc);
+            buf = rc;
+          } else {
+            el_trace::retpromo(e, vars, rc, "Bind");
+            bl.operators = [for rop in bl.operators { rename_var(rop, rc, buf) }];
+            el_vars::unregister_work_ref(vars, rc);
+          }
+        }
+      }
+      rb_node = ir::NdVar { n: buf };
+      rv_node = ir::NdVar { n: rv };
+      rv_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]);
+      rv_clear = el_ir::cl(e, "OpClearVector", [rb_node]);
+      rv_append = el_ir::cl(e, "OpAppendVector", [rb_node, rv_node, ir::NdInt { n: row }]);
+      bl.operators[-1] = el_ir::v_block([el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [rv_node, rb_node]), ir::NdInsert { items: [rv_clear, rv_append] }, ir::NdNull), rb_node], rv_own, "one_buffer_vec_copy");
+      bl.result = [el_types::without_deps(el_types::base(result))];
+    } else {
+      if bk < 0 || row < 0 {
+        el::refuse(e, "a vector `return` of a local with no literal backing, or of an element with no row");
+        return code;
+      }
+      rename_onto(e, vars, rb, bk);
+      buf = bk;
+      bl.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpReplaceVector", [ir::NdVar { n: bk }, ir::NdVar { n: rv }, ir::NdInt { n: row }]), ir::NdVar { n: bk }] };
+      bl.result = [el_types::without_deps(el_types::base(result))];
     }
-    rename_onto(e, vars, rb, bk);
-    buf = bk;
-    bl.operators[-1] = ir::NdInsert { items: [el_ir::cl(e, "OpReplaceVector", [ir::NdVar { n: bk }, ir::NdVar { n: rv }, ir::NdInt { n: row }]), ir::NdVar { n: bk }] };
-    bl.result = [el_types::without_deps(el_types::base(result))];
   } else if literal {
     db = match tail {
       NdBlock { block: tb } => if tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Append Vector" { el_types::deps(tb[0].result[0] ?? ir::TyVoid) } else { [] },
@@ -826,7 +860,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     vclear = el_ir::cl(e, "OpClearVector", [b]);
     vappend = el_ir::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]);
     ldeps = if local >= 0 { el_types::deps(el_vars::tp(vars, local)) } else { [] };
-    single_lit = local >= 0 && !vars.vars[local].argument && count_var_sets(bl.operators, local) == 1 && len(ldeps) > 0 && len([for ld in ldeps if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::name_of(vars, ld), "__vdb") { 1 }]) == 0;
+    single_lit = local >= 0 && !vars.vars[local].argument && count_syn_assigns(e, vars.body, el_vars::name_of(vars, local)) == 1 && len(ldeps) > 0 && len([for ld in ldeps if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::name_of(vars, ld), "__vdb") { 1 }]) == 0;
     vcopy_ops: vector<ir::Node> = if local >= 0 && local != rb && !single_lit {
       [el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [src, b]), ir::NdInsert { items: [vclear, vappend] }, ir::NdNull), b]
     } else {
@@ -842,12 +876,19 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   ir::NdBlock { block: [bl] }
 }
 
-fn count_var_sets(ops: vector<ir::Node>, v: integer) -> integer {
-  n = 0;
-  for op in ops {
-    n += count_node_sets(op, v);
+fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return 0;
   }
-  n
+  hit = match e.p.nodes[n] {
+    SLet { name: ln, e: lv } => if ln == name && lv != null { 1 } else { 0 },
+    SAssign { op, target, e: av } => if op == "=" && av != null && match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false } && !(match e.p.nodes[av!] { SName { name: rn, member: rm } => rn == name && rm == "", _ => false }) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in el_length::children(e, n) {
+    hit += count_syn_assigns(e, c, name);
+  }
+  hit
 }
 
 fn all_arms_var(n: ir::Node, v: integer) -> boolean {
@@ -894,17 +935,6 @@ fn node_sets_proj_or_call(e: el::El, node: ir::Node, v: integer) -> boolean {
     }
   }
   false
-}
-
-fn count_node_sets(node: ir::Node, v: integer) -> integer {
-  n = match node {
-    NdSet { var } => if var == v { 1 } else { 0 },
-    _ => 0
-  };
-  for c in el_ir::children(node) {
-    n += count_node_sets(c, v);
-  }
-  n
 }
 
 // A lambda's tail call of a function that builds into the buffer it is handed, with the

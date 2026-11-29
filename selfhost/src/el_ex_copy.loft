@@ -31,7 +31,7 @@ use el_expressions;
 use el_ex_deliver;
 use el_ex_into;
 
-pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: integer, owned: ir::TypeT) -> ir::Node? {
+pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: integer, owned: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
   if el_trace::on() {
     el_trace::route(e, "materialize_return_into");
   }
@@ -42,7 +42,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
     match n {
       NdSpan { pos, inner } => {
-        ci = copy_arms(e, vars, inner, rb, td, owned);
+        ci = copy_arms(e, vars, inner, rb, td, owned, may_alias: may_alias);
         if ci == null {
           return null;
         }
@@ -58,9 +58,9 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         if pv >= 0 && pv == tv {
           vars.copy_present = pv;
         }
-        ct = copy_arms(e, vars, t, rb, td, owned);
+        ct = copy_arms(e, vars, t, rb, td, owned, may_alias: may_alias);
         vars.copy_present = keep_present;
-        cf = copy_arms(e, vars, f, rb, td, owned);
+        cf = copy_arms(e, vars, f, rb, td, owned, may_alias: may_alias);
         if ct == null || cf == null {
           return null;
         }
@@ -68,7 +68,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       },
       NdBlock { block } => {
         ab = block[0];
-        cl = copy_arms(e, vars, el_ir::last(ab.operators), rb, td, owned);
+        cl = copy_arms(e, vars, el_ir::last(ab.operators), rb, td, owned, may_alias: may_alias);
         if cl == null {
           return null;
         }
@@ -135,6 +135,10 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [src, b, kt]), b], owned, "materialized_view_return");
+  // port: control.rs unless_source_is_buffer (loft#2673)
+  if may_alias && (el_ir::unspan(n) is NdVar) && len(binds) == 0 {
+    copy = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [x, b]), copy, b);
+  }
   // The copy is bare only where its source is PROVEN present (`copy_source_is_present`); any
   // other source with no user call in it is tested by reading it again.
   guard = copy_needs_test(e, vars, x);
