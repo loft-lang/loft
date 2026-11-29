@@ -243,8 +243,8 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         in_all = false;
       }
     }
-    vt = if in_all { ft } else { ir::TyOptional { inner: ft } };
-    absent = el_convert::null_of(e, el_types::base(vt));
+    vt = if in_all { ft } else { capture_optional(ft) };
+    absent = absent_capture(e, vt);
     if absent == null {
       el::refuse(e, "an alternation capture of this type: {type_kind(vt)}");
       return null;
@@ -436,8 +436,8 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
         in_all = false;
       }
     }
-    vt = if in_all { ft } else { ir::TyOptional { inner: ft } };
-    absent = if el_types::base(vt) is TyVector { ir::NdNull } else if el_types::struct_enum_def(el_types::base(vt)) >= 0 || heap_def(el_types::base(vt)) >= 0 { el_ir::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, el_types::base(vt)) };
+    vt = if in_all { ft } else { capture_optional(ft) };
+    absent = absent_capture(e, vt);
     if absent == null {
       el::refuse(e, "an alternation capture of this type: {type_kind(vt)}");
       return null;
@@ -466,6 +466,59 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
     el_vars::set_name(vars, nm, mv);
   }
   VArm { cond: cond, binds: binds, aliases: aliases, alts: [], fcond: null }
+}
+
+// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` (`places.rs:891`): the optional form of a partial capture's
+// type — drops `forced_size` on a full-width narrow integer so its top value never collides with
+// the nullable sentinel.
+pub fn capture_optional(t: ir::TypeT) -> ir::TypeT {
+  if t is TyOptional {
+    return t;
+  }
+  match el_types::base(t) {
+    TyInteger { spec } => {
+      full_narrow = (spec.forced_size == 1 && spec.max - spec.min + 1 == 256) || (spec.forced_size == 2 && spec.max - spec.min + 1 == 65536) || (spec.forced_size == 4 && spec.min >= 0 && spec.max == 4294967295);
+      if full_narrow {
+        return ir::TyOptional { inner: ir::TyInteger { spec: ir::IntegerSpec { min: spec.min, max: spec.max, not_null: spec.not_null, forced_size: 0 } } };
+      }
+    },
+    _ => {}
+  }
+  ir::TyOptional { inner: t }
+}
+
+// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` × `@FR-T-Absent` (`places.rs:921`): the absent value for a
+// capture of promoted type `t` — for a tuple, the in-flight tuple of member value-nulls.
+pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
+  bt = el_types::base(t);
+  match bt {
+    TyTuple { elems } => {
+      items: vector<ir::Node> = [];
+      for m in elems {
+        mb = el_types::base(m);
+        mv = if mb is TyTuple {
+          absent_capture(e, m)
+        } else if el_types::struct_enum_def(mb) >= 0 || heap_def(mb) >= 0 || (mb is TyVector) || el_types::keyed_elem(mb) >= 0 {
+          el_ir::cl(e, "OpNullRefSentinel", [])
+        } else {
+          el_convert::null_of(e, mb)
+        };
+        if mv == null {
+          return null;
+        }
+        items += [mv!];
+      }
+      return ir::NdTuple { items: items };
+    },
+    _ => {}
+  }
+  if bt is TyVector {
+    return ir::NdNull;
+  }
+  if el_types::struct_enum_def(bt) >= 0 || heap_def(bt) >= 0 {
+    return el_ir::cl(e, "OpNullRefSentinel", []);
+  }
+  el_convert::null_of(e, bt)
 }
 
 // `elem_tag_int(read_slice_elem(…)) == d`: the element of `sv` at `pos` holds variant `d`.
@@ -918,10 +971,11 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               slot = -1;
               for s0 in shared {
                 if s0.name == bname {
-                  slot = el_vars::var(vars, bname);
+                  slot = s0.nr;
                 }
               }
               if slot >= 0 {
+                el_vars::in_use(vars, bv, true);
                 r.binds += [el_ir::v_set(slot, ir::NdVar { n: bv })];
                 r.names += [el_vars::VarName { name: bname, nr: slot }];
               } else {

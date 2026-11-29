@@ -1744,7 +1744,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
   }
   w = el_vars::work_ref(vars, if enum_result { ir::TyReference { n: td, dep: [] } } else { el_types::without_deps(el_types::base(result)) });
   // (A struct enum's work ref is `Bind`, substituted by the buffer, on both passes.)
-  if enum_result && (result is TyOptional || (unrenamed && !buffer_bound(e))) {
+  if enum_result && (result is TyOptional || unrenamed) {
     el_trace::retpromo(e, vars, w, "Bind");
   }
   if e.first_pass {
@@ -2916,8 +2916,9 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
   bl = match code { NdBlock { block } => block[0], _ => return null };
   v = match el_ir::unspan(el_ir::last(bl.operators)) { NdVar { n } => n, _ => return null };
   ret = el::def(e, d).returned[0];
-  // A struct-enum parameter handed back is borrowed as a record parameter is (`MergeAttr`).
-  enum_param = el_types::struct_enum_def(ret) >= 0 && !(ret is TyOptional) && vars.vars[v]!.argument && !hidden_param(e, vars, v) && attr_nr(el::def(e, d), el_vars::name_of(vars, v)) >= 0;
+  // A struct-enum parameter handed back is borrowed as a record parameter is (`MergeAttr`),
+  // nullable (`-> E?`) or dense (`-> E`).
+  enum_param = el_types::struct_enum_def(el_types::base(ret)) >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && attr_nr(el::def(e, d), el_vars::name_of(vars, v)) >= 0;
   // (…and a struct-enum LOCAL that views an argument, `at = n; at`, is copied into the buffer as
   // a record local is: `Bind` on the first pass, the copy on the second — where its view is gone
   // and the buffer already joined the result.)
@@ -2932,6 +2933,9 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
       dep += [a];
     }
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
+    if !e.first_pass && enum_param && (ret is TyOptional) {
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: bl.operators, result: [el_types::with_deps(el_types::without_deps(ret), [v])], scope: bl.scope, var_size: bl.var_size }] };
+    }
     return code;
   }
   // `SkipReassigned`: two records made through the local — it is returned as it is.

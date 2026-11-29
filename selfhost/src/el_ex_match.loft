@@ -877,6 +877,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   own_match_arms(e, vars, ex(el_ir::v_block([el_ir::v_set(v, x.code), chain], result, "match"), result))
 }
 
+struct SharedCap { name: text, slot: integer, tp: ir::TypeT }
+
+fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
+  for sc in shared {
+    if sc.name == name {
+      return sc.slot;
+    }
+  }
+  -1
+}
+
 // port: control.rs parse_tuple_match
 // A match on a tuple: the subject held in `_match_tuple_N`, each arm `_` or a tuple pattern whose
 // members are and-ed conditions on the subject's members — `_` asks nothing, a variant of a
@@ -884,7 +895,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
 // member (`call_op("==")` at the member's type), a lower-case name binds a scalar or text member
 // (`pattern_binding`'s `name#N`, set ahead of the body in a `tuple_binding` block, or ahead of a
 // guard) — chained from the last arm back, ending in a wildcard arm's code or the result's null.
-// Alternatives, a binding of another heap member and any other member pattern are refused by name.
+// Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
+// (`@FR-P-Alt-Diff`).
 pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
@@ -903,10 +915,17 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         cond: ir::Node? = tp0!.cond;
-        tnames: vector<el_vars::VarName> = tp0!.names;
+        arm_names: vector<el_vars::VarName> = tp0!.names;
         tbinds: vector<ir::Node> = tp0!.binds;
-        // `parse_tuple_alternatives`: each further pattern binds fresh variables, copied into the
-        // first's (`x#1 = x#2`), the names then naming the first's again for the body.
+        shared: vector<SharedCap> = [];
+        first_names: vector<text> = [];
+        for fn0 in tp0!.names {
+          sv0 = el_vars::var(vars, fn0.name);
+          shared += [SharedCap { name: fn0.name, slot: sv0, tp: el_vars::tp(vars, sv0) }];
+          first_names += [fn0.name];
+        }
+        // `parse_tuple_alternatives` (`@FR-P-Multi`, `@FR-P-Alt-Diff`): each further pattern
+        // links shared variables into the first appearance's slot, and promotes partial names.
         alts: vector<TPat> = [];
         for ap in pats {
           if ap#index == 0 {
@@ -917,33 +936,54 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           ab = tpa!.binds;
+          ok_alt = true;
           for avn in tpa!.names {
-            if avn.nr >= 0 {
-              own_v = el_vars::var(vars, avn.name);
+            own_v = el_vars::var(vars, avn.name);
+            own_t = if own_v >= 0 { el_types::base(el_vars::tp(vars, own_v)) } else { ir::TyVoid };
+            if !(tp0!.plain && tpa!.plain) && !(el_ex_call::scalar(own_t) || (own_t is TyText) || (own_t is TyVector)) {
+              ok_alt = false;
+            }
+            slot = shared_slot_of(shared, avn.name);
+            if slot >= 0 {
               if own_v >= 0 {
                 el_vars::in_use(vars, own_v, true);
               }
-              ab += [el_ir::v_set(avn.nr, ir::NdVar { n: own_v })];
+              ab += [el_ir::v_set(slot, ir::NdVar { n: own_v })];
+              el_vars::set_name(vars, avn.name, slot);
+            } else {
+              shared += [SharedCap { name: avn.name, slot: own_v, tp: el_vars::tp(vars, own_v) }];
+              arm_names += [avn];
             }
           }
-          for an2 in rev(tpa!.names) {
-            el_vars::restore_name(vars, an2.name, an2.nr);
-          }
-          // (Alternatives over record or variant members, or binding other names than the
-          // first — Rust's shared field views and the absent name's null — are not carried.)
-          same = len(tpa!.names) == len(tp0!.names);
-          for avc in tpa!.names {
-            sv = el_vars::var(vars, avc.name);
-            st0 = if sv >= 0 { el_types::base(el_vars::tp(vars, sv)) } else { ir::TyVoid };
-            if len([for fn0 in tp0!.names if fn0.name == avc.name { 1 }]) == 0 || (!(tp0!.plain && tpa!.plain) && !(el_ex_call::scalar(st0) || st0 is TyText)) {
-              same = false;
-            }
-          }
-          if !same {
+          if !ok_alt {
             el::refuse(e, "a tuple match alternative over a record member, or binding other names than the first");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
-          alts += [TPat { cond: tpa!.cond, binds: ab, names: [], plain: true }];
+          alts += [TPat { cond: tpa!.cond, binds: ab, names: tpa!.names, plain: true }];
+        }
+        if len(alts) > 0 {
+          for sc in shared {
+            everywhere = first_names.contains(sc.name) && len([for al0 in alts if len([for an0 in al0.names if an0.name == sc.name { 1 }]) == 0 { 1 }]) == 0;
+            if everywhere {
+              continue;
+            }
+            opt = el_ex_pattern::capture_optional(sc.tp);
+            abs = el_ex_pattern::absent_capture(e, opt);
+            if abs == null {
+              el::refuse(e, "an alternation capture of this type: {type_kind(opt)}");
+              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            }
+            el_vars::set_type(vars, sc.slot, opt);
+            if !first_names.contains(sc.name) {
+              tbinds += [el_ir::v_set(sc.slot, abs!)];
+            }
+            patched_alts: vector<TPat> = [];
+            for al0 in alts {
+              has_nm = len([for an0 in al0.names if an0.name == sc.name { 1 }]) > 0;
+              patched_alts += [TPat { cond: al0.cond, binds: if has_nm { al0.binds } else { al0.binds + [el_ir::v_set(sc.slot, abs!)] }, names: al0.names, plain: al0.plain }];
+            }
+            alts = patched_alts;
+          }
         }
         // `tuple-arm ::= tuple-pattern [ guard ] '=>' expression`: the guard read after the
         // pattern, its bindings in scope; the bindings then stay apart from the body, for the
@@ -959,7 +999,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_null::arm_expectation(result) };
         b = el_ex_pattern::arm_body(e, vars, body, expected);
-        for tal in rev(tnames) {
+        for tal in rev(arm_names) {
           el_vars::restore_name(vars, tal.name, tal.nr);
         }
         first_code = if len(tbinds) > 0 && tg == null { el_ir::v_block(tbinds + [b.code], b.tp, "tuple_binding") } else { b.code };
@@ -980,8 +1020,8 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           }
         }
         // (An arm that only binds matches everything, but is no wildcard: the arms after it
-        // are still read, as Rust's loop reads them; nor is a guarded one.)
-        if cond == null && len(tbinds) == 0 && tg == null {
+        // are still read, as Rust's loop reads them; nor is a guarded or multi-pattern one.)
+        if cond == null && len(tbinds) == 0 && tg == null && len(alts) == 0 {
           wild_seen = true;
           break;
         }
@@ -990,13 +1030,9 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
     }
   }
   // Built on both passes, as Rust's is: a text answer at a function's tail takes the per-arm
-  // accumulator on the first pass already (`if_tail_yields_text` sees through `tuple_match`).
+  // accumulator on the first pass already (`if_tail_yields_text` sees through `tuple_match`), and
+  // a text answer bound to a local writes into it per arm (`text_branch_into`).
   rbase = el_types::base(result);
-  // As `match_expr`: a text answer bound to a local is not carried.
-  if rbase is TyText && at_bind {
-    el::refuse(e, "a match answering a text bound to a local");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
   if !e.first_pass && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_call::scalar(rbase) && !(rbase is TyText) {
     el::refuse(e, "a tuple match answering this type: {type_kind(result)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1316,17 +1352,41 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
         alts: vector<SAlt> = [];
+        shared: vector<SharedCap> = [];
+        arm_names: vector<el_vars::VarName> = [];
         for pn in pats {
-          al = el_ex_pattern::struct_alternative(e, vars, x, pd, pn, if len(alts) > 0 { alts[0]!.names } else { [] });
+          al = el_ex_pattern::struct_alternative(e, vars, x, pd, pn, [for sc in shared { el_vars::VarName { name: sc.name, nr: sc.slot } }]);
           if al == null {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
+          for avn in al!.names {
+            if shared_slot_of(shared, avn.name) < 0 {
+              sv = el_vars::var(vars, avn.name);
+              shared += [SharedCap { name: avn.name, slot: sv, tp: el_vars::tp(vars, sv) }];
+              arm_names += [avn];
+            }
+          }
           alts += [al!];
         }
-        for al in alts {
-          if al#index > 0 && len(al.names) != len(alts[0]!.names) {
-            el::refuse(e, "a struct match alternative binding other names than the first");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        if len(alts) > 1 {
+          for sc in shared {
+            everywhere = len([for al0 in alts if len([for an0 in al0.names if an0.name == sc.name { 1 }]) == 0 { 1 }]) == 0;
+            if everywhere {
+              continue;
+            }
+            opt = el_ex_pattern::capture_optional(sc.tp);
+            abs = el_ex_pattern::absent_capture(e, opt);
+            if abs == null {
+              el::refuse(e, "an alternation capture of this type: {type_kind(opt)}");
+              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+            }
+            el_vars::set_type(vars, sc.slot, opt);
+            patched: vector<SAlt> = [];
+            for al0 in alts {
+              has_nm = len([for an0 in al0.names if an0.name == sc.name { 1 }]) > 0;
+              patched += [SAlt { binds: if has_nm { al0.binds } else { al0.binds + [el_ir::v_set(sc.slot, abs!)] }, conds: al0.conds, names: al0.names }];
+            }
+            alts = patched;
           }
         }
         ug: ir::Node? = null;
@@ -1373,7 +1433,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
             out += [SMArm { guard: el_ir::v_if(ir::NdBoolean { b: true }, cond, ir::NdBoolean { b: false }), code: el_ir::v_block([b.code], b.tp, "struct_match") }];
           }
         }
-        for al in rev(alts[0]!.names) {
+        for al in rev(arm_names) {
           el_vars::restore_name(vars, al.name, al.nr);
         }
         if done {
@@ -1738,9 +1798,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         // first binds the arm's names, a later one binds its own and links each into the
         // first's (`a#1 = a#2`); the guard and the body are read once, against the first's.
         if len(pats) > 1 {
-          altn: vector<el_vars::VarName> = [];
+          arm_names: vector<el_vars::VarName> = [];
+          shared: vector<SharedCap> = [];
           alts: vector<SliceArmAlt> = [];
-          first_names: vector<text> = [];
+          pat_names: vector<vector<text>> = [];
           for apn in pats {
             if !(e.p.nodes[apn] is PSlice) {
               el::refuse(e, "a vector match arm with alternatives or a guard");
@@ -1753,28 +1814,52 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               return void;
             }
             abinds = asa!.binds;
+            pns: vector<text> = [for fnm in an_names { fnm.name }];
             if apn#index == 0 {
-              altn = an_names;
-              first_names = [for fnm in an_names { fnm.name }];
-            } else {
-              if len(an_names) != len(first_names) || len([for anm in an_names if !first_names.contains(anm.name) { 1 }]) > 0 {
-                el::refuse(e, "a vector match arm whose alternatives bind different names");
-                return void;
+              arm_names = an_names;
+              for fnm in an_names {
+                sv0 = el_vars::var(vars, fnm.name);
+                shared += [SharedCap { name: fnm.name, slot: sv0, tp: el_vars::tp(vars, sv0) }];
               }
+            } else {
               for anm in an_names {
-                av = el_vars::var(vars, anm.name);
-                f0 = anm.nr;
-                if av >= 0 && f0 >= 0 {
-                  abinds += [el_ir::v_set(f0, ir::NdVar { n: av })];
+                own_v = el_vars::var(vars, anm.name);
+                slot = shared_slot_of(shared, anm.name);
+                if slot >= 0 {
+                  if own_v >= 0 {
+                    el_vars::in_use(vars, own_v, true);
+                  }
+                  abinds += [el_ir::v_set(slot, ir::NdVar { n: own_v })];
+                  el_vars::set_name(vars, anm.name, slot);
+                } else {
+                  shared += [SharedCap { name: anm.name, slot: own_v, tp: el_vars::tp(vars, own_v) }];
+                  arm_names += [anm];
                 }
               }
-              for anm in rev(an_names) {
-                el_vars::restore_name(vars, anm.name, anm.nr);
-              }
             }
+            pat_names += [pns];
             alts += [SliceArmAlt { cond: asa!.cond, binds: abinds }];
             shapes += [asa!.shape];
             prechain += asa!.pre;
+          }
+          for sc in shared {
+            everywhere = len([for pns in pat_names if !pns.contains(sc.name) { 1 }]) == 0;
+            if everywhere {
+              continue;
+            }
+            opt = el_ex_pattern::capture_optional(sc.tp);
+            abs = el_ex_pattern::absent_capture(e, opt);
+            if abs == null {
+              el::refuse(e, "an alternation capture of this type: {type_kind(opt)}");
+              return void;
+            }
+            el_vars::set_type(vars, sc.slot, opt);
+            patched_slice: vector<SliceArmAlt> = [];
+            for sa0 in alts {
+              has_nm = pat_names[sa0#index]!.contains(sc.name);
+              patched_slice += [SliceArmAlt { cond: sa0.cond, binds: if has_nm { sa0.binds } else { sa0.binds + [el_ir::v_set(sc.slot, abs!)] } }];
+            }
+            alts = patched_slice;
           }
           ag: ir::Node? = null;
           if guard != null {
@@ -1797,7 +1882,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           result = join_fn_arm(result, ab);
           result = join_int_arm(e, vars, result, ab);
-          for anm in rev(altn) {
+          for anm in rev(arm_names) {
             el_vars::restore_name(vars, anm.name, anm.nr);
           }
           for al in alts {

@@ -1097,9 +1097,60 @@ fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {
   (ct is TySorted || ct is TyIndex) && len(keys) >= 1 && len(el_types::key_names(ct)) > 1 && len(keys) < len(el_types::key_names(ct))
 }
 
-// A comprehension's source that is a local sorted or index, walked whole.
+// A field of a local that is a sorted or an index (`d.words`), walked whole.
+fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
+  froot = match e.p.nodes[n] {
+    SMember { e: be, name: fname, call } => {
+      if call || be == null {
+        return null;
+      }
+      rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
+      fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
+      if fa < 0 || len(el::def(e, rd).attributes[fa]!.typedef) == 0 {
+        return null;
+      }
+      ft = el_types::base(el::def(e, rd).attributes[fa]!.typedef[0]!);
+      if (ft is TySorted) || (ft is TyIndex) { rv } else { -1 }
+    },
+    _ => -1
+  };
+  if froot < 0 {
+    return null;
+  }
+  fx = el_ex_assign::expression(e, vars, n);
+  ct = el_types::base(fx.tp);
+  if !(ct is TySorted || ct is TyIndex) {
+    return null;
+  }
+  el_d = el_types::keyed_elem(ct);
+  elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [froot]);
+  if e.first_pass {
+    return KeyRange { iter: -1, start: ir::NdNull, coll: fx.code, on: 0, arg: 0, elem: elem, whole: true, pre: [] };
+  }
+  known = el_schema::keyed_type(e, ct);
+  on = 130;
+  arg = 4;
+  match ct {
+    TyIndex { n: _ } => { on = 129; arg = known; },
+    _ => {
+      if (e.b.types[known]!.parts[0] ?? ir::PtBase) is PtOrdered {
+        on = 131;
+      } else {
+        arg = e.b.types[el::def(e, el_d).known_type]!.size;
+      }
+    }
+  }
+  start = el_ir::cl(e, "OpIterate", [fx.code, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+  KeyRange { iter: -1, start: start, coll: fx.code, on: on, arg: arg, elem: elem, whole: true, pre: [] }
+}
+
+// A comprehension's source that is a local sorted or index (or a local's field), walked whole.
 pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   cv = match e.p.nodes[n] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+  if cv < 0 && (e.p.nodes[n] is SMember) {
+    return key_whole_field(e, vars, n);
+  }
   pre: vector<ir::Node> = [];
   // (A call of a program function answering a sorted or an index is evaluated once, its answer
   // held in `_vector_N` — `hold_loop_source` — and walked there.)

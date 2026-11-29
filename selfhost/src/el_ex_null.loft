@@ -1340,6 +1340,46 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
   ex(fold, ir::TyBoolean)
 }
 
+// `coalesce_not_null`'s tuple arm (`operators.rs:4063`, `@FR-T-Absent`): a stack tuple in `tv` is
+// present when ANY member is non-null, folded from the last member back (`if m_0 true else …`).
+fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
+  pre: vector<ir::Node> = [];
+  acc: ir::Node? = null;
+  for k in rev(0..len(elems)) {
+    et = el_types::base(elems[k]!);
+    get = ir::NdTupleGet { var: tv, idx: k };
+    m: ir::Node? = null;
+    match et {
+      TyTuple { elems: sub } => {
+        inner = el_vars::create_unique(vars, "ncc_inner", et);
+        el_vars::set_defined(vars, inner);
+        pre += [el_ir::v_set(inner, get)];
+        m = tuple_not_null(e, vars, inner, sub);
+      },
+      _ => {
+        if el_types::is_collection(et) {
+          m = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpVectorIsNull", [get])]);
+        } else if et is TyReference {
+          m = el_ir::cl(e, "OpConvBoolFromRef", [get]);
+        } else if el_types::struct_enum_def(et) >= 0 {
+          ent = enum_null_test(e, vars, get, et);
+          m = if ent == null { null } else { el_ir::cl(e, "OpNot", [ent!]) };
+        } else if et is TyBoolean {
+          m = el_ir::cl(e, "OpNeBool", [get, el_ir::cl(e, "OpConvBoolFromNull", [])]);
+        } else {
+          m = el_convert::convert_admitting(e, vars, get, et, ir::TyBoolean);
+        }
+      }
+    }
+    if m == null {
+      return null;
+    }
+    acc = if acc == null { m! } else { el_ir::v_if(m!, ir::NdBoolean { b: true }, acc!) };
+  }
+  cond = acc ?? ir::NdBoolean { b: true };
+  if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
+}
+
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`).
@@ -1358,10 +1398,27 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
     }
     vb = el_types::base(v.tp);
     // `@FR-T-Absent` — a tuple a program writes down EXISTS, whatever its members hold: its
-    // null test is constantly false.  Only an out-of-range read's `(τ…)?` can be absent, which
-    // `coalesce_not_null` answers — not carried yet.
+    // null test is constantly false.  An in-flight `(τ…)?` is absent iff every member is null
+    // (`coalesce_not_null`, negated).
     if tuple_shape(e, v.tp) {
       if v.tp is TyOptional {
+        if e.first_pass {
+          return ex(if op == "==" { el_ir::cl(e, "OpNot", [v.code]) } else { v.code }, ir::TyBoolean);
+        }
+        te = match vb { TyTuple { elems } => elems, _ => [] };
+        if len(te) > 0 {
+          tv = match el_ir::unspan(v.code) { NdVar { n } => n, _ => -1 };
+          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", vb) };
+          if tv < 0 {
+            el_vars::set_defined(vars, holder);
+          }
+          nn = tuple_not_null(e, vars, holder, te);
+          if nn != null {
+            not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, v.code), nn!], ir::TyBoolean, "tuple null-test bind") };
+            is_null = el_ir::cl(e, "OpNot", [not_null]);
+            return ex(if op == "==" { is_null } else { el_ir::cl(e, "OpNot", [is_null]) }, ir::TyBoolean);
+          }
+        }
         el::refuse(e, "a null test of a tuple that may be absent");
         return ex(ir::NdNull, ir::TyBoolean);
       }
@@ -1521,8 +1578,26 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
 // (`_veq_a_N` / `_veq_b_N`); each pair is bound to a view of its element (`_veq_x_N`,
 // `_veq_y_N`), read at its own width.  Null for pairs this port does not compare: elements that
 // are no plain numbers (a nested vector), or that would need an `as` (Rust's error).
+fn sound_vector_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  ca = a;
+  cb = b;
+  for _ in 0..100 {
+    if plain_number(ca) && plain_number(cb) {
+      return elem_size(ca) >= 0 && elem_size(cb) >= 0;
+    }
+    match el_types::base(ca) {
+      TyVector { inner: ia } => match el_types::base(cb) {
+        TyVector { inner: ib } => { ca = ia; cb = ib; },
+        _ => { return false; }
+      },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
 fn mixed_vector_eq(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, ea: ir::TypeT, eb: ir::TypeT) -> ir::Node? {
-  if !plain_number(ea) || !plain_number(eb) || elem_size(ea) < 0 || elem_size(eb) < 0 {
+  if !sound_vector_eq(ea, eb) {
     return null;
   }
   ops: vector<ir::Node> = [];
@@ -1545,15 +1620,15 @@ fn mixed_vector_eq(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, ea: i
   len_a = el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: lhs }]);
   ops += [el_ir::v_set(res, el_ir::cl(e, "OpEqInt", [len_a, el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: rhs }])]))];
   ops += [el_ir::v_set(idx, ir::NdInt { n: 0 })];
-  read_a = elem_read(e, ea, el_ir::cl(e, "OpGetVector", [ir::NdVar { n: lhs }, ir::NdInt { n: elem_size(ea) }, ir::NdVar { n: idx }]));
-  read_b = elem_read(e, eb, el_ir::cl(e, "OpGetVector", [ir::NdVar { n: rhs }, ir::NdInt { n: elem_size(eb) }, ir::NdVar { n: idx }]));
+  read_a = slice_elem(e, ea, el_ir::cl(e, "OpGetVector", [ir::NdVar { n: lhs }, ir::NdInt { n: elem_size(ea) }, ir::NdVar { n: idx }]));
+  read_b = slice_elem(e, eb, el_ir::cl(e, "OpGetVector", [ir::NdVar { n: rhs }, ir::NdInt { n: elem_size(eb) }, ir::NdVar { n: idx }]));
   pa = el_vars::create_unique(vars, "veq_x", ea);
   el_vars::set_defined(vars, pa);
   el_vars::set_skip_free(vars, pa, "mixed_vector_eq");
   pb = el_vars::create_unique(vars, "veq_y", eb);
   el_vars::set_defined(vars, pb);
   el_vars::set_skip_free(vars, pb, "mixed_vector_eq");
-  pair = call_op(e, vars, "==", [ir::NdVar { n: pa }, ir::NdVar { n: pb }], [ea, eb]);
+  pair = builtin_op(e, vars, "==", ex(ir::NdVar { n: pa }, ea), ex(ir::NdVar { n: pb }, eb));
   more = el_ir::cl(e, "OpLtInt", [ir::NdVar { n: idx }, el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: lhs }])]);
   go_on = el_ir::v_if(ir::NdVar { n: res }, more, ir::NdBoolean { b: false });
   step: vector<ir::Node> = [

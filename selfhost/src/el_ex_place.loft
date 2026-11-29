@@ -2414,13 +2414,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     // (Carried where the function answers no text: its tail cannot hand the borrowing local up;
     // and onto a promoted `&text` buffer, which an append COPIES into — the target keeps its
     // type, only the arm blocks name what they view.)
-    if !e.first_pass && !stack && el_ir::unspan(x.code) is NdIf && len(el_ex_null::text_arm_deps(e, vars, x.code)) > 0 && el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText {
+    if !e.first_pass && !stack && (el_ir::unspan(x.code) is NdIf) && len([for tdv in el_ex_null::text_arm_deps(e, vars, x.code) if !starts_with(el_vars::name_of(vars, tdv), "__work_") { tdv }]) > 0 && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText) {
       el::refuse(e, "an append of a text `if` whose arm answers a variable");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if el_types::base(x.tp) is TyText || el_types::is_unknown(x.tp) {
+    ref_text = match x.tp { TyRefVar { inner: rti } => el_types::base(rti) is TyText, _ => false };
+    if ref_text || (el_types::base(x.tp) is TyText) || el_types::is_unknown(x.tp) {
       // `parse_assign_op_inner`'s `change_var`: the local borrows what the appended text does.
-      if !stack {
+      if !stack && !ref_text {
         el_vars::change_var_type(e, vars, v, x.tp);
       }
       fa = el_expressions::format_append(e, v, x.code, stack);

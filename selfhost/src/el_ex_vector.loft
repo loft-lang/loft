@@ -2264,7 +2264,8 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
   stack = el_vars::tp(vars, acc) is TyRefVar;
   // (A `text?` operand appends as a text does — a null one makes the accumulator null, the
   // store's own rule; a nullable scalar renders as its scalar, under the null test below.)
-  if el_types::base(x.tp) is TyText {
+  ref_text = match x.tp { TyRefVar { inner: rti } => el_types::base(rti) is TyText, _ => false };
+  if ref_text || (el_types::base(x.tp) is TyText) {
     list += [el_ir::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [w, x.code])];
     return;
   }

@@ -237,6 +237,8 @@ loft-suite/rules/matching/P-Alt/a-tuple-element-lists-alternatives.loft
 loft-suite/rules/matching/P-Guard/2325-a-plain-struct-arm-takes-a-guard.loft
 loft-suite/rules/matching/P-IterBound/a-match-over-an-iterator-materialises-its-whole-source.loft
 loft-suite/rules/matching/P-Multi/35e-multi-pattern-arm.loft
+loft-suite/rules/matching/P-Multi/a-struct-or-pattern-arm-links-its-bindings.loft
+loft-suite/rules/matching/P-Multi/a-tuple-or-pattern-arm-links-its-bindings.loft
 loft-suite/rules/matching/P-Point/2587-a-boolean-literal-sub-pattern-matches-the-value-it-names.loft
 loft-suite/rules/matching/P-Point/a-field-pattern-name-binds-under-that-name.loft
 loft-suite/rules/matching/P-Rep-Scalar/a-typed-rest-leaves-its-tail-where-a-greedy-run-takes-it.loft
@@ -534,6 +536,7 @@ loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-rebound-by-value-stays-the-
 loft-suite/rules/rewrites/R-WorkerLean/a-par-worker-runs-on-the-lean-loop.loft
 loft-suite/rules/rewrites/R-Wrapper/a-stdlib-one-op-wrapper-answers-what-its-op-answers.loft
 loft-suite/rules/rewrites/R-ZeroCount/a-zero-count-test-reads-the-byte-count-in-a-loop-over-a-computed-text.loft
+loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
 loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are-written-in-place.loft
 loft-suite/rules/tuples/T-Record/a-text-member-write-copies-its-source.loft
