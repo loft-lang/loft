@@ -906,7 +906,7 @@ pub(crate) fn blocks_header_hoist(
 ) -> bool {
     // The schema an in-place set's slot is read from: the caller's, else the one the walk's
     // facts carry — a caller that passes none still has its setters judged by their slot.
-    let schema = stores.or(fx.stores);
+    let schema = stores.or_else(|| fx.schema());
     // The sets into a record a sibling statement just created, which stale no header whatever
     // their slot holds (`loop_records::sets_into_new_records`).
     let young_sets = crate::opt::loop_records::sets_into_new_records(node, data);
@@ -1094,7 +1094,7 @@ impl Kind for StoresWritten {
     type Ctx = HoistOwned;
     const SCOPE: Scope = Scope::Writes;
     fn memo<'a>(&self, fx: &'a mut Facts<'_>) -> &'a mut HashMap<u32, bool> {
-        &mut fx.stores_written
+        fx.stores_written_mut()
     }
     fn unknown(&self) -> bool {
         true
@@ -1151,7 +1151,7 @@ impl Kind for InPlaceOnly {
     type Ctx = HoistOwned;
     const SCOPE: Scope = Scope::Writes;
     fn memo<'a>(&self, fx: &'a mut Facts<'_>) -> &'a mut HashMap<u32, bool> {
-        &mut fx.stores_written
+        fx.stores_written_mut()
     }
     fn key(&self, d: u32) -> u32 {
         d | IN_PLACE_KEY
@@ -1183,7 +1183,7 @@ impl Kind for InPlaceOnly {
                     !(native_op_is_store_free(callee)
                         || crate::opt::loop_records::in_place_set(
                             data,
-                            fx.stores,
+                            fx.schema(),
                             callee.name(),
                             args,
                             Some(def.variables()),

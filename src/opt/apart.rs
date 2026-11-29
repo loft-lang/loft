@@ -117,7 +117,23 @@ pub(crate) fn growth_args(stmt: &Value, data: &Data) -> Option<Vec<u16>> {
     (!vars.is_empty()).then_some(vars)
 }
 
-struct ApartWalk<'a, 'f> {
+fn owners_of_var(vars: &crate::variables::Function, owners: &HashSet<u16>, x: u16) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<u16> = HashSet::new();
+    let mut stack = vec![x];
+    while let Some(v) = stack.pop() {
+        if v as usize >= vars.var_count() || !seen.insert(v) {
+            continue;
+        }
+        if owners.contains(&v) && !out.contains(&v) {
+            out.push(v);
+        }
+        stack.extend(vars.tp(v).depend().into_iter().filter(|d| *d != v));
+    }
+    out
+}
+
+struct ApartWalk<'a, 'f, 'm> {
     data: &'a Data,
     facts: &'a StoreFacts<'f>,
     /// The store owners the candidates end at.
@@ -127,8 +143,8 @@ struct ApartWalk<'a, 'f> {
     /// Every reference-typed variable the body names outside a read: the stores it can
     /// write or grow, which the parameter clause must find apart from its parameter.
     writers: HashSet<u16>,
-    /// The per-callee "writes a store" memo, `hoist::call_writes_store`'s.
-    cache: &'a mut HashMap<u32, bool>,
+    /// The shared cross-call fact handle (`hoist::call_writes_store`).
+    fx: &'a mut crate::opt::facts::Facts<'m>,
     owned: Option<&'a HoistOwned>,
     /// The growth half: growth statements are admitted (`growth_args`).
     growth: bool,
@@ -141,24 +157,11 @@ struct ApartWalk<'a, 'f> {
     names: HashMap<u16, HashSet<u16>>,
 }
 
-impl ApartWalk<'_, '_> {
+impl ApartWalk<'_, '_, '_> {
     /// The candidate owners whose store `x` may name: every end of its dep chain, each
     /// branch followed — a variable that borrows from two places names both.
     fn owners_of(&self, x: u16) -> Vec<u16> {
-        let vars = self.facts.vars;
-        let mut out = Vec::new();
-        let mut seen: HashSet<u16> = HashSet::new();
-        let mut stack = vec![x];
-        while let Some(v) = stack.pop() {
-            if v as usize >= vars.var_count() || !seen.insert(v) {
-                continue;
-            }
-            if self.owners.contains(&v) && !out.contains(&v) {
-                out.push(v);
-            }
-            stack.extend(vars.tp(v).depend().into_iter().filter(|d| *d != v));
-        }
-        out
+        owners_of_var(self.facts.vars, self.owners, x)
     }
 
     /// The op a call stands for: a one-op stdlib wrapper over its first parameter reads as
@@ -183,12 +186,9 @@ impl ApartWalk<'_, '_> {
         let def = self.data.def(d);
         !matches!(def.code(), Value::Null)
             && !crate::data::is_dbref(def.returned())
-            && !super::hoist::call_writes_store(
-                d,
-                self.data,
-                &mut crate::opt::facts::Facts::over(self.cache),
-                self.owned,
-            )
+            && !self.fx.without_schema(|fx| {
+                fx.fresh_guard(|fx| super::hoist::call_writes_store(d, self.data, fx, self.owned))
+            })
     }
 
     fn list(&mut self, ops: &[Value], tail: Ctx) {
@@ -429,11 +429,11 @@ impl ApartWalk<'_, '_> {
     }
 }
 
-/// What the parameter clause asks beyond the loop: the per-callee "writes a store" memo, the
+/// What the parameter clause asks beyond the loop: the cross-call fact handle, the
 /// emitter-owned buffers that memo exempts, and the whole function's code (for the locals
 /// only ever minted).
-pub struct Callees<'a> {
-    pub cache: &'a mut HashMap<u32, bool>,
+pub struct Callees<'a, 'm> {
+    pub fx: &'a mut crate::opt::facts::Facts<'m>,
     pub owned: Option<&'a HoistOwned>,
     pub code: &'a Value,
 }
@@ -477,7 +477,7 @@ pub fn apart_headers(
     facts: &StoreFacts,
     lent: &dyn Fn(u16) -> bool,
     candidates: Vec<(PathKey, Value)>,
-    callees: Callees<'_>,
+    callees: Callees<'_, '_>,
 ) -> Vec<(PathKey, Value)> {
     apart_headers_with(body, data, facts, lent, candidates, callees, false)
 }
@@ -493,7 +493,7 @@ pub fn grown_headers(
     facts: &StoreFacts,
     lent: &dyn Fn(u16) -> bool,
     candidates: Vec<(PathKey, Value)>,
-    callees: Callees<'_>,
+    callees: Callees<'_, '_>,
 ) -> Vec<(PathKey, Value)> {
     apart_headers_with(body, data, facts, lent, candidates, callees, true)
 }
@@ -508,10 +508,10 @@ fn apart_headers_with(
     facts: &StoreFacts,
     lent: &dyn Fn(u16) -> bool,
     candidates: Vec<(PathKey, Value)>,
-    callees: Callees<'_>,
+    callees: Callees<'_, '_>,
     growth: bool,
 ) -> Vec<(PathKey, Value)> {
-    let Callees { cache, owned, code } = callees;
+    let Callees { fx, owned, code } = callees;
     let vars = facts.vars;
     let ops = MintOps {
         database: data.def_nr("OpDatabase"),
@@ -539,25 +539,11 @@ fn apart_headers_with(
     // store through a variable the loop may never mention: a store with a captured or a
     // linked name in its alias set is not this loop's alone.
     if !owners.is_empty() {
-        let mut probe_cache = HashMap::new();
-        let probe = ApartWalk {
-            data,
-            facts,
-            owners: &owners,
-            tainted: HashSet::new(),
-            writers: HashSet::new(),
-            cache: &mut probe_cache,
-            owned,
-            growth: false,
-            depth: 0,
-            grown: HashSet::new(),
-            names: HashMap::new(),
-        };
         let reached: Vec<u16> = (0..vars.var_count() as u16)
             .filter(|x| {
                 vars.is_captured(*x) || matches!(vars.tp(*x).base(), crate::data::Type::RefVar(_))
             })
-            .flat_map(|x| probe.owners_of(x))
+            .flat_map(|x| owners_of_var(vars, &owners, x))
             .collect();
         for t in reached {
             owners.remove(&t);
@@ -579,7 +565,7 @@ fn apart_headers_with(
         owners: &owners,
         tainted: HashSet::new(),
         writers: HashSet::new(),
-        cache,
+        fx,
         owned,
         growth,
         depth: 0,
@@ -721,14 +707,14 @@ pub(crate) fn kept_growth_param(data: &Data, d: u32) -> Option<usize> {
         assumed: &[],
     };
     let owners: HashSet<u16> = [p].into_iter().collect();
-    let mut cache = HashMap::new();
+    let mut fx = crate::opt::facts::Facts::fresh();
     let mut walk = ApartWalk {
         data,
         facts: &facts,
         owners: &owners,
         tainted: HashSet::new(),
         writers: HashSet::new(),
-        cache: &mut cache,
+        fx: &mut fx,
         owned: None,
         growth: true,
         depth: 0,
