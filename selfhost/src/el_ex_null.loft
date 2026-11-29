@@ -838,6 +838,13 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // `build_default`'s record arm: a plain struct defaults to `S {}`, every field its default.
     match b {
       TyReference { n: rd } => {
+        if rd > 0 && el_types::type_var(e, b) == rd {
+          if el_trace::on() {
+            el_trace::route(e, "parse_object");
+          }
+          tvobj = el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] });
+          return coalesce_with(e, vars, x, ex(el_ir::v_block([tvobj.code], el_types::without_deps(b), "tvdefault"), tvobj.tp));
+        }
         if rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT {
           return coalesce_with(e, vars, x, el_ex_object::object_expr(e, vars, el::def(e, rd).name, "", [], null));
         }
@@ -3384,15 +3391,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     }
   }
   a = if w >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, w)) } else { -1 };
-  // `MergeAttr` of a visible parameter: handed back as it is, the result borrowing it.  A tail
-  // that goes through `ref_return` recomputes the borrows and keeps such a parameter only when
-  // two are returned so (`mid_return_param_deps`, not carried: a second is refused by name).
+  // `MergeAttr` of a visible parameter: handed back as it is, the result borrowing it; `ref_return`
+  // keeps every parameter merged here (`mid_return_param_deps`).
   if a >= 0 && !chain && !el::def(e, d).attributes[a].hidden {
     if !vars.mid_params.contains(w) {
       vars.mid_params += [w];
-    }
-    if len(vars.mid_params) > 1 {
-      el::refuse(e, "a function that returns two of its parameters by `return`");
     }
     ret = el::def(e, d).returned[0];
     if !el_types::deps(ret).contains(a) {
@@ -4198,7 +4201,7 @@ pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer,
   if may_alias && (el_ir::unspan(x) is NdVar) {
     copy = el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [ir::NdVar { n: v }, b]), copy, b);
   }
-  if v != vars.copy_present && el_ex_copy::record_may_be_absent(vars, v, []) {
+  if v != vars.copy_present && el_ex_copy::record_may_be_absent(e, vars, v, []) {
     copy = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
   }
   copy

@@ -901,6 +901,8 @@ pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
     match e.p.nodes[n] {
       SBin { l } => { n = l; },
       SPostfix { e: pe } => { if pe == null { return n; } n = pe!; },
+      SMember { e: me, call } => { if !call && me != null && !(e.p.nodes[me!] is SName) { n = me!; } else { return n; } },
+      SIndex { e: ie } => { if ie != null && !(e.p.nodes[ie!] is SName) { n = ie!; } else { return n; } },
       _ => { return n; }
     }
   }

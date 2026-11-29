@@ -1573,7 +1573,7 @@ fn syn_may_be_absent(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
     },
     SName { name: vn, member } => {
       v = if member == "" { el_vars::var(vars, vn) } else { -1 };
-      v >= 0 && el_ex_copy::record_may_be_absent(vars, v, [])
+      v >= 0 && el_ex_copy::record_may_be_absent(e, vars, v, [])
     },
     _ => false
   }

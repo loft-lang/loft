@@ -503,8 +503,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if nb == null || e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      kt = ir::NdInt { n: el::def(e, syn).known_type };
-      return ex(el_ir::cl(e, "OpCopyRecord", [nb!, place, kt]), ir::TyVoid);
+      kt_n = el::def(e, syn).known_type;
+      return ex(el_ir::cl(e, "OpCopyRecord", [staged_place_source(e, vars, place, nb!, syn, kt_n), place, ir::NdInt { n: kt_n }]), ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
     if e.first_pass {
@@ -625,47 +625,62 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(el_ir::cl(e, "OpCopyRecord", [lx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
     }
     // (`variant_reads_place`, loft#2521: an out-of-line field reading the place it is written
-    // into declines the place — the variant built apart, its `Object` in a `__ref_p2_N`, every
-    // value read from the old record, and copied in whole.)
-    if lreads && lvd >= 0 && el::def(e, lvd).parent == lit_sed && lroot >= 0 {
+    // into declines the place — `fields_at` discovers the read under `vars.lit_place`, its work
+    // refs are abandoned by name, and the variant is built apart in a `__ref_p2_N` and copied in.)
+    if lvd >= 0 && el::def(e, lvd).parent == lit_sed && lroot >= 0 {
       if e.first_pass {
         el_ex_pattern::first_pass_fields(e, vars, lvd, lfs);
         return ex(ir::NdNull, ir::TyVoid);
       }
-      place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:variant_reads_place");
-      // (The in-place attempt the decline abandons parsed every field value first: a call there
-      // took a work ref, which is left unfreed by name — `clean_work_refs` over the attempt's
-      // range, `mark_skip_free_by_name`.)
       rmark = vars.work_ref;
-      el_ex_into::fields_at(e, vars, lroot, el_ir::unspan(p.code), lvd, lfs);
-      rw = rmark;
-      while rw < vars.work_ref {
-        rwv = el_vars::var(vars, "__ref_{rw + 1}");
-        if rwv >= 0 && !vars.vars[rwv].argument {
-          el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
-        }
-        rw += 1;
-      }
-      rx = el_ex_assign::expression(e, vars, rhs);
-      if el_types::is_unknown(rx.tp) {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      return ex(el_ir::cl(e, "OpCopyRecord", [rx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
-    }
-    if !lreads {
-      place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
-    }
-    if lvd >= 0 && el::def(e, lvd).parent == lit_sed && lroot >= 0 && !lreads {
-      if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, lvd, lfs);
-        return ex(ir::NdNull, ir::TyVoid);
-      }
+      rmark_p2 = vars.work_ref_p2;
+      vouter_place = vars.lit_place;
+      vouter_stage = vars.lit_stage;
+      vouter_notes = vars.lit_notes;
+      vouter_decl = vars.lit_declined;
+      vars.lit_place = [el_ir::unspan(p.code)];
+      vars.lit_stage = [];
+      vars.lit_notes = [];
+      vars.lit_declined = "";
       lbody = el_ex_into::fields_at(e, vars, lroot, el_ir::unspan(p.code), lvd, lfs);
+      lvstage = vars.lit_stage;
+      lvnotes = vars.lit_notes;
+      lvdecl = vars.lit_declined;
+      vars.lit_place = vouter_place;
+      vars.lit_stage = vouter_stage;
+      vars.lit_notes = vouter_notes;
+      vars.lit_declined = vouter_decl;
+      if lvdecl != "" {
+        place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:{lvdecl}");
+        rw = rmark;
+        while rw < vars.work_ref {
+          rwv = el_vars::var(vars, "__ref_{rw + 1}");
+          if rwv >= 0 && !vars.vars[rwv].argument {
+            el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
+          }
+          rw += 1;
+        }
+        rp = rmark_p2;
+        while rp < vars.work_ref_p2 {
+          rpv = el_vars::var(vars, "__ref_p2_{rp + 1}");
+          if rpv >= 0 && !vars.vars[rpv].argument {
+            el_vars::set_skip_free(vars, rpv, "mark_skip_free_by_name");
+          }
+          rp += 1;
+        }
+        rx = el_ex_assign::expression(e, vars, rhs);
+        if el_types::is_unknown(rx.tp) {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        return ex(el_ir::cl(e, "OpCopyRecord", [rx.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
+      }
+      place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "", notes: if len(lvnotes) == 0 { "" } else { ";{lvnotes.join(",")}" });
       if lbody == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return ex(ir::NdInsert { items: lbody! }, ir::TyVoid);
+      return ex(ir::NdInsert { items: lvstage + lbody! }, ir::TyVoid);
     }
+    place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
   }
   // (A keyed entry's value is read knowing the collection it goes into: a literal's field
   // that reads it is staged where the field is read.)

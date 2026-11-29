@@ -137,8 +137,8 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     x = lit.x;
   } else {
-    if !rev && !unordered && par == null {
-      fkr = key_range(e, vars, source);
+    if !unordered && par == null {
+      fkr = key_range(e, vars, source, rev: rev);
       if fkr != null {
         return key_range_for(e, vars, h, fkr!);
       }
@@ -1137,7 +1137,7 @@ fn key_range_field_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   }
 }
 
-pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
+pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = false) -> KeyRange? {
   cv = key_range_local(e, vars, n);
   // A field of a local (`d.m[15..35]`): the field's place is read at `OpIterate` and again at
   // every `OpStep`, and the loop variable borrows the local (`["d"]`).
@@ -1216,6 +1216,9 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
         arg = e.b.types[el::def(e, el_d).known_type]!.size;
       }
     }
+  }
+  if rev {
+    on += 64;
   }
   if inclusive {
     on += 128;
@@ -1361,7 +1364,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // A key range of a sorted or an index (`s[lo..hi]`) is walked by its own iterator.
   refused0 = len(e.refused);
-  kr: KeyRange? = if ranged || unordered { null } else { key_range(e, vars, source) ?? key_whole(e, vars, source) };
+  kr: KeyRange? = if ranged || unordered { null } else { key_range(e, vars, source, rev: rev) ?? (if rev { null } else { key_whole(e, vars, source) }) };
   keyed = kr != null;
   if !ranged && !keyed {
     if len(e.refused) > refused0 && key_range_syntax(e, source) {

@@ -180,7 +180,9 @@ loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
 loft-suite/rules/interfaces/G-Key/1622-a-drop-cascade-key-names-the-variants-enum.loft
 loft-suite/rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft
+loft-suite/rules/interfaces/G-Mono/1881-a-recursive-generic-hands-back-what-its-sites-do.loft
 loft-suite/rules/interfaces/G-Mono/2156-a-generic-vector-local-is-built-at-its-instance-element.loft
+loft-suite/rules/interfaces/G-Mono/a-generic-format-hole-renders-as-its-instance-type.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-record-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-reserves-at-its-elements-width.loft
 loft-suite/rules/interfaces/G-Mono/a-spec-part-only-some-instances-execute-renders-on-those.loft
@@ -248,6 +250,7 @@ loft-suite/rules/operational/E-Truthy/a-boolean-operator-answers-a-definite-bool
 loft-suite/rules/operational/E-Uncomp-NN/a-division-by-zero-into-a-dense-narrow-slot-is-its-default-and-silent.loft
 loft-suite/rules/operational/E-Uncomp-NN/an-unfitting-value-and-a-null-view-are-one-write-that-did-not-take.loft
 loft-suite/rules/operational/E-Uncomp-NN/every-uncomputable-arrival-takes-the-default-whatever-code-is-spare.loft
+loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-of-the-left-operand.loft
 loft-suite/rules/operators/Op-Conv/513-first-grade-conversions.loft
 loft-suite/rules/operators/Op-Def/every-user-type-of-this-source-may-be-an-operators-self.loft
 loft-suite/rules/operators/Op-Eq/equality-is-structural-at-every-depth-and-no-type-defines-it.loft
@@ -752,6 +755,7 @@ tests/scripts/79-null-early-exit.loft
 tests/scripts/790-verify-field-collection.loft
 tests/scripts/802-lazy-refusal-visible.loft
 tests/scripts/81-iterator-protocol.loft
+tests/scripts/845-generic-format.loft
 tests/scripts/85-borrow-elision-element-borrower.loft
 tests/scripts/85-short-lambda-capture.loft
 tests/scripts/85-struct-copy-return-owned.loft

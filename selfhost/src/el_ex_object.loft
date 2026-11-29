@@ -4257,10 +4257,22 @@ pub fn drop_scalar_deps(f: ir::Function) {
 // copy, a materialised view return), a result over the variable in a shape `substitute` does
 // not carry, a call whose target substitution re-resolves (one over the variable, or another
 // generic), a type row the instance would retarget (`retarget_parametric_type_rows`).
-pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir::Function, writes: boolean = false, lowers: boolean = false) -> text {
+pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir::Function, flags: integer = 0) -> text {
+  writes = (flags & 1) != 0;
+  lowers = (flags & 2) != 0;
+  mat_ret = (flags & 4) != 0;
   match n {
     NdBlock { block } => {
       bl = block[0]!;
+      if bl.name == "materialized_view_return" && mat_ret && row == el::NO_TYPE && len(bl.operators) == 4 {
+        if bl.operators[2]! is NdCall { args } {
+          if len(args) > 0 {
+            mv_r = instance_carried(e, args[0]!, h, row, tv, flags: flags);
+            return mv_r;
+          }
+        }
+        return "";
+      }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
       lowered = (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if !lowered && bl.name.starts_with("tv") || bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
@@ -4304,7 +4316,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
     _ => {}
   }
   for c in el_ir::children(n) {
-    w = instance_carried(e, c, h, row, tv, writes: writes, lowers: lowers);
+    w = instance_carried(e, c, h, row, tv, flags: flags);
     if w != "" {
       return w;
     }

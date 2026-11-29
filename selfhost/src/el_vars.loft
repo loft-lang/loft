@@ -305,6 +305,7 @@ pub struct Vars {
   pub lit_root: integer = -1,
   // `literal_into_place`'s field notes of the literal being built into `lit_place` (`{field}:staged`).
   pub lit_notes: vector<text> = [],
+  pub lit_declined: text = "",
   // How many ops at the END of the list `object_fields` answered are the omitted fields'
   // defaults and what follows them (-1: unknown): the staging of `parse_object_field` covers
   // the written fields only.
@@ -1489,6 +1490,21 @@ pub fn load(f: ir::Function) -> Vars {
       k = (n.name[8..] as integer?) ?? -1;
       if k > v.work_ctext {
         v.work_ctext = k;
+      }
+    }
+    if starts_with(n.name, "__work_") && !starts_with(n.name, "__work_c") && n.name != "__work_ret" {
+      k = (n.name[7..] as integer?) ?? -1;
+      if k > v.work_text {
+        v.work_text = k;
+      }
+      if !v.work_texts.contains(n.nr) {
+        v.work_texts += [n.nr];
+      }
+    }
+    if starts_with(n.name, "__ref_p2_") {
+      k = (n.name[9..] as integer?) ?? -1;
+      if k > v.work_ref_p2 {
+        v.work_ref_p2 = k;
       }
     }
   }

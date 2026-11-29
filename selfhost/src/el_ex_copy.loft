@@ -157,7 +157,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
 pub fn copy_needs_test(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   x = el_ir::unspan(n);
   match x {
-    NdVar { n: v } => v != vars.copy_present && record_may_be_absent(vars, v, []),
+    NdVar { n: v } => v != vars.copy_present && record_may_be_absent(e, vars, v, []),
     _ => !el_ex_into::any_user_call(e, [x]) && !source_is_present(e, vars, x)
   }
 }
@@ -193,7 +193,7 @@ fn source_is_literal(n: ir::Node) -> boolean {
 fn source_is_present(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   x = el_ir::unspan(n);
   match x {
-    NdVar { n: v } => !record_may_be_absent(vars, v, []),
+    NdVar { n: v } => !record_may_be_absent(e, vars, v, []),
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && source_is_present(e, vars, args[0]!),
     NdBlock { block } => block[0].name == "Object" || (len(block[0].operators) == 1 && source_is_present(e, vars, block[0].operators[0]!)) || source_is_literal(x),
     _ => source_is_literal(x)
@@ -229,7 +229,7 @@ fn nullable_leaf(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // one, what a read answers (`OpGet…`), and what a user call answering a record answers.
 pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdVar { n: v } => record_may_be_absent(vars, v, []),
+    NdVar { n: v } => record_may_be_absent(e, vars, v, []),
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if nm == "OpGetField" && len(args) == 3 {
@@ -517,7 +517,7 @@ pub fn tail_kind(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
 
 // `record_local_may_be_absent`: may this record local be null where it is returned — nullable,
 // a parameter, or built from nothing it can name.
-pub fn record_may_be_absent(vars: el_vars::Vars, v: integer, seen: vector<integer>) -> boolean {
+pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: vector<integer>) -> boolean {
   t = el_vars::tp(vars, v);
   if t is TyOptional {
     return true;
@@ -528,7 +528,8 @@ pub fn record_may_be_absent(vars: el_vars::Vars, v: integer, seen: vector<intege
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
-  if !(el_types::base(t) is TyReference) || seen.contains(v) {
+  rd = match el_types::base(t) { TyReference { n } => n, _ => -1 };
+  if rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
     return false;
   }
   if vars.vars[v].argument {
@@ -540,7 +541,7 @@ pub fn record_may_be_absent(vars: el_vars::Vars, v: integer, seen: vector<intege
   }
   inner = seen + [v];
   for x in ds {
-    if record_may_be_absent(vars, x, inner) {
+    if record_may_be_absent(e, vars, x, inner) {
       return true;
     }
   }
