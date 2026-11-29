@@ -1,8 +1,8 @@
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index 475ce7e30..0c7b84e2a 100644
+index e9339bf7d7..c385a26e04 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -5134,7 +5134,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+@@ -5824,7 +5824,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
              // (the literal is built in `v`), and read as a backing it made a slice bound before
              // that rebind mint nothing — the interpreter read the local as null, native named a
              // variable it never declared.
@@ -10,4 +10,4 @@ index 475ce7e30..0c7b84e2a 100644
 +            && self.vars.tp(vec).depend().is_empty() // SABOTAGE: a self-dependency read as a backing
      }
  
-     /// Is `vec` a local that would hold a `__vdb_N` backing of its own — a vector variable,
+     /// Is `vec` a `&`-linked vector local (`amp_vector_locals`, including a hoisted `-> &vector`

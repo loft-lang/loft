@@ -1,8 +1,8 @@
 diff --git a/src/data.rs b/src/data.rs
-index 934986d50..fa851e5aa 100644
+index 9ee89dda35..b738f55de3 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -9009,40 +9009,6 @@ impl Data {
+@@ -9549,40 +9549,6 @@ impl Data {
      }
  
      /// The parameter types a caller writes for `d_nr` — its hidden buffers left out.
@@ -44,10 +44,10 @@ index 934986d50..fa851e5aa 100644
          self.def(d_nr)
              .attributes
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 27f987d4c..7caf99505 100644
+index 24f78fb691..b467a4e250 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -23570,18 +23570,7 @@ impl Parser {
+@@ -16766,18 +16766,7 @@ impl Parser {
                              if self.data.def(*t).name().starts_with("__tuple<")))
              });
              self.prepare_lambda_argument(name, arg_idx, &arg_aliases); // @PLN187
@@ -66,7 +66,7 @@ index 27f987d4c..7caf99505 100644
              self.tuple_place_wanted = prev_place;
              // A member of a call result handed on as an argument is read where it lives
              // (`call_member_view`): the argument binds without copying, so the copy the terminal
-@@ -23640,10 +23629,6 @@ impl Parser {
+@@ -16836,10 +16825,6 @@ impl Parser {
              self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
              self.call_def_name = def;
          }
@@ -77,7 +77,7 @@ index 27f987d4c..7caf99505 100644
          let ret = self.dispatch_call(
              val,
              source,
-@@ -25189,9 +25174,6 @@ impl Parser {
+@@ -18567,9 +18552,6 @@ impl Parser {
          let Some(receiver) = types.first().filter(|t| !t.is_unknown()) else {
              return u32::MAX;
          };
@@ -87,20 +87,21 @@ index 27f987d4c..7caf99505 100644
          match self.data.candidates(u16::MAX, name, receiver).as_slice() {
              [one] if self.data.def(*one).name().starts_with("t_") => *one,
              _ => u32::MAX,
-@@ -25316,11 +25298,8 @@ impl Parser {
+@@ -18710,12 +18692,9 @@ impl Parser {
                          // The slot holds the SET itself (a `self` set that dispatches past its
                          // receiver, with no enum-level definition): there is no routine to
                          // fall back to, and the answer is the bare spelling's refusal.
 -                        // Nor is there one when several members take this receiver: the
 -                        // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
                          if !self.reported_dynamic_refusal
--                            && (self.data.def(*fallback).def_type == DefType::Dynamic
+                             && (*fallback == u32::MAX
+-                                || self.data.def(*fallback).def_type == DefType::Dynamic
 -                                || self.data.receiver_shared_in_set(name, dispatch))
-+                            && self.data.def(*fallback).def_type == DefType::Dynamic
++                                || self.data.def(*fallback).def_type == DefType::Dynamic)
                          {
                              if !self.first_pass {
                                  self.report_selection(name, &routed, &sel, None);
-@@ -25575,17 +25554,7 @@ impl Parser {
+@@ -18973,17 +18952,7 @@ impl Parser {
              arg_pos.push(*self.lexer.peek_pos());
              let before = self.method_facts.0.clone();
              self.prepare_lambda_argument(method, list.len(), &before); // @PLN187
@@ -118,7 +119,7 @@ index 27f987d4c..7caf99505 100644
              self.expected = Type::Unknown(0);
              let fact = std::mem::take(&mut self.operand_fact);
              self.method_facts.0.push(fact);
-@@ -25598,10 +25567,6 @@ impl Parser {
+@@ -18996,10 +18965,6 @@ impl Parser {
          self.lexer.token(")");
          // @PLN187 — what the arguments called is not this call (a special form records none)
          self.last_called = u32::MAX;
@@ -130,10 +131,10 @@ index 27f987d4c..7caf99505 100644
          self.refuse_unpublished_method(selected, false);
          // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
 diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
-index 38ff35226..1af67fbfe 100644
+index 5dbb51930b..fbfc1e2d9e 100644
 --- a/src/parser/dispatch.rs
 +++ b/src/parser/dispatch.rs
-@@ -730,41 +730,6 @@ impl Parser {
+@@ -773,41 +773,6 @@ impl Parser {
          out
      }
  
@@ -176,10 +177,10 @@ index 38ff35226..1af67fbfe 100644
      pub(crate) fn report_selection(
          &mut self,
 diff --git a/src/parser/fields.rs b/src/parser/fields.rs
-index 1152d2cfe..9668d231f 100644
+index 7440dbe4c6..b948456800 100644
 --- a/src/parser/fields.rs
 +++ b/src/parser/fields.rs
-@@ -835,11 +835,7 @@ impl Parser {
+@@ -931,11 +931,7 @@ impl Parser {
              // `Disp-Hint` (@PLN162): the arguments parse under the ONE `t_` candidate the name
              // has at this receiver, else under the slot's routine; the definition the call
              // reaches is selected once the argument types exist (`parse_method_selecting`).
@@ -192,10 +193,10 @@ index 1152d2cfe..9668d231f 100644
                  _ => r_nr,
              };
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index f2208a2ea..59416b1d7 100644
+index 0e161b3c94..75461fd632 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -1380,13 +1380,6 @@ pub struct Parser {
+@@ -1443,13 +1443,6 @@ pub struct Parser {
      /// Whether the function whose annotations are being read was written with a body: a
      /// `#c` binding has none, a `#c_twin` must have one.
      pub(crate) fn_has_body: bool,
@@ -209,7 +210,7 @@ index f2208a2ea..59416b1d7 100644
      /// A call refused because two parameters bind one type variable to two types (@PLN165
      /// C1, F9): the refusal names both, and `call` answers nothing further for it.
      pub(crate) reported_binding_clash: bool,
-@@ -2294,8 +2287,6 @@ impl Parser {
+@@ -2416,8 +2409,6 @@ impl Parser {
              expected: Type::Unknown(0),
              reported_dynamic_refusal: false,
              fn_has_body: false,
@@ -219,10 +220,10 @@ index f2208a2ea..59416b1d7 100644
              declared_fn_names: HashMap::new(),
              positionless_loops: HashSet::new(),
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index 16a9c4d7b..e8d3c4b5b 100644
+index e9339bf7d7..3d29c3cf5b 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -2158,10 +2158,7 @@ or build a local and use that."
+@@ -2193,10 +2193,7 @@ or build a local and use that."
          let lambda_name = self.next_lambda_name();
          let stored_name = format!("n_{lambda_name}");
  
@@ -234,7 +235,7 @@ index 16a9c4d7b..e8d3c4b5b 100644
          let hint_params_ret = self.lambda_hint();
          let (hint_params, hint_consts): (Vec<Type>, crate::data::ConstParams) =
              if let Type::Function(pts, _, _, consts) = &hint_params_ret {
-@@ -2226,35 +2223,7 @@ or build a local and use that."
+@@ -2261,35 +2258,7 @@ or build a local and use that."
          // Error on second pass for any parameter whose type is still Unknown.
          if !self.first_pass {
              for a in &arguments {

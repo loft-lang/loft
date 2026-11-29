@@ -1,9 +1,29 @@
 diff --git a/src/data.rs b/src/data.rs
-index 3adce95b5..b12856642 100644
+index 9ee89dda35..3a349528cf 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -9309,7 +9309,7 @@ impl Data {
-                 Type::optional(tp.clone())
+@@ -8062,6 +8062,7 @@ impl Data {
+     /// member was declared first (`@FR-F-Recv`, loft#1817).
+     #[must_use]
+     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
++<<<<<<< ours
+         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
+         // and the monomorph that binds the answer has no step that would instantiate it.
+         // Prefer an exact parameter-identity match (`u8` over widened `integer`, `@FR-G-Mono`)
+@@ -8092,6 +8093,11 @@ impl Data {
+                     self.def(d).def_type != DefType::Generic && self.params_fit(d, params)
+                 })
+             })
++=======
++        self.overload_routines(start)
++            .into_iter()
++            .find(|&d| self.params_fit(d, params))
++>>>>>>> theirs
+     }
+ 
+     /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
+@@ -10474,7 +10480,7 @@ impl Data {
+                 Type::optional(tp.peel_link().clone())
              }
          };
 -        let shadowed_method = if is_both || is_self {
@@ -11,3 +31,404 @@ index 3adce95b5..b12856642 100644
              None
          } else {
              arguments.first().and_then(|a| {
+diff --git a/src/par_facts.rs b/src/par_facts.rs
+index b99aa8bb28..f2d2096bbc 100644
+--- a/src/par_facts.rs
++++ b/src/par_facts.rs
+@@ -52,26 +52,35 @@ pub(crate) fn tuple_first_arg_types(
+     def: &crate::data::Definition,
+ ) -> Option<Vec<crate::data::Type>> {
+     let first = def.attributes.first()?;
+-    // `base()`: a nullable element has its plain form's bytes (`@FR-L-Null`).
+-    match first.typedef.base() {
++    match &first.typedef {
+         crate::data::Type::Tuple(elems) => Some(elems.clone()),
+-        crate::data::Type::Function(..) => Some(vec![first.typedef.base().clone()]),
++        crate::data::Type::Function(..) => Some(vec![first.typedef.clone()]),
+         _ => None,
+     }
+ }
+ 
+ pub(crate) fn input_kind_for_type(tp: &crate::data::Type) -> InputKind {
+     use crate::data::Type;
++<<<<<<< ours
+     // A worker taking `τ?` reads its argument as one taking `τ`: a nullable value has its
+     // plain form's bytes (`@FR-L-Null`), so the class is the base type's.
+     let typedef = tp.base();
+     match typedef {
++=======
++    let Some(first) = def.attributes.first() else {
++        // No args — treat as Ref (the dispatcher won't push anything
++        // either way; this matches the legacy fall-through to the
++        // DbRef-passing path).
++        return InputKind::Ref;
++    };
++    match &first.typedef {
++>>>>>>> theirs
+         Type::Text(_) => InputKind::Text,
+         Type::Boolean | Type::Enum(_, false, _) => InputKind::Primitive { size: 1 },
+         Type::Single | Type::Character => InputKind::Primitive { size: 4 },
+         Type::Integer(_) | Type::Float => InputKind::Primitive { size: 8 },
+         Type::Function(..) | Type::Tuple(_) => {
+-            let sz = crate::variables::size(typedef, &crate::data::Context::Argument);
++            let sz = crate::variables::size(&first.typedef, &crate::data::Context::Argument);
+             if (sz as usize) <= INPUT_PRIMITIVE_MAX_BYTES && sz > 0 {
+                 InputKind::Primitive { size: sz as u8 }
+             } else {
+diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
+index bc82447fe6..1aa4206c43 100644
+--- a/src/parser/bounds.rs
++++ b/src/parser/bounds.rs
+@@ -469,28 +469,7 @@ impl Parser {
+             let mut misfit = None;
+             if found != u32::MAX {
+                 let params = self.bound_params_at(child_nr, &concrete_type);
+-                // `@FR-G-Sat` asks for a CONCRETE function of the signature.  A template member
+-                // (`fn OpAdd<U>(self: W, o: U)`) is not one: the monomorph resolves the bound's
+-                // call to a definition and has no instantiation step, so the template itself
+-                // reached the bytecode — an internal compiler error on both backends
+-                // (loft#1826).  A concrete member of the set that takes the list still
+-                // satisfies; otherwise the refusal names the template.
+-                if self.data.def_type(found) == DefType::Generic {
+-                    if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
+-                        found = member;
+-                    } else {
+-                        misfit = Some(format!(
+-                            "'{method_suffix}' is a template, and a bound takes a concrete \
+-                             '{method_suffix}' of its signature; declare one for '{}'",
+-                            concrete_type.source_name(&self.data)
+-                        ));
+-                        // Refused outright, `==` included: the type HAS an `OpEq`, which the
+-                        // concrete `a == b` instantiates, so a content comparison in the
+-                        // generic would answer differently from the concrete site.
+-                        out.extend(misfit.take());
+-                        continue;
+-                    }
+-                } else if !self.data.params_fit(found, &params) {
++                if !self.data.params_fit(found, &params) {
+                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
+                         found = member;
+                     } else {
+diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
+index cf7b1696ab..c27ba0506b 100644
+--- a/src/parser/builtins.rs
++++ b/src/parser/builtins.rs
+@@ -1007,28 +1007,9 @@ impl Parser {
+     /// types (`vector<T>` + `fn(R, T) -> R`) await a follow-up
+     /// when the runtime relaxes its V1 gate.
+     ///
+-    /// A parallel worker is a function the compiler sees at the call — C93 checks its safety
+-    /// there, and the runtime dispatches it by definition number.  A function VALUE (a local,
+-    /// a parameter, a field) is chosen at run time, and a lambda that captures carries a record
+-    /// no worker receives; both are refused (loft#1958), as the `par(…)` clause refuses a
+-    /// function value.
+-    fn par_fold_names_its_fold(&mut self, fold: &Value) -> bool {
+-        if matches!(fold.unspan(), Value::Int(_)) {
+-            return true;
+-        }
+-        diagnostic!(
+-            self.lexer,
+-            Level::Error,
+-            "par_fold: the fold must be a function named at the call — its name, or a lambda \
+-             that captures nothing — so it can run as a parallel worker; to fold with context, \
+-             write `for x in v par(b = f(x, k), threads) {{ total += b; }}`"
+-        );
+-        false
+-    }
+-
+-    /// Syntax: `par_fold(items, init, fold, threads)` — `fold` is a function named at the call
+-    /// (its name, or a lambda that captures nothing), which the parser lowers to
+-    /// `Value::Int(d_nr)` with `Type::Function(...)`.
++    /// Syntax: `par_fold(items, init, fn worker, threads)` —
++    /// `fn worker` is the fn-reference form (parser converts to
++    /// `Value::Int(d_nr)` with `Type::Function(...)`).
+     pub(crate) fn parse_par_fold(
+         &mut self,
+         val: &mut Value,
+@@ -1105,9 +1086,6 @@ impl Parser {
+             );
+             return Type::Unknown(0);
+         }
+-        if !self.par_fold_names_its_fold(&list[2]) {
+-            return Type::Unknown(0);
+-        }
+         // threads must be integer.
+         if !is_plain_int(&types[3]) {
+             diagnostic!(
+diff --git a/src/parser/compare.rs b/src/parser/compare.rs
+index 00dd0b1ee1..70023e38fc 100644
+--- a/src/parser/compare.rs
++++ b/src/parser/compare.rs
+@@ -740,24 +740,6 @@ impl Parser {
+                         Type::Never
+                     };
+                 };
+-                // `@FR-F-Recv` — a TEMPLATE member (`fn OpAdd<U>(self: W, o: U)`) is reached the
+-                // way the call spelling `OpAdd(a, b)` reaches it: instantiated at the operand
+-                // types.  Handed to `call_nr` as the template, it matched nothing and `a + b`
+-                // was refused while `OpAdd(a, b)` beside it answered (loft#1826).
+-                let m = if m != u32::MAX && self.data.def_type(m) == DefType::Generic {
+-                    if self.first_pass {
+-                        let predicted = self.predict_template_return(m, &op_name, types);
+-                        if !predicted.is_unknown() {
+-                            *code = Value::Null;
+-                            return predicted;
+-                        }
+-                        u32::MAX
+-                    } else {
+-                        self.instantiate_template(m, &op_name, types)
+-                    }
+-                } else {
+-                    m
+-                };
+                 if m != u32::MAX {
+                     let tp = self.call_nr(code, m, list, types, false, &[], None);
+                     if tp != Type::Null {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 24f78fb691..28b71d6889 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -9566,7 +9566,7 @@ impl Parser {
+             data,
+             sets: &sets,
+             xs: &kept_xs,
+-            self_d,
++            self_d: u32::MAX,
+             assumed: &[],
+             whole_bind_views,
+         };
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 3a3b02e1af..a6a3911d2e 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -9264,6 +9264,7 @@ use a separate collection or add after the loop"
+             // assignment cannot read its own local, so a right-hand side that does is a
+             // reassignment, and there the prepend is dropped: `OpReplaceKeyed` clears as part
+             // of its copy, after the right-hand side ran.
++<<<<<<< ours
+             let mut seq = if code.reads_var(var_nr) || self.vars.is_amp_container_link(var_nr) {
+                 Vec::new()
+             } else {
+@@ -9272,6 +9273,13 @@ use a separate collection or add after the loop"
+                     .chain([Value::Set(var_nr, Box::new(Value::Null))])
+                     .collect()
+             };
++=======
++            let mut seq: Vec<Value> = mint
++                .clone()
++                .into_iter()
++                .chain([Value::Set(var_nr, Box::new(Value::Null))])
++                .collect();
++>>>>>>> theirs
+             // A JOIN's witnesses are its ARMS' — `protectable_ref_args` reads a call's
+             // arguments and a join has none of its own (loft#1154).
+             let mut guarded: Vec<u16> = if tp_val & 0x8000 == 0 {
+@@ -14629,7 +14637,7 @@ use a separate collection or add after the loop"
+         (subject, lo_var, hi_var): (Value, u16, u16),
+     ) -> Value {
+         let row = Value::Int(self.append_elem_tp(elm_tp));
+-        let needs_db = self.vector_needs_db_at_bind(var_nr, elm_tp);
++        let needs_db = self.vector_needs_db(var_nr, elm_tp, true);
+         let mut stmts = Vec::new();
+         if op == "=" && !needs_db {
+             stmts.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
+@@ -14816,7 +14824,7 @@ use a separate collection or add after the loop"
+             // row) and a nested `vector<T>` element (#553 — a 4-byte handle row)
+             // land on the same ids the append uses.
+             lp.extend(self.append_element_ops(var_nr, &elm_tp, elm_var, Value::Var(for_var)));
+-            let needs_db = self.vector_needs_db_at_bind(var_nr, &elm_tp);
++            let needs_db = self.vector_needs_db(var_nr, &elm_tp, true);
+             let mut stmts = Vec::new();
+             if op == "=" && !needs_db {
+                 stmts.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
+diff --git a/src/parser/generics.rs b/src/parser/generics.rs
+index ce22343ccf..13b5a5f326 100644
+--- a/src/parser/generics.rs
++++ b/src/parser/generics.rs
+@@ -1175,6 +1175,7 @@ impl Parser {
+                 {
+                     continue;
+                 }
++<<<<<<< ours
+                 let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
+                 // The SAME type through both: what failed is not the variable but the rest of
+                 // the parameter (`fn(D)` for `fn(const T)`), and the argument check names it.
+@@ -1197,8 +1198,17 @@ impl Parser {
+                     if self.convert_admitting(&mut trial, &types[i], &expected) {
+                         continue;
+                     }
++=======
++                // Closed: `b: Grid<T>` at `T = text` is `Grid<text>`, where a plain substitution
++                // leaves the open instance `Grid<T>`, which no argument converts to.
++                let expected = self.close_open(&params[i].1, var_bindings);
++                let mut trial = Value::Null;
++                if self.convert_admitting(&mut trial, &types[i], &expected) {
++                    continue;
++>>>>>>> theirs
+                 }
+                 let spelled = Data::type_var_spelling(self.data.def(*v).name()).to_string();
++                let other = Self::resolve_type_var(&self.data, &params[i].1, *v, &types[i]);
+                 diagnostic!(
+                     self.lexer,
+                     Level::Error,
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index a4d5ad2c33..3db4a2c197 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
+@@ -105,6 +105,7 @@ impl Parser {
+                             .clone()
+                     })
+                     .collect();
++<<<<<<< ours
+                 // A template member fits any list at its variables, and nothing here can
+                 // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                 // Also consult `overload_with_params` when an overload set holds a narrower
+@@ -113,6 +114,9 @@ impl Parser {
+                     || !data.params_fit(resolved, &params)
+                     || data.has_overload_set(fn_name)
+                 {
++=======
++                if !data.params_fit(resolved, &params) {
++>>>>>>> theirs
+                     if let Some(by_params) = data.overload_with_params(fn_name, &params) {
+                         resolved = by_params;
+                     } else if !data.params_fit(resolved, &params) {
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+index e9339bf7d7..eeff619ca0 100644
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -5819,12 +5819,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+     /// The proxy narrows it to locals that own their storage; the answer allocates or does
+     /// not, and the argument carve-out below exists to avoid an allocation, not a free.
+     pub(crate) fn vector_needs_db(&self, vec: u16, in_t: &Type, is_var: bool) -> bool {
+-        self.vector_may_own_db(vec, in_t, is_var)
++        is_var
++            && *in_t != Type::Void
++            && !self.keyed_local(vec)
+             // A dependency on ITSELF names no backing: the first pass's `v = []` leaves one
+             // (the literal is built in `v`), and read as a backing it made a slice bound before
+             // that rebind mint nothing — the interpreter read the local as null, native named a
+             // variable it never declared.
+-            && self.vars.tp(vec).depend().iter().all(|d| *d == vec)
++            && self.vars.tp(vec).depend().is_empty() // SABOTAGE: a self-dependency read as a backing
++<<<<<<< ours
+     }
+ 
+     /// Is `vec` a `&`-linked vector local (`amp_vector_locals`, including a hoisted `-> &vector`
+@@ -5871,26 +5874,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+             && !self.keyed_local(vec)
+             && !matches!(self.vars.tp(vec).base(), Type::RefVar(_))
+             && !self.is_amp_vector_local(vec)
++=======
++            && !matches!(self.vars.tp(vec), Type::RefVar(_))
++>>>>>>> theirs
+             // Argument vectors already have a caller-provided backing store; do not
+             // allocate a local __vdb_N store that would be freed before the return.
+             && !self.vars.is_argument(vec)
+     }
+ 
+-    /// [`Self::vector_needs_db`] asked at a bind that the lowering decides on the SECOND pass
+-    /// alone (a slice materialised into the local): a statement that STARTS the local's
+-    /// binding (`binding_starts`) finds it holding nothing, whatever its dependency list
+-    /// says.  That list is the first pass's, accumulated over the whole body, so a later
+-    /// `s = other` already names `other` at the earlier first bind and read as a backing it
+-    /// skipped the mint — the slice was written into a store that did not exist (loft#2038).
+-    pub(crate) fn vector_needs_db_at_bind(&self, vec: u16, in_t: &Type) -> bool {
+-        self.vector_needs_db(vec, in_t, true)
+-            || (self.vector_may_own_db(vec, in_t, true)
+-                && self
+-                    .binding_starts
+-                    .iter()
+-                    .any(|(c, v, _)| (*c, *v) == (self.context, vec)))
+-    }
+-
+     /// The PLACE an accessor expression names: the variable it is rooted at, and the field
+     /// offsets walked from there.  `None` for anything that is not a variable or a chain of
+     /// `OpGetField`s.
+diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
+index e2e81db3ec..bf31225ac9 100644
+--- a/src/scopes/par_writes.rs
++++ b/src/scopes/par_writes.rs
+@@ -209,7 +209,21 @@ fn first_arg_is_untainted(
+         return false;
+     }
+     let def = &data.definitions[current_fn as usize];
++<<<<<<< ours
+     captured_param_viewed_by(def, v, tainted_attrs).is_none()
++=======
++    if !def.variables.is_argument(*v) {
++        return true;
++    }
++    // Plan-06 phase 5b' G5 — heap-typed return values are passed
++    // via a hidden destination argument promoted by ref_return().
++    // The promotion sets `argument: true` on the variable AND
++    // marks the corresponding `def.attributes[…].hidden = true`.
++    // Workers writing to these hidden destinations are populating
++    // their own per-worker output buffer, NOT parent state.
++    let name = def.variables.name(*v);
++    def.attributes.iter().any(|a| a.hidden && a.name == name)
++>>>>>>> theirs
+ }
+ 
+ /// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `OpSlotTag` / `OpRefFromChildRec` /
+@@ -288,6 +302,7 @@ fn raw_write_to_captured(
+         return None;
+     }
+     let def = &data.definitions[current_fn as usize];
++<<<<<<< ours
+     captured_param_viewed_by(def, root, tainted_attrs)
+ }
+ 
+@@ -320,8 +335,17 @@ fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) ->
+             continue;
+         }
+         stack.extend(def.variables.tp(v).depend());
++=======
++    if !def.variables.is_argument(root) {
++        return None; // a worker-local write — fine
++    }
++    let name = def.variables.name(root).to_string();
++    // hidden return-buffer destination = the worker's own output, not parent state.
++    if def.attributes.iter().any(|a| a.hidden && a.name == name) {
++        return None;
++>>>>>>> theirs
+     }
+-    None
++    Some(name)
+ }
+ 
+ fn call_deep_parent_write(
+@@ -348,12 +372,15 @@ fn call_deep_parent_write(
+         Purity::Impure(ImpureCategory::ParentWrite) => {
+             if first_arg_is_untainted(args, current_fn, data, write_taint) {
+                 None
++<<<<<<< ours
+             } else if callee_def.name.starts_with("Op")
+                 && current_fn != u32::MAX
+                 && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
+             {
+                 let name = data.definitions[current_fn as usize].variables.name(root);
+                 Some(format!(" writes captured `{name}`"))
++=======
++>>>>>>> theirs
+             } else {
+                 Some(format!(
+                     " → {}",
+diff --git a/src/state/io.rs b/src/state/io.rs
+index e9d3fa6e4b..18050df92c 100644
+--- a/src/state/io.rs
++++ b/src/state/io.rs
+@@ -2215,13 +2215,6 @@ impl State {
+             self.database.mark_collection_absent(&dest);
+             return;
+         }
+-        // `@FR-B-Copy` — a source that IS the destination (`a = add(a, x)`, where `add` writes
+-        // its parameter and hands it back) is already the value the bind copies.  Clearing
+-        // the destination first emptied the source with it: every keyed kind read back empty
+-        // while the vector twin kept its elements, on both backends.
+-        if src == dest {
+-            return;
+-        }
+         // `@FR-H-SwapIn`'s keyed clause — a source the bind gives up (`h = build(…)`) is the
+         // value the copy would rebuild, and its whole store is that value: the two stores
+         // exchange contents and the slot left holding the old collection is released, where

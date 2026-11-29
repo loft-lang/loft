@@ -1,48 +1,21 @@
-diff --git a/src/codegen_runtime.rs b/src/codegen_runtime.rs
-index 876dee069..e018fe02e 100644
---- a/src/codegen_runtime.rs
-+++ b/src/codegen_runtime.rs
-@@ -1818,11 +1818,6 @@ pub fn OpReplaceKeyed(cell: &std::cell::UnsafeCell<Stores>, src: DbRef, dest: Db
-         stores.mark_collection_absent(&dest);
-         return;
-     }
--    // `@FR-B-Copy` — a source that IS the destination is already the value; the twin of
--    // the guard in `State::replace_keyed`, which carries the reasoning.
--    if src == dest {
--        return;
--    }
-     // `@FR-H-SwapIn`'s keyed clause — a given-up source is the stores exchanged; the twin of
-     // the call in `State::replace_keyed`.
-     if free_source && stores.try_swap_keyed(&src, &dest, tp) {
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
-index 549c21bd4..c49f55302 100644
+index 3a3b02e1af..e8d29fbf08 100644
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
-@@ -8508,14 +8508,11 @@ use a separate collection or add after the loop"
+@@ -9264,7 +9264,7 @@ use a separate collection or add after the loop"
              // assignment cannot read its own local, so a right-hand side that does is a
              // reassignment, and there the prepend is dropped: `OpReplaceKeyed` clears as part
              // of its copy, after the right-hand side ran.
--            let mut seq = if code.reads_var(var_nr) {
--                Vec::new()
--            } else {
--                mint.clone()
--                    .into_iter()
--                    .chain([Value::Set(var_nr, Box::new(Value::Null))])
--                    .collect()
--            };
-+            let mut seq: Vec<Value> = mint
-+                .clone()
-+                .into_iter()
-+                .chain([Value::Set(var_nr, Box::new(Value::Null))])
-+                .collect();
-             // A JOIN's witnesses are its ARMS' — `protectable_ref_args` reads a call's
-             // arguments and a join has none of its own (loft#1154).
-             let mut guarded: Vec<u16> = if tp_val & 0x8000 == 0 {
+-            let mut seq = if code.reads_var(var_nr) || self.vars.is_amp_container_link(var_nr) {
++            let mut seq = if self.vars.is_amp_container_link(var_nr) {
+                 Vec::new()
+             } else {
+                 mint.clone()
 diff --git a/src/state/io.rs b/src/state/io.rs
-index c70839717..bed69fa93 100644
+index e9d3fa6e4b..18050df92c 100644
 --- a/src/state/io.rs
 +++ b/src/state/io.rs
-@@ -2134,13 +2134,6 @@ impl State {
+@@ -2215,13 +2215,6 @@ impl State {
              self.database.mark_collection_absent(&dest);
              return;
          }

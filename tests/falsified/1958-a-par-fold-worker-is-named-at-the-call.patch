@@ -1,8 +1,66 @@
-diff --git b/src/parser/builtins.rs a/src/parser/builtins.rs
-index 406995f9d..d1310c782 100644
---- b/src/parser/builtins.rs
-+++ a/src/parser/builtins.rs
-@@ -812,28 +812,9 @@ impl Parser {
+diff --git a/src/data.rs b/src/data.rs
+index 9ee89dda35..1e3f3fccdb 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8062,6 +8062,7 @@ impl Data {
+     /// member was declared first (`@FR-F-Recv`, loft#1817).
+     #[must_use]
+     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
++<<<<<<< ours
+         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
+         // and the monomorph that binds the answer has no step that would instantiate it.
+         // Prefer an exact parameter-identity match (`u8` over widened `integer`, `@FR-G-Mono`)
+@@ -8092,6 +8093,11 @@ impl Data {
+                     self.def(d).def_type != DefType::Generic && self.params_fit(d, params)
+                 })
+             })
++=======
++        self.overload_routines(start)
++            .into_iter()
++            .find(|&d| self.params_fit(d, params))
++>>>>>>> theirs
+     }
+ 
+     /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
+diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
+index bc82447fe6..1aa4206c43 100644
+--- a/src/parser/bounds.rs
++++ b/src/parser/bounds.rs
+@@ -469,28 +469,7 @@ impl Parser {
+             let mut misfit = None;
+             if found != u32::MAX {
+                 let params = self.bound_params_at(child_nr, &concrete_type);
+-                // `@FR-G-Sat` asks for a CONCRETE function of the signature.  A template member
+-                // (`fn OpAdd<U>(self: W, o: U)`) is not one: the monomorph resolves the bound's
+-                // call to a definition and has no instantiation step, so the template itself
+-                // reached the bytecode — an internal compiler error on both backends
+-                // (loft#1826).  A concrete member of the set that takes the list still
+-                // satisfies; otherwise the refusal names the template.
+-                if self.data.def_type(found) == DefType::Generic {
+-                    if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
+-                        found = member;
+-                    } else {
+-                        misfit = Some(format!(
+-                            "'{method_suffix}' is a template, and a bound takes a concrete \
+-                             '{method_suffix}' of its signature; declare one for '{}'",
+-                            concrete_type.source_name(&self.data)
+-                        ));
+-                        // Refused outright, `==` included: the type HAS an `OpEq`, which the
+-                        // concrete `a == b` instantiates, so a content comparison in the
+-                        // generic would answer differently from the concrete site.
+-                        out.extend(misfit.take());
+-                        continue;
+-                    }
+-                } else if !self.data.params_fit(found, &params) {
++                if !self.data.params_fit(found, &params) {
+                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
+                         found = member;
+                     } else {
+diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
+index cf7b1696ab..c27ba0506b 100644
+--- a/src/parser/builtins.rs
++++ b/src/parser/builtins.rs
+@@ -1007,28 +1007,9 @@ impl Parser {
      /// types (`vector<T>` + `fn(R, T) -> R`) await a follow-up
      /// when the runtime relaxes its V1 gate.
      ///
@@ -34,7 +92,7 @@ index 406995f9d..d1310c782 100644
      pub(crate) fn parse_par_fold(
          &mut self,
          val: &mut Value,
-@@ -905,9 +886,6 @@ impl Parser {
+@@ -1105,9 +1086,6 @@ impl Parser {
              );
              return Type::Unknown(0);
          }
@@ -42,5 +100,138 @@ index 406995f9d..d1310c782 100644
 -            return Type::Unknown(0);
 -        }
          // threads must be integer.
-         if !matches!(types[3], Type::Integer(_)) {
+         if !is_plain_int(&types[3]) {
              diagnostic!(
+diff --git a/src/parser/compare.rs b/src/parser/compare.rs
+index 00dd0b1ee1..70023e38fc 100644
+--- a/src/parser/compare.rs
++++ b/src/parser/compare.rs
+@@ -740,24 +740,6 @@ impl Parser {
+                         Type::Never
+                     };
+                 };
+-                // `@FR-F-Recv` — a TEMPLATE member (`fn OpAdd<U>(self: W, o: U)`) is reached the
+-                // way the call spelling `OpAdd(a, b)` reaches it: instantiated at the operand
+-                // types.  Handed to `call_nr` as the template, it matched nothing and `a + b`
+-                // was refused while `OpAdd(a, b)` beside it answered (loft#1826).
+-                let m = if m != u32::MAX && self.data.def_type(m) == DefType::Generic {
+-                    if self.first_pass {
+-                        let predicted = self.predict_template_return(m, &op_name, types);
+-                        if !predicted.is_unknown() {
+-                            *code = Value::Null;
+-                            return predicted;
+-                        }
+-                        u32::MAX
+-                    } else {
+-                        self.instantiate_template(m, &op_name, types)
+-                    }
+-                } else {
+-                    m
+-                };
+                 if m != u32::MAX {
+                     let tp = self.call_nr(code, m, list, types, false, &[], None);
+                     if tp != Type::Null {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 24f78fb691..28b71d6889 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -9566,7 +9566,7 @@ impl Parser {
+             data,
+             sets: &sets,
+             xs: &kept_xs,
+-            self_d,
++            self_d: u32::MAX,
+             assumed: &[],
+             whole_bind_views,
+         };
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index a4d5ad2c33..3db4a2c197 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
+@@ -105,6 +105,7 @@ impl Parser {
+                             .clone()
+                     })
+                     .collect();
++<<<<<<< ours
+                 // A template member fits any list at its variables, and nothing here can
+                 // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                 // Also consult `overload_with_params` when an overload set holds a narrower
+@@ -113,6 +114,9 @@ impl Parser {
+                     || !data.params_fit(resolved, &params)
+                     || data.has_overload_set(fn_name)
+                 {
++=======
++                if !data.params_fit(resolved, &params) {
++>>>>>>> theirs
+                     if let Some(by_params) = data.overload_with_params(fn_name, &params) {
+                         resolved = by_params;
+                     } else if !data.params_fit(resolved, &params) {
+diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
+index e2e81db3ec..bf31225ac9 100644
+--- a/src/scopes/par_writes.rs
++++ b/src/scopes/par_writes.rs
+@@ -209,7 +209,21 @@ fn first_arg_is_untainted(
+         return false;
+     }
+     let def = &data.definitions[current_fn as usize];
++<<<<<<< ours
+     captured_param_viewed_by(def, v, tainted_attrs).is_none()
++=======
++    if !def.variables.is_argument(*v) {
++        return true;
++    }
++    // Plan-06 phase 5b' G5 — heap-typed return values are passed
++    // via a hidden destination argument promoted by ref_return().
++    // The promotion sets `argument: true` on the variable AND
++    // marks the corresponding `def.attributes[…].hidden = true`.
++    // Workers writing to these hidden destinations are populating
++    // their own per-worker output buffer, NOT parent state.
++    let name = def.variables.name(*v);
++    def.attributes.iter().any(|a| a.hidden && a.name == name)
++>>>>>>> theirs
+ }
+ 
+ /// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `OpSlotTag` / `OpRefFromChildRec` /
+@@ -288,6 +302,7 @@ fn raw_write_to_captured(
+         return None;
+     }
+     let def = &data.definitions[current_fn as usize];
++<<<<<<< ours
+     captured_param_viewed_by(def, root, tainted_attrs)
+ }
+ 
+@@ -320,8 +335,17 @@ fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) ->
+             continue;
+         }
+         stack.extend(def.variables.tp(v).depend());
++=======
++    if !def.variables.is_argument(root) {
++        return None; // a worker-local write — fine
++    }
++    let name = def.variables.name(root).to_string();
++    // hidden return-buffer destination = the worker's own output, not parent state.
++    if def.attributes.iter().any(|a| a.hidden && a.name == name) {
++        return None;
++>>>>>>> theirs
+     }
+-    None
++    Some(name)
+ }
+ 
+ fn call_deep_parent_write(
+@@ -348,12 +372,15 @@ fn call_deep_parent_write(
+         Purity::Impure(ImpureCategory::ParentWrite) => {
+             if first_arg_is_untainted(args, current_fn, data, write_taint) {
+                 None
++<<<<<<< ours
+             } else if callee_def.name.starts_with("Op")
+                 && current_fn != u32::MAX
+                 && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
+             {
+                 let name = data.definitions[current_fn as usize].variables.name(root);
+                 Some(format!(" writes captured `{name}`"))
++=======
++>>>>>>> theirs
+             } else {
+                 Some(format!(
+                     " → {}",

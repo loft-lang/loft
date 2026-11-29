@@ -1,8 +1,8 @@
-diff --git b/src/c/body.rs a/src/c/body.rs
-index 8162d5c67..2d6cb2e3e 100644
---- b/src/c/body.rs
-+++ a/src/c/body.rs
-@@ -8105,7 +8105,7 @@ impl<'a> FnWriter<'a> {
+diff --git a/src/c/body.rs b/src/c/body.rs
+index 9a8d185c05..b7059e363a 100644
+--- a/src/c/body.rs
++++ b/src/c/body.rs
+@@ -8162,7 +8162,7 @@ impl<'a> FnWriter<'a> {
              }
              Value::Call(d, _) if !is_operator(cx.data, *d) => {
                  let tp = cx.data.def(*d).returned();
@@ -11,11 +11,11 @@ index 8162d5c67..2d6cb2e3e 100644
                      .ok_or_else(|| format!("a call returning {}", type_word(tp)))
              }
              Value::Call(d, _) => {
-diff --git b/src/data.rs a/src/data.rs
-index 4d0557d55..c49872508 100644
---- b/src/data.rs
-+++ a/src/data.rs
-@@ -8032,34 +8032,9 @@ impl Data {
+diff --git a/src/data.rs b/src/data.rs
+index 9ee89dda35..017dedd26d 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8064,34 +8064,9 @@ impl Data {
      pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
          // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
          // and the monomorph that binds the answer has no step that would instantiate it.
@@ -53,10 +53,10 @@ index 4d0557d55..c49872508 100644
      }
  
      /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
-diff --git b/src/narrow.rs a/src/narrow.rs
-index f3bbeb7fb..7be5d684a 100644
---- b/src/narrow.rs
-+++ a/src/narrow.rs
+diff --git a/src/narrow.rs b/src/narrow.rs
+index f3bbeb7fbb..7be5d684a8 100644
+--- a/src/narrow.rs
++++ b/src/narrow.rs
 @@ -872,25 +872,6 @@ impl NarrowIntKind {
          }
      }
@@ -83,10 +83,10 @@ index f3bbeb7fb..7be5d684a 100644
      /// The schema `Parts` type id a slot of this kind stores under — the schema-side
      /// twin of [`Self::get_op`] / [`Self::set_op`], registering the type if it is new.
      ///
-diff --git b/src/parser/bounds.rs a/src/parser/bounds.rs
-index dabe3e785..de55a7aa0 100644
---- b/src/parser/bounds.rs
-+++ a/src/parser/bounds.rs
+diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
+index bc82447fe6..84717b5fc8 100644
+--- a/src/parser/bounds.rs
++++ b/src/parser/bounds.rs
 @@ -109,38 +109,24 @@ impl Parser {
                      // record (the `#306` guard, then a fault).  loft#666 is the same defect
                      // through a different door, which is why the answer already had a name.
@@ -171,18 +171,10 @@ index dabe3e785..de55a7aa0 100644
              let concrete_name = implementor_of(*ph);
              for bound_nr in self.data.definitions[*ph as usize].bounds.clone() {
                  let bound_name = self.data.def(bound_nr).name().to_string();
-@@ -1238,7 +1229,6 @@ impl Parser {
-             return Self::resolve_type_var(data, template_tp, tv_nr, inner);
-         }
-         match template_tp {
--            Type::RefVar(inner) => Self::resolve_type_var(data, inner, tv_nr, concrete_tp),
-             // Same principle as the `Rewritten` strip above: the call-site
-             // argument's dep list records what THAT expression borrows in the
-             // CALLER's frame — not part of the data shape.  Bound verbatim, it
-diff --git b/src/parser/generic_writes.rs a/src/parser/generic_writes.rs
-index 277ffd35c..ab11851ae 100644
---- b/src/parser/generic_writes.rs
-+++ a/src/parser/generic_writes.rs
+diff --git a/src/parser/generic_writes.rs b/src/parser/generic_writes.rs
+index 277ffd35cc..ab11851ae9 100644
+--- a/src/parser/generic_writes.rs
++++ b/src/parser/generic_writes.rs
 @@ -676,8 +676,7 @@ impl Parser {
              matches!(v.unspan(), Value::Call(d, _)
                  if *d != u32::MAX
@@ -193,11 +185,11 @@ index 277ffd35c..ab11851ae 100644
          };
          if is_element_read(dest) {
              return Some(dest.clone());
-diff --git b/src/parser/generics.rs a/src/parser/generics.rs
-index b562f9341..a5bbc6c4d 100644
---- b/src/parser/generics.rs
-+++ a/src/parser/generics.rs
-@@ -559,8 +559,6 @@ impl Parser {
+diff --git a/src/parser/generics.rs b/src/parser/generics.rs
+index ce22343ccf..be5719b048 100644
+--- a/src/parser/generics.rs
++++ b/src/parser/generics.rs
+@@ -586,8 +586,6 @@ impl Parser {
          if bindings.iter().any(|(_, b)| b.is_unknown()) {
              return Type::Unknown(0);
          }
@@ -206,7 +198,7 @@ index b562f9341..a5bbc6c4d 100644
          // `-> Box<T>` predicts the instance the binding names, as the monomorph declares it.
          let open = self.open_instance_bindings(&bindings, g_nr);
          bindings.extend(open);
-@@ -1079,7 +1077,6 @@ impl Parser {
+@@ -1110,7 +1108,6 @@ impl Parser {
              self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
          }
          self.instantiate_nested_generics(d_nr, &bindings);
@@ -214,7 +206,7 @@ index b562f9341..a5bbc6c4d 100644
          // loft#1934 — and again once the nested calls name their INSTANCES: a tail that
          // forwards a nested generic's borrow (`g5<T>(x) -> T { g1(x) }`) read the TEMPLATE's
          // dep-free `-> T` above.  Only where no dep was derived, so nothing is written twice.
-@@ -1262,7 +1259,6 @@ impl Parser {
+@@ -1303,7 +1300,6 @@ impl Parser {
          }
          if !bindings.is_empty() {
              self.instantiate_nested_generics(inst, &bindings);
@@ -222,7 +214,7 @@ index b562f9341..a5bbc6c4d 100644
          }
          inst
      }
-@@ -2070,7 +2066,6 @@ impl Parser {
+@@ -2121,7 +2117,6 @@ impl Parser {
                  // The body is fresh, so every call it makes to ANOTHER generic has to be
                  // retargeted at that one's monomorph again.
                  self.instantiate_nested_generics(d_nr, &bindings);
@@ -230,10 +222,10 @@ index b562f9341..a5bbc6c4d 100644
                  // loft#2179 — and the refilled body copies its parameter returns again: the
                  // deps kept from the first instantiation still say fresh.
                  self.copy_param_returns_of_fresh_instance(d_nr);
-diff --git b/src/parser/monomorph.rs a/src/parser/monomorph.rs
-index f3bd930de..89fbc80ed 100644
---- b/src/parser/monomorph.rs
-+++ a/src/parser/monomorph.rs
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index a4d5ad2c33..7ea2c95460 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
 @@ -107,27 +107,22 @@ impl Parser {
                      .collect();
                  // A template member fits any list at its variables, and nothing here can
@@ -273,7 +265,7 @@ index f3bd930de..89fbc80ed 100644
                      }
                  }
              }
-@@ -2297,196 +2292,4 @@ impl Parser {
+@@ -2305,196 +2300,4 @@ impl Parser {
          }
          self.build_default(&base)
      }

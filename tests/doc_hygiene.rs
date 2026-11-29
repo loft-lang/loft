@@ -4345,7 +4345,9 @@ fn consumer_review_census_matches_labels_and_gate() {
     {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("SKIP consumer_review_census_matches_labels_and_gate: python3 unavailable ({e})");
+            eprintln!(
+                "SKIP consumer_review_census_matches_labels_and_gate: python3 unavailable ({e})"
+            );
             return;
         }
     };
