@@ -28,7 +28,7 @@ prevent.
 are *not* the author's intended use cases. loft is built as a foundation for
 lavition and games ([GOALS.md § Purpose](GOALS.md#purpose--what-loft-is-for)) —
 yet **scripting** (point 9: embeddable + sandboxed) is a genuine strong point that
-*falls out of the architecture* (the integrated store + the Rust-crate embedding),
+*falls out of the architecture* (the integrated store + host embedding),
 and it earns real development not because anyone here writes scripts, but because
 it **is** a strength and the work is to **reach** it — to make the promise actually
 hold. A strong point is worth reaching by the plain fact that it is strong: it
@@ -67,9 +67,9 @@ open is the exact trust-break above.
 | 3 | Predictable memory | people who want a memory model they hold in their head | a store-lifetime surprise makes the "no exceptions" promise hollow |
 | 4 | Friction-free surface | refugees from Rust's lifetime ceremony | a needed shape is *refused*, or an error makes them serve the compiler |
 | 5 | Soundness | people betting a product on "it won't corrupt my data" | latent UB that passes today and corrupts after a toolchain bump |
-| 6 | One source, three backends | "write once, share a link" demo/tool authors | the browser build behaves differently from the desktop one |
+| 6 | One source, desktop to browser | "write once, share a link" demo/tool authors | the browser or native build behaves differently from the interpreter |
 | 7 | Approachable parallelism | people who want safe parallelism without race-hunting | on a host without COOP/COEP headers `par` quietly runs sequentially |
-| 8 | Inherits Rust's ecosystem | people who need a crate (regex, http, decimal) *now* | the crate exists but isn't bound, and binding is painful |
+| 8 | Binds C with one toolchain | people who need a native library (sqlite, zlib, audio) *now* | C libraries are bound one-per-need, wasm has no C ABI, and `#c` shims must stay small and safe |
 | 9 | Embeddable + sandboxable | hosts running player scripts / mods | a script escapes, or its effects can't be rolled back |
 | 10 | Ships and is legible | a newcomer who just discovered loft | they install, hit a library that fights them, and leave |
 | 11 | The method is the moat | contributors who value a project that fixes the class | the rough-spot lists stop shrinking |
@@ -136,11 +136,11 @@ layout, on both backends, as `tests/store_upgrade.rs` checks the whole-image loa
 
 **Strength.** One rule, no exceptions: **a value's heap memory is freed when its
 scope ends.** Write a vector in a block, it's freed at the block's end — full
-stop. The cleverness (last-use, slot-vs-heap) stays in the implementation. The
-reference count is *gone* (plan-57 / [@PLN2](https://github.com/loft-lang/plans/issues/2),
-2026-06): no hidden counter decides death — the scope does. The stated aim is to
+stop. The cleverness (last-use, slot-vs-heap) stays in the implementation: no
+hidden reference counter decides death — the scope does. The stated aim is to
 **surpass Rust on safe-AND-predictable**
 ([GOALS.md § Goal E](GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)).
+History: [STRONG_POINTS-history.md](STRONG_POINTS-history.md).
 
 **Who it wins.** People who want a memory model small enough to hold entirely in
 their head, where a surprise is a knowable, fixable bug — not "what did the
@@ -149,17 +149,17 @@ compiler decide?"
 **The turn-off.** A single store-lifetime surprise — memory held past its scope,
 or a divergence from the plain reading — makes the *whole* "no exceptions" promise
 read as marketing. The promise is binary: one exception they have to learn and the
-model is no longer the one they were sold. The crawler dogfood's survival guide
-([loft#248](https://github.com/loft-lang/loft/issues/248)) is this turn-off made
-literal.
+model is not the one they were sold.
 
-**Raise it higher.** The hard assertion exists: `scopes.rs`'s `reclaim_guard` arms on
-`cfg!(debug_assertions)` or `LOFT_STORE_GUARD`, and the nightly debug-assertions sweep
-gates on it. What is missing is **reach** — the sweep covers 5 test targets, and
-`[profile.dev.package.loft] debug-assertions = false` compiles the assert out of ordinary
-test builds, so most of the corpus never arms the guard and drift can still land
-unobserved. *Check:* the guard is silent corpus-wide **and** the assertion holds and keeps
-holding.
+**Raise it higher.** Keep both halves green: the independent compile-time
+store-records checker (`cargo test --release --test ownership_oracle`,
+[STORE_RECORDS.md](STORE_RECORDS.md)) proves over the IR that every store is freed
+exactly once and never read after free, and `scopes.rs`'s `reclaim_guard`
+(`LOFT_STORE_GUARD` / `cfg!(debug_assertions)`) checks block-end reclamation at
+runtime. Expand the runtime `LOFT_STORE_GUARD` sweep from 5 test targets to the
+whole corpus so neither compile-time placement nor runtime reclamation can drift.
+*Check:* `ownership_oracle` passes across the corpus **and** `LOFT_STORE_GUARD` is
+silent corpus-wide.
 
 ---
 
@@ -201,9 +201,11 @@ allowed exception, not the common path.
 
 **Strength.** loft does not produce wrong or corrupt results from undefined
 behaviour, pursued **by construction** (one invariant, enforced at the chokepoint,
-bad state impossible) and backed by standing sanitizers (Miri, `stack_align_guard`,
-ASan, fuzzing) that run in CI. A well-grounded safe-Rust crate **cannot segfault
-loft** the way a C extension crashes CPython
+bad state impossible) and backed by standing sanitizers (ASan/UBSan on `--native` C,
+Miri on the interpreter, `stack_align_guard`, fuzzing) plus the compile-time
+store-lifetime checker ([STORE_RECORDS.md](STORE_RECORDS.md)). Pure-loft code has
+memory safety by construction, and `[c]` library shims are kept thin, inventoried
+([THIRDPARTY.md](THIRDPARTY.md)), and swept under the same sanitizers
 ([GOALS.md § Goal A](GOALS.md#goal-a--soundness-no-silent-corruption)).
 
 **Who it wins.** People betting a product or a business on a floor that does not
@@ -224,11 +226,12 @@ nightly Miri green) hold **and keep holding** as code lands.
 
 ---
 
-## 6. One source, three backends — and a one-command share
+## 6. One source, desktop to browser — and a one-command share
 
-**Strength.** The same `.loft` source runs on three backends — interpreter
-(instant startup), **native** through C (the shipping default, for speed), and
-**wasm** for the browser, built through the same C — and `loft --html` turns a program into a single
+**Strength.** The same `.loft` source runs across two backends — the interpreter
+(instant startup) and the **C backend** (`--native` for desktop speed, and
+`--native-wasm` / `--html` for the browser, Android, and ESP32 built through the
+same C; `@C170`) — and `loft --html` turns a program into a single
 shareable HTML+WebGL file. "Write once, runs in the browser and on your desktop"
 is demonstrated (Brick Buster; the 24-demo gallery). See
 [HTML_EXPORT.md](HTML_EXPORT.md), [NATIVE.md](NATIVE.md).
@@ -236,11 +239,12 @@ is demonstrated (Brick Buster; the 24-demo gallery). See
 **Who it wins.** Authors of demos, toys, and tools who want one source and a
 share-by-link deploy with no toolchain on the player's side.
 
-**The turn-off.** The three backends are **three implementations**, so a program
-that works on the desktop and behaves *differently* in the browser breaks the
-"write once" promise at the worst moment — after they've shared the link. Backend
-divergence (interpret vs `--native`, no error) is the project's single largest
-re-derivation and a recurring class.
+**The turn-off.** The interpreter and the C backend are **two separate
+implementations** (plus browser/WASM host differences), so a program that works on
+the desktop and behaves *differently* in the browser or between `--interpret` and
+`--native` breaks the "write once" promise at the worst moment — after they've
+shared the link. Backend divergence (interpret vs `--native`, no error) is the
+project's single largest re-derivation and a recurring class.
 
 **Raise it higher.** Hold the differential sweep at **zero divergence** — run one
 shared program set on interpret/native/wasm and require identical output *and*
@@ -275,34 +279,37 @@ sequentially, rather than the author discovering it by profiling.
 
 ---
 
-## 8. Inherits the Rust ecosystem — and its stability
+## 8. Binds the C ecosystem with one toolchain
 
-**Strength.** loft is built *on* Rust, so it binds a crate (`regex`, `reqwest`,
-`rust_decimal`, …) instead of reimplementing it — and gets memory safety, maturity,
-and `cargo`'s reproducible builds *with* the library. Because loft *is* Rust, the
-binding is **in-language** (loft value ↔ Rust value, no C ABI), lower-friction than
-CPython's C-API glue. See [BROADENING.md](BROADENING.md#lofts-genuine-differentiators).
+**Strength.** Rather than reimplementing mature infrastructure, a loft library
+binds proven C libraries (`sqlite`, `zlib`, `libpng`, audio, graphics, crypto)
+through `#c` declarations and small ANSI-C shims (`[c]`) built by the exact same C
+compiler `--native` already uses — no `cargo` or second toolchain on the user's
+machine, and third-party code is inventoried in [THIRDPARTY.md](THIRDPARTY.md).
+See [PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md) and
+[BROADENING.md](BROADENING.md#lofts-genuine-differentiators).
 
-**Who it wins.** Someone who needs a specific capability *now* — a regex engine,
-an HTTP client, decimals, CSV — and expects "it's Rust underneath" to mean "I can
-have it."
+**Who it wins.** Someone who needs a battle-tested native capability — SQLite,
+compression, image codecs, audio, BLAS — without waiting for a pure-loft rewrite or
+installing a multi-language build chain.
 
-**The turn-off.** The crate exists on crates.io, but it **isn't bound yet** (crates
-are bound one-per-need, the dogfood way, not wholesale) — so the person who came
-for instant access hits "bindable, not bound," and the **binding ergonomics** are
-the honest gap. "It inherits the whole ecosystem" reads as false the moment they
-need a crate nobody has bound.
+**The turn-off.** Three honest boundaries: Rust crates cannot be bound (`@PLN225`),
+wasm/browser targets have no native C ABI or `dlopen` (requiring a JS/WASM host
+twin for cross-target libraries), and C libraries are bound **one-per-need**, with
+an unguarded C shim carrying C's crash surface unless kept small and ASan-swept.
 
-**Raise it higher.** Lower the cost of binding a crate until an author can do it
-themselves in-session, and bind the high-demand crates as consumers ask. *Check:* a
-representative crate goes from unbound to usable in loft in one focused sitting,
-following the documented path — no compiler change required.
+**Raise it higher.** Keep `#c` binding ergonomics light enough that an author can
+wrap a well-grounded C library in one sitting ([LIBRARY_AUTHORING.md](LIBRARY_AUTHORING.md)),
+and sweep every shipped `[c]` shim under ASan/UBSan in library CI. *Check:* a
+representative C library goes from unbound to verified in loft in one focused
+sitting, with no compiler change required.
 
 ---
 
 ## 9. Embeddable and sandboxable
 
-**Strength.** loft is a Rust crate you drop into an application to script logic,
+**Strength.** loft embeds into a host application (as the `loft` crate today, or
+compiled through C) to script logic,
 hot-reload config, or run untrusted code — and the sandbox (`@PLN86`) admits player
 scripts and mods with **admission-time validation**: capability, library, loop, and
 recursion limits enforced before a script runs, switched on by a `[sandbox]` policy.
@@ -330,11 +337,12 @@ not touch the host or other sessions.
 
 ## 10. It ships, and the value is legible on contact
 
-**Strength.** loft releases on a monthly cadence (current `2026.9.0`),
+**Strength.** loft releases on a monthly cadence (`git tag` → latest),
 `loft install <name>` fetches published libraries end to end, and a newcomer meets
 the value in a browser — [playground](https://loft-lang.org/loft/playground.html),
 [gallery](https://loft-lang.org/loft/gallery.html), a playable game — with no
-install. Libraries are written in loft (no C, no FFI glue) and **every doc page runs
+install. Most libraries are pure loft (with small `[c]` shims only where they reach
+the OS or a C library) and **every doc page runs
 as a test** ([GOALS.md § Goal B](GOALS.md#goal-b--release--legibility)).
 
 **Who it wins.** The newcomer who just discovered loft and is deciding, in the first

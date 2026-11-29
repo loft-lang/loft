@@ -128,14 +128,16 @@ classes of failure, one substrate at a time.
 And the bet covers more than the lines loft's authors type: a system fails through
 what it is *made of*, not only what was written for it — so the **dependency
 surface** has to be dependable too, and "assembled from parts" is where modern
-software bleeds. loft's answer is the substrate. It inherits the Rust ecosystem
-([BROADENING.md](BROADENING.md) § differentiators #4), so a **well-grounded** crate
-brings its memory safety and battle-testing *into* the stack: a bound safe-Rust
-crate cannot segfault loft the way a buggy C extension hard-crashes a Python process,
-and `cargo` gives reproducible builds where Python has wheel/ABI roulette. So
-*"never fails for software" includes never being failed by a dependency* — which is
-exactly why crates are bound **well-grounded** (the reliability filter — you inherit
-stability only from crates that have it) and one per real need, not wholesale.
+software bleeds. loft's answer is a curated C boundary
+([BROADENING.md](BROADENING.md) § differentiators #4,
+[PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md)): pure-loft code has memory safety by
+construction, and where a library reaches the OS or a mature native library (sqlite,
+zlib, libpng, audio, graphics), it binds **one decades-hardened C library per real
+need** through `#c` declarations and a thin, inventoried ANSI-C shim
+([THIRDPARTY.md](THIRDPARTY.md)), built by the same C compiler `--native` uses rather
+than pulling in an uncurated transitive crate graph. Ungrounded C brings C's crash
+surface with it, so every native shim stays small, audited, and swept under ASan and
+UBSan. History of the retired Rust-crate model: [GOALS-history.md](GOALS-history.md).
 
 The cage was also *unfamiliarity*: the AS/400's gift came in a closed, proprietary
 world. So loft wears a modern, Rust-shaped surface — the on-ramp that platform never
@@ -582,8 +584,10 @@ programmer predict it?**"
 that the memory model is small, the source is the truth, and when something goes
 wrong the fault is the programmer's — knowable and fixable. Rust buys safety with a
 static analysis the programmer must reason about, so debugging often becomes "what
-did the compiler decide?". loft makes a different bet: safety from a **runtime
-discipline** instead of a static proof. That lets the *rule* be the whole model.
+did the compiler decide?". loft makes a different bet: **the compiler places frees at
+compile time and verifies its own placement over the IR before the program runs**
+([STORE_RECORDS.md](STORE_RECORDS.md)), backed by runtime store guards, with zero
+proof obligations handed to the programmer. That lets the *rule* be the whole model.
 The aim, stated plainly:
 
 > **On the single axis of safe AND predictable (the programmer stays in control),
@@ -599,16 +603,16 @@ complexity in a new form. When loft's behaviour surprises the plain reading of t
 source, that is a **loft bug** — never "harmless", never worked around in docs.
 
 **Check.**
+- The compile-time store-records checker (`cargo test --release --test ownership_oracle`,
+  [STORE_RECORDS.md](STORE_RECORDS.md)) reports zero leaks, double frees, or
+  post-free reads across the corpus, derived independently of `deps` and `skip_free`.
 - `LOFT_STORE_GUARD=1` is **silent across the corpus** — no block-scoped vector
-  store is freed later than the block it belongs to. (Detector shipped; see
-  [plans/2-vector-store-watermark/fix-design-store-lifetime.md](plans/2-vector-store-watermark/fix-design-store-lifetime.md).)
-- That guard is promoted to a `#[cfg(debug_assertions)]` assertion, so the rule
-  cannot quietly regain exceptions as new code lands — the guard *forbids* the
-  drift, it does not merely report it.
+  store is freed later than the block it belongs to
+  ([plans/2-vector-store-watermark/fix-design-store-lifetime.md](plans/2-vector-store-watermark/fix-design-store-lifetime.md)),
+  and `#[cfg(debug_assertions)]` enforces `reclaim_guard` in the debug-assertions sweep.
 
-Healthy when the guard is silent corpus-wide *and* the assertion holds *and keeps
-holding*. A guard that starts firing is the alarm that the model and the runtime
-have drifted apart.
+Healthy when the compile-time oracle and the runtime guard both hold corpus-wide *and
+keep holding* as new code lands.
 
 ---
 
@@ -729,8 +733,9 @@ is this same arc applied to the substrate, not a one-off fix:
   move: re-parsing source to recover a library's types is a second derivation of the
   schema; the binary schema is the reified single truth both sides read.
 
-But here the arc **cannot reach step 4 at the top level**: the three backends are
-deliberately three implementations (interp for debug/wasm, native for speed — Goal D), so
+But here the arc **cannot reach step 4 at the top level**: the two backends are
+deliberately separate implementations (the interpreter for instant startup/debug, the
+C backend for `--native`, `--native-wasm`/`--html`, Android, and ESP32 — Goal D, `@C170`), so
 "make native read the interpreter's execution" is impossible *by design*. This is exactly
 the case the arc's fallback covers — *when you cannot delete the second derivation, make
 its violation loud.* That is what the **differential backend sweep** is (Goal D's Check:
@@ -749,7 +754,7 @@ enough that the differential sweep can actually guard it.
 *compiler's* analysis. The programmer writes what expresses intent. The compiler's
 internal needs — lifetime tracking, confinement proof, slot assignment — are the
 **implementation's** problem and stay invisible. When the compiler cannot prove
-what it wants, it **takes the cost itself** (a missed optimisation, a postponed
+what it wants, it **takes the cost itself** (a missed optimisation, a copy, a postponed
 feature); it does **not** hand the programmer a form to fill in. Warnings are the
 one allowed channel: they describe the consequences of the programmer's *own*
 choices, and they are **free to ignore**.
@@ -759,9 +764,10 @@ analysis onto the syntax: `'a` lifetimes, `move`, turbofish, `Pin` — ceremony 
 serves the borrow checker, not the author. Once that syntax ships, it cannot be
 removed; Rust's long-running ergonomics effort shows how hard that is to undo. loft
 refuses the first step: **rather miss a feature than add friction.** This is paid
-for by Goal E's bet — safety from a runtime discipline, not a static proof. No
-static proof means **no proof obligations to put on the user**. E removes the
-machinery from the *model*; F removes it from the *syntax* — the same coin.
+for by Goal E's bet — **the compiler proves its own store placement over the IR**
+([STORE_RECORDS.md](STORE_RECORDS.md)), rather than asking the user for a static
+proof. No user-side proof means **no proof obligations to put on the syntax**. E
+removes the machinery from the *model*; F removes it from the *syntax* — the same coin.
 
 **The program is presumed right.** Code is the programmer's expression of intent, so loft
 assumes it is correct and makes it work.  A refusal is justified only when the construct cannot be
