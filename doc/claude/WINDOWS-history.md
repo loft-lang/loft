@@ -121,3 +121,38 @@ G2, G3, and G4 are all closed.  The `tests/codegen_emitter.rs` silent-skip
 branches for LNK1181 and "required to be available in rlib format" are removed;
 `p310` is the cross-platform regression guard.  Residual latent concern: @P388
 (end-user parallel `auto_build_native` race).
+
+
+## Closed Windows gaps and probe chronicles (moved from WINDOWS.md)
+
+### Compatibility verification receipts
+
+- **Server networking (`server` bind/accept):** Verified 2026-05-29 (CI), re-verified 2026-05-30 (local host). The v2 probe (PR #228, commit `baa9c3e2`) un-ignored `v2_single_client_completes_game` on Windows and it passed; the remaining 9 `@P229b` ignores were dropped in the follow-up. `@P229b` closed without code change (incidental fix in a Rust toolchain or transitive dependency update). Re-confirmed on a real Windows host (`rustc 1.96.0` MSVC, 2026-05-30): all 10 `P229b` tests across `multiplayer_v{2,3,5}.rs` pass (`v2`: 3, `v3`: 2, `v5`: 5) when each suite runs in isolation (concurrent runs once caused `v2_late_join_independent_games` to hit a 60 s CPU/port-contention timeout rather than a `diagnose_listen_failure` bind failure).
+- **`parallel { … }` (`--interpret` and `--native`, `@P229` G4 — closed 2026-05-30):**
+  - Interpreter verified on local host (2026-05-30): `loft-suite/attic/scripts/80-parallel-block.loft` and `81-parallel-outer-vars.loft` (`@P245` outer-var snapshot guard) exit 0; `tests/threading.rs` 47/47 pass including `par_ref_buffer_stack_*`.
+  - Native verified on `windows-latest` CI (2026-05-30, run `26689698213`): `80-parallel-block.loft` and `81-parallel-outer-vars.loft` compiled and executed with exit 0.
+
+### Engine-host kernel probe runs (2026-06-11 and 2026-08-24)
+
+- **Round 1 — probed 2026-06-11 (`windows-probe.yml`, run `27380012429`):**
+  - Verified listen, WebSocket upgrade, event echo over world state, drift-free 10 ms ticks (`tests/windows_probe.rs::probe_kernel_serves_on_windows`), and ~72 µs sequential close-then-rebind latency with `AddrInUse` on overlapping binds.
+  - Surfaced and fixed a cross-platform `parse_str` defect (2026-06-11): `parse_str` died on any `use` clause when resuming a virtual source (`<win-probe>`, REPL snippets, `"<live-reload>"`); fixed by registering `parse_string` sources by name so `switch` re-serves them from memory (`tests/parse_str.rs`).
+- **Round 2 — probed 2026-08-24 (`tuxedo-windows-probes`, run `32749933258`, 7/7 green in 10.5 s):**
+  - Confirmed `stop_game` on Windows orphaned the `--native` grandchild when calling bare `child.kill()` (`probe_child_kill_reaches_the_grandchild`), fixed 2026-08-24 by running `taskkill /T` before `child.kill()` (`probe_taskkill_tree_reaches_the_grandchild`).
+  - Confirmed UDP binds alongside TCP on the same port while a second UDP bind returns `AddrInUse` (`probe_udp_beside_tcp_on_one_port`).
+
+### ~~G5~~ — LSP `file://` URIs built with backslashes — fixed 2026-07-25
+
+- **Symptom:** 11 `lsp_transport` 600 s timeouts on the Windows nightly, all and only tests setting workspace `rootUri`.
+- **Cause & fix:** `format!("file://{}", path.display())` yielded `file://C:\Users\…` containing invalid JSON escapes (`\U`), rejected by `json::parse`. Replaced with `loft::lsp::path_to_uri` / `uri_to_path` (`src/lsp.rs`). Confirmed on daily run `30190084089` (`d1a5840c`, 2026-07-26, 53 min green after red run `30146048916` on `06fb917c`).
+
+### Daily Windows fixes and probe episodes (2026-05 through 2026-09)
+
+- **2026-09-10 (`windows-probe`):** Resolved five `Test (windows-latest)` failures plus one receipt-encoding failure:
+  1. `pid_alive` implemented on Windows via `GetExitCodeProcess` (`259` = `STILL_ACTIVE`) rather than `WaitForSingleObject` (which returned `WAIT_FAILED` `0xffffffff` under `PROCESS_QUERY_LIMITED_INFORMATION` without `SYNCHRONIZE`).
+  2. `verify_self::manifest_path_escapes` switched from `is_absolute()` (which returned `false` on `/etc/x` on Windows while `Path::join` still replaced the root to `<drive>:\etc\x`) to a `Component` walk (`Prefix | RootDir | ParentDir`), guarded by `#[cfg(windows)]` cells falsified on `windows-probe`.
+  3. Bare `bash` resolved to `C:\Windows\System32\bash.exe` (WSL launcher, exiting 1 with UTF-16 stdout when no distro is installed), causing `doc_hygiene::every_test_binary_matches_a_subject` to fail; fixed via `platform::bash_program()` / `Program::bash()`.
+  4. `scripts/falsify-review.py` called `path.read_text(errors="replace")` without `encoding="utf-8"`, decoding `×72` as `Ã—72` under `cp1252` (`utf8_mode: 0`) on 7 receipts after `tests/falsified_docs.baseline` had been regenerated on Linux.
+- **2026-08-04 (`windows-probe`):** A `[c]` shim built to `<stem>.<pid>.tmp` with `--out-implib` recorded the `.tmp` DLL name into the `.lib` import table, causing `STATUS_DLL_NOT_FOUND` (`0xC0000135`) at startup (`-Wl,--soname` is ignored by PE). Fixed by building inside a staging directory under the final basename and renaming into place.
+- **2026-07-02 (`windows-probe`, runs `28602820918` / `28603951574`):** `#460` entry-package skip missed on Windows because `fs::canonicalize` returned `\\?\D:\…` (`VerbatimDisk`) on `lib_dirs` while `abs_file` stripped it (`@P296`); fixed by routing canonicalized shared paths through `strip_verbatim_disk` (`src/main.rs`).
+- **2026-05-26:** `@P332` (`install::install_one` return on Windows) and `@P333` (`/tmp/` hard-coded paths in two lib fixtures switched to CWD-relative).

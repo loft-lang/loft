@@ -86,7 +86,6 @@ doc/claude/NATIVE-history.md	two-h1	1
 doc/claude/NATIVE_SWITCHES.md	timeline	1
 doc/claude/OWNERSHIP_MODEL.md	timeline	29
 doc/claude/PACKAGES.md	timeline	5
-doc/claude/PACKAGES.md	two-h1	2
 doc/claude/PACKAGES_BUILD.md	timeline	3
 doc/claude/PACKAGES_C_BINDING.md	history	1
 doc/claude/PACKAGES_C_BINDING.md	timeline	2
@@ -139,8 +138,6 @@ doc/claude/WASM_THREADING.md	timeline	1
 doc/claude/WEB_APPS.md	history	1
 doc/claude/WEB_APPS.md	timeline	5
 doc/claude/WEB_STACK.md	timeline	5
-doc/claude/WINDOWS.md	history	4
-doc/claude/WINDOWS.md	timeline	27
 doc/claude/WINDOWS_SESSION.md	history	1
 doc/claude/WINDOWS_SESSION.md	timeline	8
 doc/claude/bars/LUA_BAR.md	timeline	72
@@ -204,7 +201,7 @@ src/main.rs	stamp	3
 src/parallel.rs	narration	5
 src/parallel.rs	stamp	24
 src/parser/bounds.rs	stamp	2
-src/parser/builtins.rs	narration	3
+src/parser/builtins.rs	narration	2
 src/parser/builtins.rs	stamp	2
 src/parser/call_args.rs	narration	2
 src/parser/call_args.rs	stamp	5
@@ -217,7 +214,7 @@ src/parser/control.rs	stamp	47
 src/parser/convert.rs	narration	1
 src/parser/convert.rs	stamp	8
 src/parser/definitions.rs	narration	11
-src/parser/definitions.rs	stamp	31
+src/parser/definitions.rs	stamp	30
 src/parser/dispatch.rs	narration	1
 src/parser/dispatch.rs	stamp	1
 src/parser/expressions.rs	narration	28
@@ -255,9 +252,6 @@ src/scopes/free_vars.rs	narration	2
 src/scopes/free_vars.rs	stamp	4
 src/scopes/inline_returns.rs	narration	1
 src/scopes/inline_returns.rs	stamp	7
-src/scopes/par_safety.rs	narration	1
-src/scopes/par_safety.rs	stamp	9
-src/scopes/par_writes.rs	stamp	8
 src/scopes/places.rs	narration	2
 src/scopes/reshape_refusals.rs	stamp	2
 src/scopes/scan_set.rs	narration	8
@@ -266,8 +260,8 @@ src/scopes/view_walk.rs	narration	1
 src/state/codegen.rs	narration	9
 src/state/codegen.rs	stamp	50
 src/state/io.rs	stamp	2
-src/state/mod.rs	narration	13
-src/state/mod.rs	stamp	73
+src/state/mod.rs	narration	11
+src/state/mod.rs	stamp	66
 src/state/text.rs	narration	1
 src/use_analysis.rs	narration	11
 src/use_analysis.rs	stamp	39
