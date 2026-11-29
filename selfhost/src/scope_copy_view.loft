@@ -2,13 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/copy_view.rs` transcribed: `@FR-R-CopyView`, a read-only copy of a record
-// nothing can disturb is a view of it.  A plain bind `t = a` becomes the projection
-// `t = OpGetField(a, 0, tp)`, a join's arms lose their `__lift_N` copies, and the walk clause
-// makes a cursor rebound only to a child of itself a view of what it walks; `t`'s deps name its
-// sources, and the frees of what is no longer minted go.  Run by `check` on the settled body,
-// after `literal_append`, as Rust's is (`return_field`, `rebind_place` and `const_fn` before it
-// are refused where they would fire).
+// `src/copy_view.rs` transcribed: `@FR-R-CopyView`, a read-only copy of a record nothing can
+// disturb is a view of it.  A plain bind `t = a` becomes `t = OpGetField(a, 0, tp)`, a join's
+// arms drop their `__lift_N` copies, and the walk clause makes a cursor rebound only to a child
+// of itself a view of what it walks; `t`'s deps name its sources, and frees for the elided
+// copies are stripped.  Run by `check` on the settled body after `literal_append`.
 
 use ir;
 use scope_fn;
@@ -506,8 +504,8 @@ fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vect
   ""
 }
 
-// port: copy_view.rs fn apply — the admitted bind of `t` made a view, and what is no longer
-// minted dropped.
+// port: copy_view.rs fn apply — rewrite the admitted bind of `t` into a view and strip frees
+// for the elided copies.
 fn apply(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, shape: Shape, rd: integer) -> ir::Node {
   tp_nr = b.data.definitions[rd]!.known_type;
   done = [false];

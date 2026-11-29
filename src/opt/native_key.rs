@@ -62,11 +62,10 @@ pub(crate) fn is_synthetic_name(stored_name: &str) -> bool {
 }
 
 /// The SHARED-STORE type NAME for a hidden destination attr of loft type `t` — resolved at
-/// BRIDGE RUNTIME via `Stores::name` in the caller's store, because the library's
-/// compile-time type IDS live in a different id space than the caller's (@PLAN59: a
-/// lib-side constant id produced `claim(size=0)` / "Incomplete record" aborts once struct
-/// dests became universal).  Vectors resolve via the `main_vector<elm>` schema name (the
-/// same key `--native`'s `output_alloc_heap` uses).
+/// bridge runtime via `Stores::name` in the caller's store, because the library's
+/// compile-time type IDs live in a different ID space than the caller's.  Vectors resolve
+/// via the `main_vector<elm>` schema name (the same key `--native`'s `output_alloc_heap`
+/// uses).
 ///
 /// A record or data-enum answers the name its row was REGISTERED under in `stores`, not its
 /// definition's name.  The two differ when two definitions share a name: the first to
@@ -268,11 +267,10 @@ pub(crate) fn generation_switches() -> u64 {
     h.finish()
 }
 
-/// @PLN11 Arc N / N3 (Step 4) — a content hash of every `.loft` / `loft.toml` source
-/// under `pkg_dirs` (build/artifact dirs skipped, files visited in sorted order for a
-/// stable digest).  Used to detect "did this library's source change since the last
-/// run?" — content-based, not mtime, so it is deterministic (testable) and a no-op
-/// touch doesn't trigger a rebuild.
+/// Content hash of every `.loft` / `loft.toml` source under `pkg_dirs` (build/artifact dirs
+/// skipped, files visited in sorted order for a stable digest).  Detects source changes
+/// deterministically by content rather than mtime so a no-op touch does not trigger a
+/// rebuild.
 ///
 /// Spans every package that CONTRIBUTES to the artifact, not just the one that owns
 /// it, for the reason given on `source_newer_than` (loft#777).

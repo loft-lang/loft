@@ -3,8 +3,7 @@
 // @I84 — Coroutine runtime / yield codec
 
 //! Layout-driven yield codec — the single source both ends of a native
-//! coroutine's value channel derive from (`plans/16-coroutine-validation/`,
-//! phase 02).
+//! coroutine's value channel derive from.
 //!
 //! A composite yield value (a tuple) is transported through the unified
 //! `next_into(stores, &mut [i64])` channel as `T`'s slots flattened into
@@ -54,9 +53,8 @@ pub enum YieldSlot {
 
 impl YieldSlot {
     /// Classify a yield-element type into its transport slot, or `None` for a
-    /// kind that cannot (yet) ride the unified buffer (`text`, `function`,
-    /// nested tuple, …).  `None` anywhere in a tuple drops the whole tuple to
-    /// the legacy channel.
+    /// kind the unified tuple buffer does not carry (`function`, nested tuple).
+    /// `None` on any element causes [`tuple_kinds`] to return `None`.
     #[must_use]
     pub fn classify(tp: &Type) -> Option<YieldSlot> {
         match tp {
@@ -72,18 +70,8 @@ impl YieldSlot {
             Type::Iterator(_, _) => Some(YieldSlot::Ref),
             // Every type carried as a `DbRef` takes the Ref slot.  Asked through
             // `data::is_dbref`, the declared home for @FR-Col-Store's store-backed set,
-            // rather than restated — which is what that function's own doc asks for: *"a
-            // short list is not a compile error anywhere — it routes a handle down the
-            // scalar path — so call this function rather than restating it."*
-            //
-            // Restated here it had drifted SHORT in exactly the way that doc predicts:
-            // seven kinds written out, `Radix` (`spatial`) and `Trie` missing.  A tuple
-            // MEMBER of either then failed `classify`, so `tuple_kinds` answered `None` and
-            // the yield lost the unified `next_into` channel it was entitled to — leaving a
-            // `spatial` or `trie` tuple member REFUSED by `--native` (loft#1132's
-            // `CHANNEL_NONE`) while `--interpret` answered correctly.  Both are store-backed
-            // collections that already yield correctly on their own, so the refusal was a
-            // deviation rather than a decision.
+            // rather than restated — a short list routes a store handle down the scalar
+            // path or refuses a valid tuple member (loft#1132).
             //
             // `parser/collections.rs` asks the same `is_dbref`.
             _ if crate::data::is_dbref(tp) => Some(YieldSlot::Ref),
@@ -136,15 +124,13 @@ impl YieldSlot {
     }
 }
 
-/// The flatten-walk for a yielded type, or `None` when the type is not a
-/// unified-channel composite (single scalars/refs/text keep their dedicated
-/// channels; a tuple with any unclassifiable element falls back to legacy).
+/// The flatten-walk for a yielded tuple, or `None` when `tp` is not a tuple or
+/// contains an element [`YieldSlot::classify`] cannot transport.
 ///
-/// Only *tuples* take the unified walk today — single values already have
-/// working dedicated channels (`next_i64` / `next_dbref` / `next_text`), and
-/// fn-refs keep their `(u32, DbRef)` channel.  Returning `Some` here is the
-/// single decision that both the producer's `is_tuple_into` and the consumer's
-/// channel-1 selection share, so they never diverge.
+/// Single values use dedicated per-type channels (`next_i64` / `next_dbref` /
+/// `next_text`) and fn-refs use channel 2 (`(u32, DbRef)`).  Returning `Some`
+/// here is the single decision shared by the producer's `is_tuple_into` and
+/// the consumer's channel-1 selection, so they never diverge.
 #[must_use]
 pub fn tuple_kinds(tp: &Type) -> Option<Vec<YieldSlot>> {
     let Type::Tuple(elems) = tp else {
@@ -160,11 +146,10 @@ pub fn tuple_kinds(tp: &Type) -> Option<Vec<YieldSlot>> {
 ///
 /// ONE home for this decision: every coroutine *consumer* — the for-loop
 /// (`parser/collections.rs`), manual `next()` (`parser/control.rs`) — and the
-/// native producer/consumer emitters dispatch on it, so they must never
-/// diverge (a duplicated copy that missed float/single/enum was #401's
-/// manual-`next` E0308).  Packed into `value_size` as `(channel_tag << 8) |
-/// byte_size`; the interpreter masks the tag off, native reads both bytes.
-///   - `0` — legacy per-byte-size channel (i64 / i32 / bool / text / dbref)
+/// native producer/consumer emitters dispatch on it, so they never diverge
+/// (loft#401).  Packed into `value_size` as `(channel_tag << 8) | byte_size`;
+/// the interpreter masks the tag off, native reads both bytes.
+///   - `0` — default per-byte-size channel (`i64` / `i32` / `bool` / `text` / `DbRef`)
 ///   - `1` — unified `next_into` (tuple)        - `2` — unified `next_into` (fn-ref)
 ///   - `3` — `f64::from_bits` (float)           - `4` — `f32::from_bits` (single)
 ///   - `5` — enum-as-`u{8·byte_size}` (NON-nullable only; a nullable enum is a
@@ -198,30 +183,25 @@ pub fn channel_tag(tp: &Type) -> i32 {
 /// [`channel_tag`] for a yield type `--native` has no transport for at all.
 ///
 /// Distinct from the other tags because it is not a channel: it is the answer both ends
-/// dispatch on to REFUSE — the producer emits the `compile_error!` naming the type and
-/// the workaround, the consumer emits a diverging expression so exactly one diagnostic
-/// survives.  The interpreter never sees it: it masks the tag off `value_size` and reads
+/// dispatch on to REFUSE — the producer emits `compile_error!` naming the type and
+/// the alternative, while the consumer emits a diverging expression so only one diagnostic
+/// surfaces.  The interpreter never sees it: it masks the tag off `value_size` and reads
 /// only the byte size.
 pub const CHANNEL_NONE: i32 = 6;
 
-/// Does the legacy per-byte-size channel (tag `0`) carry a yield of `tp`?
+/// Does the default per-byte-size channel (tag `0`) carry a yield of `tp`?
 ///
 /// Its arms are `text`, a `DbRef`-carried handle, and a SCALAR — everything else reaches
-/// an `as i64` cast whose unstated premise is *whatever is left is scalar-shaped*.  So the
-/// question is `data::is_scalar` ([formal/types.md](../doc/claude/formal/types.md)'s
-/// scalar/heap split, the one home named in
+/// an `as i64` cast that requires a scalar-shaped value.  So the test is `data::is_scalar`
+/// ([formal/types.md](../doc/claude/formal/types.md)'s scalar/heap split,
 /// [formal/IMPLEMENTATIONS.md](../doc/claude/formal/IMPLEMENTATIONS.md) checklist #1)
 /// widened by the two handle shapes.
 ///
-/// A tuple [`tuple_kinds`] could not classify — one carrying a `text` element, or a nested
-/// tuple — is exactly the case that violates the premise: the cast then reads
-/// `(i64, &String) as i64`, and the author gets a rustc dump against generated source they
-/// cannot read for a program `--interpret` runs correctly (loft#1132).
+/// A tuple [`tuple_kinds`] cannot classify (such as a nested tuple) must return `false`
+/// here so `--native` refuses it cleanly rather than emitting an invalid `as i64` cast
+/// (loft#1132).
 fn channel_0_carries(tp: &Type) -> bool {
-    // `@FR-N-Shape` — all three tests ask the same question of the same value, so all three
-    // peel.  The middle one did not: `Text` and the scalar list read `base()` while the handle
-    // test read the wrapper, so one expression answered two ways about `τ?` depending on which
-    // arm reached it.
+    // `@FR-N-Shape` — all three tests peel `base()` so `τ?` answers consistently across arms.
     matches!(tp.base(), Type::Text(_))
         || crate::data::is_dbref(tp.base())
         || crate::data::is_scalar(tp.base())

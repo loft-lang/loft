@@ -1,37 +1,31 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I74 — CDylib extension loader: the `#c` signature every caller derives from (@PLN24 arc A).
+// @I74 — CDylib extension loader: the `#c` signature every caller derives from.
 
-//! @PLN24 arc A — the C signature a `#c` binding declares, and the one place it
-//! is understood.
+//! The C signature a `#c` binding declares, and the one place it is understood.
 //!
 //! ```loft
 //! pub fn status(conn: integer) -> integer;   #c "PQstatus" "int(void*)"
 //! ```
 //!
-//! **The declaration is the sole authority on the C signature.** That is not a
-//! style choice — it is what the architecture probe left standing
-//! (`tests/fixtures/c_abi/`). Pointed at deliberately wrong signatures, the
-//! runtime caller did not fail: an arity-1 symbol called through an arity-3
-//! trampoline returned the right answer (extra register arguments are ignored),
-//! and a variadic function through a non-variadic one returned the right answer
-//! too, by luck. There is no runtime signal to reconcile a second source of
-//! truth against, so the check is here, at compile time, or nowhere.
+//! **The declaration is the sole authority on the C signature.** At the C ABI
+//! (`tests/fixtures/c_abi/`), calling a symbol through a mismatched signature
+//! has no runtime failure mode: an arity-1 symbol called through an arity-3
+//! trampoline ignores extra register arguments, and a variadic function called
+//! through a non-variadic prototype can return a plausible value by luck. With
+//! no runtime signal to reconcile against, the signature check happens here at
+//! compile time.
 //!
 //! The Rust path (`#native`) is authoritative in the other direction — the
 //! `#[loft_native]` macro reads the real Rust signature and generates a marshal
 //! bridge, so the loft declaration can be loose. A `#c` library contains no
-//! Rust and there is nothing to read; that absence is the whole reason this
-//! module exists.
+//! Rust metadata to read.
 //!
 //! Every consumer — the interpreter's trampoline choice, the `--native`
-//! `extern "C"` emission, and each target arc E adds — derives its call from
+//! `extern "C"` emission, and the wasm shim targets — derives its call from
 //! [`CSignature::parse`] and never re-derives widths from the loft types. The
 //! loft types cannot express them: `integer` is i64 whatever the C function
 //! takes.
-//!
-//! Nothing calls a `#c` function yet (arc A lands inert). This module parses,
-//! checks, and reports.
 
 use crate::data::{Data, Type};
 
@@ -54,9 +48,8 @@ pub struct CTarget {
 }
 
 impl CTarget {
-    /// The target loft is compiling for. Host-derived: `#c` is native-only, and
-    /// the cross-compiled targets (wasm) have no C ABI to bind to at all — that
-    /// is arc E's subject, not a width question.
+    /// The native host target loft is compiling for; cross-compiled wasm targets
+    /// use [`CTarget::wasm32`] instead.
     #[must_use]
     pub fn host() -> CTarget {
         CTarget {
@@ -77,35 +70,16 @@ impl CTarget {
     }
 }
 
-/// The highest arity a `#c` binding can have, on **either** backend.
+/// The highest C-slot arity a `#c` binding can have, on **either** backend.
 ///
 /// The interpreter calls through a fixed ladder of per-arity trampolines
-/// (`c_call`), and the ceiling is a fact about the CONTRACT rather than about
-/// that caller — the declaration is checked against it, so it lives with the
-/// signature and is readable on every build, including the ones with no C
-/// caller compiled in at all.
+/// (`c_call`), and `--native` enforces the same limit at declaration time so a
+/// binding that compiles on `--native` also runs under the interpreter and
+/// `loft debug`. Past 32 C slots, wrap the symbol in an ANSI-C shim.
 ///
-/// @PLN128 arc C — **32, and it binds both backends.** It was 12, enforced on
-/// the interpreter only, which made `#c` two different languages: a 13-slot
-/// binding compiled under `--native`, shipped, and failed for whoever
-/// interpreted it — including `loft debug`, which IS the interpreter. The
-/// author never saw it; the cost landed entirely on a downstream consumer who
-/// had not written the declaration.
-///
-/// Unifying downward would have narrowed what compiles today, so the ceiling
-/// was raised to meet `--native` instead: extending the ladder is loosening,
-/// which COMPATIBILITY.md permits unconditionally, and it leaves the tightening
-/// half theoretical rather than practical.
-///
-/// **Why 32.** A ladder cannot be unbounded, so the stopping point is chosen
-/// rather than accidental, and past it an ANSI-C shim is the honest answer.
-///
-/// The number was originally sized off "`dgemm_`'s 13 by-reference arguments
-/// cost two slots each, so it needs 26" — which arc D corrected. A `vector`
-/// carries a count only where the C signature has one ([`plan`]), and a Fortran
-/// routine takes none, so `dgemm_` costs **13**. Even LAPACK's 20+-argument
-/// drivers now fit. The margin is far wider than the ceiling was chosen for,
-/// which is a good position to be in and not a reason to move it.
+/// Because a `vector` carries a count only where the C signature has one
+/// ([`plan`]), Fortran routines with bare pointers take one slot per argument
+/// (`dgemm_` takes 13, and 20+-argument LAPACK drivers fit within 32).
 ///
 /// @C106 — the one ceiling both backends share.
 pub const MAX_C_ARITY: usize = 32;
@@ -130,19 +104,19 @@ pub enum CType {
     /// `--native` extern emission, which has to write a real Rust type.
     ///
     /// `elem` is the pointee resolved to the value C reads at each stride, and
-    /// it is what a `vector` argument is checked against (@PLN128 arc E). It is
-    /// `None` for `void*`, for a pointer to a pointer, and for any spelling
-    /// this binding does not resolve — all of which mean **opaque**: the author
-    /// is asserting the bytes, which is how `write(2)` takes a `vector<u8>`.
+    /// it is what a `vector` argument is checked against. It is `None` for
+    /// `void*`, for a pointer to a pointer, and for any spelling this binding
+    /// does not resolve — all of which mean **opaque**: the author is asserting
+    /// the bytes, which is how `write(2)` takes a `vector<u8>`.
     Pointer {
         konst: bool,
         pointee: String,
         elem: Option<CElement>,
     },
-    /// Parsed so it can be REFUSED with a useful message. A float argument
-    /// travels in an SSE register, not the integer registers the caller uses —
-    /// a different register file, so no amount of casting reaches it. The C
-    /// side wraps it in a shim that takes the bit pattern as an integer.
+    /// A C `float` or `double`: valid as a return type, and parsed in parameter
+    /// position so `boundary_refusals` can direct the author to a pointer-taking
+    /// ANSI-C shim (the interpreter's caller passes arguments only in integer
+    /// registers, not SSE registers).
     Float {
         bits: u8,
     },
@@ -150,21 +124,15 @@ pub enum CType {
 
 /// One element of an array, as the byte image both sides must agree on.
 ///
-/// @PLN128 arc E — a `vector` reaches C as a pointer into loft's OWN element
-/// bytes, with no conversion anywhere: `dispatch` hands over the store address
-/// and the `--native` emission passes the same one. So the loft element type
-/// and the C pointee are two spellings of a single layout, and a declaration
-/// where they disagree is a wrong program with nothing to catch it at runtime —
-/// measured against real OpenBLAS, `vector<integer>` against LAPACK's `int *`
-/// pivot array read back `8589934593, 0` where the answer is `1, 2`, and
-/// `vector<single>` against `double *` let C write 24 bytes into a 12-byte loft
-/// vector. Both on both backends, exit 0, no diagnostic.
+/// A `vector` reaches C as a pointer into loft's own element bytes, with no
+/// conversion on either backend. The loft element type and the C pointee must
+/// therefore share one layout: a width mismatch (`vector<integer>` against
+/// `int*`, or `vector<single>` against `double*`) strides at the wrong width or
+/// writes past the end of the vector with no runtime check.
 ///
-/// `bytes` is the STRIDE, which is the whole point: it is what C advances by
-/// and what decides whether a write stays inside the vector. Signedness is
-/// deliberately absent — it changes how a byte is read, never where the next
-/// one is, and `vector<u8>` against `const char *` is the ordinary byte-buffer
-/// idiom.
+/// `bytes` is the stride C advances by and what decides whether a write stays
+/// inside the vector. Signedness is absent — it changes how a byte is read,
+/// never where the next element starts, so `vector<u8>` matches `const char *`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CElement {
     /// Storage width in bytes — the stride.
@@ -182,17 +150,15 @@ impl CType {
     }
 
     /// The Rust type this C type is declared as in a generated `extern "C"`
-    /// block (@PLN24 arc C).
+    /// block.
     ///
-    /// The declared width is what makes a call correct, and the RETURN width
-    /// especially: rustc truncates a 32-bit C return at the ABI boundary, so
-    /// `as i64` then sign-extends it properly. A caller that read the same
-    /// return as a bare `u64` — which is what a signature-blind trampoline does
-    /// — turns -1 into 4294967295.
+    /// The declared width makes narrow returns sound: rustc truncates a 32-bit
+    /// C return at the ABI boundary so `as i64` sign-extends it, whereas reading
+    /// a bare `u64` turns `-1` into `4294967295`.
     ///
-    /// Every pointer is `*const c_void`, because pointers share one ABI whatever
-    /// they point at. The parser keeps the pointee spelling for diagnostics; the
-    /// emission does not need it, which is one prediction the build corrected.
+    /// Every pointer is `*const c_void`, because all data pointers share one ABI;
+    /// the parser keeps the pointee spelling for diagnostics and vector-element
+    /// checks.
     #[must_use]
     pub fn rust_type(&self) -> &'static str {
         match self {
@@ -386,29 +352,14 @@ impl CSignature {
     #[must_use]
     pub fn boundary_refusals(&self) -> Vec<String> {
         let mut out = Vec::new();
-        // @PLN128 arc B — these used to prescribe "a shim taking the bit
-        // pattern as an integer", which loft CANNOT EXPRESS: there is no
-        // float→bits conversion, and `x as integer` is a VALUE cast (2.5 → 2,
-        // measured). The advice was reachable only for a literal an author had
-        // converted by hand offline, so a real program holding a computed
-        // double was told to do something impossible.
+        // Only float PARAMETERS are refused; a float return crosses on its own
+        // arity ladder (`c_call::call_at_arity_f64` / `call_at_arity_f32`),
+        // because the return register is a single axis whereas float arguments
+        // would require `2^arity` register-file combinations.
         //
-        // The cure prescribed instead is one that works TODAY on both backends
-        // and needs no new builtin: a loft `vector<float>` already crosses as
-        // pointer-plus-count, so a 1-element vector carries a scalar double in,
-        // and C's writes through a `double*` are visible to loft on return
-        // (the write-back property the numeric stack is built on). Verified end
-        // to end before this text was written.
-        // @PLN128 arc E — a float RETURN is no longer refused. The two halves
-        // are not one problem, which is the mistake this plan made when it
-        // settled them together: an ARGUMENT would need a trampoline per subset
-        // of positions that are float (`2^arity`, impossible), while the return
-        // is a single axis and costs one more expansion of the same arity list.
-        // Refusing it cost the level-1 BLAS *functions* — `ddot_`, `dnrm2_`,
-        // `dasum_` — and every LAPACK auxiliary that answers a number, and the
-        // cure it named was an ANSI-C shim per routine: a C toolchain in the
-        // build of every numeric package, to work around a boundary that can
-        // just be correct. See `c_call::call_at_arity_f64`.
+        // The diagnostic prescribes passing by pointer through a 1-element
+        // `vector<float>` (not bit-casting to `integer`, since `x as integer`
+        // truncates the numeric value rather than reinterpreting IEEE bits).
         for (i, p) in self.params.iter().enumerate() {
             if let CType::Float { bits } = p {
                 out.push(format!(
@@ -502,18 +453,11 @@ fn position_mismatches(
                 }) = sig.params.get(c)
                     && *want != img
                 {
-                    // @PLN128 arc E — the pointer is right and the ELEMENT is
-                    // wrong, which is the one mismatch that produces a running
-                    // program with wrong numbers in it. The author is reading a
-                    // C header and a loft declaration side by side, so name
-                    // both sides; the fix is always to change one of them.
-                    //
-                    // The two failures are NOT the same failure and the message
-                    // must not merge them: a width disagreement walks off the
-                    // end of the vector, while a same-width class disagreement
-                    // stays inside it and only reads every value as a different
-                    // number. Claiming an overrun that cannot happen is how a
-                    // diagnostic teaches the wrong model.
+                    // The pointer is right and the ELEMENT is wrong, which is
+                    // the mismatch that produces a running program with wrong
+                    // numbers. Keep same-width class mismatches (integer vs
+                    // float) distinct from width mismatches, since only a width
+                    // disagreement strides past the end of the vector.
                     let consequence = if want.bytes == img.bytes {
                         format!(
                             "the same width read as {}, so every element arrives as a different \
@@ -571,14 +515,12 @@ fn parse_type(src: &str, target: CTarget) -> Result<CType, String> {
         }
         // The pointer ITSELF is one machine word whatever it points at, so the
         // spelling is kept verbatim for the diagnostic and the `--native`
-        // extern. What the pointee resolves to matters for exactly one
-        // question — whether a loft `vector`'s elements are the same layout
-        // (@PLN128 arc E) — and that resolution belongs here, where the target
-        // that decides C's widths is still in hand. A spelling this binding
-        // does not know (`struct foo`, a function pointer, `const char *const`)
-        // stays `None`, which reads as opaque rather than as a refusal: the
-        // pointee is diagnostics-only for every other purpose, and refusing on
-        // it would break `write(2)`'s `const void*`.
+        // extern. What the pointee resolves to matters only when checking
+        // whether a loft `vector`'s elements share its layout, and that
+        // resolution belongs here while `target`'s widths are in hand. An
+        // unresolved spelling (`struct foo`, a function pointer, `const char *const`)
+        // stays `None` (opaque) rather than failing, so `write(2)`'s `const void*`
+        // and opaque C struct pointers remain bindable.
         return Ok(CType::Pointer {
             konst,
             elem: parse_type(pointee, target)
@@ -681,7 +623,7 @@ fn parse_type(src: &str, target: CTarget) -> Result<CType, String> {
         },
         "float" => CType::Float { bits: 32 },
         "double" => CType::Float { bits: 64 },
-        // @PLN217 — `loft_width.h`'s names: the build's width, 32 bits under `--width 32`.
+        // `loft_width.h` type names follow the active build width (32 bits under `--width 32`).
         "loft_int" => CType::Int {
             bits: if crate::keys::width32_all() { 32 } else { 64 },
             signed: true,
@@ -728,7 +670,7 @@ pub enum LoftCShape {
     /// It carries the element's byte image because the pointer alone is not the
     /// contract: C strides by the POINTEE's width, so a pointee that disagrees
     /// with the loft element reads the wrong values and, when C writes,
-    /// straight past the end of the vector (@PLN128 arc E).
+    /// straight past the end of the vector.
     Vector(CElement),
     /// Cannot cross.
     Refused(&'static str),
@@ -752,13 +694,9 @@ pub enum CArg {
     VectorPtrCount,
     /// A vector as a **bare** element pointer, with no count.
     ///
-    /// @PLN128 arc D — the Fortran shape, and the reason this enum exists.
-    /// Every BLAS/LAPACK argument is a bare pointer: the routine learns the
-    /// length from a separate `n` argument, or does not need one because the
-    /// argument is a by-reference scalar. Measured before it was built: bound
-    /// with a count, `dgemm_`-shaped symbols are unreachable — the honest
-    /// signature is refused for arity and the shape loft accepted passed each
-    /// count where the callee expected the next pointer, which SIGSEGV'd.
+    /// Used when the C signature has no trailing integer slot for a length —
+    /// notably Fortran/BLAS/LAPACK routines, where every argument is a bare
+    /// pointer and lengths pass through separate `n` parameters.
     VectorPtr,
 }
 
@@ -880,9 +818,9 @@ pub fn plan_for(params: &[Type], sig: &CSignature, direct: bool) -> Result<Vec<C
 /// The realisations one loft parameter admits at C position `c`, in the order
 /// the reconstruction prefers them.
 ///
-/// `VectorPtrCount` is offered first so that a declaration which fits both ways
-/// — which the uniqueness argument above says cannot happen — would still read
-/// as it did before the bare-pointer form existed.
+/// `VectorPtrCount` is offered first so that if a declaration fit both ways
+/// — which the uniqueness proof on [`plan`] rules out — reconstruction would
+/// prefer the counted form deterministically.
 fn options(shape: &LoftCShape, sig: &CSignature, c: usize) -> Vec<CArg> {
     let at = |i: usize| sig.params.get(i);
     let is_ptr = |i: usize| matches!(at(i), Some(CType::Pointer { .. }));
@@ -946,9 +884,9 @@ pub fn shape_of(t: &Type) -> LoftCShape {
             LoftCShape::Scalar
         }
         Type::Text(_) => LoftCShape::Pointer,
-        // @PLN128 arc E — a vector crosses as loft's own element bytes, so the
-        // ELEMENT decides whether it crosses at all. The two shapes refused
-        // here look like C scalars and are not: see [`CElement::of_loft`].
+        // A vector crosses as loft's own element bytes, so the ELEMENT decides
+        // whether it crosses at all. The two shapes refused here look like C
+        // scalars and are not: see [`CElement::of_loft`].
         Type::Vector(elem, _) => match CElement::of_loft(elem) {
             Some(img) => LoftCShape::Vector(img),
             None if matches!(**elem, Type::Text(_)) => LoftCShape::Refused(
@@ -974,23 +912,19 @@ pub fn shape_of(t: &Type) -> LoftCShape {
                  `single` — or a record of such fields, against `void*`",
             ),
         },
-        // @PLN24 — `#c` is the declared edge of loft's no-runtime-errors rule,
-        // and this is where that becomes a compile error instead of a promise.
-        // A nullable value has no C representation: the sentinels are ordinary
-        // numbers over there (`i64::MIN` is a number, `NULL` is a crash), so a
-        // null crossing the boundary is either silent corruption or a fault C
-        // takes. Discharging it on the loft side (`?? 0`, `x?`, `match`) keeps
-        // the guarantee where loft can actually keep it.
+        // `#c` is the declared edge of loft's no-runtime-errors rule, and here
+        // that becomes a compile error. A nullable value has no C representation:
+        // the sentinels are ordinary numbers in C (`i64::MIN` is a number, `NULL`
+        // is a fault), so discharging null on the loft side (`?? 0`, `x?`, `match`)
+        // keeps the guarantee where loft can enforce it.
         Type::Optional(_) => LoftCShape::Refused(
             "a nullable value cannot cross into C — C has no null model, so the sentinel would \
              arrive as an ordinary number or a fault. Discharge it first (`?? 0`, `x?`, or a \
              `match`) and declare the parameter non-null",
         ),
-        // @PLN128 arc B — by POINTER, not by bit pattern. loft has no
-        // float→bits conversion, so the bit-pattern advice this used to give
-        // named a cure no program could write; the pointer form is the one the
-        // numeric stack already uses (`daxpy` writes its result through
-        // `double*`) and it works on both backends today.
+        // Direct the author to pass floats by pointer (`vector<float>`), since
+        // loft has no float-to-bits conversion and `vector<float>` crosses with
+        // write-back on both backends.
         Type::Float | Type::Single => LoftCShape::Refused(
             "a float cannot cross directly — it travels in an SSE register the caller does not \
              touch. Pass it by POINTER through an ANSI-C shim: a 1-element `vector<float>` \
@@ -1119,12 +1053,12 @@ pub fn check_for(
                 "the loft declaration returns `{}` but the C signature returns `void`",
                 data.display_type_name(ret)
             )),
-            // @PLN128 arc E — the float pair, ahead of every shape-based arm,
-            // because `shape_of` answers for the ARGUMENT direction (where a
-            // float genuinely cannot cross) and the return is not symmetric.
-            // Held to the exact pair rather than widened: a C `float` leaves a
-            // SINGLE in the return register, and reading those bits as a double
-            // is a denormal, not the number.
+            // The float pair sits ahead of every shape-based arm, because
+            // `shape_of` answers for the ARGUMENT direction (where a float
+            // cannot cross) and the return is not symmetric. Held to the exact
+            // pair rather than widened: a C `float` leaves a SINGLE in the
+            // return register, and reading those bits as a double is a denormal,
+            // not the number.
             (CType::Float { bits: 64 }, _) if matches!(ret.base(), Type::Float) => {}
             (CType::Float { bits: 32 }, _) if matches!(ret.base(), Type::Single) => {}
             (CType::Float { bits }, _) => errs.push(format!(
@@ -1150,8 +1084,8 @@ pub fn check_for(
             // (POSIX spells both `char *`), so guessing from the signature would
             // free static memory on a wrong guess — the failure that cannot be
             // recovered from. Borrowed is therefore the only default, and a
-            // caller-frees function goes through the plan's shim, which is what
-            // the shims are for. Stated at the boundary in PACKAGES_C_BINDING.md.
+            // caller-frees function goes through an ANSI-C shim. Stated at the
+            // boundary in PACKAGES_C_BINDING.md.
             (CType::Pointer { pointee, .. }, LoftCShape::Pointer) if pointee.ends_with("char") => {}
             // A text return from a pointer that is not spelled `char *`. The
             // declaration is the sole authority here, so it has to SAY it means a
@@ -1406,8 +1340,8 @@ mod tests {
     }
 
     /// A float ARGUMENT is a good C type and a bad binding, so it parses and is
-    /// then refused with the cure. The RETURN is neither (@PLN128 arc E): the
-    /// register class is one axis there, so it crosses.
+    /// then refused with the cure. The RETURN crosses directly because the
+    /// register class is a single axis there.
     #[test]
     fn a_float_argument_is_refused_with_the_cure_and_a_float_return_is_not() {
         let refusals = sig("double(double)").boundary_refusals();
@@ -1443,10 +1377,9 @@ mod tests {
             plan(&ints, &sig("long(const long*, long)")).unwrap(),
             vec![CArg::VectorPtrCount]
         );
-        // ...and a BARE pointer where it does not (@PLN128 arc D). This is what
-        // makes a Fortran routine bindable: `dgemm_` takes thirteen bare
-        // pointers, so a vector that always cost two slots could not reach it
-        // at any arity ceiling.
+        // ...and a BARE pointer where it does not. This is what makes a Fortran
+        // routine bindable: `dgemm_` takes thirteen bare pointers, so a vector
+        // that always cost two slots could not reach it at any arity ceiling.
         let unexpected = check(&data(), &sig("long(const long*)"), &ints, &ret, false);
         assert!(unexpected.is_empty(), "{unexpected:?}");
         assert_eq!(
@@ -1465,8 +1398,7 @@ mod tests {
         assert!(errs[0].contains("between 1 and 2"), "{}", errs[0]);
     }
 
-    /// The `dgemm_` argument list, which is the case the plan is sized around:
-    /// thirteen by-reference arguments, thirteen C slots.
+    /// The `dgemm_` argument list: thirteen by-reference arguments, thirteen C slots.
     #[test]
     fn a_fortran_argument_list_costs_one_slot_per_argument() {
         let params = vec![

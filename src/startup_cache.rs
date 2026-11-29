@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I86 — Startup cache & embedded stdlib
 
-//! @PLN11 arc D / D2b — opt-in stdlib startup cache wiring.
+//! Opt-in stdlib and whole-program startup cache wiring.
 //!
 //! On a **warm** run (the `LOFT_STDLIB_CACHE` env var set and a valid bundle on
 //! disk), [`warm_load_stdlib`] mmaps the precompiled stdlib bundle — the native
 //! [`crate::data::Data`] **and** its database type schema — into the parser,
-//! skipping the parse of `default/` entirely (~12× faster, see § arc D probe).
+//! skipping the parse of `default/` entirely (~12× faster).
 //! On a **cold** run, [`save_stdlib_cache`] writes that bundle after the parse.
 //!
 //! The cache file is keyed by [`crate::cache::stdlib_cache_key`] (stdlib
@@ -87,7 +87,7 @@ pub fn save_stdlib_cache(p: &Parser, default_dir: &str) {
 #[cfg(not(feature = "mmap"))]
 pub fn save_stdlib_cache(_p: &Parser, _default_dir: &str) {}
 
-// ─── whole-program cache (arc E) ─────────────────────────────────────────────
+// ─── whole-program cache ─────────────────────────────────────────────────────
 //
 // The stdlib cache above caches `default/` only; the whole-program cache caches
 // the ENTIRE post-parse program (stdlib + the script's lazily-loaded libs + the
@@ -681,7 +681,7 @@ pub fn warm_load_program(
 }
 
 /// Each `[library] native` registration's library path, deduplicated in registration order, or
-/// why one no longer resolves (a warm miss: the cold parse would resolve it again).
+/// an error when any registration fails to resolve (a warm-cache miss: cold parse runs instead).
 #[cfg(feature = "mmap")]
 fn resolve_native_libs(regs: &[(String, String)]) -> Result<Vec<String>, String> {
     let mut libs = Vec::new();
@@ -731,10 +731,10 @@ fn replay_parse_state(
 /// stdlib's own files (the `stdk` line pins them).
 #[cfg(feature = "mmap")]
 fn hashed_sources(p: &Parser, default_dir: &str) -> Vec<String> {
-    // The manifests decided which sources those were: a `[dependencies]` line removed or
-    // repointed at a path that no longer resolves leaves every parsed source unchanged, and a
-    // warm load would answer for a program that no longer compiles.  Each source's nearest
-    // `loft.toml` is hashed beside it, so editing one is a miss.
+    // Manifests decide which sources belong to the program: editing `[dependencies]`
+    // can make a program fail to resolve while leaving every already-parsed source file
+    // unchanged.  Hash each source's nearest `loft.toml` beside it so editing a manifest
+    // invalidates the cached bundle.
     let manifests: Vec<String> = p
         .parsed_sources
         .iter()

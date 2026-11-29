@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// gridmesh C1 — the chunk-driven SegMesh `crystal_segments_aged` must
-// produce the SAME SET of segments as the legacy float `CrystalMesh` build
-// (`crystal_segments_aged_legacy`).  Chunking only REORDERS segments
-// (grouped by chunk vs placement order), and SegMesh narrows coords to
-// `single`, so the comparison is order-independent and at single precision:
-// equal segment count + equal commutative checksums (sum and sum-of-squares
-// of a per-segment mixed value with coords quantised at f32 resolution).
+// Chunk-driven `SegMesh` (`crystal_segments_aged`) must produce the same
+// set of segments as the unchunked float `CrystalMesh` reference builder
+// (`crystal_segments_aged_legacy`).  Chunking reorders segments by chunk and
+// `SegMesh` stores `single` coordinates, so equivalence is checked
+// order-independently at f32 precision (segment count + commutative checksums).
 
 use audience_crystal::*;
 use gridmesh::*;
@@ -22,7 +20,7 @@ fn build_block(side: integer) -> CellSnap {
   CellSnap{xs: bxs, ys: bys, colors: bcs}
 }
 
-// quantise a coord at f32 resolution (so legacy f64 and new f32 agree).
+// Quantise a coordinate at f32 resolution so f64 and f32 builds agree.
 fn qcoord(v: float) -> integer { ((v as single) as float * 1000.0) as integer }
 
 fn segvalue(kind: integer, color: integer, cell_ix: integer,

@@ -588,11 +588,11 @@ impl Scopes<'_> {
     /// Give every arm tail that is a bare call MINTING a record a `__lift_N` temp of its own —
     /// `{ __lift_N = <call>; __lift_N }`, declared at `home` — and collect the temps in `out`.
     ///
-    /// For a join whose binding [`Self::lift_join_arm_tails`] has just turned into a borrow: the
-    /// binding no longer releases what an arm hands it, so a store only that arm made needs an
-    /// owner on its own path.  The temp is that owner, null on every path that took another
-    /// arm.  An arm [`Self::arm_bind`] already lifted ends in its temp, and an arm the parser
-    /// already gave an owner ends in that owner's `__ref_N`, so neither is a bare call here.
+    /// For a join whose binding [`Self::lift_join_arm_tails`] marks as a borrow: the binding
+    /// does not release what an arm hands it, so a store minted solely on one arm needs an
+    /// owner on that arm's path.  The `__lift_N` temp owns it and stays null on every other
+    /// arm.  Arms already lifted by [`Self::arm_bind`] or given a `__ref_N` owner by the
+    /// parser end in their temp rather than a bare call.
     fn lift_owned_call_tails(
         &mut self,
         node: &mut Value,
@@ -1059,22 +1059,10 @@ impl Scopes<'_> {
                     Deps::frame1(base)
                 }
             }
-            // @PLN155 phase 2 — **this is the site the split was built for.**  The comment
-            // below describes hand-compensating for a fallback that is now its own verdict:
-            // `Unknown` IS "the `CallRef` arm could not name a base", so this arm no longer
-            // has to infer that from `Owned` and ask the callee to find out.  Kept joined for
-            // now because separating them CHANGES what is emitted, and that is phase 2b with
-            // its own measurement — but this is the first reader to separate.
+            // Under `LOFT_OWN_DECLINES=witness`, decline on `Unknown`; off by default because
+            // the `Owned | Unknown` arm below inspects the callee directly when the `CallRef`
+            // summary cannot name a base, and skipping that inspection drops required lifts.
             crate::use_analysis::Own::Unknown if crate::keys::own_declines("witness") => {
-                // @PLN155 phase 2b — DECLINE, and **it is REFUTED.**  The reasoning was that
-                // the arm below infers "the summary could not name a base" from an `Owned` it
-                // does not trust and asks the callee to find out, so `Unknown` saying it
-                // outright makes the inference unnecessary.  Measured: it is a WRONG VALUE on
-                // both backends (guard 1335 — `rr.x` reads 99 where the mapper must give 81),
-                // plus guard 1323 on the interpreter.  The arm's hand-compensation is not a
-                // workaround for the fail-open, it is the mechanism that makes this site
-                // right, and declining removes it.  Phase 2a called this "the first reader to
-                // separate"; the measurement says otherwise, which is why it was measured.
                 return None;
             }
             crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown => {

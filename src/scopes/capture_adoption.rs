@@ -590,12 +590,10 @@ fn strip_borrowed_displaced_releases(
 
 /// `@FR-L-CapOne` for the HOOKS — a record that BORROWS a capture runs no drop over it.
 ///
-/// The record's drop cascade was synthesized at parse time, before this pass decided which
-/// record keeps a shared store, so it walks every capture slot.  Two closures over one
-/// store then ran the captured elements' hooks once each (loft#1606).  The free-side
-/// half reads the borrowed marker `mark_capture_borrowed` writes; this is the hook-side
-/// half: every walk the record's cascade (and its Except variant) guards on that slot's
-/// `OpGetDbRef(self, offset)` is removed.
+/// Parse-time cascade synthesis walks every capture slot; once capture adoption marks a
+/// shared slot as borrowed (`mark_capture_borrowed` handles the free side), strip every
+/// drop walk guarded on that slot's `OpGetDbRef(self, offset)` from the record's cascade
+/// and its `Except` variant so shared captures drop at most once (loft#1606).
 fn strip_borrowed_capture_walk(
     data: &mut Data,
     database: &crate::database::Stores,
@@ -730,13 +728,10 @@ pub(super) fn free_record_in_omitting_arms(
                 return;
             }
             let mut held = std::mem::replace(leaf, Value::Null);
-            // WIDEN before wrapping.  The arm that omits the record is, in the common shape,
-            // the one holding a NON-capturing lambda — a bare `Value::Int` def-number.  Placing
-            // it inside an `Insert` makes the `Insert` the value the return hoist reads, and the
-            // block-result path that used to complete the fn-ref pair no longer sees the bare
-            // spelling underneath, so native emitted `let __ret_tail: (u32, DbRef) = 741_i64`.
-            // One notion, two spellings, and this rewrite must hand on the complete one
-            // (loft#1469's widening, applied here because this site creates the position).
+            // Widen before wrapping: an arm that omits the record commonly holds a
+            // non-capturing lambda as a bare `Value::Int` def-number.  Wrapping it in an
+            // `Insert` hides the bare `Int` from the block-result fn-ref pair completion, so
+            // widen it to the complete fn-ref representation here first (loft#1469).
             crate::parser::widen_bare_fn_ref(&mut held, tp);
             let mut ops = release.to_vec();
             ops.push(held);
@@ -1691,16 +1686,12 @@ pub(super) fn record_adopts_capture(
     record: u32,
     a: usize,
 ) -> bool {
-    // A `__cell_<T>` is minted FOR this closure (plan-22 boxes a mutated scalar /
-    // text capture into one), so the record is its only possible owner however the
-    // original binding was reached — including from a parameter.
-    //
-    // ...as long as it was minted for a binding THIS frame has.  A lambda nested in a lambda
-    // RELAYS the capture outward: the enclosing lambda holds no binding of the name at all and
-    // reads the handle out of its own closure record, so the record it builds is a second
-    // pointer at a cell that belongs further out.  Adopting it freed the cell when the
-    // enclosing lambda returned — on its FIRST call, so the second one read a released store
-    // (loft#1236).
+    // A `__cell_<T>` boxes a mutated scalar or text capture specifically for this
+    // closure, making the record its sole owner regardless of how the original
+    // binding was reached — provided this frame actually declares that binding.
+    // A nested lambda that relays a capture outward has no local binding of that
+    // name and reads the handle from its enclosing closure record; adopting there
+    // would free an outer cell when the enclosing lambda returns (loft#1236).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).name.starts_with("__cell_")
         && function.var(&data.attr_name(record, a)) != u16::MAX
@@ -1766,10 +1757,9 @@ pub(super) fn record_adopts_capture(
             .get(&v)
             .is_some_and(|&b| !function.is_argument(b) && frame_owns_capture_store(function, b));
     }
-    // The same test as `get_free_vars`' `owns`, so the two cannot drift: empty
-    // deps means owned, and a keyed collection's self-dep is an ownership marker
-    // rather than a borrow (@P302) — asked of the local the capture NAMES, and
-    // then of whatever backs it.
+    // Match `get_free_vars`' `owns` test so the two stay aligned: empty deps means
+    // owned, and a keyed collection's self-dep is an ownership marker rather than a
+    // borrow — checked on the local the capture names and then on whatever backs it.
     frame_owns_capture_store(function, v)
 }
 
@@ -1808,7 +1798,7 @@ fn frame_owns_capture_store(function: &Function, start: u16) -> bool {
         if dep.is_empty() {
             return true;
         }
-        // A keyed collection's self-dep is an ownership marker, not a borrow (@P302).
+        // A keyed collection's self-dep is an ownership marker, not a borrow.
         if dep.len() == 1 && dep[0] == v && crate::parser::vectors::is_keyed(tp) {
             return true;
         }

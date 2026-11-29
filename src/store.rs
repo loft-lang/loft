@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I69 — Word-addressed store
 
-// @PLAN38 phase 01: this module is now `pub mod store` (was `mod store`).
-// Promoting the module surfaced clippy::pedantic lints on existing
-// public methods (panic/error doc sections, must_use, is_empty, etc.)
-// that the codebase has always tolerated as internal — fixing each one
-// is a project-wide doc sweep, out of scope here.  Allow them at the
-// module level so this PR stays focused on the durable-store API.
+// Allow pedantic clippy lints at the module level on internal store methods
+// exposed through `pub mod store`.
 // @PLN184 A1 exemption: store persistence keeps its OS calls; the daily windows-latest run proves them.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(
@@ -53,50 +49,48 @@ static A: System = System;
 const SIGNATURE: u32 = 0x53_74_6f_31;
 pub const PRIMARY: u32 = 1;
 
-/// `LOFT_NO_FREE_FOOTER=1` — `delete` leaves free PREDECESSORS to the lazy sweep, as
-/// before @PLN157 § V-v (`@FR-H-FreeFooter`); the bisect step for a store-layout fault
-/// in a delete-heavy run.  Footers are still WRITTEN (they are inert data in free space);
-/// only the backward merge is off.
+/// `LOFT_NO_FREE_FOOTER=1` — `delete` leaves free predecessors to the lazy sweep
+/// (`@FR-H-FreeFooter`); the bisect step for a store-layout fault in a delete-heavy
+/// run.  Footers are still written (inert data in free space); only backward merge is off.
 fn free_footer_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| !std::env::var("LOFT_NO_FREE_FOOTER").is_ok_and(|v| v != "0"))
 }
-/// `LOFT_NO_WILDERNESS=1` keeps the store's TAIL free block inside the free tree again, as it
-/// was before @PLN164 (`@FR-H-Wilderness`); the bisect step for a store-layout fault or a
-/// claim that hands out a live block.  Read once; each store copies it at construction, so a
-/// unit test can build one of each in a process.
 /// `LOFT_NO_SCAN_INDEX=1` — every claim the tree cannot serve walks the block chain from
-/// the store's start again (`@FR-H-ScanIndex`, [`Store::indexed_scan`]).
+/// the store's start (`@FR-H-ScanIndex`, [`Store::indexed_scan`]).
 fn scan_index_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| !std::env::var("LOFT_NO_SCAN_INDEX").is_ok_and(|v| v != "0"))
 }
 
 /// `LOFT_NO_WILD_BUMP=1` sends a claim on a store whose free tree is empty through
-/// `claim_best_fit` again instead of carving it off the wilderness directly
-/// ([`Store::bump_wild`]); the same block either way, so the bisect step for a claim the
-/// fast path got wrong.
+/// `claim_best_fit` instead of carving it off the wilderness directly
+/// ([`Store::bump_wild`]); the bisect step for a claim the fast path got wrong.
 fn wild_bump_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| !std::env::var("LOFT_NO_WILD_BUMP").is_ok_and(|v| v != "0"))
 }
 
 /// `LOFT_NO_TAIL_GROW=1` moves a record at the store's tail to a new block when it outgrows
-/// the free words behind it, as before `@FR-H-TailGrow`: the A/B for its footprint, and the
-/// bisect step for a store-layout fault.  Read once.
+/// the free words behind it instead of growing in place (`@FR-H-TailGrow`): the A/B switch
+/// for footprint and bisect step for a store-layout fault.  Read once.
 fn tail_grow_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| !std::env::var("LOFT_NO_TAIL_GROW").is_ok_and(|v| v != "0"))
 }
 
+/// `LOFT_NO_WILDERNESS=1` keeps the store's tail free block inside the free tree
+/// (`@FR-H-Wilderness`); the bisect step for a store-layout fault or a claim that hands
+/// out a live block.  Read once; each store copies it at construction, so a unit test can
+/// build one of each in a process.
 fn wilderness_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| !std::env::var("LOFT_NO_WILDERNESS").is_ok_and(|v| v != "0"))
 }
 /// `LOFT_NO_CARVE_IN_PLACE=1` makes every best-fit claim delete the node it takes and insert
-/// the remainder again, as before `@FR-H-Carve`; the bisect step for a store-layout fault or a
-/// claim that hands out a live block.  Read once; each store copies it at construction, so a
-/// unit test can build one of each in a process.
+/// the remainder rather than carving in place (`@FR-H-Carve`); the bisect step for a
+/// store-layout fault or a claim that hands out a live block.  Read once; each store copies
+/// it at construction, so a unit test can build one of each in a process.
 fn carve_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| !std::env::var("LOFT_NO_CARVE_IN_PLACE").is_ok_and(|v| v != "0"))
@@ -136,9 +130,9 @@ const PARK_MAX_WORDS: i32 = 16;
 const PARK_PREV: u32 = 4;
 const PARK_NEXT: u32 = 8;
 
-/// `@PLN206 P3` — a list of record numbers in the C runtime's shape (`uint32_t *placed, nplaced,
-/// placed_cap`, `#[repr(C)]`), its words in the system allocator's memory as `Claims`'.  What
-/// `Store::placed` holds.
+/// A list of record numbers in the C runtime's shape (`uint32_t *placed, nplaced,
+/// placed_cap`, `#[repr(C)]`), its words in the system allocator's memory like `Claims`.
+/// Backs `Store::placed`.
 #[repr(C)]
 struct U32List {
     items: *mut u32,
@@ -249,10 +243,9 @@ impl U32List {
 
 /// Byte offset of a record's PAYLOAD — past the 8-byte size header at word 0.
 ///
-/// A field's `position` in a struct type is an offset from HERE, so any `DbRef`
-/// used to walk a record's fields must sit at this position.  Naming it makes
-/// the difference visible between such a `DbRef` and one a caller navigated
-/// with: walking fields from a position inside a record is loft#718.
+/// Every struct field's `position` is an offset from this base, so a `DbRef`
+/// that walks a record's fields must start at `RECORD_PAYLOAD` rather than a
+/// sub-offset navigated inside the record (loft#718).
 pub const RECORD_PAYLOAD: u32 = 8;
 /// Maximum store size in words; offsets are stored as `i32` so this is the limit.
 pub const MAX_STORE_WORDS: u32 = i32::MAX as u32;
@@ -292,7 +285,7 @@ const FL_LEFT: u32 = 4;
 
 const FL_RIGHT: u32 = 8;
 
-/// @PLN157 § V-v (`@FR-H-FreeFooter`) — the node's COLOR rides bit 31 of its RIGHT link
+/// (`@FR-H-FreeFooter`) — the node's COLOR rides bit 31 of its RIGHT link
 /// (a position is a word index below `i32::MAX`, so the bit is free).  Packing it frees
 /// the last half-word of a 2-word free block for the FOOTER below.
 const FL_RED_BIT: u32 = 0x8000_0000;
@@ -344,17 +337,12 @@ pub struct StoreUsage {
     pub live_end_words: u32,
     /// Did the block walk reach the end of the store?
     ///
-    /// @PLN123 A0 — the walk stops early on a zero-size header ("malformed /
-    /// uninitialised tail"), and a store that is `free` or smaller than one
-    /// block is never walked at all.  In both cases `live_end_words` is a LOWER
-    /// bound, not the mark: it can sit below a live record the walk never
-    /// reached.  Anything that would act on the mark — above all truncating to
-    /// it — must refuse unless this is true, because shrinking to a too-low
-    /// mark cuts live data rather than free tail.
-    ///
-    /// The reporting side (`store_memory`) is happy with a lower bound; the
-    /// deciding side is not, and that difference is the whole reason this field
-    /// exists rather than being assumed.
+    /// The walk stops early on a zero-size header ("malformed / uninitialised
+    /// tail"), and a store that is free or smaller than one block is never walked
+    /// at all.  In both cases `live_end_words` is a lower bound, not the mark: it
+    /// can sit below a live record the walk never reached.  Anything that acts on
+    /// the mark (such as truncating to it) must refuse unless `walk_complete` is
+    /// true, whereas reporting (`store_memory`) accepts the lower bound.
     pub walk_complete: bool,
 }
 
@@ -369,12 +357,12 @@ impl StoreUsage {
     }
 }
 
-/// A structural change recorded on a [`Store`] while @PLN16.J edit-recording is on
+/// A structural change recorded on a [`Store`] while edit-recording is on
 /// (see `crate::database::journal`).  A `Store` method does not know its own
 /// `store_nr`, so each store buffers its own changes and `Stores` drains them into the
 /// unified `Journal`, tagging the store index.  `Insert` keeps only the position and
 /// size — the new record's bytes are read at drain (flush); `Free` snapshots `before`
-/// at delete time, since a freed block's body is repurposed instantly (probe 5a).
+/// at delete time, since a freed block's body is repurposed immediately.
 #[derive(Debug)]
 pub enum StoreChange {
     /// A record claimed at `pos` (`size` words); replayed via `claim_at` at flush.
@@ -403,10 +391,9 @@ fn tombstones_enabled() -> bool {
 /// build reads from the set and a walk to answer it would scale with the
 /// arena, not with the records in it.  Nothing iterates the set, so the
 /// representation owes no order.
-/// `@PLN206 P3` — the C runtime's `loft_bits`, field for field (`#[repr(C)]`): the words live
-/// in the system allocator's memory (`A`, as the store's buffer), which on a POSIX host is
-/// `malloc`, `realloc` and `free` — the calls the C runtime makes — so a C body working on this
-/// store keeps the set as the interpreter does.
+/// Matches the C runtime's `loft_bits` field for field (`#[repr(C)]`): the words live
+/// in the system allocator's memory (`A`, like the store's buffer), so C code working on
+/// this store manipulates the set directly alongside the interpreter.
 #[repr(C)]
 struct Claims {
     bits: *mut u64,
@@ -630,54 +617,36 @@ impl Claims {
 // A low-level heap store: the several flags (live / read_only /
 // free_protected / borrowed) are independent state bits on the same
 // allocation, not a bundle that should become an enum.
-/// `@PLN206 P3` — the fields up to `hgen` are the C runtime's `loft_store_t`, in its order and
-/// with its types (`#[repr(C)]`), so both allocators read and write one store with one meaning;
-/// `tests/store_layout.rs` compares every offset with the C struct's.  The fields after `hgen`
-/// are the interpreter's alone.
+/// The fields up to `hgen` match the C runtime's `loft_store_t` in order and types
+/// (`#[repr(C)]`), so both allocators read and write one store with one meaning;
+/// `src/store/layout.rs` checks every offset against the C struct.  Fields after `hgen`
+/// belong to the interpreter alone.
 #[repr(C)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Store {
-    /// `@PLN206 P3` — the store's words: the C runtime's `buf`.
+    /// The store's words (the C runtime's `buf`).
     // format 0 = SIGNATURE, 4 = free_space_index, 8 = record_size, 12 = content
     pub ptr: *mut u8,
     size: u32,
     /// The slot holds a store in use; `false` once it is freed (the C runtime's `live`).
     pub(crate) live: bool,
-    /// P259 — type-id of the loft type whose root record lives at
-    /// `(rec=1, pos=8)` of this store.  `u16::MAX` when unknown
-    /// (raw stores not allocated through `database_named`).
-    /// Read by `Stores::free_named` to gate the cascade-free walk on
-    /// closure records (type name starts with `__closure_`) —
-    /// see commit 4 of the P259 fix.
+    /// Type-id of the loft type whose root record lives at `(rec=1, pos=8)` of this
+    /// store (`u16::MAX` when untyped).
     ///
-    /// WRITE it through [`Store::set_known_type`], which moves the store's bytes to
-    /// the new type in the memory-ceiling accounting.  Assigning the field directly
-    /// still compiles and stays sound — the ceiling itself counts bytes, not types —
-    /// but it leaves those bytes filed under the previous type in the
-    /// [`breakdown`](crate::store_budget::breakdown) a refused growth prints, which
-    /// is the one place they have to be right.
+    /// Write through [`Store::set_known_type`], which updates the memory-ceiling
+    /// breakdown (`crate::store_budget::breakdown`) for the new type.
     pub known_type: u16,
-    /// Plan-57 Phase C: const/global stores are PINNED — `free_named` never
-    /// frees them (they live for the whole program).  Replaced the Stores
-    /// ref-count (deleted) as the only per-store free gate.
+    /// Const/global stores are PINNED — `free_named` never frees them (they live
+    /// for the whole program).
     pub pinned: bool,
-    /// SOFT lock: when `true`, only `delete` is illegal — `addr_mut`
-    /// and `claim` are still allowed.  Set by the fn-call deep-copy
-    /// bracket (`Stores::lock_store(&r)` from
-    /// `n_set_store_lock(r, true)`) to mark a caller's arg as
-    /// PROTECTED-FROM-FREE for the duration of the call, so
-    /// `OpCopyRecord`'s `0x8000` free-source branch skips the free
-    /// when the callee returned a borrowed view of an arg.  Doesn't
-    /// block scratch allocations made by the callee (e.g.
-    /// `build_hash_sorted_vec` claiming sort scratch in the hash's
-    /// own store per C60).  Cleared via `Stores::unlock_store(&r)`
-    /// from `n_set_store_lock(r, false)`.  See @P290 for the
-    /// rationale; replaced the prior origin-string discriminator.
-    /// NESTING DEPTH, not a flag: one call bracket inside another may protect the
-    /// SAME store (`b = outer(a)` whose body binds `c = inner(a)`), and a boolean
-    /// let the inner `clear` release the outer bracket's protection — after which
-    /// the outer copy's source-free would free the caller's own argument.  Depth
-    /// makes the brackets nest: protection lifts when the LAST one closes.
+    /// SOFT lock nesting depth: when non-zero, `do_copy_record` and `replace_keyed`
+    /// skip their `0x8000` source-free on a caller's argument during a call bracket,
+    /// while `addr_mut`, `claim`, and `delete` remain allowed (for example sort
+    /// scratch claimed in a hash's own store per C60, or a callee growing a
+    /// container field in place).  Incremented via `set_free_protected` and
+    /// decremented via `clear_free_protected`: tracking depth rather than a boolean
+    /// lets nested call brackets (`b = outer(a)` calling `c = inner(a)`) lift
+    /// protection only when the outermost bracket closes.
     pub free_protect_depth: u32,
     /// HARD lock: when non-zero, the store is immutable.  All `addr_mut`,
     /// `claim`, and `delete` calls panic.  Set by CONST_STORE init
@@ -723,8 +692,8 @@ pub struct Store {
     parked_heads: [u32; PARK_MAX_WORDS as usize + 1],
     /// `@FR-H-Park` — the blocks parked now.
     parked_count: u32,
-    /// @PLN126 — the word past the highest block ever claimed, carried forward by
-    /// [`Store::claim_block`]: a monotone UPPER bound on [`StoreUsage::live_end_words`]
+    /// The word past the highest block ever claimed, carried forward by
+    /// [`Store::claim_block`]: a monotone upper bound on [`StoreUsage::live_end_words`]
     /// that never costs a chain walk.  The lazy sweep's trigger reads it
     /// ([`Store::sweep_due`]).  `0` means "not established yet".
     claimed_end: u32,
@@ -732,7 +701,7 @@ pub struct Store {
     /// Populated lazily: `open()` calls `fl_rebuild()`; `new()` starts empty
     /// and the tree fills as blocks are freed.
     free_root: u32,
-    /// @PLN164 (`@FR-H-Wilderness`) — the WILDERNESS: the free block that ends at the store's
+    /// (`@FR-H-Wilderness`) — the WILDERNESS: the free block that ends at the store's
     /// end, held here instead of in the tree (0 = none, or a tail too small to track).  The
     /// tree's three entry points divert it — `fl_insert` of a block ending at `size` lands
     /// here, `fl_remove` of it clears this, and `claim_best_fit` weighs it against the best tree
@@ -825,32 +794,29 @@ pub struct Store {
     /// A test's switch: every growth MOVES the buffer and scribbles the block it leaves, as
     /// `LOFT_POISON=1` makes every store do — so a test can rely on the move it is about.
     move_on_grow: bool,
-    /// CO1.9/S28: monotonic counter incremented on every `claim`, `resize`, and `delete`.
-    /// Saved into `CoroutineFrame` at yield; compared at resume to detect store mutations
-    /// that may have invalidated `DbRef` locals held by the generator.  Always compiled in
-    /// (was debug-only before CO1.9) so the guard fires in release builds too.
+    /// Monotonic counter incremented on every `claim`, `resize`, and `delete`.
+    /// Saved into `CoroutineFrame` at yield and compared at resume (in both debug
+    /// and release builds) to detect store mutations that invalidate `DbRef` locals
+    /// held by the generator.
     pub generation: u32,
-    /// @PLN16.J — when `Some`, the structural ops (`claim` via `claim_block`, `delete`)
+    /// When `Some`, the structural ops (`claim` via `claim_block`, `delete`)
     /// append a [`StoreChange`] here for the debugger's edit journal.  `None` on every
     /// normal run, so the cold alloc paths pay one branch.  Turned on by
     /// `Stores::start_recording`, drained by `Stores::take_journal`.
     recording: Option<Vec<StoreChange>>,
-    /// Plan-57 store-identity gate (verification builds only): the allocation-site
-    /// id written by `OpStoreTag` and verified by `OpFreeRefTag`.  `0` = untagged
-    /// (no verification emitted for this store).  Catches wrong-store / cross-owner
-    /// frees that `free_named` otherwise silently no-ops.  Set/checked only when the
-    /// gated IR post-pass emits the tagged ops; inert in normal builds.
+    /// Store-identity verification tag: the allocation-site id written by
+    /// `OpStoreTag` and verified by `OpFreeRefTag` (`0` = untagged).  Catches
+    /// wrong-store / cross-owner frees when the gated IR post-pass emits tagged ops;
+    /// inert in normal builds.
     pub tag: u32,
     /// When true, this Store borrows another's buffer — `Drop` must NOT dealloc.
     borrowed: bool,
     /// Which SLOT this store occupies in `Stores` — its `store_nr`, the first field of every
     /// `DbRef` that names it.
     ///
-    /// @PLN154 phase 3.  A `Store` method does not otherwise know its own number, which is
-    /// why the edit journal buffers changes per store and lets `Stores` tag them at the
-    /// drain.  The relocation log cannot do that: a record that MOVES invalidates every
-    /// reference that named it, and a reference is `(store_nr, rec, pos)` — so the number
-    /// has to travel with the move, not be attached at a later drain.
+    /// A `Store` method does not otherwise know its own number: the edit journal buffers
+    /// changes per store and lets `Stores` tag them at drain, whereas the relocation log
+    /// needs `(store_nr, rec, pos)` immediately when a record moves.
     ///
     /// `u16::MAX` until the slot goes live.
     pub store_nr: u16,
@@ -859,8 +825,8 @@ pub struct Store {
     /// adopted worker store's free on the main thread included (`Store::trace_name`).
     #[cfg(feature = "op-census")]
     pub trace_worker: u32,
-    /// `@PLN226` — the instruments of the context the store belongs to
-    /// (`store_census::Tap`), set when a `Stores` makes it live or adopts it; `None` before.
+    /// The instruments of the context the store belongs to (`store_census::Tap`), set when
+    /// a `Stores` makes it live or adopts it; `None` before.
     #[cfg(feature = "op-census")]
     pub(crate) tap: Option<std::sync::Arc<crate::store_census::Tap>>,
     /// Bytecode position that allocated this store (via OpDatabase).
@@ -872,12 +838,9 @@ pub struct Store {
     /// Bytecode position of the last significant operation on this store
     /// (OpCopyRecord, OpFreeRef skip, ref_count change, etc.).
     pub last_op_at: u32,
-    /// Plan-22 02d-vii follow-up — identifier of the call site that
-    /// most recently locked this store.  Empty when the store is
-    /// unlocked or was locked without an origin (legacy callers).
-    /// Surfaced in panic messages from `addr_mut` / `claim` / `delete`
-    /// so a "Write to read-only store" failure points directly at the
-    /// locker rather than requiring `LOFT_LOG=locks` to re-trace.
+    /// Identifier of the call site that most recently locked this store (empty when
+    /// unlocked).  Surfaced in panic messages from `addr_mut` / `claim` / `delete`
+    /// so a "Write to read-only store" failure names the locker directly.
     pub lock_origin: std::borrow::Cow<'static, str>,
     /// @C148 — what `record#errors` reads: the errors of the `Type.parse(…)` call that built this
     /// store's root — the text read or the `JsonValue` walk, one element per value that did
@@ -890,15 +853,12 @@ pub struct Store {
     /// It is what tells a copy of the WHOLE parsed value, which carries the errors, from a
     /// copy of its first field, which shares the root's address and carries none.
     pub(crate) parse_type: u16,
-    /// @PLN154 — the stack shadow: one tag word per store byte, `0` meaning nothing has
-    /// written it.
+    /// The stack shadow: one tag word per store byte, `0` meaning nothing has written it.
     ///
-    /// Empty on every store but the interpreter's value stack, and empty there too unless
-    /// `LOFT_VERIFY_STACK` armed it — so the hook in [`addr_mut`](Self::addr_mut) is a
-    /// length load and a not-taken branch on an ordinary run.  It lives HERE, beside the
-    /// bytes it describes, because a shadow kept anywhere else has to be told about every
-    /// growth and every move by hand, and phase 0 measured 33 separate routes that write
-    /// these bytes.
+    /// Empty on every store except the interpreter's value stack when `LOFT_VERIFY_STACK`
+    /// is armed, so the hook in [`addr_mut`](Self::addr_mut) is a length load and a
+    /// not-taken branch on an ordinary run.  Kept alongside the buffer so growth and moves
+    /// update it automatically.
     init_shadow: Vec<u32>,
     /// Where a production run's DISCARDED write lands (`@FR-H-WriteLocked`): scratch that
     /// nothing reads, grown to the widest discarded write.  The store's own, so no other
@@ -907,12 +867,12 @@ pub struct Store {
     /// `LOFT_VERIFY_STACK`: the records of this store that moved during the current operator,
     /// `(old, new)` (`stack_verify::note_relocation`); its interpreter drains them after the op.
     pub(crate) relocated: Vec<(u32, u32)>,
-    /// @PLN134 — the byte offsets a radix traversal of this store read, while a measurement
-    /// records them (`radix_tree::touch_begin`); `None` otherwise.
+    /// Byte offsets read during a radix traversal of this store while test instrumentation
+    /// is active (`radix_tree::touch_begin`); `None` otherwise.
     #[cfg(test)]
     pub(crate) touched: std::cell::RefCell<Option<std::collections::BTreeSet<u32>>>,
-    /// @PLN174 — the foreign bytes this store serves under [`FOREIGN_REC`], or `None` for
-    /// every ordinary store.  Set by [`Store::make_foreign`], dropped by
+    /// The foreign bytes this store serves under [`FOREIGN_REC`], or `None` for every
+    /// ordinary store.  Set by [`Store::make_foreign`], dropped by
     /// [`Store::release_foreign`] at the handle's free.
     foreign: Option<Foreign>,
 }
@@ -929,28 +889,26 @@ impl PartialEq for Store {
     }
 }
 
-/// @PLN174 — the ONE synthetic record id a foreign store serves its bytes under.  A vector
-/// handle into a foreign store holds it in its collection slot exactly as a handle into an
+/// The single synthetic record id a foreign store serves its bytes under.  A vector
+/// handle into a foreign store holds it in its collection slot just as a handle into an
 /// ordinary store holds a claimed record's id, so `vec_header`, `length_vector`,
 /// `get_vector` and every hoisted read resolve it through the same accessors
-/// ([`Store::read`], [`Store::addr`], [`Store::valid`], [`Store::elem_base`]) — those four
-/// answer this id from the foreign base instead of the store's own bytes, and that is the
-/// whole of the variant.  Past any record an owned store can hold (`u64::from(rec) * 8`
-/// must be inside a store of at most [`MAX_STORE_WORDS`]), so it collides with nothing.
+/// ([`Store::read`], [`Store::addr`], [`Store::valid`], [`Store::elem_base`]), which
+/// answer this id from the foreign base instead of the store's own bytes.  Past any
+/// record an owned store can hold (`u64::from(rec) * 8` must be inside a store of at
+/// most [`MAX_STORE_WORDS`]), so it collides with nothing.
 pub const FOREIGN_REC: u32 = 0x7FFF_FFF0;
 
-/// @PLN174 — what keeps a foreign store's bytes alive: dropped with the LAST store that
-/// serves them — the handle, or a view cut from it that is still bound.  A host's token (a
-/// browser typed array, F7) joins here when it is served; every variant must stay
-/// `RefUnwindSafe`, because a `Store` is carried across `catch_unwind` (a `Box<dyn Any +
-/// Send>` is not, and broke a test build).
+/// What keeps a foreign store's bytes alive: dropped with the last store that serves
+/// them — the handle, or a view cut from it that is still bound.  Every variant must stay
+/// `RefUnwindSafe`, because a `Store` is carried across `catch_unwind`.
 pub enum ForeignOwner {
     /// A buffer the runtime or a library built and handed over whole.
     Bytes(Vec<u8>),
     /// A read-only mapping of a file (`file_map`).
     #[cfg(feature = "mmap")]
     Map(memmap2::Mmap),
-    /// @PLN174 F5 — a block a cdylib handed over across the C ABI
+    /// A block a cdylib handed over across the C ABI
     /// (`loft_ffi::LoftStore::foreign_vector_from_owned`): the parts of its `Vec<u8>`
     /// and the cdylib's own release, which frees the block in the allocator that made
     /// it — the host's may differ, so the runtime never rebuilds the `Vec` itself.  A
@@ -987,12 +945,11 @@ impl Drop for ForeignOwner {
 unsafe impl Send for ForeignOwner {}
 unsafe impl Sync for ForeignOwner {}
 
-/// @PLN174 F4b — a SPAN of foreign bytes and what keeps them alive: `len` elements of
-/// `elem_size` bytes at `base`.  What a producer hands [`Store::make_foreign`]
-/// (`Stores::foreign_vector` wraps its buffer or mapping), and what one foreign store
-/// hands another to serve a VIEW of its bytes ([`Store::foreign_span`]).  The owner is
-/// SHARED, so a view outlives the handle it was cut from for exactly as long as the view is
-/// bound — no count of live views, no orphaned owner, no order the program must free in.
+/// A span of foreign bytes and what keeps them alive: `len` elements of `elem_size`
+/// bytes at `base`.  Passed to [`Store::make_foreign`] (`Stores::foreign_vector` wraps
+/// its buffer or mapping), and produced by [`Store::foreign_span`] to serve a view.
+/// The owner is shared, so a view outlives the handle it was cut from for as long as
+/// the view is bound.
 #[derive(Clone)]
 pub struct ForeignSpan {
     pub base: *const u8,
@@ -1001,12 +958,11 @@ pub struct ForeignSpan {
     pub owner: std::sync::Arc<ForeignOwner>,
 }
 
-/// @PLN174 — the bytes a foreign store serves and the header contract it presents for
-/// them: `header` is the size word and the length every vector read expects at `+0` and
-/// `+4` of a vector record, in the store's own (native) byte order, and the span's `base`
-/// is where `+8` begins.  The invariant every accessor rests on: the bytes are READ-ONLY,
-/// they are described by this header, and they outlive every `DbRef` into the store — the
-/// span's owner is what makes the third hold.
+/// The bytes a foreign store serves and the header contract it presents for them:
+/// `header` is the size word and the length every vector read expects at `+0` and `+4`
+/// of a vector record, in native byte order, and the span's `base` is where `+8` begins.
+/// The bytes are read-only, described by this header, and kept alive past every `DbRef`
+/// into the store by the span's owner.
 #[derive(Clone)]
 struct Foreign {
     span: ForeignSpan,
@@ -1041,18 +997,9 @@ impl Drop for Store {
 }
 
 #[allow(dead_code)]
-/// The bytes of a store image, wherever THIS target keeps its files.
-///
-/// `std::fs` is the whole story on every native target, and the host-FS arm never runs
-/// there.  It exists for `wasm32-unknown-unknown`, which has no filesystem at all: a
-/// browser page's own tree is reachable only through the `loft_host_fs_*` bridge, so a
-/// page reading a pack it carries in `globalThis.loftBaseFS` arrives here with
-/// `std::fs` failing and the host FS holding the file.  Without it a `--html` page could
-/// not read a store at ALL — `store_load` answered `false` for every path, politely and
-/// with nothing to act on (@PLN146 F4).
 /// The length in words a written image records at bytes 4..8 (`(S-Frame)`, loft#2200), or
-/// `None` where it records none: 0 or 1 there is what a writer before the length was
-/// recorded left, and what a store in memory or bound to a file holds.
+/// `None` where it records none (0 or 1 in an in-memory or file-bound store, or an image
+/// written without a recorded word count).
 #[must_use]
 pub fn image_recorded_words(bytes: &[u8]) -> Option<u32> {
     let w = u32::from_le_bytes([*bytes.get(4)?, bytes[5], bytes[6], bytes[7]]);
@@ -1099,6 +1046,9 @@ fn clear_recorded_words(ptr: *mut u8) {
     unsafe { ptr.add(4).cast::<u32>().write_unaligned(1) };
 }
 
+/// Read the bytes of a store image from `std::fs` on native targets, falling back to
+/// `host_image_bytes` on `wasm32-unknown-unknown` (where a browser page's bundled files
+/// live behind the `loft_host_fs_*` bridge in `globalThis.loftBaseFS`).
 pub(crate) fn image_bytes(path: &str) -> Option<Vec<u8>> {
     match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
@@ -1171,16 +1121,16 @@ impl Store {
         }
     }
 
-    /// @PLN154 — arm the stack shadow on this store.
+    /// Arm the stack shadow on this store.
     ///
     /// From here on every write through [`addr_mut`](Self::addr_mut) tags the bytes it
     /// covers, a byte-for-byte move carries the tags with the bytes, and
-    /// [`shadow_written`](Self::shadow_written) can answer whether anything ever wrote a
+    /// [`shadow_state`](Self::shadow_state) can answer whether anything ever wrote a
     /// span.  Called on the interpreter's value-stack store only, and only when
     /// `LOFT_VERIFY_STACK` is set.
     ///
-    /// The store's existing bytes are tagged UNWRITTEN, which is what they are: arming
-    /// happens at `State::new`, before the first frame exists.
+    /// The store's existing bytes are tagged unwritten: arming happens at `State::new`,
+    /// before the first frame exists.
     pub fn arm_init_shadow(&mut self) {
         self.init_shadow = vec![0u32; self.size as usize * 8];
         crate::stack_verify::note_armed();
@@ -1201,7 +1151,7 @@ impl Store {
         ((kind as u32) << 8) | (idx as u32 + 1)
     }
 
-    /// Is the @PLN154 shadow armed on this store?
+    /// Return whether the stack shadow is armed on this store.
     #[inline]
     #[must_use]
     pub fn shadow_armed(&self) -> bool {
@@ -1250,20 +1200,19 @@ impl Store {
         }
     }
 
-    /// What does the shadow say about `at..at + len`?
+    /// Query the stack shadow state for `at..at + len` when read as `kind`.
     ///
-    /// The three answers are the states the plan separates.  `Unwritten` — no byte of the
-    /// span was ever written — is @PLN154 phase 1's finding, and it is the one that means
-    /// the slot has no occupant at all.  `Partial` is a slot whose occupant is NARROWER
-    /// than the read: an eval slot is stepped to eight bytes
+    /// `Unwritten` means no byte of the span was ever written (the slot has no
+    /// occupant).  `Partial` means the occupant's tag is narrower than or differs in
+    /// sub-slot width from the read without crossing the value/handle boundary — an
+    /// eval slot is stepped to eight bytes
     /// ([`aligned_stack_step`](crate::variables::aligned_stack_step)) while a `boolean`
-    /// writes one and a `character` four, so every sub-word scalar leaves padding nobody
-    /// wrote.  Whether the read's width matches the write's is phase 2's question, and
-    /// answering it here would report the language's own stepped slots on day one.
+    /// writes one and a `character` four, leaving unwritten padding.  `Mismatch` fires
+    /// when a handle crosses a scalar value in either direction, and `Stale` when a
+    /// handle names a relocated record.
     ///
-    /// A span outside the shadow answers `Written` and is counted in the summary: that is
-    /// a fault in the shadow's own plumbing rather than a finding about the program, and
-    /// reporting it as one would bury the real findings.
+    /// A span outside the shadow answers `Written` and is counted separately in the
+    /// summary rather than reported as a program finding.
     #[must_use]
     pub fn shadow_state(&self, at: usize, len: usize, kind: u16) -> crate::stack_verify::SlotState {
         use crate::stack_verify::{OPAQUE, SlotState, kind_width};
@@ -1348,12 +1297,10 @@ impl Store {
         }
     }
 
-    /// Does a live HANDLE begin at byte `at`?
+    /// Return whether a live handle begins at byte `at` in the stack shadow.
     ///
-    /// @PLN154 phase 3's scan asks exactly this and nothing else, and it asks it about every
-    /// four-byte offset in the frame — so the tag's encoding is decoded HERE, beside
-    /// [`pack_tag`](Self::pack_tag) that wrote it, rather than open-coded at the caller where
-    /// a change to the layout would leave a silently-never-matching test behind.
+    /// Decodes the tag encoding alongside [`pack_tag`](Self::pack_tag) so relocation
+    /// scans over every four-byte frame offset stay coupled to `pack_tag`.
     #[must_use]
     pub fn shadow_handle_base_at(&self, at: usize) -> bool {
         let Some(&tag) = self.init_shadow.get(at) else {
@@ -1388,13 +1335,12 @@ impl Store {
         self.size
     }
 
-    /// @P294: grow this store's backing buffer to at least `words` words,
-    /// in place — no record relocation, so any `(store_nr, rec, pos)`
-    /// `DbRef` into this store stays valid (only the raw `ptr` moves, and
-    /// every access re-derives it).  No-op when already large enough.
-    /// Used by the interpreter to extend the value-stack store (#0) on
-    /// deep call nesting, where the stack writes bypass `claim` and so
-    /// never trigger the normal growth path.
+    /// Grow this store's backing buffer to at least `words` words in place —
+    /// no record relocation, so any `(store_nr, rec, pos)` `DbRef` into this
+    /// store stays valid (only the raw `ptr` moves, and every access re-derives
+    /// it).  No-op when already large enough.  Used by the interpreter to
+    /// extend the value-stack store (#0) on deep call nesting, where stack
+    /// writes bypass `claim` and never trigger the normal growth path.
     pub fn grow_words(&mut self, words: u32) {
         self.resize_store(words);
     }
@@ -1581,18 +1527,12 @@ impl Store {
         self.no_park = !on;
     }
 
-    /// Do these leading bytes carry the store [`SIGNATURE`]?
+    /// Return whether `head` starts with the store [`SIGNATURE`].
     ///
-    /// The one place that answers it, because it is asked from two very different
-    /// distances: the startup cache holds the whole file, and a PAGED source holds
-    /// only the four bytes it range-read.  A source that opens and is not an image
-    /// used to reach neither check — `PageSource::open` validated nothing, so an empty
-    /// file, a truncated download, a directory or an HTTP 200 serving an error page
-    /// bound successfully and answered `null` for every key with the fault channel
-    /// reporting healthy (loft#994).
-    ///
-    /// Fewer than four bytes is not an image either — an empty file is the shortest
-    /// way to get here.
+    /// Shared by both the startup cache (which holds the whole file) and
+    /// `PageSource::open` (which range-reads the first four bytes), so non-store
+    /// files, truncated downloads, directories, and HTTP error bodies are rejected
+    /// before binding (loft#994).  Fewer than four bytes returns `false`.
     ///
     /// `SIGNATURE` is native-endian: an image is never read on an architecture other
     /// than the one that wrote it (the startup cache is keyed by target triple, and a
@@ -1602,12 +1542,11 @@ impl Store {
         head.len() >= 4 && u32::from_ne_bytes([head[0], head[1], head[2], head[3]]) == SIGNATURE
     }
 
-    /// @PLN11 arc E — cheap validity pre-check for a store image file: it
-    /// exists, is large enough, and starts with the store [`SIGNATURE`].  Lets
-    /// the startup cache reject a corrupt / non-store / truncated bundle and
-    /// fall back to a cold parse instead of letting [`Store::open`] panic on a
-    /// bad signature.  (`SIGNATURE` is written native-endian; a cache is never
-    /// shared across architectures — it is keyed by target triple.)
+    /// Cheap validity pre-check for a store image file: it exists, is at least
+    /// 16 bytes, and starts with [`SIGNATURE`].  Lets the startup cache reject a
+    /// corrupt, non-store, or truncated bundle and fall back to a cold parse
+    /// instead of panicking in [`Store::open`].  (`SIGNATURE` is native-endian;
+    /// the cache is keyed by target triple.)
     #[cfg(feature = "mmap")]
     #[must_use]
     pub fn is_store_file(path: &str) -> bool {
@@ -1687,14 +1626,9 @@ impl Store {
         } else {
             false
         };
-        // @PLAN38 phase 01 — `size` MUST be read AFTER the resize.  The
-        // previous code captured it from pre-resize capacity, so for a
-        // freshly-created file (`MmapStorage::open` initialises at 1 byte
-        // → resized to 8192) the Store struct received `size = 0` while
-        // the buffer was 8192 bytes.  `init()` then wrote the record-1
-        // header using the bad size → on re-open, `fl_rebuild()` walked
-        // garbage block headers and hit `block_size = 0` → infinite loop
-        // in release builds.
+        // Read `size` AFTER the resize so a freshly-created file resized to
+        // 8192 bytes records 1024 words rather than its pre-resize capacity (0),
+        // ensuring `init()` writes a valid record-1 header for `fl_rebuild()`.
         let size = (file.capacity() / 8) as u32;
         let ptr = std::ptr::addr_of!(file.as_slice()[0]).cast_mut();
         let mut store = Store {
@@ -1789,19 +1723,15 @@ impl Store {
         Ok(store)
     }
 
-    /// Load a persisted store IMAGE FILE fully into a fresh HEAP-backed store —
+    /// Load a persisted store image file fully into a fresh heap-backed store —
     /// the portable, always-available counterpart of [`open`](Store::open)
     /// (which mmaps).  The bytes are copied into an owned heap arena
-    /// (`file: None`), so the result is a normal self-contained store: it works
-    /// on **every** target (wasm has no mmap) and is **not** durable — writes
-    /// stay in memory and never touch the file.  @PLN97 arc G Phase 1
-    /// ([#522](https://github.com/loft-lang/loft/issues/522)) — the whole-file
-    /// load the wasm / browser working-set path builds on.  Refuses, with the
-    /// reason, a file it cannot read and any file that is not a whole image
-    /// ([`image_words`]: the signature, whole words, the size limit) or whose
-    /// block chain does not tile it ([`Store::validate_structure`]) — a file cut
-    /// short is one of those (loft#2200), and adopting it read zeros and
-    /// whatever followed the arena as data.
+    /// (`file: None`), so it works on **every** target (wasm has no mmap, #522)
+    /// and is **not** durable — writes stay in memory and never touch the file.
+    /// Refuses, with the reason, a file it cannot read and any file that is not
+    /// a whole image ([`image_words`]: signature, whole words, size limit) or
+    /// whose block chain does not tile it ([`Store::validate_structure`],
+    /// loft#2200).
     ///
     /// # Errors
     /// Why the file is not a store image.
@@ -1898,41 +1828,19 @@ impl Store {
         Ok(store)
     }
 
-    /// Adopt an in-memory byte buffer as a store — the slice counterpart of
-    /// [`Store::load`] (a heap copy, no mmap / no file handle, so it works on
-    /// every backend incl. wasm).  Returns `None` (a clean reject, never a
-    /// panic) on a buffer too small for the header, a wrong `SIGNATURE`, or an
-    /// over-limit size.  Used by the verified HTTP store loader
-    /// ([`crate::database::Stores::load_url_verified`], @PLN97 arc G Phase 0):
-    /// the bytes are fetched + authenticity-verified in memory and only then
-    /// adopted here, so an untrusted body never touches disk.
+    /// Return how many records are currently claimed in this store.
     ///
-    /// Unlike `load` (the trusted local path, which structurally validates only
-    /// in debug), `from_bytes` runs [`Store::validate_structure`] **always-on and
-    /// BEFORE `fl_rebuild`** (@PLN97 arc G Phase 2): a crafted buffer with a
-    /// zero-size block (the `fl_rebuild` release infinite-loop hazard) or a record
-    /// claiming a size past the arena (a heap over-read) is rejected here with
-    /// `None`, never walked.  Interior `DbRef` soundness remains the caller's
-    /// `store_verify` backstop.
-    /// @PLN14 arc G — how many records are currently CLAIMED in this store.
-    ///
-    /// The right instrument for the re-bind growth guard: the arena is pre-sized,
-    /// so its byte size stays flat whether or not orphans are released, and
-    /// measuring that proves nothing.  `claims` is the live-record set — `claim`
-    /// inserts, `delete` removes — so a session that frees its orphans keeps this
-    /// flat while one that leaks grows it once per re-bind.
+    /// Measures live records (`claim` inserts, `delete` removes) independently
+    /// of pre-sized arena capacity, so re-bind leak guards can verify orphan
+    /// cleanup directly.
     #[must_use]
     pub(crate) fn claims_count(&self) -> usize {
         self.claims.len()
     }
 
-    /// @PLN14 arc F — this store's whole arena as raw bytes, the counterpart of
-    /// [`from_bytes`](Self::from_bytes).  Used to persist the REPL's session store
-    /// into a resume image.
-    ///
-    /// The bytes are a **host-endian raw image** (@PLN97 F9), so they are only
-    /// meaningful to a build with the same layout — which is why the image that
-    /// carries them is gated on `Stores::layout_algo_hash`.
+    /// Return this store's whole arena as raw host-endian bytes — the counterpart
+    /// of [`from_bytes`](Self::from_bytes).  Only meaningful to a build with the
+    /// same layout (gated on `Stores::layout_algo_hash` or `.dschema`).
     #[must_use]
     pub(crate) fn raw_bytes(&self) -> &[u8] {
         assert!(
@@ -1942,6 +1850,13 @@ impl Store {
         unsafe { std::slice::from_raw_parts(self.ptr, self.size as usize * 8) }
     }
 
+    /// Adopt an in-memory byte buffer as a heap-backed store — the slice
+    /// counterpart of [`Store::load`] (no mmap or file handle, so it works on
+    /// every backend including wasm).  Returns `None` on a buffer too small for
+    /// the header, a wrong `SIGNATURE`, an over-limit size, or a failed
+    /// [`Store::validate_structure`] check (run before `fl_rebuild`, so zero-size
+    /// blocks and oversized record headers are rejected cleanly).  Interior
+    /// `DbRef` soundness is checked separately via `store_verify`.
     #[must_use]
     pub fn from_bytes(bytes: &[u8]) -> Option<Store> {
         Self::from_bytes_checked(bytes).ok()
@@ -2029,11 +1944,9 @@ impl Store {
             #[cfg(test)]
             touched: std::cell::RefCell::default(),
         };
-        // @PLN97 arc G Phase 2 — fail-closed structural validation of an
-        // UNTRUSTED buffer, ALWAYS-ON and BEFORE `fl_rebuild`.  A crafted
-        // 0-size block or an out-of-bounds record is rejected here (returning
-        // the reason; dropping `store` frees the arena), so `fl_rebuild` never walks
-        // garbage headers (the release infinite-loop / heap-over-read hazards).
+        // Fail-closed structural validation of an untrusted buffer, always-on and
+        // before `fl_rebuild`, so zero-size blocks and out-of-bounds record headers
+        // are rejected before walking the chain.
         store.validate_structure()?;
         store.fl_rebuild();
         // Its records arrived as an image, so `claims` is rebuilt from the chain as `load` and
@@ -2103,15 +2016,12 @@ impl Store {
         }
     }
 
-    /// @P317 debug — `LOFT_LOG=zero_claim` (or `LOFT_ZERO_CLAIM=1`) zeroes
-    /// every freshly-claimed record's payload, so a read-before-write or a
+    /// Return whether `LOFT_LOG=zero_claim` (or `LOFT_ZERO_CLAIM=1`) is enabled:
+    /// zeroes every freshly-claimed record's payload so a read-before-write or
     /// stale-`DbRef` read picks up a deterministic `0` instead of arena slack
-    /// (old record data, or the freed block's LLRB free-list pointers, which
-    /// live at offset 4 — exactly where a vector's length word sits).  This
-    /// turns NON-deterministic uninitialised-arena bugs — which valgrind
-    /// cannot see, because the arena buffer is itself validly allocated — into
-    /// deterministic, reproducible failures.  Read once (cached); zero cost
-    /// when off.  See `doc/claude/DEBUG_STORES.md` § store-ownership debugging.
+    /// (old record data or free-list pointers at offset 4).  Read once (cached);
+    /// zero cost when off.  See `doc/claude/DEBUG_STORES.md` § store-ownership
+    /// debugging.
     fn zero_claim_enabled() -> bool {
         // `@FR-H-Claim` (`@C137`) — OFF: a claim promises no value, so it writes none.  Every
         // value is written by the code that builds it (its source, else its type's default),
@@ -2257,8 +2167,8 @@ impl Store {
             if let Some(result) = self.claim_best_fit(size) {
                 #[cfg(debug_assertions)]
                 self.fl_validate();
-                // This coalesce path reuses a freed block too — zero its payload like the other
-                // claim paths (it previously returned WITHOUT `finish_claim`, leaking stale bytes).
+                // Coalesced blocks reuse freed memory too — run `finish_claim` so poison/zero
+                // claim instrumentation applies uniformly across every claim path.
                 return self.finish_claim(result);
             }
         }
@@ -2463,11 +2373,9 @@ impl Store {
     /// header shrinks, its links were already empty, and the layout is byte-for-byte the
     /// one `claim_block` would have produced, because the split rule is the same and the
     /// remainder is the only node either way.  Declines (answering `None`) for anything
-    /// that is not exactly that shape — a tree with two nodes, a single free block that is
-    /// not the tail, or a remainder too small for the tree (`MIN_FREE_TREE`, which
-    /// `fl_insert` would leave out) — so every other claim
-    /// takes the path it always took.  Measured on the drawing pass: the free-tree walks
-    /// were 9 % of the `fronds` row (@PLN157).
+    /// that is not that shape — a tree with two nodes, a single free block that is not
+    /// the tail, or a remainder too small for the tree (`MIN_FREE_TREE`, which
+    /// `fl_insert` would leave out) — so every other claim takes the general path.
     fn bump_tail(&mut self, size: u32) -> Option<u32> {
         let root = self.free_root;
         if root == 0 || self.fl_left(root) != 0 || self.fl_right(root) != 0 {
@@ -2500,10 +2408,8 @@ impl Store {
     /// free tree is empty the wilderness is the only block `claim_best_fit` could choose, so
     /// the claim is carved off its front here — the block, the split and the remainder
     /// `claim_best_fit` → `claim_block` → `fl_insert` would produce, without the tree walk
-    /// and the two calls.  Only the case where `claim_block` splits and the remainder stays
-    /// the wilderness; any other leaves the claim to the general path.  A store reset per
-    /// call (`clear_vector_release`'s root reset) claims every record here: a third of a
-    /// `split` was the allocator walking an empty tree (@PLN179 finding 021).
+    /// and the two calls.  Only handles the case where `claim_block` splits and the
+    /// remainder stays the wilderness; any other leaves the claim to the general path.
     #[inline]
     fn bump_wild(&mut self, size: u32) -> Option<u32> {
         let pos = self.wild;
@@ -2542,17 +2448,14 @@ impl Store {
             self.write(pos, 0, block_size); // positive = claimed
         }
         self.claims.insert(pos);
-        // @PLN126 — carry the high-water mark forward here, where the block becomes
-        // claimed, rather than deriving it from a chain walk when someone asks.
-        // `Store::usage` reads the header of EVERY block, which touches every page of
-        // the arena; a release call that asked it for the frontier faulted the whole
-        // store back in to decide what to drop, and measured a peak RSS of the entire
-        // file where the same build without the call held half of it.
+        // Carry the high-water mark forward where the block becomes claimed rather
+        // than walking the whole block chain in `Store::usage` (which would touch
+        // every page of the arena).
         self.claimed_end = self
             .claimed_end
             .max(pos + (self.read::<i32>(pos, 0)) as u32);
-        // @PLN16.J: record the claim while edit-recording is on.  Read the *actual*
-        // claimed size from the header (claim_block may take the whole block without
+        // Record the claim while edit-recording is on.  Read the *actual* claimed
+        // size from the header (`claim_block` may take the whole block without
         // splitting), so replay's `claim_at` reproduces the exact extent.
         if self.recording.is_some() {
             let size = (self.read::<i32>(pos, 0)) as u32;
@@ -2750,9 +2653,8 @@ impl Store {
                 };
                 // The absorbed region (old end `claim` .. new end) holds the freed block's
                 // stale bytes, and that is all it promises (`@FR-H-Claim`): a grown vector's
-                // new slots are written by the append that makes them live.  Treated exactly
-                // as a claim's payload — poisoned under `LOFT_POISON_CLAIM=1`, so a reader of a
-                // newly exposed slot fails loudly (cluster-462 was one), zeroed under
+                // new slots are written by the append that makes them live.  Treated like a
+                // claim's payload — poisoned under `LOFT_POISON_CLAIM=1` (#462), zeroed under
                 // `LOFT_ZERO_CLAIM=1`.  The old payload (words 1..claim) is preserved.
                 let (from, len) = (claim as u32 * 8, (new_size - claim) as u32 * 8);
                 if Self::poison_claim_enabled() {
@@ -2775,11 +2677,9 @@ impl Store {
         let new = self.claim(size);
         self.copy(rec, new);
         self.delete(rec);
-        // @PLN154 phase 3 — the record MOVED, so every reference that named it is stale.
-        // Recorded here rather than detected later because this is the only moment both
-        // record numbers exist: afterwards the old one is a free block like any other, and
-        // a frame slot still naming it is indistinguishable from one naming a slot that was
-        // simply reused.
+        // Record the relocation `(rec, new)` immediately while both record numbers
+        // exist: afterwards `rec` is an ordinary free block, indistinguishable from
+        // a reused slot.
         if crate::stack_verify::enabled() {
             crate::stack_verify::note_relocation(&mut self.relocated, rec, new);
         }
@@ -2799,10 +2699,9 @@ impl Store {
     /// to `req` words.  When nothing claimed follows it — `next` is the store's end, or a free
     /// block that runs to the end — and that free room is too small, the store takes its growth
     /// step and the words from `next` to the new end become one free block, which the in-place
-    /// branch of [`Store::resize`] then grows the record into.  Moving it instead claimed a
-    /// block past it and left the old one as a hole beside the new: a buffer doubling at the
-    /// tail held both rungs at every step.  The interpreter's stack store keeps the old path
-    /// (`@FR-R-StackBase`), and `LOFT_NO_TAIL_GROW=1` turns the rule off.
+    /// branch of [`Store::resize`] then grows the record into rather than relocating `rec` and
+    /// leaving a hole beside it.  Skipped on the interpreter's stack store (`@FR-R-StackBase`)
+    /// and when `LOFT_NO_TAIL_GROW=1` is set.
     fn grow_tail_for(&mut self, rec: u32, next: u32, claim: i32, req: i32) {
         if self.stack_buffer || !tail_grow_enabled() {
             return;
@@ -2830,14 +2729,12 @@ impl Store {
         self.claimed_end = self.claimed_end.max(end);
     }
 
-    /// Delete a record, this assumes that all links towards this record are already removed
-    /// @PLN157 § V-v (`@FR-H-FreeFooter`) — write a FREE block's header AND footer: `-words`
-    /// at its first word, and again in the HIGH half of its LAST word (bytes 4..8 — clear of
-    /// the tree node's fields now the color rides the RIGHT link), so [`Store::delete`] can
-    /// find a free PREDECESSOR in O(1) instead of leaving it to the O(blocks) lazy sweep.
-    /// A one-word block's footer shares its header's word.  Footers live in free space
-    /// only: a persisted image is unchanged, and an image written before footers existed is
-    /// re-footed by [`Store::fl_rebuild`] on open.
+    /// (`@FR-H-FreeFooter`) — write a free block's header AND footer: `-words` at its
+    /// first word, and again in the high half of its last word (bytes 4..8, clear of the
+    /// tree node's fields because color rides bit 31 of the right link), so
+    /// [`Store::delete`] finds a free predecessor in O(1) instead of leaving it to the
+    /// O(blocks) lazy sweep.  A one-word block's footer shares its header's word.
+    /// Footers live in free space only; [`Store::fl_rebuild`] writes them on open.
     fn set_free_header(&mut self, pos: u32, words: i32) {
         debug_assert!(words > 0, "free block of {words} words at {pos}");
         // Both writes are BLOCK metadata, not record fields: a free block has no size header
@@ -2963,23 +2860,12 @@ impl Store {
 
     pub fn delete(&mut self, rec: u32) {
         crate::store_census::note(crate::store_census::Work::Delete, 1);
-        // `read_only` is IMMUTABILITY — CONST_STORE, workers, the user-facing
-        // `d#lock` tripwire — so nothing in the store may change, deletes included.
-        //
-        // `free_protected` is NOT that (loft#760). It is the call bracket's "do not
-        // FREE my argument", and both places that could — `do_copy_record` and
-        // `replace_keyed`, the two `0x8000` source-frees — already refuse on it
-        // themselves before calling `database.free`. Blocking `delete` as well was
-        // strictly wider than the marker's job, and it caught the wrong thing: a
-        // container the callee is legitimately mutating releases its own old block
-        // when it regrows, and `AppendVector` on a passed-by-value struct's field
-        // then aborted the interpreter. That is a WRITE, which the bracket exists to
-        // keep legal — @P290's whole point was to stop using `lock_store` here,
-        // because a callee iterating a passed-in hash field must not crash.
-        //
-        // Native never had this check and was always correct on the same source,
-        // which is what made the `&`-redundancy advice right on one backend and
-        // wrong on the other.
+        // Hard `read_only` (`CONST_STORE`, worker borrows, user `d#lock`) forbids all
+        // mutations including `delete`.  Call-bracket `free_protected` does NOT block
+        // `delete` (loft#760): `do_copy_record` and `replace_keyed` check
+        // `is_free_protected` before freeing a whole argument store, whereas a callee
+        // mutating a passed-by-value container field must remain free to `delete` old
+        // internal blocks as the container regrows.
         if self.is_locked() {
             self.refuse_locked("Delete on locked store", rec, 0);
             return;
@@ -3002,8 +2888,8 @@ impl Store {
             self.entomb(rec);
             return;
         }
-        // @PLN16.J: snapshot the record *before* delete repurposes its body as a
-        // free-tree node (probe 5a), while edit-recording is on.
+        // Snapshot the record *before* `delete` repurposes its body as a free-tree
+        // node while edit-recording is on.
         if self.recording.is_some() {
             let words = (self.read::<i32>(rec, 0)) as u32;
             let before = self.read_span(rec, 0, words * 8);
@@ -3059,13 +2945,12 @@ impl Store {
             self.fl_remove(next_pos);
             claim -= next_header;
         }
-        // @PLN157 § V-v (`@FR-H-FreeFooter`) — and BACKWARD, in O(1) off the footer: a
-        // confirmed free predecessor absorbs this block, so adjacent frees never
-        // accumulate and the O(blocks) sweep stays retired on the delete-heavy path.
+        // (`@FR-H-FreeFooter`) — coalesce BACKWARD in O(1) off the footer: a
+        // confirmed free predecessor absorbs this block so adjacent frees do not
+        // accumulate.
         let mut rec = rec;
         if !free_footer_enabled() {
-            // The pre-§ V-v behaviour whole: no backward merge, and every delete arms
-            // the lazy sweep — the bisect step must restore exactly what shipped before.
+            // `LOFT_NO_FREE_FOOTER=1`: skip backward merge and arm the lazy sweep.
             self.needs_coalesce = true;
         } else if let Some((prev, words)) = self.free_predecessor(rec) {
             self.fl_remove(prev);
@@ -3092,9 +2977,9 @@ impl Store {
     /// Claim the record at an **exact** position with an **exact** size (words),
     /// carving it out of whatever free block currently covers `pos`.  Unlike
     /// [`claim`](Self::claim) — best-fit, position chosen by the allocator — this
-    /// reproduces a *recorded* position.  It is the keystone of the @PLN16.J store
-    /// journal's position-addressed replay (`Insert`-apply and `Free`-revert): forward
-    /// and reverse replay are exact because positions are forced, not re-derived.
+    /// reproduces a *recorded* position for the store journal's position-addressed
+    /// replay (`Insert`-apply and `Free`-revert): forward and reverse replay are
+    /// exact because positions are forced rather than re-derived.
     ///
     /// `[pos, pos + size)` must lie entirely within free space.  The covering free
     /// block `[base, bend)` (with `base <= pos`, found by walking the block chain) is
@@ -3167,7 +3052,7 @@ impl Store {
         pos
     }
 
-    /// @PLN16.J — begin buffering structural changes for the debugger's edit journal.
+    /// Begin buffering structural changes for the debugger's edit journal.
     /// No-op on a locked / freed store (those are never edit targets).
     pub(crate) fn start_recording(&mut self) {
         if self.live && !self.is_locked() {
@@ -3175,8 +3060,8 @@ impl Store {
         }
     }
 
-    /// @PLN16.J — stop recording and hand back the buffered changes (`None` if this
-    /// store was never recording).
+    /// Stop recording and hand back the buffered changes (`None` if this store was
+    /// never recording).
     pub(crate) fn take_recording(&mut self) -> Option<Vec<StoreChange>> {
         self.recording.take()
     }
@@ -3213,26 +3098,25 @@ impl Store {
     }
 
     /// Fail-closed, ALWAYS-ON structural validation of the block chain — the
-    /// release-mode, non-panicking counterpart of [`Store::validate`], used to
-    /// make adopting an UNTRUSTED buffer safe ([`Store::from_bytes`]).  Walks
-    /// every record from `PRIMARY`: each `i32` size word must be **non-zero** and
-    /// keep the walk **in-bounds**, and the chain must **partition the store
-    /// exactly** (`pos == size` at the end — so no record claims a size past the
-    /// arena, no overlap, no gap).  Returns `Err(reason)` on the first violation
-    /// instead of panicking or looping.
+    /// non-panicking counterpart of [`Store::validate`] that checks an untrusted
+    /// buffer before adoption ([`Store::from_bytes`]).  Walks every record from
+    /// `PRIMARY`: each `i32` size word must be **non-zero** and keep the walk
+    /// **in-bounds**, and the chain must **partition the store exactly**
+    /// (`pos == size` at the end — no record claims a size past the arena, no
+    /// overlap, no gap).  Returns `Err(reason)` on the first violation instead of
+    /// panicking or looping.
     ///
     /// Two concrete hazards this closes for a crafted buffer:
     /// - **the 0-size-block release infinite loop** `fl_rebuild` would hit
-    ///   (`pos += 0`; the @PLAN38 hazard `Store::open`'s comment describes) —
-    ///   guarded by the `span == 0` reject, so it MUST run *before* `fl_rebuild`;
+    ///   (`pos += 0`) — guarded by the `span == 0` reject, so this MUST run
+    ///   *before* `fl_rebuild`;
     /// - **the forged-header heap over-read** — a record whose size word claims
     ///   more words than remain would let later field reads run past the arena;
     ///   the in-bounds + exact-partition checks make that impossible.
     ///
-    /// It validates the record/block STRUCTURE (bounds + partition).  It does NOT
-    /// validate interior `DbRef` pointers (a field aimed at a wrong record) —
-    /// that is `verify_graph_ok` / `store_verify`, the reachable-graph backstop
-    /// recommended after an untrusted load.  @PLN97 arc G Phase 2.
+    /// Validates record/block structure (bounds + partition), NOT interior `DbRef`
+    /// pointers (a field aimed at a wrong record) — use `verify_graph_ok` /
+    /// `store_verify` for reachable-graph verification after an untrusted load.
     ///
     /// # Errors
     /// Returns `Err(reason)` on a too-small store, a zero-size block header, a
@@ -3333,18 +3217,10 @@ impl Store {
                 u.live_end_words = pos; // a claimed block ends here
             }
         }
-        // @PLN123 A0 — calibrate the mark rather than trust it.  The dangerous
-        // direction is a mark that is too LOW: it reads as "nothing to
-        // reclaim", which is indistinguishable from a healthy store, and arc A
-        // truncates to it.
-        //
-        // Within a COMPLETE walk the mark cannot be too low, and that is worth
-        // stating because it rules out a whole family of assertions: the loop
-        // above raises the mark at every claimed block it passes, so any check
-        // phrased against what this walk saw can only agree with itself.  The
-        // mark's trustworthiness is not a property of the arithmetic — it is
-        // exactly the question of whether the chain tiled the store, which is
-        // what this bit answers and nothing else here can.
+        // Record whether the walk reached the store's end (`pos == self.size`).
+        // A truncated walk produces a `live_end_words` lower bound that can sit
+        // below a live record; callers that act on the high-water mark (such as
+        // `shrink_to`) require `walk_complete` so they never truncate live data.
         u.walk_complete = pos == self.size;
         // Falsifiable, unlike the above: a final block whose header claims more
         // words than remain drives `pos` past the end, and if that block reads
@@ -3429,10 +3305,8 @@ impl Store {
             unsafe { self.ptr.add(old_bytes).write_bytes(0, bytes - old_bytes) };
         }
         self.size = size;
-        // @PLN154 — the shadow spans the buffer, so it grows with it.  The new bytes are
-        // tagged unwritten, which is what they are: nothing has been put there yet.  The
-        // tags themselves do not move, because a growth keeps every `rec * 8 + fld` where
-        // it was.
+        // The shadow spans the buffer, so it grows with it.  New bytes are tagged
+        // unwritten; existing tags stay at their `rec * 8 + fld` offsets.
         if self.shadow_armed() {
             self.init_shadow.resize(bytes, 0);
         }
@@ -3440,7 +3314,7 @@ impl Store {
 
     /// Give the store's tail back: lower the capacity to `words`, keeping every
     /// claimed record and every position that names one.  Returns whether the
-    /// store actually shrank.  @PLN123 A1.
+    /// store actually shrank.
     ///
     /// A sibling of [`Self::resize_store`] rather than a mode of it: that one
     /// refuses to shrink and must keep refusing — it is the growth path, and
@@ -3451,8 +3325,8 @@ impl Store {
     /// rec, pos)`, not a pointer — so no reference can name a word above the
     /// mark. That argument holds only while the mark is read off the block chain
     /// itself ([`Self::usage`]), never a cached count, and only when the walk
-    /// reached the store's end (A0: otherwise the mark is a lower bound and a
-    /// live record can sit above it).
+    /// reached the store's end (`walk_complete`: otherwise the mark is a lower
+    /// bound and a live record can sit above it).
     ///
     /// Refuses, leaving the store exactly as it was, when:
     /// - the chain walk did not complete, so the mark cannot be trusted;
@@ -3460,7 +3334,7 @@ impl Store {
     ///   growth path — that is `resize_store`'s job);
     /// - the store is read-only, or borrows another store's buffer (freeing
     ///   that buffer's tail is not this store's to do).
-    #[allow(dead_code)] // @PLN123 A1 lands inert: A3 is what calls it.
+    #[allow(dead_code)]
     pub fn shrink_to(&mut self, words: u32) -> bool {
         if self.is_locked() || self.borrowed {
             return false;
@@ -3536,8 +3410,7 @@ impl Store {
     /// chain — F2, because a stale `free_root` still indexes the words that were
     /// just cut and would hand one of them out.
     fn retile_tail(&mut self, mark: u32) {
-        // @PLN154 — the shadow spans the buffer, so a truncation truncates it.  Called
-        // from both shrink paths, which is why it sits here rather than beside each.
+        // The shadow spans the buffer, so a truncation truncates it on both shrink paths.
         if self.shadow_armed() {
             self.init_shadow.truncate(self.size as usize * 8);
         }
@@ -3567,8 +3440,8 @@ impl Store {
     pub const RO_CONST: u8 = 2;
     /// Bytes the program does not own ([`Self::FOREIGN_ORIGIN`]).
     pub const RO_FOREIGN: u8 = 3;
-    /// @PLN174 — the lock origin of a FOREIGN store: read-only by contract, and the runtime
-    /// error a write meets picks its advice off it (copy, never unlock).
+    /// The lock origin of a foreign store: read-only by contract, and the runtime
+    /// error on write selects its advice from this string (copy, never unlock).
     pub const FOREIGN_ORIGIN: &'static str = "a foreign store (read-only by contract)";
 
     /// Lock the constant store — the program-lifetime store every top-level vector constant
@@ -3589,11 +3462,9 @@ impl Store {
     /// locker rather than requiring `LOFT_LOG=locks` to re-trace.
     pub fn lock_with_origin(&mut self, origin: impl Into<std::borrow::Cow<'static, str>>) {
         let origin = origin.into();
-        // Plan-22 02d-vii follow-up — `LOFT_LOG=locks` trace.
-        // Caught here (the lowest-level lock site) so direct
-        // callers bypassing `Stores::lock_store(&r)` (e.g.
-        // `compile.rs` const-store init, `native.rs` worker
-        // store init) are visible too.
+        // `LOFT_LOG=locks` trace at the lowest-level lock site so direct callers
+        // bypassing `Stores::lock_store(&r)` (`compile.rs` const-store init,
+        // `native.rs` worker store init) are visible too.
         if self.read_only == 0 && crate::log_config::lock_trace_enabled() {
             crate::loft_eprintln!("[locks] LOCK   origin={origin:?}");
         }
@@ -3616,13 +3487,10 @@ impl Store {
         self.lock_origin = std::borrow::Cow::Borrowed("");
     }
 
-    /// @P290 — mark the store as PROTECTED-FROM-FREE for the duration
-    /// of a fn-call deep-copy bracket.  Writes, claims AND deletes stay
-    /// legal; the one thing blocked is the `0x8000` source-free, refused
-    /// by `do_copy_record` and `replace_keyed` themselves.  Deleting was
-    /// blocked here too until loft#760 — wider than the marker's job, and
-    /// it aborted on a container releasing its own block as it regrew.
-    /// Cleared by `clear_free_protected()`.
+    /// Mark the store as protected-from-free for the duration of a fn-call
+    /// deep-copy bracket.  Writes, claims, and deletes stay legal (loft#760);
+    /// only the `0x8000` whole-store source-free in `do_copy_record` and
+    /// `replace_keyed` is blocked.  Cleared by `clear_free_protected()`.
     pub fn set_free_protected(&mut self, origin: impl Into<std::borrow::Cow<'static, str>>) {
         let origin = origin.into();
         if self.free_protect_depth == 0 && crate::log_config::lock_trace_enabled() {
@@ -3632,7 +3500,8 @@ impl Store {
         self.lock_origin = origin;
     }
 
-    /// @P290 — clear the call-bracket free-protection.
+    /// Decrement the call-bracket free-protection depth, clearing `lock_origin`
+    /// when the outermost bracket closes.
     pub fn clear_free_protected(&mut self) {
         self.free_protect_depth = self.free_protect_depth.saturating_sub(1);
         if self.free_protect_depth > 0 {
@@ -3658,8 +3527,8 @@ impl Store {
         self.read_only != 0
     }
 
-    /// Return whether this store is currently protected from frees
-    /// by a fn-call deep-copy bracket.  @P290.
+    /// Return whether this store is currently protected from whole-store frees
+    /// by a fn-call deep-copy bracket.
     #[must_use]
     pub fn is_free_protected(&self) -> bool {
         self.free_protect_depth > 0
@@ -3797,14 +3666,13 @@ impl Store {
     }
 
     /// Stamp the bytecode position that allocated this store, moving its bytes with
-    /// it in the allocation-site ledger (@PLN140 arc A).
+    /// it in the allocation-site ledger (`store_budget::relabel`).
     ///
     /// The site is stamped *after* the buffer exists — `Store::new` allocates, then
     /// `database_named` says where from — and store slots are pooled, so a reused
     /// slot keeps its buffer and gets a new site. Writing `created_at` directly still
     /// compiles and is sound (the ceiling counts bytes, not sites), but it leaves
-    /// those bytes filed under the previous site, which is the one thing the hot-spot
-    /// report has to get right.
+    /// those bytes filed under the previous site in the hot-spot report.
     pub fn set_created_at(&mut self, pc: u32) {
         if self.created_at == pc {
             return;
@@ -3846,8 +3714,8 @@ impl Store {
             // A worker borrow, not the author's `#lock`: an internal lock keeps its
             // assert, because a write through one is a compiler defect (loft#1405).
             user_locked: false,
-            // @PLN174 — the foreign bytes are read-only and shared through their owner, so
-            // a worker's snapshot serves the same span the parent does, uncopied.
+            // Foreign bytes are read-only and shared through their owner, so a worker's
+            // snapshot serves the same span the parent does, uncopied.
             foreign: self.foreign.clone(),
             free_protect_depth: 0,
             free_root: 0, // workers never claim/delete; no free tree needed
@@ -3901,25 +3769,17 @@ impl Store {
         }
     }
 
-    /// @PLN63 RX1 — a **writable** deep byte-copy of this in-memory store, for the reverse-step
-    /// checkpoint ring.  Like [`clone_locked`](Self::clone_locked) it allocates a fresh buffer
-    /// and copies the bytes, but the copy is writable (`read_only = false`) and keeps the
-    /// free-space tree + claims (`free_root`, `needs_coalesce`, `claims`) — because a restored
-    /// store resumes *execution* and will `claim`/`delete`, unlike a worker borrow which never
-    /// allocates.  The caller guarantees `!self.is_file_backed()`; the copy is heap-owned
-    /// (`file = None`, `borrowed = false`) so `Drop` deallocates it correctly.
-    /// `@PLN206 P4d` — [`snapshot_copy`](Self::snapshot_copy) that keeps the store's locks: a
-    /// copy that stands in for this store in a second world (`Stores::world_copy`), where the
-    /// constant store is read-only as it is here.
+    /// [`snapshot_copy`](Self::snapshot_copy) that keeps the store's locks and
+    /// sweep frontier: stands in for this store in a second world (`Stores::world_copy`),
+    /// where the constant store remains read-only.
     #[must_use]
     pub(crate) fn exact_copy(&self) -> Store {
         let mut c = self.snapshot_copy();
         c.read_only = self.read_only;
         c.user_locked = self.user_locked;
         c.lock_origin.clone_from(&self.lock_origin);
-        // What steers the next claim and free: the lazy sweep fires on `claimed_end`, so a
-        // copy that restarted it would sweep where the store itself does not, and place a
-        // record elsewhere (`LOFT_HOSTED_VERIFY`'s twin, @PLN206 P5).
+        // Preserve `claimed_end` so the lazy sweep triggers at the same point as on
+        // the original store (`LOFT_HOSTED_VERIFY`'s twin).
         c.claimed_end = self.claimed_end;
         c.frame_holds = self.frame_holds;
         c.c_share_count = self.c_share_count;
@@ -3927,6 +3787,11 @@ impl Store {
         c
     }
 
+    /// Return a **writable** deep byte-copy of this in-memory store for the
+    /// reverse-step checkpoint ring.  Allocates a fresh buffer, copies the bytes,
+    /// and preserves `free_root`, `needs_coalesce`, and `claims` so a restored
+    /// store can resume claiming and deleting.  Caller guarantees
+    /// `!self.is_file_backed()`.
     #[must_use]
     pub(crate) fn snapshot_copy(&self) -> Store {
         let l = Layout::from_size_align(self.size as usize * 8, 8).expect("snapshot layout");
@@ -3951,7 +3816,7 @@ impl Store {
             live: self.live,
             read_only: 0,
             user_locked: false,
-            // @PLN174 — a checkpoint of a foreign store keeps serving its span (shared).
+            // A checkpoint of a foreign store keeps serving its span (shared).
             foreign: self.foreign.clone(),
             free_protect_depth: self.free_protect_depth,
             borrowed: false,
@@ -4027,9 +3892,8 @@ impl Store {
             // A worker borrow, not the author's `#lock`: an internal lock keeps its
             // assert, because a write through one is a compiler defect (loft#1405).
             user_locked: false,
-            // @PLN174 — the foreign bytes are read-only and shared through their owner, so
-            // the worker's view serves the same span the parent does (a `par` over a
-            // mapped file read every element as absent without it).
+            // Foreign bytes are read-only and shared through their owner, so the worker's
+            // view serves the same span the parent does.
             foreign: self.foreign.clone(),
             free_protect_depth: 0,
             free_root: self.free_root,
@@ -4509,20 +4373,16 @@ impl Store {
             let header = self.read::<i32>(pos, 0);
             let block_size = i32::abs(header);
             debug_assert!(block_size > 0, "zero-size block at {pos}");
-            // A zero-size block ENDS the walk rather than repeating it. The
-            // chain is malformed at that point — `validate_structure` is what
-            // refuses it — and stepping by zero is an infinite loop, which in a
-            // release build is a hang with no output rather than a diagnosis.
-            // `claims_rebuild` walks the same chain and has always stopped here;
-            // this half had only the debug assertion, so an image with a short
-            // tail hung @PLN119's remote transport (arc E) instead of failing.
+            // A zero-size block ends the walk rather than repeating it
+            // (`validate_structure` refuses malformed chains upfront, and
+            // `claims_rebuild` stops here as well so a malformed tail never hangs
+            // in release builds).
             if block_size == 0 {
                 break;
             }
             if header < 0 {
-                // Re-foot every free block: an image written before footers existed
-                // carries none, and the walk is already here (@FR-H-FreeFooter).  BLOCK
-                // metadata, not a record field — see `begin_write_block_meta`.
+                // Re-foot every free block (@FR-H-FreeFooter) using block-metadata
+                // writes — see `begin_write_block_meta`.
                 self.write_block_meta::<i32>(pos + block_size as u32 - 1, 4, header);
                 if -header >= MIN_FREE_TREE {
                     self.fl_insert(pos);
@@ -4532,16 +4392,12 @@ impl Store {
         }
     }
 
-    /// @PLN119 arc E — take on a store image another machine sent.
+    /// Adopt a store image received from another process or machine into this store.
     ///
-    /// An image is the LIVE PREFIX of a store, not a whole one: sending a
-    /// store's unused capacity would make every small call pay for the largest
-    /// one before it. So the prefix has to be made into a well-formed store
-    /// again on arrival, and that is one step — the space past the image becomes
-    /// a single free block, exactly as `init` makes the whole store one.
-    ///
-    /// Without it the tail is whatever this buffer held, and a zero word there
-    /// reads as a zero-size block: the chain walk then never terminates.
+    /// An image carries only the live prefix of a store rather than unused tail
+    /// capacity.  On arrival, the space past the image becomes a single free block
+    /// (matching `init`), preventing leftover zero words in the tail from reading as
+    /// zero-size block headers during chain walks.
     pub fn adopt_image(&mut self, bytes: &[u8]) {
         refuse_stack_buffer(self.stack_buffer, "adopt_image");
         let words = u32::try_from(bytes.len() / 8)
@@ -4625,18 +4481,13 @@ impl Store {
         }
     }
 
-    /// @PLN119 arc B — re-derive the allocator's cached state from the store's
+    /// Re-derive the allocator's cached free tree and claim set from the store's
     /// own bytes.
     ///
-    /// The free tree and the claim set live in the block chain; the `Store`
-    /// struct only caches them, and a cache is only ever right for the process
-    /// that made the claims. A store shared through a mapping therefore has a
-    /// second reader whose cache says nothing happened — and allocating against
-    /// that stale cache hands out a block that is already in use.
-    ///
-    /// This is the same walk `open` does, made callable at the moment the other
-    /// side hands the store over. It is not a repair: nothing about the bytes
-    /// changes, only this side's opinion of them.
+    /// The free tree and claim set are per-process caches over the block chain.
+    /// When a mapped store is handed over from another process, calling this
+    /// refreshes the local allocator state (matching `open`) without modifying the
+    /// underlying bytes.
     pub fn resync_allocator(&mut self) {
         self.fl_rebuild();
         self.claims_rebuild();
@@ -4676,27 +4527,16 @@ impl Store {
         self.needs_coalesce = false;
     }
 
-    /// Sweep, then give the tail back: returns the number of WORDS the store
-    /// shrank by, 0 when there was nothing to give.  The whole of arc A behind
-    /// one call.  @PLN123 A2.
+    /// Coalesce interior free blocks and shrink the free tail to `slack_target`:
+    /// returns the number of words the store shrank by, or `0` when there was
+    /// nothing to reclaim.
     ///
-    /// **The sweep does not move the mark**, and the plan's own step said
-    /// otherwise, so it is worth being exact.  `live_end_words` is the end of
-    /// the last CLAIMED block; merging free blocks never moves a claimed one,
-    /// so the tail that comes back is the same with or without the sweep.  (The
-    /// claim it inherited — "a naive check reclaims almost nothing without
-    /// coalescing" — is true of a *is the top block free* test, which is not how
-    /// the mark is computed.)
-    ///
-    /// It is here anyway, and pays for a different thing: a caller reaching for
-    /// this has just dropped a lot, `coalesce_free` is lazy (only `claim` runs
-    /// it, and only when it would otherwise grow the store), so the INTERIOR is
-    /// where those thousands of unmerged free blocks sit — 2,696 mergeable pairs
-    /// in this plan's measurement.  Merging them is what decides whether the
-    /// next large claim reuses space or grows the store, and this explicit, rare
-    /// call is the one moment an O(blocks) sweep is welcome.  Nothing on the
-    /// free path ever walks the chain.
-    #[allow(dead_code)] // @PLN123 A2 lands inert: A3 is what calls it.
+    /// `live_end_words` is the end of the last claimed block, so coalescing free
+    /// blocks does not change how much tail is returned.  Running `coalesce_free`
+    /// here merges interior free runs while the caller is explicitly reclaiming
+    /// after a drop, so subsequent large claims reuse interior space instead of
+    /// growing the store.
+    #[allow(dead_code)]
     pub fn reclaim_tail(&mut self) -> u32 {
         refuse_stack_buffer(self.stack_buffer, "reclaim_tail");
         // `@FR-H-Park` — a compact store holds nothing parked: each block merges now.
@@ -4796,29 +4636,19 @@ impl Store {
     }
 
     /// Byte offset of `width` bytes at field `fld` of record `rec`, **checked
-    /// against this store's capacity on every target and in every build**.
+    /// against this store's capacity on every target and in every build**
+    /// (loft#950).
     ///
-    /// This is the guard that catches a corrupted `DbRef`.  It is deliberately
-    /// always-on rather than a `debug_assert!`, and the reason is loft#950.  The
-    /// only bound that used to survive a release build was `checked_offset`'s
-    /// `isize::try_from`, which can fail solely where `isize` is 32 bits.  So the
-    /// same corrupt `rec` trapped in a browser page and, on every 64-bit backend,
-    /// computed a representable offset and read whatever lay at it — a silently
-    /// wrong scalar, or a wild write through [`Self::addr_mut`].  "The browser
-    /// build traps and the interpreter is green" was therefore evidence about
-    /// where the guard could speak, not about where the corruption was.
+    /// Always-on rather than a `debug_assert!`, because `checked_offset`'s
+    /// `isize::try_from` only overflows on 32-bit targets (wasm32), whereas on
+    /// 64-bit targets an unchecked corrupt `rec` would address arbitrary memory.
     ///
-    /// Reading a report: a `rec` that trips this is not off by one, it is garbage,
-    /// so the fault to hunt is whatever produced the reference — a store-lifetime
-    /// bug, not an indexing bug.  `LOFT_STRICT_STORES=1` names the free
-    /// ([DEBUG.md](../doc/claude/DEBUG.md)).
+    /// A `rec` that trips this guard indicates a corrupt reference (typically a
+    /// store-lifetime fault rather than an off-by-one index); run with
+    /// `LOFT_STRICT_STORES=1` to name the free ([DEBUG.md](../doc/claude/DEBUG.md)).
     ///
-    /// The price is one `u64` compare and a not-taken branch per access.  Measured
-    /// by instruction count (the box was loaded, so wall clock could not settle) on
-    /// a loop that does nothing but read and write struct fields — the worst case by
-    /// construction: **+2.5 % on `--native`, +9.4 % on `--interpret`**.  Native is
-    /// the default backend and pays least, and loft#885's hoisted element reads
-    /// derive their address once per loop and never come through here at all.
+    /// Costs one `u64` compare and a not-taken branch per unhoisted access
+    /// (loft#885's hoisted element reads derive their base once per loop).
     #[inline]
     fn offset_in_bounds(&self, rec: u32, fld: u32, width: usize) -> isize {
         let off = u64::from(rec) * 8 + u64::from(fld);
@@ -4875,10 +4705,10 @@ impl Store {
         unsafe { self.ptr.offset(at).cast::<T>().read_unaligned() }
     }
 
-    /// @PLN174 — the address of `width` bytes at field `fld` of the foreign record: the
-    /// header for `fld < 8`, the foreign base past it, each bounded exactly as
-    /// [`Store::offset_in_bounds`] bounds an owned record.  A store with no foreign bytes
-    /// answers the same out-of-bounds refusal a corrupt reference gets.
+    /// Address of `width` bytes at field `fld` of the foreign record: the synthetic
+    /// header for `fld < 8` and the foreign base past it, bounded just as
+    /// [`Store::offset_in_bounds`] bounds an owned record.  A store with no foreign
+    /// bytes raises the same out-of-bounds refusal a corrupt reference gets.
     fn foreign_addr(&self, rec: u32, fld: u32, width: usize) -> *const u8 {
         let Some(f) = &self.foreign else {
             self.raise_out_of_bounds(rec, fld, width);
@@ -4904,11 +4734,10 @@ impl Store {
         rec == FOREIGN_REC
     }
 
-    /// @PLN174 F4b — elements `lo..hi` of this store's foreign bytes as a span another
-    /// store can serve (a VIEW, `(Slice-Value)`'s read-only form): the bounds clamp to the
-    /// whole, a reversed range is the empty span, and the owner is shared.  `None` when
-    /// this store serves no foreign bytes.  A view of a view adds its offset here, since
-    /// a view's own `base` already sits inside the owner's bytes.
+    /// Return elements `lo..hi` of this store's foreign bytes as a span another
+    /// store can serve (a read-only view, `(Slice-Value)`): bounds clamp to the
+    /// whole, a reversed range yields an empty span, and the owner is shared.
+    /// `None` when this store serves no foreign bytes.
     #[must_use]
     pub fn foreign_span(&self, lo: u32, hi: u32) -> Option<ForeignSpan> {
         let f = self.foreign.as_ref()?;
@@ -4923,30 +4752,26 @@ impl Store {
         })
     }
 
-    /// @PLN174 — does this store serve foreign bytes?
+    /// Return whether this store serves foreign bytes.
     #[must_use]
     pub fn is_foreign(&self) -> bool {
         self.foreign.is_some()
     }
 
-    /// @PLN174 F5 — the `(rec, pos)` slot that names this store's foreign bytes: the
-    /// HANDLE a `DbRef` into the store points at.  A bridge answers a foreign vector as
-    /// the bare [`FOREIGN_REC`], and the consumer of a bridge's ref return
-    /// (`extensions::bridge_push_ref`) pushes this handle
-    /// instead of claiming a header record in a store that is now locked.  `None` for an
-    /// ordinary store.
+    /// Return the `(rec, pos)` slot that names this store's foreign bytes — the
+    /// handle a `DbRef` into the store points at (`extensions::bridge_push_ref`
+    /// pushes this handle instead of claiming a header record in the locked store).
+    /// `None` for an ordinary store.
     #[must_use]
     pub fn foreign_handle(&self) -> Option<(u32, u32)> {
         self.foreign.as_ref().map(|f| f.slot)
     }
 
-    /// @PLN174 — turn this store into a FOREIGN one: the collection slot at `(rec, pos)`
-    /// names [`FOREIGN_REC`], the header presents the span's `len` elements of `elem_size`
-    /// bytes starting at its `base`, the span's owner keeps those bytes alive, and the
-    /// store is locked — a write through any route meets the read-only refusal, which is
-    /// what makes every hoist over it sound (nothing can grow or move the block).  A
-    /// record the slot named before (a local rebound after a copy) goes back to the free
-    /// tree: the foreign bytes need no record of their own.
+    /// Turn this store into a foreign store: the collection slot at `(rec, pos)`
+    /// names [`FOREIGN_REC`], the header presents `span.len` elements of `elem_size`
+    /// bytes at `span.base`, `span.owner` keeps those bytes alive, and the store is
+    /// locked read-only so hoisted pointers stay valid.  Any record the slot named
+    /// before is deleted back to the free tree.
     pub fn make_foreign(&mut self, rec: u32, pos: u32, span: ForeignSpan) {
         assert!(
             self.foreign.is_none() && !self.is_locked(),
@@ -4972,10 +4797,9 @@ impl Store {
         self.lock_origin = std::borrow::Cow::Borrowed(Self::FOREIGN_ORIGIN);
     }
 
-    /// @PLN174 — stop serving the foreign bytes: the handle that named them is being freed,
-    /// or the local that VIEWED them is cleared for a rebind.  The store is an ordinary,
-    /// writable one again whose slot names the empty vector; the owner drops with the last
-    /// span that shared it.
+    /// Stop serving foreign bytes when freeing the handle or clearing a view for
+    /// rebind: unlocks the store, resets the slot to the empty vector (`0`), and
+    /// drops this store's `Arc` share of the owner.
     pub fn release_foreign(&mut self) {
         let Some(f) = self.foreign.take() else {
             return;
@@ -5088,25 +4912,16 @@ impl Store {
 
     #[inline]
     /// Everything a write owes before the bytes move: the lock refusal (@FR-H-WriteLocked),
-    /// the bounds check, the record-size check, and @PLN154's shadow tag.  Answers the byte
-    /// offset the caller then writes at.
-    ///
-    /// ONE home, because [`Store::write`] and [`Store::addr_mut`] are two spellings of the
-    /// same event and the shadow hook must see both — @PLN154 counted 32 of 33 stack writers
-    /// arriving at that hook, and a second write path that skipped it would put the count
-    /// back where it started.
+    /// the bounds check, the record-size check, and the stack-shadow tag.  Answers the byte
+    /// offset the caller then writes at, shared by [`Store::write`] and [`Store::addr_mut`].
     fn begin_write<T: 'static>(&mut self, rec: u32, fld: u32) -> Option<isize> {
         self.begin_write_inner::<T>(rec, fld, true)
     }
 
-    /// The same, for a write that is FREE-BLOCK BOOKKEEPING rather than a record field.
-    ///
-    /// `@FR-H-FreeFooter`'s footer sits at field 4 of a free block's LAST word, which is not a
-    /// record and has no size header to be inside of: the record-size check below reads that
-    /// word's first four bytes as a header and, during `Store::init`, finds the zeroes of a
-    /// buffer nothing has written yet — `Fld 4 is outside of record 63 size 0`, on the first
-    /// store any test builds.  Everything else a write owes is still owed and still happens
-    /// here: the lock refusal, the bounds check and @PLN154's shadow hook.
+    /// Free-block metadata counterpart of [`Store::begin_write`]: skips the record-size
+    /// check because `@FR-H-FreeFooter` writes at field 4 of a free block's last word
+    /// (which has no record size header), while preserving the lock refusal, bounds check,
+    /// and stack-shadow tag.
     #[inline]
     fn begin_write_block_meta<T: 'static>(&mut self, rec: u32, fld: u32) -> Option<isize> {
         self.begin_write_inner::<T>(rec, fld, false)
@@ -5139,10 +4954,9 @@ impl Store {
             "Write to read-only store at rec={rec} fld={fld} (locked by: {})",
             self.lock_origin
         );
-        // The lock is refused BEFORE the address is computed: a write into a locked store
-        // is the author's fault whatever the address, and a FOREIGN store (@PLN174) has no
-        // address of its own for its record — asked first, the bounds test would call the
-        // reference corrupt where the write is merely refused.
+        // Refuse locked writes BEFORE computing the address: a foreign store has no
+        // owned buffer address for its synthetic record, so bounds-checking first
+        // would misreport a locked write as a corrupt reference.
         if self.is_locked() {
             self.refuse_locked_write(rec, fld);
             return None;
@@ -5163,10 +4977,7 @@ impl Store {
                 "Fld {fld} is outside of record {rec} size {rec_size}",
             );
         }
-        // @PLN154 — the one write hook.  Phase 0 counted 33 sites that write the
-        // interpreter stack and 32 of them arrive here, where `T` also names the width;
-        // the typed accessor above them carries only 74.5 % of the bytes.  Off, this is
-        // the length load and the not-taken branch.
+        // Central stack-shadow write hook (a length load and not-taken branch when off).
         if self.shadow_armed() {
             self.shadow_write(
                 at as usize,
@@ -5206,10 +5017,9 @@ impl Store {
     #[cold]
     #[inline(never)]
     fn refuse_locked(&self, what: &str, rec: u32, fld: u32) {
-        // The author's own `#lock` is a loft fault with the author's frames; an
-        // internal lock reaching here is a compiler defect and stays an assert.
-        // The author's lock and a FOREIGN store (@PLN174) are the program's own doing and
-        // get the runtime error whose advice names the cure; every other lock is internal.
+        // User `#lock`, constant stores, and foreign stores raise a loft runtime error
+        // with actionable advice; every other lock is internal and panics as a compiler
+        // defect.
         if self.user_locked || self.is_foreign() {
             if std::env::var_os("LOFT_LOCK_BT").is_some() {
                 crate::loft_eprintln!("[locks] REFUSED in store #{}", self.store_nr);
@@ -5254,9 +5064,9 @@ impl Store {
 
     /// The address of ELEMENT 0 of the vector record `rec` — the record's word plus the
     /// 8-byte length header — for a loop that proved this store cannot grow while it holds
-    /// the pointer (@PLN157 § V-ak, `@FR-R-Base`).  Pointer arithmetic only: `rec` is a
-    /// claimed record, so `rec * 8 + 8` is inside the allocation or one past its end, and
-    /// every read through the result is bounded by [`VecHeader::elems`] before it happens.
+    /// the pointer (`@FR-R-Base`).  Pointer arithmetic only: `rec` is a claimed record, so
+    /// `rec * 8 + 8` is inside the allocation or one past its end, and every read through
+    /// the result is bounded by [`VecHeader::elems`] before it happens.
     ///
     /// [`VecHeader::elems`]: crate::vector::VecHeader::elems
     #[inline]
@@ -5295,9 +5105,8 @@ impl Store {
     }
 
     /// Write `count` copies of `val` at `fld`, `fld + width`, … — one bounds check at each
-    /// end instead of one per element, and an unaligned store per element that the optimiser
-    /// turns into a vector loop (@PLN157 § V-ae, the fill idiom).  `width` is the element
-    /// stride and must be `size_of::<T>()`: a contiguous run of scalars, nothing else.
+    /// end instead of one per element, and an unaligned store per element that vectorises.
+    /// `width` is `size_of::<T>()`: a contiguous run of scalars.
     pub fn fill<T: 'static + Copy>(&mut self, rec: u32, fld: u32, count: u32, val: T) {
         if count == 0 {
             return;
@@ -5348,14 +5157,9 @@ impl Store {
     }
 
     /// A raw pointer to `len` bytes at `(rec, fld)`, for a caller that writes the whole
-    /// span in one untyped move.
-    ///
-    /// @PLN154 — the difference from `addr_mut::<u8>` is that the bound and the shadow tag
-    /// both cover `len` rather than the one byte the type names.  Seven sites in the
-    /// interpreter restore a coroutine frame, overlay a worker's stack or slide a yielded
-    /// value this way; each is a route the phase-0 census counted and none of them can be
-    /// reached through a typed accessor, so the primitive is where the two facts live
-    /// instead of being repeated at every site.
+    /// span in one untyped move (such as coroutine frame restores, worker stack overlays,
+    /// and yielded-value slides).  Unlike `addr_mut::<u8>`, both the bounds check and the
+    /// stack-shadow tag cover all `len` bytes.
     ///
     /// # Safety
     /// The caller writes at most `len` bytes from the returned pointer.  The span is
@@ -5393,8 +5197,8 @@ impl Store {
         // the slice — and a FREED record's header is negative, which reading it as
         // `u32` turns into a span of gigabytes.  Bound it before it becomes a slice.
         let at = self.offset_in_bounds(rec, 8, size);
-        // @PLN154 — a `&mut [u8]` handed out is a write of the whole span as far as the
-        // shadow can tell; the caller need not come back through a typed accessor.
+        // Handing out `&mut [u8]` marks the entire span written in the stack shadow,
+        // since the caller writes directly into the slice without a typed accessor.
         if self.shadow_armed() {
             self.shadow_write(at as usize, size, crate::stack_verify::OPAQUE);
         }
@@ -5404,9 +5208,9 @@ impl Store {
         }
     }
 
-    /// @PLN16.J — read `len` raw bytes of a record starting at byte offset `off`
-    /// (the same `(rec, off)` addressing as [`addr`](Self::addr)).  The store
-    /// change journal uses this to snapshot a record region for undo / replay.
+    /// Read `len` raw bytes of a record starting at byte offset `off` (same
+    /// `(rec, off)` addressing as [`addr`](Self::addr)).  Used by the store
+    /// change journal to snapshot a record region for undo / replay.
     #[must_use]
     pub fn read_span(&self, rec: u32, off: u32, len: u32) -> Box<[u8]> {
         debug_assert!(
@@ -5425,10 +5229,9 @@ impl Store {
         out.into_boxed_slice()
     }
 
-    /// @PLN16.J — write `bytes` into a record at byte offset `off` — the journal's
-    /// only mutator (undo restores `before`, replay writes `after`).  A pure byte
-    /// restore: no allocator interaction, so it never moves or resizes a record.
-    /// Honors the hard `read_only` lock.
+    /// Write `bytes` into a record at byte offset `off` for journal undo/replay.
+    /// Pure byte restore with no allocator interaction (never moves or resizes a
+    /// record); honors the hard `read_only` lock.
     pub fn write_span(&mut self, rec: u32, off: u32, bytes: &[u8]) {
         if self.is_locked() {
             self.refuse_locked_write(rec, off);
@@ -5474,7 +5277,7 @@ impl Store {
     /// Complete validations are only done in 'test' mode.
     #[inline]
     pub fn valid(&self, rec: u32, fld: u32) -> bool {
-        // @PLN174 — the foreign record: its header, then exactly the owner's bytes.
+        // Foreign record: synthetic header, followed by the owner's bytes.
         if Self::is_foreign_rec(rec) {
             return self
                 .foreign
@@ -5639,7 +5442,7 @@ impl Store {
         // SAFETY: callers pass a record/element's own `pos..pos+len`, which lies
         // within its claimed allocation.
         unsafe { std::ptr::write_bytes(ptr, 0, len as usize) }
-        // @PLN154 — `addr_mut::<u8>` above tagged one byte; the write covers `len`.
+        // `addr_mut::<u8>` above tagged one byte; tag the full `len`-byte write.
         if self.shadow_armed() {
             let at = (rec as usize) * 8 + pos as usize;
             self.shadow_write(at, len as usize, crate::stack_verify::OPAQUE);
@@ -5647,9 +5450,9 @@ impl Store {
     }
 
     /// Write a record's prefill IMAGE — `img.len()` bytes at byte offset `pos` of
-    /// `rec` — as one block (`@FR-R-Prefill`).  The span is bounds-checked and, under the
-    /// @PLN154 shadow, tagged written as a whole, exactly as [`Self::zero_range`] tags
-    /// the all-zero image.
+    /// `rec` — as one block (`@FR-R-Prefill`).  The span is bounds-checked and, when
+    /// the stack shadow is armed, tagged written as a whole (matching
+    /// [`Self::zero_range`]).
     #[inline]
     pub fn write_image(&mut self, rec: u32, pos: u32, img: &[u8]) {
         if img.is_empty() {
@@ -5724,8 +5527,8 @@ impl Store {
                 size as usize,
             );
         }
-        // @PLN154 — a raw byte move carries its tags, so a span the source never wrote
-        // arrives unwritten and is caught at the read rather than at this copy.
+        // A raw byte move carries its shadow tags so an unwritten source span remains
+        // unwritten at the destination and is caught if read.
         if self.shadow_armed() {
             self.shadow_move(
                 (from_rec as isize * 8 + from_pos) as usize,
@@ -5735,10 +5538,10 @@ impl Store {
         }
     }
 
-    /// The address of `len` bytes at `pos` of record `rec` for a block READ: the store's
-    /// own block, or, for the foreign record (@PLN174), the foreign bytes themselves — so a
-    /// copy OUT of a mapped file (`w = m`: a bind copies) reads where the bytes are and not
-    /// sixteen gigabytes past the store.  Bounded as every foreign read is.
+    /// Address of `len` bytes at `pos` of record `rec` for a block READ: the store's
+    /// own block, or, for the foreign record, the foreign bytes themselves — so a copy
+    /// out of a mapped file (`w = m`) reads from the foreign span, bounded like every
+    /// foreign read.
     #[inline]
     pub(crate) fn block_src(&self, rec: u32, pos: isize, len: isize) -> *const u8 {
         if Self::is_foreign_rec(rec) {
@@ -5799,9 +5602,8 @@ impl Store {
                 len as usize,
             );
         }
-        // @PLN154 — the tags follow the bytes across stores too.  A source with no shadow
-        // is real data, so the destination is tagged WRITTEN; only a shadowed source can
-        // hand over an unwritten span.
+        // Carry shadow tags across stores: an unshadowed source holds defined data and
+        // tags the destination `OPAQUE`; a shadowed source propagates its per-byte tags.
         if to_store.shadow_armed() {
             let at = (to_rec as isize * 8 + to_pos) as usize;
             if self.shadow_armed() {
@@ -6035,18 +5837,13 @@ impl Store {
         }
     }
 
-    /// Read a `Parts::ShortRaw` narrow-vector element.  ShortRaw is ALWAYS
+    /// Read a `Parts::ShortRaw` narrow-vector element.  `ShortRaw` is always
     /// non-nullable (`narrow_vector_content` / `vectors.rs` build it with
-    /// `nullable = false`), so it reserves NO sentinel — the full 2-byte range,
-    /// identical to [`get_short_full`](Self::get_short_full) /
+    /// `nullable = false`), so it reserves no sentinel — spanning the full 2-byte
+    /// range (`0..=65535` for `vector<u16>`, `-32768..=32767` for `vector<i16>`),
+    /// identical to [`get_short_full`](Self::get_short_full) and
     /// [`get_byte`](Self::get_byte) (`read + min`; stored as `(val - min) as u16`
-    /// by `set_i16_raw`, the raw-byte-copy path `vector_add` relies on).
-    ///
-    /// H6: it used to decode `u16::MAX → null`, which silently nulled a
-    /// `vector<u16>`'s `65535` / `vector<i16>`'s `32767` — inconsistent with
-    /// `vector<u8>` holding the full `0..=255` via `Byte`.  The write twin
-    /// `set_i16_raw` keeps its `i32::MIN → u16::MAX` clamp purely as an underflow
-    /// guard; narrow vectors store concrete values, never null (like `vector<u8>`).
+    /// by `set_i16_raw`).
     #[inline]
     pub fn get_i16_raw(&self, rec: u32, fld: u32, min: i32) -> i32 {
         self.get_short_full(rec, fld, min)
@@ -6171,7 +5968,7 @@ impl Store {
     /// render and an omission cannot disagree about whether a value is there.
     ///
     /// An empty string is NOT null: `""` is an allocated record whose content is `""`, a
-    /// present value that must survive a save→load round trip (@P375).
+    /// present value that survives a save→load round trip.
     #[inline]
     #[must_use]
     pub fn text_is_null(&self, rec: u32, pos: u32) -> bool {
@@ -6373,13 +6170,9 @@ impl Store {
 
     #[inline]
     pub fn get_float(&self, rec: u32, fld: u32) -> f64 {
-        // @P284 — guard `rec != 0` like the integer getters do.  In release
-        // mode `valid()` is a no-op (all the inner checks are `debug_assert`)
-        // so without this guard a null DbRef (rec=0) reads `self.read(0, 0)`
-        // — the store's free-list header bytes interpreted as f64.  That
-        // garbage value (~2.8e-282 in practice) is finite, so for-loop
-        // iteration over `vector<float>` saw a non-null value past the end
-        // and looped forever.
+        // Guard `rec != 0` like the integer getters: in release builds `valid()`
+        // skips its debug assertions, so an unguarded `rec = 0` would read the
+        // store header as a finite `f64` instead of returning `NAN`.
         if rec != 0 && self.valid(rec, fld) {
             self.read(rec, fld)
         } else {
@@ -6399,8 +6192,7 @@ impl Store {
 
     #[inline]
     pub fn get_single(&self, rec: u32, fld: u32) -> f32 {
-        // @P284 — sibling of `get_float`'s rec=0 guard; needed for
-        // `for s in vector<single>` to terminate.
+        // Guard `rec != 0` like `get_float`, returning `NAN` on a null `DbRef`.
         if rec != 0 && self.valid(rec, fld) {
             self.read(rec, fld)
         } else {
@@ -6479,9 +6271,10 @@ pub(crate) fn refuse_stack_buffer(is_stack: bool, what: &str) {
     }
 }
 
-/// `@PLN206 P3` — the length of the interpreter's own fields after the shared prefix: what a
-/// hosted C unit is built with (`-DLOFT_HOST_STORE_TAIL`), so its `loft_store_t` is a `Store`
-/// and `loft_stores[nr]` is `allocations[nr]` (`src/store/layout.rs` checks both sizes).
+/// Length in bytes of the interpreter's own fields after the shared prefix: passed
+/// to hosted C units via `-DLOFT_HOST_STORE_TAIL` so `loft_store_t` has the same
+/// size as `Store` and `loft_stores[nr]` indexes `allocations[nr]`
+/// (`src/store/layout.rs` checks both sizes).
 pub const HOST_STORE_TAIL: usize =
     std::mem::size_of::<Store>() - std::mem::offset_of!(Store, stack_buffer);
 
@@ -6620,13 +6413,9 @@ mod tests {
             .collect()
     }
 
-    /// @PLN174 F1 — a foreign store answers a vector read through the SAME accessors an
-    /// ordinary vector store answers, byte for byte; a write meets the read-only refusal;
-    /// the structure validates; and the release drops the bytes.  Goes red if any accessor
-    /// a vector read uses reads the store's real header instead of the synthetic one —
-    /// measured: with `Store::read`'s intercept struck the first length read panics
-    /// "Store access out of bounds: rec=2147483632 fld=4"; with `elem_base`'s struck the
-    /// process dies on the address 16 GiB past the store.
+    /// A foreign store answers vector reads through the same accessors as an
+    /// ordinary vector store, byte for byte; writes meet the read-only refusal;
+    /// structure validation succeeds; and `release_foreign` drops the bytes.
     #[test]
     fn a_foreign_store_answers_a_vector_read_through_the_same_accessors() {
         let data = sample_bytes();
@@ -6681,14 +6470,9 @@ mod tests {
         assert!(foreign.validate_structure().is_ok());
     }
 
-    /// @PLN174 F4b — a VIEW of a foreign store's bytes is a SECOND store (the local's own)
-    /// made foreign over a span of the first: it reads beside the copied slice byte for
-    /// byte through the same accessors, a view of a view adds its offset, the bytes outlive
-    /// the handle while the view is bound (the owner is shared), and the release makes the
-    /// view's store an ordinary, writable, empty one again.
-    /// @PLN174 F5 — a block a cdylib handed over (`ForeignOwner::Extern`): read through
-    /// the same accessors as a copied store, and RELEASED exactly once — with the last
-    /// store serving it, whichever that is — through the release it came with.
+    /// A block handed over by a cdylib (`ForeignOwner::Extern`) reads through the
+    /// same accessors as a copied store and is released once — with the last store
+    /// serving it — via its own `release` callback.
     #[test]
     fn a_cdylib_block_is_read_in_place_and_released_once_with_the_last_store() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6756,6 +6540,11 @@ mod tests {
         );
     }
 
+    /// A view of a foreign store's bytes is a second store made foreign over a
+    /// sub-span of the first: it reads byte-for-byte alongside a copied slice,
+    /// nested views accumulate offsets, the shared owner outlives the original
+    /// handle while the view is bound, and `release_foreign` restores the view's
+    /// store to an ordinary writable empty store.
     #[test]
     fn a_view_of_a_foreign_store_reads_beside_the_copied_slice() {
         let data = sample_bytes();
@@ -6885,9 +6674,9 @@ mod tests {
                 set.insert(pos);
             }
         }
-        zeroed.words_mut().fill(0); // what `clear` used to do
+        zeroed.words_mut().fill(0); // baseline: explicit full-slice zeroing
         zeroed.live = 0;
-        cleared.clear(); // what it does now
+        cleared.clear(); // `Claims::clear`
 
         for pos in probe {
             assert_eq!(
@@ -6987,14 +6776,10 @@ mod tests {
     /// shape that produces a size-`0` record needs a whole consumer package to arise
     /// (the report's own reduction, and the reconstructions here, all came out clean),
     /// while the invariant being asserted is one bit.
-    /// The corruption is written through `addr_mut`, NOT `set_i32_raw`, and that is
-    /// the point rather than a detail. `set_i32_raw` routes through
-    /// [`valid`](Store::valid), which debug-asserts `fld >= 4` — the size word is a
-    /// header, not a field — so with debug assertions ON this test used to die at the
-    /// SETUP line with "Fld 0 is outside of record 1 size 24", and `should_panic`
-    /// accepted it: a test that never reached its subject read as a passing one
-    /// everywhere except the debug-assertions gate. A real corruption does not arrive
-    /// through the field API either.
+    /// The corruption is written through `Store::write`, NOT `set_i32_raw`:
+    /// `set_i32_raw` routes through [`valid`](Store::valid), which debug-asserts
+    /// `fld >= 4` (the size word is a header, not a field) and would panic during
+    /// test setup under debug assertions before reaching `zero_fill`.
     #[test]
     #[should_panic(expected = "claims size 0")]
     fn a_record_claiming_size_zero_is_refused_not_wrapped() {
@@ -7036,19 +6821,11 @@ mod tests {
         store.delete(rec);
     }
 
-    /// loft#950 — a corrupt record number is refused on EVERY target, not only where
-    /// `isize` is 32 bits.
+    /// loft#950 — a corrupt record number (`u32::MAX`) is refused on every target,
+    /// not only 32-bit `isize` targets (wasm32) where `checked_offset`'s
+    /// `isize::try_from` overflows.
     ///
-    /// The only bound that used to survive a release build was `checked_offset`'s
-    /// `isize::try_from`, which can fail solely on wasm32.  So one corrupt `DbRef`
-    /// trapped in a browser page and, on every 64-bit backend, addressed whatever lay
-    /// at the offset it happened to compute — the browser looked like the buggy target
-    /// when it was merely the only one that could speak.  `u32::MAX` here is the shape
-    /// that report carried: not an index off by one, a reference that is garbage.
-    ///
-    /// These are written against `Store` for the same reason as the tests above — the
-    /// loft program that corrupts a reference needs a whole consumer package to arise,
-    /// while the invariant is one compare.
+    /// Written directly against `Store` to test the bounds check in isolation.
     #[test]
     #[should_panic(expected = "Store access out of bounds")]
     fn a_corrupt_record_number_is_refused_on_the_read_path() {
@@ -7100,11 +6877,10 @@ mod tests {
         assert!(store.byte_capacity() >= 200 * 8);
     }
 
-    /// @PLN97 arc G Phase 2 — `from_bytes` must fail-closed on a crafted buffer:
-    /// `validate_structure` rejects it BEFORE `fl_rebuild`, so a malicious image
-    /// can neither hang (the 0-size-block release infinite loop) nor drive a read
-    /// past the arena (a forged oversized record).  A structurally-valid image is
-    /// still accepted.
+    /// `from_bytes` must fail-closed on a crafted buffer: `validate_structure`
+    /// rejects it before `fl_rebuild`, so a malformed image can neither hang on a
+    /// zero-size block nor read past the arena on a forged oversized record.  A
+    /// structurally-valid image is accepted.
     #[test]
     fn from_bytes_rejects_crafted_buffers_fail_closed() {
         use super::SIGNATURE;
@@ -7123,7 +6899,7 @@ mod tests {
             "a structurally-valid image must be accepted"
         );
 
-        // 0-size block — the @PLAN38 release infinite loop: must reject, not hang.
+        // 0-size block: must reject rather than spin in `fl_rebuild`.
         assert!(
             Store::from_bytes(&img(SIGNATURE, 0)).is_none(),
             "a zero-size block header must be rejected (DoS guard)"
@@ -7218,7 +6994,7 @@ mod tests {
     /// would leave it on its list or in its record inside a larger block, and the next claim
     /// would hand out words a free block holds.  Every pair of delete and predecessor kind the
     /// rules allow, each predecessor and the freed block left apart, each where it was filed.
-    /// (The fake-footer cell above no longer reaches the confirmation: the claims stop it first.)
+    /// (A claimed fake-footer predecessor is stopped earlier by the claims check.)
     /// The three tests below are its cells, one per predecessor kind.
     fn merge_store(lazy: bool, park: bool) -> Store {
         let mut store = Store::new(64);
@@ -7666,10 +7442,9 @@ mod tests {
         );
     }
 
-    /// @PLN123 A0 — the high-water mark is the word past the LAST claimed
-    /// block, and everything above it is free.  That is the entire safety
-    /// argument for shrinking a store's file to the mark, so its value is
-    /// pinned here rather than left for arc A's first caller to discover.
+    /// The high-water mark is the word past the last claimed block, and everything
+    /// above it is free — the safety invariant behind shrinking a store's file to
+    /// the mark.
     #[test]
     fn high_water_mark_ends_at_the_last_claimed_block() {
         let mut store = Store::new(64);
@@ -7693,11 +7468,9 @@ mod tests {
         );
     }
 
-    /// @PLN123 A0 — when the block chain does not tile the store the walk
-    /// stops early, so the mark is a LOWER BOUND and a record can live above
-    /// it.  `walk_complete` is what tells that apart from a healthy store, and
-    /// it has to: truncating to a lower bound cuts live data instead of free
-    /// tail.  The two shapes below differ in nothing else a caller can see.
+    /// When the block chain does not tile the store the walk stops early, so the
+    /// mark is a lower bound and a live record can sit above it.  `walk_complete`
+    /// distinguishes that from a healthy store so callers never truncate live data.
     #[test]
     fn an_incomplete_walk_leaves_a_live_record_above_the_mark() {
         let mut store = Store::new(64);
@@ -7722,12 +7495,7 @@ mod tests {
         );
     }
 
-    /// @PLN123 A1 — `shrink_to` gives the tail back and keeps everything below
-    /// the mark: the records still read their values, the chain still tiles the
-    /// (smaller) store, and the free tree no longer indexes the words that were
-    /// cut.  Shrinking to the mark EXACTLY is the boundary case — no free block
-    /// is left at all.
-    /// A store with the given allocator form, fresh.
+    /// Build a fresh store configured with the given `wilderness` allocator mode.
     fn store_with(wilderness: bool) -> Store {
         let mut store = Store::new(64);
         store.wilderness = wilderness;
@@ -8423,6 +8191,10 @@ mod tests {
         );
     }
 
+    /// `shrink_to` returns the tail and preserves everything below the mark:
+    /// records keep their values, the block chain tiles the smaller store, and
+    /// the free tree drops any cut words.  Shrinking to `mark` leaves zero free
+    /// blocks.
     #[test]
     fn shrink_to_the_mark_keeps_every_record() {
         let mut store = Store::new(64);
@@ -8471,11 +8243,9 @@ mod tests {
         assert_eq!(store.read::<i64>(b, 8), 0x2222, "and B is still B");
     }
 
-    /// @PLN123 A1 — shrinking to somewhere ABOVE the mark leaves a free tail,
-    /// which has to become one block ending exactly at the new size and be
-    /// re-indexed (F2).  A stale `free_root` would still name the cut words; a
-    /// missing one would strand the leftover, so the proof is that the next
-    /// claim REUSES it instead of growing the store.
+    /// Shrinking to a target above the mark leaves a single free tail block ending
+    /// at the new size, re-indexed in the free tree so the next claim reuses it
+    /// instead of growing the store.
     #[test]
     fn shrink_to_above_the_mark_leaves_a_usable_free_tail() {
         let mut store = Store::new(64);
@@ -8509,10 +8279,8 @@ mod tests {
         assert_eq!(reused, mark, "and the claim came out of it");
     }
 
-    /// @PLN123 A1 — the refusals, each leaving the store byte-identical.  A
-    /// shrink below the mark would cut a live record; a "shrink" to more than
-    /// the current size is a growth request, which is `resize_store`'s job and
-    /// not something this path may quietly perform.
+    /// `shrink_to` refuses targets that would cut live data or grow the store,
+    /// leaving the store byte-identical.
     #[test]
     fn shrink_to_refuses_anything_that_would_cut_or_grow() {
         let mut store = Store::new(64);
@@ -8533,8 +8301,7 @@ mod tests {
         assert_eq!(store.len(), before, "every refusal left the capacity alone");
         assert_eq!(store.read::<i64>(b, 8), 0x2222, "and B untouched");
 
-        // A0's gate: a chain the walk cannot follow makes the mark a lower
-        // bound, and shrinking to a lower bound is what cuts live data.
+        // An incomplete walk makes the mark a lower bound and must refuse.
         store.write::<i32>(b, 0, 0);
         assert!(
             !store.shrink_to(before - 1),
@@ -8543,21 +8310,13 @@ mod tests {
         assert_eq!(store.len(), before);
     }
 
-    /// @PLN123 A2 — `reclaim_tail` on the shape it exists for: a store whose
-    /// free space is thousands of unmerged blocks because `coalesce_free` is
-    /// lazy.  The tail comes back, the interior is merged, and the store is
-    /// immediately usable again.
-    ///
-    /// It also pins the correction in `reclaim_tail`'s own doc: the sweep does
-    /// NOT decide how much comes back.  The same store reclaims the same tail
-    /// with the sweep already done, because merging free blocks never moves a
-    /// claimed one.
+    /// `reclaim_tail` returns the free tail above `slack_target`, coalesces any
+    /// unmerged interior free blocks, and leaves the store usable.  Also verifies
+    /// that coalescing first does not change how much tail is reclaimed.
     #[test]
     fn reclaim_tail_returns_the_tail_and_merges_the_interior() {
-        // Freed in runs of two, FORWARD order.  Since @FR-H-FreeFooter the second
-        // delete of each run merges BACKWARD at the site, so the interior arrives
-        // already coalesced and `reclaim_tail`'s sweep finds nothing left — the tail
-        // arithmetic below is what this test still owns.
+        // Freed in runs of two in forward order; `@FR-H-FreeFooter` merges each
+        // pair backward at the second delete.
         fn fragmented() -> (Store, Vec<u32>) {
             let mut store = Store::new(256);
             store.no_park = true; // this pins its own rule; `@FR-H-Park` defers small merges
@@ -8618,9 +8377,8 @@ mod tests {
         );
     }
 
-    /// @PLN123 A2 — a dense store has nothing to give, and says so without
-    /// touching anything.  The report is what a caller acts on, so a `0` that
-    /// actually shrank the store would be worse than no call at all.
+    /// A dense store has no tail to give back and returns `0` without changing
+    /// capacity.
     #[test]
     fn reclaim_tail_reports_zero_when_there_is_no_tail() {
         let mut store = Store::new(64);
@@ -8635,12 +8393,8 @@ mod tests {
         assert_eq!(store.len(), before, "and the store is untouched");
     }
 
-    /// @PLN123 A0 — non-vacuity for the mark-vs-capacity assertion.  It is a
-    /// `debug_assert`, and `[profile.dev.package.loft]` strips those from
-    /// `cargo test`, so this test compiles away with it: it runs only in the
-    /// build that installs the instrument, and proves that build can fail.
-    /// A final block claiming more words than remain drives the walk — and
-    /// with it the mark — past the end of the arena.
+    /// Positive control for the mark-vs-capacity `debug_assert` in `usage()`: a
+    /// final block claiming more words than remain drives the mark past capacity.
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "high-water mark")]

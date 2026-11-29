@@ -2,22 +2,20 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 
-//! The on-disk PLACEMENT contract of the keyed collections (@PLN135 Q2, `@FR-S-Format`).
+//! The on-disk PLACEMENT contract of the keyed collections (`@FR-S-Format`).
 //!
-//! A persisted store is a raw image, and the @PLN97 layout identity commits to how its
+//! A persisted store is a raw image, and the layout identity commits to how its
 //! bytes are *shaped* — record sizes, field positions, narrow-int encodings, element
 //! strides, host endianness. It says nothing about **where a keyed collection puts an
 //! entry**: which bucket a key hashes to, how a probe walks on, how a tree node is
 //! reached. Two binaries can agree on every byte of the layout and disagree completely
 //! on placement.
 //!
-//! That gap is not hypothetical — it is exactly what @PLN135's remaining arcs do. Arc D
-//! widens a bucket slot to `(rec, hash)`, arc E changes the hash function and the index
-//! derivation, arc H replaces the bucket array with an inline entry array. A store
-//! written before any of those and read after it would pass the layout gate and then be
-//! MISREAD: lookups find nothing, or find a neighbour, with no error anywhere. A silent
-//! wrong answer is the one outcome the compatibility doctrine does not allow, so the
-//! identity has to carry placement too.
+//! Changes to bucket slot width, hash function or index derivation, or inline entry
+//! packing leave record strides unchanged, so a store written under an incompatible
+//! placement would pass a record-layout gate and then be MISREAD: lookups find nothing,
+//! or find a neighbour, with no error anywhere. A silent wrong answer is the one outcome
+//! the compatibility doctrine does not allow, so the identity carries placement too.
 //!
 //! # How it refuses
 //!
@@ -67,20 +65,13 @@
 //! to any of them fails with the instruction to bump the token rather than trusting
 //! whoever makes the change to remember this file.
 //!
-//! # What a token cannot cover, and why it no longer has to (loft#827)
+//! # Toolchain-independent hashing (loft#827)
 //!
-//! This mechanism refuses a store whose placement LOFT computes differently. It is blind
-//! by construction to a store whose placement changed without loft changing — and that
-//! WAS reachable: `keys::key_hash` ran on `std::hash::DefaultHasher`, whose algorithm std
-//! does not guarantee across Rust releases, while the seed in the store makes every
-//! reader re-derive buckets from it. A toolchain upgrade could therefore move placement
-//! with no token to bump and nothing to refuse on.
-//!
-//! Closed by owning the hash: [`crate::siphash::SipHasher13`] is a byte-identical copy of
-//! what `DefaultHasher` computes, proven against it in `tests/siphash_std_parity.rs`. It
-//! was NOT a placement change — [`HASH`] did not bump and no store was invalidated — and
-//! that is the point: the format now depends on loft alone, so a future std change is a
-//! red test rather than a silent misread of somebody's data.
+//! Placement tokens refuse stores whose placement loft computes differently, which only
+//! holds if the hash function itself never varies across Rust toolchain upgrades.
+//! `keys::key_hash` therefore uses loft's own [`crate::siphash::SipHasher13`] (verified
+//! against `DefaultHasher` in `tests/siphash_std_parity.rs`) rather than `std`'s
+//! unversioned `DefaultHasher`, so the on-disk format depends on loft alone.
 
 /// The placement every kind shipped with when the layout identity gained this field.
 /// A token equal to this renders as nothing, so stores written before it are unaffected.
@@ -91,12 +82,9 @@ const BASELINE: &str = "1";
 /// probed linearly forward, indexed by `key_hash(key, seed) % elms` with
 /// `elms = (room - 4) * 2`.
 ///
-/// `2` is @PLN135 arc H.  A slot used to hold the record number of an entry that was a
-/// store record of its own; it now holds a 1-based index into the chunked arena in
-/// [`crate::arena`], where entries live packed at a fixed stride.  A pre-H store read
-/// by a post-H loft would take a record number for an arena index and find an entry at
-/// a byte offset nothing put one at, so it must REFUSE rather than answer — which is
-/// what this token buys, and the reason it shipped before H rather than with it.
+/// `2` is the chunked-arena layout: each slot holds a 1-based index into [`crate::arena`],
+/// where entries live packed at a fixed stride (rather than a `1` store's per-entry store
+/// record number, which this build refuses).
 ///
 /// `3` is the tagged and inline tables (`(Col-Tag)`, `(Col-Inline)`): a slot may carry a tag,
 /// a table may keep its entries in its own record, and each table records which in its

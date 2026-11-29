@@ -24,13 +24,10 @@
 //! - **any other build** (native without `registry`, or the wasm-bindgen gallery
 //!   bundle): a clear "unavailable" error, never a silent wrong answer.
 //!
-//! That last arm is REAL code rather than an absent module.  It used to be spelled by
-//! not compiling this file at all, which reads the same from a caller that only ever
-//! fetches — and differently from one that merely NAMES the fetcher.  `paged_reader`
-//! is the second kind: its HTTP provider refers to `crate::net` whatever the byte
-//! source, so a build with the paged loaders and no transport could not compile
-//! instead of simply refusing a URL at run time.  A capability this build lacks is
-//! an answer, not a missing symbol.
+//! That last arm is REAL code rather than a `#[cfg]`-omitted module: callers such as
+//! `paged_reader` reference `crate::net` unconditionally regardless of byte source,
+//! so a build with paged loaders and no HTTP transport compiles cleanly and refuses
+//! URLs at run time rather than failing to compile.
 
 /// The browser-wasm target (`--html`): `wasm32-unknown-unknown`, not WASI, and not
 /// the in-process `wasm` host feature. HTTP there goes through the asyncify host

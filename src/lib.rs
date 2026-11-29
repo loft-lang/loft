@@ -32,9 +32,9 @@
 // provide via the `loft_io` WASM import module.  Declare it here so
 // `src/fill.rs` (auto-generated) can reference it unqualified.
 // `not(target_os = "wasi")` keeps this browser-only: wasip2 has working
-// std stdout, so its `print` branch uses `print!` (mirrors the @P334 FS
-// fix in `src/state/io.rs`); native and the full `wasm` feature each take
-// their own branch — so this import is declared only where it is used.
+// std stdout, so its `print` branch uses `print!` (matching `src/state/io.rs`);
+// native and the full `wasm` feature each take their own branch — so this
+// import is declared only where it is used.
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm")))]
 #[link(wasm_import_module = "loft_io")]
 unsafe extern "C" {
@@ -94,9 +94,8 @@ unsafe extern "C" {
     // round trip: the `bytes=0-0` probe that opens the source carries the total.
     pub(crate) safe fn loft_host_http_range_total() -> f64;
     // #620 — the browser CLOCK bridge.  `--native-wasm` (wasip2) reads a real
-    // clock through `std`, but this target has no `std` clock at all, so
-    // `now()`/`ticks()` used to return a hardcoded 0: a frame timer read the
-    // same instant forever and every duration measured 0ms, silently.
+    // clock through `std`, whereas this browser target has no `std` clock and
+    // delegates `now()`/`ticks()` to the JS host.
     // `f64` because both JS sources are doubles (`Date.now()` is ms since the
     // epoch, well past i32; `performance.now()` is a fractional ms) — crossing
     // as f64 and narrowing on the loft side keeps the full range.
@@ -104,7 +103,7 @@ unsafe extern "C" {
     // `ticks()`'s contract, so no start-time subtraction is needed here.
     pub(crate) safe fn loft_host_time_now_ms() -> f64;
     pub(crate) safe fn loft_host_time_ticks_us() -> f64;
-    // @PLN105 Phase 2 — `deliver(tag, value)`: hand the JS host a self-describing handle to a
+    // `deliver(tag, value)`: hand the JS host a self-describing handle to a
     // live loft value with no serialization.  `store_base` is the value's Store buffer base in
     // wasm linear memory (`Store.ptr`); `(rec, pos)` is its `DbRef` within that store.  The reader
     // addresses ANY node as `store_base + rec*8 + pos` (`Store::checked_offset`), so it can FOLLOW
@@ -122,7 +121,7 @@ unsafe extern "C" {
         desc_ptr: *const u8,
         desc_len: usize,
     );
-    // @PLN105 Phase 3 — `expose`: a LONG-LIVED `deliver` (same handle), stashed by `tag` and
+    // `expose`: a LONG-LIVED `deliver` (same handle), stashed by `tag` and
     // re-read across frames; the value's store is pinned loft-side so the addresses stay stable.
     // `loft_host_release(tag)` tells the host to drop the stash when loft unpins.
     pub(crate) safe fn loft_host_expose(
@@ -135,15 +134,12 @@ unsafe extern "C" {
         desc_len: usize,
     );
     pub(crate) safe fn loft_host_release(tag: i64);
-    // loft#851 — the page's FILESYSTEM.  `--html` used to bind none at all: every
-    // file call took an inert branch and answered "absent", so an editor in a page
-    // could draw but could not save.  These are the raw-import twins of the
-    // `globalThis.loftHost.fs_*` bridges the wasm-bindgen host already defines
-    // (`tests/wasm/host.mjs`), which `--html` cannot reuse — those need
-    // wasm-bindgen, and this target refuses a page importing anything beyond
-    // `loft_gl` and `loft_io`.  `src/wasm.rs` is the one place that picks between
-    // the two transports; everything above it calls `host_fs_*` and never learns
-    // which one it got.
+    // loft#851 — the page's FILESYSTEM: raw-import twins of the
+    // `globalThis.loftHost.fs_*` bridges defined by the wasm-bindgen host
+    // (`tests/wasm/host.mjs`), which `--html` cannot reuse because `--html`
+    // imports only from `loft_gl` and `loft_io` without wasm-bindgen.
+    // `src/wasm.rs` is the one place that picks between the two transports;
+    // everything above it calls `host_fs_*` and never learns which one it got.
     //
     // Reads answer a LENGTH and then fill a buffer, the `len`-then-`copy` shape
     // `loft_host_input_len`/`copy` already proves — a raw wasm import cannot
@@ -236,12 +232,10 @@ unsafe extern "C" {
 /// `bool` over `std::env::var*`) on first use and answers the cached value after — the same
 /// `OnceLock` every hand-written `*_enabled()` helper carries, as one spelling.
 ///
-/// The front end read its `LOFT_*` switches on every token and every node: over a compile
-/// of the 12 826-line front-end corpus `getenv` ran 178 732 times, each a `strncmp` walk over
-/// the whole environment, for 3 % of all instructions (callgrind, @PLN166 B4).  A switch is
-/// a fact of the invocation, so a process-wide read is the same answer every time; the one
-/// thing this must not wrap is a variable the process itself SETS mid-run (`set_var`), and
-/// none of the front end's switches is.  `env_once!(@value T, expr)` caches a non-`bool`.
+/// A switch is a fact of the invocation, so a process-wide read gives the same answer
+/// every time without repeating `getenv` on every token or node; do not wrap a variable
+/// the process itself mutates mid-run (`set_var`).  `env_once!(@value T, expr)` caches a
+/// non-`bool`.
 #[macro_export]
 macro_rules! env_once {
     (@value $t:ty, $e:expr) => {{
@@ -321,27 +315,16 @@ pub mod stack_census;
 pub mod stack_verify;
 pub mod stdlib_ops;
 pub mod store_census;
-// `net::fetch_bytes` (behind `store_load_url*`) exists exactly where `load_url`
-// does: a native `registry` build, or the browser (`--html`) target.
 pub mod host;
-/// @PLN146 F4 — `[[embed]]` declarations become the page's own filesystem, so a
-/// browser page carries the pack it reads.
+/// `[[embed]]` declarations become the page's own filesystem, so a browser
+/// page carries the pack it reads.
 pub mod html_embed;
-/// @PLN146 F5/F6 — `[[font]]` declarations become the `<head>` a browser page needs
-/// and the await that holds `loft_start` until the fonts have arrived.
+/// `[[font]]` declarations become the `<head>` a browser page needs and the
+/// await that holds `loft_start` until the fonts have arrived.
 pub mod html_fonts;
-// `registry` and `remote-store` each pull `ureq` (the native client); the browser
-// arm needs no dependency at all.  `remote-store` is listed because the paged
-// loaders' range GETs live here too (loft#678) and that feature can be selected
-// without `registry`.
-/// @PLN119 — where a library RUNS (in-process or a worker process).  Distinct
-/// from [`placement`], which is where a keyed collection puts an entry on disk.
+/// Where a library RUNS (in-process or a worker process).  Distinct from
+/// [`placement`], which is where a keyed collection puts an entry on disk.
 pub mod lib_placement;
-// Compiled on EVERY target.  A build with no HTTP transport gets the module's
-// "unavailable" arm, which its header has always promised — that answer used to be
-// spelled by not compiling the module at all, and the difference is not academic:
-// `paged_reader` names `crate::net` unconditionally, so a build that has the paged
-// loaders but no transport could not compile rather than simply refusing a URL.
 pub mod bind_lowering;
 pub mod bound_append;
 pub mod byte_copy;
@@ -421,7 +404,7 @@ pub mod host_print;
 pub mod ir_shape;
 pub mod loop_shape;
 pub mod native_bind;
-// @PLN205 — the prebuilt parts loft ships beside its binary (`[native] component`).
+// Prebuilt parts loft ships beside its binary (`[native] component`).
 pub mod components;
 pub mod fixpoint;
 #[cfg(feature = "mmap")]
@@ -488,15 +471,12 @@ pub mod wasm_debug;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm")))]
 pub mod web_browser;
 pub mod web_bytes;
-// @PLAN12 phase 3.5a (2026-05-24) — re-export `extensions::native_call`
-// at the crate root so generated native code can write
-// `use loft::native_call;` without coupling to the extensions module.
-// Present in every build, including one without `native-extensions`: a
-// `wasm32-wasip2` binary links its `[native] crate` statically and still needs
-// the store handle (loft#967).
+// Re-export `extensions::native_call` at the crate root so generated native
+// code can write `use loft::native_call;` without coupling to the extensions
+// module.  Present in every build, including one without `native-extensions`:
+// a `wasm32-wasip2` binary links its `[native] crate` statically and still
+// needs the store handle (loft#967).
 pub use extensions::native_call;
-// @PLN53 F1/F2 — raw-source fuzz oracle + keyed-container generator; available
-// under cargo-fuzz (the `fuzzing` feature) and under `cargo test`.
 pub mod compiled_stdlib;
 pub mod develop;
 #[cfg(any(test, feature = "fuzzing"))]

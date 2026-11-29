@@ -1,20 +1,18 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN18 phase 00(a) — the bridge-tax probe, v1: execution-mode ratios.
+// Execution-mode timing benchmark across `--interpret`, `--native`, and
+// `--native-wasm` (`wasmtime`).
 //
-// One frame-path-shaped function (thin gameplay orchestration: walk ~100
-// entities, integrate, bounce in a box, accumulate a checksum) self-timed
-// for ~1 second per measurement, so the SAME program reports ns/call under:
+// Self-times one frame-shaped loop (~100 entities: integrate, bounce in a box,
+// accumulate checksum) for ~1 second per measurement and reports ns/call:
 //
-//   loft --interpret  tools/engine-host/bridge_tax.loft     (tier 0)
-//   loft --native     tools/engine-host/bridge_tax.loft     (baseline)
-//   loft --native-wasm + wasmtime <out.wasm>                (tier-1 substrate)
+//   loft --interpret  tools/engine-host/bridge_tax.loft
+//   loft --native     tools/engine-host/bridge_tax.loft
+//   loft --native-wasm + wasmtime <out.wasm>
 //
-// v1 caveat (recorded in the plan): the wasm number includes wasmtime's
-// execution overhead but NOT the per-call host↔wasm bridge over the store —
-// that machinery is phase 03's; this probe bounds the EXECUTION side of the
-// tier and the full bridge tax is measured when the dispatch table exists.
+// Measures pure guest execution overhead (excluding per-call host↔wasm store
+// marshalling).
 
 struct Ent {
   x:  float,  y:  float,

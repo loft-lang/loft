@@ -188,7 +188,7 @@ impl Logger {
 
     /// Build a `Logger` from a config file path (or defaults if the file doesn't exist).
     ///
-    /// `main_loft_file` is used to determine the default log directory.
+    /// `main_loft_file` determines the default log directory.
     #[must_use]
     pub fn from_config_file(path: &Path, main_loft_file: &str) -> Self {
         let default_log_dir = Path::new(main_loft_file)
@@ -339,14 +339,13 @@ impl Logger {
         self.write_line(&line_str);
     }
 
-    /// Plan-07 phase 4 — log a typed runtime event (`RuntimeError`)
-    /// at the severity prescribed by the kind table (see DESIGN_DECISIONS
-    /// § @C66).  Single-line message shape: `[<kind_label>] <kind.describe()>`
-    /// — the label is a stable machine-readable identifier for grepping
-    /// log files; the describe() gives the human-readable detail with
-    /// any structured-field values (idx, len, message, etc.) inline.
-    /// Routes through `Logger::log` so rate-limiting + level filtering
-    /// + rotation all apply uniformly.
+    /// Log a typed runtime event (`RuntimeError`) at the severity prescribed by
+    /// the kind table (see DESIGN_DECISIONS § @C66).  Single-line message shape:
+    /// `[<kind_label>] <kind.describe()>` — the label is a stable
+    /// machine-readable identifier for grepping log files; `describe()` gives
+    /// the human-readable detail with any structured-field values (idx, len,
+    /// message, etc.) inline.  Routes through `Logger::log` so rate-limiting +
+    /// level filtering + rotation all apply uniformly.
     ///
     /// Used by `State::raise` in production mode (when
     /// `config.production == true`) to surface the runtime event to
@@ -565,12 +564,9 @@ fn parse_config_str(content: &str, conf_dir: &Path) -> RuntimeLogConfig {
             continue;
         }
         if let Some(eq) = line.find('=') {
-            // Both halves shed surrounding quotes.  Only the value used to, and a `[levels]`
-            // key is the one place a key is a STRING rather than a fixed word — so
-            // `"app.loft" = info`, the spelling this file's own generated template
-            // documents, was stored with its quote characters and never matched the bare
-            // basename it is looked up by.  Silently: an override that does nothing looks
-            // exactly like one that is not needed.
+            // Strip surrounding quotes on both key and value: `[levels]` keys can
+            // be quoted filenames (`"app.loft" = info`), which must match the bare
+            // basename at lookup time.
             let key = line[..eq].trim().trim_matches('"');
             let value = line[eq + 1..].trim().trim_matches('"');
             match (section.as_str(), key) {
@@ -702,8 +698,8 @@ per_site = 5
 // Timestamp helpers (no external crates)
 // ---------------------------------------------------------------------------
 
-/// Format `SystemTime::now()` as an ISO 8601 UTC timestamp with millisecond precision.
-/// Example: `"2026-03-13T14:05:32.417Z"`
+/// Format `SystemTime::now()` as an ISO 8601 UTC timestamp with millisecond precision
+/// (`"YYYY-MM-DDTHH:MM:SS.mmmZ"`).
 fn utc_timestamp() -> String {
     let now = SystemTime::now();
     let since_epoch = now
@@ -729,14 +725,14 @@ fn today_ymd() -> (u32, u32, u32) {
     days_to_ymd(since_epoch.as_secs() / 86400)
 }
 
-/// Convert a count of days since the Unix epoch (1970-01-01) to `(year, month, day)`.
+/// Convert a count of days since the Unix epoch (1 Jan 1970) to `(year, month, day)`.
 /// Exposed `pub(crate)` so `src/native.rs::n_ymd_days_ago` can reuse it without
 /// duplicating the Howard Hinnant algorithm.
 ///
 /// Algorithm from Howard Hinnant: <https://howardhinnant.github.io/date_algorithms.html>
 #[allow(clippy::many_single_char_names)] // Standard mathematical variable names from the algorithm
 pub(crate) fn days_to_ymd(z: u64) -> (u32, u32, u32) {
-    // Shift epoch from 1970-01-01 to 0000-03-01
+    // Shift epoch from 1 Jan 1970 to 1 Mar 0000.
     let z = z as i64 + 719_468;
     let era: i64 = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64; // day of era [0, 146096]

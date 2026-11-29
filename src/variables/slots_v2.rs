@@ -2,26 +2,22 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I61 — Stack slot allocator
 
-//! Plan-04 Phase 2 / @PLAN53 cluster 2 — single-pool, scope-blind,
-//! **aligned** slot allocator.
+//! Single-pool, scope-blind, **aligned** slot allocator (alternative to the
+//! two-zone allocator in `slots.rs`).
 //!
-//! Replaces the two-zone design in `slots.rs`.  V2 sorts live
-//! intervals by `(live_start, var_nr)` and greedy-places each at
-//! the lowest `align(tp)`-aligned slot that does not conflict with
-//! any still-live interval of compatible `SlotKind` and size (see
-//! `SPEC.md § 2` at
+//! V2 sorts live intervals by `(live_start, var_nr)` and greedy-places each at
+//! the lowest `align(tp)`-aligned slot that does not conflict with any
+//! still-live interval of compatible `SlotKind` and size (see `SPEC.md § 2` at
 //! `doc/claude/plans/finished/04-slot-assignment-redesign/SPEC.md`).
-//! Sizes stay tight; alignment is achieved by padding between
-//! values, and the lowest-slot search backfills the padding holes
-//! with smaller locals.
+//! Sizes stay tight; alignment is achieved by padding between values, and the
+//! lowest-slot search backfills the padding holes with smaller locals.
 //!
 //! `LOFT_SLOT_V2=mode[:filter]` selects a per-function shadow (see
 //! `v2_mode_for`): `validate` runs V2 alongside V1 and asserts the
 //! invariants (I1–I8 + alignment) then restores V1; `report` dumps
-//! a V1-vs-V2 slot comparison; `drive` keeps the V2 layout (correct
-//! execution requires the S4 eval-TOS switch — see the cluster-2
-//! fix design).  Without the env var, V2 is inert — V1 drives
-//! codegen untouched.
+//! a V1-vs-V2 slot comparison; `drive` keeps the V2 layout (requires
+//! aligned eval-stack stepping via `LOFT_ALIGN`).  Without the env var,
+//! V2 is inert — V1 drives codegen untouched.
 
 use super::{Function, size};
 use crate::data::{Context, Type};
@@ -114,10 +110,9 @@ pub fn assign_slots_v2(
     local_start: u16,
     aliases: &[(u16, u16)],
 ) -> AllocatorResult {
-    // @PLAN53 cluster 2 — see the fn doc for the algorithm.  This replaced an
-    // earlier TOS-reset IR-walk that reused slots across sibling scopes WITHOUT
-    // a kind check and so violated I5 (an int and a ref sharing a slot have
-    // different drop opcodes).
+    // See the fn doc for the algorithm.  Enforces `SlotKind` compatibility
+    // across sibling scopes so locals with different drop opcodes (e.g. an int
+    // and a ref) never share a slot (I5).
     struct Iv {
         var_nr: u16,
         ls: u32,
@@ -165,9 +160,8 @@ pub fn assign_slots_v2(
     }
     // PINNED: argument-typed vars (incl. hidden SRet return buffers) already
     // own a fixed slot set by the caller / V1 — V2 must NOT place a local on
-    // top of them.  Treat each as an always-live ([0, MAX]) fixed interval the
-    // greedy search avoids.  (@PLAN53 cluster 2: without this, V2 placed
-    // locals over SRet args' slots → spurious I5/I6.)
+    // top of them (which would violate I5/I6).  Treat each as an always-live
+    // (`[0, MAX]`) fixed interval the greedy search avoids.
     let pinned: Vec<Iv> = (0..function.next_var())
         .filter(|&v| {
             function.is_argument(v) && function.variables[v as usize].stack_pos != u16::MAX

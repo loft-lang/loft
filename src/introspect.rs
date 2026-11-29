@@ -2,16 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F50 — introspection (bytecode / native Rust / slot tables)
 
-//! Plan-08 phase 01: introspection CLI.
+//! Introspection CLI (`loft --introspect <file>`).
 //!
-//! Wraps the existing dump primitives (`State::dump_bytecode`,
-//! `Output::output_native`, `variables::validate::dump_variables`) in
-//! a single `loft --introspect <file>` flow that emits the program's
-//! bytecode, generated Rust, and per-function variable slot tables to
+//! Wraps the dump primitives (`State::dump_bytecode`, `Output::output_native`,
+//! `variables::validate::dump_variables`) in a single flow that emits the
+//! program's bytecode, generated code, and per-function variable slot tables to
 //! stdout (or per-section files).
-//!
-//! See `doc/claude/plans/08-repl-and-introspection/01-introspection-cli.md`
-//! for the surface design.
 
 use crate::compile;
 use crate::data::{Data, DefType, Value};
@@ -45,9 +41,8 @@ pub enum Section {
     /// the store-lifetime bug corpus.  Opt-in (`--show-ownership`).
     Ownership,
     /// Per-source name VISIBILITY: which sources exist, how many names each defines
-    /// versus can reach, and every import alias.  The state that decides whether an
-    /// unqualified name resolves — previously inspectable only by adding an
-    /// `eprintln!` to the parser (@PLN120 E.4).  Opt-in (`--show-resolution`).
+    /// versus can reach, and every import alias — the state that decides whether an
+    /// unqualified name resolves.  Opt-in (`--show-resolution`).
     Resolution,
 }
 

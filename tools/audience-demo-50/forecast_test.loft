@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLAN50 — server-side bounce-forecast feasibility test.
+// Server-side bounce-forecast feasibility test.
 //
 // Tests two questions:
 //   (Q1) CAN the server detect imminent bounces ahead of time
@@ -123,7 +123,7 @@ fn plane_overlaps(pos: Vec3, facing: integer, wall: AABB) -> boolean {
 
 // ── Plane-on-plane contact + scoring ────────────────────────────────────
 //
-// Per-plane scoring rule (per @PLAN50 design):
+// Per-plane scoring rule:
 //   If YOUR contact touches the OTHER plane's NOSE only -> 0 score.
 //   If YOUR contact touches the OTHER plane's BODY or WINGS -> +5.
 //

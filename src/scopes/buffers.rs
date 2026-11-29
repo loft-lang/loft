@@ -9,9 +9,8 @@ use crate::data::{Block, Data, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
-/// @PLN157 § V (Route R, caller half) — allocate a call's hidden RECORD buffer ONCE, so a
-/// callee that builds its return into the buffer it was handed reuses one record per call
-/// SITE instead of minting a store per CALL.
+/// Allocate a call's hidden record buffer once so a callee that builds its return into the
+/// supplied buffer reuses one record per call site instead of minting a store per call.
 ///
 /// The buffer is `__ref_N`, declared `Set(av, Null)` in the body preamble and passed to the
 /// call; `OpDatabase` right after that null-init is the same pair `parse_object`'s in-place
@@ -23,25 +22,25 @@ use crate::variables::Function;
 /// **The gate is `witness_buffer`, and it is the whole soundness argument.**  An allocated
 /// buffer outlives the call, so a call site that frees the RESULT with a plain `OpFreeRef`
 /// releases the buffer's store — and the next turn of the loop writes a record that is back
-/// in the pool.  `witness_buffer` names exactly the sites where @P378(a) already made the
-/// result's free `OpFreeRefIfDistinct(v, av)`, which declines precisely when the callee
-/// handed the buffer back.  A buffer reached any other way (a `__lift_N` temp holding the
-/// result of `keep += [mk(i)]` has a plain free) is left null and keeps its mint-per-call.
+/// in the pool.  `witness_buffer` names exactly the sites where the result's free uses
+/// `OpFreeRefIfDistinct(v, av)`, which declines precisely when the callee handed the buffer
+/// back.  A buffer reached any other way (a `__lift_N` temp holding the result of
+/// `keep += [mk(i)]` has a plain free) is left null and keeps its mint-per-call.
 ///
 /// Also required: the buffer is USED ONCE, and its result local is ASSIGNED ONCE.  A
 /// work-ref the parser reused at a second site would have one guarded use and one that is
 /// not, and this reads the guarded one alone.  A result local assigned again (`v = mk(i);
 /// v = other`) releases the store it displaces as an owned one — that free is emitted by
 /// each backend's set lowering, not by this scan, and under reuse the displaced store is
-/// the buffer's: the next call then writes a store that is back in the pool (measured, a
-/// use-after-free on every turn after the first).  Guarding that free against the buffer is
-/// the widening that lifts this condition; until then the buffer stays null there.  The
-/// nulls in front of a local's one real bind on every pass (`null_led_first_binds_in`) are
-/// not such a second assignment: they displace nothing.  The count is per VARIABLE — a
-/// sibling scope's split copy counts its own binds (`reassigned_locals`, loft#1954) — and a
-/// local whose rebind keeps what it displaces (`Function::rebind_keeps_displaced`) is not
-/// objected to: the release is the whole objection.
-/// The calls at the VALUE positions of a branch (@PLN157 § V-af, `@FR-O-Buffer`): an `if`'s two arms, a
+/// the buffer's: the next call then writes a store that is back in the pool.  Guarding that
+/// free against the buffer is the widening that lifts this condition; until then the buffer
+/// stays null there.  The nulls in front of a local's one real bind on every pass
+/// (`null_led_first_binds_in`) are not such a second assignment: they displace nothing.  The
+/// count is per VARIABLE — a sibling scope's split copy counts its own binds
+/// (`reassigned_locals`, loft#1954) — and a local whose rebind keeps what it displaces
+/// (`Function::rebind_keeps_displaced`) is not objected to: the release is the whole
+/// objection.
+/// The calls at the value positions of a branch (`@FR-O-Buffer`): an `if`'s two arms, a
 /// value block's last statement, recursively; a `Call` is its own tail.  Anything else — a
 /// variable, a literal, a null — contributes no call.
 pub(super) fn tail_calls(v: &Value) -> Vec<&Value> {

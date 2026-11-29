@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I90 — Shared utilities & data structures
 
-//! Proximity queries over moving 2D points — @PLN48 deliverable S3, at the Rust
-//! layer that `spatial<T[x,y]>` will call.
+//! Proximity queries over moving 2D points at the Rust layer.
 //!
 //! A point is a store record with two `u32` coordinates, `x` at byte offset 4 and
 //! `y` at offset 8.  Its key in the [`crate::radix_tree`] is the **Morton (Z-order)
@@ -35,7 +34,7 @@
 //! test drops).  No point of the box is ever skipped, which is what makes a scan a
 //! sound basis for an exact query.
 
-// Exercised by its own tests until @PLN48 deliverable S2 wires it to the stdlib.
+// Exercised directly by this module's unit tests.
 #![allow(dead_code)]
 
 use crate::radix_tree::{self as rt, KeySpec, RadixIter};

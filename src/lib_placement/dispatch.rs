@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I116 — Library placement — in-process, a worker, or another machine
-// @PLN119 arc A — routing a placed library's calls from the interpreter to its worker.
 
 //! What makes placement *policy*: a consumer writes `use maths;` and calls
 //! `add(2, 3)`, and whether that runs here or in a worker process is decided by
@@ -16,11 +15,11 @@
 //!
 //! # What this routes
 //!
-//! Parameters and returns may be integer-family, boolean, `single`, text, or —
-//! @PLN119 arc B — a **struct or vector**, plus a void return. A function
-//! outside that is simply **not marked**, so it runs in-process —
-//! byte-identically, which is the same fallback a library that cannot compile
-//! native already takes. Nothing becomes a call that fails later.
+//! Parameters and returns may be integer-family, boolean, `single`, text, or a
+//! **struct or vector**, plus a void return. A function outside that is simply
+//! **not marked**, so it runs in-process — byte-identically, which is the same
+//! fallback a library that cannot compile native already takes. Nothing becomes
+//! a call that fails later.
 //!
 //! # A compound argument is passed BY REFERENCE, so it crosses twice
 //!
@@ -54,8 +53,7 @@
 //! symbol plus a text return — which is exactly the shape [`mark_exports`]
 //! leaves behind, so the two calls emit already. What remains is this side of
 //! the contract: take the stashed destination, write the worker's answer into
-//! it, and push nothing. Approximating it, which is why arc A refused text
-//! returns rather than guessing, would have returned a wrong value.
+//! it, and push nothing.
 
 use super::wire::Worker;
 use crate::data::{Data, DefType, Type};
@@ -275,8 +273,8 @@ struct Registry {
     calls: HashMap<u16, Placed>,
 }
 
-/// The functions of the library at `pkg_dir` that arc A can route, marked with
-/// their dispatch symbol.
+/// Mark the `pub` functions of the library at `pkg_dir` that placement can
+/// route with their dispatch symbols.
 ///
 /// Mirrors `opt::native_key::library_export_set` — a top-level, user-named, `pub`
 /// function whose source file sits under the package — and applies the wire's
@@ -317,9 +315,9 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
         //
         // So it is not placed, and runs in-process instead. That is the same
         // fallback every other signature the wire cannot carry takes, and by the
-        // invariant it is the same program. Making it uniform means promoting
-        // such a return to a retbuf (@PLN104's transform, which today only
-        // considers the main program's own definitions).
+        // invariant it is the same program. Making it uniform requires promoting
+        // library constant-text returns to a hidden work buffer too (today that
+        // promotion only runs on the main program's own definitions).
         if ret == Kind::Text && !frame.contains(&Kind::WorkBuf) {
             continue;
         }
@@ -333,16 +331,16 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
         {
             continue;
         }
-        // @PLN119 arc C — and the caller has to be going to FREE it.
+        // And the caller has to be going to FREE it.
         //
         // A heap return is delivered one of three ways, and only two of them
         // leave the caller owning what it gets. A `View` return hands back a
         // borrow of something the callee did not create — an argument, or its
         // own long-lived state — so the caller's emitted code frees nothing.
         // In-process that is right: there is nothing new to free. Placed, the
-        // answer has to be COPIED into the caller's address space, and a copy
-        // nobody frees is a leak per call — which is exactly what
-        // `fn head(v: vector<P>) -> P { v[0] }` did.
+        // answer would have to be COPIED into the caller's address space, and a
+        // copy nobody frees would leak once per call (e.g. `fn head(v: vector<P>)
+        // -> P { v[0] }`).
         //
         // A view across a process boundary is not a view anyway: the thing it
         // views is in the other process. So the function is not placed, and
@@ -585,8 +583,8 @@ fn placed_dispatch(stores: &mut Stores, stack: &mut DbRef) {
         None
     };
     // Checked before the crossing, while the signature is still in hand: a text
-    // answer with nowhere to go is a routing bug, and refusing it here is what
-    // arc A chose over approximating the protocol and returning a wrong value.
+    // answer with nowhere to go is a routing bug, so refuse it immediately rather
+    // than approximating the protocol and returning a wrong value.
     assert!(
         ret != Kind::Text || text_dest.is_some() || work_buf.is_some(),
         "placed text call '{}' has nowhere to put its answer — neither a stashed \
@@ -665,8 +663,8 @@ fn placed_dispatch(stores: &mut Stores, stack: &mut DbRef) {
 
     let out = worker.call(&placed.func, &args);
 
-    // A FAILED crossing does not map or read the shared arenas at all — @PLN119
-    // arc C makes the fault isolation structural rather than incidental.
+    // A FAILED crossing does not map or read the shared arenas at all, keeping
+    // fault isolation structural rather than incidental.
     //
     // A worker that died mid-call left both arenas in whatever state it got to,
     // and may have resized one (which moves the file out from under this side's
@@ -745,18 +743,15 @@ fn placed_dispatch(stores: &mut Stores, stack: &mut DbRef) {
     drop(guard);
 }
 
-/// @PLN119 arcs C+D — is every compound value this call handed over still
-/// structurally sound in THIS process?
+/// Is every compound value this call handed over still structurally sound in
+/// THIS process?
 ///
-/// The plan claims a crashed worker cannot corrupt the caller's stores, and
-/// until now that rested on a structural argument: the worker has its own
-/// address space and only values are copied in and out. This turns the argument
-/// into a reading, taken at the one moment it could be false — a crossing that
-/// failed — using loft's own guard-before-dereference walk, which NAMES a broken
-/// edge rather than faulting on it.
+/// A crashed worker cannot corrupt the caller's stores because the worker has
+/// its own address space and only values are copied in and out. This verifies
+/// that invariant directly on a failed crossing using loft's guard-before-dereference
+/// walk, which NAMES a broken edge rather than faulting on it.
 ///
-/// Only on the failure path, so it costs a healthy call nothing, and a failed
-/// call is fatal anyway.
+/// Only runs on the failure path, so healthy calls pay nothing.
 fn compound_arguments_intact(stores: &Stores, compound: &[CompoundArg]) -> bool {
     compound
         .iter()
@@ -770,9 +765,8 @@ fn compound_arguments_intact(stores: &Stores, compound: &[CompoundArg]) -> bool 
 /// fourth thing the module's invariant names, beside type, effect and lifetime.
 /// The fault is rebuilt from the parts that crossed rather than re-derived, so
 /// the position is the LIBRARY's own file and line and the detail is the one the
-/// library rendered.  Re-describing it here is what used to print
-/// `panic: runtime error: panic: …`, with the position, the caret and the frames
-/// all gone.
+/// library rendered (avoiding double-prefixed `panic:` text or lost source
+/// positions and frames).
 ///
 /// The call chain arriving here is only the library's half; `main()` is in THIS
 /// process. `State::note_runtime_error_halt` adds the caller's frames, which is

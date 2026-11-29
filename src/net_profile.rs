@@ -233,12 +233,9 @@ pub fn accepting<'a>(
 
 /// Print the summary.
 ///
-/// When the switch is armed and nothing was recorded, the report SAYS so and names what
-/// it can see.  It used to print nothing at all, which reads as "the instrument is
-/// broken" — a consumer armed it against a socket server built on a loft LIBRARY, got an
-/// empty terminal, and had no way to tell that from a switch that does not work
-/// (loft#1088).  The CPU profiler learned the same lesson from a `--native` run
-/// (loft#865): an armed instrument that finds nothing must announce it, not exit quiet.
+/// When the switch is armed and nothing was recorded, prints an explicit empty-capture
+/// notice naming what the instrument observes so an armed run with zero events is
+/// distinguishable from an unarmed or non-functioning switch (loft#1088, loft#865).
 pub fn report() {
     if !enabled() {
         return;

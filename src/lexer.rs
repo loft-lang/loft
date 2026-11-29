@@ -915,8 +915,8 @@ impl Default for Lexer {
 }
 
 /// The closest existing sibling of `path` — a `.loft` file in the same directory
-/// whose name is within the shared edit-distance cap.  Used to turn a mistyped
-/// path into a suggestion rather than a dead end.
+/// whose name is within the shared edit-distance cap, turning a mistyped path
+/// into a suggestion rather than a dead end.
 fn suggest_sibling_file(path: &str) -> Option<String> {
     let p = crate::file_access::PathText::host(path);
     let want = p.file_name()?;
@@ -2160,13 +2160,10 @@ impl Lexer {
     /// — a tab is not a space, so there is nothing to count.
     ///
     /// It reads off the first content line because that is the only anchor a literal
-    /// with an interpolation has.  The rule used to be the CLOSING backtick's column,
-    /// which the scanner only learns when it gets there — and a hole makes it hand the
-    /// text so far to the parser and return long before that, so every segment of a
-    /// holed literal was built with no dedent at all.  The feature worked for a block
-    /// with no values in it and silently stopped for a template, which is the shape it
-    /// exists for (loft#990).  Reading the first content line instead is knowable
-    /// before any hole can occur, so holed and unholed literals answer alike.
+    /// with an interpolation has: an interpolation hole hands the text so far to the
+    /// parser before the closing backtick is reached, whereas the first content line's
+    /// column is known before any hole can occur, so holed and unholed literals answer
+    /// alike (loft#990).
     ///
     /// A BLANK line settles nothing — a template may open with one, and taking its zero
     /// indentation as the anchor would switch the dedent off for the whole block.  Nor
@@ -2667,8 +2664,8 @@ impl Lexer {
                         break;
                     }
                 }
-                // The run is CONSUMED, so the reader gets one diagnostic rather than this
-                // one plus the `Expect token ;` the leftover identifier used to earn.
+                // Consuming the run emits one diagnostic instead of leaving a stray
+                // identifier to trigger a cascading `Expect token ;`.
                 self.err(
                     Level::Error,
                     &format!(
@@ -3232,8 +3229,7 @@ impl Lexer {
         }
     }
 
-    /// Create a link to the current lexer position, it can be used to revert to
-    /// this position later.
+    /// Record a link to the current lexer position for [`Self::revert`].
     pub fn link(&mut self) -> Link {
         self.links.set(self.links.get() + 1);
         if self.memory.is_empty() {
@@ -3246,7 +3242,7 @@ impl Lexer {
         }
     }
 
-    /// Reset to a previously made link position in the source.
+    /// Rewind the token stream to `link`.
     pub fn revert(&mut self, link: Link) {
         lex_trace(format_args!(
             "revert link {} -> {} (cursor {}:{})",
@@ -3283,10 +3279,9 @@ impl Lexer {
         let mut depth: i32 = 0;
         let mut bc_throttle: u32 = 0;
         loop {
-            // @PLAN49 T1 breadcrumb — refresh every 256 iterations so a
-            // hang in this recovery loop tells T1 *where* we got stuck
-            // when it hard-kills.  Throttled so the mutex-try in
-            // `checkpoint_parse` isn't on every token.
+            // Refresh the parse timeout breadcrumb every 256 iterations so a hang in
+            // this recovery loop reports its stuck location without paying the mutex
+            // check on every token.
             bc_throttle = bc_throttle.wrapping_add(1);
             if bc_throttle.is_multiple_of(256) {
                 crate::timeout::checkpoint_parse(
@@ -3339,11 +3334,11 @@ impl Lexer {
     /// * a string literal, stopped BEFORE it is consumed.  A string may carry an
     ///   interpolation HOLE, and the scanner's hole state (`in_format_expr`,
     ///   `open_strings`, the backtick dedent stack) is not part of what a revert restores —
-    ///   crossing one and coming back leaves the lexer describing a string it is no longer
-    ///   inside, and the enclosing group then fails to close.  The answer given up costs
-    ///   nothing: a text member does not adopt the destination, so a `(` group led by a
-    ///   string was already correct without this.  A vector LITERAL whose first element is
-    ///   an interpolated string is the shape this concedes.
+    ///   crossing one and rewinding would leave the lexer's string state out of sync with
+    ///   the token stream so the enclosing group fails to close.  Conceding `false` here
+    ///   costs nothing for text members (which do not adopt the destination), and only
+    ///   misses a tuple whose first element is a vector literal starting with an
+    ///   interpolated string.
     ///
     /// Deliberately not [`recover_to`](Self::recover_to), whose depth walk this otherwise
     /// mirrors: recovery is allowed to cross a string, and this is not.
@@ -3750,10 +3745,8 @@ mod test {
     use super::*;
 
     /// loft#1648 — both passes of ONE parse read a file's bytes once, and the next parse
-    /// reads the disk again.  A file rewritten between the passes (a registry package still
-    /// being extracted by another process, a concurrent install, an editor save) used to be
-    /// parsed from two different texts, which the H5 contract then refused as a "pass-2-only
-    /// definition" with nothing wrong in the program.
+    /// reads the disk again, keeping pass 1 and pass 2 on identical source text even if an
+    /// external writer updates the file mid-compile.
     #[test]
     fn one_parse_reads_a_file_once_and_the_next_parse_reads_it_again() {
         let path = std::env::temp_dir().join(format!("loft_1648_{}.loft", std::process::id()));
@@ -4014,10 +4007,8 @@ mod test {
 
     #[test]
     fn stray_unrecognized_char_errors_and_advances() {
-        // Regression #434 — an unrecognized character (a stray '\' in code) must
-        // produce an error AND advance past it.  The old code emitted an empty
-        // Identifier("") without consuming the char, so every cont() re-read the
-        // same position forever — an infinite parse loop / hang, not a clean error.
+        // #434 — an unrecognized character (such as a stray '\' in code) must emit
+        // an error and advance past the character rather than looping on the same position.
         let mut l = Lexer::from_str("5 \\ 2", "stray");
         // Drain with a hard cap well above the ~4 real tokens: if the lexer fails to
         // advance, the stream never reaches `None` and only the cap stops it — that

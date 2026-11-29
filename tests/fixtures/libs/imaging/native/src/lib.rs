@@ -19,7 +19,7 @@ use std::io::{BufReader, BufWriter};
 //   name   @ 16 (text    → u32 record ref, 4 bytes)
 //   data   @ 20 (vector  → u32 record ref, 4 bytes)
 // Verified against the interpreter/native read offsets (`OpGetInt(img,0)`,
-// `OpGetInt(img,8)`, `OpGetText(img,16)`, `OpGetField(img,20)`).  @P321c.
+// `OpGetInt(img,8)`, `OpGetText(img,16)`, `OpGetField(img,20)`).
 mod image_fields {
     pub const WIDTH: u16 = 0; // integer (i64)
     pub const HEIGHT: u16 = 8; // integer (i64)
@@ -116,8 +116,8 @@ pub unsafe extern "C" fn n_save_png(
     encode_png(path, w, h, rgb_data)
 }
 
-// @PLAN12 phase 2 — the `loft_ffi::loft_register! { … }` symbol list is
-// generated from `../loft.toml::[native.functions]` by `build.rs` (via
-// `loft-ffi-build`) and `include!`d here, so the cdylib's exported symbol
-// set is never hand-maintained.
+// The `loft_ffi::loft_register! { … }` symbol list is generated from
+// `../loft.toml::[native.functions]` by `build.rs` (via `loft-ffi-build`)
+// and `include!`d here, so the cdylib's exported symbol set is never
+// hand-maintained.
 include!(concat!(env!("OUT_DIR"), "/loft_register_gen.rs"));

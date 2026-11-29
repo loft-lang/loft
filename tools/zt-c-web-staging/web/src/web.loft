@@ -94,20 +94,9 @@ pub fn http_delete_h(url: text, headers: vector<text>) -> HttpResponse {
 // connect at registration time, auto-reconnect on transient failure
 // (exponential backoff capped at 10 seconds), close on `close()`.
 //
-// The `pump` closure is passed in per call rather than stored in the
-// `WsHandler` struct — that's the workaround for the layout limit on
-// closure-in-struct-field captures (PROBLEMS.md § 213).  Once full
-// closure support lands, `on_message` will move into the struct so
-// it can be registered once at `ws_handler` time.  The architecture
-// validated here is the one the eventual API targets; only the
-// "where does the closure live" detail changes.
-//
-// State pattern: the closure typically captures a `Reference<T>` to
-// state held in a Store (the "store with a fixed pointer" workaround
-// — the pointer is snapshotted at capture time, and the record it
-// points at remains mutable through the pointer).  This makes the
-// per-message handler look identical to the future direct-capture
-// style.
+// `on_message` is passed per `pump` call (avoiding closure-in-struct-field
+// capture limits, PROBLEMS.md § 213) and typically mutates shared state
+// through a captured struct reference.
 
 pub struct WsHandler {
   id: integer            // Rust-side connection slot
@@ -123,8 +112,7 @@ fn ws_client_send_native(handle: integer, msg: text) -> boolean;
 
 // Send the byte buffer as a binary WebSocket frame (opcode 2)
 // instead of a text frame (opcode 1).  Same payload encoding —
-// loft `text` is a byte buffer; this just changes the frame type
-// the peer sees.  Used by TTT v5 + plan-36 for binary world data.
+// loft `text` is a byte buffer; this changes the frame opcode the peer sees.
 fn ws_client_send_binary_native(handle: integer, msg: text) -> boolean;
 #native "n_ws_client_send_binary"
 
@@ -226,14 +214,14 @@ pub fn sleep_ms(ms: integer);
 // WebSocket message deliver, and resumes where it left off.  Call it once per
 // poll iteration, after draining try_recv / pump.  Without it a synchronous
 // poll loop under the browser target never returns to JS, so no WebSocket
-// event ever fires and the page deadlocks.  See @PLN84 ZT-C.
+// event ever fires and the page deadlocks.
 //
 // Named `frame_yield` (not `yield_frame`) because `yield` is a reserved
 // keyword.  The underlying native symbol is `n_yield_frame`.
 pub fn frame_yield();
 #native "n_yield_frame"
 
-// --- Binary buffer construction (TTT v5 + plan-36) ---
+// --- Binary buffer construction ---
 //
 // Loft `text` is a UTF-8 byte buffer; a NUL byte (codepoint 0) is the
 // `character` null sentinel, so a `text` built via `"{c}{c}…"`

@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I68 — Native Rust generator: a second compiled target, C
 
-//! @PLN203 C1 — `--native` through the C backend: the unit `loft::c::emit_program` writes,
-//! built by the host's C compiler into a binary cached by content beside the program, as the
-//! rustc path caches its own (`.loft/cache/`, the same safety checks and the same atomic
-//! publish).  Selected by `--native-c` or `LOFT_NATIVE_BACKEND=c` until the flip (C9).
+//! `--native` through the C backend: the unit `loft::c::emit_program` writes,
+//! built by the host's C compiler into a binary cached by content beside the program
+//! (`.loft/cache/`, with the same safety checks and atomic publish as the rustc path).
 
 use loft::file_access as fa;
 use loft::platform::process::{Program, Spawn};
@@ -22,9 +21,9 @@ pub(crate) enum Tier {
     Debug,
 }
 
-/// Is the C backend the one `--native` drives?  It is the default (@PLN203 C9); only
-/// `LOFT_NATIVE_BACKEND=rust` (or `--native-rust`, which the caller folds in) takes the rustc
-/// writer, which stays as the bisect path until it moves to the attic.
+/// Is the C backend the one `--native` drives?  It is the default; only
+/// `LOFT_NATIVE_BACKEND=rust` (or `--native-rust`, which the caller folds in) selects the
+/// rustc writer.
 pub(crate) fn c_backend_selected() -> bool {
     !rust_backend_selected()
 }
@@ -434,7 +433,7 @@ fn marked(c: &str, kind: &str) -> std::collections::HashSet<String> {
 
 /// Where a built program runs.  `Local`: from the cache, here, linking each library a package
 /// ships where it was built.  `Shipped` (`--out`): anywhere it is copied, opening those
-/// libraries at start through loft's search order (@PLN195) — a `[c] shim` inside the binary,
+/// libraries at start through loft's search order — a `[c] shim` inside the binary,
 /// or beside it under `--dynamic`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
@@ -443,9 +442,9 @@ pub(crate) enum Placement {
 }
 
 /// Where the C source of one build is written: ONE name in a directory of the process's own.
-/// The compiler writes the file's name into the executable (its symbol table), so a name that
-/// carried the process id made two builds of one program two different executables (@PLN229,
-/// reproducible builds).
+/// The compiler writes the file's name into the executable (its symbol table), so embedding
+/// the process id in the filename would make two builds of one program produce different
+/// executables.
 fn source_place(
     scratch: &std::path::Path,
     pid: u32,
@@ -554,9 +553,9 @@ struct WasmToolchain {
     /// or no WASI libc links under neither, and is a toolchain to install, said before the
     /// program's own C is compiled.
     links: bool,
-    /// Whether this clang takes `-mllvm -wasm-use-legacy-eh=false` (LLVM 19 and later).  An
-    /// older one has only the legacy encoding, and a WASI host that refuses it says so when
-    /// the program runs.
+    /// Whether this clang accepts `-mllvm -wasm-use-legacy-eh=false` (LLVM 19 and later).
+    /// Older clang releases emit only the pre-standard wasm exception encoding, which
+    /// WASI hosts that require the standard encoding reject at run time.
     standard_eh: bool,
     /// Whether this clang's driver takes `--no-wasm-opt` (an older one is refused by it).
     no_wasm_opt: bool,
@@ -639,7 +638,7 @@ pub(crate) enum WasmHost {
     ThreadedPage,
 }
 
-/// `--native-wasm` through the C (@PLN203 C6): the unit built for WASI by clang into
+/// `--native-wasm` through the C backend: the unit built for WASI by clang into
 /// `out`, as `scripts/c_sweep.py --wasm` builds and validates it.  setjmp is wasm's
 /// exception-handling proposal in its standard encoding (a host runs it with exceptions on —
 /// `wasmtime -W exceptions=y`); `clock` and `signal` are WASI's emulation libraries; the stack
@@ -684,8 +683,8 @@ pub(crate) fn build_wasm(
         "-D_WASI_EMULATED_SIGNAL",
     ]);
     // setjmp in wasm's exception-handling proposal: its standard encoding for a WASI host
-    // (wasmtime refuses the legacy one), the legacy one for a browser page, which every
-    // current browser runs.
+    // (wasmtime refuses the pre-standard encoding), and the pre-standard encoding for a
+    // browser page.
     if jumps {
         cmd.push_args(["-mllvm", "-wasm-enable-sjlj"]);
         if !browser && tc.standard_eh {
@@ -1101,7 +1100,7 @@ fn run_cc(cmd: &mut Spawn) -> std::io::Result<loft::platform::process::Ran> {
     out
 }
 
-/// @PLN229 B1/B2 — a split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
+/// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
 /// `binary`.  No whole-program optimisation (`-flto`): it would undo what compiling apart saves.
@@ -1615,7 +1614,7 @@ fn publish(
     }
 }
 
-/// @PLN91 strand 12 U-0 — `LOFT_CGEN=<generator>`: the unit the LOFT-written C generator
+/// `LOFT_CGEN=<generator>`: the unit the LOFT-written C generator
 /// (`selfhost/front/cgen.loft`, built) writes from this program's image, in place of the Rust
 /// generator's.  `None` when the variable is not set.  A generator that refuses the program,
 /// fails or writes nothing is an `Err` naming why — never a fallback to the Rust unit, which

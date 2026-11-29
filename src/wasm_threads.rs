@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I72 — Parallel execution runtime (the browser half: where `par`'s threads come from)
-// @PLN117 — loft's own browser thread pool (no wasm-bindgen)
 
 //! loft's browser thread pool: `par` on real Web Worker threads.
 //!
@@ -18,9 +17,8 @@
 //! Spawning a Worker is asynchronous, and installing the pool waits for every
 //! worker to prime.  Doing both inside one wasm call therefore deadlocks: the
 //! main thread waits for workers that cannot finish booting until it returns to
-//! the event loop (measured — @PLN117 amendment A2).  So the host calls
-//! [`loft_pool_new`], awaits each worker's *ready* message, and only then calls
-//! [`loft_pool_build`].
+//! the event loop.  So the host calls [`loft_pool_new`], awaits each worker's
+//! *ready* message, and only then calls [`loft_pool_build`].
 //!
 //! Because the host has to sequence start-up anyway, it also does the spawning:
 //! [`loft_pool_new`] hands back the handoff pointer and the host takes it from
@@ -40,8 +38,7 @@
 //! path does it from JS, which is why the build exports `__stack_pointer`.
 //!
 //! Not initialising the pool at all is a supported state: rayon falls back to a
-//! single-threaded pool, so `par` runs sequentially and still returns the same
-//! values (arc D — proven never to break).
+//! single-threaded pool, so `par` runs sequentially and returns the same values.
 
 use rayon::{ThreadBuilder, ThreadPoolBuilder};
 use std::sync::atomic::{AtomicPtr, Ordering};

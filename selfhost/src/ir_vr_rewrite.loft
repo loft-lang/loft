@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed, its REWRITE half: a function's carriers become
+// `src/value_record.rs` transcribed, its REWRITE half: a function's carriers become
 // tuples (`rewrite_function`, `Rewrite`), an admitted callee returns its tuple
 // (`rewrite_callee`, `Exits`, `literals_to_tuples`).  Rust rewrites in place under a node's
 // spans; here each node is rebuilt, a span kept around what replaced its inner node.
@@ -162,7 +162,7 @@ fn carried(p: ir_vr_plan::Plan, v: integer) -> boolean {
   ir_vr_plan::carrier(p, v) >= 0 || scope_fn::has(p.buffers, v)
 }
 
-// `dropped`: is statement `n` one the tuple form no longer needs?
+// `dropped`: true when statement `n` is elided under the tuple representation.
 fn dropped(n: ir::Node, ops: ir_vr_shape::Ops, p: ir_vr_plan::Plan) -> boolean {
   u = scope_fn::unspan(n);
   match u {

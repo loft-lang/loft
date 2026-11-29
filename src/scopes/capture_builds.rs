@@ -626,15 +626,14 @@ pub(super) fn join_capture_witness(
     })
 }
 
-/// [`join_capture_witness`] for the capture it excludes: one REASSIGNED after its build.  The
-/// local no longer names the store the record adopted, so the witness is the record's own
-/// capture SLOT — `(record local, slot position)` — which holds exactly that store for as long
-/// as the record lives.  loft#1725.
+/// [`join_capture_witness`] for a capture reassigned after its build: because the local
+/// has been rebound away from the adopted store, use the closure record's own capture slot
+/// `(record local, slot position)` as the witness holding that store while the record
+/// lives (loft#1725).
 ///
-/// Only where ONE closure record in the frame captures `c` (two records may hold two
-/// different stores of one name, loft#1440), the record adopts it, and the record LEAVES the
-/// frame — one that stays is released by the frame, possibly before this read; the caller
-/// guards the build having run at all.
+/// Applies only when a single closure record in the frame captures `c` (two records may
+/// hold different stores under one name, loft#1440), adopts it, and escapes the frame — an
+/// in-frame record is released by the frame itself; the caller guards whether the build ran.
 pub(super) fn reassigned_join_capture_slot(
     data: &Data,
     database: &crate::database::Stores,
@@ -667,7 +666,7 @@ pub(super) fn reassigned_join_capture_slot(
             continue;
         }
         if (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name) {
-            // A record that stays in the frame is released by it, possibly before this read.
+            // Require a single escaping closure record (an in-frame record is freed by the frame).
             if slot.is_some() || !record_store_leaves_frame(data, function, d_nr, w) {
                 return None;
             }

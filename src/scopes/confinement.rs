@@ -390,10 +390,10 @@ fn dominance_walk(node: &Value, local: u16, dom: bool, ok: &mut bool, inv: bool)
     }
 }
 
-/// Plan-57 cluster-III Route 2: recover the backer of an *orphaned* store — one
-/// the single-valued `dep` no longer records because its holding local was
-/// reassigned.  Returns the local `L` the store flows into via its repoint
-/// `Set(L, OpGetField(Var(vdb), …))` (the canonical `z = [..]` lowering).
+/// Recover the backer of an *orphaned* store — one omitted from the single-valued
+/// `dep` because its holding local was reassigned.  Returns the local `L` the store
+/// flows into via its repoint `Set(L, OpGetField(Var(vdb), …))` (the canonical
+/// `z = [..]` lowering).
 fn recover_backer(code: &Value, vdb: u16, gf_nr: u32) -> Option<u16> {
     let mut backer = None;
     code.any_node(&mut |n| {
@@ -639,22 +639,18 @@ pub(super) fn store_confinement(
     free_ref_nr: u32,
     gf_nr: u32,
 ) -> BTreeMap<u16, (u16, u16)> {
-    // Plan-57 cluster-III Route 2: recover the backer of an orphaned (overwritten) store so
-    // its per-block store can confine.  DEFAULT ON since 2026-08-21; `LOFT_NO_CONF_RECOVER=1`
-    // emits the pre-Route-2 form and is the first bisect step for a wrong answer in a
-    // function that reassigns a local across sibling blocks.
+    // Recover the backer of an orphaned (overwritten) store so its per-block store
+    // can confine (`LOFT_NO_CONF_RECOVER=1` disables recovery as the first bisect
+    // step when a function reassigns a local across sibling blocks).
     //
-    // A local reassigned across sibling `if`/`else if`/`match` arms otherwise keeps EVERY
-    // arm's store to scope exit, so the store watermark grows with the number of
-    // reassignment SITES and not with how many of them run: a 16-site function measured
-    // peak 20 whichever single arm was taken, against a flat 5 with this on.
+    // Without confinement, reassigning a local across sibling `if`/`else if`/`match`
+    // arms retains every arm's store until scope exit, making peak stores scale with
+    // reassignment sites rather than executed arms.
     //
-    // What makes it safe is `store_dead_after_block`, not this flag: a local READ after the
-    // blocks does not confine, because freeing a confined block store while the local still
-    // holds it returns the wrong element on the branch that did NOT run.  That shape refuted
-    // the first gate design and is pinned by
-    // `loft-suite/attic/scripts/reassign-across-sibling-blocks.loft`, which asserts the same answers
-    // with the recovery on and off.
+    // Soundness rests on `store_dead_after_block`: a local read after the blocks does
+    // not confine, because freeing a confined block store while the local still holds
+    // it would leave a dangling reference on the untaken branch (verified by
+    // `loft-suite/attic/scripts/reassign-across-sibling-blocks.loft`).
     let recover = crate::env_once!(std::env::var("LOFT_NO_CONF_RECOVER").is_err());
     let mut out: BTreeMap<u16, (u16, u16)> = BTreeMap::new();
     for vdb in 0..vars.count() {

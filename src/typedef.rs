@@ -159,18 +159,14 @@ pub fn complete_definition(_lexer: &mut Lexer, data: &mut Data, d_nr: u32) {
     }
 }
 
-/// loft#417 / @PLN25 — the ONE home for "is this `vector<S>` struct-element the
-/// synthetic `__nullable<S>` enum (the nullable-by-default), and which def is it?".
-/// BOTH the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
-/// resolver (`copy_unknown_fields` below) call it, so a `vector<S>` element resolves
-/// to the SAME type whether `S` was defined before its use (known → rewritten at
-/// parse) or after it (forward-ref → still `Unknown` at parse, resolved here once `S`
-/// is finally known).  Before this single home existed the two resolvers disagreed:
-/// the field went dense while its params/locals went nullable → element-stride
-/// mismatch → corrupted enum-discriminant reads on both backends (loft#417).  Returns
-/// the synth `__nullable<S>` enum def for an eligible element (a non-stdlib,
+/// Single home for resolving whether a `vector<S>` struct element uses the
+/// synthetic `__nullable<S>` enum, returning its def (loft#417).
+/// Both the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
+/// resolver (`copy_unknown_fields` below) call this so `vector<S>` resolves to the
+/// same element type whether `S` is defined before or after its use.  Returns the
+/// synthetic `__nullable<S>` enum def for an eligible element (a non-stdlib,
 /// non-synthetic struct); `None` leaves the element dense.
-/// The storage half of @FR-N-Dense: a `vector<S>` element is stored dense and non-null, and
+/// Enforces the storage half of @FR-N-Dense: a `vector<S>` element is stored dense and non-null, and
 /// only `vector<S?>` gets the tagged `__nullable<S>` that can hold absence (@FR-L-Null-Tag).
 pub(crate) fn nullable_vector_elem(
     data: &mut Data,
@@ -276,12 +272,10 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
 /// resolution it exists to allow, so the optional case writes the field directly, the same
 /// escape [`Data::rewrite_unknown_refs`] takes for `Vector<Unknown>` and friends.
 ///
-/// The re-wrap goes through [`Type::optional`], the idempotent former, and not a bare
-/// `Type::Optional(Box::new(…))`: the `?` was peeled off a FORWARD reference, and what the
-/// stub resolves to can itself be nullable — `type Maybe = integer?` declared after
-/// `struct S { f: Maybe? }`.  A bare wrap built `integer??` there, a type `@FR-N-Idem` says
-/// cannot exist, and the first write to the field was refused with that spelling in the
-/// message (@PLN153 phase 0, the one constructor route the census found open).
+/// The re-wrap goes through [`Type::optional`], the idempotent former, rather than a bare
+/// `Type::Optional(Box::new(…))`: the `?` comes off a forward reference whose resolved
+/// target can itself be nullable (`type Maybe = integer?` declared after
+/// `struct S { f: Maybe? }`), and `@FR-N-Idem` forbids `integer??`.
 fn set_attr_type_keeping_optional(
     data: &mut Data,
     d: u32,
@@ -333,9 +327,7 @@ pub fn actual_types_deferred(
                     continue;
                 }
                 let name = &data.def(d).name;
-                // `string` used to be special-cased here; it is now one row of the
-                // cross-language alias table `suggest_type_name` consults, so this
-                // site has one path and the table has one home (Goal E).
+                // `suggest_type_name` consults the cross-language alias table (including `string`).
                 let msg = if let Some(msg) =
                     data.import_cure("Undefined type", name, data.def(d).source)
                 {
@@ -657,16 +649,14 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
     synth_nullable_struct_fields(data, database, lexer);
     // Start from 0 (not start_def) so struct-enum variants defined in earlier
     // default library files are processed when later files trigger fill_all.
-    // The has_type guard prevents double-processing.  Fixes S14 (PROBLEMS #80).
-    // B2-runtime (2026-04-13): Before laying out records, retroactively
-    // add a discriminant "enum" field to every unit variant of a mixed
-    // struct-enum.  `parse_enum_values` only adds this field inside the
-    // `has_token("{")` branch (struct variants), so sibling unit variants
-    // have 0 attributes and would produce a size-0 structure — runtime
-    // `OpDatabase(db_tp=…)` then panics `Incomplete record` in
-    // `Store::claim(size=0)`.  Check the parent's `returned` (set to
-    // `Type::Enum(_, true, _)` when ANY variant has braces) rather than
-    // the unit-variant child's (which stays `Type::Enum(_, false, _)`).
+    // The has_type guard prevents double-processing.
+    // Before laying out records, ensure every unit variant of a mixed
+    // struct-enum carries a discriminant "enum" field.  `parse_enum_values`
+    // only adds this field inside the `has_token("{")` branch (struct variants),
+    // so sibling unit variants have 0 attributes and would otherwise produce a
+    // size-0 structure that panics `Incomplete record` in `Store::claim(size=0)`.
+    // Check the parent's `returned` (set to `Type::Enum(_, true, _)` when any
+    // variant has braces) rather than the unit-variant child's (`Type::Enum(_, false, _)`).
     let enumerate_d_nr = data.def_nr("enumerate");
     if enumerate_d_nr != u32::MAX {
         for d_nr in 0..data.definitions() {
@@ -932,35 +922,24 @@ fn report_unknown_key_fields(data: &mut Data, lexer: &mut Lexer) {
 ///   (`e2_nullable_elem`, gated on `LOFT_E2_SYNTH`) created at parse time.  A no-op when
 ///   none exist (gate off).
 fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &mut Lexer) {
-    // @PLN25 E2a.2 / loft#896 — an embedded struct-typed field written `item: Row?`
-    // becomes the synthetic `__nullable<Row>` enum, so "absent" is discriminant `0`
-    // and has somewhere to live.  A field typed `item: Row` stays DENSE: it cannot be
-    // absent, so it needs no discriminant and pays for none.
+    // loft#896 — an embedded struct-typed field written `item: Row?` becomes the
+    // synthetic `__nullable<Row>` enum so "absent" is discriminant `0`.  A field
+    // typed `item: Row` stays dense: it cannot be absent and carries no discriminant.
     //
-    // The `?` in the source is the whole trigger, and it reaches here as the
-    // `Optional` WRAPPER — `Optional(Reference(Row))`.  Matching a bare `Reference`
-    // instead selected the exact complement of that set (every NON-nullable struct
-    // field, since `nullable` is a legacy flag that is true by default), which is why
-    // this arm sat behind an opt-in: rewriting dense fields tree-wide does break field
-    // reads across the stdlib, and it never once fired for the `S?` it was written for.
+    // The `?` reaches here as `Optional(Reference(Row))`; bare `Reference(Row)` fields
+    // are non-nullable and stay dense.
     //
-    // A field VECTOR `items: vector<Row?>` is rewritten at the vector-type chokepoint
-    // (`sub_type`'s `vector` arm), so by here its content is already the enum — not an
-    // `Optional` — and falls through.  Keyed collections, primitives, fn-refs are out
-    // of scope: only a heap-typed field stores its payload inline with no room for
-    // absence.
+    // A field vector `items: vector<Row?>` is rewritten at the vector-type chokepoint
+    // (`sub_type`'s `vector` arm), so its content is already the enum here and falls
+    // through.  Keyed collections, primitives, and fn-refs are out of scope: only a
+    // heap-typed field stores its payload inline with no room for absence.
     {
         for host in 0..data.definitions() {
-            // ⚠ This skips the ENUM DISPATCHER and nothing else.  `Definition::synthetic` is
-            // set at exactly one site (`ir_schema.rs`, `Some("enum_dispatcher")`); the
-            // generated types this comment used to name — `__tuple<…>`, `__fn_ref`,
-            // `__nullable<T>` — are built by `add_def`, which leaves the field `None`, so the
-            // guard has never skipped one.  `Data::def_is_authored` is the predicate that
-            // would.  Recorded rather than changed because the rewrite is CORRECT on the host
-            // it actually reaches: a `Node?` tuple member is an inline position by
-            // `formal/layout.md` (L-Null-Tag), so it wants the tagged form like any embedded
-            // field.  Adding the skip would be a behaviour change with no measured case
-            // asking for it.
+            // ⚠ Skips only the enum dispatcher (`Definition::synthetic` is set only at
+            // `ir_schema.rs` as `Some("enum_dispatcher")`).  Generated types built via
+            // `add_def` (`__tuple<…>`, `__fn_ref`, `__nullable<T>`) leave `synthetic` as
+            // `None`, which is what inline positions want (`formal/layout.md`, L-Null-Tag:
+            // a `Node?` tuple member takes the tagged form like any embedded field).
             if data.def(host).synthetic.is_some() {
                 continue;
             }
@@ -1301,27 +1280,17 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             }
         }
     }
-    // @P379 — struct-type registration is a flat table keyed by name.  When
-    // two libraries each define a struct of the same bare name (different
-    // field layouts), register the second under a library-qualified name
-    // (`moros_map::Chunk`) instead of panicking `Double structure type`.
-    // The bare name stays for the first/only definer, so non-colliding
-    // programs are byte-identical.  The parser already resolves each usage
-    // to the correct per-library `d_nr` (and hence `known_type`); this only
-    // makes the database table tolerate the shared bare name.
-    // @PLN25 — synthetic `__nullable<S>` enums all name their variants `Null` /
-    // `Some`, but `Some` carries a DIFFERENT payload per `S`, so they cannot share
-    // one structure-table entry (and `Null` would `Double structure type` the
-    // moment a second `__nullable<>` enum exists).  Register each under its
-    // parent-enum-qualified name (`__nullable<Row>::Some`) so the flat DB type
-    // table stays collision-free.  Variant lookup keys on the bare name + parent
-    // enum (`database.enum_value` below) and runtime discriminants, so this
-    // changes only the structure-table key, not resolution.
-    // @PLN22 (p379 `two_libs_same_struct_name`): two libs may define same-named structs `S`, so a
-    // synth `__nullable<S>`'s `Null`/`Some` variant structures need a UNIQUE db name.  Key the
-    // variant on the PARENT enum's DB name (`register_enum_db` already disambiguated it — bare
-    // `__nullable<S>` for the first definer, `__nullable<lib::S>` for the second), NOT the parent's
-    // bare DEF name (shared by both), so the two libs' `__nullable<S>::Null` no longer collide.
+    // Struct-type registration uses a flat table keyed by name.  When two
+    // libraries each define a struct with the same bare name, register the
+    // second under a library-qualified name (`moros_map::Chunk`) rather than
+    // panicking `Double structure type`; the first definer keeps the bare name.
+    // The parser resolves each usage to its per-library `d_nr` (`known_type`).
+    // Synthetic `__nullable<S>` enums all name their variants `Null` and `Some`,
+    // with a distinct `Some` payload per `S`.  Key each variant structure on its
+    // parent enum's disambiguated DB name (`__nullable<S>::Some` for the first
+    // definer, `__nullable<lib::S>::Some` for a second library's `S`) rather than
+    // the parent's bare def name, keeping variant structure keys collision-free
+    // while `database.enum_value` still resolves on bare variant name + parent enum.
     let synth_variant_name = if data.def_type(d_nr) == DefType::EnumValue {
         let parent = data.def(d_nr).parent;
         (data.def(parent).synthetic.is_some() && data.def(parent).name.starts_with("__nullable<"))
@@ -1567,22 +1536,18 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         database.byte(0, false)
                     }
                     Type::Function(..) => {
-                        // P213: when a capturing-lambda assignment has been
-                        // seen at this attribute (its d_nr recorded on
-                        // `assigned_lambda_d_nr` during first-pass parsing
-                        // of `set_field_check`), split into TWO database
+                        // When a capturing-lambda assignment is recorded at this
+                        // attribute (`assigned_lambda_d_nr` set during first-pass
+                        // parsing of `set_field_check`), split into two database
                         // fields:
                         //   `<attr>`              : 4B int, lambda d_nr
                         //   `<attr>__closure_rec` : `Parts::ChildRec(closure_kt)`,
                         //                           4B u32 rec-id of the
                         //                           co-located closure record
-                        // For attributes that never received a capturing
-                        // assignment (non-capturing fn-ref struct fields,
-                        // tuple elements of fn-ref type, default-init only)
-                        // stay with the legacy single-field 4B int layout —
-                        // closure_rec field would be wasted space and
-                        // breaks layouts of containers (tuples) that pre-
-                        // computed positions assuming 4B per fn-ref slot.
+                        // Attributes without a capturing assignment (non-capturing
+                        // fn-ref struct fields, tuple elements of fn-ref type, or
+                        // default-init only) use a single 4B int field so containers
+                        // such as tuples keep 4B per fn-ref slot.
                         let attr_name = data.def(d_nr).attributes[a_nr].name.clone();
                         let lambda_d = data.def(d_nr).attributes[a_nr].assigned_lambda_d_nr;
                         let closure_rec_d = if lambda_d == u32::MAX {
@@ -1591,8 +1556,7 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                             data.def(lambda_d).closure_record
                         };
                         if closure_rec_d == u32::MAX {
-                            // Legacy 4B int layout (non-capturing /
-                            // tuple-element / default-init).
+                            // Single 4B int layout (non-capturing / tuple-element / default-init).
                             let int_tp = database.int(0, false);
                             database.field(s_type, &attr_name, int_tp);
                         } else {
@@ -1609,15 +1573,12 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         continue;
                     }
                     Type::Tuple(_) => {
-                        // Plan-06 phase 4d: tuple struct fields inline the
-                        // synthetic `__tuple<…>` struct's bytes.  The
-                        // synthetic struct is registered eagerly by
-                        // `parse_type_full`, but its database-side layout
-                        // is built by `fill_database` on the synthetic
-                        // def itself — recurse first so its `known_type`
-                        // is non-`u16::MAX` when we register the host
-                        // struct's tuple field below.  Mirrors the
-                        // vector / sorted / hash / index recursion above.
+                        // Tuple struct fields inline the synthetic `__tuple<…>`
+                        // struct's bytes.  `parse_type_full` registers the synthetic
+                        // struct eagerly, while `fill_database` builds its database
+                        // layout — recurse first so its `known_type` is populated
+                        // before registering the host struct's tuple field, matching
+                        // the vector and keyed-collection recursion above.
                         let mut c_tp = data.def(t_nr).known_type;
                         if c_tp == u16::MAX {
                             fill_database(data, database, t_nr);
@@ -1626,23 +1587,15 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         c_tp
                     }
                     Type::Reference(_, ref deps) if !deps.is_empty() => {
-                        // Plan-22 phase 02b (2026-05-12): auto-Reference
-                        // encoding for mutated captures.  When the
-                        // attribute's dep list is non-empty, the field
-                        // holds a 12-byte `DbRef` pointing at the source
-                        // record (shared storage) instead of inline
-                        // bytes (deep-copy).  The dep list is the marker
-                        // — phase 02c is the only producer that sets it
-                        // for closure-record attributes; today's user
-                        // code path always has empty deps so the
-                        // legacy inline-bytes path stays active for
-                        // every existing struct field.
+                        // Non-empty deps on a closure-record attribute mark shared
+                        // capture storage: a 12-byte `DbRef` pointing at the source
+                        // record rather than inline bytes (user struct fields have
+                        // empty deps and take the inline layout below).
                         //
-                        // #682: which of the two markers decides whether the
-                        // record ADOPTS the captured store (cascade-freed with
-                        // the record) or merely BORROWS it (freed by its real
-                        // owner).  Same 12 bytes either way — `generation` picks
-                        // the same pair for `--native`.
+                        // #682: `is_borrowed_share` distinguishes a borrowed capture
+                        // (freed by its owner) from an adopted one (cascade-freed
+                        // with the closure record); both use the same 12-byte slot,
+                        // matching `--native` in `generation`.
                         if deps.is_borrowed_share() {
                             database.dbref_borrow()
                         } else {
@@ -1650,22 +1603,15 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                         }
                     }
                     _ => {
-                        // A struct/enum-reference field stored INLINE (`inner: Cell`,
-                        // empty deps) — its bytes live inside the host record, so the
-                        // host layout needs the content type's size now.  The host can
-                        // be declared BEFORE the content (a forward or cross-package
-                        // reference), in which case the content's `known_type` is still
-                        // u16::MAX here.  Lay it out first — mirroring the vector /
-                        // tuple / keyed-collection recursion above — otherwise the
-                        // field's content id stays u16::MAX, `finish_type` cannot
-                        // position it (the field lands at offset u16::MAX, never
-                        // repaired on pass 2 because `finish_type` skips an
-                        // already-sized type), and codegen reads the bogus offset and
-                        // corrupts the free path (@P373: a SIGSEGV at scope exit
-                        // AFTER the correct value prints).  Primitive fields already
-                        // carry a real `known_type`, so the guard never recurses for
-                        // them; a genuinely-undefined `Unknown(0)` stub short-circuits
-                        // in `fill_database` (already diagnosed elsewhere).
+                        // Inline struct/enum-reference field (`inner: Cell`, empty
+                        // deps): its bytes live inside the host record, so the host
+                        // layout requires the content type's size immediately.  When
+                        // the host precedes the content (forward or cross-package
+                        // reference), `known_type` is still `u16::MAX`; lay it out
+                        // first so `finish_type` can position the field instead of
+                        // leaving offset `u16::MAX`.  Primitive fields already carry
+                        // a `known_type`, and unresolved `Unknown(0)` stubs
+                        // short-circuit in `fill_database`.
                         let mut kt = data.def(t_nr).known_type;
                         if kt == u16::MAX {
                             fill_database(data, database, t_nr);
@@ -1676,10 +1622,8 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
                 }
             };
             database.field(s_type, &data.attr_name(d_nr, a_nr), tp);
-            // @PLN127 arc D — the ONE parse-time site that knows. `a_type` was
-            // peeled above (an `Optional(τ)` lays out exactly like `τ`), so
-            // without depositing it here the fact is gone by the time anything
-            // can be asked about it.
+            // Record field nullability here before `a_type`'s peeled `Optional(τ)`
+            // wrapper is lost (`Optional(τ)` lays out identically to `τ`).
             if nullable {
                 database.set_field_nullable(s_type, &data.attr_name(d_nr, a_nr), true);
             }

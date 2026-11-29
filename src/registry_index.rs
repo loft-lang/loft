@@ -53,16 +53,16 @@ pub struct RegistryIndex {
     pub schema_version: u32,
     pub updated: String,
     pub packages: BTreeMap<String, Package>,
-    /// @PLN78 step 1 — packages this index carries that could not be parsed, one
-    /// message each.  They are SKIPPED rather than fatal (see [`parse_index`]); a
-    /// caller that must be strict — a publishing check, which should refuse to sign
-    /// a malformed index — reads this and fails on a non-empty list.
+    /// Packages this index carries that could not be parsed, one message each.
+    /// They are SKIPPED rather than fatal (see [`parse_index`]); a caller that
+    /// must be strict — a publishing check, which should refuse to sign a
+    /// malformed index — reads this and fails on a non-empty list.
     pub skipped: Vec<String>,
 }
 
 impl RegistryIndex {
-    /// @PLN199 G2c — the artifact the running loft's release built for `package` at
-    /// `version` on `triple`, from that release's row of the `loft` package.
+    /// The artifact the running loft's release built for `package` at `version`
+    /// on `triple`, from that release's row of the `loft` package.
     #[must_use]
     pub fn release_artifact(
         &self,
@@ -131,12 +131,12 @@ pub struct Version {
     /// so a bare `set(…)` can.  Produced by `crate::triggers::derive_triggers`.
     pub triggers: Vec<String>,
     /// On the `loft` toolchain's row: its release builds by triple (`self_update`).  A library's
-    /// row carries none — a package's own prebuilt native library is not fetched (@PLN225).
+    /// row carries none — a package's own prebuilt native library is not fetched.
     pub binaries: BTreeMap<String, BinaryEntry>,
-    /// @PLN199 G2c — on a `loft` release's row only: the library artifacts that release
-    /// built, by `<package>@<version>` and then by triple.  An auto-compiled artifact is a
-    /// function of the loft that built it, so it lives with that loft's release, and every
-    /// release carries its own.
+    /// On a `loft` release's row only: the library artifacts that release built, by
+    /// `<package>@<version>` and then by triple.  An auto-compiled artifact is a function
+    /// of the loft that built it, so it lives with that loft's release, and every release
+    /// carries its own.
     pub artifacts: BTreeMap<String, BTreeMap<String, BinaryEntry>>,
     /// Function-level API surface — one `ApiItem` (signature + one-line doc) per
     /// `pub` item, derived from THIS version's source at publish time (the same
@@ -144,8 +144,7 @@ pub struct Version {
     /// consumer's *"is there a function that does X, and how do I call it?"*
     /// against the callable surface WITHOUT the source.  Optional + per-`Version`
     /// (an old pin still describes the functions it actually shipped); the
-    /// registry CI re-derives it from source so it cannot drift.  Empty for
-    /// indexes published before this field existed.
+    /// registry CI re-derives it from source so it cannot drift.  Empty when omitted.
     pub api: Vec<ApiItem>,
     pub prerelease: bool,
     pub published: String,
@@ -155,15 +154,14 @@ pub struct Version {
 pub struct BinaryEntry {
     pub url: String,
     pub sha256: String,
-    /// @PLN21 Phase 4 — the `loft-ffi` fingerprint (`cache::loft_ffi_fingerprint`)
-    /// this prebuilt cdylib was built against.  `loft install` downloads the
-    /// binary only when it equals the host loft's fp (a cdylib built against a
-    /// different loft-ffi ABI is incompatible) — pre-validation BEFORE the
-    /// download.  Stored as a string in the index to avoid u64 JSON precision
-    /// loss.  `None` (absent) → skip the prebuilt, fall to source build.
+    /// The `loft-ffi` fingerprint (`cache::loft_ffi_fingerprint`) this prebuilt cdylib
+    /// was built against.  `loft install` downloads the binary only when it equals the
+    /// host loft's fp (a cdylib built against a different loft-ffi ABI is incompatible) —
+    /// pre-validation BEFORE the download.  Stored as a string in the index to avoid u64
+    /// JSON precision loss.  `None` (absent) → skip the prebuilt, fall to source build.
     pub loft_ffi_fp: Option<u64>,
-    /// @PLN78 — sha256 of the bundle's `SHA256SUMS`, so an INSTALLED tree can be
-    /// checked against the signed index.
+    /// Sha256 of the bundle's `SHA256SUMS`, so an INSTALLED tree can be checked against
+    /// the signed index.
     ///
     /// `sha256` above covers the zip, which is verifiable exactly once: at download.
     /// What a user then runs is an unpacked directory, and its manifest ships inside
@@ -172,11 +170,10 @@ pub struct BinaryEntry {
     /// whole installation (the binary, and the `default/*.loft` that actually get
     /// loaded) to the one signature we publish, through the one manifest.
     ///
-    /// `None` for entries published before this field existed, and that absence is
-    /// load-bearing: it means "not anchored", which `verify-self` reports rather than
-    /// treating as a pass.
+    /// `None` when omitted, and that absence is load-bearing: it means "not anchored",
+    /// which `verify-self` reports rather than treating as a pass.
     pub manifest_sha256: Option<String>,
-    /// @PLN199 G2a — for a library's AUTO-compiled artifact (a release's `artifacts`): the
+    /// For a library's AUTO-compiled artifact (a release's `artifacts`): the
     /// `cache::loft_exe_identity` of the loft that built it (a string in the index, as
     /// `loft_ffi_fp`), and its full stem (`native_artifact::cached_or_build_shared_cdylib`'s name
     /// for it).  Such an artifact runs only in that same loft, which then adopts it under that
@@ -233,17 +230,15 @@ pub fn parse_index(content: &str) -> Result<RegistryIndex, String> {
             "packages" => {
                 if let Parsed::Object(pkgs) = v {
                     for (pname, _, pval) in pkgs {
-                        // @PLN78 step 1 — SKIP a package that does not parse; do not
-                        // reject the index.  One index serves every client, so a single
-                        // malformed entry used to take `loft install` down for everyone:
-                        // a healthy `regex` beside one under-specified entry failed with
-                        // "missing `url`" and NO package resolved.  A publish mistake in
-                        // one entry must cost that entry, not the registry.
+                        // SKIP a package that does not parse; do not reject the index.
+                        // One index serves every client, so a publish mistake in one
+                        // entry must cost only that entry rather than preventing healthy
+                        // packages beside it from resolving.
                         //
-                        // Sound because the signature is verified over the raw document
-                        // BEFORE this runs (`install::verify_or_explain`): skipping is a
-                        // choice about already-authenticated data, so it admits nothing
-                        // an attacker controls.
+                        // Sound because `install::verify_or_explain` verifies the
+                        // signature over the raw document ahead of parsing: skipping acts
+                        // on already-authenticated data and admits nothing an attacker
+                        // controls.
                         match parse_package(pname, pval) {
                             Ok(pkg) => {
                                 packages.insert(pname.clone(), pkg);
@@ -372,8 +367,7 @@ fn parse_version(pkg_name: &str, semver: &str, val: &Parsed) -> Result<Version, 
             ("url", Parsed::Str(s)) => url = Some(s.clone()),
             ("sha256", Parsed::Str(s)) => sha256 = Some(s.clone()),
             ("size", num) => {
-                // @PLN109 — accept an integer-shaped size (`Parsed::Int`) or a
-                // legacy `Number`.
+                // Accept an integer-shaped size (`Parsed::Int` or integral `Parsed::Number`).
                 if let Some(n) = num.as_i64() {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     {
@@ -506,7 +500,7 @@ fn parse_binaries(bmap: &[(String, usize, Parsed)]) -> BTreeMap<String, BinaryEn
                 match (bk.as_str(), bv) {
                     ("url", Parsed::Str(s)) => burl = Some(s.clone()),
                     ("sha256", Parsed::Str(s)) => bsha = Some(s.clone()),
-                    // @PLN21 — fp stored as a string (u64 precision).
+                    // Fingerprint stored as a string to preserve u64 precision.
                     ("loft_ffi_fp", Parsed::Str(s)) => bfp = s.parse().ok(),
                     ("manifest_sha256", Parsed::Str(s)) => bmanifest = Some(s.clone()),
                     ("loft_exe_id", Parsed::Str(s)) => bexe = s.parse().ok(),
@@ -875,8 +869,7 @@ pub fn registry_url() -> String {
 }
 
 /// Published packages exporting a FREE function named `name` — the data behind
-/// the "you probably meant `pkg::name`" diagnostic (@PLN13 phase 6, the
-/// diagnostics slice).
+/// the "you probably meant `pkg::name`" diagnostic.
 ///
 /// Reads the CACHED index only (`~/.loft/registry/index.json`) and never the
 /// network: this runs while the compiler is already reporting an error, so it
@@ -1016,15 +1009,11 @@ fn exports_free_fn(sig: &str, name: &str) -> bool {
 /// Local cache root (`~/.loft/registry/`).
 #[must_use]
 pub fn cache_dir() -> PathBuf {
-    // @P332: resolve the home base from `LOFT_HOME` FIRST, falling back to
-    // `dirs::home_dir()`.  `dirs::home_dir()` reads `$HOME` on Unix but
-    // `USERPROFILE` / the FOLDERID_Profile known folder on Windows — it does
-    // NOT honour `$HOME` there — so tests that isolate the registry by setting
-    // `HOME=<tmpdir>` leaked into the REAL user profile on Windows, and
-    // cross-run caching then routed every install to `skipped_cached`
-    // (`install_one` saw a stale `loft.toml`), yielding `installed.len()==0`.
-    // `LOFT_HOME` is honoured identically on every platform; production leaves
-    // it unset, so behaviour there is unchanged.
+    // Resolve the home base from `LOFT_HOME` FIRST, falling back to `dirs::home_dir()`.
+    // `dirs::home_dir()` reads `$HOME` on Unix but `USERPROFILE` / FOLDERID_Profile on
+    // Windows — it ignores `$HOME` there — so tests that isolate the registry must have
+    // a cross-platform override rather than leaking into the real user profile.
+    // Production leaves `LOFT_HOME` unset.
     let home = std::env::var_os("LOFT_HOME")
         .map(PathBuf::from)
         .or_else(dirs::home_dir)
@@ -1240,8 +1229,7 @@ pub fn installed_packages() -> Vec<(String, String, PathBuf)> {
     entries
 }
 
-/// The newest version of `pkg` already extracted in the cache that THIS loft can load —
-/// @PLN143 arc C1.
+/// The newest version of `pkg` already extracted in the cache that THIS loft can load.
 ///
 /// The fallback for a bare script when the registry cannot be reached: a directory
 /// holding five extracted copies of a package answering "not found" is the least true
@@ -1996,14 +1984,11 @@ pub fn unpack_tarball_bytes(bytes: &[u8], dest_parent: &std::path::Path) -> Resu
 /// Place a verified package tarball at [`extract_dir`]`(pkg, version)` in ONE step, so the
 /// directory other processes test for (`loft.toml` inside it) never exists half-filled.
 ///
-/// Several processes install the same package at once — a server and its clients each
-/// resolving `use web`, or one test process per test — and every one of them used to unpack
-/// into the shared directory from a shared scratch tarball: one install deleted the tarball
-/// another was about to open, rewrote the one another was reading, or truncated a source file
-/// another had already found and was parsing.  Each install now unpacks into a staging
-/// directory of its own and renames the package directory into place.  The first rename
-/// wins; a later one finds the directory complete and answers `false`, and that install
-/// counts the package as already cached.
+/// Several processes may install the same package at once — a server and its clients each
+/// resolving `use web`, or one test process per test.  Each install unpacks into a staging
+/// directory of its own rather than a shared scratch path, then renames the package
+/// directory into place.  The first rename wins; a later one finds the directory complete
+/// and answers `false`, counting the package as already cached.
 ///
 /// A tarball whose top-level directory is not `<pkg>-<version>/` with a `loft.toml` in it is
 /// refused: unpacked anywhere else it would land beside the other packages, the index and the
@@ -2424,16 +2409,15 @@ mod tests {
         );
     }
 
-    // ── @PLN78 step 1 — one bad entry must not take the registry down ────────────
+    // ── One bad entry must not take the registry down ─────────────────────────────
     //
     // The index is ONE document serving every client, so the blast radius of a
     // publishing mistake is the whole ecosystem unless parsing is per-package.
     // These pin both halves: the healthy packages survive, and the damage is
     // reported rather than swallowed.
 
-    /// The shape that motivated it: a well-formed package beside one whose version
-    /// omits a mandatory field.  Before, `parse_index` returned `Err` and NOTHING
-    /// resolved — `loft install regex` failed because an unrelated entry was broken.
+    /// A well-formed package beside one whose version omits a mandatory field:
+    /// the healthy package resolves while the malformed entry is recorded in `skipped`.
     #[test]
     fn a_malformed_package_is_skipped_not_fatal() {
         let doc = r#"{
@@ -2467,7 +2451,7 @@ mod tests {
         );
     }
 
-    /// @PLN199 G2c — a `loft` release's row names the library artifacts it built, by
+    /// A `loft` release's row names the library artifacts it built, by
     /// `<package>@<version>` and triple, each with the loft that built it and its stem; the
     /// running loft finds its own release's, and an entry without these fields reads them as
     /// absent.
@@ -2829,11 +2813,11 @@ mod tests {
     }
 
     /// Four releases across one declared break, plus a package that declares
-    /// nothing — the two halves step 6 has to get right at once.
+    /// nothing — the two halves compatibility filtering must satisfy at once.
     ///
     /// `lib` 0.3.0 raises `api_compatible_with` to itself, so 0.3.0 and 0.4.0
     /// are drop-ins only for consumers already on 0.3.0 or later.  `legacy`
-    /// mirrors every version published before the contract existed.
+    /// omits `api_compatible_with`, exercising the unconstrained case.
     const FLOORS: &str = r#"{
         "schema_version": 1,
         "updated": "2026-07-28T08:00:00Z",
@@ -3813,9 +3797,8 @@ mod tests {
 
     // ── The download ceiling refuses, it does not truncate ───────────────────────
     //
-    // The defect these guard: the ceiling used to be `.take(50 MB)`, so an index
-    // past it came back SHORT and passed for a complete document — the failure
-    // surfaced as a JSON syntax error deep inside a package nobody had touched.
+    // Over-limit payloads must error outright rather than silently returning a
+    // truncated prefix that would surface later as a confusing JSON parse error.
     // What is asserted is therefore the REFUSAL, not the size.
 
     #[test]

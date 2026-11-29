@@ -2,15 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/get_free_vars.rs` transcribed: which variables a scope exit frees, and
-// how.  A text local is released with `OpFreeText` (unless it is never-free), the iteration
-// scratch with `OpFreeScratch`, a scalar with nothing; every release of a store — a record, a
-// collection, a tuple's members, a generator handle, a closure — asks the passes not transcribed
-// yet (the backings, the witnesses, the closure stand-downs) and refuses the function by name.
-// A RECORD local (scope-pass-port.md step 2) is released as Rust does: plain, through the lift
-// join's witness, paired with a call or literal buffer, or guarded against the outer buffers it
-// adopted, with its type's hook (none: the phase refuses a record type with a cascade) and the
-// literal buffers' frees moved ahead of their adopter (`pair_literal_buffers`).
+// `src/scopes/get_free_vars.rs` transcribed: which variables a scope exit frees, and how — text
+// (`OpFreeText`), iteration scratch (`OpFreeScratch`), outer collection and tuple backings,
+// witnessed locals, tuple members, records and collections (`record_release`), generator handles,
+// fn-ref closures (`fnref_release`), rebound parameters, stand-downs, and literal-buffer ordering
+// (`pair_literal_buffers`).
 
 use ir;
 use scope_fn;
@@ -35,8 +31,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // record the sweep's own release would destroy.  One hook per owner (`guarded_hooks`).
   guarded: vector<ir::Node> = [];
   guarded_hooks: vector<integer> = [];
-  // `claimants_after_their_tuples`: the claimants are tuple members' buffers, and a tuple
-  // local refuses below, so the registration order stands.
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers.
@@ -50,8 +44,8 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     // `@FR-H-Drop`, the scope-end clause — a VECTOR local whose elements live in a backing of an
-    // OUTER scope is released here, through the backing's hook, and emptied.  A captured local's
-    // store is its closure record's (`capture_adoption_owns_free`), refused where it is released.
+    // OUTER scope is released here through the backing's hook and emptied, unless a closure
+    // record adopted its store (`capture_adoption_owns_free`).
     backing = scope_backings::outer_collection_backing(f, v, vars, scope_scan::get(s.bind_backing, v));
     if backing >= 0 && !scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v) {
       hook = scope_drops::scope_end_drop(s, b, f, backing);
@@ -91,9 +85,8 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       }
     }
     // loft#1336 / @FR-O-Witness — a witnessed local's store is released through its witness,
-    // which names it only while the local still holds it; the local itself is never-free.  A
-    // closure record's conditional adoption (loft#1464) is refused where the record is built;
-    // the hook is guarded where the return hands the witnessed record out (`unless_moved`).
+    // which names it only while the local still holds it; the local itself is never-free.
+    // The hook is guarded where the return hands the witnessed record out (`unless_moved`).
     w = scope_scan::get(s.owner_witness, v);
     if w >= 0 {
       // @FR-L-CapOwn, loft#1464 — a witnessed local a closure record adopted under a CONDITIONAL
@@ -112,7 +105,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     bt = scope_fn::base(t);
-    // T1.3: a tuple's owned elements in reverse index order, its handle members, its text.
+    // Release a tuple's owned elements in reverse index order, its handle members, and its text.
     match bt {
       TyTuple { elems } => {
         ls += scope_tuple_members::tuple_owned_elem_frees(b, elems, v, f, scope_tuple_members::facts_of(s, v), -1);
@@ -160,9 +153,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     if bt is TyRefVar {
       continue;
     }
-    // `outer_collection_backing`, `outer_tuple_backings`, the owner witness, the store
-    // release with its `leaves_frame`, `OpFreeRefIfDistinct` pairings and drop hooks, a
-    // generator handle's release, a fn-ref's closure: each asks a pass not transcribed.
     scope_scan::refuse(s, "get_free_vars: a {scope_fn::kind_name(t)} local at a scope exit (drops, witness, backings, closure_keep)");
   }
   if to_scope == 1 {
@@ -175,7 +165,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       if p == ret_var || scope_fn::has(delivered.sources, p) {
         continue;
       }
-      // @PLN87 P2.1 — its CURRENT store is freed iff it differs from the caller's original.
+      // Its CURRENT store is freed iff it differs from the caller's original.
       ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: p }, ir::NdVar { n: orig }] }];
     }
     // `(G-Hold)`, loft#1708 — a generator HOLDS every handle it was handed, and gives it back at
@@ -189,9 +179,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     }
   }
   fnref_stand_down(s, f, ls, releases);
-  // `captured_record_stand_down` acts on a closure record that captures a fn-ref holding another
-  // frame record (`captured_fnref_sets`), refused where the phase sees one.  The `view_rebind`
-  // snapshots are refused by the phase.
   captured_view_stand_down(s, f, guarded);
   if len(guarded) > 0 {
     guarded += ls;
@@ -388,10 +375,8 @@ fn claim_add(m: vector<scope_scan::VarList>, w: integer, t: integer) {
 }
 
 // The fn-ref leg of `get_free_vars`: `OpDropFnRef` (where some closure has a cascade) and
-// `OpFreeRef` of the closure store, unless the fn-ref carries it out of the frame or a record
-// scoped apart from it releases it.  The closure-keep stand-downs (`closure_keep_stand_down`,
-// `fnref_stand_down`) and a capturing record's adoption (`capture_adoption_owns_free`) act on a
-// frame's own closure records, which the phase refuses.
+// `OpFreeRef` of the closure store, unless the fn-ref carries it out of the frame, an outliving
+// or adopting closure record owns it, or the return's arms already released it.
 fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
   def = b.data.definitions[s.d_nr]!;
   rt = def.returned[0] ?? ir::TyVoid;
@@ -564,8 +549,8 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   // vector, a tuple's members — refused where they are made.
   dep = scope_fn::deps(f, v);
   def = b.data.definitions[s.d_nr]!;
-  // H2 step 5 — the declared return's def-space deps: attribute indices, and tagged callee-frame
-  // notes.  A tuple return has no dep list of its own (`deps_ref`).
+  // Declared return's def-space deps: attribute indices and tagged callee-frame notes.  A
+  // tuple return has no dep list of its own (`deps_ref`).
   ret_borrows_v = false;
   rt = def.returned[0] ?? ir::TyVoid;
   if !(scope_fn::base(rt) is TyTuple) {
@@ -614,10 +599,10 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   if viewer_now && !scope_fn::has(s.skipped_viewers, v) {
     s.skipped_viewers += [v];
   }
-  // @P302 — a keyed local backed by its own store carries the self-dep `[v]`: an owner.
+  // A keyed local backed by its own store carries the self-dep `[v]`: an owner.
   owns = scope_fn::proxy_says_owned(f, v) || scope_fn::has(s.late_owners, v) || scope_scan::get(s.lift_join_witness, v) >= 0
     || (len(dep) == 1 && dep[0] == v && scope_fn::is_keyed(scope_fn::tp(f, v)));
-  // Plan-57 Phase B, #323 — a captured heap store is OWNED by the closure record that adopted it
+  // #323 — a captured heap store is OWNED by the closure record that adopted it
   // (`capture_adoption_owns_free`): its cascade is the release, so the frame's is suppressed.
   captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
   emit = (owns || is_work_ref) && !leaves_frame && !scope_fn::is_skip_free(f, v) && !scope_fn::has(s.free_transferred, v) && !captured_ref;
@@ -632,8 +617,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     return;
   }
   // @FR-L-CapOwn, loft#1464 — where the build that adopted the store sits in a branch, the
-  // frame's release is kept, conditional on the record existing.  (`per_run_capture_owners`,
-  // loft#2281, needs a gated keep set, which the phase refuses.)
+  // frame's release is kept, conditional on the record existing.
   if !emit && captured_ref && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
@@ -703,7 +687,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     // adopter; loft#1439 — or adopted by a record that leaves the frame.
     ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: lw }] }];
   } else if scope_scan::list_has_key(s.witness_buffer, v) {
-    // @P378(a) — `v` is an inner-scoped witness whose store is an outer buffer.
+    // `v` is an inner-scoped witness whose store is an outer buffer.
     buffers = scope_scan::list_of(s.witness_buffer, v);
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
     if hook != null {

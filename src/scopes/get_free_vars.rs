@@ -101,11 +101,11 @@ fn inject_free_skipfree() -> Option<&'static str> {
 impl Scopes<'_> {
     /// Has @FR-O-Oracle DERIVED an owner fact for `v`, rather than defaulted to one?
     ///
-    /// The question `owns_freeable_store` cannot ask from `deps` alone, and the one phase 0
-    /// measured: `Own::Owned` with `OwnEvidence::Derived` or `Minted` is a positive answer,
-    /// while `Fallback` (nothing to read) and `Own::Unknown` (read, could not conclude) are
-    /// not.  A parameter answers `Borrowed` of itself and is excluded by the carve-out above
-    /// before this is reached.
+    /// Answers what `owns_freeable_store` cannot determine from `deps` alone:
+    /// `Own::Owned` with `OwnEvidence::Derived` or `Minted` is a positive answer,
+    /// while `Fallback` (nothing to read) and `Own::Unknown` (inconclusive) are
+    /// not.  Parameters answer `Borrowed` of themselves and are excluded by the
+    /// carve-out above.
     fn oracle_derived_owner(
         &self,
         function: &crate::variables::Function,
@@ -474,22 +474,15 @@ impl Scopes<'_> {
                 continue;
             }
             if matches!(function.tp(v).base(), Type::Text(_)) {
-                // @PLN25 slice (c): peel `Optional` — a `text?` local owns the same heap
-                // text as `text` and must be freed identically (else its interval is not
-                // extended and the slot allocator aliases it — the `text? = text?` copy
-                // read back empty).
-                // @PLAN52 cluster I iteration 2 (2026-05-30): honor skip_free
-                // for text vars too.  The file-level "Text exception"
-                // doc-comment ("OpFreeText is always emitted ... regardless
-                // of deps") remains true for borrowed-from-parameter text
-                // (`dep` non-empty, not skip_free).  The new rule only
-                // suppresses OpFreeText for an EXPLICITLY-set skip_free text
-                // temp — used by the `__ncc_N` null-coalesce temp at
-                // `src/parser/operators.rs::build_null_coalesce_default` so
-                // the present-path Str outlives the block scope.  Native
-                // emit's `needs_ncc_materialise` (in `output_block`)
-                // materialises an owned String inside the block tail so the
-                // outer consumer takes ownership cleanly on both backends.
+                // Peel `Optional`: a `text?` local owns the same heap text as `text` and
+                // must be freed identically so its liveness interval is extended and its
+                // slot is not aliased.  Honor `skip_free` for explicitly marked text temps
+                // (such as the `__ncc_N` null-coalesce temp in
+                // `parser::operators::build_null_coalesce_default`, whose present-path
+                // `Str` outlives the block scope while native emit's
+                // `needs_ncc_materialise` in `output_block` materialises an owned `String`
+                // in the block tail); borrowed-from-parameter text (`dep` non-empty, not
+                // `skip_free`) still emits `OpFreeText`.
                 if !function.is_skip_free(v) {
                     ls.push(call("OpFreeText", v, data));
                 }
@@ -509,12 +502,10 @@ impl Scopes<'_> {
             // still freed at scope exit (same reasoning as the `text?` case above).
             | Type::Radix(_, _, dep) | Type::Trie(_, _, dep) = function.tp(v).base()
             {
-                // H2 step 5 (DEPS_INVENTORY): the declared return type's
-                // dep list is DEF-space — attr indices from `ref_return`,
-                // plus tagged callee-frame notes (a returned fn-ref's
-                // closure work var, `Deps::callee_frame1`).  Decode per
-                // entry; the historical positional guess (in-range = attr
-                // index, out-of-range = frame var) is retired.
+                // The declared return type's dep list is in DEF-space: attribute
+                // indices from `ref_return`, plus tagged callee-frame notes (such as
+                // a returned fn-ref's closure work var via `Deps::callee_frame1`).
+                // Decode each entry explicitly by variant.
                 let def = data.def(self.d_nr);
                 let ret_borrows_v = def.returned.deps_ref().is_some_and(|deps| {
                     deps.entries().any(|e| match e {
@@ -591,49 +582,27 @@ impl Scopes<'_> {
                 // does: it is released here on the runs that did not hand it out — a fn-ref
                 // re-bound to a lambda that captures nothing displaced it (`@FR-L-CapOwn`).
                 let leaves_frame = leaves_frame && !gated_record;
-                // H2 step 5 (DEPS_INVENTORY): the BLOCK-RESULT type's deps were
-                // read here for years under the positional guess.  That read is
-                // RETIRED: the declared-return (`ret_borrows_v`, a TYPED decode),
-                // returned-var, and return-source-backing checks above decide the
-                // suppression.  A debug sentinel used to scream when the old read
-                // would have "decided alone" (`tp.depend()` names `v` while
-                // `leaves_frame` is false), on the theory that such a case would need
-                // the read re-added.  It does NOT: every firing is a FALSE positive
-                // of the retired POSITIONAL decode — a field / enum-field / match-
-                // arm return that COPIES its source into the caller's retbuf
-                // (`return fv_c.pts`, `match e { Filled{items} => items }`), so the
-                // local source `v` is correctly freed at scope exit AFTER the copy.
-                // Re-adding the read would instead SUPPRESS that free and LEAK the
-                // source.  Verified on the seven firing cases (450, 508, repro_p365,
-                // four 85-store-lifetime-*) — value + leak + LOFT_POISON + the DA
-                // store-free asserts all clean, both backends — so the read stays
-                // retired and the sentinel is removed (the reliable checks subsume
-                // every TRUE return source; the positional read only added noise).
-                // Work-refs (`__ref_N` / `__rref_N`) carry their own var
-                // in the dep list (`src/parser/mod.rs:1924-1928`) so the
-                // standard `dep.is_empty()` gate skips them.  But work-
-                // refs allocated to back ref-returning calls accumulate
-                // unfreed stores when:
-                //   - `gen_set_first_ref_call_copy`'s `0x8000` doesn't
-                //     fire (e.g. when the callee MIGHT return a DbRef
-                //     aliasing one of its args), or
-                //   - the call-site reuses the same work-ref slot across
-                //     loop iterations and `OpDatabase`'s `clear+claim`
-                //     leaves the store marked `free` from the previous
-                //     iteration even while live data lives in it.
-                // Free them explicitly at function exit so the leak-check
-                // at `src/state/debug.rs:1045` doesn't trip.  Skip when
-                // the work-ref participates in the return chain.
+                // Return-based suppression relies solely on `leaves_frame` above (NOT on
+                // the block-result type's `tp.depend()`, which carries source deps across
+                // value copies into a caller retbuf such as `return fv_c.pts` where the
+                // local source `v` must still be freed after the copy).
+                // Work-refs (`__ref_N` / `__rref_N`) carry their own var in `dep`
+                // (`parser/mod.rs`), so the `dep.is_empty()` gate skips them.  Work-refs
+                // allocated to back ref-returning calls still own stores that need
+                // function-exit release when:
+                //   - `gen_set_first_ref_call_copy`'s `0x8000` flag does not fire (for
+                //     example when the callee may return a `DbRef` aliasing an argument), or
+                //   - a loop reuses the work-ref slot across iterations (`OpDatabase`'s
+                //     `clear+claim`).
+                // Free them at function exit unless the work-ref leaves the frame.
                 // `@FR-B-View` — a work-ref whose deps name only OTHER bindings is a view of
                 // them, not a store of its own: an update over a value branch
                 // (`S { l: 7, ..(if c { p } else { q }) }`) binds its base work-ref to the arm's
-                // `__lift_N`, which frees that store, and freeing the work-ref too released it
-                // twice (`@FR-H-FreeTwice`).  `LOFT_WORK_REF_VIEW_FREES=1` frees it anyway.
+                // `__lift_N`, which frees that store, and freeing the work-ref too would release
+                // it twice (`@FR-H-FreeTwice`).  `LOFT_WORK_REF_VIEW_FREES=1` forces the free.
                 // …except a KEYED work-ref, whose null init mints a store of its own
-                // (`bind_lowering::keyed_null_mints`): its deps say what it was typed from, not
-                // that it borrows, and left unfreed that store leaked (a generic instance's
-                // `__ref_p2_1: hash["x"]`, attic's generic-keyed-tuplocal).
-                // `LOFT_NO_KEYED_WORK_REF_OWNS=1` treats it as the view its deps say.
+                // (`bind_lowering::keyed_null_mints`): its deps record what it was typed from,
+                // not a borrow (`LOFT_NO_KEYED_WORK_REF_OWNS=1` treats it as a view).
                 let keyed_owner = crate::parser::vectors::owns_keyed_store(function.tp(v))
                     && crate::bind_lowering::keyed_null_mints(function, v)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_WORK_REF_OWNS").is_some());
@@ -645,22 +614,16 @@ impl Scopes<'_> {
                             || keyed_owner
                             || work_ref_view_frees())
                 };
-                // @P302 — a keyed-collection local backed by its OWN store
-                // carries a self-dep `[v]` (added by the `s = []` clear path
-                // so a later `s += …` re-inits in place).  That self-dep is an
-                // ownership marker, not a borrow — treat it like `dep.is_empty()`
-                // so the store is freed at scope exit.  Mirrors the fn-ref
-                // ownership rule below.  Keyed-only + exact self-dep; `leaves_frame`
-                // still suppresses returned keyed locals.
-                // @FR-O-Proxy asks free — this is the scope-exit sweep's own licence, and it
-                // frees more bindings than every other site in the compiler together.  The
-                // @FR-O-Override veto is consulted in `emit` below, which is the same
-                // conjunction spelled across two statements.
+                // A keyed-collection local backed by its own store carries a self-dep
+                // `[v]` (added by the `s = []` clear path so `s += …` re-initialises in
+                // place).  That self-dep is an ownership marker, not a borrow — treat it
+                // like `dep.is_empty()` so the store is freed at scope exit (`leaves_frame`
+                // still suppresses returned keyed locals).
+                // @FR-O-Proxy asks free — this is the scope-exit sweep's own licence, paired
+                // with the @FR-O-Override veto consulted in `emit` below.
                 //
-                // ⚠ It is NOT `Scopes::owns_freeable_store`, and @PLN155 phase 3 measured that
-                // the hard way: the ladder was attached to that predicate and its gate NEVER
-                // FIRED, because the sweep does not go through it.  That predicate is the
-                // licence for the null-arm / keyed leg; THIS is the licence for the sweep.
+                // ⚠ Distinct from `Scopes::owns_freeable_store`: that predicate licenses the
+                // null-arm / keyed leg, whereas the scope-exit sweep uses `owns` directly.
                 let viewer_now = !function.proxy_says_owned(v)
                     && !function.tp(v).depend().is_empty()
                     && crate::data::is_dbref(function.tp(v).base());
@@ -674,9 +637,8 @@ impl Scopes<'_> {
                     || (dep.len() == 1
                         && dep[0] == v
                         && crate::parser::vectors::is_keyed(function.tp(v))))
-                    // @PLN155 phase 3, `LOFT_OWN_FREE=deny` — the rung: the proxy is not
-                    // enough, the ORACLE must also have derived an owner fact.  Off by
-                    // default; it exists to measure what refusing those frees costs.
+                    // Under `LOFT_OWN_FREE=deny`, require the oracle (`@FR-O-Oracle`) to have
+                    // derived a positive owner fact in addition to the proxy.
                     && (!crate::keys::own_free_deny()
                         || self.oracle_derived_owner(function, data, v));
                 // Plan-57 Phase B (Mechanism B), widened by #323: a
@@ -825,12 +787,8 @@ impl Scopes<'_> {
                     ));
                 }
                 if scope_debug && !emit {
-                    // Every conjunct of `emit`, because the question this line is read to
-                    // answer is WHICH of them declined.  Three of the six used to be
-                    // printed and `owns` / `captured_ref` / `free_transferred` were not,
-                    // so a suppression by one of those read as a suppression by any of
-                    // them — the reader then re-derives the verdict by hand, which is how
-                    // loft#1487 was first attributed to the wrong predicate.
+                    // Print every conjunct of `emit` so the trace shows directly which
+                    // predicate declined the free (loft#1487).
                     eprintln!(
                         "[scope_debug] NOT freeing '{}' (var={v}, scope={}, to_scope={to_scope}): \
                          dep_empty={} owns={owns} is_work_ref={is_work_ref} leaves_frame={leaves_frame} \
@@ -891,15 +849,12 @@ impl Scopes<'_> {
                     // case (distinct stores, placeholder orphaned).
                     // Falls through to plain `OpFreeRef` when no pairing
                     // was recorded.
-                    // @PLN125 arc B — the scope-end hook fires where the BINDING's life
-                    // ends, which is not always where the STORE is released.  A value
-                    // delivered through a caller-side return buffer has two variables
-                    // naming one record: the buffer (`__ref_N`, function-scoped and
-                    // reused) and the witness the author actually bound.  The author's
-                    // binding is the one that ends — per loop iteration, at its own
-                    // scope — so the witness drops and the buffer never does.  Getting
-                    // that backwards is a rollback that runs once for a loop that opened
-                    // a transaction on every pass.
+                    // The scope-end hook fires where the BINDING's life ends, which is
+                    // not always where the STORE is released.  A value delivered through
+                    // a caller-side return buffer has two variables naming one record:
+                    // the buffer (`__ref_N`, function-scoped and reused) and the witness
+                    // the author bound.  The author's binding ends per loop iteration at
+                    // its own scope, so the witness runs the drop and the buffer does not.
                     //
                     // Only a witness that RELEASES runs the hook: one that views another
                     // temporary (`r = f() ?? S { .. }` in a block, `r` viewing the chain's
@@ -1051,15 +1006,13 @@ impl Scopes<'_> {
                             vec![Value::Var(v), Value::Var(witness)],
                         ));
                     } else if let Some(buffers) = self.witness_buffer.get(&v).cloned() {
-                        // @P378(a) — `v` is an inner-scoped witness whose store
-                        // is the outer `__ref_N` buffer (adoption).  Skip the
-                        // per-iteration free when they still alias so the
-                        // buffer stays reserved across iterations; the buffer's
-                        // own function-exit OpFreeRef releases it once.
+                        // `v` is an inner-scoped witness whose store is the outer
+                        // `__ref_N` buffer (adoption).  Skip the per-iteration free when
+                        // they still alias so the buffer stays reserved across iterations;
+                        // the buffer's own function-exit `OpFreeRef` releases it once.
                         //
-                        // The FREE is skipped in the adoption case; the DROP is not.
-                        // The store surviving into the next iteration is a reuse
-                        // optimisation, and the value it held is over either way.
+                        // Only the free is skipped on adoption; the drop still runs, since
+                        // the value held in that iteration's slot has ended.
                         // `@FR-H-FreeTwice` — where an arm left `v` naming a temporary that
                         // releases its own store (`Scopes::lift_viewers`: a hoisted lift, a
                         // `?? return` chain's `_ncr_N`), both the hook and the free stand down,
@@ -1368,16 +1321,10 @@ impl Scopes<'_> {
                 }
             }
         }
-        // @P376 follow-up — no const-param unlock emitted anymore (matching
-        // the dropped function-entry lock in `parser/expressions.rs`).  See
-        // there for the rationale: compile-time const checks already cover
-        // every mutation path, and the function-entry lock was a
-        // false-positive trigger on iteration over a const-param's hash
-        // field.  Par-worker `read_only` clones still enforce immutability
-        // independently.
-        // scope_debug: also report Reference vars in var_order whose scope is NOT in
-        // the current chain — these are "orphaned" vars that should never happen after
-        // the A5.6 block-pre-registration fix.
+        // Const-parameter immutability is enforced statically at compile time (and via
+        // `read_only` clones on `par` workers), so scope exit emits no const-param unlock.
+        // `scope_debug`: report Reference vars in `var_order` whose scope is outside the
+        // active scope chain ("orphaned" vars).
         if scope_debug {
             let chain: HashSet<u16> = {
                 let mut s = HashSet::default();

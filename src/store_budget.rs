@@ -57,13 +57,12 @@ static BY_TYPE: Mutex<BTreeMap<u16, (u64, u32)>> = Mutex::new(BTreeMap::new());
 /// Filled as stores are created; a type nothing ever allocated needs no name.
 static NAMES: Mutex<BTreeMap<u16, String>> = Mutex::new(BTreeMap::new());
 
-/// @PLN140 arc A — live bytes and store count per ALLOCATION SITE, keyed by the
-/// bytecode position that allocated the store and the type it holds.
+/// Live bytes and store count per ALLOCATION SITE, keyed by the bytecode position
+/// that allocated the store and the type it holds.
 ///
-/// The same ledger the ceiling keeps, split one level finer. It answers "which loft
-/// line is holding the heap", which no report before it could: `LOFT_LEAK_SITES`
-/// groups by site but over the LEAKED stores at exit, and [`breakdown`] weighs live
-/// bytes but only by type.
+/// Splits the ceiling's ledger one level finer to show which loft line holds live heap
+/// (`LOFT_LEAK_SITES` groups by site over LEAKED stores at exit, while [`breakdown`]
+/// weighs live bytes by type).
 static BY_SITE: Mutex<BTreeMap<(u32, u16), (u64, u32)>> = Mutex::new(BTreeMap::new());
 
 /// The high-water mark of [`total`] over the run — the peak the report is about.

@@ -1440,9 +1440,9 @@ pub extern "C" fn loft_gl_upload_canvas(
 // Interpreter wrapper — extracts vector data via LoftStore + LoftRef.
 // Cannot use vec_wrapper! because the auto-marshaller's store snapshot
 // may be stale for canvas data (issue #120 store lifecycle).
-// @PLN106 B3 — on Android this owns the `loft_gl_upload_canvas` C-ABI symbol (see
-// `n_gl_set_mat4`); it reads the canvas vector from the store, so the C-ABI call's
-// `data_count` no longer arrives as 0.
+// On Android this owns the `loft_gl_upload_canvas` C-ABI symbol (see
+// `n_gl_set_mat4`), reading the canvas vector directly from the store so the
+// live `data_count` is passed.
 #[loft_native]
 #[cfg_attr(not(target_os = "android"), unsafe(no_mangle))]
 #[cfg_attr(target_os = "android", unsafe(export_name = "loft_gl_upload_canvas"))]
@@ -1479,7 +1479,7 @@ pub unsafe extern "C" fn __loft_android_rasterize_text_into(
 }
 
 /// Return the line height in pixels for a font at the given size — fontdue's
-/// real `new_line_size` (@P340/#252), falling back to `size * 1.2` for a font
+/// real `new_line_size` (#252), falling back to `size * 1.2` for a font
 /// with no horizontal metrics.
 #[loft_native]
 #[unsafe(no_mangle)]
@@ -1487,7 +1487,7 @@ pub extern "C" fn loft_text_height(font_idx: i64, size: f64) -> i64 {
     text::font_line_height(font_idx as i32, size as f32).ceil() as i64
 }
 
-/// @P340 — return the font's ASCENT in pixels (baseline → top of glyphs) from
+/// Return the font's ASCENT in pixels (baseline → top of glyphs) from
 /// fontdue's real horizontal line metrics.  Lets callers baseline-align
 /// mixed-size text: the top-anchored `gl_draw_text(x, y)` places the baseline
 /// at `y + gl_font_ascent(font, size)`, so two sizes sharing a baseline are
@@ -1632,11 +1632,10 @@ loft_ffi::loft_register! {
     loft_audio_play_raw => n_audio_play_raw,
 }
 
-// Plan-25 F4: generated marshal bridges (the `#[loft_native]` siblings),
-// registered under the same loft symbols.  Remap entries map the symbol to
-// the interpreter-aware `n_*` rust fn's bridge.  The interpreter dispatches
-// graphics through these; any symbol omitted here harmlessly falls back to
-// the legacy raw-ptr arms (still present during the F4 transition).
+// Generated marshal bridges (the `#[loft_native]` siblings), registered
+// under the same loft symbols.  Remap entries map the symbol to the
+// interpreter-aware `n_*` rust fn's bridge; symbols omitted here dispatch
+// through `vec_wrapper!` arms.
 loft_ffi::loft_register_bridges! {
     "loft_gl_create_window" => loft_gl_create_window__loft_bridge,
     "loft_gl_create_fullscreen_window" => loft_gl_create_fullscreen_window__loft_bridge,
@@ -1657,7 +1656,7 @@ loft_ffi::loft_register_bridges! {
     "loft_text_height" => loft_text_height__loft_bridge,
     "loft_gl_font_ascent" => loft_gl_font_ascent__loft_bridge,
     // loft_rasterize_text_into / loft_save_png use vec_wrapper! (no
-    // #[loft_native] bridge) — they fall back to the legacy arms.
+    // #[loft_native] bridge).
     "loft_gl_measure_text" => loft_gl_measure_text__loft_bridge,
     "loft_gl_upload_vertices" => n_gl_upload_vertices__loft_bridge,
     "loft_gl_set_mat4" => n_gl_set_mat4__loft_bridge,

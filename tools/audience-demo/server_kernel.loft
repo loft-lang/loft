@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN18 phase 01 ACCEPTANCE — the @PLN6 audience server's MEANING, ported
-// verbatim onto the engine-host kernel (lib/engine_host).  The wire protocol,
-// world semantics, and helper logic are copied from server.loft unchanged;
-// only the transport moved: `srv.run(fn(ev){…})` over lib/server's loft loop
-// became `engine_host::run(…)` over the Rust kernel loop.
+// Audience hex-painting server running on the engine-host kernel
+// (`lib/engine_host`).  Exposes the same wire protocol and world state as
+// `server.loft`, driven through `engine_host::run(...)`.
 //
 // Wire schema (identical to server.loft):
 //   client → server   1:q,r,color  seed   · 2:q,r  clear  · 3:color  select
@@ -104,7 +102,7 @@ fn handle_seed(world: World, cid: integer, q: integer, r: integer, color: intege
 
 // @EHK-002 — broadcast(msg) sends to EVERY connected client at once (the server
 // holds the world and pushes each change out); send(cid, msg) is the one-client
-// form used to replay state to a just-connected client.
+// form that replays state to a newly connected client.
 fn handle_message(world: World, cid: integer, msg_id: integer, payload: text) {
   if msg_id == 1 {
     (q, r, c) = parse_qrc(payload);
@@ -149,8 +147,7 @@ fn main() {
 
   world = World{cells: [], players: []};
 
-  // The original has no tick loop (phase 1.4 deferred there too) — the kernel
-  // tick idles at 1 Hz with an empty handler.
+  // Event-driven server: kernel tick idles at 1 Hz with an empty tick handler.
   engine_host::run(port, 1000000,
     fn(ev: engine_host::Event) {
       if ev.kind == 0 {

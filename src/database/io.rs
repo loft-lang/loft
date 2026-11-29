@@ -23,9 +23,8 @@ enum Format {
 ///
 /// Size stays 0 rather than the null every other "absent" answer uses, because
 /// `File.size` is declared `not null` — `format == NotExists` is where a handle
-/// says there is no file.  It matters that this is written down once: the
-/// containment refusal used to skip filling the struct at all, and a handle
-/// then carried whatever its fields happened to start as (loft#708).
+/// says there is no file.  Every absent-file path funnels through here so no
+/// caller leaves `File` fields uninitialised (loft#708).
 fn fill_absent(store: &mut Store, file: &DbRef) {
     store.set_long(file.rec, file.pos, 0); // size
     store.set_long(file.rec, file.pos + 8, i64::MIN); // current
@@ -295,9 +294,8 @@ impl Stores {
                      with store-internal references that cannot be serialized",
                     self.types[tp as usize].name
                 ),
-                // Plan-06 phase 4d.C step 2: stored DbRef pointer is
-                // store-internal — same restriction as collection fields,
-                // can't be serialised across machines.
+                // Stored DbRef pointer is store-internal — same restriction as
+                // collection fields, can't be serialised across machines.
                 Parts::DbRef => panic!(
                     "binary I/O not supported for type '{}': stored DbRef \
                      pointers are store-internal and cannot be serialised",
@@ -496,7 +494,7 @@ impl Stores {
                      with store-internal references that cannot be serialized",
                     self.types[tp as usize].name
                 ),
-                // Plan-06 phase 4d.C step 2: see read_data's DbRef arm.
+                // Stored DbRef pointer is store-internal (see `read_data`'s DbRef arm).
                 Parts::DbRef => panic!(
                     "binary I/O not supported for type '{}': stored DbRef \
                      pointers are store-internal and cannot be serialised",
@@ -570,12 +568,12 @@ impl Stores {
             store.set_byte(file.rec, file.pos + 32, 0, Format::TextFile as i32);
             true
         } else if crate::wasm_assets::asset_exists(&file_path) {
-            // @P321(c): a PNG `--html` auto-discovered beside the entry file is
-            // not in the host filesystem — JS owns its decoded bytes — but it
-            // must still report as `TextFile` (size 0) or `file().png()` never
+            // A PNG `--html` auto-discovered beside the entry file is not in
+            // the host filesystem — JS owns its decoded bytes — but it must
+            // still report as `TextFile` (size 0) or `file().png()` never
             // reaches the imaging bridge.  Asked AFTER the host so a page that
-            // writes over the name gets its own bytes back, which is the same
-            // delta-wins-over-base rule the page filesystem uses throughout.
+            // writes over the name gets its own bytes back, matching the
+            // delta-wins-over-base rule of the page filesystem.
             // No-op (`false`) on the wasm-bindgen bundle, which has no asset table.
             store.set_long(file.rec, file.pos, 0);
             store.set_byte(file.rec, file.pos + 32, 0, Format::TextFile as i32);

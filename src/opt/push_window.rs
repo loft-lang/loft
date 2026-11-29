@@ -1100,9 +1100,9 @@ pub fn mint_push_qualifies(stores: &Stores, vector_tp: u16, heap: bool) -> bool 
         return false;
     }
     let elem = stores.content(vector_tp);
-    // `@FR-R-PushRec` heap clause — a heap-owning element's slot is ZEROED at the mint
-    // (the handles' prefill, one range write), so the stale-bytes objection no longer
-    // holds; `heap` is the switch that keeps such an element on its templates.
+    // `@FR-R-PushRec` heap clause — a heap-owning element's slot is zeroed at the mint
+    // (the handles' prefill, one range write), preventing stale handle bytes; `heap`
+    // gates whether heap-owning elements are admitted here.
     // The enum clause — a USER struct-enum element is a record too: its literal writes the
     // tag (`OpSetEnum(e, 0, variant)`) beside the variant's fields, and its slot is always
     // zeroed, since a narrower variant leaves the tail of a wider one's slot unwritten.

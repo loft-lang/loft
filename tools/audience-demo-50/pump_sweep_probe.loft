@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN18 phase 00(b) — pump sweep-cost probe.
+// Empty-drain `poll_event` sweep-cost probe.
 //
-// Measures what one empty drain sweep (poll_event returning null) costs as a
+// Measures what one empty drain sweep (`poll_event` returning null) costs as a
 // function of connected-client count.  Run `probe.loft` against it with
 // LOFT_PROBE_SECS large so its clients sit idle while this server times
-// poll_event sweeps.  Each printed line: clients, sweeps timed, min/mean/max
-// sweep µs — the direct answer to "where does the ~95 ms loop iteration go".
+// `poll_event` sweeps and prints client count, sweeps timed, and min/mean/max µs.
 //
 // Run:
 //   LOFT_NO_CACHE=1 loft --interpret tools/audience-demo-50/pump_sweep_probe.loft

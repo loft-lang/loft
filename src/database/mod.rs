@@ -136,21 +136,20 @@ pub struct Field {
     ///
     /// Carried, never RENDERED: a default changes no width and no offset, so
     /// `layout_dump` / `LayoutDesc::render_dump` must not see it or adding `= 1.5` to a
-    /// field would change the @PLN97 layout identity and refuse an existing store.
+    /// field would change the layout identity and refuse an existing store.
     /// Same reasoning as `nullable` below.
     ///
-    /// Serialized as its `Content` with `None` written as `Content::Str("")` — the
-    /// value every registration site wrote before this field carried anything, so the
-    /// snapshot and IR-store formats stay byte-identical for a field with no default.
+    /// Serialized as its `Content` with `None` written as `Content::Str("")`, keeping the
+    /// snapshot and IR-store encoding compact for fields with no default.
     pub default: Option<Content>,
-    /// @PLN127 arc D — was this field DECLARED nullable?
+    /// Whether this field was DECLARED nullable.
     ///
     /// Not derivable from anything else here: a narrow scalar registers a
     /// distinct content type per nullability, but `text?` and `integer?` share
     /// their non-null type and spell an absent value with a SENTINEL. So the
     /// fact reaches the store only because the parser deposits it, and it is
     /// carried rather than RENDERED — `layout_dump` and `LayoutDesc::render_dump`
-    /// are untouched, so the @PLN97 layout identity is too.
+    /// omit it so the layout identity is unaffected.
     pub nullable: bool,
     /// `@FR-E-Eq`, @C91 — the known type a stored `reference<T>` field (`Parts::DbRef`) names,
     /// or `u16::MAX`.  The 12-byte row is shared by every reference field, so this is the
@@ -252,21 +251,17 @@ pub enum Parts {
     // ONE key, held as a `u16` rather than a `Vec<u16>`: a trie over two text fields
     // is not a thing, and encoding that in the type means no site has to check it.
     Trie(u16, u16),
-    // Plan-06 phase 4d.C step 2: 12-byte stored DbRef pointer (store_nr
-    // u16 padded to u32 + rec u32 + pos u32).  Distinct from `Vector`
-    // / `Hash` / etc. which all store a 4-byte rec pointer; this
-    // variant preserves the FULL DbRef so the closure half of a
-    // fn-ref struct field can round-trip through storage.
-    // No element type — DbRef bytes are opaque at this layer.
+    // 12-byte stored DbRef pointer (store_nr u16 padded to u32 + rec u32 + pos u32).
+    // Distinct from `Vector` / `Hash` / etc. which all store a 4-byte rec pointer; this
+    // variant preserves the FULL DbRef so the closure half of a fn-ref struct field can
+    // round-trip through storage. No element type — DbRef bytes are opaque at this layer.
     DbRef,
-    // P213: 4-byte u32 rec-id pointing at a child record (of type
-    // `content`) co-located in the SAME Store as the host record.
-    // Lifetime is exactly the host's: `copy_claims` / `remove_claims`
-    // cascade automatically claim/free the child via the cascade arms
-    // for this variant.  Distinct from `Vector(c)` (which holds N
-    // elements with a length-prefixed chunk) and `DbRef` (12B opaque
-    // pointer with no cascade).  Used by capturing-closure-in-struct-
-    // field codegen to co-locate the closure record in host's Store.
+    // 4-byte u32 rec-id pointing at a child record (of type `content`) co-located in the
+    // SAME Store as the host record. Lifetime is exactly the host's: `copy_claims` /
+    // `remove_claims` cascade automatically claim/free the child via the cascade arms
+    // for this variant. Distinct from `Vector(c)` (which holds N elements with a
+    // length-prefixed chunk) and `DbRef` (12B opaque pointer with no cascade). Used by
+    // capturing-closure-in-struct-field codegen to co-locate the closure record in host's Store.
     ChildRec(u16),
 }
 
@@ -299,21 +294,17 @@ impl Debug for Content {
 }
 
 #[allow(clippy::struct_excessive_bools)]
-/// @PLN129 arc D — a collection's lazy source, plus the identity it was PINNED
-/// to at bind time.
+/// A collection's lazy source, plus the identity it was PINNED to at bind time.
 ///
 /// A store is a consistent image; a live source is not. Two faults in one
-/// traversal reading different worlds breaks that silently — measured: swapping
-/// the file between two lookups returned `grace` then `ALAN-v2`, with nothing
-/// reporting it.
+/// traversal reading different worlds breaks that silently.
 ///
 /// A local file cannot be snapshotted cheaply (copying it defeats the point), so
 /// the pin is its identity — length and modification time — and drift is
-/// DETECTED rather than prevented. Detection is the honest half: the traversal
-/// either sees one world or is told it did not, which is the same contract arc C
-/// set for unreachability. An `http(s)` source carries no pin (there is nothing
-/// cheap to stat), and a database source will pin a transaction instead, which is
-/// the one case where consistency can actually be provided rather than checked.
+/// DETECTED rather than prevented: the traversal either sees one world or is told
+/// it did not, matching the unreachability channel on [`Stores::lazy_errors`]. An
+/// `http(s)` source carries no pin (there is nothing cheap to stat), and a database
+/// source pins a connection instead, where consistency can be provided directly.
 #[derive(Clone, Debug)]
 pub struct LazyBinding {
     /// Where to fetch from — a local path or an `http(s)://` URL.
@@ -327,12 +318,11 @@ pub struct LazyBinding {
     /// same second. Nanoseconds catch an in-place rewrite; the inode catches a
     /// rename-replace, which does not touch the new file's mtime at all.
     pub pin: Option<(u64, u64, u64)>,
-    /// @PLN129 arc B step 7 — whether this source's schema can serve this
-    /// collection, decided once.
+    /// Whether this source's schema can serve this collection, decided once.
     pub check: SchemaCheck,
 }
 
-/// @PLN129 arc B step 7 — the verdict on a database schema loft does not own.
+/// The verdict on a database schema loft does not own.
 ///
 /// Decided on the FIRST fetch rather than at bind, because that is the first
 /// moment the collection's TYPE is known — a bind takes a reference, and a
@@ -419,8 +409,8 @@ pub struct Stores {
     /// (#490/#491).  Always test via [`Stores::is_stack_store`], never a
     /// bare `store_nr == 0`.
     pub stack_store_at_zero: bool,
-    /// @PLN129 arc A — a collection bound to a LAZY source, keyed by the
-    /// collection's root `(store_nr, rec, pos)`.
+    /// Collections bound to a LAZY source, keyed by the collection's root
+    /// `(store_nr, rec, pos)`.
     ///
     /// Per COLLECTION, not per store and not per type: `persons` and `companies`
     /// are different tables, and two collections of one type can be bound
@@ -432,8 +422,7 @@ pub struct Stores {
     /// so an unbound collection pays one hash probe on a path that was about to
     /// return "absent" anyway.
     pub lazy_sources: HashMap<(u16, u32, u32), LazyBinding>,
-    /// @PLN129 arc C — why a fetch for this collection could not reach its
-    /// source. Absent means healthy.
+    /// Why a fetch for this collection could not reach its source. Absent means healthy.
     ///
     /// A lookup cannot report this: @C80 says a value read never raises, and
     /// answering `null` would make "no such person" and "the database is
@@ -509,25 +498,21 @@ pub struct Stores {
     pub files: Vec<()>,
     pub max: u16,
     /// Monotonic high-water mark of `max` over the whole run — the **store
-    /// watermark** plan-57 tracks (the peak the `LOFT_STORES=log` trace prints
-    /// as `max=`).  Unlike `max`, which shrinks when a top slot frees
-    /// (`allocation.rs` free path), `peak` only ever grows, so it survives to
-    /// the end of execution as a single readable number.  This is what lets a
-    /// Rust test assert "confined block-locals free at block exit" without
-    /// shelling out and parsing the stderr trace (which has a stdout/stderr
-    /// buffering hazard).  Reset to 0 on a fresh runtime.
+    /// watermark** (the peak the `LOFT_STORES=log` trace prints as `max=`).
+    /// Unlike `max`, which shrinks when a top slot frees (`allocation.rs` free
+    /// path), `peak` only ever grows, so it survives to the end of execution as
+    /// a single readable number for in-process store-confinement assertions.
+    /// Reset to 0 on a fresh runtime.
     pub peak: u16,
-    /// @PLN101 Slice 0 — monotonic count of `record_new` events (a logical record: struct
-    /// value, nested-struct field, collection entry). NOTE (corrected 2026-07-08): this is a
-    /// COARSE proxy — it counts logical records incl. already-inline ones, and MISSED the real
-    /// cost (per-construction scratch stores) entirely. Use `stores_allocated` as the true
-    /// heap metric. Kept for continuity / logical-record accounting.
+    /// Monotonic count of `record_new` events (a logical record: struct value,
+    /// nested-struct field, collection entry, including inline records). For
+    /// store-slot heap allocations, read `stores_allocated` instead.
     pub records_created: u64,
-    /// @PLN101 Slice 0 (the TRUE heap metric) — monotonic count of store-SLOT allocations
-    /// (every time a `Store` goes live). A reference struct's real cost is the per-construction
-    /// SCRATCH store: a local struct loop x100 → ~102 store allocs; a `vector<P>` inlines its
-    /// elements → ~4 (near the scalar baseline). A `value struct` built in place allocates
-    /// none. `LOFT_ALLOC_REPORT=1` prints it; the pub field is read in-process for assertions.
+    /// Monotonic count of store-SLOT allocations (every time a `Store` goes live).
+    /// A reference struct's real cost is the per-construction SCRATCH store: a local struct
+    /// loop x100 → ~102 store allocs; a `vector<P>` inlines its elements → ~4 (near the scalar
+    /// baseline). A `value struct` built in place allocates none. `LOFT_ALLOC_REPORT=1` prints
+    /// it; the pub field is read in-process for assertions.
     pub stores_allocated: u64,
     /// The next store [`Stores::database_named`] hands out is DEFINED (`Store::defined`):
     /// set by [`Stores::database_defined`], consumed by the allocation.
@@ -737,15 +722,15 @@ pub struct Stores {
     /// [`Stores::raise_recoverable_runtime`], so the log names the statement and each site
     /// keeps its own rate-limit budget.  0 = the running frame's line.
     pub fault_line: u32,
-    /// Plan-07 phase 4 — typed runtime error captured by the most recent
-    /// fault-site opcode or native fn.  Set by callers via
-    /// [`crate::runtime_error::RuntimeError`] constructors plus
-    /// `had_fatal = true`, through [`Stores::raise_runtime_error`] — the one place it is
-    /// stored, so `dispatch_stop` is set with it; the interpreter dispatch loop in
-    /// `src/state/mod.rs::execute_argv` sees the flag after the op and breaks out of
-    /// execution by setting `code_pos = u32::MAX`.  `main.rs` then renders the error through
-    /// the phase-2 pretty renderer.  Boxed because the slot is rarely
-    /// populated and the `RuntimeError` payload (kind enum + Position
+    /// Typed runtime error captured by the most recent fault-site opcode or
+    /// native fn.  Set by callers via [`crate::runtime_error::RuntimeError`]
+    /// constructors plus `had_fatal = true`, through
+    /// [`Stores::raise_runtime_error`] — the one place it is stored, so
+    /// `dispatch_stop` is set with it; the interpreter dispatch loop in
+    /// `src/state/mod.rs::execute_argv` sees the flag after the op and breaks
+    /// out of execution by setting `code_pos = u32::MAX`.  `main.rs` then
+    /// renders the error through the pretty renderer.  Boxed because the slot
+    /// is rarely populated and the `RuntimeError` payload (kind enum + Position
     /// String + message String) is otherwise ~96 bytes per `Stores`.
     pub runtime_error: Option<Box<crate::runtime_error::RuntimeError>>,
     /// Directory of the main source file being executed.
@@ -782,21 +767,19 @@ pub struct Stores {
     /// allocator leaves.  Enabled by `LOFT_LOG=poison_free` via
     /// `execute_log_impl` (or anywhere else that wires it).
     pub poison_free: bool,
-    /// Plan-06 spine 8d.2: when true, `database_named`'s slot allocator
-    /// skips `find_free_slot` and always pushes a new store at the end
-    /// of `allocations`.  Set on workers spawned by
-    /// `run_parallel_queue_ref` so each worker-created Result record
-    /// lands at an index ≥ `parent_store_count`, where
+    /// When true, `database_named`'s slot allocator skips `find_free_slot`
+    /// and always pushes a new store at the end of `allocations`.  Set on
+    /// workers spawned by `run_parallel_queue_ref` so each worker-created
+    /// Result record lands at an index ≥ `parent_store_count`, where
     /// `adopt_worker_excess` can move it into the parent's namespace.
-    /// Without this flag, workers reuse their own freed slots (S29) —
-    /// each `transform()` call's local Result store gets freed at fn
-    /// return and the next call picks the same slot, so the per-row
-    /// `DbRef`s collected in the batch end up aliasing the LAST call's
-    /// data.  Other dispatch paths (run_parallel_direct / _text / _int
-    /// / _discard / the legacy run_parallel_ref consumed by
-    /// `parallel_execute_and_collect`) leave this `false` because they
-    /// don't rely on adoption — `copy_from_worker` reads through the
-    /// graft swap regardless of slot reuse.
+    /// Without this flag, workers reuse their own freed slots — each
+    /// `transform()` call's local Result store gets freed at fn return and
+    /// the next call picks the same slot, so the per-row `DbRef`s collected
+    /// in the batch end up aliasing the LAST call's data.  Other dispatch
+    /// paths (`run_parallel_direct` / `_text` / `_int` / `_discard` /
+    /// `run_parallel_ref` consumed by `parallel_execute_and_collect`) leave
+    /// this `false` because they don't rely on adoption — `copy_from_worker`
+    /// reads through the graft swap regardless of slot reuse.
     pub disable_slot_reuse: bool,
     /// The store table's ceiling: a store numbered at or past it is the "store table
     /// exhausted" refusal.  65535 (the null sentinel) unless a test LOWERED it
@@ -1039,15 +1022,15 @@ impl std::ops::DerefMut for WorkerStores {
     }
 }
 
-/// Plan-06 phase 1 — marker telling the parent which slot in this
-/// worker's `WorkerStores.allocations` to extract after join.
+/// Marker telling the parent which slot in this worker's
+/// `WorkerStores.allocations` to extract after join.
 ///
 /// The output slot is a regular `Store` inside the worker's allocations
 /// table, written via ordinary `OpSet*` opcodes addressed by a normal
 /// `DbRef`.  After the worker thread joins, the parent calls
 /// `WorkerStores::take_slot(slot.store_nr)` to extract the inner Store
 /// and `Stores::adopt_store(store)` to install it into the parent's
-/// allocations.  See plan-06 DESIGN.md D2.1 for the rationale.
+/// allocations.
 ///
 /// Just a `u16`; no Drop logic.  The worker's `WorkerStores` owns the
 /// underlying Store until `take_slot` extracts it.  If the worker
@@ -1105,10 +1088,9 @@ impl WorkerStores {
         std::mem::replace(&mut self.stores.allocations[pos], sentinel)
     }
 
-    /// Plan-06 phase 2 — extract every worker-allocated Store
-    /// (those at index ≥ `parent_store_count`) for adoption by the
-    /// parent.  Returns `(worker_local_store_nr, Store)` pairs in
-    /// ascending store_nr order.
+    /// Extract every worker-allocated Store (those at index ≥
+    /// `parent_store_count`) for adoption by the parent.  Returns
+    /// `(worker_local_store_nr, Store)` pairs in ascending store_nr order.
     ///
     /// Each returned slot is sentinel-replaced in the worker's
     /// allocations table, so the worker's `Drop` won't double-free
@@ -1167,11 +1149,10 @@ impl Stores {
         self.logger = Some(logger);
     }
 
-    /// H8 — grow `allocations` to `high_water` slots (the `par` dispenser's
+    /// Grow `allocations` to `high_water` slots (the `par` dispenser's
     /// one-past-last index) so every worker-allocated slot has a parent slot to
-    /// swap into.  Paired with [`Self::swap_in_worker_slots`]; the two are the
-    /// ONE home for the `par` worker-slot swap-back (the memory-safety-critical
-    /// "swap dance" — previously inline in `parallel.rs`).
+    /// swap into.  Paired with [`Self::swap_in_worker_slots`]; together they own
+    /// the `par` worker-slot swap-back.
     pub(crate) fn grow_allocations_to(&mut self, high_water: usize) {
         while self.allocations.len() < high_water {
             self.allocations.push(crate::store::Store::new(100));
@@ -1284,9 +1265,9 @@ impl Stores {
         self.max = snap.max;
     }
 
-    /// @PLN14 arc B — **the materialize chokepoint**: give the value rooted at
-    /// `value` (of type `tp`) its own home in `dest_store`, and return the stable
-    /// [`DbRef`] that store now owns.
+    /// **The materialize chokepoint**: give the value rooted at `value` (of type
+    /// `tp`) its own home in `dest_store`, and return the stable [`DbRef`] that
+    /// store now owns.
     ///
     /// This is the one primitive a store-resident binding environment writes
     /// through: a bind materializes its result here, and every later observe
@@ -1334,8 +1315,8 @@ impl Stores {
         to
     }
 
-    /// @PLN14 arc A — move a `Store` OUT of this table, leaving a freed sentinel
-    /// behind, so it outlives the `Stores` it was running in.  The inverse of
+    /// Move a `Store` OUT of this table, leaving a freed sentinel behind, so it
+    /// outlives the `Stores` it was running in.  The inverse of
     /// [`adopt_store`](Self::adopt_store), and the pair that lets the REPL's
     /// session store survive a throwaway per-eval `State`: adopt it for the run,
     /// take it back out afterwards.
@@ -1397,13 +1378,9 @@ impl Stores {
     pub fn adopt_store(&mut self, mut store: Store) -> u16 {
         // Registration makes the store LIVE in both homes of that fact:
         // the slot's free **bit** (cleared below) and the store's own
-        // `free` **flag** — `Store::new`/`Store::open` construct with
-        // `free: true` and document that the database layer clears it on
-        // registration.  This site forgot the flag half: release runs key
-        // on the bitmap and never noticed, while every armed-build
-        // `validate()` call on an adopted store (the bundle writer's
-        // first push) died on "Using a freed store" (the @P317
-        // bitmap-vs-flag dual invariant, F3 in the sweep catalog).
+        // `live` **flag** — `Store::new`/`Store::open` construct with
+        // `live: false` until the database layer registers the slot, and
+        // armed-build `validate()` asserts `store.live`.
         store.live = true;
         // The adopter's instruments from here on (`@FR-C-Boundary`).
         #[cfg(feature = "op-census")]
@@ -1456,9 +1433,9 @@ impl Stores {
         store_nr
     }
 
-    /// Plan-06 phase 2b prereq — adopt all stores a worker allocated
-    /// beyond `parent_store_count` and build a `StoreRebase` mapping
-    /// worker-local `store_nr` → parent-side `store_nr` for each.
+    /// Adopt all stores a worker allocated beyond `parent_store_count` and
+    /// build a `StoreRebase` mapping worker-local `store_nr` → parent-side
+    /// `store_nr` for each.
     ///
     /// `clone_for_light_worker` borrows every parent allocation into the
     /// worker (so worker's `allocations[0..parent_store_count]` are
@@ -1473,10 +1450,7 @@ impl Stores {
     /// `rebase_walk_record(...)` to translate inner DbRef fields
     /// inside an adopted record.
     ///
-    /// Currently dead code at the call-site level (no production
-    /// caller wires it yet); 2b's `copy_from_worker_rebase` is the
-    /// first consumer.  Self-tested in
-    /// `tests/parallel_rebase.rs::adopt_worker_excess_*`.
+    /// Self-tested in `tests/parallel_rebase.rs::adopt_worker_excess_*`.
     #[allow(dead_code)]
     pub fn adopt_worker_excess(
         &mut self,
@@ -1878,8 +1852,8 @@ impl Stores {
         result
     }
 
-    /// #255 / @PLN9: the single home every file-op site routes a
-    /// program-supplied path through.  Absolute paths and the cwd-relative
+    /// The single home every file-op site routes a program-supplied path
+    /// through (#255).  Absolute paths and the cwd-relative
     /// default pass through unchanged; under `program_relative` a *relative*
     /// path re-homes against `source_dir` — the program's own directory (the
     /// source dir under `--interpret` and under driver-mode native, where the
@@ -1888,17 +1862,10 @@ impl Stores {
     /// that runs from any cwd.  Empty `source_dir` (no anchor) falls back to
     /// cwd, never to a wrong file.
     ///
-    /// There is no path-shape filter here, and that is the point (loft#712).
-    /// A lexical `..` refusal used to live on this path: it rejected
-    /// `file("../a.txt")` and reported the refusal as a null size — which a
-    /// reader doing `if f#size < HEADER` turns into "the file is truncated", a
-    /// DATA error for what was a PATH decision.  It was never containment
-    /// either: the same bytes by absolute path were served, and a `..` that
-    /// normalised back INSIDE the root (`../sub/s.loft`) was refused too, so it
-    /// filtered text rather than checking a boundary.  loft has no filesystem
-    /// sandbox — admission is decided at load time and carries no runtime
-    /// checks (`SANDBOX.md`) — so the resolved path is the whole answer and the
-    /// filesystem gives it.
+    /// There is no lexical `..` or containment filter here (loft#712): loft has
+    /// no filesystem sandbox — admission is decided at load time and carries no
+    /// runtime boundary checks (`SANDBOX.md`) — so `..` segments pass through
+    /// to the filesystem rather than masquerading as missing or truncated data.
     ///
     /// It is also where a loft path MEANS the same on every platform (`formal/paths.md`):
     /// `\` separates as `/` does (`@FR-Path-Sep`), a name no platform could hold is refused
@@ -1961,9 +1928,8 @@ impl Stores {
             .as_ref()
             .and_then(|l| l.lock().ok())
             .is_some_and(|l| l.config.production);
-        // Plan-07 phase 4g.3 — `--dev-soft-halt` mirror of the
-        // State::raise path.  When the env var is set, demote to
-        // log-and-continue regardless of logger.production flag
+        // `--dev-soft-halt` mirror of the `State::raise` path: when the env var
+        // is set, demote to log-and-continue regardless of `logger.production`
         // so a single run surfaces every fault site.
         let dev_soft_halt =
             std::env::var("LOFT_DEV_SOFT_HALT").is_ok_and(|v| v == "1" || v == "true");
@@ -2072,7 +2038,7 @@ impl Stores {
         self.had_fatal || crate::ops::overflow_surfaced()
     }
 
-    /// @P356 — Stores-side counterpart of `State::raise_recoverable`.  Logs a
+    /// Stores-side counterpart of `State::raise_recoverable`.  Logs a
     /// `Warn` and returns WITHOUT halting, so the native backend continues
     /// with the null sentinel — identical to the interpreter.
     /// `LOFT_DEV_SOFT_HALT` opts into fail-fast (delegates to `raise_runtime`).
@@ -2229,8 +2195,7 @@ impl Stores {
         }
     }
 
-    /// Plan-07 phase 4c — Stores-side counterpart of
-    /// `State::vec_get_or_raise`.  Same body, calls
+    /// Stores-side counterpart of `State::vec_get_or_raise`.  Same body, calls
     /// `self.raise_runtime(...)` on OOB.
     #[must_use]
     #[inline]
@@ -2314,8 +2279,8 @@ impl Stores {
         }
     }
 
-    /// [`Self::vec_set_hoisted_or_raise_runtime`]'s twin through a hoisted BASE (@PLN157
-    /// § V-ak, `@FR-R-Base`): the same bounds test, then one unaligned store at
+    /// [`Self::vec_set_hoisted_or_raise_runtime`]'s twin through a hoisted BASE
+    /// (`@FR-R-Base`): the same bounds test, then one unaligned store at
     /// `base + index * size + fld`.  The cold path — an index outside the vector — is the
     /// same one, so `@FR-H-WriteOOB` holds here exactly as it does off the fast path.
     ///
@@ -2327,8 +2292,8 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header or the base no longer
-    /// matches a fresh derivation.  Never in the emitted default.
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header or the base disagrees with a
+    /// fresh derivation.  Never in the emitted default.
     // The eight arguments are `vec_set_hoisted_or_raise_runtime`'s seven plus the base,
     // and the emitter spells both calls from one site; a struct would name nothing.
     #[allow(clippy::too_many_arguments)]
@@ -2374,7 +2339,7 @@ impl Stores {
         }
     }
 
-    /// The write twin of [`Self::vec_get_hoisted_or_raise_runtime`] (@PLN157 P4b): one
+    /// The write twin of [`Self::vec_get_hoisted_or_raise_runtime`]: one
     /// indexed element WRITE against an already-derived [`crate::vector::VecHeader`] —
     /// in range, one bounds test and one typed store, with no `DbRef` built between
     /// them.  Every other index — negative, out-of-range, `i64::MIN` — falls through to
@@ -2388,8 +2353,8 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header no longer describes
-    /// `db` — the point of the switch.  Never in the emitted default.
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header disagrees with `db` —
+    /// the point of the switch.  Never in the emitted default.
     #[inline]
     pub fn vec_set_hoisted_or_raise_runtime<T: crate::vector::HoistScalar, const VERIFY: bool>(
         &mut self,
@@ -2425,7 +2390,7 @@ impl Stores {
         }
     }
 
-    /// @PLN157 § V-ae (`@FR-R-Fill`) — the whole of `for i in lo..hi { v[base + i] = val }` as
+    /// `@FR-R-Fill` — the whole of `for i in lo..hi { v[base + i] = val }` as
     /// ONE range test and one slice fill, when every index lands: `[base + lo, base + last]`
     /// inside `[0, len)`, no overflow on the way, a non-empty range.  Answers `false` without
     /// writing anything otherwise — a negative index counts from the end, a partial range
@@ -2436,7 +2401,7 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header no longer describes `db` —
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header disagrees with `db` —
     /// the point of the switch.  Never in the emitted default.
     pub fn fill_hoisted<T: crate::vector::HoistScalar, const VERIFY: bool>(
         &mut self,
@@ -2515,8 +2480,8 @@ impl Stores {
         }
     }
 
-    /// @PLN157 § V-q — ONE push through a hoisted [`crate::vector::PushHeader`]
-    /// (`@FR-R-Push`, and the refresh `@FR-R-Refresh` asks for): when the element fits, a bounds test against the capacity, one
+    /// ONE push through a hoisted [`crate::vector::PushHeader`] (`@FR-R-Push`, and the
+    /// refresh `@FR-R-Refresh` asks for): when the element fits, a bounds test against the capacity, one
     /// typed store at the next slot and a length bump written to BOTH the header and the
     /// record (a runtime reader inside the loop — a callee's `len(v)` — sees every push);
     /// otherwise the runtime's own append (its growth ladder, its checks) and a fresh
@@ -2525,14 +2490,12 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header no longer describes `db`
-    /// before the push — the point of the switch.  Never in the emitted default.
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header disagrees with `db`
+    /// at entry — the point of the switch.  Never in the emitted default.
     ///
     /// `#[inline(always)]` rather than `#[inline]`, measured (`@FR-R-Cold`): with the
-    /// growth arm already outlined the body is a bounds test, two stores and a bump, and
-    /// rustc still declined the cross-rlib inline — the helper alone was 31 % of the
-    /// `lock_curved` row's self time.  (The § V-i probe that reverted `inline(always)`
-    /// on `addr`/`addr_mut` measured fns that were ALREADY inlining; this one was not.)
+    /// growth arm already outlined the body is a bounds test, two stores and a bump, yet
+    /// rustc otherwise declines the cross-rlib inline.
     #[allow(clippy::inline_always)] // measured, not habitual — see the doc paragraph above
     #[inline(always)]
     pub fn push_hoisted<T: crate::vector::HoistScalar, const VERIFY: bool>(
@@ -2569,7 +2532,7 @@ impl Stores {
     /// declined to inline it across the rlib boundary, and every in-capacity push — a
     /// bounds test, one store and a length bump — paid a real call (23.8 % of the
     /// `lock_curved` row's self time sat in the helper).
-    /// @PLN157 § V-am (`@FR-R-PushFill`) — push `count` copies of `val` in one step: the
+    /// `@FR-R-PushFill` — push `count` copies of `val` in one step: the
     /// counted loop `for _ in lo..hi { v += [c] }` over a held push header.  Reserves the
     /// room once, fills the tail with one bounds check at each end (`Store::fill`), bumps
     /// the length once and re-derives the push header (the reserve may have moved the
@@ -2579,7 +2542,7 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the push header no longer describes
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the push header disagrees with
     /// `db` — the point of the switch.  Never in the emitted default.
     pub fn push_fill<T: crate::vector::HoistScalar, const VERIFY: bool>(
         &mut self,
@@ -2647,7 +2610,7 @@ impl Stores {
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header no longer describes `db` or
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header disagrees with `db` or
     /// the window's base and capacity are not what a fresh derivation answers.  Never in
     /// the emitted default.
     #[allow(clippy::inline_always)] // as `push_hoisted`: the body is a test, a store and a bump
@@ -2752,20 +2715,19 @@ impl Stores {
         );
     }
 
-    /// @PLN157 § V-t — a RECORD append's slot through a hoisted [`crate::vector::PushHeader`]
+    /// A RECORD append's slot through a hoisted [`crate::vector::PushHeader`]
     /// (`@FR-R-PushRec`): when the element fits, the slot is the header's next position —
     /// no `record_new` dispatch and no default prefill, because the group that follows
     /// writes every field of the element explicitly (the IR's literal lowering emits the
     /// omitted fields' defaults and sentinels itself, and a declined delivery lands as a
     /// whole-record copy).  Otherwise the runtime's own append grows the record and the
     /// header is re-derived, since the growth may have moved it.  The length is NOT bumped
-    /// here — [`Self::push_record_finish`] is the visibility step, exactly where
-    /// `record_finish`'s bump was.
+    /// here — [`Self::push_record_finish`] is the visibility step, matching `record_finish`.
     ///
     /// # Panics
     ///
-    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header no longer describes `db`
-    /// before the slot is derived.  Never in the emitted default.
+    /// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header disagrees with `db`
+    /// at entry.  Never in the emitted default.
     pub fn push_record_hoisted<const VERIFY: bool>(
         &mut self,
         p: &mut crate::vector::PushHeader,
@@ -2824,7 +2786,7 @@ impl Stores {
     /// loop cannot grow but through this call (the emitter's admission).
     ///
     /// # Panics
-    /// Under `VERIFY`, when the frozen header no longer describes the vector.
+    /// Under `VERIFY`, when the frozen header disagrees with the vector.
     ///
     /// `#[inline(always)]` is load-bearing (`@FR-R-Cold`'s inverse): the fast path is a
     /// compare, a zero and three stores, yet left to LLVM it stayed a call per mint —
@@ -2881,21 +2843,21 @@ impl Stores {
     }
 
     /// The finish half of [`Self::push_record_hoisted`]: the length bump, written to BOTH
-    /// the header and the record — the one step that makes the element visible, exactly as
-    /// `record_finish`'s `vector_finish` was for the unfused group.
+    /// the header and the record — the one step that makes the element visible, matching
+    /// `record_finish`'s `vector_finish` for the unfused group.
     ///
     /// # Panics
     ///
-    /// Under `VERIFY`, when the header no longer describes `db` at the bump — a builder
-    /// between the slot and the finish that moved the vector would be caught here.
+    /// Under `VERIFY`, when the header disagrees with `db` at the bump — a builder
+    /// between the slot and the finish that moved the vector is caught here.
     pub fn push_record_finish<const VERIFY: bool>(
         &mut self,
         p: &mut crate::vector::PushHeader,
         db: &crate::keys::DbRef,
     ) {
         if VERIFY {
-            // The slot was handed out before this bump, so a fresh derivation still reads
-            // the OLD length — header and record agree on every field here or something
+            // At entry the length has not been bumped yet, so a fresh derivation still reads
+            // the current length — header and record agree on every field here unless something
             // between the slot and the finish moved the vector.
             assert_eq!(
                 *p,
@@ -2990,9 +2952,8 @@ impl Stores {
                 }
             }
         }
-        // Cached like the switch above: this runs on every clear of a reused vector, and
-        // an uncached `getenv` here was 3.8 % of the consumer's `smooth` row (perf,
-        // 2026-09-13).
+        // Cached like the switch above: this runs on every clear of a reused vector,
+        // avoiding an uncached `getenv` on the hot clear path.
         fn trace_enabled() -> bool {
             static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             *F.get_or_init(|| std::env::var("LOFT_TRACE_CLEAR").is_ok())
@@ -3008,12 +2969,9 @@ impl Stores {
                 && matches!(&self.types[kt as usize].parts,
                         crate::database::Parts::Struct(f) if f.len() == 1);
             // The vector's type: the wrapper's one field, or — on any other struct ROOT —
-            // the field whose position `db` names.  A vector FIELD of a user record
-            // (`h.entries` on a two-field `Timeline`) used to answer no type here, so its
-            // clear released nothing and every rebind stranded the old elements' owned heap
-            // inside the store (measured: 1.6 MB claimed after one op where 48 KB was
-            // live), which no store-granular leak check can see.  A record that is not the
-            // root carries no type word, so a vector field of a NESTED record still keeps
+            // the field whose position `db` names, so clearing a vector field of a multi-field
+            // root record releases its elements' owned heap inside the store.  A record that
+            // is not the root carries no type word, so a vector field of a NESTED record keeps
             // the plain reset.
             let vec_tp = if one_field_vector {
                 self.field_type(kt, 0)
@@ -3553,9 +3511,8 @@ impl Stores {
         self.allocations[src.store_nr as usize].delete(src.rec);
     }
 
-    /// Plan-07 phase 4c — Stores-side counterpart of
-    /// `State::vec_ref_or_raise`.  Same body; native rewriter
-    /// translates `s.vec_ref_or_raise(...)` →
+    /// Stores-side counterpart of `State::vec_ref_or_raise`.  Same body; native
+    /// rewriter translates `s.vec_ref_or_raise(...)` →
     /// `stores.vec_ref_or_raise_runtime(...)`.
     #[must_use]
     pub fn vec_ref_or_raise_runtime(
@@ -3569,9 +3526,8 @@ impl Stores {
         self.get_ref(&inner, 0)
     }
 
-    /// Plan-07 phase 4c — Stores-side counterpart of
-    /// `State::text_char_or_raise`.  Same body; native rewriter
-    /// translates `s.text_char_or_raise(...)` →
+    /// Stores-side counterpart of `State::text_char_or_raise`.  Same body; native
+    /// rewriter translates `s.text_char_or_raise(...)` →
     /// `stores.text_char_or_raise_runtime(...)`.
     #[must_use]
     pub fn text_char_or_raise_runtime(&mut self, val: &str, index: i64) -> char {
@@ -3595,12 +3551,11 @@ impl Stores {
         crate::ops::text_character(val, index)
     }
 
-    /// Initiative 03 Phase 3b: return a `Str` pointing into the
-    /// constant store.  Native-mode counterpart to
-    /// `State::string_from_const_store`, which pushes the Str onto
-    /// the bytecode interpreter's stack.  Native code uses the
-    /// value directly via the `#rust"…"` template substitution
-    /// `s.string_from_const_store` → `stores.string_from_const_store`.
+    /// Return a `Str` pointing into the constant store.  Native-mode counterpart
+    /// to `State::string_from_const_store`, which pushes the `Str` onto the
+    /// bytecode interpreter's stack.  Native code reads the value directly via
+    /// the `#rust"…"` template substitution `s.string_from_const_store` →
+    /// `stores.string_from_const_store`.
     #[must_use]
     pub fn string_from_const_store(&self, rec: u32, _pos: u32) -> crate::keys::Str {
         let store = &self.allocations[CONST_STORE as usize];
@@ -3613,7 +3568,6 @@ impl Stores {
     /// native codegen substitution rewrites
     /// `s.string_from_const_store(` to `stores.string_from_const_store_runtime(`
     /// to break the substring chain (see `const_ref_at_runtime`).
-    /// @P275 fix.
     #[must_use]
     pub fn string_from_const_store_runtime(&self, rec: u32, pos: u32) -> crate::keys::Str {
         self.string_from_const_store(rec, pos)
@@ -3628,9 +3582,9 @@ impl Stores {
 
     #[must_use]
     pub fn get<T: 'static + Copy>(&mut self, stack: &mut DbRef) -> T {
-        // @PLAN53 cluster 2 / S4: pop the value's STEPPED span (8-rounded in
-        // aligned mode) so a native arg occupying a stepped slot is reached
-        // correctly; identity (real size_of) when off → flag-OFF unchanged.
+        // Pop the value's STEPPED span (8-rounded in aligned mode) so a native
+        // arg occupying a stepped slot is reached at its aligned offset;
+        // identity (real `size_of`) when aligned mode is off.
         let step = crate::call_frames::aligned_stack_step(size_of::<T>() as u32);
         debug_assert!(
             stack.pos >= step,
@@ -3677,9 +3631,8 @@ impl Stores {
         }
         let m = self.store_mut(stack).addr_mut::<T>(stack.rec, stack.pos);
         *m = val;
-        // @PLAN53 cluster 2 / S4: push the value's STEPPED span so a native
-        // result lands at the aligned slot the caller's codegen expects;
-        // identity when off.
+        // Push the value's STEPPED span so a native result lands at the aligned
+        // slot the caller's codegen expects; identity when aligned mode is off.
         stack.pos += crate::call_frames::aligned_stack_step(size_of::<T>() as u32);
     }
 

@@ -32,7 +32,7 @@ pub fn measure_text(font_idx: i32, text: &str, size: f32) -> f32 {
             Some(f) => f,
             None => return 0.0,
         };
-        // @P339: include kerning pairs (e.g. A–V, T–o) so the measured width
+        // Include kerning pairs (e.g. A–V, T–o) so the measured width
         // matches the rasterized layout — otherwise `measure("AV")` ==
         // `measure("A")+measure("V")` exactly and kerned text overflows /
         // mis-centres.  Must mirror the same kern walk in `rasterize_text`.
@@ -52,11 +52,11 @@ pub fn measure_text(font_idx: i32, text: &str, size: f32) -> f32 {
 
 /// Return the font's ASCENT in pixels at the given size — the distance from
 /// the baseline up to the top of the glyphs, taken from fontdue's real
-/// horizontal line metrics (`font.horizontal_line_metrics`).  @P340: callers
-/// align mixed-size text on a common baseline by offsetting their draw-y by
-/// the ascent (the top-anchored `draw_text` puts the baseline at
-/// `y + ascent`).  Falls back to the legacy `size * 0.8` approximation when a
-/// font exposes no horizontal metrics (rare; bitmap-only fonts).
+/// horizontal line metrics (`font.horizontal_line_metrics`).  Callers align
+/// mixed-size text on a common baseline by offsetting their draw-y by the
+/// ascent (the top-anchored `draw_text` puts the baseline at `y + ascent`).
+/// Falls back to `size * 0.8` when a font exposes no horizontal metrics
+/// (rare; bitmap-only fonts).
 pub fn font_ascent(font_idx: i32, size: f32) -> f32 {
     FONTS.with(|fonts| {
         let fonts = fonts.borrow();
@@ -69,9 +69,8 @@ pub fn font_ascent(font_idx: i32, size: f32) -> f32 {
 }
 
 /// Return the font's line height in pixels at the given size — fontdue's real
-/// `new_line_size` (ascent + descent + line gap).  @P340/#252: replaces the
-/// `size * 1.2` approximation.  Falls back to `size * 1.2` when a font exposes
-/// no horizontal metrics.
+/// `new_line_size` (ascent + descent + line gap, #252).  Falls back to
+/// `size * 1.2` when a font exposes no horizontal metrics.
 pub fn font_line_height(font_idx: i32, size: f32) -> f32 {
     FONTS.with(|fonts| {
         let fonts = fonts.borrow();
@@ -93,10 +92,10 @@ pub fn rasterize_text(font_idx: i32, text: &str, size: f32) -> (u32, u32, Vec<u8
             None => return (0, 0, Vec::new()),
         };
 
-        // First pass: measure total width and max height.  @P339: each glyph
-        // carries the kern adjustment (in px) to apply BEFORE it, vs the
-        // previous char — mirrors the kern walk in `measure_text`.  A float
-        // pen accumulates advances + kerns; the bitmap width is its ceiling.
+        // First pass: measure total width and max height.  Each glyph carries
+        // the kern adjustment (in px) to apply BEFORE it, vs the previous
+        // char — mirrors the kern walk in `measure_text`.  A float pen
+        // accumulates advances + kerns; the bitmap width is its ceiling.
         let mut glyphs: Vec<(fontdue::Metrics, Vec<u8>, f32)> = Vec::new();
         let mut pen = 0.0f32;
         let mut max_height = 0u32;
@@ -121,10 +120,10 @@ pub fn rasterize_text(font_idx: i32, text: &str, size: f32) -> (u32, u32, Vec<u8
             return (0, 0, Vec::new());
         }
 
-        // @P340/#252: fontdue's real line metrics instead of the size*1.2 /
-        // size*0.8 approximations; fall back to the legacy constants when the
-        // font exposes no (or pathological) horizontal metrics.  Baseline is
-        // loop-invariant — computed once here, not per glyph.
+        // Use fontdue's horizontal line metrics (#252), falling back to
+        // `size * 1.2` / `size * 0.8` when the font exposes no (or
+        // pathological) horizontal metrics.  Baseline is loop-invariant —
+        // computed once here, not per glyph.
         let (line_height, baseline) = match font.horizontal_line_metrics(size) {
             Some(m) if m.new_line_size > 0.0 => {
                 (m.new_line_size.ceil() as u32, m.ascent.round() as i32)

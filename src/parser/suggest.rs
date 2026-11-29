@@ -2,47 +2,33 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
-//! What a tool reads back from a parse: the resolved occurrences an LSP asks for (@PLN115)
+//! What a tool reads back from a parse: the resolved occurrences an LSP asks for
 //! and the similar-name suggestions a diagnostic offers for an unknown function, field or
 //! type.
 
 use super::{Parser, Position};
 
 impl Parser {
-    /// Plan-07 phase 5 suggestions.  Find a similar user-defined
-    /// function name (typed without the `n_` prefix) that might be
-    /// the correct spelling.  Returns `None` when no candidate is
-    /// within Levenshtein distance 2.
-    ///
-    /// Uses the same `suggest_similar` primitive as the existing
-    /// variable-suggestion path at `parser/objects.rs::known_var_or_type`.
-    /// @PLN115 — the resolved identifier occurrences recorded during the last
-    /// parse (empty unless `record_resolutions` was set).  Drives the LSP's
-    /// precise, non-lexical navigation.
+    /// Resolved identifier occurrences recorded during the last parse (empty unless
+    /// `record_resolutions` was enabled). Drives precise, non-lexical LSP navigation.
     #[must_use]
     pub fn resolutions(&self) -> &[crate::resolution::Occurrence] {
         &self.resolutions
     }
 
-    /// @PLN115 — turn occurrence recording on (default off).  The LSP parse path
-    /// (S3) flips this before `parse_source` so navigation can resolve by binding
-    /// identity; every normal compile leaves it off, keeping `record` a dead branch.
+    /// Enable or disable occurrence recording (off by default so normal compilation
+    /// pays only a single predictable branch).
     pub fn set_record_resolutions(&mut self, on: bool) {
         self.record_resolutions = on;
     }
 
-    /// @PLN115 — record one resolved occurrence, gated: a single predictable
-    /// branch when `record_resolutions` is off (every normal compile), so it is
-    /// zero-cost there.  A pure side-append — it changes no parse decision.  Wired
-    /// to the resolution chokepoints starting in S2 (`parse_var` locals).
+    /// Record one resolved use occurrence when `record_resolutions` is enabled.
     pub(super) fn record(&mut self, pos: &Position, len: u16, res: crate::resolution::Resolution) {
         self.record_occurrence(pos, len, res, false);
     }
 
-    /// @PLN115 tail — record a binding's DECLARATION occurrence (a parameter's
-    /// signature name, a `for` / lambda binder).  Same gate as [`Self::record`],
-    /// but flagged `declaration` so a consumer knows the binding's declaration is
-    /// captured and a precise rename is complete.
+    /// Record a binding's declaration occurrence (such as a parameter or loop/lambda
+    /// binder) so rename and navigation cover the declaration site as well.
     pub(super) fn record_decl(
         &mut self,
         pos: &Position,
@@ -70,6 +56,8 @@ impl Parser {
         }
     }
 
+    /// Find a similar user-defined function name (without the `n_` prefix) within
+    /// Levenshtein distance 2, or `None` when no candidate matches.
     pub fn suggest_function_name(&self, name: &str) -> Option<String> {
         let candidates_owned: Vec<String> = self
             .data
@@ -93,9 +81,8 @@ impl Parser {
         crate::diagnostics::suggest_similar_capped(name, &candidates).map(String::from)
     }
 
-    /// Plan-07 phase 5 suggestions.  Find a similar field name on
-    /// the given struct definition.  Skips synthetic compiler-
-    /// generated attributes (those starting with `_` or `#`).
+    /// Find a similar field name on `struct_d_nr`, skipping synthetic compiler-generated
+    /// attributes starting with `_` or `#`.
     pub fn suggest_field_name(&self, struct_d_nr: u32, name: &str) -> Option<String> {
         if struct_d_nr == u32::MAX {
             return None;
@@ -116,9 +103,7 @@ impl Parser {
         crate::diagnostics::suggest_similar_capped(name, &candidates_owned).map(String::from)
     }
 
-    /// Plan-07 phase 5 suggestions.  Find a similar type name —
-    /// thin wrapper around `Data::suggest_type_name` so callers in
-    /// the parser don't have to thread `self.data` explicitly.
+    /// Find a similar type name via [`crate::data::Data::suggest_type_name`].
     pub fn suggest_type_name(&self, name: &str) -> Option<String> {
         self.data.suggest_type_name(name)
     }

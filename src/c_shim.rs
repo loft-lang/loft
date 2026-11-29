@@ -1,23 +1,21 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I74 — CDylib extension loader: the ANSI-C shim `#c` libraries compile (@PLN24 arc D).
+// @I74 — CDylib extension loader: the ANSI-C shim `#c` libraries compile.
 
-//! @PLN24 arc D — build the ANSI-C shim a `#c` library ships.
+//! Build the ANSI-C shim a `#c` library ships.
 //!
-//! The plan's trade is that loft-core stays a generic linking tool and every
+//! Loft-core stays a generic linking tool and every
 //! signature the fixed trampolines cannot express — a `double` argument, a
 //! struct by value, varargs, an out-parameter, a caller-frees `char *` return —
 //! is wrapped by a few lines of C the library ships. That trade only holds if
 //! loft can BUILD those lines: a shim loft cannot compile is a claim, not an
-//! escape hatch, and the author's alternative is the rustc toolchain the whole
-//! plan exists to avoid.
+//! escape hatch, and the author's alternative would be a full rustc toolchain.
 //!
 //! **A built shim IS a `[c] libs` entry.** It is compiled to a shared library
 //! and then registered exactly like a declared one, so the interpreter's
 //! `dlopen`, the `--native` link line, and the symbol resolver all keep one
 //! code path. Nothing downstream can tell a shim from any other C library,
-//! which is what stops the shim becoming a second mechanism to keep in sync —
-//! the failure this plan counts (`N × silence`) at every re-assertion site.
+//! which keeps the shim from becoming a second mechanism to maintain in sync.
 //!
 //! `cc`, never rustc. That is the whole point.
 
@@ -29,7 +27,7 @@ use crate::platform::process::{Program, Spawn};
 /// one "delete this to force a rebuild" answer covers both.
 const OUT_DIR: &str = "native-auto";
 
-/// @PLN217 — `loft_width.h`: the build's width for C that meets loft (`loft_int`,
+/// `loft_width.h`: the build's width for C that meets loft (`loft_int`,
 /// `loft_float`), put beside every shim loft compiles.
 pub const LOFT_WIDTH_H: &str = include_str!("c/loft_width.h");
 
@@ -46,11 +44,10 @@ pub fn put_width_header(dir: &std::path::Path) -> Result<(), String> {
 /// Build (or reuse) the shim for `pkg_dir` from `sources`, returning the shared
 /// library's path.
 ///
-/// @PLN91 — the loft runner's C runtime shim (`selfhost/crt`) includes `<loft_bodies.c>`: the
-/// standard library's compiled bodies (`c::bodies`).  They are written by THIS binary, into the
-/// directory the shim compiles in, so their Unicode tables and code are the ones this binary's
-/// interpreter and C programs use — a fragment committed from one toolchain answered otherwise
-/// on another for a code point one Unicode version added.  Written for a shim whose source names
+/// The loft runner's C runtime shim (`selfhost/crt`) includes `<loft_bodies.c>`: the
+/// standard library's compiled bodies (`c::bodies`).  They are written by THIS binary into the
+/// directory the shim compiles in, so their Unicode tables and code match this binary's
+/// interpreter and C programs.  Written for a shim whose source names
 /// it; a child `loft --emit-c-bodies` writes it, so no global state of this process is touched.
 /// When that fails the file holds the two calls answering -1: the runner then runs every loft
 /// body, slower, never wrong.
@@ -317,7 +314,7 @@ pub fn wanted_deps(pkg_dir: &str, sources: &[String], deps: &[String]) -> Vec<St
 /// What the bodies depend on beyond the shim's sources: the loft build that writes them —
 /// the content of the sources it was built from and its flags ([`crate::cache::build_identity_tag`]),
 /// never the executable's path or modification time, so one build of one commit names the
-/// same shim in every checkout and on every machine (@PLN229, reproducible builds).
+/// same shim in every checkout and on every machine (reproducible builds).
 fn bodies_identity() -> String {
     crate::cache::build_identity_tag()
 }
@@ -344,20 +341,14 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
     // atomic, so a concurrent reader sees either no file or a complete one,
     // never a partial library it would `dlopen`.
     //
-    // The artifacts already carry their FINAL names in there, because a linker
-    // records the name it was given. Building `<stem>.<pid>.tmp` and renaming
-    // afterwards moves the file and leaves that recorded name behind, so every
-    // consumer went looking for a temporary that no longer existed and Windows
-    // refused to start the process with `STATUS_DLL_NOT_FOUND` — naming nothing,
-    // because a missing import names no name. Measured on the runner: the
-    // program imported `lcshim_shim_<key>.8496.tmp` while
-    // `lcshim_shim_<key>.dll` sat beside it (loft#…, WINDOWS.md).
+    // The artifacts carry their FINAL names inside the staging directory because a
+    // linker records the filename it was given. Building `<stem>.<pid>.tmp` and
+    // renaming afterwards leaves the temporary name recorded in the PE import table,
+    // causing Windows to fail process start with `STATUS_DLL_NOT_FOUND` (WINDOWS.md).
     //
-    // A temp DIRECTORY rather than a temp FILENAME is what buys both: the
-    // recorded name follows the BASENAME (verified — a staging path does not
-    // leak into it), and the rename still lands in the same directory, so it is
-    // still atomic. `-Wl,--soname` does NOT fix this: PE ignores it, verified
-    // side by side with this shape.
+    // Staging in a temporary DIRECTORY with the final basename keeps the recorded
+    // name clean while remaining an atomic same-directory rename (`-Wl,--soname`
+    // has no effect on PE).
     let final_name = crate::file_access::file_name(&so).unwrap_or_else(|| stem.clone());
     let stage = out_dir.join(format!(".stage.{}", std::process::id()));
     crate::file_access::create_dir_all(&stage).map_err(|e| format!("cannot create {e}"))?;
@@ -594,7 +585,7 @@ fn identity(
 /// The shim's key over what it is compiled FROM — its sources, their headers, the width, the
 /// bodies and the dependencies' headers — without the compiler that built it: written beside a
 /// built shim (`.src`), so a run that has no compiler can still find a shim built for these
-/// sources (a prebuilt one, `@PLN206 P5`), where the full key needs `cc` to be run.
+/// sources (a prebuilt one), where the full key needs `cc` to be run.
 fn source_key(pkg_dir: &str, sources: &[String]) -> Option<String> {
     identity_with(pkg_dir, sources, false)
         .ok()
@@ -645,8 +636,8 @@ fn identity_with(
     if with_compiler {
         hasher.update(cc_identity().as_bytes());
     }
-    // @PLN217 — a 32-bit build compiles the same source to other code (`loft_width.h`); a
-    // 64-bit build's identity, and so its archive's name, stays what it was.
+    // A 32-bit build compiles the same source to different code (`loft_width.h`); a
+    // 64-bit build's key omits the suffix so its archive name stays stable.
     if crate::keys::width32_all() {
         hasher.update(b"w32");
     }
@@ -672,7 +663,7 @@ fn identity_with(
     ))
 }
 
-/// @PLN197 — the shim as a STATIC archive, beside the shared library of the same sources,
+/// The shim as a STATIC archive, beside the shared library of the same sources,
 /// for a program that links its libraries into the binary (`--static`, `#link static`).
 /// Built on demand: the interpreter and a dynamic program never need it.  Compiled by the
 /// host's shim archiver (`platform::shim_archiver`) — `cc` + `ar`, or MSVC `cl` + `lib` on
@@ -688,7 +679,7 @@ pub fn archive(pkg_dir: &str, sources: &[String]) -> Result<Option<std::path::Pa
     archive_with(tools, &cc_program(), pkg_dir, sources).map(Some)
 }
 
-/// @PLN203 — a static archive for a unit the C backend writes (a `[c] shim`, the runtime's TLS
+/// A static archive for a unit the C backend writes (a `[c] shim`, the runtime's TLS
 /// client), built for the compiler that links the unit (`platform::c_unit_archiver`): `cc` +
 /// `ar`, or for `cl` MSVC's `cl` + `lib` with the static C runtime.  It cannot share
 /// [`archive`]'s on Windows: that one is MSVC's with the DLL runtime rustc links, whose `.lib`
@@ -807,7 +798,7 @@ fn archive_with(
     published.map(|()| archive)
 }
 
-/// @PLN197 — the static archive of a C library a package ships, which a static native link
+/// The static archive of a C library a package ships, which a static native link
 /// puts into the binary: the package's `[c] shim`, archived on demand ([`archive`]), or a
 /// `lib<stem>.a` the package ships beside the shared library.  `None` when there is none, or
 /// where this host has no archive of that kind (`platform::shim_archiver`,
@@ -836,7 +827,7 @@ pub fn static_archive_for(
     crate::file_access::exists(&archive).then_some(archive)
 }
 
-/// @PLN197 — does a static link put the C libraries the package at `pkg_dir` ships INTO the
+/// Does a static link put the C libraries the package at `pkg_dir` ships INTO the
 /// binary?  Only when every one of them has a static archive ([`static_archive_for`]).  A
 /// `#c` symbol is attributed to its package, never to one of its libraries, so a package
 /// whose libraries are split — one inside the binary, one bound at start — would leave its
@@ -855,7 +846,7 @@ pub fn archived_package(data: &crate::data::Data, pkg_dir: &str) -> bool {
             .all(|(c, path)| static_archive_for(c, path).is_some())
 }
 
-/// @PLN197 — which `#c` symbols the C libraries a package ships DEFINE, asked of their
+/// Which `#c` symbols the C libraries a package ships DEFINE, asked of their
 /// shared form on the build machine.  A package that also declares an optional library has
 /// every `#c` symbol resolved by name at run time (`Data::c_symbol_is_lazy`), and under a
 /// static link that cannot reach its archived shim: nothing references the archive's

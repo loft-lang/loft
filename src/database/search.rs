@@ -523,17 +523,17 @@ impl Stores {
         }
     }
 
-    /// @P305 — insert-or-replace a value into a keyed collection
+    /// Insert-or-replace a value into a keyed collection
     /// (`hash`/`sorted`/`index`), keyed by `value`'s own key field(s).  This
     /// is the runtime of `coll[k] = value`: if a record with `value`'s key
     /// already exists it is removed first (so the key stays unique — dedup),
     /// then `value` is deep-copied into a fresh record and linked in.  Works
     /// uniformly for a LOCAL, struct FIELD, or `&`-param collection because
     /// `coll` is just the resolved collection ref at runtime.  Mirrors the
-    /// proven `OpNewRecord` + `OpCopyRecord` + `OpFinishRecord` append
-    /// sequence (so it shares its deep-copy + linking machinery) plus a
-    /// preceding remove.  `free_source` frees `value`'s store after the copy
-    /// when it is a caller temp (the `0x8000` bit, as in `copy_record`).
+    /// `OpNewRecord` + `OpCopyRecord` + `OpFinishRecord` append sequence (so it
+    /// shares its deep-copy + linking machinery) plus a preceding remove.
+    /// `free_source` frees `value`'s store after the copy when it is a caller
+    /// temp (the `0x8000` bit, as in `copy_record`).
     ///
     /// loft#1716 (`@FR-Col-Assign`) — `sub` is the SUBSCRIPT's key: the copy is placed under it and
     /// its key fields are written to it, so `c[k] = v` reads back as `c[k]` whatever `v`'s own
@@ -601,9 +601,8 @@ impl Stores {
     /// walk is keyed on the FIELD, and `field == u16::MAX` means "the parent IS the
     /// collection", which is a lone collection with no siblings to maintain.
     ///
-    /// This is one home on purpose (loft#1159). The bulk fill and `coll[k] = v` used to
-    /// differ in nothing but this, and the difference did not show as two spellings of an
-    /// insert — it showed as a linked group whose members disagreed on which records exist.
+    /// Shared by both bulk fill and `coll[k] = v` so linked collection groups
+    /// maintain every sibling view identically (loft#1159).
     pub(crate) fn insert_keyed_copy(
         &mut self,
         coll: &DbRef,
@@ -663,9 +662,9 @@ impl Stores {
             keys::set_key(&new, &mut self.allocations, &keys, k);
         }
         self.record_finish(parent, &new, parent_tp, field);
-        // @P317 — LOFT_LOG=copy_check: warn if the keyed deep copy changed any
-        // nested collection length (before the source-free below).  Read the entry as
-        // filed: an inline table freed the staged `new` (`(Col-Inline)`).
+        // LOFT_LOG=copy_check: warn if the keyed deep copy changed any nested
+        // collection length (checked ahead of the source-free below).  Read the
+        // entry as filed: an inline table freed the staged `new` (`(Col-Inline)`).
         if self.copy_check_enabled() {
             let filed = self.filed(&new);
             self.report_copy_mismatches(value, &filed, content_tp, "set_keyed");
@@ -866,25 +865,21 @@ impl Stores {
         }
     }
 
-    /// @P306 — before linking a new keyed record, drop any EXISTING record
-    /// that shares its key so the key stays unique (latest insert wins —
-    /// `coll += [entry]` on a keyed collection dedups instead of stacking a
-    /// shadowed duplicate).  For hash / index the records are SEPARATE store
-    /// claims, so free the old one's nested heap, unlink it, and reclaim its
-    /// slot.  (Sorted / ordered collections are not deduplicated here: their
-    /// `*_finish` search finds the older record and puts the new one in its slot,
-    /// and `insert_record` releases what an `ordered` slot displaced.)
-    /// Replace any record already stored under `rec`'s key.
+    /// Replace any EXISTING record stored under `rec`'s key so the key stays
+    /// unique (`coll += [entry]` on a keyed collection deduplicates).  For
+    /// `hash` / `index` the records are separate store claims, so free the
+    /// displaced record's nested heap, unlink it, and reclaim its slot.
+    /// (`sorted` / `ordered` collections deduplicate inside `*_finish`, and
+    /// `insert_record` releases what an `ordered` slot displaced.)
     ///
     /// `secondary` distinguishes a PRIMARY keyed collection (this index OWNS its
     /// records) from a SECONDARY index auto-maintained for a sibling field via
     /// `Field.other_indexes` (the "two views share records" pattern — a
     /// `vector<T>` + `hash<T[k]>` in one struct).  A secondary index must only
     /// UNLINK the stale key→record mapping; the displaced record is still held
-    /// by the primary collection (the vector), so freeing it here corrupts that
-    /// collection (read-back nulls / `Unknown record`).  This is the
-    /// `other_indexes` analogue of the @P305 `keyed_field_is_linked` update-only
-    /// path already used by `OpSetKeyed`.
+    /// by the primary collection (the vector), so freeing it here would corrupt
+    /// that collection.  This is the `other_indexes` analogue of the
+    /// `keyed_field_is_linked` update-only path in `OpSetKeyed`.
     ///
     /// @C68 — a keyed `+=` displaces the record already filed under its key.
     pub(crate) fn dedup_keyed(
@@ -1018,16 +1013,10 @@ impl Stores {
             }
         };
         // Whether the element has a store block of its OWN, or lives inline in
-        // the container. Only the kinds `dedup_keyed` frees are freed here —
-        // `Array` / `Ordered` also hold separate records, but their removal
-        // path reads `rec` as an inline index and is wrong before this change
-        // too, so this does not extend to them.
-        // `Ordered` joins them (loft#719): its elements have their own store
-        // records too, so the element must be DELETED after its claims are
-        // released — the inline branch below only shifts the container and would
-        // leak the record.  `Array` is left out deliberately: it is removed by
-        // INDEX rather than by key, so `rec` reaches this function differently
-        // and it has no test to move it on.
+        // the container: `Ordered`, `Hash`, `Radix`, `Trie`, and `Index` elements
+        // own separate records and are deleted once their claims are released
+        // (loft#719).  `Array` is excluded because it removes by index rather than
+        // by key.
         let rec_nr = rec.rec;
         if own_block {
             // Unlink BEFORE releasing the claims, which is the order
@@ -1051,19 +1040,17 @@ impl Stores {
             // record, so the payload start is the right answer for all of them
             // rather than a per-kind adjustment.
             //
-            // @PLN135 arc H — a HASH entry is a slot in a chunked arena, not a record
-            // of its own: its payload starts at the slot offset the caller already
-            // holds, and normalising to byte 8 would walk the CHUNK's first slot
-            // instead.  Its storage comes back to the arena rather than to
-            // `Store::delete`, which would hand the whole chunk to the free tree.
+            // A HASH entry is a slot in a chunked arena, not a record of its own:
+            // its payload starts at the slot offset the caller already holds, and
+            // normalising to byte 8 would walk the CHUNK's first slot instead.  Its
+            // storage returns to the arena rather than to `Store::delete` (which
+            // would hand the whole chunk to the free tree).
             //
             // A hash in a LINKED GROUP has no arena — its entries are one record
             // each, so its siblings can name them by record id (loft#901) — and
-            // `hash::free_entry` correctly declines to free a record it does not
-            // own.  Declining is the whole story only while somebody else frees:
-            // when the removal is spelled through this member it IS the free, so
-            // taking the arena path leaked the record and everything it claimed.
-            // `owns_entries` is the table's own answer to which case this is.
+            // `owns_entries` is false, so when removal is spelled through this
+            // member it falls through to the per-record `remove_claims` + `delete`
+            // path below.
             if is_hash && self.hash_owns_entries(data) {
                 self.remove_claims(rec, content);
                 self.free_hash_entry(data, rec, slot);

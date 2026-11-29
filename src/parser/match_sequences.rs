@@ -495,11 +495,9 @@ impl Parser {
                     rest_name = name;
                 }
                 has_rest = true;
-                // Everything from here to `]` is the fixed TAIL, and each of its
-                // elements is read from the end.  Count them now so a variant
-                // sub-pattern or a literal there knows its own index while it parses
-                // (loft#1419); a bare name does not need it, which is why only bare
-                // names used to be admitted.
+                // Everything from here to `]` is the fixed tail, read from the end.
+                // Count tail elements upfront so variant sub-patterns and literals know
+                // their tail index during parsing (loft#1419).
                 self.lexer.has_token(",");
                 tail_total = self.count_slice_tail_elements();
             } else if self.match_cursor.is_some()

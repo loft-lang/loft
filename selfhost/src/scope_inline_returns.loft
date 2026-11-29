@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/inline_returns.rs` transcribed: whether a call's struct or collection
+// `src/scopes/inline_returns.rs` transcribed: whether a call's struct or collection
 // result is fresh and owned, so the argument or arm that holds it can be lifted into a temp that
 // frees it.  `inline_struct_return` answers the lifted temp's type, null for `None`; the
 // `Definition` facts it reads off a callee's body (`monomorph_return_is_fresh` and its
@@ -910,7 +910,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       _ => {}
     }
   }
-  // @P393 / @PLN85 p188 — an owned vector or keyed collection returned by value.
+  // An owned vector or keyed collection returned by value.
   if binds::is_loft_defined(def) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
     return reopt(opt, with_deps(returned, []));
   }

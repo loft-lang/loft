@@ -36,7 +36,7 @@ impl RegistryEntry {
         self.status.is_none()
     }
 
-    /// The part after the `:` in a status field (e.g. `"CVE-2026-001"` from `"yanked:CVE-2026-001"`).
+    /// The part after the `:` in a status field (e.g. `"GHSA-xxxx"` from `"yanked:GHSA-xxxx"`).
     pub fn status_slug(&self) -> &str {
         match &self.status {
             Some(s) => s.split_once(':').map_or("", |(_, slug)| slug),

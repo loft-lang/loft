@@ -58,16 +58,14 @@ impl Parser {
         let right =
             self.bind_tuple_operand(&list[1], &types[1], &right_elems, "__cmp_r", &mut prelude);
         let mut cmp = self.lex_compare(op, 0, left, right, &left_elems, &right_elems);
-        // `@FR-T-Absent` — `==` compares tuples that EXIST.  The one tuple that does not is an
-        // out-of-range read, and its representation is all-null members, which the element-wise
-        // chain above compares EQUAL to another absent tuple: two separate misses answered
-        // `true`.  Owner ruling 2026-09-16 (`tuples.md` D-tup-10): a side that is not there
-        // makes `==` false and `!=` true, so the chain is consulted only once BOTH sides exist.
+        // `@FR-T-Absent` — `==` and `!=` require both tuple operands to exist (`tuples.md`
+        // D-tup-10). An absent tuple (such as an out-of-range read) is represented with
+        // all-null members, which element-wise comparison alone would treat as equal to
+        // another absent tuple; checking presence on both sides first makes `==` false and
+        // `!=` true whenever either operand is absent.
         //
-        // Guarded per side, and only for a side whose TYPE can be absent — a tuple a program
-        // wrote down always exists, so guarding it would emit a test that is constantly true.
-        // Ordering (`<`, `<=`, `>`, `>=`) is deliberately untouched: the ruling is about the
-        // null question, and lexicographic order over an absent operand is its own design call.
+        // Guarded per side only when that side's type can be absent, since a tuple literal
+        // written in source always exists. Ordering (`<`, `<=`, `>`, `>=`) is unaffected.
         if matches!(op, "==" | "!=") {
             // The operand's OWN type, not the one operator resolution handed us: a `τ?` operand
             // resolves against the `τ` operator, so `types` arrives PEELED here and an in-flight

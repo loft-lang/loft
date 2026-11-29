@@ -2520,8 +2520,8 @@ fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u3
     }
 }
 
-/// Is statement `n` one the tuple form no longer needs: a buffer's null init or mint guard,
-/// a carrier's scope-exit free, or the free of the buffer it might have been built in?
+/// Is statement `n` redundant in the tuple form: a buffer's null init or mint guard,
+/// a carrier's scope-exit free, or the free of the buffer it would have been built in?
 fn dropped(n: &Value, ops: &Ops, plan: &Plan) -> bool {
     let carried = |v: &u16| plan.carriers.contains_key(v) || plan.buffers.contains(v);
     match n.unspan() {
@@ -2664,9 +2664,9 @@ impl Rewrite<'_> {
         }
     }
 
-    /// A statement list: the statements the tuple form no longer needs leave, a carrier
-    /// copied into a place becomes that place's field writes IN the list — where a literal
-    /// the copy fills reads them as its own writes — and the rest are rewritten.
+    /// Rewrite a statement list: drop record-buffer housekeeping (`dropped`), inline a
+    /// carrier copied into a place as that place's field writes IN the list — where a
+    /// literal the copy fills reads them as its own writes — and rewrite the rest.
     fn statements(&mut self, list: &mut Vec<Value>) {
         let (w, plan) = (self.w, self.plan);
         let old = std::mem::take(list);
@@ -3032,9 +3032,9 @@ impl Exits<'_> {
         // A literal built into a LOCAL buffer that ends in its own `return` — the form it takes
         // when the frees of the frame's other locals stand between its fields and the exit
         // (`{ OpDatabase(b, tp); OpSetX(b, …); OpFreeRef(t); return b }`) — is an exit where it
-        // stands, as the one a `return` wraps is (`value`).  Walked as an ordinary block, its
-        // `return b` was read as the return of a tuple local and its mint and field writes
-        // stayed, on a buffer the function no longer holds as a record (loft#2490).
+        // stands, just like one wrapped directly in `return` (`value`).  Lower it here as an
+        // exit literal rather than walking it as an ordinary block whose `return b` would leave
+        // the unlowered record mint and field writes behind (loft#2490).
         if let Some(lb) = literal_buffer(n.unspan(), ops)
             && lb != self.c.buf
             && literal(n.unspan(), lb, self.layout, ops).is_some_and(|l| l.returns)

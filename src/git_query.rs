@@ -1,28 +1,19 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I117 — Git query natives — a repository as a typed library, not a subprocess
-// @PLN119 arc F — the git natives behind `lib/git`.
 
-//! When this was written loft had no subprocess primitive and [@PLN119 § Why not
-//! a subprocess primitive](../doc/claude/plans/119-out-of-process-libraries/README.md)
-//! declined one: `run(cmd, args)` hands back bytes every consumer re-parses.
-//! [@PLN179 strand 4](../doc/claude/plans/179-scripts-in-loft/README.md) adds
-//! `run` over a typed `Command`; this module is the natives the
-//! rewritten `lib/git` is twinned against before they retire.
-//!
-//! So an external command lives INSIDE a vetted library. This module is the
-//! mechanics half of `lib/git` — the same arrangement as `lib/engine_host`,
-//! whose natives live in the binary rather than in a cdylib, because a
-//! privileged host capability is the binary's to grant.
+//! The git query natives behind `lib/git`. This module is the mechanics half of
+//! `lib/git` — the same arrangement as `lib/engine_host`, whose natives live in the
+//! binary rather than in a cdylib because a privileged host capability is the
+//! binary's to grant.
 //!
 //! # The caller never composes a command line
 //!
-//! @PLN119 claims this "removes the injection surface **by construction**, rather
-//! than by the argument-vector-not-a-string rule". Taken literally that rules out
-//! an `args: vector<text>` entry point, because that IS the argv rule. So the
-//! surface is a **closed query vocabulary**: [`Query`] names the questions, and
-//! each one's argv is built HERE. What the caller supplies is values — a ref, a
-//! path, a count — never options and never a subcommand.
+//! To remove the injection surface by construction rather than by an
+//! argument-vector convention, an `args: vector<text>` entry point is ruled out.
+//! Instead, the surface is a **closed query vocabulary**: [`Query`] names the
+//! questions, and each one's argv is built here. What the caller supplies is
+//! values — a ref, a path, a count — never options and never a subcommand.
 //!
 //! Two consequences worth stating:
 //!
@@ -195,16 +186,14 @@ fn run(query: Query, a: &str, b: &str, n: i64, dir: &str) -> (i64, String) {
         // loft#1061 — a query that FAILED is one of two different things, and the loft
         // side has to be able to tell them apart: a question with no answer (an absent
         // ref, an empty log) is "nothing to report", while a directory that is not a
-        // repository means the question could never have been asked.  Both arrive here as
-        // a non-zero exit with git's reason on the stderr this function does not keep, so
-        // every one of them used to reach the caller as `""` — a tool run outside a
-        // repository reported a repository with no commits, no branch and no files, and
-        // nothing said otherwise.
+        // repository means the question could never be asked.  Both arrive here as a
+        // non-zero exit with git's reason on stderr (which this function discards), so
+        // returning `""` for both would make a non-repository indistinguishable from an
+        // empty repository.
         //
-        // Asking git itself is what keeps this out of the business of reading git's
-        // prose: `rev-parse --git-dir` answers the question in an exit status, so no
-        // message is parsed and no locale can change the verdict.  It costs one extra
-        // process only where a query has already failed.
+        // Asking git itself via `rev-parse --git-dir` answers in an exit status, so no
+        // stderr prose is parsed and no locale can change the verdict.  It costs one
+        // extra process only when a query has already failed.
         Ok(out) => {
             if is_repository(dir) {
                 return (

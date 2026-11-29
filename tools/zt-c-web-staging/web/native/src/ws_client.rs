@@ -236,15 +236,8 @@ mod native_impl {
         if !status_ok {
             return false;
         }
-        // Verify accept = base64(sha1(nonce ++ GUID)).
-        //
-        // The magic GUID is specified verbatim in RFC 6455 § 1.3.
-        // An earlier version of both this file AND its server-side
-        // peer (lib/server/native/src/websocket.rs) had `5AB5DC11D68B`
-        // for the final group instead of `C5AB0DC85B11` — both sides
-        // wrong but matching each other, so loft-client ↔ loft-server
-        // WebSocket worked.  Browsers + any spec-compliant peer
-        // correctly rejected.  Fixed in @P286 (2026-05-18).
+        // Verify `Sec-WebSocket-Accept = base64(sha1(nonce ++ GUID))` using the
+        // RFC 6455 § 1.3 handshake GUID.
         let mut input = nonce.clone();
         input.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
         let expected = base64(&sha1(input.as_bytes()));
@@ -429,8 +422,7 @@ mod native_impl {
     /// Send a binary WebSocket frame (opcode 0x02).  Loft `text` is a
     /// byte buffer, so the loft-side caller passes `text` whose bytes
     /// are the binary payload (e.g. packed `u8 + u32 + …`); this
-    /// function ships those bytes with the binary opcode set.  Used by
-    /// TTT v5 + plan-36 for `world_snapshot` / `world_delta` blobs.
+    /// function ships those bytes with the binary opcode set.
     pub fn send_binary(handle: i32, msg: &[u8]) -> bool {
         send_with_opcode(handle, OP_BINARY, msg)
     }
@@ -639,14 +631,9 @@ mod wasm_impl {
         unsafe { host_ws_send(handle, msg.as_ptr(), msg.len()) == 1 }
     }
 
-    /// WASM-side stub for `send_binary`.  Falls back to the text path
-    /// because the existing JS host bindings (`loftHost.ws_send`) take
-    /// text-only frames.  TODO: extend the JS host with a binary
-    /// variant (separate import) so browser-side TTT v5 / plan-36
-    /// clients can speak the binary protocol from the WASM build too.
-    /// Until then the wasm path silently sends as text — adequate for
-    /// the v5 native-side tests (the only consumer today) but visibly
-    /// wrong if a wasm client is wired to a binary-blob server.
+    /// WASM-side stub for `send_binary`: delegates to `host_ws_send` (text
+    /// frames) because the JS host binding currently exposes only a text send
+    /// import.
     pub fn send_binary(handle: i32, msg: &[u8]) -> bool {
         unsafe { host_ws_send(handle, msg.as_ptr(), msg.len()) == 1 }
     }

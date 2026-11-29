@@ -2,11 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/free_vars.rs` transcribed: a scope EXIT — the releases a block, a loop
-// pass or a return runs on the way out, around the value leaving with it — with the return
-// helpers it calls from `returns.rs` and `insert_free.rs`.  What a return of a record, a vector,
-// a tuple or a closure owes (the per-arm hooks, the null-arm joins, the rebound parameters) is
-// refused by name; a scalar, text or void exit is carried whole.
+// `src/scopes/free_vars.rs` transcribed: a scope EXIT — the releases a block, a loop pass or a
+// return runs on the way out, around the value leaving with it — with the return helpers it calls
+// from `returns.rs` and `insert_free.rs`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use ir;
 use scope_fn;
@@ -213,8 +211,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   }
   ret_var = returned_var_null_unified(expr, s.ops.null_ref_sentinel);
   sources: vector<integer> = [];
-  // @PLN85 P4-records — the record sources whose free is decided at run time against the
-  // value returned (`null_arm_record_sources`).
+  // Record sources whose free is decided at run time against the value returned
+  // (`null_arm_record_sources`).
   null_arm: vector<integer> = [];
   // loft#2671 — the members of `null_arm` that are a source's backing rather than a source, and
   // the sources of a join return that own nothing.
@@ -328,16 +326,15 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       }
     }
   }
-  // @PLN85 P4-records — at a RETURN, any record local's store may BE the returned store: its
-  // free is conditional on not being it, and so is the hook ahead of it
-  // (`hooks_follow_returned_frees`).
+  // At a RETURN, any record local's store may BE the returned store: its free is conditional
+  // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).
   if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
     distinct_frees(s, f, ls, ret_var, false);
     hooks_follow_returned_frees(s, ls, ret_var);
   }
   expr_is_terminal = expr_ends_in_return(expr);
-  // @PLN85 P4-records — a null-arm or joined record return: hoist the value to `__ret_N`, run
-  // the sweep's frees against it, then free each join source unless it is the value returned.
+  // A null-arm or joined record return: hoist the value to `__ret_N`, run the sweep's frees
+  // against it, then free each join source unless it is the value returned.
   if is_return && !expr_is_terminal && (len(null_arm) > 0 || view_guarded) {
     s.ret_temp_counter += 1;
     tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
@@ -506,7 +503,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
   }
-  // @P329 — a tuple-of-text return: each text element that is no literal, variable or null is
+  // A tuple-of-text return: each text element that is not a literal, variable or null is
   // staged into an owned `__ret_text_N` copy before the frees run.
   tuple_leg = is_return && !expr_is_terminal && match tp {
     TyTuple { elems } => {
@@ -543,9 +540,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     result += [ir::NdReturn { inner: ir::NdTuple { items: new_elems } }];
     return result;
   }
-  // @P378(b) — a heap-returning tail `if` whose condition lifted a call: the condition's
-  // preamble runs, its boolean is staged into `__cond_N`, the frees run, then the `if` is
-  // returned.
+  // A heap-returning tail `if` whose condition lifted a call: the condition's preamble runs,
+  // its boolean is staged into `__cond_N`, the frees run, then the `if` is returned.
   if is_return && !expr_is_terminal && (tp is TyReference || tp is TyVector || match tp { TyEnum { is_ref } => is_ref, _ => false }) && cond_lifts(expr, f) {
     cond = match scope_fn::unspan(expr) { NdIf { cond } => cond, _ => ir::NdNull };
     t_arm = match scope_fn::unspan(expr) { NdIf { t } => t, _ => ir::NdNull };
@@ -620,7 +616,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   out
 }
 
-// The @P378(b) shape: an `if` whose condition is an `Insert` that starts by binding a `__lift_N`.
+// True when `expr` is an `if` whose condition is an `Insert` starting with a `__lift_N` bind.
 fn cond_lifts(expr: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(expr) {
     NdIf { cond } => match scope_fn::unspan(cond) {

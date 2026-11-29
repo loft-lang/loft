@@ -621,13 +621,10 @@ pub(crate) fn layout_fp_of_relocated(_so: &std::path::Path) -> LayoutProbe {
 
 /// What asking an artifact for its layout produced.
 ///
-/// Three outcomes, because two of them used to be one.  `layout_fp_of_relocated`
-/// answered `None` both when the artifact declared nothing (a hand-written
-/// cdylib, which is fine to adopt) and when it could not be OPENED at all — and
-/// the adopter read that as "fine to adopt", then handed the caller a path whose
-/// `dlopen` would fail.  Harmless while nothing removed artifacts; `prune_artifacts`
-/// does, and the fresh fast path adopts without taking the build lock, so the two
-/// must be told apart.
+/// Distinguishes an artifact that declares no layout (a hand-written cdylib, which is
+/// safe to adopt) from one that could not be opened at all (e.g. removed concurrently by
+/// `prune_artifacts` while the fresh fast path probes without taking the build lock,
+/// which must not be adopted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // A build without the loader has nothing that can OPEN an artifact, so its
 // `layout_fp_of_relocated` answers `Undeclared` unconditionally and these two are
@@ -650,9 +647,9 @@ pub(crate) enum LayoutProbe {
 ///
 /// True when it declares `layout_fp`, or declares nothing at all (a hand-written
 /// cdylib — see [`layout_fp_of_relocated`]).  False when it declares a DIFFERENT
-/// layout, which is the case that used to corrupt, and false when it cannot be
-/// asked at all — an artifact this process cannot load is not one it can adopt,
-/// and saying so here is what lets `prune_artifacts` delete concurrently.
+/// layout, and false when it cannot be opened at all — an artifact this process
+/// cannot load is not one it can adopt, which lets `prune_artifacts` delete
+/// concurrently.
 ///
 /// The value compared is the key the filename carries (`cached_or_build_shared_cdylib`),
 /// so a file that reached the name another way — copied, or built for another program by a
@@ -661,9 +658,7 @@ pub(crate) enum LayoutProbe {
 /// The question is always asked through [`layout_fp_off_path`], never at `so`
 /// itself, because a caller that hears "no" REBUILDS at that very path — see
 /// there for what a load of the real path costs on macOS.  There is deliberately
-/// no second entry point that probes in place: which variant a call site picked
-/// used to be the difference between a correct answer and a silently stale one
-/// (loft#999).
+/// no second entry point that probes in place (loft#999).
 pub(crate) fn artifact_matches_layout(so: &std::path::Path, layout_fp: u64) -> bool {
     match layout_fp_off_path(so) {
         LayoutProbe::Undeclared => true,
@@ -678,35 +673,26 @@ pub(crate) fn artifact_matches_layout(so: &std::path::Path, layout_fp: u64) -> b
 ///
 /// The path matters because a caller that hears "this artifact does not match"
 /// rebuilds at exactly that path, and macOS dyld caches a loaded image BY PATH
-/// for the life of the process while its `dlclose` is a no-op.  Probing the old
-/// artifact in place and then publishing a fresh one at the same path made the
-/// later load hand back the STALE image dyld had already cached: the settling run
-/// executed pre-edit code while writing the correct file for next time
-/// (loft#777's macOS tail).  Linux keys `dlopen` on `(dev, inode)` and loads the
-/// new file, which is why only macOS breaks.
+/// for the life of the process while its `dlclose` is a no-op.  Loading an old
+/// artifact at its canonical path leaves dyld serving that stale cached image
+/// even after a fresh build replaces the file at the same path (loft#777).  Linux
+/// keys `dlopen` on `(dev, inode)` and loads the new file, whereas macOS keys on path.
 ///
-/// Dropping the probe instead is what this replaces, and it cost the loft#717
-/// guard: the justification was that a rebuild always follows, and it does not —
-/// branch 3's edit-loop arm answers `Ok(None)` and leaves the artifact in place,
-/// so a foreign-layout cdylib stopped being rebuilt
+/// Skipping the probe is also unsound (loft#717): branch 3's edit-loop arm answers
+/// `Ok(None)` and leaves the artifact in place without rebuilding, so a foreign-layout
+/// cdylib must still be detected and rejected here
 /// (`n3_use_native::a_foreign_context_artifact_is_rejected_not_adopted`).
 ///
-/// **A relocation that fails answers `Unopenable`, never a probe in place.** The
-/// in-place fallback is what loft#999 was: one unlucky `copy` — a full disk, an
-/// exhausted file-descriptor limit, a concurrent prune — silently restored the
-/// pre-fix behaviour, so `n3_parity::a_dependency_edit_invalidates_its_dependents_cdylib`
-/// failed on macOS twice in a fortnight and passed the other eleven times.
-/// `Unopenable` means "do not adopt", so the caller rebuilds: a wasted `rustc`
-/// where the old file was in fact fine, against a wrong answer that no later run
-/// clears.  Rebuilding is always available; being right is not optional.
+/// **A relocation that fails answers `Unopenable`, never an in-place probe** (loft#999).
+/// `Unopenable` means "do not adopt", so a transient failure (disk full, exhausted
+/// file descriptors, or a concurrent prune) triggers a clean rebuild rather than
+/// poisoning dyld's path cache.
 ///
-/// A HARD LINK first, and a byte copy only if that fails, is what keeps the
-/// honest answer cheap: the link is O(1) and consumes no space, so the conditions
-/// that made the copy fail no longer decide whether the artifact is adopted, and
-/// the probe is cheap enough for the fresh fast path to use the same one.  A link
-/// shares the artifact's inode, which is safe on both keying schemes — the
-/// rebuild publishes a NEW inode by rename, so nothing can match it, and where
-/// the caller ADOPTS instead the bytes are identical anyway.
+/// Tries a HARD LINK first and falls back to a byte copy only if linking fails:
+/// the link is O(1) and consumes no space, keeping the probe cheap enough for the
+/// fresh fast path.  Sharing the artifact's inode is safe on both keying schemes:
+/// a rebuild publishes a NEW inode by rename, and when the caller adopts instead,
+/// the bytes are identical.
 pub(crate) fn layout_fp_off_path(so: &std::path::Path) -> LayoutProbe {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -747,8 +733,8 @@ pub(crate) fn layout_fp_off_path(so: &std::path::Path) -> LayoutProbe {
 /// byte copy where linking is not available (a filesystem without links, or a
 /// `probe` that somehow lands on another device).
 ///
-/// `LOFT_FORCE_PROBE_RELOCATE_FAIL` makes both legs fail, which is how the tests
-/// reach the answer this used to get wrong on macOS alone.
+/// `LOFT_FORCE_PROBE_RELOCATE_FAIL` forces both legs to fail so tests can exercise
+/// the `Unopenable` path directly.
 pub(crate) fn relocate_for_probe(
     so: &std::path::Path,
     probe: &std::path::Path,

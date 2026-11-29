@@ -72,18 +72,14 @@
 //! [`composed_bit`] and [`first_diff_words`] — is written against a [`TreeNodes`] /
 //! [`TreeKeys`] source rather than a `Store` directly.  A resident tree passes
 //! [`StoreNodes`]/[`StoreKeys`] and reads exactly as before; a PAGED reader over a
-//! persisted image passes its own source and answers a node by fetching (@PLN134).
+//! persisted image passes its own source and answers a node by fetching.
 //! Mutation is not expressible through the trait and stays on `&mut Store`.
 //!
 //! The point is that the seek algorithm and the key composition have ONE home.  A
 //! second reader with its own copy of them is a reader that can silently descend to
 //! a different leaf, and nothing about the two answers would say which is right.
-//!
-//! Design and the step-by-step verification plan:
-//! `doc/claude/plans/48-spacial-index/RADIX_TREE.md`.
 
-// The tree is exercised only by its own tests until @PLN48 deliverable S2 wires it
-// to `spatial<T[…]>`; the unit tests are what hold it correct in the meantime.
+// Low-level tree helpers not called by `radix_db`/`trie_db` are exercised directly by unit tests.
 #![allow(dead_code)]
 
 use crate::store::Store;
@@ -2249,9 +2245,9 @@ mod tests {
         assert_eq!(bucket, sorted, "the bucket is a contiguous run");
     }
 
-    /// R2e — `rtree_get`'s shortcut must reject a probe that merely *shares a prefix*.
+    /// `rtree_get`'s shortcut must reject a probe that merely *shares a prefix*.
     ///
-    /// `get` no longer re-scans the key: it trusts `d`, the bit at which `seek` saw the
+    /// `get` does not re-scan the key: it trusts `d`, the bit at which `seek` saw the
     /// probe leave the candidate.  The two ways that could go wrong are a probe that is
     /// a proper prefix of a stored key, and a probe that properly extends one — in both
     /// cases `d` lands inside the user key, well below `probe_bits + TERM_BITS`.

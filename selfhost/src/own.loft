@@ -1028,7 +1028,7 @@ fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec"
 }
 
-// src/use_analysis.rs fn bracket_can_name — can the @P290 bracket name the store `arg` lies in?
+// src/use_analysis.rs fn bracket_can_name — can the store-lock bracket name the store `arg` lies in?
 pub fn bracket_can_name(b: ir::Bundle, arg: ir::Node) -> boolean {
   out: vector<integer> = [];
   arg_root_slots(b, arg, out)
@@ -1825,8 +1825,8 @@ pub fn text_return_orphan_risk(b: ir::Bundle, d_nr: integer) -> text {
 }
 
 // (loft#2645) An argument REBOUND in the body to a value of this frame (`v = o` copies `o` into
-// a store the frame owns: `v: vector<text>["__vdb_1"]`) holds the caller's store no longer, so
-// a text read out of it is frame-local text, not a borrow of the argument.
+// a store the frame owns: `v: vector<text>["__vdb_1"]`) holds a frame-owned store rather than
+// the caller's, so a text read out of it is frame-local text, not a borrow of the argument.
 fn rebound_to_frame(f: ir::Function, base: integer) -> boolean {
   len([for w in tp_depend(f, base) if w != base && !is_argument(f, w) { 1 }]) > 0
 }

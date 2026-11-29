@@ -56,7 +56,7 @@ struct Ctx {
     op_code: u16,
 }
 
-/// `@PLN226` — one interpreter's crash context: the op it dispatches, the lean loop's
+/// One interpreter's crash context: the op it dispatches, the lean loop's
 /// registration it derives that op from, its fault-site spans and its store-trace names.
 /// Owned by the interpreter's `Stores` (`Stores::crash`, `@FR-C-Own`): the store layer's own
 /// fault reports read it there.  A fatal-signal report, which runs with no context in hand,
@@ -220,13 +220,10 @@ impl CrashCx {
 
 /// Opcode number → name, published once per process by [`set_op_names`].
 ///
-/// The report used to print a bare `op=249`, which names nothing a reader can act
-/// on — the whole point of a crash report is to say WHAT was running.  The name is
-/// known (`Data::operator_name`), it was simply never on the path a signal handler
-/// can reach: a handler cannot allocate, cannot lock, and cannot borrow anything
-/// the crashing thread might hold.  A `OnceLock` of leaked strings can be read from
-/// one (a relaxed atomic load and an index — the same shape as `PROGRAM` above),
-/// and it is built once, off the signal path, from the definitions table.
+/// Built once off the signal path from `Data::operator_name` as leaked `'static`
+/// strings so a fatal-signal handler — which cannot allocate, lock, or borrow
+/// anything the crashing thread might hold — can resolve an opcode name via a
+/// relaxed atomic load and slice index (matching `PROGRAM` above).
 static OP_NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
 
 /// Publish the opcode-name table, BUILDING it only when nothing has published one
@@ -307,7 +304,7 @@ impl Drop for LeanSource {
 /// How many interpreters a fatal-signal report can name at once.
 const SLOTS: usize = 64;
 
-/// `@PLN226` — the running interpreters' crash contexts, for the fatal-signal report: a slot
+/// Running interpreters' crash contexts, for the fatal-signal report: a slot
 /// per running dispatch loop, each one atomic word (`@FR-C-Publish`), taken by compare-and-swap
 /// when the loop starts ([`register`]) and given back when it ends.  The report names every
 /// interpreter in the table; it never asks which thread crashed (`@FR-C-Boundary`).
@@ -575,11 +572,10 @@ pub fn install_panic_hook() {
         if message.is_some_and(crate::host_print::is_closed_stdout_panic) {
             std::process::exit(0);
         }
-        // @PLN133 S8 — a fault inside a lazy DRIVER is contained and reported
-        // through `store_lazy_error`, so it is not a crash and must not be
-        // announced as one. Printing it would be worse than noise: a lookup that
-        // correctly answered null would look like a program that fell over.  The
-        // payload names it (`@FR-C-Boundary`: nothing asks which thread raised it).
+        // A fault inside a lazy DRIVER is contained and reported through
+        // `store_lazy_error`, so it is not a crash and must not be announced as
+        // one.  The payload names it (`@FR-C-Boundary`: nothing asks which thread
+        // raised it).
         if info.payload().is::<crate::call_frames::ContainedFault>() {
             return;
         }
@@ -891,14 +887,9 @@ mod tests {
         );
     }
 
-    /// Plan-07 phase 3 — source-position lookup for the panic hook + signal
-    /// handler.  A span answers for the pcs it COVERS and for no others.
-    ///
-    /// The rows past each construct's end are the point.  They used to answer the
-    /// nearest preceding entry, so a fault in an unwrapped statement was rendered
-    /// as an exact position on an unrelated earlier line — or, with nothing
-    /// preceding it in the user's file, on a stdlib line the program never
-    /// mentions (loft#1262).
+    /// Source-position lookup for the panic hook and signal handler: a span
+    /// answers ONLY for the pcs `[start, end)` it covers — never for pcs past
+    /// its end, in a gap between constructs, or past every span (loft#1262).
     #[test]
     fn a_span_answers_only_for_the_pcs_it_covers() {
         use crate::lexer::Position;
@@ -925,14 +916,13 @@ mod tests {
         assert_eq!(source_loc_for_pc(7).unwrap().line, 10);
         assert_eq!(source_loc_for_pc(14).unwrap().line, 10);
 
-        // One past the end is outside it.  This is the defect in miniature: the
-        // construct is over, and its position no longer describes the pc.
+        // One past the end is outside the span (`None`).
         assert!(source_loc_for_pc(15).is_none());
-        // A gap between two constructs used to answer the earlier one.
+        // A gap between two constructs has no covering span (`None`).
         assert!(source_loc_for_pc(45).is_none());
-        // Past every span used to answer the last entry.
+        // Past every span has no covering span (`None`).
         assert!(source_loc_for_pc(250).is_none());
-        // Before the first entry there was never anything to inherit.
+        // Before the first entry has no covering span (`None`).
         assert!(source_loc_for_pc(0).is_none());
         assert!(source_loc_for_pc(4).is_none());
 

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F88 — Stack traces (catalogue anchor, @PLN92)
+// @F88 — Stack traces (catalogue anchor)
 //
-// Stack trace introspection types (TR1.2).
-// Loaded after 03_text.loft.  These types are used by the stack_trace()
-// native function (TR1.3) to expose call-frame information to loft programs.
+// Stack trace introspection types.
+// Loaded after 03_text.loft.  `stack_trace()` populates these types to expose
+// call-frame information to loft programs.
 
 // ---  Stack traces  ---
 
@@ -66,9 +66,8 @@ pub struct StackFrame {
 /// }
 /// ```
 pub fn stack_trace() -> vector<StackFrame>;
-// Plan-06 phase 5a: #impure(host_io) — reads worker-local
-// execution state (call stack + variable slots) and allocates
-// the result vector into the worker's own stores.  Doesn't
-// touch parent state, so par-safe; flagged impure because each
-// call observes a different host snapshot (non-deterministic).
+// `#impure(host_io)`: reads worker-local execution state (call stack and
+// variable slots) and allocates the result vector into the worker's own stores.
+// Par-safe because parent state is untouched; marked impure because each call
+// observes a live host snapshot.
 #impure(host_io)

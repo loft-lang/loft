@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I116 — Library placement — in-process, a worker, or another machine
-// @PLN119 arc B — the call arena: the store a compound value crosses in.
 
 //! Scalars fit in a frame; a struct or a vector does not. It is a graph of
-//! records, and the whole point of this plan is that it crosses without being
-//! re-encoded into a second vocabulary on the way.
+//! records, and it crosses without being re-encoded into a second wire
+//! vocabulary on the way.
 //!
 //! So it crosses as itself. An arena is an ordinary loft [`Store`] backed by an
 //! mmapped file that both processes map, and marshalling a value is
@@ -178,14 +177,12 @@ impl Arena {
     }
 
     /// The arena's live bytes — what a `remote` placement SENDS instead of
-    /// mapping (@PLN119 arc E).
+    /// mapping.
     ///
-    /// This is where the plan's "one mechanism at four latencies" survives the
-    /// network hop, and it survives it for a concrete reason: a store is a
-    /// self-contained image whose interior pointers are `u32` record ids, so
-    /// putting it on a socket is a copy of the value's own layout — not an
-    /// encoding of it. The remote crossing pays a copy where the local one pays
-    /// a page table, and neither pays a per-field marshal.
+    /// Because a store is a self-contained image whose interior pointers are
+    /// `u32` record ids, putting it on a socket is a copy of the value's own
+    /// layout — not an encoding of it. The remote crossing pays a copy where the
+    /// local one pays a page table, and neither pays a per-field marshal.
     ///
     /// Only the LIVE prefix travels. An arena that grew for one big call keeps
     /// its capacity, and sending that afterwards would make every later small

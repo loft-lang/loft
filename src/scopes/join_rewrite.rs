@@ -271,9 +271,8 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
         if !operands(val, &is_present, &mut ops) {
             return None;
         }
-        // The destination as the chain's HEAD: `a = a ?? rest` keeps the value `a` holds when it
-        // is present, so it is `if present(a) { } else { a = rest }`, and `rest` no longer names
-        // the destination.
+        // The destination as the chain's head: `a = a ?? rest` keeps the value `a` holds when
+        // present, lowering to `if present(a) { } else { a = rest }` where `rest` omits `a`.
         // Each arm is a block of its own, as `sink_set_into_arms` writes them: the rebind may
         // take a snapshot of the record it displaces, registered at the scope it runs in.
         if matches!(ops.first().map(|(o, _)| o.unspan()), Some(Value::Var(x)) if *x == dest) {

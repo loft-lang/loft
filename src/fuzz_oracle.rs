@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I90 — Shared utilities & data structures (test/fuzz harness support; @PLN53).
+// @I90 — Shared utilities & data structures (test/fuzz harness support).
 //
-//! @PLN53 F1 — the mutational raw-source fuzz oracle, reified as a library
+//! Mutational raw-source fuzz oracle, reified as a library
 //! function so the code that is FUZZED is the code that is TESTED.
 //!
 //! [`fuzz_one_source`] drives one raw byte input through
@@ -99,8 +99,8 @@ pub fn classify_source(src: &[u8]) -> Outcome {
 /// safe where crashes are isolated: the libfuzzer target (a crash = a recorded
 /// artifact) runs it on; the in-process replay runs it off by default (one
 /// uncatchable abort would kill the whole sweep) and opt-in via `LOFT_F1_POISON`.
-/// Poison surfaces the store-lifetime UAF family (@PLN85 / the `program_ownership`
-/// grammar), which is broader than F1's front-end remit.
+/// Poison surfaces the store-lifetime UAF family (exercised directly by the
+/// `program_ownership` grammar), which is broader than F1's front-end remit.
 pub fn classify_source_with(src: &[u8], poison: bool) -> Outcome {
     // Site 4: loft source is text; non-UTF-8 is not a language input.
     let Ok(text) = std::str::from_utf8(src) else {
@@ -135,8 +135,8 @@ pub fn classify_source_with(src: &[u8], poison: bool) -> Outcome {
     // garbage). Warning/Debug lines are not rejections.
     let rejected = !p.diagnostics.is_empty()
         && p.diagnostics.lines().iter().any(|l| {
-            // "not a warning" means "an error" here, so a coded diagnostic that no
-            // prefix match recognised used to read as a REJECTION (@PLN131).
+            // Parse the compact header level (`Warning [code]:` as well as `Warning:`) so
+            // coded warnings are not misread as rejections.
             !matches!(
                 crate::diagnostics::compact_level(l),
                 Some(crate::diagnostics::Level::Warning | crate::diagnostics::Level::Debug)
@@ -257,8 +257,8 @@ mod tests {
     /// a run — the boundary between `Rejected` and a runtime `Ran` fault.  A constant
     /// `1 / 0` is `integer?` (`(N-Div)`), and storing it into a NARROW `u8` is the
     /// `(N-Store)` error, since a `u8` has no bit pattern left for null; into a
-    /// full-width `integer` it is a warning and the program RUNS (@PLN153 phase 3b), so
-    /// the narrow slot is the one that still draws the line this cell measures.
+    /// full-width `integer` it is a warning and the program RUNS, so
+    /// the narrow slot is the one that draws the line this cell measures.
     #[test]
     fn compile_time_fault_is_rejected() {
         let src = b"fn main() { x: u8 = 1 / 0; }";
@@ -301,19 +301,15 @@ mod tests {
         crate::compile::is_native_not_loaded(first_line)
     }
 
-    /// Triaged panics — each an entry in the @PLN53 F1 findings catalogue
+    /// Triaged panics — each an entry in the F1 findings catalogue
     /// (`doc/claude/plans/53-program-level-fuzzing/README.md`). A panic that is
     /// neither an environment condition nor listed here is an UNTRIAGED finding
     /// and fails the replay. `(path-substring, message-substring, catalogue-id)`.
     const TRIAGED: &[(&str, &str, &str)] = &[
-        // F1-1 is FIXED (unary-prefix operators now run `known_var_or_type`, so
-        // an undefined operand is a clean diagnostic, not a codegen panic) —
-        // `unary_minus.loft` now reaches `Rejected`, so no allowlist entry.
-        //
         // Harness artifact, NOT a language bug: an index-out-of-bounds that
         // fires only under the preloaded-stdlib-cache parse path, not a fresh
         // CLI parse (the same clone-cache parse asymmetry `program_ownership`
-        // documents). Recorded in the catalogue as a harness limitation.
+        // documents).
         (
             "51-hidden-buffer-aliasing/probes/51-tuple-as-arg.loft",
             "index out of bounds",

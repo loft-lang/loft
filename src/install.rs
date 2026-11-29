@@ -81,11 +81,11 @@ pub struct InstallReport {
     pub surface: Vec<String>,
 }
 
-/// @PLN199 G3a — the artifacts the running loft's release built for the packages of `graph`,
-/// fetched into each package's `native-auto/`, where a run adopts them with no `rustc`.  For
-/// every package of the graph, the ones already installed included: the loft before this one
-/// may have installed them, and its artifacts do not run in this one.  The release's row
-/// names them (`Version::artifacts`); one built by another loft is never fetched.
+/// Fetch the release artifacts built by the running loft's release for the packages of `graph`
+/// into each package's `native-auto/`, where a run adopts them without invoking `rustc`.
+/// Runs for every package of `graph`, including already-installed ones whose existing artifacts
+/// may belong to a different loft release.  `Version::artifacts` names this release's row;
+/// artifacts built by any other loft release are ignored.
 fn fetch_release_artifacts(
     index: &RegistryIndex,
     graph: &[ResolvedPackage],
@@ -316,13 +316,9 @@ fn install_resolved(
                 r.name, r.version.semver
             ));
         } else {
-            // @PLN143 — the one line the registry prints on the resolution path, and it
-            // speaks where bytes are actually fetched.  `[registry] resolving <pkg>` used
-            // to print BEFORE this, so a warm cache announced work it was not doing —
-            // twice per run once a bare `use` re-decides on every parse pass, which is
-            // noise on a program that has nothing to report (GOALS.md: loft is noticed in
-            // its absence).  Downloading a tarball is worth a line; finding it already
-            // extracted is not.
+            // Print only when bytes are actually fetched; warm-cache hits stay silent so
+            // `use` resolution produces no output when packages are already extracted
+            // (GOALS.md: loft is noticed in its absence).
             eprintln!("[registry] downloading {} {}", r.name, r.version.semver);
             registry_index::fetch_bytes(&r.version.url)?
         };
@@ -356,7 +352,7 @@ fn install_resolved(
                     m.runtime_libs.join(", ")
                 ));
             }
-            // @PLN24 arc D — build the package's ANSI-C shim now, at install.
+            // Build the package's ANSI-C shim at install time.
             //
             // It would build on first use anyway (the parser compiles it when it
             // registers the package's C libraries), so this is not about making
@@ -532,8 +528,8 @@ fn load_index_inner(
         });
     }
     let fetch = !opts.offline && (opts.refresh || index_stale(&idx_path));
-    // Taken BEFORE the read: a file that changes between the two is stored under the old
-    // stamps, which the next call no longer computes — a miss, never a stale hit.
+    // Taken BEFORE the read: if a file changes between the stat and the read, the entry is
+    // stored under the pre-read stamps so the next call misses rather than serving stale data.
     let memo_key = if fetch {
         None
     } else {
@@ -550,11 +546,8 @@ fn load_index_inner(
         });
     }
     let (content_bytes, stale_fallback): (Vec<u8>, bool) = if opts.offline {
-        // @PLN143 — verify here too.  This was the one branch of the four that read the
-        // cached index and trusted it unchecked, which put the whole signature gate
-        // behind a single environment variable: `LOFT_OFFLINE=1` and the bytes are
-        // whatever is on disk.  The cache is where a rejected fetch used to linger (see
-        // the fetch branch below), so it is not a place trust can be assumed.
+        // Verify the cached index signature here too, including under `LOFT_OFFLINE=1`:
+        // cached files on disk cannot be trusted without signature verification.
         let content = read_cached_index_verified(&idx_path, &sig_path, opts).map_err(|e| {
             e.message(&format!(
                 "offline mode: no cached index ({})",
@@ -837,18 +830,18 @@ fn governing_lock_path(opts: &InstallOptions) -> Option<PathBuf> {
     }
 }
 
-/// The options a `use`-driven auto-install runs with, for a program in `scope` — @PLN143.
+/// The options a `use`-driven auto-install runs with, for a program in `scope`.
 ///
 /// One function so the whole posture of that path is stated in one place and testable
 /// without a registry:
 ///
-/// - **The index signature is not waived** (arc A). `loft install` keeps its own CLI
+/// - **The index signature is not waived.** `loft install` keeps its own CLI
 ///   default, and the asymmetry is the point: waiving is defensible for a verb a person
 ///   typed, not for the path a bare `use` takes on its own.
 /// - **The governing lock is READ, and written only where a declaration may be
-///   recorded.** They were one field, and reading them as one is what let a pinned
-///   script's sidecar decide which file loaded while deciding nothing about which
-///   version was installed.
+///   recorded.** Keeping lock read and lock write distinct ensures a pinned script's
+///   sidecar governs both which file loads and which version is installed without writing
+///   when no declaration may be recorded.
 /// - **A resolution inside the registry cache is bound by neither**: the only
 ///   declaration above it is the cached dependency's own, and the consumer's constraint
 ///   reaches it through the root manifest instead.
@@ -1316,7 +1309,7 @@ pub struct AutoInstallFailure {
 }
 
 /// Auto-install fallback fired by the parser's `use X;` resolution
-/// chain (@PLAN12 Phase 6.6).
+/// chain.
 ///
 /// Behaviour:
 /// - Loads the registry index (uses cached, refreshes if TTL stale).
@@ -1338,8 +1331,8 @@ pub struct AutoInstallFailure {
 /// registry was asked in this call ([`AutoInstallFailure`]).
 /// `constraint` is the root project's declared version requirement for `name`
 /// (e.g. `Some("=0.1.0")`), threaded through so a source-level `use` honours the
-/// consumer's pin instead of always resolving the latest release.  `None` keeps
-/// the historical behaviour (newest satisfying `*`).
+/// consumer's pin instead of always resolving the latest release.  `None` resolves
+/// the newest release satisfying `*`.
 ///
 /// `line`: the API line `constraint` must stay in when it is a published library's range
 /// (@C166, [`registry_index::find_in_api_line`]) — the parser's call, which knows who
@@ -1401,7 +1394,7 @@ pub fn auto_install_if_in_catalog(
     Ok(Some(report))
 }
 
-/// The newest release of every package the CACHED index knows — @PLN143 arc E.
+/// The newest release of every package the CACHED index knows.
 ///
 /// The input to the "your pin has fallen behind" notice, and every property of it follows
 /// from what that notice is allowed to cost:

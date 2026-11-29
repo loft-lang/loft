@@ -524,11 +524,11 @@ fn respan(span: Option<Position>, v: Value) -> Value {
 /// A value in a value position: a self-call becomes the jump, an `if` or block hands the
 /// position to its arms or its value, a `return` is a value position of its own (its releases
 /// already ran before it, so it carries none), anything else answers as `pos` says.  The
-/// fallback is right because the value position of a non-void function holds the VALUE: a
+/// fallback is sound because the value position of a non-void function holds the value: a
 /// statement node there (`Set`, `Insert`, a void call) would make the function's value void,
-/// which the parser refuses before this pass runs — so every other node is the expression the
-/// function answers.  A block visited in `Return` position ends in a terminator on every
-/// path, so its result is `never`, as the parser types a block that ends in `return`.
+/// which the parser rejects — so every other node is the expression the function answers.  A
+/// block visited in `Return` position ends in a terminator on every path, so its result is
+/// `never`, matching how the parser types a block ending in `return`.
 fn value(v: Value, pos: Pos, epi: &[Value], depth: usize, cx: &mut Cx) -> Value {
     // A value with no self-call in it has nothing to jump: in `Return` position it is
     // `return v` exactly as the parser writes one, its blocks keeping their types.  Rewritten

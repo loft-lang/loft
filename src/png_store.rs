@@ -58,17 +58,12 @@ pub fn read(file_path: &str, store: &mut Store) -> std::io::Result<(u32, u32, u3
     decode_into_store(std::io::Cursor::new(bytes), store)
 }
 
-/// loft#970 — a PNG whose decoded size is not a whole number of words.
+/// loft#970 — a PNG whose decoded size is not a whole number of 8-byte words.
 ///
-/// `map.png` is 256x256x3 = 196 608 bytes, which is divisible by 8, so it cannot witness
-/// the rounding: `buf_size / 8` truncates only when there is a remainder.  Every byte of
-/// slack that used to cover that truncation came from `Store::buffer` returning one word
-/// too many, and correcting it (which is what loft#970 is) takes the slack away.
-///
-/// 3x3 RGB is 27 bytes — 3 short of a word — so this cell fails with the old
-/// `(buf_size / 8) + 2` claim and passes with `div_ceil`.  It asserts the CORNER PIXELS,
-/// not just that decoding returned: a buffer three bytes short loses the end of the image,
-/// which a success-only check would not see.
+/// `map.png` is 256x256x3 = 196 608 bytes (divisible by 8), whereas a 3x3 RGB image is
+/// 27 bytes — 3 short of a word boundary — exercising `div_ceil` word sizing in
+/// `Store::buffer`.  Asserts the corner pixels as well as decode success so a truncated
+/// tail buffer is caught.
 #[test]
 #[cfg(feature = "png")]
 fn a_png_whose_size_is_not_a_whole_word_decodes_completely() {

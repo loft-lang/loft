@@ -2,19 +2,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 //! `#[loft_native]` — generates the uniform marshal bridge for a loft native
-//! extension function (plan-25 FFI generated-dispatch, F2).
+//! extension function.
 //!
 //! Applied to a `#[no_mangle] pub extern "C" fn n_foo(...)` impl, it keeps the
 //! function unchanged and additionally emits a sibling
 //! `n_foo__loft_bridge` of the fixed [`loft_ffi::LoftBridgeFn`] shape
 //! (`fn(LoftStore, *const LoftValue, n, *mut LoftValue)`).  The bridge decodes
-//! each `LoftValue` arg into the impl's REAL typed parameter (read from this
-//! fn's actual Rust signature — not the width-ambiguous loft decl, per
-//! @P370), calls the real fn, and tags the return into `*ret`.  The
-//! interpreter (plan-25 F4) then calls only this one shape, deleting the
-//! ~98-arm `dispatch_call` in `src/extensions.rs`.
+//! each `LoftValue` arg into the impl's concrete typed parameter (read from
+//! the Rust signature rather than the width-erased loft declaration), calls
+//! the real fn, and tags the return into `*ret`.
 //!
-//! ## Parameter conventions (mirrors the legacy `dispatch_call`)
+//! ## Parameter conventions
 //! - first param `LoftStore`     → the bridge's `store` (not a loft arg)
 //! - `*const u8` then `usize`    → one loft `text` arg (`LoftStr` → ptr, len)
 //! - `LoftRef`                   → one loft ref/vector arg
@@ -191,7 +189,7 @@ pub fn loft_native(_attr: TokenStream, item: TokenStream) -> TokenStream {
             n: usize,
             ret: *mut loft_ffi::LoftValue,
         ) {
-            // SAFETY (plan-25 contract): the interpreter passes `n` initialised
+            // SAFETY: the interpreter passes `n` initialised
             // LoftValues at `args` and one writable LoftValue at `ret`, both
             // valid for this call; the real fn may itself be `unsafe`.
             unsafe {

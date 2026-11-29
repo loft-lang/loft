@@ -10,28 +10,22 @@
 //! neighbour, against bytes that are still perfectly valid. `store_verify` passes. Nothing
 //! reports anything.
 //!
-//! Until now that function was `std::hash::DefaultHasher`, whose documentation says the
-//! internal algorithm "is not specified, and so it and its hashes should not be relied
-//! upon over releases" — and `Hasher`'s adds that the bytes std's types feed a hasher are
-//! not stable between compiler versions either. So loft's on-disk format depended on an
-//! implementation detail of whichever rustc built the binary. A toolchain upgrade could
-//! move bucket placement with no loft change at all, which also means no layout identity
-//! and no `crate::placement` token could refuse the older store: nothing loft knows about
-//! would have changed.
+//! `std::hash::DefaultHasher`'s internal algorithm and the byte sequences std's `Hash`
+//! impls feed a hasher are not specified across Rust releases, so relying on std directly
+//! would tie loft's on-disk format to the rustc version that built the binary — a
+//! toolchain upgrade could shift bucket placement without changing any `crate::placement`
+//! layout token.
 //!
-//! # This is a copy, not a replacement
+//! # Exact parity with std's SipHash-1-3
 //!
-//! Every value below is what `DefaultHasher` computes today, so **the format does not
-//! move**: no existing store is invalidated, and `placement::HASH` does not bump. What
-//! changes is only who owns the definition. Byte-identity is not an aspiration here, it is
-//! the whole point, and it is checked rather than argued —
-//! `tests/siphash_std_parity.rs` runs this against `DefaultHasher` over a wide corpus, and
-//! `tests/layout_golden.rs::placement_contract_is_pinned` pins the resulting digests.
+//! Every value below matches `DefaultHasher` byte-for-byte so persisted stores keep a
+//! single stable format under loft's own control:
+//! `tests/siphash_std_parity.rs` checks parity against `DefaultHasher` over a wide corpus,
+//! and `tests/layout_golden.rs::placement_contract_is_pinned` pins the resulting digests.
 //!
-//! If a future rustc changes std's hasher, that parity test fails and **loft is
-//! unaffected** — the correct response is to retire the test, not to follow std. That is
-//! the inversion this module buys: what used to be silent data corruption is now a red
-//! test on a machine, before anything ships.
+//! If a future rustc changes std's hasher, `siphash_std_parity` fails while **loft's
+//! on-disk format stays unaffected** — the response is to retire that parity test, not
+//! to follow std.
 //!
 //! # What is reproduced
 //!
@@ -46,9 +40,8 @@
 //!   specialise: the bytes, then a `0xFF` terminator, which cannot occur in UTF-8 and so
 //!   makes the encoding prefix-free.
 //!
-//! Native-endian is deliberate: it is what std does, so copying it keeps the format
-//! unchanged. The resulting host-endianness dependence is not new and is already covered —
-//! the @PLN97 layout identity carries an `@endian` line, so a store from the other
+//! Native-endian is deliberate: matching std's byte order keeps the persisted format
+//! stable, and the layout identity carries an `@endian` line so a store from the other
 //! endianness is refused rather than misread.
 //!
 //! Only the operations loft actually performs are exposed. This is not a general-purpose

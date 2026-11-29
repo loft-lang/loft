@@ -1206,13 +1206,9 @@ pub enum Probed {
 /// One hash and one probe walk for an insert: is `rec`'s key already here, and if not,
 /// which bucket takes it.
 ///
-/// An insert used to ask those as two separate walks — the duplicate lookup
-/// (`Stores::dedup_keyed`: the key copied out into a `Vec<Content>`, hashed, probed) and
-/// then [`add`] (the key re-read from the record, hashed AGAIN, probed again for the
-/// empty bucket).  They are the same walk: both start at the key's home bucket, and the
-/// duplicate — if there is one — lies before the first empty bucket, which is where the
-/// second walk stops.  A quarter of a cache-resident insert was the repeat
-/// (`bench/portal/analysis/keyed.md`).
+/// Duplicate lookup and bucket selection share a single probe walk from the key's home
+/// bucket: any existing entry with the same key lies before the first empty bucket, where
+/// insertion stops (`bench/portal/analysis/keyed.md`).
 ///
 /// The key is compared through [`keys::fast_key_of`] where it has one field of a listed
 /// width, and record against record otherwise, so a compound key takes this path too.
@@ -1337,7 +1333,7 @@ pub fn replace_at(hash: &DbRef, bucket: u32, index: u32, stores: &mut [Store]) -
 }
 
 /// Give `hash` a bucket table large enough to hold `count` entries without rehashing,
-/// so filling it does not repeatedly rebuild the table (@PLN135 arc C).
+/// so filling it does not repeatedly rebuild the table.
 ///
 /// Capacity only: it never changes which records are present, nor their order, nor
 /// what `len` answers — a table sized for `count` behaves exactly like one that grew
@@ -1398,12 +1394,8 @@ pub fn reserve(hash: &DbRef, count: i64, stride: u32, stores: &mut [Store], keys
 
 /// Point `hash` at `new_claim` and give `old_claim` back to the store.
 ///
-/// The two are one step: a bucket table that is no longer the hash's table is
-/// unreachable, and a claim nothing can reach is a leak. Both replacement sites — `add`'s
-/// growth and [`reserve`] on a non-empty hash — used to do only the first half, so every
-/// doubling stranded its predecessor. A grown 1M-entry hash carried 49.3 MB where the
-/// identical content pre-sized carried 33.0, `store_reclaim` recovered none of it (the
-/// blocks are CLAIMED, not free), and an image of the store wrote the dead tables to disk.
+/// Repointing and freeing are one step so a replaced bucket table is never left as an
+/// unreachable claimed block in the store.
 ///
 /// The order is load-bearing and is why this is one function rather than a line at each
 /// site: repoint FIRST, free second. `Store::delete` repurposes the block's body as a
@@ -1604,16 +1596,12 @@ fn hash_free_pos(claim: u32, rec: &DbRef, stores: &[Store], keys: &[Key]) -> (u3
 
 /// The 0-based bucket that currently holds the entry at `rec`, with the slot value it
 /// holds, or `None` when no bucket does.  The entry is recognised by DECODING each slot on
-/// the chain (`Entries::names`), so a removal never maps its record back to an arena index
-/// — a scan of the chunk directory it used to make twice, once here and once to free.
+/// the chain (`Entries::names`), so a removal never maps its record back to an arena index.
 ///
 /// Probes from the key's home bucket and stops at the first EMPTY slot, which ends every probe
 /// chain (deletion shifts entries back, so there are no tombstones to step over) — a record
-/// the table holds is never past one.  It used to run the whole table and, for a record the
-/// table did NOT hold, wrap back to the home bucket and answer THAT, which [`remove`] then
-/// zeroed: a null element of a linked group handed to the unlink loop — a record whose key
-/// reads as zero and that no view holds — took a live entry with it under every seed whose
-/// zero-key bucket happened to be occupied, one run in twenty.
+/// the table holds is never past one, and a record not in the table returns `None` without
+/// touching an occupied home bucket.
 fn hash_rec_pos(
     claim: u32,
     entries: &Entries,
@@ -1665,12 +1653,11 @@ pub fn find(hash_ref: &DbRef, stores: &[Store], keys: &[Key], key: &[Content]) -
     let hash_val = keys::key_hash(key, seed);
     let tag = tag_of(hash_val);
     let mut index = home_bucket(hash_val, count);
-    // @PLN135 arc B — a probe asks only *is this the key*, about the SAME key every
-    // time, so the `(Content, type_nr)` match belongs outside the loop.  `fast_key`
-    // resolves the field offset and the value once; the loop then reads the field
-    // directly.  Same hash, same bucket order, same answer — measured at ~10 ns of a
-    // ~33 ns cache-resident lookup on 1M `integer` keys.  A compound key, or a width
-    // `fast_key` does not list, answers `None` and takes the general loop below.
+    // A probe asks only *is this the key*, about the SAME key every time, so the
+    // `(Content, type_nr)` match belongs outside the loop.  `fast_key` resolves the
+    // field offset and the value once; the loop then reads the field directly.  A
+    // compound key, or a width `fast_key` does not list, answers `None` and takes the
+    // general loop below.
     if let Some(fast) = keys::fast_key(keys, key) {
         return find_fast(hash_ref, store, claim, count, index, tag, &fast);
     }
@@ -2085,8 +2072,7 @@ pub fn free_slot(hash_ref: &DbRef, slot: u32, stores: &mut [Store]) {
     arena::free(keys::mut_store(hash_ref, stores), claim, slot, width);
 }
 
-/// Give an entry's slot back to the arena — the counterpart of the `Store::delete`
-/// that used to release an entry record.
+/// Give an entry's slot back to the arena.
 ///
 /// Deliberately NOT part of [`remove`], which only UNLINKS: a secondary index shares
 /// its entries with the primary collection and must never free them.  That split is

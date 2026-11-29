@@ -147,13 +147,10 @@ fn main() {
     quad = per_call * 1000 / (n * n);
     print("{n}\t{per_call}\t{quad}\n");
   }
-  // (A chunk_shift × group_dim partition-dial sweep — chunks vs draw-calls —
-  // belongs here too, but exercising gridmesh `all_groups` in a loop after the
-  // ramp trips the keyed-collection-of-vectors churn bug @P311; restore it
-  // once that's fixed.  The render-group counts are validated structurally in
-  // lib/gridmesh/tests/rendergroup.loft instead.)
+  // Render-group partition counts (`all_groups`) are validated structurally in
+  // `lib/gridmesh/tests/rendergroup.loft`.
 
-  // ── Memory: SegMesh (M1 narrow) vs the legacy CrystalMesh ──────────
+  // ── Memory: SegMesh (narrow u8/single) vs float CrystalMesh ─────────
   // SegMesh/seg: kinds u8(1)+colors u8(1)+cell_ix i64(8)+6×single(4)=24 → 34 B.
   // CrystalMesh/seg: 3×i64(24)+6×f64(48) → 72 B.  ~2.1× smaller.
   print("\n=== memory: SegMesh vs legacy CrystalMesh (static bytes) ===\n");

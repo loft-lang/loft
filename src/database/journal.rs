@@ -1213,8 +1213,8 @@ mod tests {
         assert!(hdr(&stores, sn, old) < 0, "old record freed on apply");
     }
 
-    /// @PLN16.J phase 3 — the `Stores` recording drain.  Structural ops buffer per-store
-    /// while recording is on (`claim` -> `Insert`, `delete` -> `Free`); `take_journal`
+    /// The `Stores` recording drain.  Structural ops buffer per-store while
+    /// recording is on (`claim` -> `Insert`, `delete` -> `Free`); `take_journal`
     /// drains them into one `Journal`, tagging each with its `store_nr`.  Records claimed
     /// *before* recording started are not journaled.  Round-trips an edit (claim `n`,
     /// free `m`): revert restores the pre-edit store, apply redoes the edit.

@@ -151,8 +151,8 @@ pub fn render_sources(data: &crate::data::Data, previous: &str, version: &str) -
 }
 
 /// `@FR-L-Upgrade-Source` — what a build would lose of the values its baseline's computed
-/// fields were made from: for each sources line whose struct and field still exist but one of
-/// whose sources this build no longer declares, a sentence naming the dropped field, the
+/// fields were made from: for each sources line whose struct and field still exist while at
+/// least one source field is absent from this build, a sentence naming the dropped field, the
 /// computed one, and the two cures — an `upgrade` routine for the struct, or a floor
 /// (`data_compatible_with`) at or above the release that started computing it.  Each
 /// refusal is at the computed field (`Item.count`).  Empty when nothing is lost.

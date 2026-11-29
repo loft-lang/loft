@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/rebind_place.rs` transcribed: `@FR-R-Rebind`, `x = f(x, …)` hands the callee
-// x's OWN record as its return buffer: the hidden buffer argument of the call, the caller's
-// `__ref_N`, becomes `x`.  Run by `check` on the settled body after `literal_append`, as Rust's
-// is.  The admission reads the callee's body as Rust has it at that moment — settled for a
-// function laid out before this one — so a callee this pass refused refuses the site by name.
+// `src/rebind_place.rs` transcribed: `@FR-R-Rebind`, `x = f(x, …)` hands the callee x's OWN
+// record as its return buffer so the hidden buffer argument (`__ref_N`) becomes `x`.  Run by
+// `check` on the settled body after `literal_append`.  Admission reads the callee's settled
+// body when the callee has already been laid out, so a callee that was refused refuses the call
+// site by name.
 
 use ir;
 use scope_fn;

@@ -2,14 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/scan_set.rs` `scan_set` transcribed: one assignment, in Rust's order of
-// decisions.  A scalar, text or RECORD binding (scope-pass-port.md step 2) runs every decision as
-// Rust does — the transition frees, the ownership memo (`owned_refs`), the construction and view
-// backings, the call and literal buffer pairings, the dep strips, the lift viewers, the kept
-// local's displaced free.  The facts of passes refused before the scan (the owner witness, the
-// per-path hand-off flags, the handle views, the materialised views, the drop-bearing records'
-// hand-offs) are empty, and every reader asks them as Rust does.  A collection, tuple, generator
-// handle or `&` binding refuses the function by name; a fn-ref takes the generic legs.
+// `src/scopes/scan_set.rs` `scan_set` transcribed: one assignment, in Rust's order of decisions —
+// transition frees, ownership tracking (`owned_refs`), construction and view backings, call and
+// literal buffer pairings, dep strips, lift viewers, per-path hand-off flags, and displaced drops.
+// Unhandled binding shapes call `scope_scan::refuse` by name.
 
 use ir;
 use scope_inline_returns;
@@ -65,16 +61,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   t = scope_fn::tp(f, v);
   // A fn-ref binding takes the generic legs below (its deps reserved, its first bind registered
-  // with its closure record after it); its rebind and scope-end releases are `convert`'s
-  // (`fnref_call_rebind`) and `get_free_vars`'.
-  // A vector binding (step 4) takes the record legs with its own: the backing its bind fills
-  // (`bind_backing`), the call-buffer pairing of a vector-shaped first bind.
-  // A keyed binding (step 6) takes the collection legs: its clear on a rebind to `[]` (@P302),
-  // its scope-end release through its self-dep; the generator walk of a keyed type whose records
-  // hold a handle refuses.  A `&` to a record or a vector (step 8) takes the record and vector
-  // legs, its `&`-ness carried as `publishes_through_ref`.  A generator handle binding takes
-  // its frame release on a rebind (@FR-G-Hold); a handle view of a member and one of its own
-  // (`handle_views`) refuses in the phase.
+  // with its closure record after it); its rebind and scope-end releases live in `convert`
+  // (`fnref_call_rebind`) and `get_free_vars`.
+  // A vector binding takes the record legs plus `bind_backing` and call-buffer pairing on a
+  // vector-shaped first bind.  A keyed binding clears on a rebind to `[]` and releases at scope
+  // end through its self-dep; rebinding a keyed type whose records hold a generator refuses.
+  // A `&` to a record or vector takes the record and vector legs with `publishes_through_ref`.
+  // A generator handle binding releases its frame on rebind (@FR-G-Hold).
   if !scope_fn::is_plain(t) && !scope_fn::is_text(t) && !scope_fn::is_plain_link(t) && !heap_link(t) && !scope_fn::is_record(t) && !(scope_fn::base(t) is TyFunction) && !(scope_fn::base(t) is TyVector) && !scope_fn::is_keyed(t) && !(scope_fn::base(t) is TyIterator) && !(scope_fn::base(t) is TyTuple) {
     // The rest of `scan_set` for this binding asks the passes of its kind.
     scope_scan::refuse(s, "scan_set: a {scope_fn::kind_name(t)} binding (drops, witness, backings)");
@@ -141,9 +134,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // A reassignment kept in its value form beside the written-out rule takes the generic legs
   // below, as in Rust.
   if sunk != null {
-    // The written-out arms are copies the author could have spelled, so they get what that
-    // spelling gets, BEFORE the first arm is scanned: a per-path flag for each source a copy
-    // hands off (loft#1515), and a binding whose type no longer names those sources.
+    // The written-out arms are copies the author could have spelled, so before the first arm is
+    // scanned each source a copy hands off gets a per-path flag (loft#1515) and is stripped from
+    // the binding's deps.
     for src in branch_tail_vars(value) {
       // The identity arm hands nothing over, and the binding does not view itself.
       if src == v || src == ov {
@@ -201,8 +194,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   if was_in_scope && !value_null && scope_scan::get(s.var_scope, v) == s.scope && !scope_fn::has(s.arm_lift_temps, v) {
     scope_scan::set_remove(s.drop_transferred, v);
   }
-  // A redundant re-init `Set(v, Null)` for an already-in-scope var is elided.  EXCEPTION (@P302):
-  // a keyed collection's `Set(s, Null)` on a rebind is a CLEAR, emitted as it stands.
+  // A redundant re-init `Set(v, Null)` for an already-in-scope var is elided, except on a keyed
+  // collection where `Set(s, Null)` on a rebind clears the collection in place.
   if was_in_scope && value_null && !scope_fn::is_keyed(t) {
     return ir::NdInsert { items: [] };
   }
@@ -233,8 +226,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
   }
   // loft#1126 / @FR-O-Latest — `v = f(…, v, …)` with `v` at `f`'s hidden buffer position, where
-  // `f` mints a store of its own.  `Function::entry_witness` is minted only for a hidden return
-  // buffer, which the phase refuses.
+  // `f` mints a store of its own without an `entry_witness`.
   bare_record = match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   if was_in_scope && bare_record && scope_fn::proxy_says_owned(f, v)
     && scope_scan::get(s.owned_refs, v) == len(s.loops)
@@ -468,8 +460,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   record_shaped = match record_target { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   vector_shaped = record_target is TyVector;
-  // @PLN157 § V-af — the arms of a value branch (or a diverging `??` block) that end in
-  // buffer-delivering calls: each arm's buffer is `v`'s witness.
+  // Arms of a value branch (or a diverging `??` block) that end in buffer-delivering calls:
+  // each arm's buffer is `v`'s witness.
   branch = unspanned is NdIf;
   arm_calls: vector<ir::Node> = [];
   if record_shaped && !publishes_through_ref {
@@ -517,8 +509,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       adopts_fresh_store = binds::return_adopts_fresh_store(callee);
       scope_scan::oracle_guard(s, unspanned);
       adopts_minted = binds::adopts_minted_at_bind(b, s.own_ops, f, v, unspanned);
-      // @PLN85 `local_source` — `v` holds an OWNED store (this adopts-fresh call) a later
-      // borrow or join reassignment displaces: its deps are stripped so it owns it everywhere.
+      // `v` holds an OWNED store (this adopts-fresh call) a later borrow or join reassignment
+      // displaces: its deps are stripped so it owns it everywhere.
       if record_shaped && !publishes_through_ref && scope_fn::has(s.displaced_owned, ov) && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
@@ -547,7 +539,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       pair_call_buffers(s, f, v, unspanned, adopts_fresh_store, adopts_minted, publishes_through_ref, vector_shaped);
     }
   }
-  // @PLN85 — a return-buffer PARAMETER bound from a call that returns its own buffer.
+  // A return-buffer PARAMETER bound from a call that returns its own buffer.
   ot = scope_fn::tp(f, ov);
   ot_heap = ot is TyVector || ot is TyReference || match ot { TyEnum { is_ref } => is_ref, _ => false };
   if ot_heap && scope_fn::is_argument(f, ov) && names_hidden_attr(b.data.definitions[s.d_nr]!, scope_fn::name(f, ov)) {
@@ -856,8 +848,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // it stops.  A copy off a parameter into a witnessed local sets the local's flag on every path
   // it runs, branch or not: the witness names the copy and must not hook it.
   stops_target = copy_flagged_on_target(s, b, f, v, value) || witnessed_copy_stops_itself(s, b, f, v, value);
-  // A copy that takes a FLAGGED local's release takes its flag too, read before this statement
-  // writes the source's.
+  // A copy that takes a FLAGGED local's release takes its flag too, read ahead of writing the
+  // source's flag.
   inherits = false;
   vsrc = match scope_fn::unspan(value) { NdVar { n } => n, _ => -1 };
   if vsrc >= 0 && !stops_target && vsrc != v && vsrc != ov && scope_handoff::copy_moves_drop_from(s, b, f, v, vsrc, false) == vsrc {
@@ -887,8 +879,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // …and the record a closure build is about to OVERWRITE gives up what it already holds
   // (loft#1388): where every capture of the build has a witness, an owner slot still naming
   // its capture's store goes back to the frame's holder (loft#2131), then the record's hook
-  // and its free.  (The `(L-CapKeep)` snapshot's detach reads `pending_fkeep`, set only by a
-  // gated keep set, which the phase refuses.)
+  // and its free.
   built_here = captures_built_in_value(s, value);
   if len(built_here) > 0 && all_witnessed(s, built_here) {
     k = 0;
@@ -1347,8 +1338,8 @@ pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   }
 }
 
-// port: use_analysis.rs fn view_elision_bind (`@PLN157 § V-g`) — the value-const parameter base
-// a read-only record local bound once from a borrowing loft call aliases, or -1.
+// port: use_analysis.rs fn view_elision_bind — the value-const parameter base a read-only
+// record local bound once from a borrowing loft call aliases, or -1.
 fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer {
   if env_variable("LOFT_NO_VIEW_ELISION") != null {
     return -1;

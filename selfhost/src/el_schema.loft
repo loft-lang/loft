@@ -92,11 +92,10 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // it, at the position the lexer has reached: the end of the file.
   eof = el::pos_at(e, len(e.p.src) - 1);
   for d in e.b.data.definitions {
-    // (Rust's loop asks the definitions from this pass's `start_def` on; another source's own
-    // were asked at its file's end.  A generic instance and its variants live in the standard
-    // library's source but are this file's when this pass minted them: `Bag<integer>`'s
-    // `items: vector<(integer, integer)>` takes its wrapper here — one minted before this file's
-    // pass began does not, its fields' vectors are in another source.)
+    // Definitions from `start_def` onward belong to the current file even when a generic
+    // instance or its variants carry `STD_SOURCE` (`Bag<integer>`'s
+    // `items: vector<(integer, integer)>` takes its wrapper here; instances from earlier
+    // files already got their field wrappers in those files).
     instance_part = d#index >= start_def && (d.instance_of >= 0 || (d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && el::def(e, d.parent).instance_of >= 0));
     if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || (d.source != e.source && !instance_part) {
       continue;
@@ -127,7 +126,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     template_part = d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && el::def(e, d.parent).def_type == el::DT_TYPE_TEMPLATE;
     if (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE && len(d.attributes) > 0) && d.known_type == NO_TYPE && !template_part {
       fill_database(e, d#index);
-      // @PLN25 E2: a struct's `__nullable<S>` variants are laid out right after it, so their
+      // A struct's `__nullable<S>` variants are laid out right after it, so their
       // type numbers follow `S` and precede any later struct that holds one.
       if d.def_type == el::DT_STRUCT {
         syn = el::source_nr(e, d.source, "__nullable<{d.name}>");
@@ -417,7 +416,7 @@ fn register_enum(e: el::El, d: integer) {
   e.b.data.definitions[d].known_type = num;
 }
 
-// `typedef::synth_nullable_struct_fields` (@PLN25 E2a.2, `@FR-L-Null-Which`): an embedded record
+// `typedef::synth_nullable_struct_fields` (`@FR-L-Null-Which`): an embedded record
 // field `item: S?` becomes the tagged `__nullable<S>`, so absence is discriminant 0 and has
 // somewhere to live; a `reference<S>?` keeps the pointer's own null.  Then every enum still
 // without a store type is registered — the synthetic ones this made.
@@ -554,7 +553,7 @@ fn fill_database(e: el::El, d: integer) {
   if def.name == "main_vector<unknown>" || (def.name == "main_vector<vector>" && len(def.attributes) > 0 && el_types::is_unknown(def.attributes[0]!.typedef[0])) {
     return;
   }
-  // @PLN165 D5 — an OPEN instance (`Box<T>` inside a template) gets a ROW and no layout: the
+  // An OPEN instance (`Box<T>` inside a template) gets a ROW and no layout: the
   // fieldless entry a type variable's placeholder has, a variant named by its instance.
   if el_types::is_open_instance(e, d) {
     if def.known_type == NO_TYPE {
@@ -573,12 +572,10 @@ fn fill_database(e: el::El, d: integer) {
     reg = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
   }
   if schema_type(e, reg) >= 0 {
-    // @P379: a second definition of a name the schema has is registered qualified — for an enum
-    // INSTANCE's variant (bare-named, so every instance's `Leaf` is `Leaf`; the standard
-    // library's source, which no `use` names) as `src<source>::<name>`, else under its parent
-    // enum's row (`variant_parent_qualified_name`).  Any other repeat stays refused: a library's
-    // same-named type (qualified by its `use` name) is not carried, and a second definition the
-    // port made where Rust reuses one (a `main_vector<lib::T>` minted twice) must not be laid out.
+    // A second definition of a name already in the schema is registered qualified for an enum
+    // INSTANCE's variant (bare-named in `STD_SOURCE`, where every instance's `Leaf` is `Leaf`)
+    // as `src<source>::<name>`, or else under its parent enum's row.  Any other duplicate name
+    // is refused rather than laid out twice.
     instance_variant = def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && el::def(e, def.parent).instance_of >= 0;
     if def.source != el::STD_SOURCE || !instance_variant {
       el::refuse(e, "a struct named like a type the schema already has");

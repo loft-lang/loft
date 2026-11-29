@@ -725,8 +725,8 @@ pub struct TagInfo {
 pub struct TagIndex {
     tags: Parsed,
     features: Parsed,
-    /// Tags the scanner deemed BROKEN (its `broken` array — `@P`/`@PLAN` that
-    /// resolve to no valid PID/plan).  The scanner is the authority (it reads
+    /// Tags the scanner deemed BROKEN (its `broken` array — problem or plan tags
+    /// that resolve to no valid target).  The scanner is the authority (it reads
     /// PROBLEMS.md + the plan dirs + the freeze-banner map); we consume its
     /// verdict rather than re-deriving it.
     broken: Vec<String>,
@@ -744,7 +744,7 @@ impl TagIndex {
                 .ok()
                 .and_then(|s| crate::json::parse(&s).ok())
                 .unwrap_or(Parsed::Array(Vec::new()));
-        // The `broken` array is `[{"tag":"@P999","refs":[…]}, …]`. <!--noindex-->
+        // Each entry in `broken` has the shape `{"tag": "<tag>", "refs": […]}`.
 
         let broken = match pj_get(&tags, "broken") {
             Some(Parsed::Array(items)) => items.iter().filter_map(|it| pj_str(it, "tag")).collect(),
@@ -757,8 +757,8 @@ impl TagIndex {
         })
     }
 
-    /// Whether the scanner flagged `tag` as broken — a `@P`/`@PLAN` reference to
-    /// no valid issue/plan.  From the index's `broken` array, so it inherits ALL
+    /// Whether the scanner flagged `tag` as broken (a tracker reference with no
+    /// valid target).  Read from the index's `broken` array so it inherits all of
     /// the scanner's validation (PROBLEMS.md, plan dirs, the freeze-banner map)
     /// with no re-derivation.  NOTE: a freshly-typed broken tag not yet indexed
     /// won't show until the next `make index` — the index is the source of truth.
@@ -814,7 +814,7 @@ impl TagIndex {
         } else {
             (None, first_ref_context(refs))
         };
-        // A local tag (`@P`/`@PLAN`) with no references and no title is unknown.
+        // A local problem or plan tag with no references, no title, and no URL is unknown.
         if references == 0 && title.is_none() && url.is_none() {
             return None;
         }
@@ -835,7 +835,7 @@ impl TagIndex {
         }
     }
 
-    /// T4 — completion candidates for a partial tracker tag (`@`, `@P`, `@PLN6`):
+    /// T4 — completion candidates for a partial tracker tag (`@`, `@F`, `@GH`):
     /// every known tag whose text starts with `prefix`, as `Completion`s (kind
     /// Reference).  Known tags are the referenced tags in `tags.json` (never a
     /// broken-only one — those live in the `broken` array, not as keys) plus the
@@ -943,7 +943,7 @@ fn first_ref_context(refs: Option<&Parsed>) -> Option<String> {
 
 /// Tracker tags in one line as `(tag, start_col, end_col)` — 0-based char cols.
 /// A tag is `@` + uppercase letters + digits, with an optional single lowercase
-/// suffix (`@P259a`).  Deep segment forms (`@PLAN22-2d`) resolve to their base.
+/// suffix.  Hyphenated sub-item suffixes resolve to their base tag.
 fn tags_in_line(line: &str) -> Vec<(String, usize, usize)> {
     let chars: Vec<char> = line.chars().collect();
     let mut out = Vec::new();
@@ -964,7 +964,7 @@ fn tags_in_line(line: &str) -> Vec<(String, usize, usize)> {
             j += 1;
         }
         if j > digit0 && digit0 > alpha0 {
-            // A single trailing lowercase (e.g. `@P259a`) when word-bounded.
+            // Include a single trailing lowercase letter when word-bounded.
             if j < chars.len()
                 && chars[j].is_ascii_lowercase()
                 && (j + 1 >= chars.len() || !chars[j + 1].is_ascii_alphanumeric())
@@ -1169,11 +1169,10 @@ fn canonical(p: &Path) -> String {
 /// removed.
 ///
 /// `std::fs::canonicalize` returns a VERBATIM path on Windows — `\\?\D:\src\a.loft`,
-/// or `\\?\UNC\server\share\…` for a network path.  That prefix is an OS detail for
-/// bypassing the legacy MAX_PATH limit, and it leaks: it reached the `file` field of
-/// every `loft def --json` result and every LSP `file://` URI, where editors do not
-/// accept it.  Strip it so a path means the same thing to a consumer on every platform.
-/// Non-Windows paths pass through untouched.
+/// or `\\?\UNC\server\share\…` for a network path.  That OS prefix bypasses the
+/// Win32 MAX_PATH limit, and editors reject it in `loft def --json` `file` fields
+/// and LSP `file://` URIs.  Strip it so a path means the same thing to a consumer on
+/// every platform.  Non-Windows paths pass through untouched.
 pub fn plain_path(p: &Path) -> String {
     crate::file_access::strip_verbatim(&p.to_string_lossy())
 }

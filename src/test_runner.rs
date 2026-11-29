@@ -130,9 +130,8 @@ struct TestBase {
     /// a per-file parse would have captured for itself, recorded here because a
     /// seeded file never loads the stdlib on its own.
     stdlib_defs: u32,
-    /// What the library parse reported.  The per-file parse no longer sees the
-    /// library sources, so these are carried forward and reported against every
-    /// file in the group — which is where they appeared before.
+    /// Diagnostics from the shared library parse, carried forward and reported
+    /// against every file in the group.
     diagnostics: Vec<String>,
 }
 
@@ -244,15 +243,11 @@ fn build_test_base(
 
 /// The `default/` directory holding the stdlib, below the directory `--path` names.
 ///
-/// Joined with a path separator rather than concatenated (loft#1112).  The two
-/// spellings of the same directory must mean the same thing: `project_dir()` hands
-/// back a trailing-separator path, so a plain `+ "default"` happened to work for it,
-/// while `--path <dir>` arrives verbatim from the command line and yielded
-/// `<dir>default` — a directory that does not exist, reported as *"cannot load
-/// default library"* against a file that passes without the flag.  `main.rs` joins
-/// the same way for an ordinary run (@P363); this is the test runner's half.
-/// `<dir>/default`, in ONE separator: `--path D:\\loft/` joined by hand spelled the stdlib
-/// `D:\\loft/default`, and its files were then not recognised as the stdlib (loft#1860).
+/// Joined with a single path separator rather than concatenated (loft#1112, loft#1860):
+/// `project_dir()` carries a trailing separator while `--path <dir>` arrives verbatim
+/// from the command line, and `PathText::host` normalises mixed or trailing separators
+/// (`--path D:\\loft/`) so the result is recognised as the stdlib (`main.rs` joins the
+/// same way for an ordinary run).
 fn stdlib_dir_of(default_dir: &str) -> String {
     loft::file_access::PathText::host(default_dir)
         .join("default")
@@ -423,12 +418,9 @@ pub(crate) fn parse_annotations(src: &str) -> Annotations {
         }
 
         // Struct/enum definitions end the header.  A `struct` or `enum` cannot BE a
-        // test, so an annotation in front of one has no function to bind to — but it
-        // still describes a diagnostic the file must produce, so it becomes file-level
-        // rather than being discarded.  It used to be discarded: six `@EXPECT_ERROR`s
-        // in `102b-pass1-expected-errors.loft` sit in front of the deliberately-invalid
-        // `struct integer` / `enum hash` declarations they describe, and not one of them
-        // was ever checked.
+        // test, so an annotation in front of one has no function to bind to — it
+        // describes a diagnostic the file must produce and becomes file-level
+        // (e.g. `@EXPECT_ERROR` on invalid `struct` / `enum` declarations).
         if trimmed.starts_with("struct ") || trimmed.starts_with("enum ") {
             in_header = false;
             pending.ignore = false;
@@ -1164,13 +1156,10 @@ pub(crate) fn run_tests(
     let mut dir_summaries: Vec<(String, u32, u32)> = Vec::new(); // (dir, pass, fail)
     // loft#860 — the loft-level profile, merged across every test in the run.
     //
-    // A suite is usually the biggest interpreted workload a project owns, and the one
-    // whose time everyone notices; before this it was the one workload `LOFT_PROFILE`
-    // could not see, because the sampler was armed at exactly one call site on the
-    // program path.  Each test gets a fresh `State` *and* a fresh `Data`, so the
-    // samples are resolved to `(function, file:line)` per test and merged on those —
-    // see `Totals`.  A `RefCell` because the arming and the folding both happen inside
-    // the per-test `catch_unwind` closure.
+    // Each test gets a fresh `State` *and* a fresh `Data`, so samples are resolved
+    // to `(function, file:line)` per test and merged on those — see `Totals`.  Held
+    // in a `RefCell` because both arming and folding happen inside the per-test
+    // `catch_unwind` closure.
     let profile = std::cell::RefCell::new(loft::interp::profiler::Totals::default());
 
     // loft#925 — the library parse, shared across the test files that ask for
@@ -1803,19 +1792,11 @@ pub(crate) fn run_tests(
                 test_fns.push((d_nr, user_name.to_string()));
             }
 
-            // loft#1010 — when the file names its tests, arity stops deciding.  Every
-            // zero-parameter function used to be an entry point, so a `setup` helper ran
-            // (and its `assert` could fail the suite), a `main` ran alongside the tests
-            // with whatever it prints or writes, and the total counted both.  A parameter
-            // was the only way to say "not a test", which is not something a reader would
-            // guess.
-            //
-            // A file that declares at least one `test_*` has said which functions are
-            // tests, so those are the whole set — @F89's rule, and what every runner one
-            // language over does.  A file that declares NONE keeps arity: that is the
-            // demonstration/script shape (1785 files in this corpus against 216 naming
-            // `test_*`), and it is the only reason `--tests` can be pointed at a plain
-            // program at all.
+            // loft#1010 — when a file declares at least one `test_*`, those functions
+            // are the whole test set (@F89), leaving zero-parameter helpers (`setup`,
+            // `main`) unexecuted.  A file that declares NO `test_*` keeps zero-parameter
+            // discovery so `--tests` can still exercise a plain demonstration or script
+            // file.
             //
             // Deliberately NOT the wrap harness's rule ("if `main` exists, only `main`
             // runs") — see TESTING.md § `tests/wrap.rs` — shared runner for docs and scripts tests.  That one answers a different
@@ -1861,9 +1842,8 @@ pub(crate) fn run_tests(
                 }
             }
             let clean_data = p.data;
-            // #255 / @PLN9: `source_dir` is now populated at parse time
-            // (`Parser::parse`, the single home) — `p.database` already carries
-            // the test file's directory, so no per-runner set is needed here.
+            // #255: `Parser::parse` populates `source_dir` on `p.database` with the
+            // test file's directory.
             let clean_db = p.database;
 
             total_files += 1;
@@ -2099,12 +2079,12 @@ pub(crate) fn run_tests(
                                 }
                             }
                         }
-                        // @P367: assert(false) / panic / divide-by-zero / OOB /
+                        // `assert(false)` / `panic` / divide-by-zero / OOB /
                         // null-deref set a *typed* runtime fault and halt WITHOUT
-                        // a Rust panic (the @C66 path), so catch_unwind sees Ok and
-                        // the test would otherwise be scored PASSED.  Surface the
+                        // a Rust panic (the @C66 path), so `catch_unwind` sees `Ok`
+                        // and the test would otherwise be scored PASSED.  Surface the
                         // fault so the runner can FAIL the test — and so an
-                        // intentional fault still satisfies @EXPECT_FAIL.
+                        // intentional fault still satisfies `@EXPECT_FAIL`.
                         // `had_fatal` is set in both dev and production modes;
                         // `runtime_error` carries the message (dev mode).
                         let fault = state.database.had_fatal;
@@ -2161,7 +2141,7 @@ pub(crate) fn run_tests(
                         ),
                         Ok((fault, fault_msg, _)) => {
                             if fault {
-                                // @P367: a typed runtime fault fired (no Rust panic).
+                                // A typed runtime fault fired (without a Rust panic).
                                 if should_fail && matches_expect_fail(&ann, fn_name, &fault_msg) {
                                     (true, None) // expected fault — pass
                                 } else if should_fail {
@@ -2321,14 +2301,10 @@ pub(crate) fn run_tests(
         println!();
     }
 
-    // The result states WHICH backend produced it.  `loft test` and
-    // `loft test --native` each exercise exactly one, so a bare "ok" used to be
-    // identical whether the other backend was clean or had never been compiled
-    // once — silence read as coverage.  A consumer discovered a quarter of their
-    // packages had never been native-compiled while `loft test` stayed green
-    // throughout, and could only find out by running the native sweep by hand.
-    // The scope is not optional and not behind a flag: it rides on the default
-    // path, because that is the path that was lying.
+    // The summary states WHICH backend produced it: `loft test` and
+    // `loft test --native` each exercise only one backend, so naming the untested
+    // backend unconditionally on the default output makes coverage scope explicit
+    // rather than letting a green interpreter run read as native coverage.
     // @C102 — on a machine with no C compiler, `loft test --native` cannot help: name what would.
     let no_cc;
     let (ran, missing, missing_cmd) = if native_mode {
@@ -2450,9 +2426,9 @@ pub(crate) fn run_tests(
         );
         return 1;
     }
-    // The text-buffer ledger (`LOFT_TEXT_TIMELINE`) reports here as it does at a program's
-    // exit: a suite run used to end without the summary, so a leak in a `main`-less guard
-    // was invisible to the one instrument built to see it (loft#1357).  No-op unarmed.
+    // Emit the text-buffer ledger (`LOFT_TEXT_TIMELINE`) at suite exit just as at a
+    // program's exit so leaks in `main`-less test guards are reported too (loft#1357).
+    // No-op when unarmed.
     loft::interp::state::text_timeline_summary();
     // The re-free census (`LOFT_DOUBLE_FREE`), as a program's exit prints it.
     loft::keys::double_free_report();

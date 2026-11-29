@@ -2,14 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I75 — Diagnostics collector
 
-//! Plan-07 phase 4 — typed runtime errors.
+//! Typed user-attributable runtime errors.
 //!
-//! Replaces the implicit "panic = bug; sentinel = user error" coin-flip
-//! with an explicit [`RuntimeError`] raised at a small set of well-known
-//! fault sites.  After phase 4, every fault attributable to user code is
-//! a `RuntimeError` with a source position and a stable kind; anything
-//! NOT attributable to user code stays a hard panic and is treated as
-//! an interpreter bug.
+//! [`RuntimeError`] represents faults raised at well-known user-attributable sites
+//! with a source position and a stable kind; anything NOT attributable to user code
+//! stays a hard panic and is treated as an interpreter bug.
 //!
 //! Lives on [`crate::database::Stores`] (`runtime_error: Option<Box<RuntimeError>>`)
 //! so native fns — which only see `&mut Stores`, not `&mut State` — can
@@ -17,18 +14,14 @@
 //! `src/state/mod.rs::execute_argv` checks
 //! `database.runtime_error.is_some()` after each op and breaks the loop
 //! by setting `code_pos = u32::MAX`.  `main.rs` then renders the error
-//! through the phase-2 pretty renderer.
+//! through the pretty diagnostic renderer.
 //!
 //! See `doc/claude/plans/07-error-messages/04-runtime-error-kinds.md`
 //! for the per-site conversion list and the rationale for raising vs
 //! returning a sentinel (sentinel for `??` lhs; raise otherwise).
 
-// Phase 4 ships infrastructure + the first two fault sites
-// (UserPanic, AssertionFailed); the remaining variants and the
-// `op_pc` / `kind` field are exercised once steps 4.3-4.10 land.
-// Suppress dead-code warnings module-wide until then to keep the
-// `bin` target's clippy gate green without splattering per-variant
-// allows.
+// Suppress dead-code warnings across binary targets that construct only a subset of
+// variants and fields.
 #![allow(dead_code)]
 
 use crate::diagnostics::{DiagEntry, Level};
@@ -67,15 +60,13 @@ pub struct RuntimeError {
     /// shown after the kind label (e.g. `"divide by zero in `attack /
     /// armour`"`).
     pub message: String,
-    /// Plan-07 phase 4g.1 / 4g.2 — call-chain at raise time
-    /// (innermost first).  Each entry is the function's name as it
-    /// appeared in source (the `n_<name>` registry strips its prefix).
-    /// Empty when raised outside a function (e.g., top-level script
-    /// scope) or when the State call_stack wasn't available (the
-    /// Stores-side `raise_runtime` path leaves it empty — native
-    /// codegen lacks call-stack capture today, slice-2 work).
-    /// Rendered as `  in fn <innermost>() ← fn <next>() ← …` after
-    /// the typed-error block in main.rs.
+    /// Call-chain at raise time (innermost first).  Each entry is the
+    /// function's name as it appeared in source (the `n_<name>` registry
+    /// strips its prefix).  Empty when raised outside a function (e.g.,
+    /// top-level script scope) or when the `State` `call_stack` is unavailable
+    /// (the `Stores`-side `raise_runtime` path leaves it empty when no native
+    /// frame stack is passed).  Rendered as `  in fn <innermost>() ← fn <next>() ← …`
+    /// after the typed-error block in `main.rs`.
     pub call_chain: Vec<String>,
     /// This fault fired on the far side of a library PLACEMENT boundary, so
     /// `call_chain` holds the frames the library was in and the caller's own
@@ -327,12 +318,7 @@ impl RuntimeError {
     ///
     /// The `--native` backend has no bytecode loop to notice `had_fatal` between
     /// statements — the generated `main` only checks it after `n_main` RETURNS — so a
-    /// native halt has to report and exit at the call site or it does not halt at all.
-    /// Before this existed the generator emitted `fn n_panic(..) {}`, an empty body: on
-    /// the DEFAULT backend `panic` printed nothing, halted nothing, and exited 0, while
-    /// `--interpret` printed the error and exited 1.  `assert` had the opposite fault —
-    /// a real body, but a bare `panic!` naming the generated temp file — and joined this
-    /// path with loft#1056.
+    /// native `panic` or failed `assert` must report and exit at the call site (loft#1056).
     ///
     /// Shared with the interpreter's reporting path (`main.rs`) through [`Self::render`],
     /// so both backends emit byte-identical text for the same fault.  There is no
@@ -368,11 +354,9 @@ impl RuntimeError {
             )));
         }
         // loft#1056 — a halting fault is the PROGRAM's halt, so it is reported ONCE
-        // however many `par` workers reach it in the same instant.  Before this, six
-        // items over two workers printed the same diagnostic twice on `--native` and
-        // once on `--interpret`.  The lock is never released: the first reporter exits
-        // the process while holding it, so a second worker parks here rather than
-        // racing the print or exiting out from under it.
+        // however many `par` workers reach it in the same instant.  The lock is never
+        // released: the first reporter exits the process while holding it, so a second
+        // worker parks here rather than racing the print or exiting out from under it.
         static REPORTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = REPORTING
             .lock()
@@ -416,11 +400,9 @@ impl RuntimeError {
     /// frames it happened under.
     ///
     /// ONE renderer for every backend — the interpreter reaches it from `main.rs` once
-    /// `execute_argv` has returned, the generated binary from
-    /// [`Self::report_and_exit`] at the fault site.  They used to print their own
-    /// spellings of the same fact, and the two disagreed: a `--native` `assert` emitted
-    /// a bare Rust panic naming the generated temp file, with no loft rendering and no
-    /// frames at all (loft#1056).
+    /// `execute_argv` has returned, and the generated binary from
+    /// [`Self::report_and_exit`] at the fault site, keeping diagnostic text and call
+    /// frames identical across backends (loft#1056).
     #[must_use]
     pub fn render(&self) -> String {
         let mut entry = self.to_diag_entry();

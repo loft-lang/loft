@@ -11,8 +11,8 @@
 
 use crate::lexer::{LexConfig, LexItem, Lexer};
 
-/// @PLN100 Slice 2 — one declared build target from `[build.target.<name>]`: a
-/// named (shape × triple × feature-set) the `loft build` driver can produce, with
+/// One declared build target from `[build.target.<name>]`: a named
+/// (shape × triple × feature-set) the `loft build` driver can produce, with
 /// the toolchain it `requires`.  Overlays a built-in target of the same name
 /// (`native` / `html` / `wasi`) or adds a new one; empty fields keep the built-in
 /// default (`build_phase::resolve_target`).
@@ -38,11 +38,10 @@ pub struct BuildTarget {
     pub requires_tools: Vec<String>,
 }
 
-/// @PLN100 Slice 3 — one `[[build.asset]]` step: a custom command that turns
-/// declared `inputs` into `outputs`, re-run only when stale.  Staleness =
-/// `outputs missing` OR `inputs content changed` OR (for an external-source asset)
-/// the output is older than `lifetime` (a freshness TTL).  See
-/// `build_phase::run_asset`.
+/// One `[[build.asset]]` step: a custom command that turns declared `inputs`
+/// into `outputs`, re-run only when stale.  Staleness = `outputs missing` OR
+/// `inputs content changed` OR (for an external-source asset) the output is
+/// older than `lifetime` (a freshness TTL).  See `build_phase::run_asset`.
 #[derive(Debug, Default, Clone)]
 pub struct BuildAsset {
     /// The asset's name (`name = "atlas"`) — used in progress output and the
@@ -67,8 +66,8 @@ pub struct BuildAsset {
     pub lifetime: Option<String>,
 }
 
-/// @PLN100 Slice 4 — one `[[test]]` entry: a declared test script run over one or
-/// more execution-backend `targets` after the build + asset phases, gated on the
+/// One `[[test]]` entry: a declared test script run over one or more
+/// execution-backend `targets` after the build + asset phases, gated on the
 /// asset outputs it `needs`.  A green run is cached by the (run-script + inputs +
 /// target) fingerprint so `loft check` is incremental.  See
 /// `build_phase::run_test_phase`.
@@ -90,8 +89,8 @@ pub struct BuildTest {
     pub inputs: Vec<String>,
 }
 
-/// @PLN146 F5 — one `[[font]]` declaration: a font family the program draws with,
-/// and where each target gets it from.
+/// One `[[font]]` declaration: a font family the program draws with, and where
+/// each target gets it from.
 ///
 /// The declaration exists because the browser cannot be handed a font file the way
 /// the desktop backend can: `gl_load_font("fonts/Foo.ttf")` opens no file under
@@ -117,8 +116,8 @@ pub struct FontDecl {
     pub stylesheet: Option<String>,
 }
 
-/// @PLN146 F4 — one `[[embed]]` declaration: a file the `--html` page carries in
-/// its own filesystem, so a program reads it with the same call on every target.
+/// One `[[embed]]` declaration: a file the `--html` page carries in its own
+/// filesystem, so a program reads it with the same call on every target.
 ///
 /// The pipeline for assets is a store on a file server, range-read
 /// (`plans/146-content-delivery/ASSETS.md`); this is the exception that doc names —
@@ -176,13 +175,13 @@ pub struct Manifest {
     /// Interpreter version requirement from the `[package]` section,
     /// e.g. `">=1.0"`.  `None` means no constraint.
     pub loft_version: Option<String>,
-    /// Compatibility-contract requirement from `[package] contract = "..."`
-    /// (@PLN102 arc B-semantic).  The `contract` axis is a monotone integer
-    /// that increments on a *silent* breaking change to loft's contract —
-    /// distinct from the calendar release tag `loft_version` bounds.  A bare
-    /// integer (`"1"`) is a "tested-at" epoch; ranges (`">=1"`, `">=1, <=3"`)
-    /// assert forward-coverage.  `None` means the library declares no contract
-    /// (grandfathered — no gate).  See `check_contract` / `CONTRACT_VERSION`.
+    /// Compatibility-contract requirement from `[package] contract = "..."`.
+    /// The `contract` axis is a monotone integer that increments on a *silent*
+    /// breaking change to loft's contract — distinct from the calendar release
+    /// tag `loft_version` bounds.  A bare integer (`"1"`) is a "tested-at" epoch;
+    /// ranges (`">=1"`, `">=1, <=3"`) assert forward-coverage.  `None` means the
+    /// library declares no contract (no gate).  See `check_contract` /
+    /// `CONTRACT_VERSION`.
     pub contract: Option<String>,
     /// The oldest release of THIS package whose public API this one is still a drop-in
     /// for, from `[package] api_compatible_with = "0.3.0"`.
@@ -209,7 +208,7 @@ pub struct Manifest {
     ///
     /// `None` means the package declares no floor (grandfathered — no gate).
     pub data_compatible_with: Option<String>,
-    /// @PLN196 step 9 — the last release of THIS package that still read stores older than
+    /// Last release of THIS package that still read stores older than
     /// [`Manifest::data_compatible_with`], from `[package] data_bridge = "2.3"`.  Recorded
     /// when the floor is raised, so a refused store names the release that carries it
     /// forward.  `None` when the floor was never raised past a release that wrote stores.
@@ -223,8 +222,8 @@ pub struct Manifest {
     /// `[package] repository = "..."`.  Either a bare repo name under the
     /// `loft-lang` org (`"loft-libs-core"`) or a full `"owner/repo"`.  When
     /// set, the package lives in a **monorepo**, so `loft package` emits the
-    /// `<name>-v<version>` release-tag scheme; absent → the legacy
-    /// one-repo-per-package `loft-<name>` + `v<version>` fallback.
+    /// `<name>-v<version>` release-tag scheme; when absent, uses the
+    /// single-package `loft-<name>` + `v<version>` scheme.
     pub repository: Option<String>,
     /// One-line package description from `[package] description = "..."`.  The
     /// official source for the registry catalog (`loft search` / `loft api
@@ -234,49 +233,42 @@ pub struct Manifest {
     /// `None` for pure-loft packages.  The interpreter resolves this to the
     /// platform-correct filename (`lib<stem>.so` / `.dylib` / `.dll`).
     pub native: Option<String>,
-    /// @PLN11 Arc N / N3 — `[library] compile = "native"` opts a **normal** loft
-    /// library (no hand-written `#native` / Rust crate) into auto-compilation to a
-    /// shared-store cdylib: its native-compilable public functions are marked
-    /// native and dispatched (`use <lib>` then runs the library native, the script
-    /// interprets).  `None`/absent → the library is interpreted as before.  (B-phase
-    /// makes this automatic; today it is the explicit opt-in.)
+    /// `[library] compile = "native"` opts a pure-loft library (no hand-written
+    /// `#native` / Rust crate) into compilation to a shared-store cdylib: its
+    /// native-compilable public functions are marked native and dispatched
+    /// (`use <lib>` runs the library native while the script interprets).  `None`
+    /// leaves the library interpreted unless automatic compilation applies.
     pub compile: Option<String>,
-    /// @PLN119 arc A — `[library] placement = "inproc" | "process"`: where this
-    /// library's functions RUN.  `process` puts them in a worker process that
-    /// calls reach over a shared memory-mapped file, so a crash in the library
-    /// cannot corrupt its consumer's stores.
+    /// `[library] placement = "inproc" | "process"`: where this library's
+    /// functions RUN.  `process` puts them in a worker process that calls reach
+    /// over a shared memory-mapped file, so a crash in the library cannot corrupt
+    /// its consumer's stores.
     ///
-    /// The library declares it, not the consumer, because the library is what
-    /// knows whether isolating it is safe and worth the crossing.  Consumers
-    /// call the same typed `pub fn` surface either way — that indistinguishability
-    /// is the plan's one invariant.
-    ///
-    /// `None`/absent → in-process, which is what every existing library gets.
-    /// Parsed and validated by `lib_placement::Placement::parse`.
+    /// Declared by the library rather than the consumer; consumers call the same
+    /// typed `pub fn` surface either way.  `None`/absent defaults to in-process,
+    /// parsed and validated by `lib_placement::Placement::parse`.
     pub placement: Option<String>,
-    /// PKG.3: package dependencies from `[dependencies]` section.
+    /// Package dependencies from `[dependencies]` section.
     /// Key = package name, value = version requirement or path.
     pub dependencies: Vec<(String, String)>,
-    /// PKG.4: Rust crate directory name from `[native] crate = "..."`.
+    /// Rust crate directory name from `[native] crate = "..."`.
     pub native_crate: Option<String>,
-    /// @PLN18 — `[native] in_binary = true`: this library's `#native` symbols
-    /// live INSIDE the loft binary (registered in `src/native.rs`), not in a
-    /// cdylib.  Readers: the auto-native driver (skips the doomed cdylib
-    /// compile + its warning) and the extraction-hygiene gate (the symbols
-    /// are sanctioned in `src/**`).  One mark, every consumer.
+    /// `[native] in_binary = true`: this library's `#native` symbols live INSIDE
+    /// the loft binary (registered in `src/native.rs`), not in a cdylib.  Read by
+    /// the auto-native driver (skips cdylib compilation) and the extraction-hygiene
+    /// gate (marks the symbols as sanctioned in `src/**`).
     pub native_in_binary: bool,
-    /// @PLN205 — `[native] component = "<name>"`: this library's `#native` symbols are those
-    /// of a component loft ships beside its binary (`components`), not of a library of its
-    /// own.  It stands for `[library] native = "loft_<name>"` with the C-ABI link a
-    /// `[native] crate` marks, so every reader of those two sees it as a native library.
+    /// `[native] component = "<name>"`: this library's `#native` symbols belong to
+    /// a component loft ships beside its binary (`components`), standing for
+    /// `[library] native = "loft_<name>"` with the C-ABI link of a `[native] crate`.
     pub native_component: Option<String>,
-    /// @PLN21 Phase 2 — `[native] runtime-libs = "libGL.so.1, libasound.so.2"`:
-    /// the system shared libraries the package's native library needs at RUNTIME (its
-    /// `dlopen` NEEDED set beyond libc).  Turns a load failure into an actionable
-    /// install hint — decision C3.
+    /// `[native] runtime-libs = "libGL.so.1, libasound.so.2"`: the system shared
+    /// libraries the package's native library needs at RUNTIME (its `dlopen` NEEDED
+    /// set beyond libc).  Turns a load failure into an actionable install hint —
+    /// decision C3.
     pub runtime_libs: Vec<String>,
-    /// @PLN24 arc D — `[c] libs = "liblc_types.so, libpq.so.5"`: the C shared
-    /// libraries this package's `#c` bindings resolve against.
+    /// `[c] libs = "liblc_types.so, libpq.so.5"`: the C shared libraries this
+    /// package's `#c` bindings resolve against.
     ///
     /// Distinct from `[native] runtime-libs`, which names what a Rust cdylib
     /// needs present and only PROBES for it. These are `dlopen`ed and kept
@@ -288,60 +280,44 @@ pub struct Manifest {
     /// same spelling `runtime-libs` uses; a bare path resolves against the
     /// package directory so a library can ship its own `.so`.
     pub c_libs: Vec<String>,
-    /// @PLN24 arc G — `[c] optional-libs = "libduckdb.so, libpq.so.5"`: C
-    /// libraries this package binds but does NOT require.
+    /// `[c] optional-libs = "libduckdb.so, libpq.so.5"`: C libraries this package
+    /// binds without requiring at startup or link time.
     ///
-    /// Same spelling and same resolution rules as `c_libs`; the difference is
-    /// entirely in when the library is needed. A required library is opened at
-    /// load and linked by `--native`, so its absence is an early, actionable
-    /// failure. An optional one is neither: it is opened when a symbol from it
-    /// is first looked up, and `--native` resolves it at that moment too rather
-    /// than putting it on the link line — so a program that never calls into it
-    /// BUILDS AND RUNS on a machine where it is not installed.
-    ///
-    /// That is what lets one package bind several backends (a database client
-    /// over sqlite, postgres and duckdb) without making a user install all of
-    /// them to use one. The cost is that "is it there?" becomes a question the
-    /// program must ask before calling — `c_library_available`.
+    /// Same spelling and resolution rules as `c_libs`, except opened lazily when
+    /// a symbol from the library is first looked up (both interpreted and on
+    /// `--native`), so a program that never calls into an optional library builds
+    /// and runs when it is not installed.  Callers probe availability via
+    /// `c_library_available`.
     pub c_optional_libs: Vec<String>,
-    /// @PLN24 arc D — `[c] shim = "src/shim.c"`: ANSI-C sources this package
-    /// ships for the signatures the fixed trampolines cannot express (a float
-    /// argument, a struct by value, varargs, an out-parameter, a caller-frees
-    /// `char *` return).
+    /// `[c] shim = "src/shim.c"`: ANSI-C sources this package ships for
+    /// signatures the fixed trampolines cannot express (float arguments, structs
+    /// by value, varargs, out-parameters, caller-frees `char *` returns).
     ///
-    /// Compiled by `cc` — never rustc, which is the whole point of `#c` — and
-    /// the result is then registered exactly like a `[c] libs` entry, so
-    /// nothing downstream can tell a shim from any other C library.
-    ///
-    /// Paths resolve against the package directory.
+    /// Compiled by `cc` and registered identically to a `[c] libs` entry; paths
+    /// resolve against the package directory.
     pub c_shim: Vec<String>,
-    /// PKG.4: loft function name → Rust symbol path from `[native.functions]`.
+    /// Loft function name → Rust symbol path from `[native.functions]`.
     pub native_functions: Vec<(String, String)>,
-    /// PKG.5: WASM-specific overrides from `[native.wasm]`.
+    /// WASM-specific overrides from `[native.wasm]`.
     pub native_wasm: Vec<(String, String)>,
-    /// lib_plan-29 W1c: bridge crate from `[wasm.bridge] crate = "..."`.
-    /// `None` for libraries with no browser-WASM bridge.  When set, the
-    /// `--html` driver builds `<pkg>/wasm/` (cargo path-rel) to a
-    /// `wasm32-unknown-unknown` rlib and links it via `--extern`.
+    /// Bridge crate from `[wasm.bridge] crate = "..."`.  `None` for libraries
+    /// with no browser-WASM bridge.  When set, the `--html` driver builds
+    /// `<pkg>/wasm/` (cargo path-rel) to a `wasm32-unknown-unknown` rlib and
+    /// links it via `--extern`.
     pub wasm_bridge_crate: Option<String>,
-    /// lib_plan-29 W1c: loft `#native` symbol → bridge `pub fn` name from
-    /// `[wasm.bridge.routes]`, copied into `Data::wasm_bridge_routes`.
+    /// Loft `#native` symbol → bridge `pub fn` name from `[wasm.bridge.routes]`,
+    /// copied into `Data::wasm_bridge_routes`.
     pub wasm_bridge_routes: Vec<(String, String)>,
-    /// lib_plan-29 W2: per-library JS host-imports file from
-    /// `[wasm.bridge] host_js = "..."` (path relative to the package
-    /// root).  The `--html` driver reads the file and concatenates it
-    /// into the HTML preamble; the bundled JS is expected to push a
-    /// registration callback onto `globalThis.LOFT_WASM_EXTENSIONS`
-    /// (see `lib/imaging/wasm/host.js` for the canonical shape).
+    /// Per-library JS host-imports file from `[wasm.bridge] host_js = "..."`
+    /// (path relative to the package root).  The `--html` driver reads the file
+    /// and concatenates it into the HTML preamble; the bundled JS pushes a
+    /// registration callback onto `globalThis.LOFT_WASM_EXTENSIONS` (see
+    /// `lib/imaging/wasm/host.js` for the canonical shape).
     pub wasm_bridge_host_js: Option<String>,
-    /// `[triggers] enabled = true` (lib_plans/59-lazy-stdlib) — opt this
-    /// library into lazy auto-load, making `use <pkg>;` optional.  This is the
-    /// ONLY trigger metadata: when set, loft DERIVES the actual trigger surface
-    /// (the `<pkg>::` namespace, the library's public text-methods, any public
-    /// types) from the library's own source — nothing is hand-listed, so there
-    /// is no parallel table to drift (same source-of-truth principle as the
-    /// source-scanned `#native` symbols).  The resolver side that acts on this
-    /// is separate, future work; today this is parsed metadata.
+    /// `[triggers] enabled = true` — opt this library into lazy auto-load, making
+    /// `use <pkg>;` optional.  When set, loft derives the trigger surface
+    /// (`<pkg>::` namespace, public text methods, public types) directly from the
+    /// library's source.
     pub trigger_enabled: bool,
     /// `[triggers] builders = ["set"]` — the BUILDER triggers: the free `pub fn`s a consumer
     /// may call bare (`set(words)`) and have this library auto-loaded, the one place a
@@ -352,20 +328,20 @@ pub struct Manifest {
     /// program's own definition of the name wins; `<pkg>::<name>` always reaches the
     /// library's.
     pub trigger_builders: Vec<String>,
-    /// @PLN100 Slice 2 — `[build] default-targets = [...]`: which targets
-    /// `loft build` makes when given no target names.  Empty → the driver falls
-    /// back to `["native"]` so a zero-config project still builds.
+    /// `[build] default-targets = [...]`: which targets `loft build` makes when
+    /// given no target names.  Empty → the driver falls back to `["native"]` so a
+    /// zero-config project still builds.
     pub build_default_targets: Vec<String>,
-    /// @PLN100 Slice 2 — the `[build.target.<name>]` entries.  Each overlays a
-    /// built-in target (`native` / `html` / `wasi`) or declares a new one.
+    /// `[build.target.<name>]` entries.  Each overlays a built-in target
+    /// (`native` / `html` / `wasi`) or declares a new one.
     pub build_targets: Vec<BuildTarget>,
-    /// @PLN100 Slice 3 — the `[[build.asset]]` custom asset steps, in file order.
+    /// `[[build.asset]]` custom asset steps, in file order.
     pub build_assets: Vec<BuildAsset>,
-    /// @PLN100 Slice 4 — the `[[test]]` declared test entries, in file order.
+    /// `[[test]]` declared test entries, in file order.
     pub build_tests: Vec<BuildTest>,
-    /// @PLN146 F5 — the `[[font]]` declarations, in file order.
+    /// `[[font]]` declarations, in file order.
     pub fonts: Vec<FontDecl>,
-    /// @PLN146 F4 — the `[[embed]]` declarations, in file order.
+    /// `[[embed]]` declarations, in file order.
     pub embeds: Vec<EmbedDecl>,
     /// The `[android]` table: the key a `--ship` APK is signed with.
     pub android: AndroidSigning,
@@ -404,9 +380,9 @@ impl Manifest {
         )
     }
 
-    /// @PLN100 Slice 2 — the `[build.target.<name>]` entry for `name`, creating an
-    /// empty one on first mention so later `[build.target.<name>.requires]` lines
-    /// attach to the same target regardless of section order.
+    /// Return the `[build.target.<name>]` entry for `name`, creating an empty one
+    /// on first mention so later `[build.target.<name>.requires]` lines attach to
+    /// the same target regardless of section order.
     fn build_target_mut(&mut self, name: &str) -> &mut BuildTarget {
         if let Some(pos) = self.build_targets.iter().position(|t| t.name == name) {
             return &mut self.build_targets[pos];
@@ -421,10 +397,10 @@ impl Manifest {
     }
 }
 
-/// @PLN196 step 9 — the release of the program whose source is in `source_dir`, from the
-/// nearest `loft.toml` above it: its `version`, `data_compatible_with` and `data_bridge`.
-/// Empty when there is none.  The parser hands it to the stores (`Stores::release`), which
-/// record it beside every store they write.
+/// Release metadata of the program whose source is in `source_dir`, read from
+/// the nearest `loft.toml` above it: its `version`, `data_compatible_with`, and
+/// `data_bridge`.  Empty when there is none.  The parser hands it to the stores
+/// (`Stores::release`), which record it beside every store they write.
 #[must_use]
 pub fn release_of(source_dir: &str) -> crate::database::Release {
     let none = crate::database::Release::default();
@@ -449,11 +425,8 @@ pub fn release_of(source_dir: &str) -> crate::database::Release {
 pub fn read_manifest(path: &str) -> Option<Manifest> {
     let content = crate::file_access::read_to_string(path).ok()?;
     let mut m = parse_manifest(&content, path);
-    // @PLN146 F4 — an `[[embed]] source` is relative to the file that declares it,
-    // and only the reader knows which file that was.  Recording it here rather than
-    // at each call site keeps that fact in one home: a library's declaration and an
-    // app's reach the `--html` driver through different paths, and a base dir
-    // derived twice is a base dir that can differ.
+    // Resolve `[[embed]] source` relative to the manifest file that declares it so
+    // library and application declarations share one canonical base directory.
     let root = std::path::Path::new(path)
         .parent()
         .map_or_else(String::new, |d| d.to_string_lossy().to_string());
@@ -751,7 +724,7 @@ fn read_value(lex: &mut Lexer) -> MValue {
 /// manifest field.
 #[expect(clippy::too_many_lines, reason = "inherited")]
 fn apply_kv(m: &mut Manifest, section: &str, key: &str, value: &MValue) {
-    // @PLN100 Slice 3/4 — the current `[[build.asset]]` / `[[test]]` element.
+    // Current `[[build.asset]]` / `[[test]]` element.
     if section == "[[build.asset]]" {
         if let Some(a) = m.build_assets.last_mut() {
             match key {
@@ -801,7 +774,7 @@ fn apply_kv(m: &mut Manifest, section: &str, key: &str, value: &MValue) {
         }
         return;
     }
-    // @PLN100 Slice 2 — the dynamic [build] / [build.target.<name>] sections.
+    // Dynamic `[build]` / `[build.target.<name>]` sections.
     if section == "build" {
         if key == "default-targets" {
             m.build_default_targets = value.list();
@@ -865,9 +838,9 @@ fn apply_kv(m: &mut Manifest, section: &str, key: &str, value: &MValue) {
     }
 }
 
-/// @PLN21 Phase 2 — parse a comma-separated manifest value into a trimmed,
-/// non-empty list: `"libGL.so.1, libasound.so.2"` → `["libGL.so.1",
-/// "libasound.so.2"]`.  Backs `[native] runtime-libs` and the `[c]` lists.
+/// Parse a comma-separated manifest value into a trimmed, non-empty list:
+/// `"libGL.so.1, libasound.so.2"` → `["libGL.so.1", "libasound.so.2"]`.  Backs
+/// `[native] runtime-libs` and the `[c]` lists.
 fn split_list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -879,7 +852,7 @@ fn split_list(value: &str) -> Vec<String> {
 
 /// Outcome of checking a `loft = "<constraint>"` manifest requirement against
 /// the running interpreter version.  Three distinct cases so the loader can
-/// reject the two kinds of failure with different diagnostics (@PLN102 arc B).
+/// reject the two kinds of failure with different diagnostics.
 #[derive(Debug, PartialEq, Eq)]
 pub enum VersionCheck {
     /// The interpreter satisfies every predicate in the constraint (or the
@@ -888,10 +861,8 @@ pub enum VersionCheck {
     /// The constraint parsed, but the interpreter version does not satisfy it
     /// (e.g. `>=9999.0`, an unmet upper bound, or an exact pin that differs).
     Unsatisfied,
-    /// The constraint is not valid loft version-requirement syntax.  A
-    /// constraint the loader cannot honour must be rejected LOUDLY, never
-    /// silently accepted as "any version" — that silent-accept was the
-    /// category-S failure @PLN102 arc B removes.  The payload is the reason.
+    /// The constraint is not valid loft version-requirement syntax.  Rejected
+    /// loudly rather than accepted as "any version"; the payload states why.
     Malformed(String),
 }
 
@@ -940,8 +911,7 @@ pub const LOFT_RUNNING_VERSION: &str = env!("LOFT_EFFECTIVE_VERSION");
 ///
 /// Anything else — an unsupported operator (`^`, `~`, `!=`), a non-numeric or
 /// malformed version, an empty predicate — is [`VersionCheck::Malformed`], NOT
-/// a silent accept.  This is the @PLN102 arc-B contract: honour the constraint
-/// exactly as written, or reject it loudly.
+/// a silent accept: honour the constraint as written, or reject it loudly.
 #[must_use]
 pub fn check_version(required: &str, current: &str) -> VersionCheck {
     let required = required.trim();
@@ -1065,16 +1035,16 @@ fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-// ── @PLN102 arc B-semantic — the compatibility `contract` axis ───────────────
+// ── Compatibility `contract` axis ───────────────────────────────────────────
 //
-// The RELEASE tag stays calendar-versioned (`CARGO_PKG_VERSION`, checked by
+// The RELEASE tag is calendar-versioned (`CARGO_PKG_VERSION`, checked by
 // `check_version` above).  The COMPATIBILITY contract is a separate monotone
-// integer that increments iff loft makes a *silent* breaking change — old code
-// that still compiles and runs, but now produces a different result (the @C86
-// plain-bind-copy class that broke `hex_terrain`).  Additive and loud-failing
-// changes (a missing symbol errors at compile) do NOT bump it, so a library's
-// declared contract stays valid exactly as long as loft's silent contract is
-// unchanged.  Full rationale: doc/claude/plans/102-stability-contract/versioning-decision.md.
+// integer that increments iff loft makes a *silent* breaking change — existing
+// code that still compiles and runs, yet produces a different result (such as
+// the @C86 plain-bind-copy rule).  Additive and loud-failing changes (a missing
+// symbol errors at compile) do NOT bump it, so a library's declared contract
+// stays valid while loft's silent contract holds.
+// Full rationale: doc/claude/plans/102-stability-contract/versioning-decision.md.
 
 /// loft's current compatibility contract.
 ///
@@ -1194,13 +1164,9 @@ pub fn check_contract(required: &str, current: u32) -> ContractCheck {
 /// fields).  Returns `None` for plain version strings (`"0.1"`,
 /// `">=0.2"`) or other shapes.
 ///
-/// @PLAN12 phase 3.5b (2026-05-24) — path-deps in `loft.toml`
-/// `[dependencies]` were decorative before this; the manifest
-/// parser stored the entire inline-table as an opaque "version"
-/// string.  This helper extracts the path so the caller in
-/// `src/parser/mod.rs::apply_manifest_side_effects` can resolve
-/// it relative to the package directory and register the parent
-/// in `lib_dirs`.
+/// Used by `src/parser/mod.rs::apply_manifest_side_effects` to resolve path
+/// dependencies relative to the package directory and register their parent in
+/// `lib_dirs`.
 #[must_use]
 pub fn extract_path_dep(value: &str) -> Option<&str> {
     inline_field(value, "path")
@@ -1229,8 +1195,8 @@ pub fn extract_version_req(value: &str) -> Option<&str> {
 /// drift, and a dependency value that one of them understood and the other did not
 /// would resolve differently depending on which asked.
 ///
-/// Commas inside a quoted value would break the split — accept the limitation, paths
-/// and version requirements typically contain none.
+/// Splits on `,`; commas inside quoted values are not supported (paths and
+/// version constraints contain none).
 fn inline_field<'a>(value: &'a str, field: &str) -> Option<&'a str> {
     let v = value.trim();
     let inner = v.strip_prefix('{')?.strip_suffix('}')?.trim();
@@ -1246,18 +1212,12 @@ fn inline_field<'a>(value: &'a str, field: &str) -> Option<&'a str> {
 
 /// Record `name = "<requirement>"` under `[dependencies]` in the manifest at `path`.
 ///
-/// loft#968 — the manifest is what makes a dependency PROVABLE. `loft install <pkg>`
-/// wrote only `loft.lock`, so a project could not distinguish *"we depend on this"* from
-/// *"this happens to be installed on the box that built it"*: dropping a `[dependencies]`
-/// line changed nothing, and the negative gate a consumer wanted — remove the dependency,
-/// the tests must stop compiling — could not be written. PKG_REGISTRY.md has described
-/// `loft install <name>` as "adds to `loft.toml`'s `[dependencies]` and installs" since
-/// 2026-05; this is that half.
+/// loft#968 — `loft install <pkg>` records the dependency in `loft.toml` alongside
+/// `loft.lock` so `loft.toml` stays the authoritative list of direct dependencies
+/// (removing a `[dependencies]` entry makes code using that package fail to compile).
 ///
-/// A text edit rather than a re-serialisation: the manifest reader is a token walk with no
-/// writer, and rewriting the file from a parsed `Manifest` would drop every comment and
-/// reorder every key — a package's manifest is hand-written, and a tool that reformats it
-/// is a tool people stop running.
+/// Applies a targeted text edit rather than re-serialising a parsed `Manifest` so
+/// hand-written comments and key ordering in `loft.toml` are preserved.
 ///
 /// Answers whether it wrote: `false` when `name` is already declared (in any form,
 /// including a path dependency) or the file cannot be read.
@@ -1521,8 +1481,8 @@ mod tests {
         assert_eq!(m.description.as_deref(), Some("SHA-256, HMAC, base64."));
     }
 
-    // @PLN21 Phase 2 — `[native] runtime-libs` parses into a trimmed list (with and
-    // without spaces), and is empty when absent.
+    // `[native] runtime-libs` parses into a trimmed list (with and without
+    // spaces), and is empty when absent.
     #[test]
     fn parses_native_runtime_libs() {
         let p = write_temp(
@@ -1637,7 +1597,7 @@ mod tests {
         assert_eq!(m.compile, None);
     }
 
-    /// @PLN225 R3 — a package's own native library is refused at its first declaration, and
+    /// A package's own native library is refused at its first declaration, and
     /// the manifest holds none of it, so no reader builds, fetches or loads one.  A component
     /// is loft's own library and still stands for the two fields.
     #[test]
@@ -1677,9 +1637,9 @@ mod tests {
         assert_eq!(c.native_crate.as_deref(), Some("loft-net-component"));
     }
 
-    // @PLN100 Slice 2 — the [build] section: default-targets array,
-    // [build.target.<name>] keys, and the [build.target.<name>.requires] subtable
-    // (out-of-order lines attach to the same target).
+    // `[build]` section: default-targets array, `[build.target.<name>]` keys,
+    // and `[build.target.<name>.requires]` subtable (out-of-order lines attach
+    // to the same target).
     #[test]
     fn parses_build_section() {
         let p = write_temp(
@@ -1719,7 +1679,7 @@ features = ["random", "png"]
         assert!(m.build_default_targets.is_empty() && m.build_targets.is_empty());
     }
 
-    // @PLN146 F4 — [[embed]] array-of-tables: the files a --html page carries.
+    // `[[embed]]` array-of-tables: the files a `--html` page carries.
     #[test]
     fn parses_embed_declarations() {
         let p = write_temp(
@@ -1753,7 +1713,7 @@ source = "build/atlas.pack"
         assert!(unexpected.is_empty(), "{unexpected:?}");
     }
 
-    // @PLN146 F5 — [[font]] array-of-tables: the three sources, in file order.
+    // `[[font]]` array-of-tables: the three sources, in file order.
     #[test]
     fn parses_font_declarations() {
         let p = write_temp(
@@ -1791,8 +1751,8 @@ stylesheet = "https://fonts.example.test/css2?family=Inter"
         assert!(m.fonts[2].native.is_none());
     }
 
-    // @PLN100 Slice 3 — [[build.asset]] array-of-tables, inline + full-line
-    // comments, array and scalar fields, and multiple elements.
+    // `[[build.asset]]` array-of-tables, inline + full-line comments, array and
+    // scalar fields, and multiple elements.
     #[test]
     fn parses_build_assets() {
         let p = write_temp(
@@ -1830,7 +1790,7 @@ lifetime = "30d"
         assert!(dataset.inputs.is_empty(), "{:?}", dataset.inputs);
     }
 
-    // @PLN100 Slice 4 — [[test]] entries: run/targets/needs/inputs.
+    // `[[test]]` entries: run/targets/needs/inputs.
     #[test]
     fn parses_build_tests() {
         let p = write_temp(
@@ -1903,24 +1863,21 @@ n_demo_fn_b = "demo_fn_b"
         assert_eq!(check_version(">=1.0.1", "1.0.0"), VersionCheck::Unsatisfied);
     }
 
-    /// @PLN102 arc B — the composition matrix (plan README § Composition
-    /// matrix) probed against the shipping interpreter version `2026.7.1`.
-    /// The pre-arc-B `check_version` silently ACCEPTED every row but the
-    /// positive control by degrading a non-`>=` constraint to `0.0.0`; each
-    /// bound must now BIND, and an unparseable constraint must reject LOUDLY
-    /// (`Malformed`) rather than pass.
+    /// Version-constraint matrix probed against interpreter version `2026.7.1`:
+    /// every operator (`>=`, `<=`, `>`, `<`, `=`, comma ranges) enforces its
+    /// bound, and unparseable constraints return `Malformed` rather than passing.
     #[test]
     fn arc_b_version_constraint_matrix() {
         let cur = "2026.7.1";
         use VersionCheck::{Malformed, Satisfied, Unsatisfied};
 
-        // Lower bounds — the grandfathered form every published library carries.
+        // Lower bounds (`>=` and bare version strings).
         assert_eq!(check_version(">=0.8", cur), Satisfied);
         assert_eq!(check_version("0.8", cur), Satisfied); // bare = lower bound
-        // Positive control: the one cell that fired even before arc B.
+        // Positive control: unsatisfied lower bound.
         assert!(matches!(check_version(">=9999.0", cur), Unsatisfied));
 
-        // Upper bounds and exact pins must now BIND (were silent ACCEPT before).
+        // Upper bounds and exact pins enforce their bounds.
         assert_eq!(check_version("<=0.1", cur), Unsatisfied);
         assert_eq!(check_version("<2026.0.0", cur), Unsatisfied);
         assert_eq!(check_version("=0.1", cur), Unsatisfied);
@@ -1942,10 +1899,10 @@ n_demo_fn_b = "demo_fn_b"
         assert!(matches!(check_version("1.2.3.4", cur), Malformed(_))); // too many parts
     }
 
-    /// @PLN102 arc B-semantic — the `contract` axis (a monotone integer,
-    /// separate from the calver release tag).  Bare = "tested-at" (exact), so a
-    /// newer loft DRIFTS (warn) rather than silently accepting; `>=K` opens the
-    /// ceiling (forward-coverage, no drift); below the floor is a hard reject.
+    /// `contract` axis (a monotone integer, separate from the calver release
+    /// tag): bare = "tested-at" (exact), so a newer loft reports `Drift` rather
+    /// than silently accepting; `>=K` opens the ceiling (forward-coverage, no
+    /// drift); below the floor is a hard reject.
     #[test]
     fn arc_b_semantic_contract_check() {
         use ContractCheck::{Drifted, Malformed, Ok, TooOld};

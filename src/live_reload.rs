@@ -3,7 +3,7 @@
 // @F56 — live code reload (patch a running program)
 // @I78 — Live-reload dispatch
 
-//! @PLN18 phase 02 — tier 0 of the execution tiers: **live per-function
+//! Tier 0 of the execution tiers: **live per-function
 //! reload** of a RUNNING program (`LOFT_LIVE_RELOAD=1`).
 //!
 //! The mechanism is a pointer patch, not a recompile: the runtime already
@@ -465,21 +465,19 @@ fn same_signature(data: &crate::data::Data, a: u32, b: u32) -> bool {
         && format!("{:?}", a.returned()) == format!("{:?}", b.returned())
 }
 
-/// `@FR-Disp-World` (@PLN162 step 14): a `fn` block whose head the file did not have before.
+/// `@FR-Disp-World`: a `fn` block whose head the file does not yet carry.
 ///
-/// Tier 0 used to skip it — *"nothing calls it yet"* — which is true of a new NAME and false
-/// of a new OVERLOAD: every site of the set is its caller, and the selection those sites
-/// compiled was made in a world that did not have it.  So an overload joins the running
-/// program's world: the block is parsed under its own name in the shadow session (it joins
-/// the set by `Disp-Key`), every specialisation of the name — the per-spelling `__sel_` stubs
-/// and `__dyn_` dispatchers the open profile lowers every call of the set to — is rebuilt in
-/// the new world, and each is swapped in behind its old def through the same patch a body
-/// edit takes, so the running loop's next call selects in the new world and no body selected
-/// in an earlier one runs again.  The whole step is one transaction: a rebuild the new set
-/// cannot decide (a served tuple now ambiguous, Q3 — the ADD is refused, as the design
-/// proposes) rolls everything back and the world is unchanged.  A new name is still skipped,
-/// and a second definition of a name that was ONE function is refused: its sites were direct
-/// calls with nothing to rebuild.
+/// While a brand-new function NAME has no callers yet and is skipped, a new OVERLOAD has
+/// existing call sites of its overload set whose selections were compiled without it.  An
+/// overload therefore joins the running program's world: the block is parsed under its own
+/// name in the shadow session (joining the set by `Disp-Key`), every specialisation of the
+/// name — the per-spelling `__sel_` stubs and `__dyn_` dispatchers the open profile lowers
+/// every call of the set to — is rebuilt in the new world, and each is swapped in behind its
+/// old def through the same patch a body edit takes, so the running loop's next call selects
+/// in the new world.  The whole step is one transaction: a rebuild the new set cannot decide
+/// (e.g. a served tuple becoming ambiguous) rolls everything back and leaves the world
+/// unchanged.  A second definition of a name that was a single non-overloaded function is
+/// refused because its call sites are direct calls with no dispatch stubs to rebuild.
 fn add_fn_block(
     host: &mut ReloadHost,
     state: &mut State,
@@ -544,7 +542,7 @@ fn add_fn_block(
         );
         return false;
     }
-    // Every specialisation of the name from the worlds before this one — the defs the running
+    // Every specialisation of the name from prior worlds — the defs the running
     // program's sites call, whose numbers stay the dispatch home; a rebuild from an earlier
     // world (`__w<k>`) is reached only through one of these and is not rebuilt again.
     let prefix_dyn = format!("n_{name}__dyn_");
@@ -636,12 +634,9 @@ fn commit(
     // call; a direct call site carries an embedded `to`, and `state.calls`
     // records the address of that i64 operand itself.
     //
-    // loft#1032 — it used to record the OPCODE's address, and both this site and
-    // codegen's own back-patch re-derived the operand as `+ opcode(1) + d_nr(8) +
-    // args_size(2)`.  That opcode is one byte only below 255 and TWO at or above it
-    // (`state::emit_op`), so the derivation was wrong for `OpCoroutineCreate` in both
-    // copies.  Recording the operand address at emission removes the arithmetic from
-    // both, which is why this reads `site` and not `site + 11`.
+    // loft#1032 — `state.calls` records the operand's own byte address at emission
+    // rather than the opcode's address, because opcodes >= 255 (`OpCoroutineCreate`)
+    // occupy two bytes in `state::emit_op` while opcodes < 255 occupy one.
     if state.fn_positions.len() < parser.data.definitions() as usize {
         let mut ext: Vec<u32> = Vec::new();
         for d in state.fn_positions.len() as u32..parser.data.definitions() {

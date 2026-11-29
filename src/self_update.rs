@@ -2,19 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I77 — Registry / manifest / lockfile resolution
 
-//! @PLN78 step 3 — decide what a self-update WOULD do, without doing any of it.
+//! Toolchain self-update planning and bundle installation.
 //!
-//! The decision is a pure function of (index, running version, host triple), so it is
-//! unit-testable against a synthetic index and needs no network, no release, and no
-//! privileges.  That matters more than usual here: the registry does not yet carry a
-//! toolchain entry (step 1b, an owner action), so this code cannot be exercised against
-//! the real index — proving it against a constructed one is the only way to know it is
-//! right BEFORE the entry is published, rather than discovering it afterwards.
+//! Planning is a pure function of `(index, running version, host triple)`, unit-testable
+//! against a synthetic index without network access or elevated privileges.
 //!
-//! ## What this pins for step 1b
-//!
-//! Writing the resolver is what forces the entry's shape to be decided, so the
-//! decisions live here as executable expectations rather than prose:
+//! ## Toolchain entry rules
 //!
 //! * the toolchain is the package named [`TOOLCHAIN_PKG`] (`loft`);
 //! * a release is installable on a host only if its `binaries` map has an entry for
@@ -204,22 +197,16 @@ pub const PUBLISHED_TRIPLES: &[&str] = &[
     "x86_64-unknown-linux-gnu",
 ];
 
-// ── @PLN78 step 5 — the advisory half ───────────────────────────────────────────
+// ── Toolchain advisory checks ────────────────────────────────────────────────────
 //
-// The plan called 30 and @PLAN12 §6.7 "half a system" each: 6.7 produces the yank
-// and advisory signals, and this is what reacts to them.
+// Checking only the candidate release would miss a registry that is stalled, pinned, or
+// has nothing newer: a user sitting on a release with a known advisory would be told
+// "you are up to date" — technically true and misleading.  The RUNNING version is
+// therefore checked whether or not an update exists.
 //
-// The load-bearing choice is WHICH version to check.  Checking only the candidate
-// would miss the case that matters most: a registry that is stalled, pinned, or
-// simply has nothing newer offers no update at all, and a user sitting on a release
-// with a known advisory would then be told "you are up to date" — technically true
-// and exactly wrong.  So the RUNNING version is checked whether or not an update
-// exists, and that is the loop closing.
-//
-// It reports; it does not restrict.  Whether to keep running a flagged release is
-// the user's call on the user's machine, and a tool that refuses to start is one
-// they will work around rather than heed.  What it owes them is the advisory id,
-// what it is, and where the fix landed.
+// Advisory checks report; they do not restrict execution.  Whether to keep running a
+// flagged release is the user's call on the user's machine; the check reports the
+// advisory id, summary, and fixed version.
 
 /// An advisory against a specific loft version, flattened for reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -417,11 +404,11 @@ pub fn apply_bundle(
         placed.push(target);
     }
 
-    // 3. A bundle with NO manifests leaves the installation's OLD ones describing files
-    //    that no longer exist, so `verify-self` would report a permanent, meaningless
-    //    failure for someone who deliberately installed their own build.  Retire them:
-    //    "not a release bundle" is the truthful answer for what they now have.  Backed
-    //    up like everything else, so a rollback restores them.
+    // 3. When the incoming bundle carries NO manifests, retire the installation's
+    //    existing `SHA256SUMS` rather than leaving stale digests for replaced files:
+    //    `verify-self` then truthfully reports "not a release bundle" for a custom
+    //    build instead of a hash mismatch.  Backed up like everything else, so a
+    //    rollback restores it.
     if result.is_ok() && !described {
         let target = root.join(crate::verify_self::MANIFEST);
         if file_access::is_file(&target) {
@@ -1040,11 +1027,10 @@ mod tests {
         let _ = file_access::remove_dir_all(&base);
     }
 
-    // ── @PLN156 phase 4 — adversarial input: what a download or a bundle CLAIMS may
-    // point anywhere, and every cell asserts the same invariant: nothing lands outside
-    // the directory the operation owns.  The manifest `..` cell above
-    // (`a_bundle_listing_an_escaping_path_is_refused`) was the first of this family;
-    // these are its siblings across the other untrusted inputs.
+    // ── Adversarial archive and path inputs ─────────────────────────────────────
+    // What a download or a bundle claims may point anywhere, and every cell asserts
+    // the same invariant: nothing lands outside the directory the operation owns
+    // (alongside `a_bundle_listing_an_escaping_path_is_refused` above).
 
     /// A zip whose ENTRY NAMES escape — `../x`, an absolute path — must leave nothing
     /// outside the staging directory, whatever the extractor does with the entries

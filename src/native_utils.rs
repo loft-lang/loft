@@ -57,28 +57,25 @@ pub(crate) fn default_artifact_path(script_path: &str, ext: &str) -> std::path::
     loft_artifact_dir(script_path).join(format!("{stem}.{ext}"))
 }
 
-/// @P350: parse the import section of a `loft --html` wasm and verify every
-/// import module is one of the raw extern bridges the embedded HTML glue
-/// provides (`loft_gl` / `loft_io`).  A wasm-bindgen-feature rlib — the
-/// "rlib stomp" `make wasm` leaves at
-/// `target/wasm32-unknown-unknown/release/libloft.rlib` — imports
-/// `__wbindgen_placeholder__` (35+), which the glue cannot satisfy, so the
-/// page never instantiates.  Returns `Ok(())` when every import module is
-/// acceptable (a wasm with no imports included), or `Err(sorted distinct bad
-/// module names)` otherwise.  Mirrors the import check in
-/// `tools/check_html_bundle.mjs`, inline so it guards a bare `loft --html`
-/// and not only the `make game` path.
+/// Parse the import section of a `loft --html` wasm and verify every import
+/// module is one of the raw extern bridges the embedded HTML glue provides
+/// (`loft_*` or shared `env.memory`).  A `wasm-bindgen`-built rlib imports
+/// `__wbindgen_placeholder__`, which the raw HTML glue cannot satisfy.  Returns
+/// `Ok(())` when every import module is acceptable (including a wasm with no
+/// imports), or `Err(sorted distinct bad module names)` otherwise.  Mirrors the
+/// import check in `tools/check_html_bundle.mjs` inline so a bare `loft --html`
+/// run is guarded directly.
 ///
 /// The parser is deliberately conservative: on ANY shape it doesn't
 /// understand (bad magic, truncated section, unknown import-descriptor kind)
 /// it returns `Ok(())` rather than risk a false abort on a valid bundle — the
 /// only path that errors is one where it successfully read import module
-/// names and found one that is not `loft_gl`/`loft_io`.
+/// names and found one outside the allowed set.
 pub(crate) fn html_wasm_import_modules_ok(wasm: &[u8]) -> Result<(), Vec<String>> {
     let Some(imports) = html_wasm_imports(wasm) else {
         return Ok(());
     };
-    // loft's own host imports (`loft_io` / `loft_gl` / @PLN117's `loft_thread`) AND
+    // loft's own host imports (`loft_io` / `loft_gl` / `loft_thread`) and
     // library-bridge host imports (e.g. the crypto bridge's `loft_crypto.random_fill`)
     // all use a `loft_` prefix.  A wasm-bindgen stomp instead imports `__wbindgen_*`,
     // so a non-`loft_` module is the red flag this guards.  The one exception is the
@@ -106,11 +103,10 @@ pub(crate) fn html_wasm_import_modules_ok(wasm: &[u8]) -> Result<(), Vec<String>
 /// declared type, and `undefined` where the module expects an i64 is a TypeError at
 /// the call rather than the zero the caller can check.
 ///
-/// The ONE import-section walk.  Four callers read it — the `--html` bundle guard
+/// Single import-section walk shared by the `--html` bundle guard
 /// ([`html_wasm_import_modules_ok`]), the page-shell chooser
 /// ([`html_wasm_import_modules`]), the host-surface check
-/// ([`missing_host_imports`]), and the stub emitter — and they used to carry a copy
-/// each of the LEB/name/limits decoding.
+/// ([`missing_host_imports`]), and the stub emitter ([`host_import_stub_js`]).
 ///
 /// Deliberately conservative: on any shape it does not understand it returns `None`
 /// rather than risk a false verdict on a valid bundle.  Callers treat `None` as "no
@@ -348,13 +344,10 @@ pub(crate) fn host_import_stub_js(wasm: &[u8]) -> String {
 
 /// Host-import names the `--html` page will NOT provide, as `module.field` strings.
 ///
-/// The browser shim implements a SUBSET of `lib/graphics`' native surface — reasonably,
-/// since a canvas cannot do everything a desktop window can.  The defect was that the
-/// boundary was invisible until the page loaded, and crossing it killed the WHOLE page:
-/// `WebAssembly.instantiate` fails with `LinkError: Import #7 "loft_gl"
-/// "loft_gl_window_width": function import requires a callable`, so there is no canvas,
-/// no output, not even a `println` — and nothing names the loft call responsible
-/// (loft#668).
+/// The browser shim implements a subset of `lib/graphics`' native surface, since a
+/// canvas cannot do everything a desktop window can.  Detecting unprovided imports at
+/// build time names the responsible loft call instead of letting `WebAssembly.instantiate`
+/// fail with an opaque `LinkError` in the browser (loft#668).
 ///
 /// Both sides are known at build time — the program's imports are in the wasm, and the
 /// shim is a fixed file compiled into this binary — so the answer is decidable before the
@@ -362,22 +355,18 @@ pub(crate) fn host_import_stub_js(wasm: &[u8]) -> String {
 ///
 /// `provided_js` is the shim source; a host function is provided iff it appears there as a
 /// definition. Reading the shim rather than a hand-kept list is deliberate: a second list
-/// would drift from the shim exactly the way `loft install`'s whitelist drifted from
-/// `loft package`. Only FUNCTION imports (kind 0) are judged — a threaded build's
-/// `env.memory` is supplied by the loader, not the shim.
+/// would drift from the shim. Only FUNCTION imports (kind 0) are judged — a threaded
+/// build's `env.memory` is supplied by the loader, not the shim.
 ///
-/// Three definition forms count, because JS has three and a library may use any:
+/// Three JS definition forms count because a shim or library bridge may use any of them:
 /// `name(…) {` (method shorthand), `name:` (property), and `name =` (assignment, as in
-/// `ns.ws_yield = function () {…}`). The assignment form was missing, and the omission was
-/// not cosmetic — it REJECTED a program whose library bridge did provide the handler, with
-/// a message telling the author to add the very handler they had already written
-/// (loft#681, `web`'s `[wasm.bridge] host_js`).
+/// `ns.ws_yield = function () {…}` in a `[wasm.bridge] host_js` file; loft#681).
 ///
 /// The asymmetry of the two errors decides how strict to be. Failing to recognise a
-/// definition BLOCKS a program that would have run; recognising one too eagerly lets a
-/// genuinely missing import through to the `LinkError` this check exists to pre-empt —
-/// the status quo before it existed. So when the two are in tension, prefer to admit: a
-/// false accept costs the diagnostic, a false reject costs the build.
+/// definition blocks a program that can run; recognising one too eagerly lets a
+/// genuinely missing import through to the runtime `LinkError`. When the two are in
+/// tension, prefer to admit: a false accept costs the diagnostic, a false reject costs the
+/// build.
 pub(crate) fn missing_host_imports(wasm: &[u8], provided_js: &str) -> Vec<String> {
     let Some(imports) = html_wasm_imports(wasm) else {
         return Vec::new();
@@ -498,7 +487,7 @@ pub(crate) fn project_root_for(dir: &std::path::Path) -> String {
     with_trailing_sep(dir)
 }
 
-/// P254 — cache-poisoning defense.  Returns true when a cached
+/// Cache-poisoning defense: returns `true` when a cached
 /// native binary at `path` is safe to execute under the current
 /// uid.  All platforms reject symlinks (a symlink lets an attacker
 /// redirect execution to anything they can name).  On Unix we
@@ -533,20 +522,18 @@ pub(crate) fn cache_safe_to_execute(path: &std::path::Path) -> bool {
     crate::platform::is_private_to_owner(&lmd, true)
 }
 
-/// P254 — set the cache directory's mode to `0o700` on Unix.
+/// Set the cache directory's mode to `0o700` on Unix.
 /// No-op on non-Unix (NTFS / ReFS use ACLs that the parent
 /// directory already restricts; the symlink check still applies).
 /// Called both immediately after `create_dir_all` and before any
-/// cache write to repair pre-existing cache directories left over
-/// from earlier loft versions.
+/// cache write to tighten existing cache directories.
 pub(crate) fn tighten_cache_dir(dir: &std::path::Path) {
     let _ = crate::platform::set_permission_bits(dir, 0o700);
 }
 
-/// P254 — set a freshly written cache binary's mode to `0o700`
+/// Set a freshly written cache binary's mode to `0o700`
 /// on Unix (rwx for owner, nothing for group/other).  Called
-/// after `std::fs::copy(&binary, &cached_binary)`.  No-op on
-/// non-Unix.
+/// after copying the built binary.  No-op on non-Unix.
 pub(crate) fn tighten_cache_binary(path: &std::path::Path) {
     let _ = crate::platform::set_permission_bits(path, 0o700);
 }
@@ -557,12 +544,9 @@ pub(crate) fn tighten_cache_binary(path: &std::path::Path) {
 /// on, and it must be ATOMIC.  A plain `fs::copy` onto the destination truncates it in
 /// place and then streams the whole binary, and for that entire window a concurrent
 /// reader sees a path that EXISTS and passes [`cache_safe_to_execute`] — which checks
-/// symlink, owner and mode but never SIZE.  The loser exec'd a 0-byte-and-growing ELF
-/// and died with no stdout and no stderr, which is a red gate whose only evidence is an
-/// empty output block.  Nor does the mode check save it: once the entry exists at 0700,
-/// a later copy truncates it while the mode stays 0700.
+/// symlink, owner and mode but never SIZE.
 ///
-/// So stage under a private per-process name in the SAME directory (a rename cannot
+/// Stage under a private per-process name in the SAME directory (a rename cannot
 /// cross a filesystem), tighten the mode while the file is still invisible under its
 /// final name, then rename.  POSIX rename is atomic, and a process already exec'ing the
 /// previous inode keeps it — which is why the test for this is that the destination's
@@ -578,7 +562,7 @@ pub(crate) fn publish_cached_binary(
     // The leading `.` keeps a staged file out of the sweep's `native-` prefix.
     let staged = cache_dir.join(format!(".{leaf}.{}.tmp", std::process::id()));
     if crate::file_access::copy(built, &staged).is_ok() {
-        // P254 — tighten BEFORE the rename, so the binary is never reachable
+        // Tighten before the rename, so the binary is never reachable
         // under its final name with a wider mode.
         tighten_cache_binary(&staged);
         if crate::file_access::rename(&staged, cached_binary).is_err() {
@@ -662,24 +646,15 @@ pub(crate) fn sweep_cached_binaries(
 }
 
 /// Whether the host-native backend links `#native` packages by C-ABI (their
-/// cdylib `.so`) instead of as Rust rlibs — see NATIVE_ARTIFACT_IDENTITY.md § Resolution: separate
+/// cdylib) instead of as Rust rlibs — see NATIVE_ARTIFACT_IDENTITY.md § Resolution: separate
 /// the API id from the Rust part.  Both the codegen (`Output::native_cabi`) and
-/// the linker flags below read this, so they always agree on a given host.
+/// the linker flags read this, so they always agree on a given host.
 ///
-/// @PLN26 phase 4 — the C-ABI path (import-library linking + DLL staged beside
-/// the binary on Windows, an RPATH'd `.so` elsewhere) is now the default on
-/// EVERY host.  Windows was the last holdout; its arm was verified green in the
-/// focused CI (`win-cdylib.yml` job `win-cdylib-cabi`, `LOFT_NATIVE_CABI=1`,
-/// `native_crate_package_links_and_runs_via_cabi` PASS on `windows-latest`)
-/// before this flip.  `LOFT_NATIVE_CABI=0` remains an escape hatch that forces
-/// the legacy rlib link on any host should the C-ABI path regress; `=1` is now a
-/// no-op (it already matches the default).
+/// Dynamic C-ABI linking is the default on every host.  Precedence (strongest
+/// first): `--static` / `--dynamic` CLI flags, the program's `#link` directive,
+/// and `LOFT_NATIVE_CABI=0` (which selects static rlib linking).
 #[must_use]
 pub(crate) fn native_cabi_enabled() -> bool {
-    // The C-ABI path is the default on every host.  A STATIC link — each native package's
-    // rlib linked INTO the binary as `extern crate`, one file with nothing to ship beside it —
-    // is chosen by, strongest first: `--static` / `--dynamic`, the program's `#link`
-    // directive, `LOFT_NATIVE_CABI=0` (the old escape hatch).
     match LINK.load(std::sync::atomic::Ordering::Relaxed) {
         LINK_STATIC => false,
         LINK_DYNAMIC => true,
@@ -687,8 +662,8 @@ pub(crate) fn native_cabi_enabled() -> bool {
     }
 }
 
-/// @PLN195 — the directories of the package libraries this program links, as the build
-/// resolved them, for a program the driver runs where it was built: they reach it through
+/// Directories of the package libraries this program links, as resolved by the build,
+/// for a program the driver runs where it was built: they reach it through
 /// `LOFT_LIB_PATH` (ahead of any the user set), never through a path written into the
 /// binary.  `None` when the program binds nothing itself.
 pub(crate) fn lib_path_env(data: &crate::data::Data) -> Option<std::ffi::OsString> {
@@ -713,7 +688,7 @@ pub(crate) fn lib_path_env(data: &crate::data::Data) -> Option<std::ffi::OsStrin
 
 /// Every library file the program needs beside it at run time, resolved the way the link
 /// resolved it: each native package's library under a dynamic link (`resolve_native_lib`),
-/// and each C library a package ships itself (@PLN197) — under a static link only the ones
+/// and each C library a package ships itself — under a static link only the ones
 /// that have no static archive to link into the binary.
 fn package_libraries(data: &crate::data::Data) -> Vec<std::path::PathBuf> {
     package_libraries_by_package(data)
@@ -761,8 +736,8 @@ fn package_libraries_by_package(
     out
 }
 
-/// @PLN195 — `--out <dir>` / `loft build native`: the program `built`, named `name`, and
-/// every library file it links, side by side in `dir` — a directory that runs wherever it is
+/// `--out <dir>` / `loft build native`: write the compiled binary `built` (named `name`) and
+/// every library file it links side by side in `dir` — a directory that runs wherever it is
 /// copied, since the binary looks for its libraries beside itself and names no directory of
 /// the machine that built it.  A static link writes the binary alone.
 pub(crate) fn write_dist(
@@ -948,15 +923,10 @@ pub(crate) fn explain_windows_startup_failure(
     );
 }
 
-/// @PLN24 — the `[c]` half of [`stage_native_dlls`]: a C library that ships
-/// BESIDE its package has the same run-time problem as a native-package cdylib,
-/// and had none of the answer.
-///
-/// The link succeeds (the import library is right there), and then the binary
-/// dies before `main` with `STATUS_DLL_NOT_FOUND` — writing nothing at all, so
-/// the failure presents as an empty stdout and an empty stderr. Windows has no
-/// RPATH to fall back on, which is exactly why `add_c_library_flags` stopped
-/// emitting one there.
+/// The `[c]` counterpart of [`stage_native_dlls`]: copy any C library shipped
+/// beside its package next to the Windows executable so the loader resolves it
+/// at startup instead of aborting before `main` with `STATUS_DLL_NOT_FOUND`
+/// (Windows has no RPATH).
 ///
 /// Only libraries that are really PRESENT beside the package are copied:
 /// `existing_lib_beside` answers `None` for a bare soname like
@@ -985,7 +955,7 @@ fn stage_c_library_dlls(exe_dir: &std::path::Path, data: &crate::data::Data) {
 /// Stage, beside a just-built Windows binary, every C library that ships beside its package
 /// ([`stage_c_library_dlls`]): Windows has no RPATH, and the loader finds a DLL beside the
 /// `.exe` or on `PATH`.  A native package's own library needs no staging — the program binds
-/// it itself (@PLN195, `loft::native_bind`).  No-op off Windows.
+/// it itself (`loft::native_bind`).  No-op off Windows.
 pub(crate) fn stage_native_dlls(exe_dir: &std::path::Path, data: &crate::data::Data) {
     if !crate::platform::stages_dlls_beside_binary() {
         return;

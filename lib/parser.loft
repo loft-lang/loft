@@ -646,7 +646,7 @@ fn do_operators(self: Parser) -> boolean {
     // (loft#1092).
     self.lexer.matches(o.op);
     if !self.single_part() {
-      // `x = ;` used to parse cleanly: a missing operand read as nothing at all.
+      // Missing right-hand operand (e.g. `x = ;`) is a syntax error.
       self.log.error("Expected a value after {o.op}{self.lexer.at()}");
       do# break;
     }
@@ -659,9 +659,8 @@ fn do_operators(self: Parser) -> boolean {
 // <single_part> ::= [ '-' | '!' ] ( <list> | <if_statement> | <match> | <lambda> | <object> | <block> | '(' <expression> ')' | <id> | <value> ) <suffixes>
 
 // A compound value — a vector, `if`, `match`, a lambda, a struct literal or a block — is an operand
-// like any other: `y = match x {{ … }}` and `g = |x| {{ x }}` put it on the right of an
-// operator, where only a plain operand used to be read (loft#1800).  An operand that is
-// none of these is reported rather than read as nothing.
+// like any other, so `y = match x {{ … }}` and `g = |x| {{ x }}` parse on the right-hand side of
+// an operator (loft#1800).  An operand that is none of these is reported as an error.
 fn single_part(self: Parser) -> boolean {
   prefixed = self.lexer.matches("-") || self.lexer.matches("!");
   if self.list()
@@ -858,10 +857,9 @@ fn key_fields(self: Parser, flds: &vector<text>) -> text {
 }
 
 fn type_def(self: Parser, define: boolean) -> u16 {
-  // A TUPLE type `(integer, text?)` and a FUNCTION type `fn(integer) -> text` are types
-  // too; this parser used to stop at their `(` and answer 0 errors for the whole rest of
-  // the file (loft#1800).  They are read, not resolved: this parser answers whether the
-  // source is well formed.
+  // Tuple types `(integer, text?)` and function types `fn(integer) -> text` are
+  // parsed syntactically here without type resolution (loft#1800): this parser
+  // checks whether the source is well-formed.
   if self.lexer.test("(") || self.lexer.test("fn") {
     is_fn = self.lexer.matches("fn");
     self.expect("(");

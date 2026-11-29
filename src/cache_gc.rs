@@ -395,9 +395,8 @@ pub fn prune(area: &Area) -> (u64, u64) {
     (items, bytes)
 }
 
-/// Everything in the area, dead or not — `loft cache prune --all`, the implemented
-/// form of the `rm -rf` the docs used to prescribe. Scoped to what this module
-/// surveyed, so it cannot reach a package's sources.
+/// Remove everything in the area, dead or live (`loft cache prune --all`). Scoped to
+/// what this module surveyed, so it cannot reach a package's sources.
 #[must_use]
 pub fn prune_all(area: &Area) -> (u64, u64) {
     if area.name != "build-cache" {
@@ -450,9 +449,8 @@ mod tests {
     }
 
     /// A tree stamped with the running key stays; one stamped with anything else goes.
-    /// That is the whole of the exact half, and both directions matter — a sweep that
-    /// keeps everything is useless and one that takes the live generation costs the
-    /// full cold rebuild the workaround was criticised for.
+    /// Both directions matter: a sweep that keeps everything reclaims no space, and one
+    /// that drops the live generation forces a full cold rebuild.
     #[test]
     fn build_cache_drops_only_the_generations_this_loft_cannot_select() {
         let root = tmp("bc");

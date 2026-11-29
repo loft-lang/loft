@@ -1,27 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN6 phase 3 MVP — pure-OpenGL projector view (basis for the beamer).
+// Pure-OpenGL audience projector view.
 //
-// Connects through the ENGINE-HOST CONNECTOR (@PLN18 — `run_client`, the
-// same kernel the server runs on: auto-hello, keepalives, and the UDP fast
-// path negotiated invisibly) to the audience server — preferably the kernel
-// port (server_kernel.loft) — receives every `4:x,y,color` delta the server
-// broadcasts, and renders the painted hexes live in a desktop GL window.
-// The render loop IS the connector's tick: one `on_tick` = one frame
+// Connects through the engine-host connector (`run_client`: auto-hello,
+// keepalives, and invisible UDP fast-path negotiation) to the audience server
+// (`server_kernel.loft`), receives every `4:x,y,color` delta broadcast, and
+// renders the 3D crystal + painted hexes live in a desktop GL window.
+// The render loop is the connector's tick: one `on_tick` = one frame
 // (poll window events, rebuild dirty VBOs, draw, swap); deltas arrive
 // through `on_event` between frames.  Closing the window calls
-// `client_stop()` — the loop belongs to the connector, the exit decision
-// to the script.  Cross-closure mutable state lives in the `Proj` record
-// (the #314 struct-world idiom).
-//
-// MVP scope:
-//   - Single OpenGL window, 1280x800.
-//   - Flat 2D pointy-top hex grid (no 3D crystal mesh yet).
-//   - 9-colour palette matching doc/audience-demo/index.html.
-//   - No auto-camera, no input — pure passive viewer.
-//   - Hardcoded server URL.  Future projector adds CLI flags + auto-
-//     camera + 3D crystal mesh per `03-projector-view.md`.
+// `client_stop()`.  Cross-closure mutable state lives in `Proj` (#314).
 //
 // Run:
 //   # Terminal A — start the kernel server.
@@ -29,9 +18,6 @@
 //
 //   # Terminal B — start the projector.
 //   ./target/release/loft --no-warnings --lib lib/ tools/audience-demo/projector.loft
-//
-//   # Now any seed/clear event hitting the server appears as a coloured
-//   # hex in the projector window within a frame.
 
 use graphics::*;
 use math::*;
@@ -47,15 +33,15 @@ WIN_W = 1280;
 WIN_H = 800;
 
 // Default server port (the audience servers listen on 18083).  The host
-// comes from engine_host::default_host() (LOFT_HOST overrides), and
-// LOFT_PROJ_SERVER still accepts the legacy ws:// URL form.
+// comes from engine_host::default_host() (LOFT_HOST overrides), or from
+// LOFT_PROJ_SERVER (`ws://host:port/ws`, `host:port`, or `host`).
 SERVER_PORT = 18083;
 
 // One connector tick = one frame; vsync inside gl_swap_buffers dominates
 // when enabled, this caps the cadence when it is not (~60 fps).
 FRAME_US = 16667;
 
-// ── Helpers — leaves first (per @P281: pass-1 fn return-type inference) ─────
+// ── Helpers — leaves first ──────────────────────────────────────────────────
 
 // One cell in the world.  Hash key is the formatted "x,y" — same key
 // scheme as the server side so a `4:x,y,c` delta updates the right
@@ -65,10 +51,9 @@ struct Cell {
   x:           integer, // offset coord (matches phone client)
   y:           integer,
   color:       integer, // 1..9 (palette index; 0 means deleted)
-  paint_tick:  integer, // monotonic per-paint counter for ORDER —
-                                 // used to build the CellSnap in placement
-                                 // order so audience_crystal's centre-vs-
-                                 // supporter rules see the right first-paint.
+  paint_tick:  integer, // monotonic per-paint counter — orders CellSnap
+                                 // entries by placement so audience_crystal's
+                                 // centre-vs-supporter rules see first-paint.
   birth_frame: integer, // render-frame number when the cell was
                                  // painted.  Drives the GPU growth shader
                                  // (the crystal blooms from this cell's
@@ -83,8 +68,6 @@ fn cell_key(x: integer, y: integer) -> text {
 }
 
 // Parse the "x,y,c" payload of a `4:` delta into three integers.
-// Returns a tuple via expression-form (early-returning a tuple trips
-// the typer — same workaround used in server.loft).
 fn parse_xyc(payload: text) -> (integer, integer, integer) {
   i = payload.find(",");
   if i == null {
@@ -261,8 +244,7 @@ fn snapshot_cells(world: World) -> Snapshot {
     buf.colors += [cell.color];
     buf.births += [cell.birth_frame];
   }
-  // In-place bubble sort by paint_tick ascending (n is small, and
-  // see @P292 for why we avoid vector-reassign-from-loop-local).
+  // In-place bubble sort by paint_tick ascending.
   n = len(buf.ticks);
   for sc_pass in 0..n {
     for sc_j in 0..(n - 1) {
@@ -690,10 +672,9 @@ fn cam_step(cam: AutoCam, tick: integer) {
   }
 }
 
-// Apply a single incoming text frame to the world.  Format inherited
-// from server.loft: `<msg_id>:<payload>`.  We only care about msg 4
-// (world delta).  msg 5 (active-player signal) is ignored in the MVP
-// — phase 0.8 (jump-to-active) is desktop UI, not projector spectacle.
+// Apply a single incoming `<msg_id>:<payload>` text frame to the world.
+// Consumes msg 4 (world delta); msg 5 (active-player hint) is ignored on
+// the passive projector view.
 fn apply_frame(world: World, cryst: &CrystalIncr, crystal_births: &vector<single>,
                cam: AutoCam, tick: integer, frame: text) {
   colon = frame.find(":");
@@ -774,8 +755,8 @@ struct Proj {
   crystal_births:     vector<single>,
 }
 
-// Accept the legacy LOFT_PROJ_SERVER forms — "ws://host:port/ws",
-// "host:port", or bare "host" — and yield the host half.
+// Parse LOFT_PROJ_SERVER ("ws://host:port/ws", "host:port", or bare "host")
+// and return the host half.
 fn server_host(url: text, fallback: text) -> text {
   if url == "" { return fallback; }
   rest = if url.starts_with("ws://") { url[5..] } else { url };
@@ -847,8 +828,8 @@ fn main() {
     else { println("projector: QR overlay from {qr_path}"); }
   }
 
-  // Server address: LOFT_PROJ_SERVER overrides (legacy ws:// URLs still
-  // accepted); the default host honours LOFT_HOST via default_host().
+  // Server address: LOFT_PROJ_SERVER overrides (`ws://` URLs, `host:port`,
+  // or `host`); default host honours LOFT_HOST via default_host().
   server_url = env_variable("LOFT_PROJ_SERVER");
   host = server_host(server_url, engine_host::default_host());
   port = server_port(server_url, SERVER_PORT);

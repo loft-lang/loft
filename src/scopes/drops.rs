@@ -261,15 +261,13 @@ impl Scopes<'_> {
     /// `@FR-L-CapOwn` for a collection captured by a record built in a LOOP: the statements
     /// that detach the frame's backing from the store the record just adopted (loft#1610).
     ///
-    /// A loop-body vector's backing (`__vdb_N`) is minted once, at the function's head, and
-    /// refilled on every pass.  A record that ADOPTS the capture takes that store over, so from
-    /// the build on the store is the record's and the backing no longer names anything the
-    /// frame owns.  Left naming it, the next pass's literal cleared and refilled the store the
-    /// previous pass's record still held, which then released the NEW pass's elements, and the
-    /// frame released the last pass's again.  Set to the sentinel, the next literal mints a
-    /// fresh store and every frame release of the backing finds nothing.  A record that BORROWS
-    /// (one confined to the pass, `CaptureBuilds::pass_confined`) leaves the store the frame's,
-    /// and is not named by [`owning_record_locals`].
+    /// A loop-body vector's backing (`__vdb_N`) is minted once at the function's head and
+    /// refilled on every pass.  When a closure record adopts the capture, ownership of that
+    /// store moves to the record; detaching `__vdb_N` to the null sentinel ensures the next
+    /// iteration's literal mints a fresh store rather than clearing the adopted one, and
+    /// makes the frame's exit release of `__vdb_N` a no-op.  A pass-confined record that
+    /// borrows (`CaptureBuilds::pass_confined`) leaves the store with the frame and is
+    /// excluded by [`owning_record_locals`].
     pub(super) fn adopted_backing_detach(
         &self,
         stmt: &Value,
@@ -599,7 +597,7 @@ impl Scopes<'_> {
     }
 }
 
-/// @PLN125 arc B — the scope-end hook `v`'s type declares, as a call on `v`.
+/// Scope-end hook declared by `v`'s type, emitted as a call on `v`.
 ///
 /// > **A drop runs exactly where the value's own `OpFree*` runs — the same binding, the
 /// > same scope exit, the same early-exit paths — and never anywhere else.**

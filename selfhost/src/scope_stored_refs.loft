@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the parts of `src/scopes/stored_refs.rs` (`@FR-H-RefHome`) the scope pass runs on the
+// The parts of `src/scopes/stored_refs.rs` (`@FR-H-RefHome`) the scope pass runs on the
 // settled body: `insert_evacuations` and `keep_placed_results`.  The analysis itself
 // (`stored_reference_homes`) is the parser's, which leaves its facts in the image
 // (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).
@@ -162,7 +162,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
           before += [ir::NdCall { def_nr: ops.evacuate, args: [ir::NdVar { n: mine[m]! }, ir::NdInt { n: mine[m + 1]! }, ir::NdVar { n: mine[m + 2]! }, ir::NdInt { n: mine[m + 3]! }] }];
           m += 4;
         }
-        // loft#2597 — the owner's `OpDrop` just before this free runs only where no holder took
+        // loft#2597 — guard the owner's preceding `OpDrop` so it runs only where no holder took
         // the record.
         if len(mine) > 0 && i > 0 && drops_var(operators[i - 1]!, owner, ops.drops) {
           stmt = operators[i - 1]!;

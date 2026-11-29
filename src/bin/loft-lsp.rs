@@ -4,12 +4,10 @@
 //
 // loft-lsp — the loft Language Server (LSP over JSON-RPC / stdio).
 //
-// @PLN63 S1 transport + S3 diagnostics.  The read-dispatch loop handles the
-// `initialize` / `shutdown` / `exit` lifecycle (S1) and the document lifecycle
-// (`didOpen` / `didChange` / `didClose`); on each edit it re-parses the buffer
-// with a fresh stdlib-loaded parser (`loft::lsp::diagnose`) and pushes
-// `textDocument/publishDiagnostics` so the editor shows squiggles live.  The
-// later providers (outline / hover / definition, S4-S6) hang off this same loop.
+// The read-dispatch loop handles the `initialize` / `shutdown` / `exit` lifecycle
+// and the document lifecycle (`didOpen` / `didChange` / `didClose`); on each edit
+// it re-parses the buffer with a fresh stdlib-loaded parser (`loft::lsp::diagnose`)
+// and pushes `textDocument/publishDiagnostics` so the editor shows squiggles live.
 //
 // The compiler coupling lives in the library (`loft::lsp`), so this binary owns
 // only the wire protocol + deployment concerns (locating the stdlib).
@@ -20,7 +18,7 @@
 // Protocol channel discipline: stdout carries ONLY framed JSON-RPC; anything
 // else (logging) must go to stderr, or the transport corrupts.
 
-// @PLN184 A1: compiler code reaches the file system only through `file_access` (clippy.toml).
+// Compiler code reaches the file system only through `file_access` (clippy.toml).
 #![warn(clippy::disallowed_methods, clippy::disallowed_types)]
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -30,19 +28,16 @@ use std::path::{Path, PathBuf};
 use loft::diagnostics::{DiagEntry, Level};
 use loft::json::{self, Parsed};
 
-/// @PLN131 — where a diagnostic code's documentation lives, as the `codeDescription` link
+/// Where a diagnostic code's documentation lives, as the `codeDescription` link
 /// an editor renders on the code itself.
 ///
 /// The GitHub blob URL rather than the docs site: `loft-lang.org/loft/` publishes
 /// `doc/*.html` (the generated stdlib reference) and has no diagnostics page, so pointing
-/// there would open onto something real but unrelated — which is the weaker half of a door
-/// onto nothing.
+/// there would open onto something real but unrelated.
 ///
-/// It targets `main`, and `DIAGNOSTICS.md` is not on `main` until this work merges — so the
-/// link 404s from a branch build and resolves from a release. That is the right coupling
-/// rather than a hazard: a user reaches this binary through a release cut from `main`, which
-/// is the same commit that carries the file. `the_code_links_to_an_anchor_that_exists` pins
-/// the `#the-codes` anchor against the local copy, which is the half that can rot silently.
+/// Targets `main` so a release binary links to the published `DIAGNOSTICS.md#the-codes`
+/// table; `the_code_links_to_an_anchor_that_exists` pins the `#the-codes` anchor against
+/// the local copy.
 ///
 /// One URL for every code — the table is in-page searchable, which is what a
 /// self-describing SLUG is for.
@@ -181,8 +176,8 @@ fn main() {
                 );
             }
             ("textDocument/inlayHint", Some(id)) => {
-                // S7 (@PLN115): inferred-type hints at assignment-local declarations,
-                // positioned via the resolution index (the substrate E was blocked on).
+                // Inferred-type hints at assignment-local declarations,
+                // positioned via the resolution index.
                 let hints = text_document_uri(&msg)
                     .and_then(|uri| documents.get(&uri))
                     .map(|text| {
@@ -289,10 +284,10 @@ fn main() {
                 let locations = match req {
                     Some((uri, text, line, ch)) => {
                         let file = uri_to_path(&uri);
-                        // S4 (@PLN115): an assignment-local resolves to its EXACT binding
+                        // An assignment-local resolves to its EXACT binding
                         // occurrences via the resolution index — a same-named field access
                         // (`p.x` vs local `x`) is excluded, which the name-scan can't do.
-                        // Params / loop binders / globals return None → the F-v1 path.
+                        // Params / loop binders / globals return None and use the workspace scan.
                         if let Some(refs) = loft::lsp::local_binding_refs(
                             &text,
                             &stdlib_dir,
@@ -311,7 +306,7 @@ fn main() {
                             &open_overlays(&documents),
                             &stdlib_dir,
                         ) {
-                            // @PLN115: a METHOD resolves to its exact receiver-typed
+                            // A METHOD resolves to its exact receiver-typed
                             // occurrences across the workspace (`text.len`, not every
                             // `len`) — keyed on the stable mangled method name.
                             let len = loft::lsp::identifier_at(&text, line + 1, ch + 1)
@@ -391,7 +386,7 @@ fn main() {
                 let location = text_document_position(&msg)
                     .and_then(|(uri, line, ch)| {
                         let text = documents.get(&uri)?;
-                        // @PLN115: index-first (resolves locals / methods / fields
+                        // Index-first (resolves locals / methods / fields
                         // by position), then the name-based fallback.
                         let h = loft::lsp::resolve_at(text, &stdlib_dir, line + 1, ch + 1)
                             .or_else(|| {
@@ -409,7 +404,7 @@ fn main() {
                 send(&stdout, &response(id, location));
             }
             ("workspace/executeCommand", Some(id)) => {
-                // @PLN183 P3 — `loft.overview`: write the overview site and ask the editor to
+                // `loft.overview`: write the overview site and ask the editor to
                 // open it (a type's own page when the action was invoked on a type name).
                 match execute_overview(&msg, &documents, &stdlib_dir) {
                     Some(Ok(page)) => {
@@ -430,8 +425,8 @@ fn main() {
                 std::process::exit(i32::from(!shutdown_requested));
             }
             ("", Some(_)) => {
-                // A REPLY from the client to a request this server sent (`window/showDocument`,
-                // @PLN183): it has an `id` and no `method`, and it must not be answered — an
+                // A REPLY from the client to a request this server sent (`window/showDocument`):
+                // it has an `id` and no `method`, and it must not be answered — an
                 // error response to a response is a protocol violation.
             }
             (_, Some(id)) => {
@@ -481,23 +476,16 @@ fn lsp_diagnostic(e: &DiagEntry, text: &str, uri: &str) -> Parsed {
     ];
     if let Some(code) = e.code {
         fields.push(("code", Parsed::Str(code.into())));
-        // @PLN131 — the DOOR, as a link the editor renders on the code itself (LSP 3.16
-        // `codeDescription`). The concept handle was CLI text until now; here it is one
-        // click. Every code has a row in that table, and `every_pinned_code_is_documented`
-        // is what keeps that true, so this cannot become the dead door the plan refuses.
+        // Link rendered by the editor on the diagnostic code (LSP 3.16 `codeDescription`).
+        // `every_pinned_code_is_documented` verifies that every code has a row in the table.
         fields.push((
             "codeDescription",
             obj(vec![("href", Parsed::Str(DIAGNOSTIC_DOC_URL.into()))]),
         ));
     }
-    // @PLN131 — every fix as `relatedInformation`, which is where an editor shows detail
-    // that is not itself a problem.
-    //
-    // This is the half the code-action path CANNOT carry: a quick-fix needs an `edit`, and
-    // 57 of 62 fixes have none — they name a rewrite the compiler cannot place. Without
-    // this the editor shows a message that (since the prose trim) deliberately no longer
-    // says what to write, and the cure lives only in the CLI. The condition rides along for
-    // the same reason it does everywhere else: it is what a reader affirms.
+    // Emit every fix as `relatedInformation` so the editor displays rewrite advice even
+    // when a fix carries no placeable `edit` span (which `codeAction` quick-fixes require).
+    // The precondition is included whenever present so the author sees what the fix assumes.
     if !e.fixes.is_empty() {
         let related: Vec<Parsed> = e
             .fixes
@@ -508,7 +496,7 @@ fn lsp_diagnostic(e: &DiagEntry, text: &str, uri: &str) -> Parsed {
                     let _ = write!(msg, " — only if {c}");
                 }
                 let _ = write!(msg, "  [{} · {}]", f.concept, f.concept_ref);
-                // @PLN183 P4 — the concept's catalogue entry, as an address the editor links.
+                // Append the concept's catalogue page address for the editor to link.
                 if let Some(entry) = loft::doc_catalogue::by_tag(f.concept_ref) {
                     let _ = write!(msg, " {}", entry.page());
                 }
@@ -526,13 +514,10 @@ fn lsp_diagnostic(e: &DiagEntry, text: &str, uri: &str) -> Parsed {
             .collect();
         fields.push(("relatedInformation", Parsed::Array(related)));
     }
-    // Round-trip the structured suggestion on the diagnostic's `data` — the
-    // editor echoes it back in a `codeAction` request, so the quick-fix needs no
-    // re-parse (step A→B).
-    // @PLN131 step 4 — the same round-trip for FIXES. Each carries its own span, so a
-    // quick-fix edits where the rewrite belongs rather than where the squiggle is: the two
-    // differ (a cast is reported past the statement terminator and inserts its `?` at the
-    // type's end), and using the diagnostic's range would write to the wrong place.
+    // Round-trip the structured suggestion and structured fixes on the diagnostic's `data` —
+    // the editor echoes it back in a `codeAction` request, so quick-fixes need no re-parse.
+    // Each fix carries its own span so quick-fixes edit where the rewrite belongs rather
+    // than at the diagnostic squiggle's position (which may trail the token).
     //
     // The `condition` rides along so the editor can show what a click AFFIRMS. That is the
     // whole of the interactive tier rule: a conditional fix is clickable — the click is the
@@ -673,7 +658,7 @@ fn completion_item(c: &loft::lsp::Completion) -> Parsed {
 }
 
 /// The same item with the document it came from, so `completionItem/resolve` can answer its
-/// documentation (@PLN183 P4) without the list paying for every item's lookup.
+/// documentation without the list paying for every item's lookup.
 fn completion_item_in(c: &loft::lsp::Completion, uri: &str) -> Parsed {
     let mut item = completion_item(c);
     if let Parsed::Object(entries) = &mut item {
@@ -733,11 +718,8 @@ fn code_actions(
     if let Some(Parsed::Array(diags)) =
         obj_get(params, "context").and_then(|c| obj_get(c, "diagnostics"))
     {
-        // The legacy `data.suggestion` quickfix, ONLY where the diagnostic carries no
-        // structured fix. Every `suggest_last` site now also emits a `Fix` (@PLN131's
-        // did-you-mean arc), and offering both put the same rename in the list twice under
-        // two different titles. `fixes` wins because it is the one that carries a tier, a
-        // concept and a door — `suggestion` is a replacement token and nothing else.
+        // Offer the token-only `data.suggestion` quickfix only when the diagnostic carries no
+        // structured `fixes` entry, avoiding duplicate renames when a site populates both.
         actions.extend(
             diags
                 .iter()
@@ -749,10 +731,10 @@ fn code_actions(
                 })
                 .filter_map(|d| quickfix_from_diagnostic(d, &uri)),
         );
-        // @PLN131 step 4 — one quick-fix per spelled fix, both tiers.
+        // One quick-fix per spelled fix, both tiers.
         actions.extend(diags.iter().flat_map(|d| fix_actions(d, &uri)));
     }
-    // @PLN131 — one `source.fixAll` over everything mechanical AND verified in the buffer.
+    // One `source.fixAll` over every mechanical, verified fix in the buffer.
     if let Some(text) = documents.get(&uri)
         && let Some(action) = fix_all_action(&uri, text, stdlib_dir)
     {
@@ -768,7 +750,7 @@ fn code_actions(
     {
         actions.push(action);
     }
-    // @PLN183 P3 — "what can I use here?", at any position: a command, not an edit, so the
+    // "What can I use here?", at any position: a command, not an edit, so the
     // client runs it through `workspace/executeCommand` and the server opens the overview.
     if wants_kind(params, OVERVIEW_KIND) {
         let start = obj_get(params, "range").and_then(|r| obj_get(r, "start"));
@@ -969,9 +951,9 @@ fn quickfix_from_diagnostic(d: &Parsed, uri: &str) -> Option<Parsed> {
     ]))
 }
 
-/// @PLN131 step 4 — the quick-fixes a diagnostic's `data.fixes` carries.
+/// The quick-fixes a diagnostic's `data.fixes` carries.
 ///
-/// Both tiers are offered, which is the plan's rule and not an oversight: a conditional fix
+/// Both tiers are offered: a conditional fix
 /// is one click for a veteran, because the click IS the affirmation. What makes that safe is
 /// that the condition is in the title they read before clicking, so the thing being affirmed
 /// cannot be missed. `isPreferred` is reserved for mechanical fixes — an editor may apply a
@@ -1006,7 +988,7 @@ fn fix_actions(d: &Parsed, uri: &str) -> Vec<Parsed> {
         .collect()
 }
 
-/// @PLN131 — the `source.fixAll` action: every mechanical, verified fix in one edit.
+/// The `source.fixAll` action: every mechanical, verified fix in one edit.
 ///
 /// It delegates to `fix_apply::apply_fixes`, the same function behind `loft fix --apply`, so
 /// the editor and the CLI cannot drift — an editor that applied a different set would be a
@@ -1226,7 +1208,7 @@ fn doc_end(text: &str) -> (u32, u32) {
 }
 
 /// The hover at a position: the symbol there (`hover_result`), and the language construct
-/// there from the feature catalogue (@PLN183 P4) — the construct alone where no symbol answers
+/// there from the feature catalogue — the construct alone where no symbol answers
 /// (`??`, `match`, `v[1]`), under the symbol's own card for a type keyword (`integer`, `hash`).
 fn hover_with_construct(
     text: &str,
@@ -1235,7 +1217,7 @@ fn hover_with_construct(
     char0: u32,
     file: &str,
 ) -> Option<Parsed> {
-    // @PLN183 P5 — on a `use` line, the library's card: the version this project uses, what it
+    // On a `use` line, the library's card: the version this project uses, what it
     // is, and where its guide and API pages are.
     if let Some(card) = use_line_card(text, line0, char0, file) {
         return Some(obj(vec![("contents", markup(&card))]));
@@ -1256,7 +1238,7 @@ fn hover_with_construct(
     };
     let body = match (symbol, construct) {
         (Some(h), Some(c)) => format!("{}\n\n---\n\n{c}", hover_markdown(&h)),
-        // @PLN183 P4 — a library's item adds the library's card beneath its own.
+        // A library's item adds the library's card beneath its own.
         (Some(h), None) => match library_of(&h) {
             Some(card) => format!("{}\n\n---\n\n{card}", hover_markdown(&h)),
             None => hover_markdown(&h),
@@ -1314,8 +1296,8 @@ fn use_line_card(text: &str, line0: u32, char0: u32, file: &str) -> Option<Strin
 
 /// The hover body: the signature in a `loft` code fence, then the `///` doc.
 fn hover_markdown(h: &loft::lsp::Hover) -> String {
-    // @PLN183 — the one renderer's Markdown back-end, so a hover says what the web page and the
-    // REPL say (a worked-example citation is bookkeeping, not prose).
+    // Shared renderer's Markdown back-end, so a hover matches the web page and the
+    // REPL (a worked-example citation is bookkeeping, not prose).
     let doc = h.doc.join("\n");
     loft::doc_render::item_markdown(&loft::doc_render::Item {
         sig: &h.signature,
@@ -1387,7 +1369,7 @@ fn file_uri(abs: &Path) -> String {
 
 // ── tracker-tag integration (T1 hover / T2 documentLink) ─────────────────────
 /// The workspace root path from `initialize` params — `rootUri` (a `file://`
-/// uri) or the legacy `rootPath`.  Used to locate `<root>/index/`.
+/// URI) or fallback `rootPath`, for locating `<root>/index/`.
 fn initialize_root(msg: &Parsed) -> Option<String> {
     let params = obj_get(msg, "params")?;
     if let Some(uri) = obj_str(params, "rootUri") {
@@ -1477,7 +1459,7 @@ fn rename_edit(
     let text = documents.get(&uri).ok_or("document is not open")?;
     let old = loft::lsp::identifier_at(text, line + 1, ch + 1)
         .ok_or("the cursor is not on an identifier")?;
-    // S4 (@PLN115): an assignment-local renames its EXACT binding occurrences (a
+    // An assignment-local renames its EXACT binding occurrences (a
     // same-named field / method / global excluded) — no workspace index needed, as
     // a local lives in this buffer alone.  Params / loop binders / globals fall
     // through to the workspace name-based plan below.
@@ -1569,9 +1551,9 @@ fn ensure_tag_index(
         .flatten();
 }
 
-/// T3 — Warnings for buffer tags the scanner flagged as broken (a `@P`/`@PLAN`
-/// reference to no valid issue/plan, per the index's `broken` array).  Empty when
-/// the index is absent.  Folded into the diagnostics push on open/change.
+/// Warnings for tracker tags in the buffer that `index/tags.json` marks as broken
+/// (referencing no valid issue or plan).  Empty when the index is absent; folded into
+/// the diagnostics push on open/change.
 fn tag_diagnostics(text: &str, index: Option<&loft::lsp::TagIndex>) -> Vec<Parsed> {
     let Some(idx) = index else {
         return Vec::new();
@@ -1780,11 +1762,11 @@ fn initialize_result() -> Parsed {
                 Parsed::Array(vec![
                     Parsed::Str("quickfix".into()),
                     Parsed::Str("refactor.extract".into()),
-                    // @PLN131 — "fix all" over the MECHANICAL, VERIFIED fixes. Editors bind
+                    // "Fix all" over the MECHANICAL, VERIFIED fixes. Editors bind
                     // this to fix-on-save, so it runs unattended: exactly the lane a
                     // conditional fix is barred from.
                     Parsed::Str("source.fixAll".into()),
-                    // @PLN183 P3 — the overview ("loft: what can I use here?").
+                    // The overview ("loft: what can I use here?").
                     Parsed::Str(OVERVIEW_KIND.into()),
                 ]),
             )]),
@@ -1805,7 +1787,7 @@ fn initialize_result() -> Parsed {
                     "triggerCharacters",
                     Parsed::Array(vec![Parsed::Str(".".into()), Parsed::Str("@".into())]),
                 ),
-                // @PLN183 P4 — an item's documentation is asked for when it is shown.
+                // Item documentation is resolved lazily when an item is selected.
                 ("resolveProvider", Parsed::Bool(true)),
             ]),
         ),

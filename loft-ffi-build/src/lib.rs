@@ -3,7 +3,7 @@
 
 //! Build-script helper for loft native extension cdylibs.
 //!
-//! @PLAN12 — generates the cdylib's `loft_ffi::loft_register! { … }`
+//! Generates the cdylib's `loft_ffi::loft_register! { … }`
 //! symbol list from the library's co-located `#native` annotations, so
 //! the registration can never drift from the bindings the compiler
 //! sees.  Each library's `build.rs` is two lines:
@@ -70,9 +70,8 @@ pub fn generate_register_from_loft(loft_src_dir: &str) {
 
 /// Like [`generate_register_from_loft`], but ALSO emits a
 /// `loft_ffi::loft_register_bridges!` invocation registering each symbol's
-/// generated marshal bridge (`<symbol>__loft_bridge`) — the plan-25 FFI
-/// generated-dispatch path.  Use this from a `build.rs` whose `native/src`
-/// applies `#[loft_native]` to every exported fn.
+/// generated marshal bridge (`<symbol>__loft_bridge`).  Use this from a
+/// `build.rs` whose `native/src` applies `#[loft_native]` to every exported fn.
 ///
 /// Assumes the **clean binding** (bare `#native`, so the loft symbol equals
 /// the Rust fn name, and the bridge is `<symbol>__loft_bridge`).  A remapped

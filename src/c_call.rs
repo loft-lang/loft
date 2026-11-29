@@ -1,43 +1,33 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I74 — CDylib extension loader: the `#c` direct C-ABI caller (@PLN24 arc B).
+// @I74 — CDylib extension loader: the `#c` direct C-ABI caller.
 
-//! @PLN24 arc B — the interpreter's caller for a `#c` binding.
+//! The interpreter's caller for a `#c` binding.
 //!
-//! The `--native` backend (arc C) hands the declared signature to rustc, which
-//! emits a typed `extern "C"` and gets the ABI right by construction. The
-//! interpreter has no compiler at the call site, so it does what the plan's
-//! architecture probe validated: resolve the symbol, then call it through a
-//! **fixed set of per-arity trampolines** — `extern "C" fn(u64, …) -> u64` —
-//! with every integer-class argument collapsed into one `u64` slot.
+//! The `--native` backend hands the declared signature to rustc, which emits a
+//! typed `extern "C"` and gets the ABI right by construction. The interpreter
+//! has no compiler at the call site, so it resolves the symbol and calls it
+//! through a **fixed set of per-arity trampolines** — `extern "C" fn(u64, …) -> u64`
+//! (plus `f64` and `f32` return ladders) — with every integer-class argument
+//! collapsed into one `u64` slot.
 //!
-//! The probe (`tests/fixtures/c_abi/`) is what makes that sound, and it is also
-//! what bounds it:
+//! At the C ABI (`tests/fixtures/c_abi/`):
 //!
-//! - **Arguments cross correctly**, at every arity, including across the
+//! - **Arguments cross intact** at every arity, including across the
 //!   register/stack boundary. A `u64` slot carries an `int`, a `long`, a
-//!   pointer or a `char *` intact, because the callee reads the low bits it
-//!   wants.
-//! - **Returns do not.** A 32-bit C return leaves the upper half of the
+//!   pointer or a `char *` because the callee reads the low bits it wants
+//!   (with stack slots packed per parameter width on Apple AArch64; see
+//!   [`stack_image`]).
+//! - **Narrow returns do not.** A 32-bit C return leaves the upper half of the
 //!   register unspecified; on x86-64 it zero-extends, so `-1` read back as a
-//!   `u64` is 4294967295 — a plausible large positive, not a crash. Every
-//!   return here is therefore truncated to its **declared** width and
-//!   re-extended by [`narrow_return`]. That is the one place this file differs
-//!   from a naive transmute-and-call, and it is the whole reason the
-//!   declaration carries a signature.
+//!   `u64` is 4294967295. Every integer return is therefore truncated to its
+//!   **declared** width and re-extended by [`narrow_return`].
 //!
-//! The trampolines cover arity 0..=32. Beyond that the binding is refused
-//! rather than truncated — a wrong arity is silent (the probe called an arity-1
-//! symbol through an arity-3 trampoline and got the right answer), so nothing
-//! downstream would catch it.
-//!
-//! @PLN128 arc C — that ceiling is now the CONTRACT's, not this caller's. It was
-//! 12 and it bound the interpreter alone, so `--native` (which hands the
-//! signature to rustc and can emit any arity) bound shapes the interpreter
-//! refused, and a library could ship a binding only half of loft could call.
-//! The ladder was extended to 32 and `--native` is held to the same number:
-//! unifying by RAISING rather than narrowing, so nothing that compiled stopped
-//! compiling. See `c_signature::MAX_C_ARITY` and DESIGN_DECISIONS.md § @C106.
+//! The trampolines cover arity `0..=32` (`c_signature::MAX_C_ARITY`,
+//! DESIGN_DECISIONS.md § @C106), and both backends enforce that same ceiling
+//! so any `#c` binding that compiles on `--native` can also run in the
+//! interpreter. Beyond 32 C slots the binding is refused rather than truncated,
+//! because calling through the wrong arity has no runtime failure signal.
 
 #![cfg(feature = "native-extensions")]
 
@@ -55,12 +45,8 @@ use crate::c_signature::{CSignature, CType};
 ///
 /// The rung's function TYPE is derived from the same index list that supplies
 /// the arguments — `rung!(@ty $i)` maps each index to one `u64` — so the arity
-/// is written once per rung instead of twice.  It used to be spelled twice
-/// (`extern "C" fn(u64, u64, u64) -> u64, 0, 1, 2`), and a rung whose type and
-/// index list disagreed would have transmuted to the wrong arity with NOTHING
-/// to catch it: the probe called an arity-1 symbol through an arity-3
-/// trampoline and got the right answer, so there is no runtime signal.  One
-/// list, no disagreement possible.
+/// is written once per rung and the transmute target cannot disagree with the
+/// argument list.
 macro_rules! rung {
     (@ty $i:literal) => { u64 };
     ($ret:ty, $f:expr, $args:expr; $($i:literal),* $(,)?) => {{
@@ -137,9 +123,8 @@ macro_rules! call_ladder {
 /// per rung.
 ///
 /// The ceiling is [`MAX_C_ARITY`] and it is a **contract** number, not a
-/// property of this caller: `--native` hands the signature to rustc and would
-/// happily emit any arity, so the ladder is what both backends are held to
-/// rather than what only this one can do (@PLN128 arc C).
+/// property of this caller: `--native` hands the signature to rustc and could
+/// emit any arity, so both backends enforce the same limit.
 ///
 /// # Safety
 /// `f` must be a C function whose parameters are all integer-class and whose
@@ -151,21 +136,14 @@ unsafe fn call_at_arity(f: *const (), args: &[u64]) -> Option<u64> {
     call_ladder!(u64, f, args)
 }
 
-/// The same ladder, transmuted to return a `double` (@PLN128 arc E).
+/// The same ladder, transmuted to return a `double`.
 ///
-/// A float RETURN and a float ARGUMENT are not the same problem, and the plan
-/// settled them together once by mistake. An argument would need a rung per
-/// SUBSET of positions that are float — the register file is chosen per
-/// argument, so the family is `2^arity` and genuinely impossible. The return is
-/// **one axis**: the value comes back in `xmm0` or it does not, so it costs one
-/// more expansion of the same arity list. Every argument stays integer-class,
-/// which is exactly the Fortran shape (everything by reference).
-///
-/// It is what makes the level-1 BLAS *functions* — `ddot_`, `dnrm2_`, `dasum_`
-/// — and the LAPACK auxiliaries (`dlange_`, `dlamch_`) bindable at all. Before
-/// it they were refused, and the cure the refusal named was an ANSI-C shim per
-/// routine, which puts a C toolchain in the build of every numeric package to
-/// work around a boundary that can just be correct.
+/// Float arguments would require a rung per subset of float parameter positions
+/// (`2^arity` register-file combinations), whereas a float return is a single
+/// axis (`xmm0` vs integer return register) and costs one expansion of the
+/// arity list with all integer-class arguments — matching Fortran/BLAS/LAPACK
+/// functions (`ddot_`, `dnrm2_`, `dasum_`, `dlange_`, `dlamch_`) that pass
+/// inputs by reference and return a scalar `double`.
 ///
 /// # Safety
 /// As [`call_at_arity`], and `f` must return a C `double`.
@@ -238,11 +216,11 @@ pub struct CBinding {
     /// How each of those parameters is realised in C slots, from
     /// [`crate::c_signature::plan`] — the one place that answer is derived, so
     /// this caller and the `--native` emission cannot disagree about whether a
-    /// vector carries a count (@PLN128 arc D).
+    /// vector carries a count.
     pub arg_plan: Vec<crate::c_signature::CArg>,
     pub void_return: bool,
     /// A `char *` return bound to loft `text`, which comes back through the
-    /// destination record rather than the value stack (@PLN24 arc D).
+    /// destination record rather than the value stack.
     pub text_return: bool,
 }
 
@@ -254,15 +232,15 @@ pub struct CBinding {
 /// name is what routes the call here.
 pub fn register(state: &mut crate::state::State, data: &crate::data::Data) {
     let target = crate::c_signature::CTarget::host();
-    // @PLN24 arc D — open what the program declared, BEFORE any symbol is
+    // Open required libraries declared by the program BEFORE any symbol is
     // looked up: `resolve` searches loaded libraries first, so a declared
     // library has to be loaded by the time a call happens. A failure is left
     // for the call site to report, where the binding that needed it can be
     // named.
-    // @PLN24 arc G — an OPTIONAL library is deliberately not opened here. It is
-    // opened by `resolve`'s miss path, when a symbol that needs it is first
-    // looked up, so a program that never calls into it runs on a machine where
-    // it is not installed.
+    // An OPTIONAL library is deliberately not opened here. It is opened by
+    // `resolve`'s miss path when a symbol that needs it is first looked up, so
+    // a program that never calls into it runs on a machine where it is not
+    // installed.
     for lib in data.c_libraries.iter().filter(|c| !c.optional) {
         crate::c_libs::load_c_library(&lib.name, &lib.pkg_dir);
     }
@@ -271,7 +249,7 @@ pub fn register(state: &mut crate::state::State, data: &crate::data::Data) {
     // to be able to answer about any declared library, not only optional ones.
     set_declared_libraries(data.c_libraries.clone());
     set_library_symbols(library_symbol_table(data));
-    // `@PLN226` — the bindings are the program's own: a slot per library index in its wired
+    // Bindings belong to the program: one slot per library index in its wired
     // natives (`Stores::wired`), read by [`dispatch`] without a lock.
     let mut table = Vec::new();
     for d_nr in 0..data.definitions() {
@@ -391,10 +369,10 @@ fn dispatch(stores: &mut crate::database::Stores, stack: &mut crate::keys::DbRef
                     let p = std::ptr::from_ref(st.addr::<u8>(data_rec, 8)) as u64;
                     (p, count)
                 };
-                // @PLN128 arc D — the count goes only where the C signature has
-                // a parameter for it. A Fortran routine takes each argument as
-                // a bare pointer, so pushing a count there would land it where
-                // the callee expects the NEXT pointer.
+                // Push the count only where the C signature has a parameter for
+                // it. A Fortran routine takes each argument as a bare pointer,
+                // so pushing a count there would land it where the callee
+                // expects the NEXT pointer.
                 if *arg == CArg::VectorPtrCount {
                     slots.push(count);
                 }
@@ -409,10 +387,10 @@ fn dispatch(stores: &mut crate::database::Stores, stack: &mut crate::keys::DbRef
     let Some(f) = resolve(&binding.sig.symbol) else {
         panic!("{}", missing_symbol_message(&binding.sig.symbol));
     };
-    // @PLN128 arc E — a float return goes down its own rung, because the value
-    // is in `xmm0` and no amount of casting an integer register reaches it.
-    // Taken before the integer path so the arity failure below is reported once,
-    // in the same words, whichever class the return is.
+    // A float return goes down its own rung, because the value is in `xmm0`
+    // and no amount of casting an integer register reaches it. Taken ahead of
+    // the integer path so the arity failure below is reported once, in the same
+    // words, whichever class the return is.
     if let CType::Float { bits } = binding.sig.ret {
         let ok = if bits == 32 {
             (unsafe { call_at_arity_f32(f, &slots) }).map(|v| stores.put(stack, v))
@@ -435,9 +413,9 @@ fn dispatch(stores: &mut crate::database::Stores, stack: &mut crate::keys::DbRef
     }
     if binding.text_return {
         // The dest was stashed by `n_set_bridge_dest`, which the call site emits
-        // immediately before this one (`gen_cdylib_text_dest_call`). Write into
-        // it and push nothing — the codegen's stack accounting expects exactly
-        // that, the same contract the cdylib bridge honours.
+        // immediately ahead of this call (`gen_cdylib_text_dest_call`). Write into
+        // it and push nothing — the codegen's stack accounting expects that,
+        // matching the cdylib bridge contract.
         let Some(dest) = stores.bridge_text_dest.take() else {
             panic!(
                 "`#c` text binding '{}' was called with no destination — a text return \
@@ -519,9 +497,8 @@ fn over_arity_message(binding: &CBinding, slots: usize) -> String {
 
 /// Bring a C `char *` return back as loft text.
 ///
-/// Three decisions, and both backends make the same three (`--native` emits the
-/// twin of this in `output_c_direct_call`) — a text return that differed between
-/// them would be exactly the divergence arc C was built to stop:
+/// Three decisions, shared with `--native` (`output_c_direct_call`) so both
+/// backends produce identical `text` values:
 ///
 /// - **NULL is loft null** (`text_null::null_string`), so `??` / `!` / `match` read it as
 ///   null.
@@ -540,9 +517,9 @@ fn c_text(raw: u64) -> String {
     }
     let p = raw as *const std::ffi::c_char;
     // SAFETY: the declaration says this symbol returns `char *`, and that
-    // declaration is the sole authority (there is no runtime signal to check it
-    // against — the plan's central measurement). A non-NUL pointer from a
-    // correctly declared symbol points at a NUL-terminated string.
+    // declaration is the sole authority (with no runtime signal to check it
+    // against). A non-NUL pointer from a correctly declared symbol points at a
+    // NUL-terminated string.
     let bytes = unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes();
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -663,13 +640,10 @@ mod tests {
         assert!(unsafe { call_at_arity(f, &[0u64; crate::c_signature::MAX_C_ARITY]) }.is_some());
     }
 
-    /// @PLN24 arc G — the construct `--native` emits for an optional library's
-    /// symbol, proven here before the generator was taught to write it.
-    ///
-    /// A lazily resolved pointer must keep the one thing arc C bought: the
-    /// DECLARED width, applied by rustc at the ABI. Transmuted to the typed
-    /// signature, `atoi("-1")` is -1 — the cell arc C used, now reached through
-    /// a pointer resolved at run time rather than a linked `extern "C"`.
+    /// `--native` calls an optional library's symbol by transmuting a
+    /// runtime-resolved pointer to its typed `extern "C"` signature so rustc
+    /// still truncates and sign-extends narrow returns at the ABI boundary
+    /// (`atoi("-1") == -1`).
     ///
     /// The width-blind alternative is not asserted here, because it has no
     /// hand-computable value to assert: a C `int` return leaves the upper half

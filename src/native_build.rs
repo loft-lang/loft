@@ -5,7 +5,7 @@
 //! Finding a `use`d package's native library — the component loft ships that the package
 //! names — and the facts around it (the target root, the missing-system-library diagnostic).
 //! The parser asks it when it resolves a `use`, so it sits in the core layer; loading the
-//! library and calling into it stay in `extensions` (@PLN191).  A package's own native
+//! library and calling into it stay in `extensions`.  A package's own native
 //! library, built by cargo or shipped prebuilt, is not loaded.
 
 /// Compute the target dir for a package's
@@ -56,8 +56,7 @@ pub fn native_target_root(pkg_dir: &std::path::Path) -> std::path::PathBuf {
 /// Set for a `loft --html` run: the program is built for the browser, which never loads a
 /// package's HOST native library — the page answers the package's imports itself.  So the
 /// parse registers no host cdylib and the driver builds no default-native one: either
-/// is a full cargo build of code the build never links (`html_gl_imports` spent
-/// minutes of a 327 s run there on a cold runner).  The program cache keys on `--html`
+/// would trigger a full cargo build of code the browser output never links.  The program cache keys on `--html`
 /// (`startup_cache::native_lib_context`), so a browser run's bundle is never warm-loaded by
 /// a run that needs those libraries.
 pub(crate) static BROWSER_TARGET: std::sync::atomic::AtomicBool =
@@ -154,8 +153,8 @@ pub(crate) fn first_missing_runtime_lib(_pkg_dir: &str) -> Option<String> {
 
 /// Diagnostic for a host-applicable `[native] runtime-libs` entry that could not
 /// be `dlopen`'d — the library is genuinely not installed.  Foreign-OS names are
-/// skipped before this point (see [`first_missing_runtime_lib`]), so they never
-/// reach here and never produce misleading "install it" advice.  Not
+/// filtered out ahead of this call (see [`first_missing_runtime_lib`]), so they
+/// never reach here and never produce misleading "install it" advice.  Not
 /// feature-gated: its call site in `resolve_native_lib` compiles unconditionally
 /// (the `first_missing_runtime_lib` if-branch is dead but still type-checked when
 /// `native-extensions` is off), so the helper must exist in every build.

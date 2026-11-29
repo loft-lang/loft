@@ -23,9 +23,9 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_log_fatal", n_log_fatal),
     ("n_write_text_raw", n_write_text_raw),
     ("n_env_variables", n_env_variables),
-    // @PLN10 Phase 2 — env_variable dest-passing (os_variable now owns its String).
+    // Destination-passing `env_variable` (`os_variable` returns an owned `String`).
     ("n_env_variable_dest", n_env_variable_dest),
-    // @PLN24 arc G — the optional-C-library availability query.
+    // Optional-C-library availability query.
     ("n_c_library_available", n_c_library_available),
     // host_input dest-passing — reads all program input as one text (stdin on
     // native/WASI; the JS host on --html).  Non-null ("" when empty).
@@ -46,13 +46,11 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     // text_from_bytes: owned-text producer (vector<u8> -> text), dest-passing.
     ("n_text_from_bytes_dest", n_text_from_bytes_dest),
     ("n_text_from_byte_range_dest", n_text_from_byte_range_dest),
-    // @PLN10 — destination-passing variants for the always-non-null text
-    // producers; key is the loft def name + `_dest` (the lookup in
-    // `gen_text_dest_call` / `try_text_dest_pass`).  Added to
-    // `is_text_dest_native` so the Build-2 chokepoint routes them.
-    // @PLN10 N2b — sets the destination for the NEXT cdylib FFI text return
-    // (emitted right before a dest-passed cdylib text call; see
-    // `gen_cdylib_text_dest_call`).  Not a text producer — a setter.
+    // Destination-passing variants for text producers; key is the loft def
+    // name + `_dest` (resolved by `gen_text_dest_call` / `try_text_dest_pass`
+    // and routed by `is_text_dest_native`).
+    // Sets the destination for the next cdylib FFI text return (emitted right
+    // before a dest-passed cdylib text call; see `gen_cdylib_text_dest_call`).
     ("n_set_bridge_dest", n_set_bridge_dest),
     ("n_source_dir_dest", n_source_dir_dest),
     ("n_os_temp_dir_dest", n_os_temp_dir_dest),
@@ -64,12 +62,12 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("t_9JsonValue_kind_dest", n_kind_dest),
     ("t_9JsonValue_to_json_dest", n_to_json_dest),
     ("t_9JsonValue_to_json_pretty_dest", n_to_json_pretty_dest),
-    // @PLN10 Phase 2 — as_text dest-passing (null carried as the "\0" sentinel).
+    // Destination-passing `as_text` (null carried via `text_null`).
     ("t_9JsonValue_as_text_dest", n_as_text_dest),
-    // @PLN10 Phase 1 — always-non-null `#rust`-template producers.
+    // Always-non-null `#rust`-template text producers.
     ("n_ymd_days_ago_dest", n_ymd_days_ago_dest),
     ("n_store_memory_dest", n_store_memory_dest),
-    // @PLN10 Phase 1 batch 2 — always-non-null runtime producers.
+    // Always-non-null runtime text producers.
     ("n_struct_to_json_dest", n_struct_to_json_dest),
     ("n_struct_to_json_pretty_dest", n_struct_to_json_pretty_dest),
     ("t_9character_is_lowercase", t_9character_is_lowercase),
@@ -109,11 +107,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_store_lazy_faults", n_store_lazy_faults),
     ("n_store_lazy_clear", n_store_lazy_clear),
     ("n_store_lazy_fail", n_store_lazy_fail),
-    // Each `#[cfg]` here gates exactly ONE array element, so every paged-store entry needs
-    // its own. This one was missing it while its handler is `#[cfg(paged_store)]`, so the
-    // wasm32-wasip2 rlib could not build at all — and `find_problems.sh` rebuilds it with
-    // `-q`, which made that a SILENT failure: the wasm gate ran against a stale library, green
-    // for a reason unrelated to the code under test (@PLN130).
+    // Each `#[cfg]` gates a single array element, so every `paged_store` entry must carry
+    // its own attribute matching its handler's `#[cfg(paged_store)]`.
     #[cfg(paged_store)]
     ("n_store_load_key", n_store_load_key),
     #[cfg(paged_store)]
@@ -128,12 +123,9 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_store_load_box", n_store_load_box),
     #[cfg(paged_store)]
     ("n_store_load_range", n_store_load_range),
-    // Whole-image URL loads, verified and trusted. BOTH are available on the browser
-    // (`--html`) target, where the fetch is bridged to JS `fetch()` via the asyncify
-    // host import (same synchronous loft API as native). The verified one used to be
-    // `registry`-only because `verify_sha256` lived in that module; the check needs
-    // nothing but `sha2` and now sits in `crate::integrity`, so the pair no longer
-    // splits by target (loft#678).
+    // Whole-image URL loads, verified and trusted. Both are available on native (`registry`)
+    // and the browser (`--html`) target, where the fetch bridges to JS `fetch()` via the
+    // asyncify host import and `crate::integrity` runs the SHA-256 check (loft#678).
     #[cfg(any(
         feature = "registry",
         all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
@@ -153,9 +145,9 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_yield_frame", n_yield_frame),
     ("n_now", n_now),
     ("n_ticks", n_ticks),
-    // @PLN18 08-S2 — live dispatch flip (no-op under the interpreter).
+    // Live dispatch flip (no-op under the interpreter).
     ("n_live_flip", crate::live_control::n_live_flip_stack),
-    // @PLN18 08-S4 — background rebuild (env-driven; real on any tier).
+    // Background rebuild (env-driven; active on every tier).
     #[cfg(not(target_arch = "wasm32"))]
     (
         "n_rebuild_start",
@@ -171,7 +163,7 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
         "n_kernel_rebuild_artifact_dest",
         crate::live_rebuild::n_kernel_rebuild_artifact_dest,
     ),
-    // @PLN18 08-S5 — the native build swap.
+    // Native build swap.
     #[cfg(not(target_arch = "wasm32"))]
     ("n_swap_world", crate::engine_host::n_swap_world),
     #[cfg(not(target_arch = "wasm32"))]
@@ -180,16 +172,16 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_kernel_swap_step", crate::engine_host::n_kernel_swap_step),
     #[cfg(not(target_arch = "wasm32"))]
     ("n_swap_retired", crate::engine_host::n_swap_retired),
-    // @PLN119 arc F — the single native behind `lib/git`.  Native targets only:
-    // it runs `git`, and no browser page has a subprocess to run it in.
+    // Single native behind `lib/git`.  Native targets only: it spawns `git`,
+    // and browser pages have no subprocess support.
     #[cfg(not(target_arch = "wasm32"))]
     ("n_git_query", crate::git_query::n_git_query),
-    // @PLN179 strand 4b — `lib/process`'s run.  Native targets only: no browser page has a
-    // subprocess to run.
+    // `lib/process` command execution.  Native targets only: browser pages have
+    // no subprocess support.
     #[cfg(not(target_arch = "wasm32"))]
     ("n_process_run", crate::process_run::n_process_run),
-    // @PLN18 — engine-host kernel natives (mechanics only; lib/engine_host
-    // declares them; native targets only — the kernel has no wasm story).
+    // Engine-host kernel natives (declared in `lib/engine_host`; native targets only,
+    // wasm uses `KERNEL_FUNCTIONS_WASM` below).
     #[cfg(not(target_arch = "wasm32"))]
     ("n_kernel_listen", crate::engine_host::n_kernel_listen),
     #[cfg(not(target_arch = "wasm32"))]
@@ -236,9 +228,9 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_kernel_idle", crate::engine_host::n_kernel_idle),
     #[cfg(not(target_arch = "wasm32"))]
     ("n_kernel_clients", crate::engine_host::n_kernel_clients),
-    // @PLN18 phase 05a — the state-sync UDP channel.  (No cookie native: the
-    // handshake cookie rides the WS 101 response as an `X-Loft-UDP` header —
-    // transport negotiation is kernel-internal, invisible to loft code.)
+    // State-sync UDP channel.  (No cookie native: the handshake cookie rides
+    // the WS 101 response as an `X-Loft-UDP` header — transport negotiation is
+    // kernel-internal, invisible to loft code.)
     #[cfg(not(target_arch = "wasm32"))]
     ("n_kernel_udp_bound", crate::engine_host::n_kernel_udp_bound),
     // Pure (no sockets): registered on EVERY target — the browser kernel
@@ -264,7 +256,7 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
         "n_kernel_sync_payload_dest",
         crate::engine_host::n_kernel_sync_payload_dest,
     ),
-    // @PLN18 — the connector role (the client-side kernel).
+    // Connector role (the client-side kernel).
     #[cfg(not(target_arch = "wasm32"))]
     ("n_kernel_connect", crate::engine_host::n_kernel_connect),
     #[cfg(not(target_arch = "wasm32"))]
@@ -371,12 +363,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_hash_unsorted", n_hash_unsorted),
     ("n_keyed_entry_ints", n_keyed_entry_ints),
     ("n_keyed_entry_text", n_keyed_entry_text),
-    // Plan-12 phase 1a (2026-05-23) — crypto `n_*` symbols
-    // (`n_sha256`, `n_hmac_sha256`, `n_hmac_sha256_raw`,
-    // `n_base64_encode`, `n_base64_decode`, `n_base64url_encode`)
-    // moved out to `lib/crypto/native/` cdylib.  Resolved at runtime
-    // via `extensions::wire_native_fns` from the loaded `loft_crypto`
-    // crate (lib/crypto/loft.toml declares `native = "loft_crypto"`).
+    // Crypto `n_*` symbols live in the `lib/crypto/native/` cdylib and resolve at
+    // runtime via `extensions::wire_native_fns` when `loft_crypto` is loaded.
     ("n_json_parse", n_json_parse),
     ("n_json_null", n_json_null),
     ("n_json_bool", n_json_bool),
@@ -394,12 +382,9 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_item", n_item),
     ("n_len", n_len),
     ("n_struct_from_jsonvalue", n_struct_from_jsonvalue),
-    // B7 (2026-04-13): when called with method syntax (`v.len()`),
-    // the dispatcher resolves to `t_9JsonValue_<method>`.  Register
-    // these aliases pointing at the same Rust impls so the call goes
-    // through `OpStaticCall` instead of falling back to the empty-body
-    // bytecode stub (which, prior to the def_code fix, double-freed
-    // the JsonValue store via incorrect frame-unwind on return).
+    // Method syntax (`v.len()`) resolves to `t_9JsonValue_<method>`.  Register
+    // aliases pointing at the same Rust implementations so method calls dispatch
+    // directly through `OpStaticCall` rather than an empty-body bytecode stub.
     ("t_9JsonValue_as_number", n_as_number),
     ("t_9JsonValue_as_long", n_as_long),
     ("t_9JsonValue_as_bool", n_as_bool),
@@ -499,13 +484,13 @@ fn n_ws_client_recv(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// @PLN10 N2b (wasm tail) — put an owned-`String` text result, honouring the
-/// cdylib bridge destination.  The web library's text producers (`pack_take`,
-/// `ws_client_message`) carry `#native` symbols, so `is_cdylib_text_call` routes
-/// them through `n_set_bridge_dest` on BOTH backends; in wasm they bind to these
-/// DIRECT natives (`WEB_FUNCTIONS_WASM`) rather than the FFI bridge, so they must
-/// honour `bridge_text_dest` exactly as `bridge_text_result` does — write into the
-/// caller's work buffer + push nothing if set, else the legacy scratch `Str`.
+/// Write an owned-`String` text result into the cdylib bridge destination.
+/// The web library's text producers (`pack_take`, `ws_client_message`) carry
+/// `#native` symbols, so `is_cdylib_text_call` routes them through
+/// `n_set_bridge_dest` on both backends; in wasm they bind to `WEB_FUNCTIONS_WASM`
+/// directly rather than the FFI bridge, so they consume `bridge_text_dest` the
+/// same way `bridge_text_result` does — appending into the caller's work buffer
+/// and pushing nothing when set.
 #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
 fn put_owned_text_or_dest(stores: &mut Stores, stack: &mut DbRef, s: String) {
     if let Some(dest) = stores.bridge_text_dest.take() {
@@ -517,9 +502,9 @@ fn put_owned_text_or_dest(stores: &mut Stores, stack: &mut DbRef, s: String) {
         }
         return;
     }
-    // @PLN10 D/G2 — see `extensions::bridge_text_result`: no dest ⇒ an uncovered
-    // value position for this `#native` text producer.  Dead in the corpus;
-    // degrade to an empty `Str` instead of `stores.scratch`, loud in dev.
+    // See `extensions::bridge_text_result`: missing `bridge_text_dest` indicates an
+    // uncovered value position for this `#native` text producer; assert in debug
+    // builds and push an empty `Str`.
     let _ = s;
     debug_assert!(
         false,
@@ -586,10 +571,9 @@ fn n_byte_at(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, b);
 }
 
-/// @PLN18 phase 07 — the BROWSER kernel: the connector role's natives over
-/// the browser's own machinery, registered under the SAME symbols as the
-/// native connector so `lib/engine_host` (and every script over it) is
-/// shared verbatim — the script is the contract, the kernel is swappable.
+/// Browser kernel: the connector role's natives over the browser's own
+/// machinery, registered under the same symbols as the native connector so
+/// `lib/engine_host` (and every script over it) is shared verbatim.
 #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
 pub const KERNEL_FUNCTIONS_WASM: &[(&str, Call)] = &[
     (
@@ -669,13 +653,11 @@ pub const KERNEL_FUNCTIONS_WASM: &[(&str, Call)] = &[
         "n_kernel_default_host_dest",
         crate::engine_host::browser::n_kernel_default_host_dest,
     ),
-    // @PLN18 08-S6 — the living-page swap (page-driven; see wasm.rs).
+    // Living-page swap (page-driven; see `wasm.rs`).
     ("n_swap_world", crate::engine_host::browser::n_swap_world),
     ("n_swap_start", crate::engine_host::browser::n_swap_start),
-    // The two the SHARED loop calls whether or not a page can swap: `client_loop` asks
-    // `kernel_swap_step()` on every turn, and a reconnect wrapper asks `swap_retired()`.
-    // Leaving them off registered a panicking stub instead, so every browser `run_client`
-    // aborted as its loop began (loft#1189).
+    // Called unconditionally by the shared `client_loop` (`kernel_swap_step` on every turn,
+    // `swap_retired` on reconnect) even when a page cannot swap (loft#1189).
     (
         "n_kernel_swap_step",
         crate::engine_host::browser::n_kernel_swap_step,
@@ -684,32 +666,21 @@ pub const KERNEL_FUNCTIONS_WASM: &[(&str, Call)] = &[
         "n_swap_retired",
         crate::engine_host::browser::n_swap_retired,
     ),
-    // Implemented in `browser` since the kernel landed and never listed here — the shared
-    // `client_loop` fills every `Event` with it, so a browser page reached the panicking stub
-    // on its first event (loft#1189).  `engine_host_kernel::the_browser_kernel_supplies_every
-    // _native_the_client_path_calls` is the guard that this list and the lib's `#native`
-    // declarations agree.
+    // Filled into every `Event` by `client_loop` (loft#1189); guarded against drift by
+    // `engine_host_kernel::the_browser_kernel_supplies_every_native_the_client_path_calls`.
     (
         "n_kernel_client_event_status",
         crate::engine_host::browser::n_kernel_client_event_status,
     ),
 ];
 
-/// `LOFT_TRACE_ASSERTS=<path>` — append `file:line` for every `assert` that EXECUTES.
+/// `LOFT_TRACE_ASSERTS=<path>` — append `file:line` for every `assert` that executes.
 ///
-/// The instrument for the assertion nobody checks.  A corpus's guarantee is the set of
-/// `assert`s it RUNS, and that set is invisible: a file skipped for an expected error, a
-/// function the entry point never calls, a branch never taken all look exactly like a
-/// passing test.  Diffing this trace against the `assert(` sites in the source names them
-/// — 81 in `tests/scripts` when it was first run, and a `--native` run appends to the same
-/// file because the generated binary calls this same function.
-///
-/// It also reads the position the COMPILER injected, which is how it found loft#625's
-/// mechanism at a second site: every assert in one file traced exactly seven lines early,
-/// so a failure printed another assert's source under the caret.
-///
-/// Off costs one `OnceLock` read.  Append rather than truncate: a suite runs many
-/// programs, and each is a separate process under `--native`.
+/// Diffing this trace against `assert(` sites in source exposes assertions that never
+/// run (skipped files, uncalled functions, untaken branches), and verifies the
+/// compiler-injected source positions (loft#625).  Generated `--native` binaries call
+/// this same helper and append to the same file across processes; when unset, the
+/// check costs one `OnceLock` read.
 fn trace_assert_site(file: &str, line: i64) {
     use std::io::Write;
     use std::sync::OnceLock;
@@ -752,10 +723,8 @@ fn n_assert(stores: &mut Stores, stack: &mut DbRef) {
     if v_test {
         return;
     }
-    // Production mode logs and continues (@C66).  The decision is
-    // `runtime_error::logged_in_production`, shared with the body the
-    // native generator emits, because the two backends have to answer
-    // this identically and once did not (loft#1263).
+    // Production mode logs and continues (@C66).  `runtime_error::logged_in_production`
+    // is shared with the emitted native body so both backends decide identically (loft#1263).
     {
         let kind = crate::runtime_error::RuntimeErrorKind::AssertionFailed {
             message: v_message.str().to_string(),
@@ -764,13 +733,8 @@ fn n_assert(stores: &mut Stores, stack: &mut DbRef) {
             return;
         }
     }
-    // Plan-07 phase 4 — typed runtime error.  Replaces the legacy
-    // Rust panic on failed assertion with a `RuntimeError` captured
-    // on `Stores`; the dispatch loop in `state/mod.rs::execute_argv`
-    // sees `runtime_error.is_some()` and halts gracefully, then
-    // `main.rs` renders via the phase-2 pretty renderer.  Prior
-    // production-mode log path above is unchanged — production
-    // intentionally keeps logging-and-continuing semantics.
+    // Record a typed `RuntimeError` on `Stores` so `State::execute_argv` halts
+    // cleanly and `main.rs` renders the failure diagnostic.
     stores.raise_runtime_error(Box::new(
         crate::runtime_error::RuntimeError::assertion_failed(
             v_message.str().to_string(),
@@ -794,9 +758,7 @@ fn n_panic(stores: &mut Stores, stack: &mut DbRef) {
             return;
         }
     }
-    // Plan-07 phase 4 — typed runtime error.  Same shape as n_assert
-    // above; the loft `panic("msg")` builtin lands a `UserPanic`
-    // variant.  See `RuntimeError::user_panic` for the constructor.
+    // Record a `UserPanic` runtime error on `Stores`, halting dispatch like `n_assert`.
     stores.raise_runtime_error(Box::new(crate::runtime_error::RuntimeError::user_panic(
         v_message.str().to_string(),
         v_file.str(),
@@ -814,7 +776,7 @@ fn n_exit(stores: &mut Stores, stack: &mut DbRef) {
     stores.had_fatal = true;
 }
 
-/// The test ledger's instrumented operator (`loft::ledger::op`, @PLN201).
+/// The test ledger's instrumented operator (`loft::ledger::op`).
 fn n___ledger(stores: &mut Stores, stack: &mut DbRef) {
     let v_b = stores.get::<i64>(stack);
     let v_a = stores.get::<i64>(stack);
@@ -903,10 +865,10 @@ fn n_env_variables(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, new_value);
 }
 
-/// @PLN24 arc G — `c_library_available(soname)`.
+/// Interpreter handler for `c_library_available(soname)`.
 ///
 /// The interpreter half of a query whose `--native` half is the `#rust` body on
-/// the same declaration; both call `c_call::library_available`, so the two
+/// the same declaration; both call `c_libs::library_available`, so the two
 /// backends cannot answer differently about the same library.
 ///
 /// Without the `native-extensions` feature there is no `dlopen` to ask, and the
@@ -924,8 +886,8 @@ fn n_c_library_available(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-// @PLN10 Phase 2 — destination-passing variant of `n_env_variable`: the variable's value, or
-// null when it is unset.  Routed by `is_text_dest_native`.
+// Destination-passing variant of `env_variable`: writes the variable's value, or
+// null when unset (`text_null::put`).  Routed by `is_text_dest_native`.
 fn n_env_variable_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v_name = stores.get::<Str>(stack);
@@ -965,11 +927,10 @@ fn t_4text_byte_at(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, new_value);
 }
 
-/// Destination-passing variant of `text_from_bytes` — the owned-text producer
-/// path (`is_text_dest_native`).  Decodes the `vector<u8>` argument as UTF-8
-/// and `push_str`s the result straight into the caller's return buffer,
-/// avoiding the legacy scratch (`@PLN10`).  Invalid UTF-8 leaves the buffer
-/// empty (the `String::from_utf8` fallback in `text_from_bytes_native`).
+/// Destination-passing variant of `text_from_bytes` (`is_text_dest_native`).
+/// Decodes the `vector<u8>` argument as UTF-8 and appends the result directly
+/// into the caller's return buffer.  Invalid UTF-8 leaves the buffer empty
+/// (matching `text_from_bytes_native`).
 fn n_text_from_bytes_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v_bytes = stores.get::<DbRef>(stack);
@@ -1143,9 +1104,8 @@ fn n_arguments(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, new_value);
 }
 
-// @PLN10 Phase 1 — destination-passing variant of `n_ymd_days_ago`.
-// Always-non-null (a date string), so the result writes straight into the
-// caller's buffer instead of `stores.scratch`.  Routed by `is_text_dest_native`.
+// Destination-passing variant of `ymd_days_ago`: always non-null, written
+// directly into the caller's buffer.  Routed by `is_text_dest_native`.
 fn n_ymd_days_ago_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v_days = stores.get::<i64>(stack);
@@ -1156,8 +1116,8 @@ fn n_ymd_days_ago_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&s);
 }
 
-// @PLN10 Phase 1 — destination-passing variant of `n_store_memory`.
-// Always-non-null (a report string).  Routed by `is_text_dest_native`.
+// Destination-passing variant of `store_memory`: always non-null, written
+// directly into the caller's buffer.  Routed by `is_text_dest_native`.
 fn n_store_memory_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let report = stores.memory_report();
@@ -1217,7 +1177,7 @@ fn n_read_bytes(stores: &mut Stores, stack: &mut DbRef) {
 
 /// Interpreter handler for `file_map` — mirrors the `#rust` template in
 /// `default/02_files.loft`.  Answers the file's bytes as a `vector<u8>` over a foreign
-/// store (@PLN174).
+/// store.
 fn n_file_map(stores: &mut Stores, stack: &mut DbRef) {
     let v_path = stores.get::<Str>(stack);
     let new_value = stores.fs_file_map(v_path.str());
@@ -1236,11 +1196,10 @@ fn n_write_bytes(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, new_value);
 }
 
-/// @PLN134 — interpreter handler for `store_persist_copy`.  Pops a path (text)
-/// and a reference (DbRef), then writes a REBUILT image of that slot, laid out so
-/// a paged reader touches few pages, without re-rooting the live slot.  Args pop
-/// in reverse, as everywhere: path, then the reference.  See
-/// `Stores::persist_copy`.
+/// Interpreter handler for `store_persist_copy`.  Pops a path (`text`) and a
+/// reference (`DbRef`), then writes a rebuilt image of that slot laid out so a
+/// paged reader touches few pages, without re-rooting the live slot.  Args pop
+/// in reverse: path, then reference.  See `Stores::persist_copy`.
 #[cfg(feature = "mmap")]
 fn n_store_persist_copy(stores: &mut Stores, stack: &mut DbRef) {
     let v_path = stores.get::<Str>(stack);
@@ -1251,27 +1210,26 @@ fn n_store_persist_copy(stores: &mut Stores, stack: &mut DbRef) {
 
 /// Interpreter handler for `store_verify` — structural integrity check of a
 /// store-rooted collection's heap graph (every pointer targets a live record).
-/// @PLN97. Ungated — a general integrity tool.
+/// Ungated so all builds can run integrity checks.
 fn n_store_verify(stores: &mut Stores, stack: &mut DbRef) {
     let v_ref = stores.get::<DbRef>(stack);
     let ok = stores.verify_graph_ok(&v_ref);
     stores.put(stack, ok);
 }
 
-/// Interpreter handler for `store_reclaim` — hand the store's free tail back
-/// and answer with the bytes it gave.  @PLN123 A3; mirrors the `#rust` template
-/// in `default/02_files.loft`.
+/// Interpreter handler for `store_reclaim` — release the store's free tail and
+/// return the reclaimed byte count; mirrors the `#rust` template in
+/// `default/02_files.loft`.
 fn n_store_reclaim(stores: &mut Stores, stack: &mut DbRef) {
     let v_ref = stores.get::<DbRef>(stack);
     let bytes = stores.reclaim_store(v_ref.store_nr);
     stores.put(stack, bytes);
 }
 
-/// Interpreter handler for `store_load` — HEAP-load a persisted store image
-/// into the referenced collection's slot (portable, non-durable).  UNGATED:
-/// works without the `mmap` feature (the piece wasm lacked — a heap copy, no
-/// live file handle).  See `Stores::load_path` + `default/02_files.loft`.
-/// @PLN97 arc G Phase 1.
+/// Interpreter handler for `store_load` — heap-load a persisted store image
+/// into the referenced collection's slot (portable, non-durable).  Ungated:
+/// works without the `mmap` feature via an in-memory copy with no live file
+/// handle.  See `Stores::load_path` and `default/02_files.loft`.
 fn n_store_load(stores: &mut Stores, stack: &mut DbRef) {
     let v_path = stores.get::<Str>(stack);
     let v_ref = stores.get::<DbRef>(stack);
@@ -1279,7 +1237,7 @@ fn n_store_load(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Interpreter handlers for the drain after a converting load (@PLN196): the next owed
+/// Interpreter handlers for the drain after a converting load: the next owed
 /// fill's key, its record, and the end of the drain.
 fn n_store_upgrade_owed_next(stores: &mut Stores, stack: &mut DbRef) {
     let k = stores.owed_next();
@@ -1296,7 +1254,7 @@ fn n_store_upgrade_owed_finish(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// The `old` record of the owed routine call, and the release it is told (@PLN196 step 9).
+/// The `old` record of the owed routine call, and the release it comes from.
 fn n_store_upgrade_owed_old(stores: &mut Stores, stack: &mut DbRef) {
     let r = stores.owed_old();
     stores.put(stack, r);
@@ -1315,9 +1273,9 @@ fn n_store_upgrade_routine(stores: &mut Stores, stack: &mut DbRef) {
     stores.upgrade_routine(tp, old, version);
 }
 
-/// Interpreter handler for `store_bind_lazy` — @PLN129 arc A.  Bind a COLLECTION
-/// to a lazy source, so a lookup that misses fetches that one entry instead of
-/// answering absent.  Args pop in reverse: source, local.
+/// Interpreter handler for `store_bind_lazy` — bind a collection to a lazy
+/// source so a lookup miss fetches that entry instead of answering absent.
+/// Args pop in reverse: source, local.
 ///
 /// Gated to match its registry entry above: the fetch a miss performs is the
 /// paged reader, so without `paged_store` there is nothing to bind TO.  The two
@@ -1336,9 +1294,9 @@ fn n_store_bind_lazy(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Interpreter handler for `store_lazy_query` — @PLN129 arc B2.  Run an explicit
-/// condition against the bound DATABASE source and pull every matching row into
-/// the collection; answers how many records it gained.  Args pop in reverse:
+/// Interpreter handler for `store_lazy_query` — run an explicit condition
+/// against the bound database source and pull every matching row into the
+/// collection; returns how many records it gained.  Args pop in reverse:
 /// condition, local.
 ///
 /// Gated on `native-extensions` to match its registry entry: the query is driven
@@ -1351,9 +1309,9 @@ fn n_store_lazy_query(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, added);
 }
 
-/// Interpreter handler for `store_lazy_range` — @PLN129 arc B step 8.  Pull a
-/// whole key range from the bound DATABASE source in ONE query; answers how many
-/// records the collection gained.  Args pop in reverse: hi, lo, local.
+/// Interpreter handler for `store_lazy_range` — pull a whole key range from
+/// the bound database source in one query; returns how many records the
+/// collection gained.  Args pop in reverse: hi, lo, local.
 #[cfg(feature = "native-extensions")]
 fn n_store_lazy_range(stores: &mut Stores, stack: &mut DbRef) {
     let v_hi = stores.get::<i64>(stack);
@@ -1363,8 +1321,8 @@ fn n_store_lazy_range(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, added);
 }
 
-/// Interpreter handler for `store_lazy_error` — @PLN129 arc C.  Why the last
-/// fetch could not reach the collection's source, or "" when healthy.
+/// Interpreter handler for `store_lazy_error` — reason why the last fetch
+/// could not reach the collection's source, or `""` when healthy.
 fn n_store_lazy_error_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let coll = stores.get::<DbRef>(stack);
@@ -1375,25 +1333,25 @@ fn n_store_lazy_error_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&msg);
 }
 
-/// Interpreter handler for `store_lazy_faults` — @PLN129 arc C.  How many
-/// fetches could not reach the source; 0 is healthy.
+/// Interpreter handler for `store_lazy_faults` — how many fetches could not
+/// reach the source (`0` when healthy).
 fn n_store_lazy_faults(stores: &mut Stores, stack: &mut DbRef) {
     let coll = stores.get::<DbRef>(stack);
     let n = stores.lazy_faults(&coll);
     stores.put(stack, n);
 }
 
-/// Interpreter handler for `store_lazy_clear` — @PLN129 arc C.  Acknowledge the
-/// failures; the ONLY thing that clears them.
+/// Interpreter handler for `store_lazy_clear` — acknowledge and clear sticky
+/// lazy-source failures.
 fn n_store_lazy_clear(stores: &mut Stores, stack: &mut DbRef) {
     let coll = stores.get::<DbRef>(stack);
     let had = stores.lazy_clear(&coll);
     stores.put(stack, had);
 }
 
-/// Interpreter handler for `store_lazy_fail` — @PLN133 S8.  A loft DRIVER
-/// reporting that it could not reach its source, into the same sticky channel a
-/// Rust source's failure lands in.  Args pop in reverse: why, local.
+/// Interpreter handler for `store_lazy_fail` — record a loft driver's failure
+/// to reach its source into the same sticky channel a Rust source uses.  Args
+/// pop in reverse: why, local.
 ///
 /// It exists because a driver's third answer does not fit its return value: `1`
 /// and `0` are inserted and absent, and "the source is down" carries a reason
@@ -1404,9 +1362,9 @@ fn n_store_lazy_fail(stores: &mut Stores, stack: &mut DbRef) {
     stores.lazy_fail(&coll, v_why.str());
 }
 
-/// Interpreter handler for `store_load_key` — load ONE integer-keyed entry from
+/// Interpreter handler for `store_load_key` — load one integer-keyed entry from
 /// a persisted hash image, fetching only the pages the lookup touches.  Args
-/// pop in reverse: key, path, local.  @PLN97 arc G Phase 3a.
+/// pop in reverse: key, path, local.
 #[cfg(paged_store)]
 fn n_store_load_key(stores: &mut Stores, stack: &mut DbRef) {
     let v_key = stores.get::<i64>(stack);
@@ -1416,8 +1374,8 @@ fn n_store_load_key(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Interpreter handler for `store_load_key_text` — load ONE text-keyed entry.
-/// Args pop in reverse: key, path, local.  @PLN97 arc G Phase 3b.6.
+/// Interpreter handler for `store_load_key_text` — load one text-keyed entry.
+/// Args pop in reverse: key, path, local.
 #[cfg(paged_store)]
 fn n_store_load_key_text(stores: &mut Stores, stack: &mut DbRef) {
     let v_key = stores.get::<Str>(stack);
@@ -1428,8 +1386,8 @@ fn n_store_load_key_text(stores: &mut Stores, stack: &mut DbRef) {
 }
 
 /// Interpreter handler for `store_load_prefix` — load every entry whose text key
-/// begins with `pre` from a persisted TRIE; returns the count.  Args pop in
-/// reverse: limit, pre, path, local.  @PLN134.
+/// begins with `pre` from a persisted trie; returns the count.  Args pop in
+/// reverse: limit, pre, path, local.
 #[cfg(paged_store)]
 fn n_store_load_prefix(stores: &mut Stores, stack: &mut DbRef) {
     let v_limit = stores.get::<i64>(stack);
@@ -1441,8 +1399,8 @@ fn n_store_load_prefix(stores: &mut Stores, stack: &mut DbRef) {
 }
 
 /// Interpreter handler for `store_load_box` — load every entry inside a bounding
-/// box from a persisted SPATIAL image; returns the count.  Args pop in reverse:
-/// limit, till, from, path, local.  @PLN136.
+/// box from a persisted spatial image; returns the count.  Args pop in reverse:
+/// limit, till, from, path, local.
 #[cfg(paged_store)]
 fn n_store_load_box(stores: &mut Stores, stack: &mut DbRef) {
     let v_limit = stores.get::<i64>(stack);
@@ -1455,8 +1413,8 @@ fn n_store_load_box(stores: &mut Stores, stack: &mut DbRef) {
 }
 
 /// Interpreter handler for `store_load_range` — load the entries with integer
-/// key in [lo, hi] from a persisted SORTED collection; returns the count.  Args
-/// pop in reverse: hi, lo, path, local.  @PLN97 arc G Phase 4.
+/// key in `[lo, hi]` from a persisted sorted collection; returns the count.  Args
+/// pop in reverse: hi, lo, path, local.
 #[cfg(paged_store)]
 fn n_store_load_range(stores: &mut Stores, stack: &mut DbRef) {
     let v_hi = stores.get::<i64>(stack);
@@ -1470,7 +1428,6 @@ fn n_store_load_range(stores: &mut Stores, stack: &mut DbRef) {
 /// Interpreter handler for `store_load_keys` — load the given integer keys'
 /// entries from a persisted hash image, fetching only the pages the lookups
 /// touch; returns the count found.  Args pop in reverse: keys, path, local.
-/// @PLN97 arc G Phase 3a.
 #[cfg(paged_store)]
 fn n_store_load_keys(stores: &mut Stores, stack: &mut DbRef) {
     let v_keys = stores.get::<DbRef>(stack);
@@ -1512,12 +1469,12 @@ fn n_store_load_url(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Interpreter handler for `store_load_url_trusted` — fetch a whole store IMAGE
-/// over HTTP(S)/`file://` from a TRUSTED source and HEAP-load it (no SHA check;
-/// still structurally validated).  Args pop in reverse: url, local.
-/// @PLN97 arc G Phase 0.  Available on native (`registry`) AND the browser
-/// (`--html`) target — the fetch is bridged to JS `fetch()` via the asyncify host
-/// import, so the loft API is identical (`Stores::load_url` / `net::fetch_bytes`).
+/// Interpreter handler for `store_load_url_trusted` — fetch a whole store image
+/// over HTTP(S)/`file://` from a trusted source and heap-load it (no SHA check;
+/// structurally validated).  Args pop in reverse: url, local.
+/// Available on native (`registry`) and the browser (`--html`) target, where the
+/// fetch bridges to JS `fetch()` via the asyncify host import (`Stores::load_url`
+/// / `net::fetch_bytes`).
 #[cfg(any(
     feature = "registry",
     all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
@@ -1529,10 +1486,10 @@ fn n_store_load_url_trusted(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Interpreter handler for `store_load_untrusted` — HEAP-load a store IMAGE from
-/// a local file that may be UNTRUSTED, structurally validated before adoption
-/// (rejects a crafted / corrupt image instead of hanging or over-reading).  Args
-/// pop in reverse: path, local.  @PLN97 arc G Phase 2.
+/// Interpreter handler for `store_load_untrusted` — heap-load a store image from
+/// a local file that may be untrusted, structurally validated before adoption
+/// (rejects crafted or corrupt images instead of hanging or over-reading).  Args
+/// pop in reverse: path, local.
 fn n_store_load_untrusted(stores: &mut Stores, stack: &mut DbRef) {
     let v_path = stores.get::<Str>(stack);
     let v_ref = stores.get::<DbRef>(stack);
@@ -1540,21 +1497,16 @@ fn n_store_load_untrusted(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, ok);
 }
 
-/// Write `text` to stderr — companion to `print()` / `println()`
-/// which both go to stdout.  Use to separate machine-readable
-/// output (JSON, structured data) on stdout from human-readable
-/// status / summary / progress lines.  Driver: @PLAN37 phase 07's
-/// `scan.loft` cutover writes `index/tags.json` to stdout, summary
-/// stats to stderr — `make index > index/tags.json` then puts JSON
-/// in the file while still showing the summary on screen.
+/// Write `text` to stderr — companion to `print()` / `println()`, which write
+/// to stdout, separating machine-readable stdout output from human-readable
+/// status or progress messages.
 fn n_eprint(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<Str>(stack);
     crate::host_print::host_eprint(v.str());
 }
 
-// `directory` / `user_directory` / `program_directory` build their answer in the caller's
-// buffer and only READ their argument.  They used to take it as `&text` and build the answer
-// IN it, so `directory(s)` overwrote `s` on the interpreter while `--native` left it alone.
+// `directory` / `user_directory` / `program_directory` read their path argument
+// without mutating it and write the resolved path into the caller's destination buffer.
 fn n_directory_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v_v = stores.get::<Str>(stack);
@@ -1585,8 +1537,8 @@ fn n_program_directory_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&new_value);
 }
 
-// @PLN10 — destination-passing variant: write straight into the caller's
-// buffer instead of `stores.scratch`.  Routed by `is_text_dest_native`.
+// Destination-passing variant of `source_dir`: writes directly into the caller's
+// buffer.  Routed by `is_text_dest_native`.
 fn n_source_dir_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     // `@FR-Path-Sep` — the directory is given in the portable form.
@@ -1619,12 +1571,11 @@ fn n_os_cache_dir_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&v);
 }
 
-/// @PLN10 N2b — set the destination record for the NEXT cdylib FFI text return.
+/// Set the destination record for the next cdylib FFI text return.
 /// `gen_cdylib_text_dest_call` emits an `OpStaticCall` to this immediately before
 /// the cdylib's own `OpStaticCall`; it pops the work-buffer `DbRef` off the stack
-/// and stashes it on `stores` so the bridge text path (`bridge_push_str` /
-/// `push_loft_str`) writes the foreign `LoftStr` into that record instead of the
-/// never-cleared `stores.scratch`.  Pushes nothing.
+/// and stores it on `stores` so `bridge_push_str` / `push_loft_str` writes the
+/// foreign `LoftStr` into that record.  Pushes nothing.
 fn n_set_bridge_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     stores.bridge_text_dest = Some(dest);
@@ -1650,17 +1601,17 @@ fn n_set_store_lock(stores: &mut Stores, stack: &mut DbRef) {
     }
 }
 
-/// @P290 — soft "don't free" marker for the fn-call deep-copy bracket.
+/// Soft "don't free" marker for the fn-call deep-copy bracket.
 /// Sets `free_protected = true` so `OpCopyRecord`'s `0x8000` source-free
-/// can't free a caller's arg if the callee returned a borrowed view —
-/// writes / claims from the callee stay legal (unlike `lock_store`,
+/// cannot free a caller's argument if the callee returned a borrowed view;
+/// writes and claims from the callee remain legal (unlike `lock_store`,
 /// which is the hard user-facing `d#lock` tripwire that blocks writes).
 fn n_protect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
     let r = stores.get::<DbRef>(stack);
     if r.rec != 0 && (r.store_nr as usize) < stores.allocations.len() {
-        // The origin names the bracket in a refusal or a `LOFT_LOG=locks` trace; it is
-        // formatted only when someone will read it — this runs on every call with a
-        // `const` collection argument (@PLN157 § V-e).
+        // The origin names the bracket in a refusal or a `LOFT_LOG=locks` trace; format
+        // it only when tracing is enabled, since this runs on every call with a `const`
+        // collection argument.
         let origin: std::borrow::Cow<'static, str> = if crate::log_config::lock_trace_enabled() {
             std::borrow::Cow::Owned(format!(
                 "call_bracket(store_nr={}, rec={})",
@@ -1673,7 +1624,7 @@ fn n_protect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
     }
 }
 
-/// @P290 — clear the soft free-protection set by `n_protect_store_frees`.
+/// Clear the soft free-protection set by `n_protect_store_frees`.
 fn n_unprotect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
     let r = stores.get::<DbRef>(stack);
     if r.rec != 0 && (r.store_nr as usize) < stores.allocations.len() {
@@ -1691,9 +1642,9 @@ fn n_yield_frame(stores: &mut Stores, _stack: &mut DbRef) {
     stores.frame_yield = true;
 }
 
-/// Parse a `LOFT_FAKE_*` env var into an `i64`.  Empty / unset / unparseable
+/// Parse a `LOFT_FAKE_*` env var into an `i64`.  Empty, unset, or unparseable
 /// values return `None`, letting the caller fall through to the real clock.
-/// Used to freeze `ticks()` and `now()` so a snapshot test is deterministic.
+/// Freezes `ticks()` and `now()` for deterministic snapshot tests.
 ///
 /// Only compiled on targets with `std::env` — every one except the browser
 /// (`wasm32-unknown-unknown`); `wasm32-wasip2` has it (#620).
@@ -1711,11 +1662,11 @@ fn fake_clock_env(var: &str) -> Option<i64> {
     *cell.get_or_init(|| std::env::var(var).ok()?.parse::<i64>().ok())
 }
 
-/// Return milliseconds since the Unix epoch (1970-01-01T00:00:00 UTC).
+/// Return milliseconds since the Unix epoch (UTC).
 /// Returns `i64::MIN` (null) if the system clock reports a time before the epoch.
 /// Honours `LOFT_FAKE_NOW_MS` when set (deterministic snapshot tests).
 /// #620 — `wasm32-wasip2` (`--native-wasm`) reaches this arm too: WASI exposes a
-/// real clock through `wasi:clocks`, which `std`'s `SystemTime` already uses.
+/// real clock through `wasi:clocks`, which `std`'s `SystemTime` uses.
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 fn n_now(stores: &mut Stores, stack: &mut DbRef) {
     if let Some(fake) = fake_clock_env("LOFT_FAKE_NOW_MS") {
@@ -1735,9 +1686,7 @@ fn n_now(stores: &mut Stores, stack: &mut DbRef) {
 
 /// #620 — the `--html` build (`wasm32-unknown-unknown`, no `wasm` feature) has
 /// no `std` clock, so this reads the host's `Date.now()` through the `loft_io`
-/// import bridge.  It used to return a hardcoded 0, which is the whole second
-/// half of #620: every `now()` read the same instant and every duration
-/// measured 0ms with no error anywhere.
+/// import bridge.
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm")))]
 fn n_now(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, crate::loft_host_time_now_ms() as i64);
@@ -1774,8 +1723,8 @@ fn n_ticks(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, crate::loft_host_time_ticks_us() as i64);
 }
 
-/// TR1.3: Build `vector<StackFrame>` from the call-stack snapshot in Stores.
-/// The snapshot is populated by `State::static_call` before this runs.
+/// Build `vector<StackFrame>` from `stores.call_stack_snapshot` (populated by
+/// `State::static_call` on entry).
 fn n_stack_trace(stores: &mut Stores, stack: &mut DbRef) {
     let snapshot = std::mem::take(&mut stores.call_stack_snapshot);
     let vars_snapshot = std::mem::take(&mut stores.variables_snapshot);
@@ -1833,7 +1782,7 @@ fn n_stack_trace(stores: &mut Stores, stack: &mut DbRef) {
             .store_mut(&vec)
             .set_u32_raw(elm.rec, elm.pos + vars_field_pos, 0);
 
-        // TR1.4: build vector<VarInfo> for this frame from the snapshot, and the frame's
+        // Build vector<VarInfo> for this frame from the snapshot, and the frame's
         // PARAMETERS as `arguments` (loft#1806): the same snapshot entries, and `ArgInfo` is
         // `VarInfo`'s layout (name, type_name, value), so one writer serves both.  Native
         // frames carry no snapshot, so both stay empty there (STACKTRACE.md ST-6).
@@ -1867,13 +1816,12 @@ fn n_stack_trace(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, vec);
 }
 
-/// @PLN127 arc B: build a `TypeInfo` for one type id.
+/// Build a `TypeInfo` for one type id.
 ///
-/// The source is @PLN105's [`crate::database::LayoutDesc`], not the
-/// type table directly. That descriptor is pinned byte-for-byte against the
-/// @PLN97 layout dump and is what the browser bridge already reads, so
-/// reflection cannot become a second, drifting description of the same layout —
-/// which is the whole reason it exists rather than a fresh walk of `Parts`.
+/// Reads from [`crate::database::LayoutDesc`] rather than walking `Parts`
+/// directly. That descriptor is pinned byte-for-byte against the persisted
+/// layout dump and shared with the browser bridge, so reflection cannot drift
+/// into a second description of the same layout.
 ///
 /// Field positions come from the schema (`stores.position`) exactly as
 /// `n_stack_trace` does: a rename in `default/07_reflect.loft` then panics with a
@@ -1884,20 +1832,19 @@ fn n_reflect_type(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-/// @PLN127 arc C: `type_named(name)` — reflection with no value in hand.
+/// `type_named(name)` — reflection by type name without a value in hand.
 ///
-/// `Stores::name` is a total lookup that answers `u16::MAX` for a name this
-/// program has no type for, so a typo reads back as ABSENT rather than minting a
-/// type. `--native` replays the type registrations in `init()`, names included,
-/// which is why a runtime name works there too — the question the plan expected
-/// to be load-bearing.
+/// `Stores::name` returns `u16::MAX` when the program has no type with that
+/// name, so an unknown name answers `DbRef::NULL` rather than minting a type.
+/// `--native` replays type registrations (including names) in `init()`, so
+/// runtime lookups resolve identically on both backends.
 fn n_type_named(stores: &mut Stores, stack: &mut DbRef) {
     let raw = stores.get::<Str>(stack);
     let result = type_named_in(stores, raw.str());
     stores.put(stack, result);
 }
 
-/// @PLN23 S5: `field_value(x, position)` — the VALUE at a reflected position.
+/// `field_value(x, position)` — read the value at a reflected byte position.
 ///
 /// Arguments come off the stack in reverse, so the parse-time type id (pushed
 /// last by the lowering in `src/parser/control.rs`) is read first.
@@ -1909,7 +1856,7 @@ fn n_reflect_field(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-/// @PLN23 S7b: `field_value(x, path)` — the VALUE at the end of a chain of
+/// `field_value(x, path)` — read the value at the end of a chain of
 /// inline record fields.
 fn n_reflect_field_path(stores: &mut Stores, stack: &mut DbRef) {
     let kt = stores.get::<i64>(stack) as u16;
@@ -1928,7 +1875,7 @@ pub fn type_named_in(stores: &mut Stores, name: &str) -> DbRef {
     reflect_type_into(stores, kt)
 }
 
-/// @PLN23 S5 — `field_value(x, position)`: what the record actually holds
+/// `field_value(x, position)`: read what the record holds
 /// there, shared by both backends.
 ///
 /// The VALUE half of reflection, and it reads through the SAME `LayoutDesc`
@@ -1953,8 +1900,8 @@ pub fn reflect_field_into(stores: &mut Stores, value: &DbRef, position: i64, kt:
     reflect_field_at(stores, value, value.pos, kt, position)
 }
 
-/// @PLN23 S7b — `field_value(x, path)`: the same read, reached through a chain
-/// of INLINE record fields.
+/// `field_value(x, path)`: read a field reached through a chain
+/// of inline record fields.
 ///
 /// `type_of` reports a nested record's fields at positions relative to THAT
 /// record, so a single number cannot name `origin.x`; and the offsets must not
@@ -2133,7 +2080,7 @@ fn reflect_field_at(
                 (0, f64::from(v), 0, v.is_nan())
             }
             Some(LayoutNode::Base(BaseKind::Boolean)) => {
-                // Three-state (@PLN17): the byte reads 255 for null, and
+                // Three-state boolean: the byte reads 255 for null, and
                 // `get_byte` hands that back as 255 rather than as a truth.
                 let v = store.get_byte(value.rec, at, 0);
                 (i64::from(v & 1), 0.0, 0, v == 255 || v == i32::MIN)
@@ -2520,7 +2467,7 @@ pub fn reflect_type_into(stores: &mut Stores, kt: u16) -> DbRef {
     out
 }
 
-/// TR1.4: append a `vector<VarInfo>` to the StackFrame at the given offset.
+/// Append a `vector<VarInfo>` to the StackFrame at the given offset.
 /// Each VarInfo gets `name`, `type_name` (text fields) and `value` (ArgValue
 /// struct-enum) populated from the runtime snapshot captured by static_call.
 ///
@@ -2679,11 +2626,6 @@ fn n_parse_errors_of(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, new_value);
 }
 
-// HTTP client glue removed — n_http_do and n_http_body are now auto-marshalled.
-// The cdylib stores the response body in a thread-local, returned via LoftStr.
-
-// ── Crypto built-ins moved to lib/crypto/native (plan-12 phase 1a) ──────
-
 /// `vector_sum_int(v, acc)` — the loop kernel (`loop_kernels::vector_sum_int`), one
 /// `OpStaticCall` for the whole sum.  Its C twin is `loft_vector_sum_int`.
 fn n_vector_sum_int(stores: &mut Stores, stack: &mut DbRef) {
@@ -2693,7 +2635,7 @@ fn n_vector_sum_int(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-/// C60 Step 3a-part2: iterate a hash in ascending key order.
+/// Iterate a hash in ascending key order (C60).
 /// Wraps `Stores::build_hash_sorted_vec` (src/database/allocation.rs).
 ///
 /// Call shape in loft:
@@ -2748,7 +2690,7 @@ fn n_keyed_entry_text(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, rec);
 }
 
-/// @PLN48 — iterate a `spatial`/`radix` collection in natural key order.  Wraps
+/// Iterate a `spatial`/`radix` collection in natural key order.  Wraps
 /// `Stores::build_radix_sorted_vec`; no sort — the tree walk is already ordered.
 fn n_radix_sorted(stores: &mut Stores, stack: &mut DbRef) {
     let v_tp = stores.get::<i64>(stack) as u16;
@@ -2757,7 +2699,7 @@ fn n_radix_sorted(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-/// @PLN48 S3 — a spatial range slice.  Args pop in reverse declaration order.
+/// A spatial range slice.  Args pop in reverse declaration order.
 fn n_spatial_range(stores: &mut Stores, stack: &mut DbRef) {
     let limit = stores.get::<i64>(stack);
     let tz = stores.get::<i64>(stack);
@@ -2783,24 +2725,14 @@ fn n_trie_prefix(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-// Plan-12 phase 1a (2026-05-23) — crypto `n_*` impls moved to
-// `lib/crypto/native/src/lib.rs` (cdylib).  See the registry section
-// above for the routing; the loft binary loads them via
-// `extensions::wire_native_fns` at runtime when a program does
-// `use crypto`.
-
-// ── WebSocket + TCP + OpenGL + random glue removed ─────────────────────
-// These functions are now auto-marshalled by extensions::wire_native_fns().
-// See EXTERNAL_LIBS.md Phase 5 for design.
-
 // ── JsonValue native bindings ──────────────────────────────────────────
 //
 // `default/06_json.loft` declares the JsonValue struct-enum.  Variant
 // discriminants are 1-indexed in declaration order:
 //   1 = JNull, 2 = JBool, 3 = JNumber, 4 = JString,
-//   5 = JArray, 6 = JObject (5/6 not yet implemented; return JNull).
+//   5 = JArray, 6 = JObject, 7 = JInteger.
 //
-// Allocation pattern (matches `populate_frame_variables` at line 1017):
+// Allocation pattern (matches `populate_frame_variables`):
 //   stores.database(words) creates a fresh store + claims a record;
 //   the returned DbRef has rec=<claimed>, pos=8 (struct body start).
 //   When the loft variable holding the DbRef goes out of scope,
@@ -2815,7 +2747,7 @@ pub(crate) const JV_DISCR_NUMBER: i32 = 3;
 pub(crate) const JV_DISCR_STRING: i32 = 4;
 pub(crate) const JV_DISCR_ARRAY: i32 = 5;
 pub(crate) const JV_DISCR_OBJECT: i32 = 6;
-// @PLN109 — integer-shaped JSON numbers preserve their exact i64 (H5).  The
+// Integer-shaped JSON numbers preserve their exact i64.  The
 // `JInteger` variant is declared LAST in `JsonValue` (06_json.loft) so the
 // existing discriminants 1–6 stay stable; this must match its position.
 pub(crate) const JV_DISCR_INT: i32 = 7;
@@ -2982,8 +2914,8 @@ pub(crate) fn materialise_primitive_into(
             sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_NUMBER);
             sm.set_float(slot.rec, val_pos, *n);
         }
-        // @PLN109 — an integer-shaped number materialises as `JInteger`, holding
-        // the exact i64 (H5); `as_long`/`as_integer` read it without f64 rounding.
+        // Integer-shaped numbers materialise as `JInteger`, holding
+        // the exact i64; `as_long`/`as_integer` read it without f64 rounding.
         crate::json::Parsed::Int(n) => {
             let int_tp = stores.name("JInteger");
             let val_pos = u32::from(stores.position(int_tp, "value")) + slot.pos;
@@ -3006,9 +2938,8 @@ pub(crate) fn materialise_primitive_into(
             sm.set_u32_raw(slot.rec, val_pos, s_rec);
         }
         crate::json::Parsed::Array(v) => {
-            // Step 4 fourth slice (2026-04-14) — recurse into nested
-            // arrays.  The items vector lives in the slot's own
-            // store (arena-in-store), so the whole sub-tree frees
+            // Recurse into nested arrays.  The items vector lives in the
+            // slot's own store (arena-in-store), so the whole sub-tree frees
             // with the root.
             let array_tp = stores.name("JArray");
             let items_field_pos = u32::from(stores.position(array_tp, "items"));
@@ -3030,8 +2961,8 @@ pub(crate) fn materialise_primitive_into(
             }
         }
         crate::json::Parsed::Object(v) => {
-            // Step 4 fourth slice — recurse into nested objects.
-            // Mirrors the top-level object branch in n_json_parse.
+            // Recurse into nested objects, mirroring the top-level object
+            // branch in `json_parse_into_stores`.
             let obj_tp = stores.name("JObject");
             let fields_field_pos = u32::from(stores.position(obj_tp, "fields"));
             let fields_abs_pos = slot.pos + fields_field_pos;
@@ -3081,10 +3012,10 @@ fn n_json_parse(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, result);
 }
 
-/// P268: the materialisation behind `n_json_parse`, callable without
-/// the bytecode VM's `(stores, stack)` calling convention (the engine
-/// host's natives use it).  Returns the allocated `JsonValue` `DbRef`; updates
-/// `stores.last_json_errors` exactly as the interp path does.
+/// Materialise `raw` into a `JsonValue` record without the bytecode VM's
+/// `(stores, stack)` calling convention (called directly by engine-host
+/// natives as well as `n_json_parse`).  Returns the allocated `JsonValue`
+/// `DbRef` and updates `stores.last_json_errors`.
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
     let parsed = crate::json::parse(raw);
@@ -3113,7 +3044,7 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             store_mut.set_float(result.rec, value_pos, n);
             stores.last_json_errors.clear();
         }
-        // @PLN109 — an integer-shaped top-level number → `JInteger` (exact i64).
+        // Integer-shaped top-level number → `JInteger` (exact i64).
         Ok(crate::json::Parsed::Int(n)) => {
             let int_tp = stores.name("JInteger");
             let value_pos = u32::from(stores.position(int_tp, "value")) + pos;
@@ -3137,17 +3068,9 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             stores.last_json_errors.clear();
         }
         Ok(crate::json::Parsed::Array(v)) if v.is_empty() => {
-            // Empty array: set the JArray discriminant AND explicitly zero
-            // the items-vector handle.  @P357 — `jv_alloc` claims a RECYCLED
-            // store record whose bytes are stale, so the items handle is NOT
-            // zero-initialised by allocation (the original comment here wrongly
-            // assumed it was).  Left stale, `item(i)`/`len` read a phantom
-            // non-empty vector (e.g. `json_parse("[]").item(0)` returning a
-            // garbage object and `len` reporting 8 after earlier parses
-            // populated then freed that block — surfaced in the training port's
-            // store engine on a real export with an empty `ghost_sessions.json`).
-            // The non-empty arm below already zeros this handle (so
-            // `vector_append` claims a fresh record); the empty arm must too.
+            // Empty array: set the JArray discriminant and zero the
+            // items-vector handle so `item(i)` and `len` never read stale
+            // bytes from a recycled store record.
             let array_tp = stores.name("JArray");
             let items_abs_pos = pos + u32::from(stores.position(array_tp, "items"));
             let store_mut = stores.store_mut(&result);
@@ -3156,8 +3079,8 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             stores.last_json_errors.clear();
         }
         Ok(crate::json::Parsed::Object(v)) if v.is_empty() => {
-            // Empty object: same @P357 fix as the empty-array arm — zero the
-            // stale fields-vector handle, not just the discriminant.
+            // Empty object: set the JObject discriminant and zero the
+            // fields-vector handle.
             let obj_tp = stores.name("JObject");
             let fields_abs_pos = pos + u32::from(stores.position(obj_tp, "fields"));
             let store_mut = stores.store_mut(&result);
@@ -3166,12 +3089,9 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             stores.last_json_errors.clear();
         }
         Ok(crate::json::Parsed::Array(ref v)) => {
-            // Step 4 second + fourth slices (2026-04-14): non-empty
-            // arrays.  Elements are materialised via `vector_append`
-            // into a sub-record inside the root JsonValue's store
-            // (arena-in-store).  Nested containers recurse via
-            // `materialise_primitive_into` (which despite the name
-            // also handles Array / Object now).
+            // Non-empty array: append elements into a sub-record inside the
+            // root `JsonValue`'s store (arena-in-store), recursing through
+            // `materialise_primitive_into` for nested containers.
             let array_tp = stores.name("JArray");
             let items_field_pos = u32::from(stores.position(array_tp, "items"));
             let items_abs_pos = pos + items_field_pos;
@@ -3195,11 +3115,9 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             stores.last_json_errors.clear();
         }
         Ok(crate::json::Parsed::Object(ref v)) => {
-            // Step 4 third + fourth slices (2026-04-14): non-empty
-            // objects.  Each (name, value) pair becomes a
-            // `JsonField` element in the fields vector, stored in
-            // the root's arena.  Nested containers in values
-            // recurse via `materialise_primitive_into`.
+            // Non-empty object: each `(name, value)` pair becomes a
+            // `JsonField` element in the fields vector inside the root's
+            // store, recursing via `materialise_primitive_into` for values.
             let obj_tp = stores.name("JObject");
             let fields_field_pos = u32::from(stores.position(obj_tp, "fields"));
             let fields_abs_pos = pos + fields_field_pos;
@@ -3256,7 +3174,7 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
     result
 }
 
-// @PLN10 — destination-passing variant of `n_json_errors`.
+// Destination-passing variant of `json_errors`.
 fn n_json_errors_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let msg = stores.last_json_errors.join("|");
@@ -3292,7 +3210,7 @@ fn n_as_text_dest(stores: &mut Stores, stack: &mut DbRef) {
 fn n_as_number(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<DbRef>(stack);
     let discr = stores.store(&v).get_byte(v.rec, v.pos, 0);
-    // @PLN109 — a JInteger widens to f64; a JNumber reads as-is; else NaN.
+    // `JInteger` widens to f64; `JNumber` reads as-is; anything else answers NaN.
     #[allow(clippy::cast_precision_loss)]
     let n = if discr == JV_DISCR_NUMBER {
         let num_tp = stores.name("JNumber");
@@ -3311,7 +3229,7 @@ fn n_as_number(stores: &mut Stores, stack: &mut DbRef) {
 fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<DbRef>(stack);
     let discr = stores.store(&v).get_byte(v.rec, v.pos, 0);
-    // @PLN109 — a JInteger reads its EXACT i64 (H5); a JNumber truncates; else MIN.
+    // `JInteger` reads its exact i64; `JNumber` truncates; anything else answers `i64::MIN`.
     let n = if discr == JV_DISCR_INT {
         let int_tp = stores.name("JInteger");
         let value_pos = u32::from(stores.position(int_tp, "value")) + v.pos;
@@ -3335,7 +3253,7 @@ fn n_as_bool(stores: &mut Stores, stack: &mut DbRef) {
         let b = u8::from(stores.store(&v).get_byte(v.rec, value_pos, 0) != 0);
         stores.put(stack, b);
     } else {
-        // The tri-state null byte (@C73 / @PLN17) the `boolean?` declaration promises — not
+        // The tri-state null byte (@C73) the `boolean?` declaration promises — not
         // `false`, which a caller cannot tell from a field that really says false.
         stores.put(stack, 255u8);
     }
@@ -3394,11 +3312,10 @@ fn n_field(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, r);
 }
 
-/// JArray indexer.  Step 4 second slice: for a real JArray with
-/// primitive elements, reads the arena sub-record at
-/// `8 + index * sizeof(JsonValue)` and returns a DbRef to the
-/// element.  Out-of-range indices, non-JArray receivers, and
-/// empty arrays return a fresh `JNull`.
+/// JArray indexer.  For a `JArray`, reads the arena sub-record at
+/// `8 + index * sizeof(JsonValue)` and returns a `DbRef` to the
+/// element.  Out-of-range indices, non-`JArray` receivers, and
+/// empty arrays return the shared `JNull` sentinel.
 ///
 /// The returned DbRef points INTO the parent's store (not a
 /// fresh one) — it's a borrowed view that lives as long as the
@@ -3802,10 +3719,10 @@ fn push_kind_mismatch(
     ));
 }
 
-/// @PLN109 — read the exact i64 out of a `JInteger` store value, or `None` if
+/// Read the exact `i64` out of a `JInteger` store value, or `None` if
 /// `item_discr` is not `JV_DISCR_INT`.  Integer-shaped JSON numbers materialise
-/// as `JInteger` (H5), so `unwrap_long`/`unwrap_int` read them without f64
-/// rounding; `unwrap_float` widens them.
+/// as `JInteger`, so `unwrap_long` and `unwrap_int` read them without `f64`
+/// rounding while `unwrap_float` widens them.
 fn jinteger_value(stores: &Stores, sub: &DbRef, item_discr: i32) -> Option<i64> {
     if item_discr != JV_DISCR_INT {
         return None;
@@ -3884,10 +3801,9 @@ fn unwrap_float(
     Some(stores.store(sub).get_float(sub.rec, value_pos))
 }
 
-/// `None` as in [`unwrap_long`].  It used to answer `0` here, which made an absent
-/// nullable boolean read back as the VALUE `false` instead of null — a boolean stores
-/// tri-state and 255 is its null (@PLN17 @C73), and only the declaration knows whether
-/// this slot may carry it.
+/// `None` as in [`unwrap_long`].  A boolean stores tri-state with `255` as its
+/// null sentinel (@C73), and only the field declaration knows whether this slot
+/// is nullable or defaults to `false`.
 fn unwrap_bool(
     stores: &mut Stores,
     sub: &DbRef,
@@ -4082,9 +3998,8 @@ fn populate_vector_from_jarray(
 }
 
 // ───────────────────────────────────────────────────────────────────────
-// Q3 second half — `T.to_json()` / `T.to_json_pretty()` for any user
-// struct.  Mirror of `n_struct_from_jsonvalue` (P54 step 5) in the
-// serialise direction.  The compile-time fallback in
+// `T.to_json()` / `T.to_json_pretty()` for any user struct — serialise
+// counterpart of `n_struct_from_jsonvalue`.  The compile-time fallback in
 // `src/parser/fields.rs::field()` lowers `instance.to_json()` to a
 // single call to `n_struct_to_json(instance, struct_kt)` regardless
 // of struct shape; the actual rendering is delegated to the
@@ -4093,9 +4008,8 @@ fn populate_vector_from_jarray(
 // `Parts::Vector` / etc. and produces canonical JSON when its
 // `json: true` flag is set.
 
-// @PLN10 Phase 1 — destination-passing variants of `n_struct_to_json` /
-// `n_struct_to_json_pretty`.  Always-non-null (canonical JSON text).
-// Routed by `is_text_dest_native`.
+// Destination-passing variants of `struct_to_json` / `struct_to_json_pretty`.
+// Always non-null (canonical JSON text).  Routed by `is_text_dest_native`.
 fn n_struct_to_json_dest(stores: &mut Stores, stack: &mut DbRef) {
     struct_to_json_dispatch_dest(stores, stack, false);
 }
@@ -4367,19 +4281,15 @@ fn n_keys(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, vec);
 }
 
-/// Q2 — `fields(self: JsonValue) -> vector<JsonField>` returns
-/// the (name, value) entries of a `JObject` in insertion order
-/// so callers can `for entry in fields(v) { … entry.name …
-/// entry.value … }`.  Any other variant returns an empty vector,
-/// matching the `keys` / `has_field` forward-compat shape.
+/// `fields(self: JsonValue) -> vector<JsonField>` returns
+/// the `(name, value)` entries of a `JObject` in insertion order
+/// so callers can iterate `for entry in fields(v) { … }`.  Any other
+/// variant returns an empty vector, matching `keys` and `has_field`.
 ///
-/// **JObject walk (2026-04-14):** for each JsonField, copies the
-/// name into the result store and uses
-/// `dbref_to_parsed` + `materialise_primitive_into` to fully
-/// deep-copy the value (including nested containers) into the
-/// result arena.  Each entry's value lives entirely in the
-/// result store — caller's input arena can be freed
-/// independently.
+/// For each `JsonField`, copies the name into the result store and uses
+/// `dbref_to_parsed` + `materialise_primitive_into` to deep-copy the value
+/// (including nested containers) into the result arena so the caller's input
+/// arena can be freed independently.
 fn n_fields(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<DbRef>(stack);
     let discr = stores.store(&v).get_byte(v.rec, v.pos, 0);
@@ -4436,7 +4346,7 @@ fn n_fields(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, vec);
 }
 
-// @PLN10 — destination-passing variant of `n_kind`.
+// Destination-passing variant of `kind`.
 fn n_kind_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v = stores.get::<DbRef>(stack);
@@ -4519,7 +4429,7 @@ fn json_to_text_at(stores: &Stores, v: &DbRef, pretty: bool, depth: usize) -> St
                 "null".to_string()
             }
         }
-        // @PLN109 — a JInteger serialises as its exact integer (no `.0`).
+        // `JInteger` serialises as its exact integer (no `.0`).
         JV_DISCR_INT => {
             let int_tp = stores.name("JInteger");
             let value_pos = u32::from(stores.position(int_tp, "value")) + v.pos;
@@ -4625,7 +4535,7 @@ fn json_to_text_at(stores: &Stores, v: &DbRef, pretty: bool, depth: usize) -> St
     }
 }
 
-// @PLN10 — destination-passing variant of `n_to_json`.
+// Destination-passing variant of `to_json`.
 fn n_to_json_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v = stores.get::<DbRef>(stack);
@@ -4636,7 +4546,7 @@ fn n_to_json_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&out);
 }
 
-// @PLN10 — destination-passing variant of `n_to_json_pretty`.
+// Destination-passing variant of `to_json_pretty`.
 fn n_to_json_pretty_dest(stores: &mut Stores, stack: &mut DbRef) {
     let dest = stores.get::<DbRef>(stack);
     let v = stores.get::<DbRef>(stack);

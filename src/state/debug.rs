@@ -1336,9 +1336,8 @@ impl State {
         self.def_pos = self.code_pos;
         // The store instruments resolve pcs through the published tables (`store_trace`).
         self.publish_source_spans();
-        // Fix #88 (parity): push a synthetic CallFrame for the entry function so that
-        // stack_trace() returns the same frame count as execute_argv.
-        // @PLAN53 cluster 2 / S4: match execute_argv's aligned entry base.
+        // Push a synthetic `CallFrame` for the entry function (#88) at `execute_argv`'s
+        // aligned entry base so `stack_trace()` reports the same frame count.
         let entry_base = crate::variables::aligned_stack_step(4);
         self.push_frame(super::CallFrame {
             d_nr,
@@ -1359,9 +1358,9 @@ impl State {
 
         // TODO Allow command line parameters on main functions
         let mut step = 0;
-        // alloc_free trace state: per-store-nr, the (pc, op_name) of the
-        // op that allocated it.  Populated only when config.trace_alloc_free
-        // is set; used to emit `[alloc #N at pc=…]` and matching `[free #N
+        // `alloc_free` trace state: per-store-nr, the `(pc, op_name)` of the
+        // op that allocated it.  Populated only when `config.trace_alloc_free`
+        // is set, emitting `[alloc #N at pc=…]` and matching `[free #N
         // (allocated at pc=…)]` lines around each opcode.
         let mut alloc_pcs: HashMap<u16, (u32, String)> = HashMap::new();
         let mut prev_free: Vec<bool> = if config.trace_alloc_free {
@@ -1452,7 +1451,7 @@ impl State {
                 }
                 prev_depth = depth;
             }
-            // @PLAN53 cluster 2 / S4 — alignment invariant guard (trace path).
+            // Alignment invariant guard (trace path).
             #[cfg(feature = "stack_align_guard")]
             {
                 assert_eq!(
@@ -1574,12 +1573,8 @@ impl State {
             }
             if self.code_pos == u32::MAX {
                 // TODO Validate that all databases & String values are also cleared.
-                // @PLAN53 cluster 2 / S4: the entry frame base is the STEPPED
-                // `stack_step(4)` (= 8 under LOFT_ALIGN, 4 off) — what `execute_argv`
-                // resets to.  The `execute_log` debug tracer hard-coded the raw 4, so
-                // a completed program under V2 (stack_pos back at 8) tripped this
-                // end-of-run "stack cleared" check.  Production `execute` was already
-                // correct (issues 685/0); only this debug-path mirror lagged.
+                // The entry frame base is the stepped `stack_step(4)` (8 under
+                // `LOFT_ALIGN`, 4 unaligned), matching `execute_argv`.
                 assert_eq!(
                     self.stack_pos,
                     self.stack_step(4),

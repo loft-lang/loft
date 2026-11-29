@@ -1271,12 +1271,11 @@ pub fn hoistable(
     out
 }
 
-/// Does the body mint a § V-ad null-discharge buffer — the one store allocation the
-/// header admission lets through?  It moves no header's record and no base's element
-/// (a fresh store is its own allocation; a clear touches the buffer's own store, which no
-/// header or base names), so since 2026-09-18 it is not a growth for `@FR-R-Base` either —
-/// the drawing library's crossing loop (`pg_cur = pg_table[i]?`) held headers and no bases
-/// for it, a store resolution per element read and write.  Reported by `LOFT_TRACE_BASE`.
+/// Does the body mint a null-discharge buffer — the one store allocation that header
+/// admission permits?  Because a fresh store is its own allocation and a clear touches
+/// only the buffer's own store (which no header or base names), it moves neither a
+/// header's record nor a base's element and does not count as growth for `@FR-R-Base`
+/// (`LOFT_TRACE_BASE`).
 fn mints_null_buffer(body: &Block, data: &Data, vars: &crate::variables::Function) -> bool {
     body.operators.iter().any(|op| {
         op.any_node(&mut |n| {
@@ -2481,11 +2480,11 @@ fn view_extent_verdict_inner(
             vars.name(*r)
         );
     }
-    // In statement order: a free (a scope exit's release of a local, a buffer's) BEFORE a
-    // use of `r` declines — through the store a freed record answers the sentinel, through
-    // an address it would answer stale bytes — while the frees that follow the last use,
-    // which is where a block's own releases stand, cost nothing.  A view that outlives its
-    // container is `(B-Disturb)`'s case and is materialised by the parser before this runs.
+    // In statement order: a free (a scope exit's release of a local, or a buffer's) before a
+    // use of `r` declines — through the store a freed record answers the sentinel, whereas
+    // through an address it would read stale bytes — while frees after the last use (such as
+    // a block's own releases) are harmless.  Views that outlive their container fall under
+    // `(B-Disturb)` and are materialised at parse time.
     if free_before_use(rest, *r, data, vars) {
         return Err("the remainder frees a record before a use of the view");
     }

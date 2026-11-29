@@ -4,7 +4,7 @@
 
 //! `loft verify-self` — is this installation the one that was released?
 //!
-//! @PLN78 step 2.  Read-only: it hashes files and compares, and changes nothing.
+//! Read-only: hashes installed files against the manifest and changes nothing.
 //!
 //! ## One manifest, one anchor
 //!
@@ -13,11 +13,6 @@
 //! list elsewhere — [`self_update::owned_files`](crate::self_update) reads it to know
 //! which files a bundle owns — so validation reads the same list, and there is one
 //! answer to "what did this release ship?" rather than two that can disagree.
-//!
-//! (An earlier design shipped a second `stdlib.manifest` covering `default/*.loft`.
-//! It described a strict subset of what `SHA256SUMS` already covered, which made two
-//! ways to validate one installation; the whole reason to have a manifest is that
-//! there is one.)
 //!
 //! Validation is three questions, and it takes all three to mean anything:
 //!
@@ -185,12 +180,11 @@ fn summarise(names: &[String]) -> String {
 ///
 /// ⚠ This is the BUNDLE's layout and NOT necessarily the stdlib that LOADS.  The runtime
 /// prefers an installed `<prefix>/share/loft/` whenever that directory exists
-/// (`native_utils::project_root_for`), so on a box that was once source-installed and
-/// later `self-update`d, the bundle's own `default/` is verified while a different one is
-/// parsed.  `native_utils::project_root_for` answers the question the runtime asks, and
-/// [`local_checks`]'s `loaded_stdlib` argument is what carries that answer in — this doc used to claim they were the
-/// same resolution, which is how loft#1497 passed verification and segfaulted on
-/// `println("hello")`.
+/// (`native_utils::project_root_for`), so on a machine with both a source install and a
+/// release bundle, the bundle's own `default/` may differ from the directory the runtime
+/// parses.  `native_utils::project_root_for` resolves the runtime stdlib path, and
+/// [`local_checks`]'s `loaded_stdlib` argument passes that path in so verification checks
+/// what actually runs (loft#1497).
 #[must_use]
 pub fn bundle_root(exe: &Path) -> Option<PathBuf> {
     Some(exe.parent()?.parent()?.to_path_buf())

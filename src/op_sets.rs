@@ -4,7 +4,7 @@
 
 //! The op-number sets the use, dead-store and ownership walks consult — each a pure function
 //! of the definition NAME table, so [`crate::data::Data::op_sets`] builds them once and caches
-//! them; which is why they sit with `Data` in the core layer (@PLN191).
+//! them; which is why they sit with `Data` in the core layer.
 use crate::data::Data;
 use crate::fxhash::FxHashSet as HashSet;
 
@@ -57,10 +57,10 @@ pub(crate) fn projection_ops(data: &Data) -> HashSet<u32> {
     )
 }
 
-/// @PLN90 item 3 — ops that WRITE THROUGH THEIR FIRST ARGUMENT (mirrors the
-/// `first_arg_write` set in `parser::find_written_vars`). Used to build `mut_max_pos`,
-/// the position-aware "the source is mutated after the copy" fact. `OpCopyRecord` writes
-/// its SECOND arg (the dest), handled separately.
+/// Ops that WRITE THROUGH THEIR FIRST ARGUMENT (mirrors the `first_arg_write`
+/// set in `parser::find_written_vars`).  Builds `mut_max_pos`, the position-aware
+/// fact recording whether the source is mutated after a copy.  `OpCopyRecord`
+/// writes its SECOND arg (the dest), handled separately.
 pub(crate) fn is_first_arg_write_name(n: &str) -> bool {
     n.starts_with("OpSet")
         || n.starts_with("OpPush")

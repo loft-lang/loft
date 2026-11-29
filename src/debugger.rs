@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F51 — debugger (breakpoints, frame capture, scripted RPC)
 
-//! @PLN16 debugger — breakpoint registry + captured-frame records.
+//! Debugger — breakpoint registry + captured-frame records.
 //!
 //! The interpreter's execute loop (`src/state/mod.rs`) consults the optional
 //! [`Debugger`] attached to a [`State`](crate::state::State): when the program
 //! counter reaches a registered offset it pauses and captures the live frame as a
-//! [`BreakHit`].  This is the tracer-bullet slice — record the frame and continue;
-//! suspending into a REPL-at-frame and stepping build on the same hook.
+//! [`BreakHit`].  Supports both record-and-continue capture and interactive
+//! suspension and stepping.
 //!
 //! When a `State` has no debugger (`debug == None`, the normal case) the only
 //! per-op cost is one `Option::is_some` branch — there is already a per-op
@@ -16,7 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-/// The four @PLN16 F step verbs, driving
+/// The four step verbs driving
 /// [`State::debug_step`](crate::state::State::debug_step).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepMode {
@@ -37,10 +37,9 @@ pub struct BreakHit {
     /// The function the breakpoint sits in (user name, no `n_` prefix).
     pub function: String,
     /// The in-scope variables at the pause, each rendered to loft source
-    /// (`("n", "42")`).  The slice captures arguments (live at fn entry); a later
-    /// slice that breaks mid-body adds the locals assigned so far.
+    /// (`("n", "42")`).
     pub locals: Vec<(String, String)>,
-    /// @PLN120 A — the names in `locals` the frame does **not** hold: their entry
+    /// The names in `locals` the frame does **not** hold: their entry
     /// carries a reason (`<unset>`, `<reused by …>`) where a value would be.
     ///
     /// Carried rather than recognised from the rendering, because a rendering can
@@ -50,8 +49,8 @@ pub struct BreakHit {
     /// that position would poison the parse.
     pub unheld: Vec<String>,
     /// The source line this frame is parked on — the breakpoint line for the top
-    /// frame, the call-site line for a caller (the multi-frame `stackTrace`, @PLN63
-    /// SF).  0 when unknown.
+    /// frame, the call-site line for a caller (the multi-frame `stackTrace`).
+    /// 0 when unknown.
     pub line: u32,
 }
 
@@ -59,12 +58,10 @@ impl BreakHit {
     /// The locals worth SHOWING — everything except the compiler's own scratch:
     /// `__work_N` format buffers, `__ref_N` return buffers, `___`-prefixed
     /// internals, and the `#`-infixed loop machinery (`i#index`, `c#next`).
-    /// @PLN120 D1.
     ///
-    /// The `#` names became filterable with @PLN120 A: the iteration variable the
-    /// user wrote (`i`) is now in the frame, so its hidden counter is no longer the
-    /// only signal about loop position.  A `#` cannot occur in a loft identifier, so
-    /// this can never hide a name the user chose.
+    /// Loop iteration variables (`i`) appear directly in the frame alongside their
+    /// `#`-infixed counters; `#` cannot occur in a loft identifier, so filtering `#`
+    /// never hides a user-chosen name.
     ///
     /// This is display-only: `debug_eval` still resolves any name, so a compiler
     /// temp remains readable by typing it, and `:vars all` shows the lot.
@@ -77,7 +74,7 @@ impl BreakHit {
     }
 
     /// The locals the frame actually HOLDS — everything whose entry is a value.
-    /// @PLN120 A: the frame also lists locals it does not hold (`<unset>`,
+    /// The frame also lists locals it does not hold (`<unset>`,
     /// `<reused by …>`), and every path that rebuilds loft source from a captured
     /// frame must skip those, because a marker does not parse.
     pub fn held_locals(&self) -> impl Iterator<Item = &(String, String)> {
@@ -87,11 +84,11 @@ impl BreakHit {
     }
 }
 
-/// @PLN16 M3 — a **watchpoint** (data breakpoint): a fixed heap region whose bytes are
+/// A **watchpoint** (data breakpoint): a fixed heap or stack region whose bytes are
 /// re-read after each op of a resumed run; when they differ from `last`, execution
 /// pauses.  `content` is the scalar primitive type number (the `ShowDb` map) for
 /// rendering old → new.  A heap region (a struct field / vector element) survives frame
-/// exit; a **stack** region (a bare scalar local — @PLN63 DB) is bound to the frame it was
+/// exit; a **stack** region (a bare scalar local) is bound to the frame it was
 /// set in (`frame`) and dropped the moment that frame returns, so a reused slot never fires.
 #[derive(Debug, Clone)]
 pub struct Watchpoint {
@@ -102,22 +99,20 @@ pub struct Watchpoint {
     pub off: u32,
     pub len: u32,
     /// Scalar primitive type number (0 integer · 2 single · 3 float · 4 boolean ·
-    /// 6 character), used to render the value.
+    /// 6 character) for rendering the value.
     pub content: u16,
     /// The region's bytes at the last poll; a change from these is what fires.
     pub last: Box<[u8]>,
     /// The call frame a **stack**-local watch is bound to; `None` for a heap watch (which
-    /// survives frame exit).  A stack watch is dropped once its frame is no longer live.
+    /// survives frame exit).  A stack watch is dropped once its frame returns.
     pub frame: Option<StackWatchFrame>,
-    /// The field encoding a LINKED narrow local's slot holds (@PLN167 decision 1), or `None`
-    /// for every other target.  `content` alone cannot carry it: it names the primitive KIND
-    /// and two locals of one kind may store differently, so the decode rides beside it rather
-    /// than inside it.  Without this the watch snapshotted eight bytes of a one-byte slot and
-    /// reported the stored codes — an `i8` going `-1 -> 5 -> -7` read `127 -> 133 -> 121`.
+    /// The field encoding a LINKED narrow local's slot holds, or `None`
+    /// for every other target.  `content` alone names the primitive KIND and two locals of
+    /// one kind may store differently, so the decode rides beside it rather than inside it.
     pub narrow: Option<crate::data::NarrowSlot>,
 }
 
-/// @PLN63 DB — the identity of the call frame a stack-local watch belongs to.  A watch is
+/// The identity of the call frame a stack-local watch belongs to.  A watch is
 /// live only while `call_stack[depth]` is still this exact frame; once it returns (the entry
 /// shrinks away or is a different `(d_nr, args_base)`), the slot is dead and the watch drops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,20 +125,18 @@ pub struct StackWatchFrame {
     pub depth: u32,
 }
 
-/// @PLN120 F — one undoable edit: the journal that reverts it, plus what it edited.
+/// One undoable edit: the journal that reverts it, plus what it edited.
 ///
-/// The binding is what makes an entry survive a step. A `Journal` alone records raw
-/// store regions, so after a step nothing could tell a slot that is still the edited
-/// local's from one the allocator has re-handed to another local — which is why the
-/// history used to be dropped wholesale at every step, silently discarding edits that
-/// were perfectly valid. Carrying the frame identity and the local names lets each
-/// entry be checked instead of all of them assumed dead.
+/// Binding the entry to a frame identity and slot names allows undo history to be
+/// validated across steps rather than discarded: a raw `Journal` records only store
+/// regions, which cannot distinguish a slot still owned by the edited local from one
+/// reused for another local after a step.
 #[derive(Debug)]
 pub struct UndoEntry {
     /// Reverts (`revert`) / re-applies (`apply`) this one edit.
     pub journal: crate::database::Journal,
-    /// The edit's left-hand side as the user typed it (`total`, `pt.x`, `v[1]`), for
-    /// the message when the entry can no longer be applied.
+    /// The edit's left-hand side as the user typed it (`total`, `pt.x`, `v[1]`),
+    /// reported when the entry is invalidated.
     pub label: String,
     /// `Some` when the journal touched FRAME storage — the frame it was recorded in,
     /// bound exactly as a stack watchpoint binds (a recursive re-entry of the same
@@ -158,7 +151,7 @@ pub struct UndoEntry {
     pub slots: Vec<(String, u16)>,
 }
 
-/// @PLN16 M3 — a watchpoint that just fired: the label and the rendered old → new value.
+/// A watchpoint that just fired: the label and the rendered old → new value.
 #[derive(Debug, Clone)]
 pub struct WatchHit {
     pub label: String,
@@ -189,47 +182,46 @@ pub struct Debugger {
     /// it.  A text *local* needs no entry — it owns its `String` and is overwritten
     /// in place.  Never mutated or removed after a push, so the pointers stay valid.
     pub edited_text: Vec<String>,
-    /// @PLN16 M2 — undo/redo.  While one interactive edit runs, the before/after bytes
+    /// Undo/redo recording buffer.  While one interactive edit runs, the before/after bytes
     /// of every frame/heap region it overwrites are recorded here (armed by
     /// `State::begin_edit_journal`); on success the journal moves to `undo_stack`.
     /// `None` between edits, so non-interactive writes pay nothing.
     pub recording_edit: Option<crate::database::Journal>,
-    /// @PLN16 M2 — edits made at the current suspension, newest last.  `:undo` reverts
+    /// Edits made at the current suspension, newest last.  `:undo` reverts
     /// the top entry onto `redo_stack`; a fresh edit forks the timeline (clears redo).
     /// Per-edit [`UndoEntry`]s — each a self-contained revert/apply unit — reuse the one
     /// store change journal engine.
     ///
-    /// @PLN120 F: **validated** at each new pause rather than cleared. Stepping reuses
+    /// **Validated** at each new pause rather than cleared. Stepping reuses
     /// frame slots, so an entry whose slot now belongs to another local (or whose frame
     /// has returned) is dropped *and reported*; one whose storage is still its own
     /// survives, which is the common case — a long-lived accumulator keeps its slot for
     /// the whole function.
     pub undo_stack: Vec<UndoEntry>,
-    /// @PLN16 M2 — undone edits available to `:redo`, newest last (see `undo_stack`).
+    /// Undone edits available to `:redo`, newest last (see `undo_stack`).
     /// Validated by the same rule: a redo replays the same regions forward.
     pub redo_stack: Vec<UndoEntry>,
-    /// @PLN120 F — entries the last validation dropped, as `(label, reason)`, for the
-    /// driver to report once.  An edit that silently stops being undoable is the
-    /// failure this arc exists to close, so the drop is never wordless.
+    /// Entries the last validation dropped, as `(label, reason)`, for the
+    /// driver to report once so an invalidated undo is never dropped silently.
     pub dropped_undo: Vec<(String, String)>,
-    /// @PLN16 M3 — active watchpoints, polled after each op of a resumed run.
+    /// Active watchpoints, polled after each op of a resumed run.
     pub watchpoints: Vec<Watchpoint>,
-    /// @PLN16 M3 — the watchpoint that fired during the most recent resume (for the
+    /// The watchpoint that fired during the most recent resume (for the
     /// driver to report), cleared at the start of each resume.
     pub last_watch: Option<WatchHit>,
-    /// @PLN63 RX — reverse-stepping armed.  When set, each `debug_step` checkpoints the
+    /// Reverse-stepping armed.  When set, each `debug_step` checkpoints the
     /// pre-step state into `reverse_ring` before executing, so `step_back` can restore it.
     /// Off by default (normal debug sessions pay no snapshot cost).
     pub reverse: bool,
-    /// @PLN63 RX — the reverse-step checkpoint ring, newest at the back.  Distinct from the M2
-    /// `undo_stack` (which a step self-clears): a `debug_step` PUSHES the back, `step_back`
-    /// POPS the back + restores.  **Bounded** to `reverse_cap` (RX3): a push past the cap drops
+    /// The reverse-step checkpoint ring, newest at the back.  Distinct from
+    /// `undo_stack`: a `debug_step` PUSHES the back, `step_back`
+    /// POPS the back + restores.  **Bounded** to `reverse_cap`: a push past the cap drops
     /// the oldest (front), so only the last N steps are reversible.
     pub reverse_ring: std::collections::VecDeque<crate::state::StepCheckpoint>,
-    /// @PLN63 RX3 — the ring's capacity (the reversible depth), set when reverse is armed from
+    /// The ring's capacity (the reversible depth), set when reverse is armed from
     /// `LOFT_REVERSE_DEPTH` (default 200).  0 = unset (never, while armed).
     pub reverse_cap: usize,
-    /// @PLN140 arc B/C — the loft-level sampler, when `LOFT_PROFILE` /
+    /// The loft-level sampler, when `LOFT_PROFILE` /
     /// `LOFT_ALLOC_PATHS` armed it.
     ///
     /// It lives here rather than beside it on [`State`](crate::state::State) for one
@@ -238,15 +230,15 @@ pub struct Debugger {
     /// not profiling. A field of its own would have cost every program a branch to
     /// buy a facility almost no run uses.
     pub prof: Option<Box<crate::profiler::Profiler>>,
-    /// `@PLN206 P7a` — the compiled routines this session can run interpreted, and which the
+    /// The compiled routines this session can run interpreted, and which the
     /// debugger wants that way now (`State::debug_route`).
     pub routing: Option<Routing>,
-    /// `@PLN206 P7a` — a step into is under way: the next compiled routine called is entered
+    /// A step into is under way: the next compiled routine called is entered
     /// interpreted, so the step can stop inside it.
     pub stepping_into: bool,
 }
 
-/// `@PLN206 P7a` — routing a compiled routine's call to its bytecode while debugging.
+/// Routing a compiled routine's call to its bytecode while debugging.
 #[derive(Debug, Default)]
 pub struct Routing {
     /// Each compiled routine by the library index its static calls name.
@@ -258,15 +250,15 @@ pub struct Routing {
     pub wanted: HashSet<u32>,
 }
 
-/// @PLN16 B1 — collect the **static** call targets in an IR body into `out`.
+/// Collect the **static** call targets in an IR body into `out`.
 ///
 /// Exhaustive over every [`Value`](crate::data::Value) variant **with no `_`
 /// wildcard**: a new variant must be added here or the build breaks, so a call
 /// nested in a new construct can never be silently dropped (the under-reach hazard
 /// — a missed caller would leave its frame non-interpreted, hence
 /// non-introspectable).  Only `Value::Call` carries a static target; `CallRef` is
-/// an indirect call through a fn-ref value, unresolvable statically (a documented
-/// limitation — a breakpoint reached *only* via a fn-ref won't pull its caller in).
+/// an indirect call through a fn-ref value and cannot be resolved statically (a
+/// breakpoint reached *only* via a fn-ref does not pull its caller in).
 fn collect_calls(value: &crate::data::Value, out: &mut HashSet<u32>) {
     use crate::data::Value;
     match value {
@@ -327,7 +319,7 @@ fn collect_calls(value: &crate::data::Value, out: &mut HashSet<u32>) {
     }
 }
 
-/// @PLN16 B1 — the functions directly called by definition `d_nr` (its static
+/// The functions directly called by definition `d_nr` (its static
 /// callees).
 #[must_use]
 pub fn callees(data: &crate::data::Data, d_nr: u32) -> HashSet<u32> {
@@ -338,7 +330,7 @@ pub fn callees(data: &crate::data::Data, d_nr: u32) -> HashSet<u32> {
     out
 }
 
-/// @PLN16 B1 — the set of functions that must run **interpreted** for a breakpoint
+/// The set of functions that must run **interpreted** for a breakpoint
 /// in `bp_fn` to fire with an introspectable stack: `bp_fn` itself plus every
 /// function that can **transitively reach** it (so whatever call path runs, every
 /// frame from the entry down to the breakpoint is interpreted; `bp_fn`'s *callees*
@@ -366,7 +358,7 @@ pub fn interpret_set(data: &crate::data::Data, bp_fn: u32) -> HashSet<u32> {
     set
 }
 
-/// @PLN16 B2 — switch the functions a breakpoint needs **back to interpreted**
+/// Switch the functions a breakpoint needs **back to interpreted**
 /// under mixed execution: clear the default-native mark (`def.native`) on every
 /// **body-bearing** function in [`interpret_set`]`(bp_fn)` (the breakpoint fn plus
 /// its transitive callers).  The next compile then routes their calls to the

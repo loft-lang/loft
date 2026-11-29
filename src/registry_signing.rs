@@ -163,9 +163,8 @@ pub fn verify_index(index_bytes: &[u8], sig_bytes: &[u8]) -> VerifyResult {
 }
 
 /// Core of [`verify_index`], parameterised on the trust-root key set so the
-/// `NoTrustRoot` (empty-set) and `Valid` branches stay testable independent of
-/// the compile-time `TRUSTED_PUBLIC_KEYS` — which is non-empty in a bootstrapped
-/// binary, so a test can no longer reach the empty case through it.
+/// `NoTrustRoot` (empty-set) and `Valid` branches are testable independent of
+/// the compile-time `TRUSTED_PUBLIC_KEYS` constant.
 fn verify_index_with_keys(keys: &[[u8; 32]], index_bytes: &[u8], sig_bytes: &[u8]) -> VerifyResult {
     if sig_bytes.len() != SIGNATURE_LENGTH {
         return VerifyResult::MalformedSignature;

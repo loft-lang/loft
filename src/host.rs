@@ -15,9 +15,9 @@
 //! so `call(f, args)` is equivalent to an in-language call of `f`.
 //!
 //! Parameters and returns may be **text, integer-family, single, boolean, and
-//! void**, plus — @PLN119 arc B — a **struct or vector**, which does not fit in a
-//! `Value` and crosses as [`Value::Ref`]: a record in a store the caller and the
-//! callee both have mapped. Anything else in a signature returns a clean
+//! void**, plus a **struct or vector**, which does not fit in a `Value` and
+//! crosses as [`Value::Ref`]: a record in a store the caller and the callee both
+//! have mapped. Anything else in a signature returns a clean
 //! [`LoftError::Unsupported`] rather than being mis-marshalled.
 
 // @I85 — Engine-host kernel natives (the controlled loft ↔ host boundary; this is
@@ -39,11 +39,11 @@ pub enum Value {
     /// `single`.
     Float(f64),
     Text(String),
-    /// @PLN119 arc B — a struct / vector value, named by the record it lives in.
+    /// A struct / vector value, named by the record it lives in.
     ///
     /// Unlike every variant above, this does not CARRY the value: a compound is a
     /// graph of records, and the caller and the callee address it through a store
-    /// they both have mapped (@PLN119's call arena). The two are responsible for
+    /// they both have mapped (the placement call arena). The two are responsible for
     /// agreeing on its layout — `Stores::layout_algo_hash` is that agreement —
     /// because the bytes are read as the receiving program's own type.
     ///
@@ -113,8 +113,8 @@ pub enum LoftError {
         expected: String,
         got: String,
     },
-    /// A parameter or the return type is outside the Phase-1 supported set
-    /// (a struct / vector / enum). Not silently mis-marshalled.
+    /// A parameter or the return type is outside the supported host-call set.
+    /// Not silently mis-marshalled.
     Unsupported { func: String, what: String },
     /// The requested return conversion did not match the value produced.
     ReturnType { expected: String, got: String },
@@ -205,10 +205,9 @@ impl Program {
     /// Load every `.loft` file of the library package rooted at `pkg_dir`
     /// (its `src/` directory), plus the stdlib.
     ///
-    /// The whole-directory form exists for @PLN119's out-of-process worker,
-    /// which holds a library rather than a snippet: a library is several files
-    /// and its `use` declarations resolve against its own package root, neither
-    /// of which survives being flattened into one source string.
+    /// Serves out-of-process placement workers, which load a whole library
+    /// package rather than a single source snippet: a library spans multiple
+    /// files and resolves `use` declarations against its own package root.
     ///
     /// # Errors
     /// [`LoftError::Parse`] if either directory cannot be read, or the library
@@ -246,7 +245,7 @@ impl Program {
         })
     }
 
-    /// @PLN196 — load the program FILE at `entry` for a store upgrade: compiled as a run
+    /// Load the program FILE at `entry` for a store upgrade: compiled as a run
     /// would compile it, plus the fill function of every field whose default is not a
     /// constant (`Parser::upgrade_fills`), which [`Program::upgrade_file`] calls.
     ///
@@ -296,7 +295,7 @@ impl Program {
         fills
     }
 
-    /// @PLN196 — upgrade the store file at `path` into this program's layout, running the
+    /// Upgrade the store file at `path` into this program's layout, running the
     /// program's own default for every added field whose default is not a constant: per
     /// upgraded record, after the fields it carried, in declaration order — as a constructor
     /// fills an omitted field.  A failing fill abandons the upgrade with the store untouched.
@@ -322,7 +321,7 @@ impl Program {
                 crate::database::Pending::Fill { rec, name } => {
                     (name, vec![Value::Ref(rec)], "the default")
                 }
-                // The routine runs after its record's fields and defaults (@PLN196 step 9).
+                // The routine runs after its record's fields and defaults.
                 crate::database::Pending::Routine {
                     item,
                     old,
@@ -342,9 +341,8 @@ impl Program {
         self.state.database.upgrade_file_finish(job)
     }
 
-    /// How many stores this program holds — the base a caller translates a
-    /// `DbRef` against when references start crossing a placement boundary
-    /// (@PLN119 arc B).
+    /// How many stores this program holds — the store-numbering base reported
+    /// on the placement wire header at attach.
     #[must_use]
     pub fn store_count(&self) -> u32 {
         self.state.database.allocations.len() as u32
@@ -363,16 +361,16 @@ impl Program {
     }
 
     /// Does this program define a `pub fn` of this name that a placed library
-    /// can serve? Used to refuse a bad call at load rather than at first use.
+    /// can serve? Lets placement refuse an unknown call at load rather than at
+    /// first call.
     #[must_use]
     pub fn has_fn(&self, func: &str) -> bool {
         self.data.def_nr(&format!("n_{func}")) != u32::MAX
     }
 
-    // The five methods below serve @PLN119's placement layer, whose transport is
-    // built on `futex` and so compiles only on Linux (`src/lib_placement.rs`).
-    // Every other target — macOS, Windows, and the wasm builds — sees them dead,
-    // and that is the platform gate, not rot.
+    // The five methods below serve the Unix library-placement layer
+    // (`src/lib_placement.rs`). Non-Unix targets (Windows and wasm builds) see
+    // them unused because the placement transport is gated on `#[cfg(unix)]`.
 
     /// The program's stores — where @PLN119's worker binds the call arena so a
     /// compound argument is addressable from inside the call.

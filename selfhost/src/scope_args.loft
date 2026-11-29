@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/args.rs` `scan_args` transcribed: a call's arguments, each scanned, and
+// `src/scopes/args.rs` `scan_args` transcribed: a call's arguments, each scanned, and
 // the preamble a lifted argument leaves before the call — the lifts of an inline record or
 // collection a call answers (`scope_inline_returns`), the hoisted preambles, `@FR-E-Left`'s
 // operand order, the text copy of a by-value operand a later operand writes, the borrow sources
@@ -850,8 +850,8 @@ fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Functi
   len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f))
 }
 
-// port: args.rs fn mark_lift_handoff — what the lift temp `tmp` of argument `arg_idx` no longer
-// owns, because the call takes it over.
+// port: args.rs fn mark_lift_handoff — record the drop and free transfers on lift temp `tmp`
+// when the call takes over argument `arg_idx`.
 fn mark_lift_handoff(s: scope_scan::Scopes, tmp: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer) {
   if (transfer_copy && arg_idx == 0) || moved_arg == arg_idx {
     scope_scan::set_add(s.drop_transferred, tmp);
@@ -930,8 +930,8 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
   }
 }
 
-// port: args.rs fn unnameable_borrow_source — loft#1105, the type to bind an argument the @P290
-// bracket cannot NAME to: the callee's parameter shape carrying the deps the value borrows.
+// port: args.rs fn unnameable_borrow_source — loft#1105, the type to bind an argument the
+// store-lock bracket cannot NAME to: the callee's parameter shape carrying the deps borrowed.
 fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition?, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
   if !borrows {
     return null;

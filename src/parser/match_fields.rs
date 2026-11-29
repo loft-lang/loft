@@ -51,30 +51,14 @@ impl Parser {
             arm_stmts.push(v_set(v_nr, bound));
             let old = self.name_capture(field_name, v_nr);
             name_aliases.push((field_name.to_string(), old));
-            // B5 remaining half (2026-04-14): a HEAP match-arm
-            // binding is a field extraction from the subject —
-            // the subject owns the store and the binding is a
-            // borrowed view (a DbRef pointing into the subject's
-            // record).  Emitting OpFreeRef for it at function
-            // exit would decrement a store the binding doesn't
-            // own; worse, if the arm wasn't taken the slot is
-            // never assigned and the free reads garbage bytes as
-            // a DbRef (observed as out-of-bounds store_nr ≈ 4621
-            // in `p54_b5_recursive_struct_enum`).  Mark it
-            // `skip_free` so scope cleanup leaves it alone in
-            // both the taken and not-taken arms.
+            // A heap match-arm binding is a borrowed DbRef view into the subject's store,
+            // not an owned allocation: freeing it at function exit would drop a store the
+            // binding does not own, or read uninitialised slot bytes when the arm was not
+            // taken. Mark heap bindings `skip_free` so scope cleanup leaves them alone.
             //
-            // @PLN85 Class B — but a TEXT payload binding is
-            // NOT a borrow: `_mv_<f> = OpGetText(subj, off)` is
-            // typed plain `text` (an OWNED copy), and it is
-            // default-initialised to `""` at block entry — so
-            // freeing it is correct (it owns an allocation) AND
-            // safe in the not-taken arm (`OpFreeText("")` is a
-            // no-op, no garbage read).  Leaving it `skip_free`
-            // leaked the copy 1/call whenever a text-payload arm
-            // was taken (the whole p54 struct-enum / json-match
-            // family).  So skip_free HEAP bindings only; let a
-            // text binding free through normal scope cleanup.
+            // A `text` payload binding (`_mv_<f> = OpGetText(subj, off)`) is an owned copy
+            // default-initialised to `""` at block entry, so normal scope cleanup frees the
+            // copy when taken and no-ops (`OpFreeText("")`) when not taken.
             if matches!(field_type.base(), Type::Text(_)) {
                 self.record_text_payload_view(v_nr, &field_read);
             } else {
@@ -758,10 +742,9 @@ impl Parser {
             && lit_type != Type::Null
             && !lit_type.is_same(subject_type)
             && !self.can_convert(&lit_type, subject_type);
-        // Plan-07 phase 6 — a pattern whose type can never match the subject is a
-        // static type error, not a silently-dead arm (a text literal against an
-        // integer subject is almost always a typo).  Report it, then fall through
-        // to the dead-`false` recovery below so codegen stays width-safe (#493).
+        // A pattern whose type can never match the subject is a static type error rather
+        // than a silently dead arm; report it and fall through to dead-`false` recovery so
+        // codegen stays width-safe (#493).
         if incompatible {
             diagnostic_at!(
                 self.lexer,
@@ -1864,24 +1847,18 @@ impl Parser {
         }
     }
 
-    /// @PLN130 F9 / [loft#779](https://github.com/loft-lang/loft/issues/779) — refuse the one
-    /// program shape where a `&` reference could not write through: a container reshaped while
-    /// a reference into it is still live.
+    /// Refuse container reshapes while a `&` reference into the container is still live
+    /// ([loft#779](https://github.com/loft-lang/loft/issues/779)).
     ///
-    /// Post-parse over pass 2, like [`Self::check_subrule_wellformedness`], and for the same
-    /// reason: the question is asked of a CALLEE's body (*"does it remove from `&` parameter
-    /// k?"*), which is only complete once the whole file is parsed. Runs on the program parse
-    /// only — the stdlib's definitions are still in `Data` then, so a separate pass over the
-    /// `default` load would only report them twice.
+    /// Runs post-parse after pass 2, like [`Self::check_subrule_wellformedness`], because
+    /// inspecting a callee's body (*"does it remove from `&` parameter k?"*) requires all
+    /// definitions in the file to be parsed. Runs once on the program parse so stdlib
+    /// definitions are not checked twice.
     ///
-    /// The analysis is [`crate::scopes::reshape_refusals`]; this only turns its findings into
-    /// diagnostics, because the collector lives on the lexer and the analysis does not.
-    ///
-    /// It is handed the STORE as well as the definitions: a growth names its container by field
-    /// NUMBER and a view carries a byte OFFSET, so without `Stores::field_position` the walk
-    /// cannot see a growth of a container held in a FIELD at all.  The layouts it reads are
-    /// registered when each struct is declared, well before this post-pass-2 point, and
-    /// `field_position` answers `u16::MAX` — *cannot say* — for anything it does not know.
+    /// Delegates the analysis to [`crate::scopes::reshape_refusals`] and emits its findings
+    /// on `self.lexer`. Passes `self.database` alongside `self.data` so `Stores::field_position`
+    /// can match field-number growths against byte-offset views using the struct layouts
+    /// registered during declaration (`u16::MAX` when unknown).
     pub(crate) fn check_reshape_under_reference(&mut self) {
         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
             let pos = crate::lexer::Position {

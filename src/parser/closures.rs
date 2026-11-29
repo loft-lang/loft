@@ -112,21 +112,21 @@ pub(super) fn replace_var(code: &mut Value, v: u16, with: &Value) {
     code.for_each_child_mut(&mut |c| replace_var(c, v, with));
 }
 
-/// P213: emit the IR for writing a fn-ref to a struct field.
+/// Emit the IR for writing a fn-ref to a struct field.
 ///
 /// Three cases:
 /// - Inline non-capturing lambda (`Value::FnRef(d, MAX, _)`): write
-///   `OpSetInt4(d_nr)`; the closure_rec vector stays empty.
+///   `OpSetInt4(d_nr)`; the `__closure_rec` vector stays empty.
 /// - Inline capturing lambda (a `fn_ref_with_closure` Block ending in
-///   `Value::FnRef(d, w, _)`): run the lambda's existing alloc_steps
-///   (allocate the closure record in parent's Store under `var(w)`),
-///   write `OpSetInt4(d_nr)`, then `OpAppendVector` deep-copies the
-///   parent-Store closure record into element [0] of the host's
-///   `__closure_rec` vector field.  Parent's record is freed by the
-///   existing parent-scope `OpFreeRef(w)`; host owns its own copy.
+///   `Value::FnRef(d, w, _)`): run the lambda's `alloc_steps` to allocate
+///   the closure record in the parent's `Store` under `var(w)`, write
+///   `OpSetInt4(d_nr)`, then `OpAppendVector` deep-copies that closure
+///   record into element `[0]` of the host's `__closure_rec` vector field.
+///   Parent-scope `OpFreeRef(w)` frees the parent's record; the host owns
+///   its copy.
 /// - Non-inline source (`Var` / `Call` returning a fn-ref) or unrecognised
-///   shape: emit a placeholder `OpSetInt4(0)` write and a parse-time
-///   diagnostic so the user sees the limitation in the second pass.
+///   shape: emit a placeholder `OpSetInt4(0)` write and a second-pass
+///   parse diagnostic when the shape is unsupported.
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub(super) fn emit_fn_ref_field_write(
     p: &mut Parser,
@@ -255,25 +255,14 @@ pub(super) fn emit_fn_ref_field_write(
             v_block(ops, Type::Void, "fn_ref_field_set")
         }
         Value::Var(v) => {
-            // P215: lift the deferred diagnostic when both sides are
-            // non-capturing — target field is 4B int layout
-            // (`assigned_lambda_d_nr == u32::MAX`) AND the source var
-            // is not in `closure_vars` (presence in that map signals a
-            // capturing-lambda assignment per
-            // `parser/expressions.rs:1217`).  In that case writing
-            // just the d_nr is lossless: the source's closure DbRef
-            // component is the null sentinel and there's no
-            // `__closure_rec` half on the target to receive it.
-            //
-            // Closure-record-internal fn-ref fields always satisfy the
-            // target check (synthesize_closure_record never sets
-            // `assigned_lambda_d_nr`), so capturing fn-ref names from
-            // outer scopes now write through to the closure record
-            // when the captured lambda itself is non-capturing —
-            // which is the canonical P215 reproducer.
-            // Like the read side, the split/legacy answer must come
-            // from the database layout (`fn_ref_field_is_split`), not
-            // the body-parse-order-dependent flag (#313).
+            // Allow variable-to-field writes when both sides are non-capturing:
+            // the target field uses the unsplit 4-byte `d_nr` layout
+            // (`!fn_ref_field_is_split`, queried from the database layout rather
+            // than a parse-order-dependent flag, #313) and the source variable is
+            // not in `closure_vars`. Writing `d_nr` alone is lossless because the
+            // source carries a null closure sentinel and the target has no
+            // `__closure_rec` companion field (including closure-record-internal
+            // fn-ref fields capturing an outer non-capturing fn-ref).
             let target_is_4b = if (d_nr as usize) < p.data.definitions.len()
                 && f_nr < p.data.def(d_nr).attributes().len()
             {
@@ -437,20 +426,13 @@ pub(super) fn collect_vars_in(val: &Value, result: &mut crate::fxhash::FxHashSet
     }
 }
 
-/// The capture NAMES that lambdas defined inside `code` write to.
+/// Collect the capture names written inside any lambda defined in `code`.
 ///
-/// `find_written_vars` walks one function's own body, and a lambda is a separate
-/// definition — so a parameter whose only write happens inside a closure reads as never
-/// written there.  For a `&` parameter that turns into an assertion that is not merely
-/// unhelpful but false: `fn bump(p: &integer) { g = fn() { p += 1; }; g(); }` was refused
-/// with *"Parameter 'p' has & but is never modified; remove the &"*, and following that
-/// cure turns an out-parameter into a by-value one — so the reader loses the write-back
-/// the signature exists for (loft#1276).
-///
-/// The lambda records what it writes as `Definition::mutated_captures`, by NAME, which is
-/// why this answers in names: the caller matches them against its own parameter names.
-/// Same class as @P320, where a keyed remove was the write `find_written_vars` could not
-/// see; here it is the whole lambda body.
+/// `find_written_vars` walks one function's body without descending into separate
+/// lambda definitions, so a `&` parameter mutated only inside a closure must also
+/// consult `Definition::mutated_captures` to avoid false "never modified" diagnostics
+/// (loft#1276). Returns variable names so the caller can match them against its own
+/// parameters.
 pub(super) fn lambda_mutated_captures(code: &Value, data: &Data, names: &mut HashSet<String>) {
     match code.unspan() {
         Value::FnRef(d_nr, _, _) if *d_nr >= 0 && (*d_nr as usize) < data.definitions.len() => {

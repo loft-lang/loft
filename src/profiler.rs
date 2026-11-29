@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I76 — Logger runtime: the sampling profiler, beside `trace.rs` as the other
 // instrument that reports on a RUNNING program rather than on its compilation.
-// @PLN140 arc B/C — the loft-level profiler (CPU hot spots, and paths to allocations)
 
 //! Which **loft** function and line is a run spending its time in, and what path
 //! reached it.
@@ -113,13 +112,10 @@ const MAX_PATHS: usize = 20_000;
 /// A sampler on a FIXED period samples one phase of a periodic program and reports
 /// it as the whole.
 ///
-/// Not a hypothetical: the arc C oracle
-/// (`bench/profile_oracle/alloc_paths.loft`) allocates down two paths in a known 9:1
-/// ratio, and a fixed every-16th-allocation sampler put **100 %** on one of them and
-/// never once saw the other. Two allocating ops per iteration and a period of 16
-/// means only odd iterations are ever sampled, and the other path is only ever
-/// reached on even ones — so the report was not noisy, it was *confidently wrong*,
-/// and no sample count would have revealed it.
+/// For example, `bench/profile_oracle/alloc_paths.loft` allocates down two paths in a
+/// known 9:1 ratio: with two allocating ops per iteration and a fixed period of 16, only
+/// odd iterations are sampled while the second path runs only on even ones, putting 100 %
+/// on one path regardless of sample count.
 ///
 /// So the interval is jittered: each period is drawn from `[n/2, 3n/2)` with the
 /// same mean, which cannot stay in lock-step with any program period. The generator
@@ -192,7 +188,7 @@ pub struct Totals {
     by_line: HashMap<(String, String), Site>,
     by_path: HashMap<String, Site>,
 
-    // ── arc C: paths to ALLOCATIONS ──────────────────────────────────────────────
+    // ── paths to ALLOCATIONS ─────────────────────────────────────────────────────
     pub alloc_armed: bool,
     /// The rate the runs were sampled at. Uniform across runs — it comes from the
     /// environment, which cannot change mid-process.
@@ -492,7 +488,7 @@ pub struct Profiler {
     /// Paths dropped after [`MAX_PATHS`], so the report can say how many.
     pub paths_dropped: u64,
 
-    // ── arc C: paths to ALLOCATIONS ──────────────────────────────────────────────
+    // ── paths to ALLOCATIONS ─────────────────────────────────────────────────────
     /// Sample one allocating op in this many; 0 when allocation paths are off.
     alloc_interval: u32,
     alloc_tick: u32,
@@ -515,7 +511,7 @@ pub struct Profiler {
 
 impl Profiler {
     /// Arm from the environment: `LOFT_PROFILE` (CPU, `=<n>` sets the op interval)
-    /// and `LOFT_ALLOC_PATHS` (arc C, `=<n>` sets the allocation sample rate).
+    /// and `LOFT_ALLOC_PATHS` (`=<n>` sets the allocation sample rate).
     /// `None` when neither is set, which is the only thing an ordinary run pays.
     #[must_use]
     pub fn from_env() -> Option<Profiler> {
@@ -738,7 +734,7 @@ impl Profiler {
         }
     }
 
-    /// arc C — an op allocated `stores` stores; sample one in `alloc_interval` and
+    /// An op allocated `stores` stores; sample one in `alloc_interval` and
     /// record the path that reached it.
     ///
     /// Sampled rather than exhaustive because a frame vector per allocation is orders
@@ -906,10 +902,10 @@ mod tests {
         assert!(unexpected.is_empty(), "{unexpected:?}");
     }
 
-    /// The defect the arc C oracle caught: a fixed period only ever samples one phase
-    /// of a periodic program.  Here the program alternates phase every 2 events and
-    /// the mean period is 16 — a fixed sampler lands on the same phase every time and
-    /// reports 100 % / 0 %.  The jittered one has to see both.
+    /// A fixed period only ever samples one phase of a periodic program.  Here the
+    /// program alternates phase every 2 events and the mean period is 16 — a fixed
+    /// sampler lands on the same phase every time and reports 100 % / 0 %.  The
+    /// jittered one has to see both.
     #[test]
     fn jitter_breaks_lock_step_with_a_periodic_program() {
         let mut j = Jitter::new();
@@ -947,9 +943,8 @@ mod tests {
         while t.elapsed() < d {}
     }
 
-    /// @PLN179 finding 022 — a long op is credited to ITS position, and the next sample's
-    /// interval no longer carries it: before, the sort below landed on whatever op the
-    /// next sample fell on, a later line or another function.
+    /// A long op is credited to its own position rather than carried into the next
+    /// sample's interval.
     #[test]
     fn a_long_op_is_charged_to_its_own_position_not_the_next_sample() {
         let mut p = Profiler::armed(true, 1_000_000, 0, None);

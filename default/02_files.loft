@@ -1,6 +1,6 @@
 // Copyright (c) 2024 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F40 — file & directory I/O (catalogue anchor, @PLN92)
+// @F40 — file & directory I/O (catalogue anchor)
 // --- File System ---
 /// Types and functions for reading and writing files.
 /// A File value is obtained via file() and carries the path, format, and an internal reference.
@@ -121,22 +121,21 @@ fn OpTruncateFile(self: File, size: __word) -> boolean fs#update;
 #cold
 fn OpSyncFile(self: File) -> boolean fs#update;
 #cold
-// @PLN105 Phase 1 — deliver a live value's descriptor handle to the host.
-// LOOPBACK host (both backends): reconstruct the value via its layout descriptor
-// (@PLN105 Phase 0) + print a deterministic line, so interpret == native. The value
-// is passed BY VALUE (its code, not an OpCreateStack ref) so `@val` is the record
-// DbRef on both backends — one `#rust` body serves both. `deliver(tag, value)` is
-// lowered in the parser's `dispatch_call`, which fills `db_tp` from the value's
-// static type.
+// Deliver a live value's descriptor handle to the host.
+// Loopback host (both backends): reconstruct the value via its layout descriptor
+// and print a deterministic line, so interpret == native.  The value is passed
+// BY VALUE (its code, not an OpCreateStack ref) so `@val` is the record DbRef on
+// both backends — one `#rust` body serves both.  `deliver(tag, value)` is lowered
+// in the parser's `dispatch_call`, which fills `db_tp` from the value's static type.
 fn OpDeliver(tag: __word, val: reference, db_tp: const u16) fs#update;
 #cold
 #rust"stores.deliver_reconstruct(@tag, @val, @db_tp);"
 #loft"s.deliver(tag, val, db_tp);"
-// @PLN105 Phase 3 — expose/release: a LONG-LIVED deliver whose borrow spans frames.
-// `expose(tag, value)` hands the host the same descriptor handle as `deliver` but PINS
+// Expose/release: a long-lived deliver whose borrow spans frames.
+// `expose(tag, value)` hands the host the same descriptor handle as `deliver` and PINS
 // the value's store (read-only lock) so its wasm-memory addresses stay stable across
-// frames, until `release(tag, value)` unpins it. Browser-only surface; both lowered in
-// `dispatch_call` (which fills `db_tp`). On non-browser targets they just lock / unlock.
+// frames, until `release(tag, value)` unpins it.  Browser-only surface; both lowered in
+// `dispatch_call` (which fills `db_tp`).  On non-browser targets they lock / unlock.
 fn OpExpose(tag: __word, val: reference, db_tp: const u16) fs#update;
 #cold
 #rust"stores.expose_value(@tag, @val, @db_tp);"
@@ -494,7 +493,7 @@ pub operator to_text(self: Release) -> text {
   "{self.major}.{self.minor}.{self.patch}"
 }
 
-// Private natives of the drain the parser puts after every `store_load` (@PLN196): a load that converted an older layout lists the
+// Private natives of the drain the parser puts after every `store_load`: a load that converted an older layout lists the
 // records whose added field has a computed default; the drain takes each one's key
 // and record and calls that field's fill function, then finishes the call.
 fn store_upgrade_owed_next() -> integer;
@@ -506,7 +505,7 @@ fn store_upgrade_owed_record() -> reference;
 fn store_upgrade_owed_finish() -> boolean fs#update;
 #rust"stores.owed_finish()"
 #impure(io)
-// The `upgrade` routines (@PLN196 step 9): the drain's wrapper registers each one before
+// The `upgrade` routines: the drain's wrapper registers each one before
 // the load, and an owed routine call takes its `old` record and the release it came from.
 fn store_upgrade_owed_old() -> reference;
 #rust"stores.owed_old()"
@@ -615,7 +614,7 @@ pub fn store_reclaim(r: reference) -> integer fs#update;
 
 // --- Lazy stores ---
 
-// @F108 — Lazy store binding (catalogue anchor, @PLN92)
+// @F108 — Lazy store binding (catalogue anchor)
 /// Bind a COLLECTION to a lazy source. After this, a lookup that
 /// MISSES fetches that one entry and inserts it, so the next lookup is an ordinary
 /// resident hit; a lookup that hits never leaves the process. The collection is
@@ -1118,29 +1117,27 @@ fn OpCoroutineExhausted(gen: reference) -> boolean;
 #rust"s.coroutine_exhausted(&@gen)"
 #loft"s.coroutine_exhausted(gen)"
 
-// A5.6-1: Push 20-byte fn-ref slot (d_nr + closure DbRef) from frame variable at pos.
-// WARNING (C40): declared as `text` (16B Str) but actually holds [d_nr:i64 8B][closure:DbRef 12B] = 20B post-2c.
-// The C30 guard in src/state/debug.rs:log_step prevents SIGSEGV when the debug logger
-// tries to display this attribute.  Do NOT remove that guard without fixing this type.
-// @PLAN53 cluster 4: move the slot as MaybeUninit bytes, NOT [u8; 20].  The closure
-// DbRef's 2-byte tail padding (slot bytes 18..20) is never written by the typed DbRef
-// store, so reading the slot as a [u8; 20] integer array is UB (Miri: uninit at [18]).
-// MaybeUninit copies the bytes without requiring them initialised — byte-identical.
+// Push 20-byte fn-ref slot (d_nr + closure DbRef) from frame variable at `pos`.
+// WARNING (C40): declared as `text` (16B Str) while actually holding
+// `[d_nr:i64 8B][closure:DbRef 12B]` = 20B.  The C30 guard in `src/state/debug.rs:log_step`
+// prevents SIGSEGV when the debug logger tries to display this attribute; do NOT remove
+// that guard without fixing this type.
+// Move the slot as `MaybeUninit` bytes, NOT `[u8; 20]`: the closure DbRef's 2-byte tail
+// padding (slot bytes 18..20) is never written by the typed DbRef store, so reading the
+// slot as `[u8; 20]` is UB under Miri.
 fn OpVarFnRef(pos: const u16) -> text;
 #rust"s.get_var::<[std::mem::MaybeUninit<u8>; 20]>(@pos)"
 #loft"s.var_fn_ref(pos);"
-// A5.6-1: Pop 20-byte fn-ref value from stack into frame variable at pos.
-// WARNING (C40): same type mismatch as OpVarFnRef above — see C30 guard.
-// @PLAN53 cluster 4: MaybeUninit, not [u8; 20] — see OpVarFnRef above.
+// Pop 20-byte fn-ref value from stack into frame variable at `pos`.
+// WARNING (C40): same type mismatch and `MaybeUninit` requirement as `OpVarFnRef` above (see C30 guard).
 fn OpPutFnRef(pos: const u16, _fnref: text);
 #rust"{{ let v = s.get_stack::<[std::mem::MaybeUninit<u8>; 20]>(); s.put_var(@pos, v); }}"
 #loft"s.put_fn_ref(pos);"
 // Push a pre-built constant's DbRef from the constant store.
-// `s.const_ref_at(...)` (vs raw `s.const_refs[...]` indexing) lets the
+// `s.const_ref_at(...)` (rather than raw `s.const_refs[...]` indexing) lets the
 // native-codegen substitution rename to `stores.const_ref_at_runtime(`,
-// which breaks the substring chain that would otherwise let nested
-// templates accumulate `stor` prefixes when this op is composed inside
-// another (e.g. OpGetVector wrapping OpConstRef).  @P275 fix.
+// preventing nested templates from accumulating `stor` prefixes when this op is
+// composed inside another (e.g. OpGetVector wrapping OpConstRef).
 fn OpConstRef(d_nr: const __word) -> reference;
 #rust"s.const_ref_at(@d_nr as usize)"
 #loft"s.const_ref_at(d_nr)"
@@ -1149,7 +1146,7 @@ fn OpConstStoreText(rec: const __word, pos: const __word) -> text;
 #rust"s.string_from_const_store(@rec as u32, @pos as u32)"
 #loft"s.string_from_const_store(rec);"
 // A call through a function value whose `&text` parameters in `mask` are handed text fields or
-// elements (@PLN167 C3, loft#1656): dispatch to the STORE instance of whichever function the
+// elements (C3, loft#1656): dispatch to the STORE instance of whichever function the
 // value holds — the one whose parameter reads and writes through the field ops.  Operands as
 // `OpCallRef`'s.  Declared last so that it renumbers no earlier operator.
 fn OpCallRefStore(fn_var: const u16, arg_size: const u16, mask: const __word);
@@ -1289,7 +1286,8 @@ pub fn ends_with(self: text, value: text) -> boolean;
 #rust"@self.ends_with(@value)"
 #pure
 
-/// Where `path` lies under `root`, or null when it would lie outside it (`@FR-Path-Inside`).
+// `@FR-Path-Inside` — confine an untrusted relative path under `root`.
+/// Where `path` lies under `root`, or null when it would lie outside it.
 /// Use it for a path a program did not write itself — the path of a request, a name out of
 /// an archive, a file name a user typed — before handing it to `file`, `read_bytes` or
 /// `delete`: loft opens whatever path it is given (`../../etc/passwd` and `/etc/passwd`

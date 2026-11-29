@@ -43,12 +43,9 @@ fn test_c3_full_build_equals_c1() {
          "c3 full-build checksum={gsum(fm)} golden={gsum(golden)}");
 }
 
-// @P317 symptom 1 regression — the all-at-once build at side=24 (the size that
-// exposed the bug; side=40 above never reproduced it).  crystal_incr_new built
-// its field by deep-copying field_new(snap) into the struct, which corrupted
-// the nested cidx hash → cells emitted as isolated stubs → an inflated,
-// non-deterministic mesh.  Fixed by building the field in place.  This asserts
-// the all-at-once build == the C1 golden at side=24 (count + commutative gsum).
+// All-at-once build at side=24 must match the golden full build (segment
+// count + commutative checksum), verifying that `crystal_incr_new` populates
+// its spatial index in place without corrupting nested hash buckets.
 fn test_c3_all_at_once_side24_equals_golden() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   snap = block(24);
@@ -74,13 +71,10 @@ fn test_c3_group_meshes_partition_full() {
          "c3 group meshes total={gtot} != full mesh={len(fm.kinds)}");
 }
 
-// @P314 — the INCREMENTAL two-level reuse must match a full build.  Build from
-// EMPTY, paint every cell in batches, rebuild only the dirty chunks each batch,
-// and assert the assembled mesh equals the C1 golden full build (equal seg
-// count + equal commutative checksum).  Before the @P314 fix, the u8
-// `kinds`/`colors` vectors were concatenated with the wide-`integer` stride
-// (`OpAppendVector` carried type 0 instead of the narrow byte type), zeroing
-// the appended elements — so the incremental mesh diverged (non-deterministically).
+// Incremental two-level reuse must match a full build: start from empty,
+// paint every cell in batches, rebuild only dirty chunks each batch, and
+// assert equal segment count + commutative checksum (including narrow u8
+// `kinds` and `colors` vector concatenation).
 fn test_c3_incremental_equals_golden() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   snap = block(40);
@@ -111,7 +105,6 @@ fn test_c3_incremental_equals_golden() {
 // projector's per-cell bloom), so its cell_ix values differ from a contiguous
 // from-scratch build even when the GEOMETRY is identical — equivalence for the
 // erase/recolor path is therefore checked on geometry + colours, not cell_ix.
-// (`?? 0` on the u8 kinds/colours is safe since @P316 was fixed.)
 fn gsum_geom(m: SegMesh) -> integer {
   s = 0;
   for gg_i in 0..len(m.kinds) {

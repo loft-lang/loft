@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I77 — Registry / manifest / lockfile resolution: the declarative build/test
-// phase (@PLN100) — the manifest-driven `loft build` / `loft check` tooling.
+// @I77 — Registry / manifest / lockfile resolution: the manifest-driven
+// `loft build` / `loft check` tooling.
 
-//! The `loft build` / `loft check` driver for @PLN100's declarative build phase:
+//! The `loft build` / `loft check` driver for the declarative build phase:
 //! resolve a project's declared / default build targets, run its `[[build.asset]]`
 //! steps and declared `[[test]]` phase, and tie build + test into one gate.
 //!
@@ -11,10 +11,10 @@
 //! project (no `[build]` section) still builds.  A `[build.target.<name>]` entry
 //! *overlays* a built-in of the same name (changing its `features` / `requires`)
 //! or declares a **new** named target that maps to one of the built-in compile
-//! shapes.  `[[build.asset]]` steps (Slice 3) turn `inputs` into `outputs`, re-run
-//! only when stale; `[[test]]` entries (Slice 4) run over execution-backend
+//! shapes.  `[[build.asset]]` steps turn `inputs` into `outputs`, re-run
+//! only when stale; `[[test]]` entries run over execution-backend
 //! `targets`, gated on `needs`, with a cached green run.  See
-//! `doc/claude/PACKAGES_BUILD.md § The build phase` and the @PLN100 plan.
+//! `doc/claude/PACKAGES_BUILD.md § The build phase`.
 
 use crate::file_access::PathText;
 use crate::manifest::{BuildAsset, BuildTest, Manifest};
@@ -45,7 +45,7 @@ impl Shape {
     }
 
     /// The `loft` flags that drive this shape's compile.  `native` writes the shipped
-    /// program and every library file it links into `dist/` (@PLN195) without RUNNING it
+    /// program and every library file it links into `dist/` without RUNNING it
     /// (a build, not an execution); `html` / `wasi` write their artifact file.
     #[must_use]
     pub fn compile_args(self) -> &'static [&'static str] {
@@ -253,7 +253,7 @@ fn describe(t: &ResolvedTarget) -> String {
 /// run the applicable `[[build.asset]]` steps (stale ones only, unless `force`),
 /// doctor-check each target's `requires`, and compile it by re-invoking this loft
 /// binary with the shape's flags on `entry` (from `project_dir`).  `install` also places a
-/// native target's libraries in the per-user root (`--install-libs`, @PLN195).  Returns `true`
+/// native target's libraries in the per-user root (`--install-libs`).  Returns `true`
 /// only if every asset and target succeeded.
 #[must_use]
 pub fn run(
@@ -273,7 +273,7 @@ pub fn run(
     let installed = installed_rust_targets();
     let mut all_ok = true;
     eprintln!("loft build: {} → target(s): {}", entry, names.join(", "));
-    // @PLN100 Slice 3 — run the asset steps needed by the selected targets FIRST,
+    // Run the asset steps needed by the selected targets first,
     // so an asset that feeds a target compile is ready before it builds.
     for asset in applicable_assets(manifest, &names) {
         if run_asset(asset, project_dir, force) == AssetOutcome::Failed {
@@ -334,7 +334,7 @@ pub fn run(
     all_ok
 }
 
-// ── @PLN100 Slice 3 — custom asset steps ────────────────────────────────────
+// ── Custom asset steps ──────────────────────────────────────────────────────
 
 /// What happened to an asset step in one `loft build`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -649,9 +649,9 @@ pub fn run_asset(asset: &BuildAsset, project_dir: &Path, force: bool) -> AssetOu
             // A step that named its `outputs` promised them.  Exiting zero without
             // producing them is a failed step, not a passed one — reporting the miss
             // and then `✓` in the same breath says both, and whoever reads the log
-            // takes the `✓`.  The cost of getting this wrong is paid downstream, where
-            // the reason is no longer in view: a `[[embed]]` naming that output, or a
-            // target compile, fails one step later against a file nobody built.
+            // takes the `✓`.  Otherwise the failure surfaces downstream out of context:
+            // a `[[embed]]` naming that output, or a target compile, fails one step
+            // later against a missing file.
             if !outputs_present(project_dir, asset) {
                 eprintln!(
                     "loft build: asset `{name}` FAILED — it exited zero but did not \
@@ -680,7 +680,7 @@ pub fn run_asset(asset: &BuildAsset, project_dir: &Path, force: bool) -> AssetOu
 
 /// Execute an asset's `run`: a single `.loft` script runs with this loft binary;
 /// anything else runs through the platform shell (trusted-by-declaration — it is
-/// the project's own manifest, @PLN100 open question 3 / @PLN86).  It is handed the
+/// the project's own manifest).  It is handed the
 /// terminal, as a command typed there is: [`Tree::Foreground`].
 fn run_asset_command(cmd: &str, project_dir: &Path) -> std::io::Result<std::process::ExitStatus> {
     let is_loft_script = !cmd.contains(char::is_whitespace)
@@ -698,7 +698,7 @@ fn run_asset_command(cmd: &str, project_dir: &Path) -> std::io::Result<std::proc
         .status()
 }
 
-// ── @PLN100 Slice 4 — declared test phase ───────────────────────────────────
+// ── Declared test phase ─────────────────────────────────────────────────────
 
 /// The execution backend a `[[test]]` target names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -714,7 +714,7 @@ pub enum TestBackend {
 
 /// Map a `[[test]]` target name to its execution backend.  `interpret` (or an
 /// empty default) and `native` are runnable; everything else has no headless
-/// runner yet.  Mirrors loft's own interpret+native harness (@PLN100 question 6).
+/// runner.  Mirrors loft's own interpret+native harness.
 #[must_use]
 pub fn test_backend(target: &str) -> TestBackend {
     match target {

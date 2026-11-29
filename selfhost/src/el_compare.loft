@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — comparison and equality over compound values (`@FR-E-Eq`), the port of
+// Comparison and equality over compound values (`@FR-E-Eq`), the port of
 // `src/parser/compare.rs`: what `call_op_as` asks before its builtin candidates.  Tuples compare
 // element by element.  A construct not carried yet is refused by name (`el::refuse`).
 
@@ -74,8 +74,8 @@ pub fn tuple_compare(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::
   ex(el_ir::v_block(prelude, ir::TyBoolean, "tuple_compare"), ir::TyBoolean)
 }
 
-// `Parser::tuple_elements` for a stack tuple: its elements; null for anything else (the stored
-// `__tuple<…>` form is met before this, in `tuple_compare`).
+// `Parser::tuple_elements` for a stack tuple: its elements, or null for anything else
+// (`tuple_compare` handles the stored `__tuple<…>` form ahead of calling this).
 fn tuple_elements(t: ir::TypeT) -> vector<ir::TypeT>? {
   match el_types::base(t) {
     TyTuple { elems } => elems,

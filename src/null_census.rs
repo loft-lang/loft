@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I62 — IR data model (Value/Type/Data)
 
-//! @PLN153 phase 0 — the `τ??` census: an OBSERVER over every type a compiled program carries.
+//! The `τ??` census: an OBSERVER over every type a compiled program carries.
 //!
 //! `types.md (N-Idem)` says `τ?? ≡ τ?`, and [`crate::data::Type::optional`] is the idempotent
-//! former that makes it so — but it is not the only way an `Optional` is built.  Thirteen sites
-//! construct `Type::Optional(Box::new(…))` directly, and one of them re-wraps a field's `?`
-//! around a type that was resolved AFTER the `?` was peeled, so a `τ??` can only come from a
-//! route the former never sees.  A rule with one home and a second spelling beside it is the
-//! shape every walk in QUALITY-history.md finds, and this is the instrument that says whether the
-//! second spelling has ever produced the thing the rule forbids.
+//! former that makes it so — while direct `Type::Optional(Box::new(…))` constructors also exist
+//! in the compiler.  This observer inspects every compiled type to verify that no compilation
+//! path produces a nested `Optional(Optional(…))`.
 //!
 //! Gated on `LOFT_NULL_CENSUS` because `[profile.dev.package.loft]` compiles a `debug_assert`
 //! OUT of this library — an assertion here would be absent from every build that runs the

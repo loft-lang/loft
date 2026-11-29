@@ -232,20 +232,13 @@ pub(crate) fn tuple_param_vars(data: &Data, d: u32, params: &TupleParams) -> Has
         .collect()
 }
 
-/// Default-ON since 2026-09-14 (@PLN157 § V-ah stage 1); `LOFT_NO_VALUE_RECORD=1` restores
-/// the return buffer for every record return — the bisect step for a wrong field out of a
-/// record-returning call on native.
+/// Returns `true` when `LOFT_NO_VALUE_RECORD` is set to a non-`"0"` value, restoring the
+/// caller-passed return buffer for every record return on native (the first bisect step for
+/// a wrong field out of a record-returning call).
 ///
-/// It was opt-in from 2026-09-12 because the call-site gate did not hold over the script
-/// corpus: 376 compile errors in three classes.  Two were shapes the gate could not see —
-/// a result bound into a compiler `__lift_` temp whose set lowering reads `.store_nr` off
-/// it, and a value branch joining an admitted call with a record expression — and the
-/// third, 218 of the errors, was the fn-ref DISPATCH: the `match` a `CallRef` emits takes
-/// its arms from a signature scan, so every arm shares one return type, and a gate that
-/// asked "which functions can a fn-ref reach?" a second way (by returned record, beside a
-/// `FnRef` node) missed a lambda that reached a dispatch through a typed variable alone.
-/// The gate now reads the arm set from `fnref::dispatch_arms`, the emitter's own home for
-/// that question, and declines every arm.
+/// Value-record admission reads fn-ref dispatch arms from `fnref::dispatch_arms` (the
+/// emitter's single source of truth) and declines every reachable arm so all `CallRef`
+/// targets share one return ABI.
 pub(crate) fn value_record_disabled() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| std::env::var("LOFT_NO_VALUE_RECORD").is_ok_and(|v| v != "0"))

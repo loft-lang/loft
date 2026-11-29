@@ -295,7 +295,7 @@ pub fn sep_str() -> &'static str {
 }
 
 /// The separator that is *not* native to this platform, as a `&str`.
-/// Used to normalise incoming paths that may carry the foreign separator.
+/// Normalises incoming paths that may carry the foreign separator.
 #[must_use]
 pub fn other_sep() -> &'static str {
     if is_windows_fs() { "/" } else { "\\" }
@@ -406,16 +406,12 @@ fn scratch_from(
 /// output + its `*.rcgu.o` objects, bridge rlibs).
 ///
 /// Each `loft` invocation is its own OS process, so keying the directory on the
-/// PID isolates concurrent compilations: nextest runs every test in a separate
-/// process, and a build script can emit many pages at once. Before this, the
-/// `--html` / `--native-wasm` drivers wrote a *shared* `scratch/loft_html.rs`
-/// and `-o scratch/loft_html.wasm`, so two parallel runs raced two ways — one
-/// rustc read the other's generated source (a page silently embedded the wrong
-/// program), and two `rust-lld`s truncated each other's output mid-link
-/// (`signal: 7`, SIGBUS). This is the same isolation the `--native` binary path
-/// already applies via `loft_native_{pid}`. PID (not a random token) suffices
-/// because the racing unit is the *process*, and it keeps the path predictable
-/// for `LOFT_KEEP_NATIVE_RS` inspection.
+/// PID isolates concurrent `--html` / `--native-wasm` compilations (e.g. parallel
+/// nextest processes or multi-page build scripts), matching `loft_native_{pid}`
+/// on the `--native` binary path so parallel `rustc` and `rust-lld` invocations
+/// never overwrite each other's generated source or output. PID (not a random
+/// token) suffices because the racing unit is the *process*, and it keeps the
+/// path predictable for `LOFT_KEEP_NATIVE_RS` inspection.
 #[must_use]
 pub fn build_scratch_dir(tag: &str) -> std::path::PathBuf {
     let dir = scratch_dir().join(format!("loft_{tag}_{}", std::process::id()));
@@ -653,38 +649,26 @@ pub(crate) fn pid_alive(pid: u32) -> Option<bool> {
         }
         Some(std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
     }
-    // Windows has no `kill(pid, 0)`, but a process HANDLE answers the same question.
+    // Windows has no `kill(pid, 0)`, so open a `PROCESS_QUERY_LIMITED_INFORMATION` handle and
+    // inspect `GetExitCodeProcess` (`WaitForSingleObject` requires `SYNCHRONIZE`, which
+    // `PROCESS_QUERY_LIMITED_INFORMATION` does not grant).
     //
-    // The safety DIRECTION matters more here than completeness: the dead-only sweep
-    // DELETES what this calls dead, and a sweep destroying the `.rs` a live compile had
-    // just emitted is the exact failure the pid check exists to prevent (see the module
-    // doc above).  So anything unrecognised answers `None` — unknowable, fall back to the
-    // age rule — and never `Some(false)`.  Being slow to reclaim costs disk; being wrong
-    // costs the build.
-    // Windows has no `kill(pid, 0)`, but a process HANDLE answers the same question.
+    // The safety DIRECTION matters more here than completeness: the dead-only sweep DELETES
+    // what this calls dead, and destroying the `.rs` a live compile just emitted would break
+    // that build.  Anything unrecognised therefore answers `None` — unknowable, fall back to
+    // the age rule — never `Some(false)`.  Being slow to reclaim costs disk; being wrong costs
+    // the build.
     //
-    // The safety DIRECTION matters more here than precision: the dead-only sweep DELETES
-    // what this calls dead, and a sweep destroying the `.rs` a live compile had just
-    // emitted is the exact failure the pid check exists to prevent (see the module doc
-    // above).  So anything unrecognised answers `None` — unknowable, fall back to the age
-    // rule — never `Some(false)`.  Being slow to reclaim costs disk; being wrong costs the
-    // build.
-    //
-    // Measured on windows-latest (windows-probe.yml, 2026-09-10) rather than assumed, and
-    // the measurement overturned the first attempt.  `WaitForSingleObject` is the obvious
-    // spelling and it returned WAIT_FAILED (0xffffffff) for EVERY openable process, live or
-    // dead, because `PROCESS_QUERY_LIMITED_INFORMATION` does not grant SYNCHRONIZE — an arm
-    // that compiled, looked right, and answered `None` for everything.  `GetExitCodeProcess`
-    // needs no extra right.  What the runner reported:
+    // Windows exit-code outcomes:
     //
     //     own process / pid 4 (System) / a live child   exit_code = 259 (STILL_ACTIVE)
     //     a child that exited with 7                    exit_code = 7   (handle still opens)
-    //     pid 0, u32::MAX-1, an unused 999999           OpenProcess = NULL, err 87
+    //     pid 0, u32::MAX-1, an unused pid              OpenProcess = NULL, err 87
     //
-    // So pid 0 needs no special case here the way it does on unix, where 0 addresses a
-    // process GROUP: Windows simply reports it as no process.  The STILL_ACTIVE ambiguity is
-    // real and deliberately accepted — a process that exits WITH code 259 reads as alive —
-    // because it errs toward not reclaiming, and loft's own exit codes are single digits.
+    // `pid 0` needs no special case on Windows (unlike Unix, where 0 addresses a process
+    // group): `OpenProcess` rejects it with `ERROR_INVALID_PARAMETER` (87).  The `STILL_ACTIVE`
+    // ambiguity — a process that genuinely exited with code 259 reads as alive — errs toward
+    // not reclaiming, and loft's own exit codes are single digits.
     #[cfg(windows)]
     {
         const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -739,11 +723,8 @@ pub(crate) fn pid_alive(pid: u32) -> Option<bool> {
 /// temp files — and only files that are provably STALE:
 ///
 /// - a file whose embedded pid is THIS process or a still-running one is
-///   skipped — the original sweep deleted the `.rs` the current compile had
-///   just emitted (its own pid matched the prefix), so under CI disk
-///   pressure every space-constrained compile destroyed itself ("couldn't
-///   read loft_native_<pid>.rs") and could equally race a parallel test's
-///   in-flight file;
+///   skipped so a space-constrained compile never sweeps its own freshly
+///   emitted `.rs` or a sibling worker's in-flight artefact;
 /// - when liveness is unknowable (no pid in the name, or a non-unix host), only
 ///   files older than an hour are deleted.
 ///
@@ -753,16 +734,14 @@ pub fn reclaim_native_scratch(dir: &std::path::Path) -> u64 {
     reclaim_native_scratch_by(dir, true)
 }
 
-/// The sweep every native compile runs first, silently: the artefacts of processes that are
-/// PROVABLY dead — a `loft_native_bin_<pid>` or `loft_native_<pid>.rs` whose pid no longer
-/// exists.  A run that ends normally removes its own binary; one killed from outside (a
-/// `timeout` wrapper, a harness kill, Ctrl-C) cannot, and with nothing else ever looking at
-/// the directory those were accumulating one per killed process, ten megabytes each, until
-/// the disk was full (sixteen thousand of them on one box).  Bounded by construction: after
-/// this, the directory holds at most one artefact per LIVE process.  The age fallback of
+/// The sweep every native compile runs first, silently: reclaim artefacts of processes that
+/// are PROVABLY dead (`loft_native_bin_<pid>` or `loft_native_<pid>.rs` whose pid is gone).
+/// A run that ends normally removes its own binary, while one killed from outside (a
+/// `timeout` wrapper, a harness kill, Ctrl-C) cannot; sweeping dead-pid entries keeps the
+/// directory bounded to at most one artefact per LIVE process.  The age fallback of
 /// [`reclaim_native_scratch`] is deliberately NOT applied here — a name without a pid is the
-/// test runner's per-program binary cache (`loft_test_native_<stem>_<key>_bin`), which is a cache only
-/// as long as it survives a compile that has room.
+/// test runner's per-program binary cache (`loft_test_native_<stem>_<key>_bin`), which must
+/// survive compiles that have room.
 pub fn reclaim_dead_native_scratch(dir: &std::path::Path) -> u64 {
     reclaim_native_scratch_by(dir, false)
 }
@@ -826,7 +805,7 @@ pub fn native_strip_symbols() -> bool {
 }
 
 /// Whether `[native] crate` packages link by C-ABI (their `.so`) rather than as Rust rlibs:
-/// the default on every host, `LOFT_NATIVE_CABI=0` forcing the legacy rlib link.  Read by
+/// the default on every host, `LOFT_NATIVE_CABI=0` forcing the Rust rlib link.  Read by
 /// `opt::native_key` and by the parser, which compiles a library's loft functions beside its
 /// native crate only on the C-ABI link.
 #[must_use]
@@ -1023,10 +1002,8 @@ mod reclaim_tests {
         );
     }
 
-    /// The debug-symbol companion is the runtime's own file and has to be claimable, or it
-    /// outlives the binary it belongs to.  `pdb` appeared nowhere in `src/` before this, so
-    /// the omission was total rather than partial — and unix emits no such file, which is why
-    /// only the Windows daily could see it.
+    /// Windows `.pdb` debug-symbol companions carry the binary's PID and are claimed
+    /// alongside the binary so they do not outlive it.
     #[test]
     fn the_binarys_debug_symbol_companion_is_claimed_like_the_binary() {
         assert_eq!(runtime_scratch_pid("loft_native_bin_1644"), Some(1644));
@@ -1164,10 +1141,8 @@ pub enum LibOs {
 ///
 /// Shared by the two places that resolve such a name — the interpreter's
 /// `dlopen` (`extensions::load_c_library`) and the `--native` LINK line
-/// (`native_utils::add_c_library_flags`). They must agree: a declaration that
-/// loads under `--interpret` and fails to link under `--native` is the backend
-/// divergence @PLN24 keeps refusing to ship, and giving each its own copy of
-/// the spelling rules is how that happens.
+/// (`native_utils::add_c_library_flags`). They must agree so a declaration that
+/// loads under `--interpret` also links under `--native`.
 pub fn host_lib_variants(name: &str) -> Vec<String> {
     lib_variants(name, host_lib_os())
 }
@@ -1254,9 +1229,9 @@ pub fn existing_lib_beside(dir: &std::path::Path, name: &str, os: LibOs) -> Opti
 /// macOS records an INSTALL NAME inside the Mach-O — whatever `-o` said — and
 /// every binary that links the library copies that string in as the thing to ask
 /// `dyld` for. loft builds a shim to `<stem>.<pid>.tmp` and renames it over the
-/// final name so the publish is atomic; the rename moves the FILE and leaves the
-/// recorded name alone, so consumers went looking for a `.tmp` that no longer
-/// existed:
+/// final name so the publish is atomic; because the rename moves the FILE and
+/// leaves the recorded Mach-O name untouched, omitting `-install_name` would
+/// leave linked binaries asking `dyld` for the vanished `.tmp` path:
 ///
 /// ```text
 /// dyld: Library not loaded: …/native-auto/lcshim_shim_<key>.71616.tmp
@@ -2124,9 +2099,9 @@ pub fn shim_cc_runtime_args() -> &'static [&'static str] {
 /// n-grams, the rewrite, decline and store censuses) — read once by each: `None` when unset
 /// or empty; `-`, standard error, for `1`, `true` or `-`, which is how every other `LOFT_*`
 /// switch is armed; otherwise the path, made absolute against the directory loft was
-/// launched in (`file_access::launch_dir` — a program run changes into its own).  A relative path used to be resolved as a PROGRAM's file is, against the
-/// program's own directory, so `LOFT_OP_CENSUS=1` left a file named `1` beside the program,
-/// inside the user's tree.
+/// launched in (`file_access::launch_dir`, since running a program changes into the program's
+/// own directory and diagnostic outputs belong at the invocation directory rather than inside
+/// the program's tree).
 #[must_use]
 pub fn env_output(name: &str) -> Option<String> {
     let v = std::env::var(name).ok().filter(|v| !v.is_empty())?;
@@ -3280,7 +3255,7 @@ mod handover_tests {
 /// and anything loaded with global visibility.  Windows has no process-wide symbol table —
 /// `GetProcAddress` answers per MODULE, and the C runtime is its own DLL — so it asks the
 /// modules the process already has open, in the order a C symbol is most likely to live:
-/// the executable itself, the UCRT, the legacy CRT shim, then the Win32 base DLLs.
+/// the executable itself, the UCRT, the `msvcrt` CRT shim, then the Win32 base DLLs.
 /// `open_already_loaded` is `GetModuleHandle`: it never loads anything.  Other hosts:
 /// `None`.
 #[cfg(feature = "native-extensions")]

@@ -54,10 +54,10 @@ pub fn slice_cap(limit: i64) -> Option<usize> {
 
 /// Which keyed collection a paged working-set load is reading and filling.
 ///
-/// The only thing that differs between the two once a record is located: a `hash`
-/// probes a bucket table, a `trie` descends a PATRICIA tree (@PLN134). Everything
-/// between — the flat copy, the pointer relocation, the copyability refusal — is
-/// shared, so the kind is a parameter rather than a second loader.
+/// The only thing that differs once a record is located: a `hash` probes a bucket
+/// table, a `trie` descends a PATRICIA tree, and a `spatial` walks a radix box.
+/// Everything between — the flat copy, the pointer relocation, the copyability refusal —
+/// is shared, so the kind is a parameter rather than a separate loader.
 #[cfg(paged_store)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PagedKind {
@@ -66,11 +66,12 @@ enum PagedKind {
     Radix,
 }
 
-// @PLN103 P3 — the `LOFT_STORES=timeline` runtime store timeline. A pure diagnostic
-// (gated on the env var); its state is the run's (`Stores::run`, `RunDiagnostics::timeline`),
-// so a `par` worker's stores keep their own. A per-logical-store id is `<store_nr>.<seq>`: `store_nr` is a
-// REUSED slot index (P0.4), so `seq` (a monotonic alloc counter) disambiguates slot reuse.
-// `live` maps each live slot to its current seq so a free prints the SAME id as its alloc.
+// The `LOFT_STORES=timeline` runtime store timeline. A pure diagnostic (gated on the
+// env var); its state is the run's (`Stores::run`, `RunDiagnostics::timeline`), so a
+// `par` worker's stores keep their own. A per-logical-store id is `<store_nr>.<seq>`:
+// `store_nr` is a reused slot index, so `seq` (a monotonic alloc counter) disambiguates
+// slot reuse. `live` maps each live slot to its current seq so a free prints the same
+// id as its alloc.
 #[derive(Default)]
 pub(crate) struct TimelineState {
     seq: u64,
@@ -85,11 +86,11 @@ fn timeline_on() -> bool {
     crate::env_once!(std::env::var("LOFT_STORES").as_deref() == Ok("timeline"))
 }
 
-/// @PLN103 P3.3 — the working-set-vs-leak summary (the disambiguation `LOFT_STORES=warn`
-/// cannot make): **peak concurrency** (the working set) vs a real leak. `real_leaked` is the
-/// AUTHORITATIVE count from `collect_store_leaks()` (which excludes the eval-stack / const /
-/// locked runtime infrastructure the raw timeline `live` map would false-positive on — the
-/// interp-vs-native divergence this reconciles). Called at exit; no-op unless timeline mode.
+/// Print the `LOFT_STORES=timeline` exit summary separating **peak concurrency** (the
+/// working set) from a real leak (`LOFT_STORES=warn` cannot distinguish the two).
+/// `real_leaked` is the authoritative count from `collect_store_leaks()`, which excludes
+/// the eval-stack, const, and locked runtime stores that stay in `live`. No-op unless
+/// timeline mode is enabled.
 pub fn timeline_summary(stores: &Stores, real_leaked: usize) {
     if !timeline_on() {
         return;
@@ -112,15 +113,10 @@ pub fn timeline_summary(stores: &Stores, real_leaked: usize) {
 
 /// One owned nested-heap child of a container record, as enumerated by
 /// [`Stores::for_each_owned_child`] — the single per-`Parts` heap-cascade walk
-/// that `remove_claims` and `copy_claims_hash_body` read instead of each
-/// re-encoding the container layout (loop bounds, element strides, slot drift).
-/// The historical `@P290`/`@P306`/`@P318`/`@P309` bugs were all in this walk,
-/// hand-copied divergently across the dispatchers; carrying it once is the fix by
-/// construction.
+/// that `remove_claims` and the `copy_claims` source enumerators share so container
+/// layout (loop bounds, element strides, slot offsets) lives in one place.
 ///
-/// Two other per-`Parts` walkers deliberately do NOT fold onto this keystone — the
-/// boundary is load-bearing (H10 / Cluster C), so it is stated here rather than
-/// re-derived:
+/// Two other per-`Parts` walkers deliberately do NOT fold onto this keystone:
 /// - `validate_claims` is a separate DEFENSIVE family, NOT a thin visitor over this
 ///   walk.  Enumerating a collection's children HERE means dereferencing the
 ///   container pointer — `length_vector`, `record_words(cur)`, tree navigation — which
@@ -136,10 +132,10 @@ pub fn timeline_summary(stores: &Stores, real_leaked: usize) {
 ///   edge" back into "fault on it".  Keep it separate.
 /// - `copy_claims`' destination construction is genuinely per-kind (allocate-into-`to`,
 ///   header writes, re-insert-vs-slot-copy) and is not a walk over this enumeration.
-///   Its SOURCE enumeration now reads this keystone in ALL FOUR kinds — `hash_body`,
-///   `index_body`, `array_body`, and `seq_vector` (folded H10, 2026-07) — so the
-///   per-`Parts` source layout lives in ONE place.  Each helper then pairs a keystone
-///   source child with its own per-kind destination build (re-insert for hash/index, a
+///   Its SOURCE enumeration reads this keystone across `hash_body`, `index_body`,
+///   `array_body`, `radix_body`, `trie_body`, and `seq_vector`, so the per-`Parts`
+///   source layout lives in ONE place.  Each helper pairs a keystone source child with
+///   its own per-kind destination build (re-insert for hash/index/radix/trie, a
 ///   freshly-claimed slot for array, a same-offset position after the bulk copy for
 ///   vector).
 ///
@@ -183,9 +179,8 @@ pub(super) struct OwnedWalk {
     /// Further records the container's storage occupies, freed after the children and
     /// alongside `container_rec`.  A hash's entry arena is the one producer: its
     /// chunks and their directory hold the entries, so a chunk missed here leaks
-    /// every entry in it — the class @PLN135 already fixed once for abandoned bucket
-    /// tables, and the reason [`crate::hash::arena_records`] is read here rather than
-    /// re-derived (@PLN135 arc H).
+    /// every entry in it — [`crate::hash::arena_records`] is read here rather than
+    /// re-derived.
     pub extra_recs: Vec<u32>,
     pub zero_field: bool,
 }
@@ -321,13 +316,11 @@ impl Stores {
         u32::try_from(room / u64::from(elem_bytes)).unwrap_or(u32::MAX)
     }
 
-    /// The Cluster-C keystone: enumerate the owned nested-heap children of the
-    /// record `rec` of type `tp`, plus the container record backing them.  This
-    /// is the SINGLE per-`Parts` heap-cascade walk (element type, stride,
-    /// container traversal) that `remove_claims` consumes as a thin visitor, and
-    /// that `copy_claims_hash_body` reads for its source-bucket enumeration —
-    /// replacing the divergent per-dispatcher re-encodings that produced the
-    /// `@P290`/`@P306`/`@P318`/`@P309` family.
+    /// Enumerate the owned nested-heap children of record `rec` of type `tp`, plus
+    /// the container record backing them.  This is the single per-`Parts`
+    /// heap-cascade walk (element type, stride, container traversal) that
+    /// `remove_claims` consumes as a visitor and that `copy_claims` reads for
+    /// source enumeration.
     ///
     /// Returns the children to recurse on (each carrying its own `DbRef`, type,
     /// and — for per-element kinds — the element record that owns it) and the
@@ -503,15 +496,11 @@ impl Stores {
                             zero_field: true,
                         };
                     }
-                    // An INLINE element of a type that owns no heap has no owned edge to
+                    // An inline element of a type that owns no heap has no owned edge to
                     // yield: a `vector<float>` or a `vector<Pt>` of scalars is one block,
-                    // and the block IS the container record below.  Enumerating its
-                    // elements built a child per element for every consumer to visit and
-                    // find nothing — the copy of a `vector<Pt>` walked every point after
-                    // the bulk copy had already moved it, a free of one walked it to free
-                    // nothing (@PLN157 § V-i; the per-type fact is § V-f's).  A record
-                    // element that owns heap keeps its walk; an Array/Ordered element is
-                    // its own record and is never skipped (its walk is what frees it).
+                    // and the block IS the container record below.  A record element that
+                    // owns heap keeps its walk; an Array/Ordered element is its own record
+                    // and is never skipped (its walk is what frees it).
                     if self.type_owns_heap(v) {
                         for i in 0..length {
                             children.push(OwnedChild {
@@ -571,30 +560,24 @@ impl Stores {
                 {
                     self.refuse_owned_edge(rec, tp, cur, "hash");
                 } else if cur != 0 {
-                    // Enumerate the live entries through `hash::records`, the single
+                    // Enumerate the live entries through `hash::entries`, the single
                     // owner of the bucket-record layout (the seed word, the bucket
                     // offset and the arena decode live only in `src/hash.rs`).
                     // `cur` is the table record itself — a separate container to free.
                     //
-                    // @PLN135 arc H — an entry is a SLOT in the arena, not a record of
-                    // its own, so there is no per-element record to `delete`:
-                    // `owning_elem` is `None` and the storage comes back with the
-                    // chunks in `extra_recs`.  Creation and freeing had to change in
-                    // one step for exactly this reason — redirecting creation while
-                    // this arm still freed each entry as a record would hand interior
-                    // arena bytes to `Store::delete` as if they were blocks, which is
-                    // silent heap corruption rather than a leak.
+                    // An owned hash entry is a SLOT in the arena, not a record of its
+                    // own, so there is no per-element record to `delete`: `owning_elem`
+                    // is `None` and the storage comes back with the chunks in
+                    // `extra_recs`.  Handing interior arena bytes to `Store::delete` as
+                    // if they were blocks would corrupt the heap.
                     //
                     // A hash that BORROWS its entries (a secondary index over another
-                    // collection's records) is unchanged: its slots still name records
-                    // the primary owns, so they come back as `owning_elem` exactly as
-                    // before and the arena contributes nothing.
-                    // Per ENTRY, because one table can hold both kinds. An entry the
-                    // arena handed out is freed with the chunks below and must not be
-                    // deleted as a record; a BORROWED one — a record a sibling
-                    // collection allocated and still points at — is left completely
-                    // alone, since walking into it would free that collection's text
-                    // and vectors out from under it.
+                    // collection's records) names records the primary owns in its slots,
+                    // while the arena contributes nothing.  Ownership is checked per
+                    // entry because one table can hold both kinds: an arena entry is
+                    // freed with the chunks below, whereas a borrowed record allocated
+                    // by a sibling collection is skipped so its nested text and vectors
+                    // stay intact.
                     let owned = hash::owns_entries(self.store(rec), cur);
                     for (entry, ours) in hash::entries(rec, &self.allocations) {
                         if owned && !ours {
@@ -848,11 +831,9 @@ impl Stores {
             }
             idx
         } else if self.disable_slot_reuse {
-            // 8d.2: push at the end of allocations so worker writes
-            // never reuse a cloned slot.  Used when no dispenser is
-            // attached (single-thread queue dispatch or legacy paths
-            // that opt into disable_slot_reuse without queue_ref's
-            // dispatcher).
+            // Push at the end of `allocations` so worker writes never reuse a
+            // cloned slot when no dispenser is attached (single-thread queue
+            // dispatch or callers that opt into `disable_slot_reuse` directly).
             self.allocations.len() as u16
         } else {
             self.find_free_slot()
@@ -907,7 +888,7 @@ impl Stores {
             self.max = slot + 1;
             // Monotonic watermark: the only site where `max` grows.  `peak`
             // never decrements, so it survives to end-of-run as the store
-            // high-water (plan-57).
+            // high-water.
             if self.max > self.peak {
                 self.peak = self.max;
             }
@@ -928,11 +909,10 @@ impl Stores {
             self.allocations[slot as usize] = Store::new_defined(100);
         }
         let store = &mut self.allocations[slot as usize];
-        // @P317 — enrich the tripwire: this fires when the free-bitmap and the
-        // per-store `free` flag disagree (a double-free, an rc under-count, or a
-        // store-pool overflow that wrapped `max` to 0 and re-selected slot 0).
-        // The slot + rc + type + name pinpoint the victim far faster than the
-        // bare message did during the @P311/@P313/@P317 store-ownership hunts.
+        // Fires when the free-bitmap and the per-store `live` flag disagree
+        // (a double-free, or a store-pool overflow that wrapped `max` to 0 and
+        // re-selected slot 0).  Reporting slot, known_type, and requester name
+        // identifies the store directly.
         assert!(
             !store.live,
             "Allocating a used store #{slot} (known_type={}, requested by={})",
@@ -960,8 +940,8 @@ impl Stores {
                 format_args!("N {} {}", store.trace_name(), store.capacity_words()),
             );
         }
-        // @PLN154 phase 3 — the slot's own number, stamped where the slot goes live so a
-        // record relocation can name the store it happened in.
+        // Stamp the slot's own number where the slot goes live so a record
+        // relocation can name the store it happened in.
         store.store_nr = slot;
         store.set_created_at(alloc_pc);
         store.last_op_at = 0;
@@ -1896,8 +1876,8 @@ impl Stores {
             }
             return;
         }
-        // @PLN130 F8 — remember WHERE a store died, so a later access through a stale
-        // reference can name the free that killed it rather than only the corpse.
+        // Record where a store died so a later access through a stale reference
+        // can name the free site as well as the freed store.
         let already_free = !self.allocations[al as usize].live;
         // The double-free audit needs the same record, so it is armed by either instrument.
         if (crate::keys::strict_stores() || crate::keys::double_free_audit()) && !already_free {
@@ -1937,19 +1917,15 @@ impl Stores {
             }
             return;
         }
-        // Plan-57 Phase C: const/global stores are PINNED — never freed (they
-        // live for the whole program).  This replaces the `ref_count = u32::MAX/2`
-        // sentinel + the `ref_count > 1` guard below as the ref-count is removed.
+        // Const/global stores are PINNED — never freed (they live for the whole
+        // program).
         if store.pinned {
             return;
         }
         // `@FR-H-Handle` — the store's death is the death of every `File` it holds.
         #[cfg(not(host_fs))]
         self.release_file_leases(db);
-        // Plan-57 Phase C: the Stores ref-count is removed.  Every non-pinned
-        // store is single-owner (closure-captured cells are owned by the closure
-        // record's cascade, not rc — see Phase B), so `free_named` always frees.
-        // (Pinned const/global stores returned above.)
+        // Every non-pinned store is single-owner, so `free_named` always frees.
         // A closure record's captured stores are released by the record's synthesized drop
         // cascade, which the compiler emits at every release of the record (`@FR-L-CapOwn`,
         // CODEGEN_METHOD.md § Ownership and copy semantics are emitted code).  Freeing a
@@ -1965,8 +1941,8 @@ impl Stores {
                 );
             }
             Some("timeline") => {
-                // @PLN103 P3 — print the SAME `<store_nr>.<seq>` id the alloc printed, so
-                // a reader matches alloc↔free across slot reuse. `?` = a free with no live
+                // Print the same `<store_nr>.<seq>` id the alloc printed, so a reader
+                // matches alloc↔free across slot reuse. `?` = a free with no live
                 // alloc record (a double-free or a pre-timeline store).
                 let (seq, live_after) = {
                     let mut t = self.run.timeline.borrow_mut();
@@ -1984,10 +1960,10 @@ impl Stores {
         }
         // S36: clear the lock before marking free.
         let store = &mut self.allocations[al as usize];
-        // `@PLN206 P4c` — the store's final content, for `scripts/store_diff.py`.
+        // Dump the store's final content when requested for `scripts/store_diff.py`.
         crate::store::dump::on_free(store);
         store.unlock();
-        // LOFT_POISON=1 (@PLN54 S3) or LOFT_LOG=poison_free: overwrite the
+        // LOFT_POISON=1 or LOFT_LOG=poison_free: overwrite the
         // freed buffer with a recognisable pattern so subsequent stale-DbRef
         // reads hit loud garbage (0xDEADBEEF repeated) instead of whatever
         // bytes the allocator happens to have left.  Skip the size-header
@@ -1996,10 +1972,9 @@ impl Stores {
         // dedicated front door (works on BOTH backends — native calls this
         // same free); the struct flag is the LOFT_LOG=poison_free path.
         // A FILE-BACKED store's memory IS the mmap'd file: poisoning it
-        // persists 0xDEADBEEF into durable state (the store_persist reload
-        // read back an empty hash under LOFT_POISON).  The detector targets
+        // persists 0xDEADBEEF into durable state.  The detector targets
         // in-memory stale reads; durable bytes are out of its scope.
-        // @PLN174 — a foreign store's bytes go with the handle: the owner drops here.
+        // A foreign store's bytes go with the handle: the owner drops here.
         store.release_foreign();
         if (self.poison_free || crate::keys::poison_enabled()) && !store.is_file_backed() {
             let cap_bytes = store.capacity_words() as usize * 8;
@@ -2029,12 +2004,10 @@ impl Stores {
         // of their numbers were rungs.
         //
         // `store_reclaim`'s rule — the runtime cannot tell a permanent drop
-        // from a lull, so the PROGRAM says when (@PLN123 A3) — is about the
-        // middle of a run, where a reclaim can be paid back at 7/3 by the next
-        // claim.  Here there is no next claim: the store is being released.
-        // That is the one moment the runtime does know, so a generator's output
-        // file is content-sized whether or not its author has heard of
-        // `store_reclaim`.
+        // from a lull, so the program says when — applies in the middle of a run,
+        // where a reclaim can be paid back at 7/3 by the next claim.  Here there
+        // is no next claim: the store is being released, so a generator's output
+        // file is content-sized whether or not its author calls `store_reclaim`.
         //
         // It must run BEFORE `free = true`, which is what `usage()` reads to
         // early-out — after it, the chain walk reports mark 0 / incomplete and
@@ -2069,17 +2042,14 @@ impl Stores {
         self.trim_free_top(al);
     }
 
-    /// S29: Find the lowest free slot index below `max` using the `free_bits` bitmap.
+    /// Find the lowest free slot index below `max` using the `free_bits` bitmap.
     /// Returns `self.max` when no freed slot is available (caller must grow the Vec).
     ///
-    /// `@FR-H-FreeAny` — this is why order is not a constraint: a slot is reclaimed by its BIT,
-    /// so a store freed while newer ones are live is reusable immediately.  The predecessor was
-    /// a cascade-based scan that could only reclaim on an unwinding free, which is where the
-    /// retired `(H-FreeLIFO)` came from.
+    /// `@FR-H-FreeAny` — a slot is reclaimed by its bit, so a store freed while newer
+    /// ones are live is reusable immediately regardless of free order.
     fn find_free_slot(&self) -> u16 {
-        // @PLN118 arc D — LOFT_NO_SLOT_REUSE=1: never reclaim a freed slot; always
-        // grow. A diagnostic stopgap that proves whether the corruption is
-        // slot-reuse-while-referenced (if the null vanishes, it is). Off by default.
+        // LOFT_NO_SLOT_REUSE=1: never reclaim a freed slot; always grow.
+        // Isolates slot-reuse-while-referenced bugs (off by default).
         if crate::keys::no_slot_reuse() {
             return self.max;
         }
@@ -2120,9 +2090,8 @@ impl Stores {
     /// `max` is the watermark `database_named` grows the table from, so a slot
     /// released at the top has to lower it or the table only ever climbs. The
     /// walk continues downward because several top slots can be free at once —
-    /// a call that borrowed two of them (@PLN119's call arena) releases them one
-    /// at a time, and stopping after the first would leave the other stranded
-    /// above the mark.
+    /// a call arena that borrowed two of them releases them one at a time, and
+    /// stopping after the first would leave the other stranded above the mark.
     ///
     /// Ordinarily invisible: the free bitmap hands a released slot straight back,
     /// so a table that never came down still allocated nothing extra. It becomes
@@ -2164,17 +2133,17 @@ impl Stores {
         }
     }
 
-    /// @PLN16 M1a — the lowest store-slot index guaranteed unused: above every
-    /// allocated slot *and* the `max` watermark.  A value built at or above this floor
-    /// occupies slots that are free here, which is what lets the debugger's whole-value
-    /// heap edit graft it in with **no `DbRef` remap**.
+    /// The lowest store-slot index guaranteed unused: above every allocated slot
+    /// *and* the `max` watermark.  A value built at or above this floor occupies
+    /// slots that are free here, letting the debugger's whole-value heap edit
+    /// graft it in with **no `DbRef` remap**.
     #[must_use]
     pub fn high_water(&self) -> u16 {
         (self.allocations.len() as u16).max(self.max)
     }
 
-    /// @PLN16 M1a — force this (throwaway *build*) `Stores`' next store allocations to
-    /// land at slot `floor` and above.  Pads `allocations` to `floor` with in-use
+    /// Force this (throwaway *build*) `Stores`' next store allocations to land at
+    /// slot `floor` and above.  Pads `allocations` to `floor` with in-use
     /// placeholders and marks every slot below `floor` in-use, so [`find_free_slot`]
     /// returns `floor` and `database_named` pushes there.  Used by the debugger heap
     /// edit so the value's stores occupy slots that are free in the *live* paused
@@ -2197,8 +2166,8 @@ impl Stores {
         }
     }
 
-    /// @PLN16 M1a — graft the value-stores a debugger heap edit built on `build` into
-    /// this (live paused) `Stores`.  `build` raised its floor above this store's
+    /// Graft the value-stores a debugger heap edit built on `build` into this
+    /// (live paused) `Stores`.  `build` raised its floor above this store's
     /// high-water then constructed the new value there, so every value-store sits on a
     /// slot that is **free here** — the move needs no `DbRef` remap (the root and its
     /// whole internal graph keep their slot numbers, valid here unchanged).
@@ -2268,11 +2237,9 @@ impl Stores {
     /// slot 0 is an ordinary heap store and MUST be checked, #490),
     /// locked constants / worker borrows, and `const_refs`.
     ///
-    /// @P317 — the previous per-store `N(bc:created_at)` listing (truncated to 5 by
-    /// the leak-check preview) buried the signal in store numbers; naming the culprit
-    /// directly (e.g. `kt=68 ChunkKey×6026`) is what pinpointed the @P317 native
-    /// ref-local leak.  Used by `LOFT_NATIVE_LEAK_CHECK` (native) and
-    /// `LOFT_STORES=timeline` (interp).
+    /// Formats each row as `kt=<id> <TypeName>×<count>` so leaks are attributed by
+    /// type rather than buried in per-store slot numbers.  Used by
+    /// `LOFT_NATIVE_LEAK_CHECK` (native) and `LOFT_STORES=timeline` (interp).
     #[must_use]
     pub fn collect_store_leaks(&self) -> Vec<String> {
         let mut by_type: std::collections::BTreeMap<(u16, &str), usize> =
@@ -2374,13 +2341,13 @@ impl Stores {
         } else {
             Vec::new()
         };
-        // Clear any stale lock before reinitialising — OpDatabase may
-        // reinitialise a store that was previously locked by a const
-        // parameter in a prior function call within the same loop iteration.
-        // never unlock a PINNED (const/global) store.
+        // Clear any lingering lock before reinitialising — `OpDatabase` may
+        // reinitialise a store locked by a const parameter during an earlier
+        // call in the same loop iteration.  Never unlock a PINNED (const/global)
+        // store.
         if !self.allocations[slot as usize].pinned {
-            // @PLN174 — a store re-initialised while it serves a VIEW stops serving it: an
-            // unlocked store still answering foreign bytes is a shape nothing should see.
+            // A store re-initialised while serving a foreign view stops serving it so an
+            // unlocked store never answers foreign bytes.
             self.allocations[slot as usize].release_foreign();
             self.allocations[slot as usize].unlock();
         }
@@ -2436,7 +2403,7 @@ impl Stores {
         self.database(u32::MAX)
     }
 
-    /// @PLN174 — a `vector`-shaped handle over bytes the runtime does not own: `len`
+    /// Build a `vector`-shaped handle over bytes the runtime does not own: `len`
     /// elements of `elem_size` bytes at `base`, kept alive by `owner` until the handle is
     /// freed ([`Stores::free_named`] drops the owner with the store).  The handle has the
     /// shape every minted vector has — a root record whose slot at `+8` names the
@@ -2456,12 +2423,12 @@ impl Stores {
         db
     }
 
-    /// @PLN174 F5 — [`foreign_vector`](Self::foreign_vector) INTO an existing EMPTY store:
-    /// the one a bridge dispatcher minted for a vector return before the bridge ran
-    /// (`extensions::dispatch_via_bridge`, the generated `--native` call).  The bridge
-    /// then answered foreign bytes instead of claiming in it, and adopting them here
-    /// keeps that store as the handle's home — no second store minted, none orphaned.
-    /// The root is claimed exactly as [`vector_buffer`](Self::vector_buffer) claims it.
+    /// Adopt foreign bytes (`base`, `len`, `elem_size`, `owner`) into an existing empty
+    /// store `store_nr` — the store a bridge dispatcher minted for a vector return before
+    /// the bridge ran (`extensions::dispatch_via_bridge`, the generated `--native` call).
+    /// Adopting them here keeps that store as the handle's home with no second store
+    /// minted or orphaned.  The root is claimed just as [`vector_buffer`](Self::vector_buffer)
+    /// claims it.
     #[must_use]
     pub fn foreign_vector_in(
         &mut self,
@@ -2533,10 +2500,9 @@ impl Stores {
     #[inline]
     pub fn store(&self, r: &DbRef) -> &Store {
         let s = &self.allocations[r.store_nr as usize];
-        // @PLN130 F8 — under LOFT_STRICT_STORES the slot is never recycled, so a freed
-        // store here is an unambiguous use-after-free rather than a maybe-reused slot.
-        // Available in release builds too: the debug-only print below never ran in the
-        // release binary the probes use, which is why a live UAF read as ordinary data.
+        // Under LOFT_STRICT_STORES the slot is never recycled, so a freed store here
+        // is an unambiguous use-after-free rather than a reused slot (checked in
+        // release builds as well).
         if crate::keys::strict_stores() && !s.live {
             crate::keys::strict_store_violation(
                 &self.checks,
@@ -2617,11 +2583,11 @@ impl Stores {
         self.build_ref_scratch(hash_ref, &recs)
     }
 
-    /// @PLN48 — the Radix counterpart, feeding the same Ordered (on=3) iteration
-    /// path via `build_rec_scratch`.  Unlike a hash, a radix tree has a **natural
-    /// order** (its in-order walk is key order — Morton/Z-order for a spatial
-    /// index), so `radix_db::records` already yields the records sorted: no O(n log n)
-    /// key sort, just the O(n) tree walk.  The `tp` is unused for the same reason.
+    /// Build a scratch vector of `u32` rec-nrs for a `Radix` or `Trie` collection,
+    /// feeding the Ordered (`on=3`) iteration path via `build_rec_scratch`.  A radix
+    /// tree's in-order walk is already key order (Morton/Z-order for a spatial index),
+    /// so `radix_db::records` / `trie_db::records` yields the records sorted in O(n)
+    /// without a separate key sort.
     pub fn build_radix_sorted_vec(&mut self, coll: &DbRef, tp: u16) -> DbRef {
         // An absent holder has no scratch — see `build_hash_sorted_vec`.
         if coll.rec == 0 {
@@ -2637,9 +2603,9 @@ impl Stores {
         self.build_rec_scratch(coll, &recs)
     }
 
-    /// @PLN105 Phase 3 — collect an `index<T[key]>` in ascending key order into an iterable
-    /// scratch rec-nr vector, for the deliver pre-flatten; iterated via the same Ordered (on=3)
-    /// path as the hash/radix scratches.
+    /// Collect an `index<T[key]>` in ascending key order into an iterable scratch
+    /// rec-nr vector, iterated via the same Ordered (`on=3`) path as hash and radix
+    /// scratches.
     pub fn build_index_sorted_vec(&mut self, coll: &DbRef, _tp: u16) -> DbRef {
         // An absent holder has no scratch — see `build_hash_sorted_vec`.
         if coll.rec == 0 {
@@ -2667,10 +2633,10 @@ impl Stores {
         self.build_rec_scratch(coll, &recs)
     }
 
-    /// @PLN48 S3 — a `spatial` range slice as an iterable scratch vector, feeding the
-    /// same Ordered (on=3) path as `build_radix_sorted_vec`.  With `has_till` the records
-    /// inside the closed box `from`..`till` (`@FR-Slice-Box`); without it the outward
-    /// walk from `from` (`@FR-Slice-Open`).  Capped at `limit` ([`slice_cap`]).  Backs
+    /// Build an iterable scratch vector for a `spatial` range slice, feeding the
+    /// Ordered (`on=3`) path.  With `has_till` yields the records inside the closed
+    /// box `from`..`till` (`@FR-Slice-Box`); without it yields the outward walk from
+    /// `from` (`@FR-Slice-Open`).  Capped at `limit` ([`slice_cap`]).  Backs
     /// `xs[(x,y)..]`, `xs[(x,y)..:n]`, and the bounding box `xs[(x1,y1)..(x2,y2)]`.
     /// Coordinates arrive as a fixed `MAX_AXES`-wide triple; only the collection's own
     /// `keys.len()` axes are read (a 2D collection ignores `fz`/`tz`), so the same ABI
@@ -2698,25 +2664,13 @@ impl Stores {
         let from = [fx, fy, fz];
         let till = [tx, ty, tz];
         let cap = slice_cap(limit);
-        // Two different queries share this entry point, and `has_till` is the fact
-        // that tells them apart. A CLOSED box promises containment (loft#800); the
-        // OPEN forms (`xs[(x,y)..]`, `xs[(x,y)..:n]`) promise an outward walk from the
-        // point, which is what four docs and the catalogue entry all describe.
-        //
-        // @PLN136 — the box form walks the box rather than the code interval between
-        // its corners. The interval is a superset that Z-order threads in and out of:
-        // reading it and filtering costs every record in it, which on the degenerate
-        // shapes a map issues is 1.46 M records read to return 4 k. `box_range` seeks
-        // over each gap instead, and its cap bounds the WALK, so the two reasons the
-        // old composition had to cap AFTER filtering are both gone.
-        //
-        // loft#1002 — the open forms used to route to `range`, the one-directional walk,
-        // so they answered the Z-order TAIL: only records whose code is >= the query's.
-        // Half the neighbourhood was structurally unreachable, `..:n` under-delivered by
-        // however close the query sat to the end of the curve, and a query past every
-        // record answered nothing at all. `near_range` is the two-cursor walk the surface
-        // was always described as, and the outward walk that already existed in
-        // `spatial::near` with no way for a loft program to reach it.
+        // `has_till` distinguishes the two query shapes:
+        // - Closed box (loft#800): `box_range` walks the box directly rather than the
+        //   Z-order code interval between its corners (which threads in and out of the
+        //   box), seeking over gaps and bounding the walk itself by `cap`.
+        // - Open slice (loft#1002): `near_range` walks outward in both Z-order
+        //   directions from `from` rather than taking only the `>= code` tail, so the
+        //   whole neighbourhood is reachable.
         let recs = if has_till != 0 {
             crate::radix_db::box_range(coll, &self.allocations, &keys, &from[..n], &till[..n], cap)
         } else {
@@ -2784,7 +2738,7 @@ impl Stores {
     }
 
     /// The `build_rec_scratch` sibling for elements that are `(record, offset)` pairs
-    /// rather than record numbers — a hash's arena entries (@PLN135 arc H).
+    /// rather than record numbers — a hash's arena entries.
     ///
     /// Same shape, 8 bytes per element instead of 4, and the header's third word says
     /// so: `vector::step_ordered` reads that width rather than being told, so one
@@ -2884,39 +2838,28 @@ impl Stores {
     }
 
     /// Release an iteration scratch at loop exit — the counterpart of
-    /// [`build_rec_scratch`](Self::build_rec_scratch), and the one home for the
-    /// rule that a scratch's lifetime is **the loop**, in either home it can
-    /// have.  Called from both backends' `OpFreeScratch`.
+    /// [`build_rec_scratch`](Self::build_rec_scratch), enforcing that a scratch's
+    /// lifetime is **the loop** whether dedicated or co-located.  Called from both
+    /// backends' `OpFreeScratch`.
     ///
-    /// A read-only source's scratch lives in a store of its own and goes back
-    /// whole.  A writable source keeps it CO-LOCATED, and that case used to be
-    /// a no-op, on the reasoning that its records go back when the source store
-    /// dies.  They do — but only when it dies, and a collection outlives the
-    /// loops that read it, so `for r in h` leaked one snapshot per pass: 4
-    /// bytes per element, plus two records, every time.  Invisible in a short
-    /// program (the arena's slack absorbs it, and the process ends); unbounded
-    /// in a loop that iterates, and permanent for a BOUND store, whose arena is
-    /// a file that outlives the process — 16 runs of a program that only READ a
-    /// 4,000-record hash grew its file 2.33× with nothing else touching it
-    /// (loft#727).
+    /// A read-only source's scratch lives in a dedicated store and is freed whole.
+    /// A writable source keeps the scratch co-located in the source store, so its
+    /// header and rec-nr records must be deleted at loop exit rather than retained
+    /// until the source collection dies (loft#727 — a bound store's arena is a
+    /// durable file, so uncollected snapshots grow the file across read-only loops).
     ///
-    /// The two records hold raw rec-nrs and own nothing, so deleting each is
-    /// the whole release — no cascade, and the elements the loop yielded are
-    /// records in the SOURCE store, untouched by this.
+    /// The two records hold raw rec-nrs and own nothing, so deleting each is the
+    /// whole release — no cascade, leaving the source store's element records untouched.
     ///
     /// **Called once per scratch.** Two sites can release the same scratch — the loop
-    /// epilogue and the scope exit that catches a `return` out of the loop — and the epilogue
-    /// nulls the handle after releasing (`Parser::release_scratch`), so the scope exit sees
-    /// the sentinel and returns at the first test.  That null store used to be spelled
-    /// `Set(s, Null)`, which the scope pass elides, so on BOTH backends every scratch arrived
-    /// here twice; the tolerance below made the second call a no-op until a later walk reused
-    /// the block (loft#1713).  It stays as the defence, and a second release is now named by
-    /// the store instruments instead of passing silently.
+    /// epilogue and the scope exit that catches a `return` out of the loop — and the
+    /// epilogue nulls the handle after releasing (`Parser::release_scratch`), so the
+    /// scope exit sees the sentinel and returns immediately (loft#1713).  A second
+    /// release on a live store is caught by debug assertions and the store instruments.
     ///
     /// Declines, leaving the scratch where it is, when the store cannot take a
     /// delete: freed, or pinned read-only / free-protected inside the loop body
-    /// (`expose(…)` mid-iteration), where `delete` asserts.  That is the old
-    /// behaviour for those cases, never worse.
+    /// (`expose(…)` mid-iteration), where `delete` asserts.
     ///
     /// # Panics
     /// Under debug assertions, `LOFT_STRICT_STORES` or `LOFT_POISON`, when a live store's handle
@@ -2936,30 +2879,19 @@ impl Stores {
         if !store.live {
             return;
         }
-        // The record must still BE this scratch's header before a single one of its
-        // fields is believed.
+        // Verify the record is still claimed and still carries the scratch header tag
+        // before trusting any of its fields.
         //
-        // `is_claimed_record` says the block is live; it does not say it is still
-        // ours. A scratch that has already been released leaves its block on the
-        // free list, and the next claim takes it — after which the reads below are
-        // somebody else's bytes. That was survivable only while nothing large
-        // re-claimed it promptly; @PLN135 arc H made a hash's first insert claim an
-        // arena CHUNK, which lands on exactly such a block, and the mismatch below
-        // then read `elem_store` out of chunk payload and FREED THE WHOLE STORE the
-        // collection lives in — every entry gone between one closure invocation and
-        // the next, with no error anywhere (`v2_two_clients_with_spectator_routing`).
+        // `claims_record` confirms the block is live; `is_scratch_header` below confirms
+        // it is still a scratch rather than a recycled block (for example a hash arena
+        // chunk whose payload bytes at `pos + 4` would otherwise be misread as
+        // `elem_store` and free the collection's store).  Refusing an unrecognized
+        // record leaves foreign allocations intact.
         //
-        // So the header is self-identifying, and a record that does not carry the tag
-        // is left alone. Refusing costs at most the scratch's own two blocks, once;
-        // acting on a foreign record costs the store.
-        //
-        // A LIVE store whose handle names no claimed record is a handle released before:
-        // every walk releases its scratch once and nulls the handle
-        // (`Parser::release_scratch`), so reaching here with one is a defect upstream.  It is
-        // declined in a plain run, for the reason above — but the store
-        // instruments and the debug build say so, because declining is exactly what kept a
-        // second release of EVERY keyed walk's scratch silent (the handle's null store was
-        // elided).
+        // A live store whose handle names an unclaimed record indicates an upstream
+        // double-release (`Parser::release_scratch` nulls the handle after freeing):
+        // declined in plain release runs, and asserted under debug builds and store
+        // instruments.
         let stale = !store.claims_record(scratch.rec);
         if stale {
             assert!(
@@ -3000,8 +2932,8 @@ impl Stores {
 
     #[inline]
     pub fn store_mut(&mut self, r: &DbRef) -> &mut Store {
-        // @PLN130 F8 — see `store`. A write through a dead reference is the worse half:
-        // with slot reuse it lands in whatever now owns the memory.
+        // Under LOFT_STRICT_STORES, catch writes through a dead reference (which would
+        // otherwise corrupt whichever store reused the slot).
         if crate::keys::strict_stores() && !self.allocations[r.store_nr as usize].live {
             let s = &self.allocations[r.store_nr as usize];
             crate::keys::strict_store_violation(
@@ -3035,8 +2967,7 @@ impl Stores {
     /// user-facing `d#lock = true` semantics.  Sets the HARD `read_only`
     /// flag so subsequent writes / claims / deletes panic immediately;
     /// reads remain legal.  Use `set_free_protected` directly when only
-    /// frees need blocking (e.g. the fn-call deep-copy bracket from
-    /// @P290 — currently unused but kept available).
+    /// source-frees need blocking during a call bracket.
     pub fn lock_store(&mut self, r: &DbRef) {
         if r.rec != 0 && (r.store_nr as usize) < self.allocations.len() {
             debug_assert!(
@@ -3109,23 +3040,15 @@ impl Stores {
         );
     }
 
-    /// Plan-06 phase 2 step 2b — narrow rebase path for structs whose
-    /// fields are entirely self-contained (no text, no DbRef sub-fields).
-    /// `copy_block`s the struct bytes from the worker store into the
-    /// dest record without invoking `copy_claims` — there's nothing to
-    /// deep-copy.  The graft + ungraft swap is replaced by a single
-    /// graft (the worker's store is borrowed via the existing slot
-    /// for the duration of the copy_block, then swapped back).
+    /// Copy a self-contained struct (no text or nested `DbRef` fields) from a
+    /// worker store into `dest` via `copy_block` alone, skipping `copy_claims`.
+    /// Borrows the worker's store into slot `ws` for the duration of the block
+    /// copy and swaps it back immediately.
     ///
     /// Caller MUST verify `Stores::has_owned_sub_fields(tp) == false`
     /// before calling — otherwise the dest's text/DbRef fields will
     /// reference invalid positions/store_nrs after the worker's stores
     /// are dropped at thread join.
-    ///
-    /// This is the "no copy_claims" version of `copy_from_worker`,
-    /// applicable to ~40 % of typical struct returns (those without
-    /// text or nested references — the common case for compute-heavy
-    /// workloads returning numeric records).
     pub fn copy_from_worker_unowned(
         &mut self,
         src_ref: &DbRef,
@@ -3163,14 +3086,13 @@ impl Stores {
 
     /// Produce a light-worker view — the parent stores borrowed read-only, plus a
     /// small set of **self-allocated** writable scratch stores for the worker's own
-    /// allocations.  @PLN108 R1: the scratch is self-allocated per call (no external
-    /// `WorkerPool` slice), so this composes with any spawner — `thread::scope` OR
-    /// rayon — which is what lets the borrow become the single, always-on path (R2).
+    /// allocations.  Scratch is self-allocated per call, so this composes with any
+    /// spawner (`thread::scope` or rayon).
     ///
-    /// Seeds `4` scratch stores, matching the retired `WorkerPool`.  The
-    /// dispenser-driven `queue_ref` path wants **zero** scratch (its output slots come
-    /// from the parent-namespace dispenser, and any pre-seeded scratch would push the
-    /// worker's stack store into the dispenser's index range) — it calls
+    /// Seeds `4` scratch stores.  The dispenser-driven `queue_ref` path wants **zero**
+    /// scratch (its output slots come from the parent-namespace dispenser, and any
+    /// pre-seeded scratch would push the worker's stack store into the dispenser's
+    /// index range) — it calls
     /// [`clone_for_light_worker_with_scratch`](Self::clone_for_light_worker_with_scratch)
     /// with `0`.
     ///
@@ -3179,9 +3101,8 @@ impl Stores {
     /// of the spawner (`thread::scope` or rayon's `pool.install`, both block until
     /// every worker has returned before the parent's borrow ends).
     pub unsafe fn clone_for_light_worker(&self) -> WorkerStores {
-        // A light worker STARTS with this many writable scratch stores (matching the
-        // retired `WorkerPool` seed of 4 × 1024).  It grows beyond this on demand
-        // (freed-slot reuse / new worker-local stores), so it is only a reservation.
+        // A light worker starts with 4 writable scratch stores and grows beyond
+        // this on demand (freed-slot reuse or new worker-local stores).
         const SCRATCH_STORES: usize = 4;
         unsafe { self.clone_for_light_worker_with_scratch(SCRATCH_STORES) }
     }
@@ -3249,11 +3170,11 @@ impl Stores {
             want_defined: false,
             alloc_pc: self.alloc_pc,
             stack_store_at_zero: self.stack_store_at_zero,
-            // @PLN129 arc A — a worker inherits NO lazy binding, deliberately. A
-            // miss inside a `par` arm answers absent rather than reaching for a
-            // source: fetching would put I/O on every parallel arm at once,
-            // against one file or one connection, and would insert into a store
-            // the parent later reconciles. Fault before the `par`, not inside it.
+            // A worker inherits NO lazy binding, deliberately. A miss inside a `par`
+            // arm answers absent rather than reaching for a source: fetching would put
+            // I/O on every parallel arm at once against one file or connection, and
+            // would insert into a store the parent later reconciles. Fault before the
+            // `par`, not inside it.
             lazy_sources: std::collections::HashMap::new(),
             lazy_errors: std::collections::HashMap::new(),
             paged_refusal: None,
@@ -3323,8 +3244,8 @@ impl Stores {
             runtime_error: None,
             dispatch_stop: std::sync::atomic::AtomicBool::new(false),
             swap_safe_types: Vec::new(),
-            // #255 / @PLN9: a parallel worker's file ops must resolve paths the
-            // same way as the main thread — carry the anchor + mode.
+            // #255: a parallel worker's file ops must resolve paths the same way
+            // as the main thread — carry the anchor and mode.
             source_dir: self.source_dir.clone(),
             release: self.release.clone(),
             program_relative: self.program_relative,
@@ -3820,8 +3741,8 @@ impl Stores {
     }
 
     /// `tp` is the CONTAINER type (`Array` / `Ordered`), not the content type: the
-    /// keystone walk is keyed on the container's `Parts`.  The content type is read
-    /// back out of it, so the caller no longer has to know which of the two it is.
+    /// keystone walk is keyed on the container's `Parts`, and the content type is
+    /// extracted from `tp` directly.
     pub(super) fn copy_claims_array_body(&mut self, rec: &DbRef, to: &DbRef, tp: u16) {
         let content_tp = match &self.types[tp as usize].parts {
             Parts::Array(v) | Parts::Ordered(v, _) => *v,
@@ -3836,32 +3757,26 @@ impl Stores {
             self.store_mut(to).set_u32_raw(to.rec, to.pos, 0);
             return;
         }
-        // @P309 — claim by element COUNT (header word + one 4-byte rec-id
-        // slot per element, 2 slots/word), NOT by `cur` (the source
-        // structure's rec-id, which is meaningless as a size), and WRITE THE
-        // LENGTH HEADER (offset 4) — without it the copied `array`/`ordered`
-        // read back as length 0 (silent data loss; e.g. a `sorted<T>` field
-        // becomes an `ordered<T>` secondary index when an `index<T>` exists,
-        // and deep-copying the owning struct lost its elements).
+        // Claim by element COUNT (header word + one 4-byte rec-id slot per
+        // element, 2 slots/word), NOT by `cur` (the source container's rec-id),
+        // and write the length header at offset 4 so the copied `array`/`ordered`
+        // reports `length` rather than 0.
         let into = self.store_mut(to).claim(1 + length.div_ceil(2));
         self.store_mut(to).set_u32_raw(to.rec, to.pos, into);
         self.store_mut(to).set_u32_raw(into, 4, length);
-        // SOURCE enumeration reads the keystone walk — the single home of the
-        // per-`Parts` source layout.  Its `Array`/`Ordered` arm computes the same
-        // `get_u32_raw(cur, 8 + i * 4)` this loop used to, and hands each element
-        // record back as `owning_elem`, so the fold is position-for-position.
-        // The DESTINATION build below (claim → `copy_block` → rec-id slot → recurse)
-        // stays per-kind, including the @P309 length header written above.
+        // Source enumeration reads the keystone walk — the single home of the
+        // per-`Parts` source layout — which yields each element record in
+        // `owning_elem`.  Destination construction (claim → `copy_block` →
+        // rec-id slot → recurse) stays per-kind, including the length header
+        // written above.
         let elems: Vec<u32> = self
             .for_each_owned_child(rec, tp)
             .children
             .into_iter()
             .filter_map(|c| c.owning_elem)
             .collect();
-        // The keystone reads the same `length_vector` header, so the counts are one
-        // fact seen twice.  Assert it rather than let a future divergence write the
-        // header for N and fill N-1 slots (the @P309 shape) — the nightly
-        // debug-assertions gate runs this over the whole interpreter corpus.
+        // Both counts read the same `length_vector` header; assert they agree so
+        // the destination header and filled slot count cannot diverge.
         debug_assert_eq!(
             u32::try_from(elems.len()).unwrap_or(u32::MAX),
             length,
@@ -3869,13 +3784,10 @@ impl Stores {
         );
         for (i, elm) in elems.into_iter().enumerate() {
             let i = u32::try_from(i).unwrap_or(u32::MAX);
-            // @PLN102 heap copy/alias audit — an `elm == 0` slot is an ABSENT element
-            // (no record). Every runtime path keeps `length` in sync with the filled
-            // slots (append/copy fill, `#remove` compacts, nullable elements stay inline
-            // so a null is never a 0 rec-id), so this is unreachable today — but the walk
-            // must NOT dereference record 0 (it is reserved). Preserve the hole (slot ← 0)
-            // and skip the deref, keeping positions and the length header intact rather
-            // than fabricating an element from record 0. Mirrors the free-side skip below.
+            // An `elm == 0` slot is an absent element (no record). Every runtime path keeps
+            // `length` in sync with the filled slots, so this is unreachable in normal runs,
+            // but the walk must never dereference reserved record 0: preserve the 0 slot and
+            // skip the deref, matching the free-side guard in `remove_claims_mode`.
             if elm == 0 {
                 self.store_mut(to).set_u32_raw(into, 8 + 4 * i, 0);
                 continue;
@@ -3924,23 +3836,16 @@ impl Stores {
     /// Deep-copy a `hash<T[key]>` field from `rec` into `to`.  `tp` is the
     /// HASH type (not the content type).
     ///
-    /// @P318 — re-INSERT each entry into an emptied destination via `hash::add`
-    /// rather than copying the bucket array slot-for-slot.  A hash's bucket
-    /// layout (slot count + offsets, now including a per-hash seed word) lives
-    /// only in `src/hash.rs`; `room` comes from the record's SIZE HEADER
-    /// (offset 0) — and `Store::claim` may hand back a block LARGER than
-    /// requested (it only splits when the surplus exceeds 1/3; see
-    /// `Store::claim_block`).  The old slot-for-slot copy laid entries out for
-    /// the SOURCE's `room`, but the destination record's header (its own
-    /// `room`) could differ, so `hash::find` later probed `key % dest_elms` —
-    /// a DIFFERENT start slot — and missed entries.  That surfaced only as a
-    /// wrong / NON-deterministic result (whether `claim` over-sizes depends on
-    /// free-list state) and was immune to `zero_claim` (the probe START shifts,
-    /// not just the slack).  Re-inserting rebuilds the destination consistently
-    /// with its own `room`, exactly as the source was built — mirroring
-    /// `copy_claims_index_body`.  `hash::add` also maintains the length word and
-    /// rehash invariants, subsuming the earlier @P317 length-word and @P290
-    /// loop-bound fixes.
+    /// Re-inserts each entry into an emptied destination via `hash::add` rather
+    /// than copying the bucket array slot-for-slot.  A hash's bucket layout
+    /// (slot count, offsets, and per-hash seed word) lives in `src/hash.rs`, and
+    /// `room` comes from the record's size header (offset 0).  Because
+    /// `Store::claim` can hand back a block up to 1/3 larger than requested
+    /// (`Store::claim_block`), a destination bucket record's `room` can differ
+    /// from the source's, changing `key % dest_elms` probe start slots.
+    /// Re-inserting via `hash::add` builds the destination consistently with its
+    /// own `room`, length word, and rehash invariants, matching
+    /// `copy_claims_index_body`.
     pub(super) fn copy_claims_hash_body(&mut self, rec: &DbRef, to: &DbRef, tp: u16) {
         let cur = self.store(rec).get_u32_raw(rec.rec, rec.pos);
         // Start the destination as an empty hash; `hash::add` claims the bucket
@@ -3957,29 +3862,17 @@ impl Stores {
         };
         let size = u32::from(self.size(content_tp));
         let keys = self.types[tp as usize].keys.clone();
-        // Source-bucket enumeration reads the SAME keystone walk `remove_claims`
-        // uses (`for_each_owned_child` → `hash::records`), so the bucket layout
-        // lives in ONE place.  Each child carries its element record in
-        // `owning_elem`; re-insert that entry into the emptied destination.
-        // loft#730 — re-insert in SOURCE RECORD ORDER, not bucket order.
+        // Source enumeration reads the same keystone walk `remove_claims` uses
+        // (`for_each_owned_child` → `hash::entries`), so bucket layout lives in
+        // one place.
         //
-        // The destination claims sequentially, so the order entries are visited
-        // IS the physical order of the rebuilt file. Bucket order is key-hash
-        // order, which bears no relation to how the source was laid out — so a
-        // rebuild scattered whatever locality the generator had built in, and a
-        // reader paging a spatially-coherent working set paid for it. Measured
-        // on a real 162 MB store, one wide viewport: 31 129 600 bytes read
-        // before compaction and 45 613 056 after, while the file itself had
-        // HALVED. Compaction is meant to make reads cheaper, and it was making
-        // the one that matters more expensive.
-        //
-        // Sorting by the source element record restores the source's order, so
-        // compaction changes a store's SIZE without changing its shape.
-        // @PLN135 arc H — an entry is a SLOT, so `owning_elem` is `None` and the
-        // source order is the arena's own: `(chunk record, offset)` sorts to the order
-        // the entries were handed out, because a chunk is filled before the next is
-        // appended.  The destination allocates its slots through the same arena, so
-        // visiting in that order rebuilds the source's physical layout.
+        // Re-insert in SOURCE POSITION ORDER, not bucket order (loft#730).
+        // Because the destination claims sequentially, visit order determines the
+        // physical layout of a rebuilt file; bucket order is key-hash order and
+        // would scatter spatially coherent entries across pages during compaction.
+        // An arena entry's `(chunk record, offset)` sorts to allocation order
+        // because each chunk fills before the next is appended; for linked entries,
+        // sorting by `(rec, pos)` preserves source record order as well.
         let mut children = self.for_each_owned_child(rec, tp).children;
         // An inline table lists its entries in insertion order already (`(Col-Inline)`); an
         // arena's position order is its hand-out order.
@@ -4307,8 +4200,8 @@ impl Stores {
         if !self.type_owns_heap(tp) {
             return;
         }
-        // By index, re-borrowing the row per field: the list was cloned here on
-        // every record copy (@PLN157 § V-e, 7.5 % of the `smooth` row).
+        // Index by `i`, re-borrowing the row per field rather than cloning `fields`
+        // on every record copy.
         for i in 0..n {
             let f = self.field_at(tp, i);
             let from = DbRef {
@@ -4397,8 +4290,7 @@ impl Stores {
                         self.store_mut(to)
                             .copy_block(src_rec, 8, new_rec, 8, size as isize);
                     } else {
-                        // @PLAN53 cluster 3: sound disjoint-borrow cross-store copy
-                        // (src_db.store_nr == rec.store_nr != to.store_nr in this else).
+                        // Disjoint-borrow cross-store copy (`src_db.store_nr == rec.store_nr != to.store_nr`).
                         self.copy_block_cross_store(
                             src_db.store_nr,
                             src_rec,
@@ -4428,12 +4320,12 @@ impl Stores {
             Parts::Index(_, _) => self.copy_claims_index_body(rec, to, tp),
             Parts::Enum(values) => {
                 let e_nr = self.store(rec).get_byte(rec.rec, rec.pos, -1);
-                // @PLN25 — `get_byte(.., -1)` applies a -1 shift, so a valid variant is
-                // `e_nr` in `0..values.len()` (stored byte 1 = variant 0).  A null/absent
-                // inline enum reads NEGATIVE here (stored 0 → -1, an absent source rec →
-                // i32::MIN) and carries no payload claims; skip rather than index `values`
-                // out of bounds (matches `validate_claims`'s `>= 0` arm).  Covers
-                // `vr[i] = null` and whole-vector copy of a null element.
+                // `get_byte(.., -1)` applies a -1 shift, so a valid variant is `e_nr` in
+                // `0..values.len()` (stored byte 1 = variant 0).  A null/absent inline enum
+                // reads negative here (stored 0 → -1, an absent source rec → `i32::MIN`) and
+                // carries no payload claims; skip rather than index `values` out of bounds
+                // (matches `validate_claims`'s `>= 0` arm).  Covers `vr[i] = null` and
+                // whole-vector copy of a null element.
                 if e_nr >= 0 && (e_nr as usize) < values.len() {
                     let tp = values[e_nr as usize].0;
                     // Do not copy claims on simple enumerate types.
@@ -4444,10 +4336,7 @@ impl Stores {
             }
             // The kinds with nothing to claim, each saying why — the arm set is
             // EXHAUSTIVE on purpose, so a new `Parts` variant fails the build here
-            // instead of silently joining the not-copied set.  Its sibling
-            // `validate_claims` was made exhaustive for the same reason a day earlier;
-            // this is the keystone Cluster C folded every source enumeration onto, so a
-            // kind missing from it is a kind the deep-copy walks past.
+            // instead of silently joining the not-copied set (matching `validate_claims`).
             //
             // A non-text `Base` and the four narrow-integer widths hold a VALUE in the
             // record's own bytes.  The block copy that precedes this walk already moved
@@ -4467,21 +4356,15 @@ impl Stores {
             // what guarantees it lives in ANOTHER file: #318 refuses a capturing-closure
             // holder as a return value, as a collection element and as a field of another
             // struct, and a fn-ref struct field admits ONE capture shape program-wide.
-            // Measured 2026-08-22 — every escape route is refused at compile time, and
-            // the two legal copies (passed down by value; copied out of an inner scope)
-            // answer correctly on both backends under `LOFT_POISON=1` with store churn.
             // Relax any of those refusals and this arm becomes a use-after-free with
             // nothing at this site to catch it.
             Parts::DbRef => {}
         }
     }
 
-    /// @P317 debug — `LOFT_LOG=copy_check` (or `LOFT_COPY_CHECK=1`): after a
-    /// deep-copy, walk SOURCE and DESTINATION in parallel and warn about every
-    /// nested vector/array/hash length that DIFFERS — the signature of a
-    /// `copy_claims` bug that silently inflates or truncates a nested
-    /// collection (the kind valgrind can't see and that surfaces only as a
-    /// wrong / non-deterministic result).  Read once, cached; zero cost off.
+    /// Return whether `LOFT_LOG=copy_check` (or `LOFT_COPY_CHECK=1`) is enabled:
+    /// after a deep-copy, walk source and destination in parallel and warn on any
+    /// nested vector/array/hash length mismatch.  Read once, cached; zero cost off.
     #[inline]
     #[allow(clippy::unused_self)] // `&self` is for ergonomic call sites; the flag is a cached static
     pub(crate) fn copy_check_enabled(&self) -> bool {
@@ -4513,10 +4396,11 @@ impl Stores {
         ) || tp == 5 // text
     }
 
-    /// @P317 — entry point for the `copy_check` validator.  Compares the
-    /// structure of a just-copied `src`/`dst` pair and prints `[copy_check]`
-    /// warnings (deduped by field path, so a vector doesn't spam per element).
-    /// Warn-and-continue: never panics, so one run gives a full census.
+    /// Entry point for the `copy_check` validator (`LOFT_COPY_CHECK=1` /
+    /// `LOFT_LOG=copy_check`).  Compares the structure of a copied `src`/`dst`
+    /// pair and prints `[copy_check]` warnings (deduped by field path, so a
+    /// vector does not spam per element).  Warn-and-continue: never panics, so
+    /// one run gives a full census.
     pub fn report_copy_mismatches(&self, src: &DbRef, dst: &DbRef, tp: u16, label: &str) {
         if !self.copy_check_enabled() {
             return;
@@ -4592,13 +4476,11 @@ impl Stores {
                 }
             }
             Parts::Hash(v, _) => {
-                // The live counts through `hash::count` (what `len(h)` answers), never the
+                // Read live counts through `hash::count` (what `len(h)` answers), never the
                 // table's raw header words: an inline table keeps neither its room nor its
-                // count where an arena table does, and reading them so reported "1 against 3"
-                // for correct copies and followed a bucket word as a record into a crash
-                // (@PLN206, `c_sweep.py --copy-check`).  The entries are not walked pairwise:
-                // a rebuilt table need not keep the source's bucket order.  The C walk is
-                // the same (`loft_copy_cmp`).
+                // count at arena-table offsets.  Entries are not walked pairwise because a
+                // rebuilt table need not keep the source's bucket order.  Matches the C
+                // walk (`loft_copy_cmp`).
                 let sl = crate::hash::count(src, &self.allocations);
                 let dl = crate::hash::count(dst, &self.allocations);
                 if sl != dl && seen.insert(format!("{path}#count")) {
@@ -4888,14 +4770,12 @@ impl Stores {
                 let cur = self.store(rec).get_u32_raw(rec.rec, rec.pos);
                 if cur != 0 {
                     let cap = self.store(rec).capacity_words();
-                    // (d) cluster-462 stale-interior-claim guard — the slice the
-                    // copy-source detectors miss. The DESTINATION record's text-field
+                    // Stale-interior-claim guard (#462): the destination record's text-field
                     // pointer is read here and `delete()`-ed; if the dst slot was reused
-                    // and this field holds a STALE pointer past the store's end, the
-                    // delete reads a record header OOB → SIGSEGV (release skips the
-                    // bounds debug_assert). Under LOFT_UAF* name the bad field and SKIP
-                    // the delete (leak, not crash) so the run continues and the site is
-                    // located — this is what catches the #462 sim.loft:3546 fault.
+                    // and this field holds a stale pointer past the store's end, `delete`
+                    // would read a record header out of bounds in release builds.  Under
+                    // `LOFT_UAF*`, report the bad field and skip `delete` so the run
+                    // continues and names the site.
                     if crate::keys::uaf_any_enabled() && cur >= cap {
                         let rec_ok = self.store(rec).valid(rec.rec, rec.pos);
                         let (sfree, skt) = {
@@ -4927,16 +4807,11 @@ impl Stores {
                     }
                 }
             }
-            // `Radix` teardown is unimplemented; the keystone yields nothing for
-            // it, so guard explicitly to preserve the loud failure (a silent no-op
-            // would leak).
             // Every owned-child cascade kind (Struct/Enum/Vector/Sorted/Array/
-            // Ordered/Hash/Index/ChildRec) reads the SINGLE keystone walk: recurse
-            // into each child, free the per-element record it lived in (Array/Hash/
-            // Index), then free the container block and clear the field pointer.
-            // The historical loop-bound / slot-drift / length-header bugs
-            // (@P290/@P306/@P318/@P309) lived in the per-dispatcher copies of this
-            // walk; reading it once removes them by construction.
+            // Ordered/Hash/Index/Radix/Trie/ChildRec) reads the single keystone walk:
+            // recurse into each child, free the per-element record it lived in
+            // (Array/Hash/Index/Radix/Trie), then free the container block and clear
+            // the field pointer.
             _ => {
                 // A value that owns no heap record has nothing to tear down — not a
                 // scalar, and not a record of scalars either, whose walk would build
@@ -4974,13 +4849,9 @@ impl Stores {
                 }
                 let walk = self.owned_walk(rec, tp, borrowed);
                 for c in walk.children {
-                    // @PLN102 heap-free audit — an `owning_elem == Some(0)` slot is an
-                    // ABSENT element record (Array/Ordered/Hash/Index). Recursing into it
-                    // would walk reserved record 0 as if it were a live element, and the
-                    // `delete(0)` below would free it. Unreachable today (the length/slots
-                    // invariant holds it off), guarded by construction so a future desync
-                    // can never fault here. Mirrors the copy-side skip in
-                    // `copy_claims_array_body`.
+                    // An `owning_elem == Some(0)` slot is an absent element record
+                    // (Array/Ordered/Hash/Index).  Guard against recursing into or
+                    // deleting reserved record 0, matching `copy_claims_array_body`.
                     if c.owning_elem == Some(0) {
                         continue;
                     }
@@ -5038,13 +4909,13 @@ impl Stores {
         }
     }
 
-    /// `LOFT_WATCH_STORE` (cluster-462 write-watch) — read-only sibling of `remove_claims`:
+    /// `LOFT_WATCH_STORE` write-watch helper — read-only sibling of `remove_claims`:
     /// walk the record's text fields and return the first whose stored pointer is
     /// out-of-bounds (`>= capacity_words`, i.e. would fault a later `delete`/`get_str`),
-    /// as `(field_pos, bad_pointer)`. Never deletes, never recurses through a bad pointer
-    /// (it only follows OWNED-CHILD edges, which `for_each_owned_child` derives from the
-    /// type, not from heap pointers — so the walk itself cannot fault). Used to NAME the
-    /// copy that first wrote a garbage text-pointer into the watched store.
+    /// as `(field_pos, bad_pointer)`. Never deletes and never recurses through a bad
+    /// pointer: it follows only owned-child edges derived from the type via
+    /// `for_each_owned_child`. Identifies the copy that writes an invalid text pointer
+    /// into a watched store (#462).
     #[must_use]
     pub fn first_oob_text(&self, rec: &DbRef, tp: u16) -> Option<(u32, u32)> {
         match &self.types[tp as usize].parts {
@@ -5113,8 +4984,8 @@ impl Stores {
         }
     }
 
-    /// @PLN134 — write a persisted IMAGE of the collection in `slot`, laid out
-    /// for PAGING, and leave the live store exactly where it was.
+    /// Write a persisted IMAGE of the collection in `slot`, laid out for paging,
+    /// and leave the live store untouched.
     ///
     /// A copy of the live bytes would keep every record's position, but position
     /// IS the layout: a record number is a word offset, so records claimed in
@@ -5244,12 +5115,11 @@ impl Stores {
     }
 
     /// Load a persisted store image at `path` into `slot`, HEAP-backed.  There is
-    /// no mmap, so it works on **every** backend.  The slot's empty store is replaced by a heap
-    /// store copied from the file, keeping the slot bookkeeping.  Returns
-    /// `false` on a missing file, and `false` with the reason on stderr on one that
-    /// is not a whole image (`Store::load`: cut short, another format, a chain that
-    /// does not tile it) — never a misread.
-    /// @PLN97 arc G Phase 1 (#522).
+    /// no mmap, so it works on **every** backend (#522).  The slot's empty store is
+    /// replaced by a heap store copied from the file, keeping the slot bookkeeping.
+    /// Returns `false` on a missing file, and `false` with the reason on stderr on
+    /// one that is not a whole image (`Store::load`: cut short, another format, a
+    /// chain that does not tile it) — never a misread.
     pub fn load_path(&mut self, slot: u16, path: &std::path::Path) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
         let Some(resolved) = path.to_str().and_then(|p| self.image_path(p)) else {
@@ -5263,8 +5133,8 @@ impl Stores {
         if !Self::guard_holds(path, "store_load", false) {
             return false;
         }
-        // A file written under an older layout is converted in memory (@PLN196, open
-        // question 3); the file is left as it is.
+        // A file written under an older layout is converted in memory; the file is
+        // left as it is.
         if self.layout_changed(slot, path) {
             let done = self.load_upgraded(slot, path);
             return Self::conversion_took(done, &path.display().to_string(), "store_load");
@@ -5276,9 +5146,9 @@ impl Stores {
             Some(s) if !s.is_empty() => s,
             _ => return false,
         };
-        // load needs an existing, plausibly-valid store file (≥ the header) — on
-        // EITHER filesystem, so a `--html` page can read a pack out of its own page
-        // tree rather than being told there is no such file (@PLN146 F4).
+        // Load requires an existing, plausibly-valid store file (≥ the header) on
+        // either filesystem, so a `--html` page can read a pack out of its own page
+        // tree.
         if !crate::store::image_at_least(path_str, 16) {
             return false;
         }
@@ -5317,10 +5187,10 @@ impl Stores {
         ) {
             return false;
         }
-        // @PLN123 B2 — the load moment is the one place records may move (see
-        // `compact_slot`).  ON by default; `LOFT_NO_COMPACT_ON_LOAD` turns it off
-        // and leaves the loaded store exactly as the file had it, which is the
-        // first bisect step for a wrong answer or a stall inside `store_load`.
+        // The load moment is the one place records may move (see `compact_slot`).
+        // ON by default; `LOFT_NO_COMPACT_ON_LOAD` turns it off and leaves the
+        // loaded store as the file had it (the first bisect step for a wrong answer
+        // or stall inside `store_load`).
         if Self::compact_on_load_enabled() && std::env::var_os("LOFT_LOADER_STATS").is_some() {
             // Say WHY when it does not run: a refusal that reads the same as a
             // dense store is a refusal nobody can test or diagnose.
@@ -5336,13 +5206,11 @@ impl Stores {
         true
     }
 
-    /// Is compaction-on-load switched on?  @PLN123 B3 turns it ON by default —
-    /// `LOFT_NO_COMPACT_ON_LOAD` opts out, the same shape as loft's other
-    /// default-on behaviours.  Read once.
+    /// Return whether compaction-on-load is enabled (default ON; `LOFT_NO_COMPACT_ON_LOAD`
+    /// opts out).  Read once.
     ///
-    /// It can be a default because it is gated: a dense store is measured and
-    /// left alone (`compact_slot`), so the common case pays one chain walk on a
-    /// path that already walks the chain to rebuild the free tree.
+    /// Safe as a default because `compact_slot` leaves a dense store untouched,
+    /// paying only one chain walk alongside `fl_rebuild`.
     fn compact_on_load_enabled() -> bool {
         static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *FLAG.get_or_init(|| std::env::var_os("LOFT_NO_COMPACT_ON_LOAD").is_none())
@@ -5356,11 +5224,8 @@ impl Stores {
     ///   the one owning primitive — base type 6 is `character`, an inline 4-byte
     ///   codepoint, and a reference is `Parts::DbRef`, which owns nothing it points
     ///   at; a collection, a child record, and a struct or enum variant holding
-    ///   any of those own one too.  A record that owns
-    ///   none has nothing for `copy_claims` or `remove_claims` to walk, which
-    ///   is the difference between visiting 5 000 records and 5 600 000 of
-    ///   them on a real store (loft#730), and between a per-field descent and
-    ///   no work at all on a record of scalars (@PLN157).
+    ///   any of those own one too.  A record that owns none has nothing for
+    ///   `copy_claims` or `remove_claims` to walk (loft#730).
     /// - **zero_default** — is the record's default all zero bytes under every
     ///   `Absent` mode?  A nullable field takes a sentinel, a declared default
     ///   its value, a text field the interned `""`, a variant its tag; a record
@@ -6097,33 +5962,19 @@ impl Stores {
         })
     }
 
-    /// @PLN134, @PLN136 — lay every radix TREE in `slot` out for PAGING, and answer
-    /// how many.
+    /// Lay every radix tree (`trie` or `spatial`) in `slot` out in van Emde Boas
+    /// order for paging, and return how many trees were renumbered.
     ///
-    /// A trie's node ids are handed out in INSERTION order, which puts a root→leaf
-    /// path nowhere near itself. Measured over 978 842 words, one prefix query then
-    /// touches 27 pages of 64 KB to read ~330 bytes of nodes — so a reader that
-    /// range-reads the image fetches 1.7 MB to answer a keystroke, and downloading
-    /// the whole thing is cheaper by the fourth one. Renumbered van Emde Boas the
-    /// same query touches 2.8.
+    /// Insertion-order node ids scatter a root→leaf path across pages; van Emde Boas
+    /// renumbering keeps subtrees contiguous so prefix and bounding-box range-reads
+    /// touch only a handful of pages.
     ///
-    /// Runs when an IMAGE IS WRITTEN, because that is the copy a reader pages and
-    /// the one moment the whole tree is in hand. It rewrites node ids only — the
-    /// records, their order and every answer are untouched — so a caller that keeps
-    /// using the store afterwards sees no difference beyond a faster walk.
+    /// Runs when an image is written, rewriting node ids only while leaving records,
+    /// their order, and every query answer unchanged.
     ///
-    /// Both kinds that share the tree, because both are read the same way: a `trie`
-    /// answers a prefix and a `spatial` answers a bounding box, and the numbering
-    /// that decides what either costs is one numbering. A capped box query over 3.2 M
-    /// real map points touches 222 pages of 64 KB as built and 3.6 renumbered
-    /// (@PLN136) — the trie's 27 → 2.8, in a shape the trie's measurement did not
-    /// cover.
-    ///
-    /// Only trees in `slot` are laid out. The walk can reach another store through
-    /// a `ChildRec` or a cross-store element, and rewriting a tree the caller did
-    /// not ask to persist would be a surprise, so the pass drops those. It does not
-    /// descend through a tree's own ELEMENTS either — a trie of tries is not a shape
-    /// worth spending a million walk steps to rule out.
+    /// Only trees in `slot` are laid out: cross-store trees reached through a
+    /// `ChildRec` or cross-store element are skipped, and the pass does not descend
+    /// through a tree's own elements.
     pub(crate) fn relayout_trees(&mut self, slot: u16) -> u32 {
         let idx = slot as usize;
         if idx >= self.allocations.len() {
@@ -6349,14 +6200,8 @@ impl Stores {
             // records WITHIN one.  Nothing would rewrite a foreign pointer at
             // the far end, so refuse rather than guess.
             Parts::DbRef => false,
-            // A `trie` rebuilds through `copy_claims_trie_body`, which re-inserts
-            // every element into a fresh tree — and does it in KEY order, which is
-            // the placement @PLN134 wants an image to have. It was refused here
-            // when the kind landed (#804), appended to `Radix`'s refusal rather
-            // than reasoned about on its own; the deep copy it needs already
-            // existed and was already used for every other copy of a trie.
-            // `a_trie_survives_the_rebuild_and_comes_out_in_key_order` is the
-            // proof, and it asserts placement as well as every answer.
+            // A `trie` rebuilds through `copy_claims_trie_body`, re-inserting every
+            // element into a fresh tree in key order (#804).
             Parts::Trie(..) => self.type_is_compactable(
                 match &self.types[tp as usize].parts {
                     Parts::Trie(v, _) => *v,
@@ -6364,14 +6209,9 @@ impl Stores {
                 },
                 seen,
             ),
-            // A `spatial` rebuilds through `copy_claims_radix_body`, which re-inserts
-            // every element into a fresh tree — in MORTON order, which is the
-            // placement @PLN136 measured. It was refused here while nobody had taken
-            // that measurement; over 3.2 M real map points, one capped box query
-            // reads 204 pages of 64 KB from an as-inserted image and 1.7 from a
-            // Morton-ordered one. `a_spatial_survives_the_rebuild_and_comes_out_in
-            // _morton_order` is the proof, and it asserts placement as well as every
-            // answer.
+            // A `spatial` rebuilds through `copy_claims_radix_body`, re-inserting
+            // every element into a fresh tree in Morton order for locality on paged
+            // box queries.
             Parts::Radix(..) => self.type_is_compactable(
                 match &self.types[tp as usize].parts {
                     Parts::Radix(v, _) => *v,
@@ -6473,9 +6313,9 @@ impl Stores {
         Ok(dst_slot)
     }
 
-    /// @PLN123 B2 — rebuild the collection rooted in `slot` into a densely
-    /// packed store and swap it in.  Returns the words the arena shrank by; 0
-    /// when compaction did not run or bought nothing.
+    /// Rebuild the collection rooted in `slot` into a densely packed store and swap
+    /// it in.  Returns the words the arena shrank by; 0 when compaction did not run
+    /// or bought nothing.
     ///
     /// **Sound only where an interior `DbRef` cannot be live**, which is the
     /// LOAD path and nowhere else.  Compaction moves records, and a `DbRef` is
@@ -6623,7 +6463,6 @@ impl Stores {
     /// misread/crash) when the slot is out of range or the buffer is not a
     /// well-formed store image (bad signature / too small).  The caller MUST have
     /// established the bytes' authenticity first — see [`Stores::load_url_verified`].
-    /// @PLN97 arc G Phase 0.
     pub fn load_bytes(&mut self, slot: u16, bytes: &[u8]) -> bool {
         let slot_idx = slot as usize;
         if slot_idx >= self.allocations.len() {
@@ -6779,23 +6618,15 @@ impl Stores {
         crate::schema_sidecar::LayoutIdentity::from_sidecar(text)?.slot
     }
 
-    /// @PLN97 arc G Phase 0 — load a persisted store IMAGE over HTTP(S) from a
-    /// TRUSTED source into `slot`, establishing authenticity BEFORE the bytes are
-    /// adopted: fetch the whole image, verify its SHA-256 against the caller-
-    /// pinned `sha256_hex`, and only on a match adopt it in memory (the bytes
-    /// never touch disk).  A fetch error OR a hash mismatch REFUSES the load
-    /// (returns `false`, adopts nothing) — the same fetch→verify→trust discipline
-    /// the registry install path uses (`integrity::verify_sha256`), bridged
-    /// onto the store loader.  `url` may be `http(s)://` or `file://`
-    /// (offline / testing).  This is the whole-file counterpart of the paged
-    /// `load_key(s)` / `load_range` loaders; per-page authenticity for the paged
-    /// path is a separate (Merkle-tree) problem, out of Phase 0's scope.
+    /// Load a persisted store image over HTTP(S) or `file://` into `slot`,
+    /// verifying its SHA-256 against the caller-pinned `sha256_hex` before
+    /// adopting the bytes in memory (never touching disk).  A fetch error or
+    /// hash mismatch refuses the load (`false`, adopts nothing), matching
+    /// `integrity::verify_sha256`.  Whole-file counterpart of the paged
+    /// `load_key(s)` / `load_range` loaders.
     ///
     /// Available wherever [`crate::net::fetch_bytes`] can fetch — including the
-    /// browser (loft#678).  It must track its TRUSTED twin
-    /// [`load_url`](Stores::load_url) exactly: a target that can fetch a whole image
-    /// but cannot PIN its hash offers only the weaker of the two, which is the wrong
-    /// asymmetry to ship to a page loading third-party bytes.
+    /// browser (loft#678) — alongside [`load_url`](Stores::load_url).
     #[cfg(any(
         feature = "registry",
         all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
@@ -6823,7 +6654,7 @@ impl Stores {
             crate::loft_eprintln!("store loader: refusing {url} — {e}");
             return false;
         }
-        // An older layout converts in memory, once the pin has passed (@PLN196).
+        // An older layout converts in memory once the pin has passed.
         if let Some(sidecar) = older {
             let done = self.load_upgraded_from(slot, &sidecar, &bytes, url);
             return Self::conversion_took(done, url, "store_load_url");
@@ -6835,19 +6666,16 @@ impl Stores {
         self.load_bytes_from(slot, &bytes, recorded, url, "store_load_url", legacy_nul)
     }
 
-    /// @PLN97 arc G Phase 0 — load a whole store IMAGE over HTTP(S)/`file://` from
-    /// a **TRUSTED** source (no authenticity check) into `slot` — the *instant*
-    /// counterpart of [`Stores::load_url_verified`].  Skips the SHA-256 pin (you
-    /// trust the origin) but is still **structurally safe**: `load_bytes` →
-    /// `Store::from_bytes` runs `validate_structure`, so a corrupt/malformed
-    /// image is rejected (`false`), never adopted — the heap invariant holds
-    /// regardless.  Use `load_url_verified` when the source is untrusted.
+    /// Load a whole store image over HTTP(S) or `file://` from a **trusted**
+    /// source (no SHA-256 pin) into `slot` — the unpinned counterpart of
+    /// [`Stores::load_url_verified`].  Still structurally validated via
+    /// `load_bytes_from` → `Store::from_bytes_checked` (`validate_structure`), so
+    /// a corrupt or malformed image is rejected (`false`), never adopted.  Use
+    /// `load_url_verified` when the source is untrusted.
     ///
-    /// Available wherever [`crate::net::fetch_bytes`] can fetch: any native build
-    /// with the `registry` client, AND the browser (`--html`) target, where the
-    /// fetch is bridged to JS `fetch()` via the asyncify host import — so the
-    /// loft-visible `store_load_url_trusted(r, url) -> boolean` is identical on
-    /// both, per the same-internal-API requirement.
+    /// Available wherever [`crate::net::fetch_bytes`] can fetch: native builds
+    /// with the `registry` client and the browser (`--html`) target via JS
+    /// `fetch()`.
     #[cfg(any(
         feature = "registry",
         all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
@@ -6882,18 +6710,10 @@ impl Stores {
         )
     }
 
-    /// @PLN97 arc G Phase 2 — load a store IMAGE from a local file that may be
-    /// **UNTRUSTED** into `slot`, the structurally-validated counterpart of
-    /// [`Stores::load_path`].  Reads the whole file and adopts it via
-    /// `load_bytes` → `Store::from_bytes`, which runs the always-on
-    /// `validate_structure` gate — so a crafted / corrupt file cannot hang
-    /// (0-size block) or drive a heap over-read; it is rejected (`false`).
-    /// `load_path` (the trusted path) validates only in debug and is faster;
-    /// use this for a file whose provenance you don't control.
-    /// @PLN196 / @PLN18 08-S6 — load a store image handed over in memory with the text of its
-    /// `.dschema` (`sidecar`): the browser swap's world.  The same layout reads raw, an older
-    /// one converts (`@FR-L-Sound`), anything else is refused with the reason on stderr;
-    /// `builtin` names the call in that reason.
+    /// Load a store image handed over in memory with the text of its `.dschema`
+    /// (`sidecar`) — the browser swap's world.  The same layout reads raw, an older
+    /// one converts (`@FR-L-Sound`), and anything else is refused with the reason on
+    /// stderr (`builtin` names the call in that reason).
     pub fn load_world_image(
         &mut self,
         slot: u16,
@@ -6920,6 +6740,10 @@ impl Stores {
         self.load_bytes_from(slot, bytes, recorded, what, builtin, legacy_nul)
     }
 
+    /// Load a store image from a local file that may be **untrusted** into `slot` —
+    /// the image-verified counterpart of [`Stores::load_path`].  Adopts the file via
+    /// `load_bytes_from`, running always-on structural and graph validation so a
+    /// crafted or corrupt file is rejected (`false`).
     pub fn load_path_untrusted(&mut self, slot: u16, path: &std::path::Path) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
         let Some(resolved) = path.to_str().and_then(|p| self.image_path(p)) else {
@@ -6929,8 +6753,8 @@ impl Stores {
         if !Self::guard_holds(path, "store_load_untrusted", true) {
             return false;
         }
-        // An older layout converts in memory, as `store_load` does (@PLN196); the converter
-        // validates the image's structure before it reads a record.
+        // An older layout converts in memory, as `store_load` does; the converter
+        // validates the image's structure before reading a record.
         if self.layout_changed(slot, path) {
             let done = self.load_upgraded(slot, path);
             return Self::conversion_took(
@@ -7023,8 +6847,8 @@ impl Stores {
     ))]
     ///
     /// `Ok(None)` reads the image raw; `Ok(Some(sidecar))` converts it from the older layout
-    /// that sidecar records (@PLN196), once the caller has the bytes; `Err(())` refuses it,
-    /// with the reason on stderr.
+    /// that sidecar records, once the caller has the bytes; `Err(())` refuses it, with the
+    /// reason on stderr.
     fn url_layout_gate(
         &self,
         slot: u16,
@@ -7163,15 +6987,13 @@ impl Stores {
         false
     }
 
-    /// @PLN97 3b.5 — the layout-identity gate for a working-set load. Returns
-    /// `false` (reject) when the store's `.dschema` sidecar records a layout that
-    /// differs from THIS program's collection type — so the loader never
-    /// range-reads foreign-layout bytes at schema-derived offsets (a silent
-    /// corruption / wild-pointer hazard the post-hoc `store_verify` should not be
-    /// the only guard against). An ABSENT sidecar is refused too (`@FR-S-Gate`); an
-    /// untyped local store has no identity to compare and passes. `path`
-    /// is a local file or an `http(s)://` URL — the sidecar is read from beside
-    /// it (`<path>.dschema`), over the same transport.
+    /// Layout-identity gate for a working-set load. Returns `None` (reject) when
+    /// the store's `.dschema` sidecar records a layout that differs from this
+    /// program's collection type, so the loader never range-reads foreign-layout
+    /// bytes at schema-derived offsets. An absent sidecar is refused too
+    /// (`@FR-S-Gate`); an untyped local store has no identity to compare and
+    /// passes. `path` is a local file or an `http(s)://` URL — the sidecar is read
+    /// from beside it (`<path>.dschema`), over the same transport.
     ///
     /// `Some((trie_v1, legacy_nul))` reads the image; `trie_v1` says its tries were written
     /// under a placement this build reads as written (`placement::TRIE_READS`), which the
@@ -7214,16 +7036,14 @@ impl Stores {
         None
     }
 
-    /// @PLN97 arc G Phase 4 / 3b.7 — load the entries with integer key in
-    /// `[lo, hi]` from a persisted SORTED collection into the (empty) local
-    /// `sorted<T[k]>`, fetching only the pages the range walk touches. The
-    /// range-friendly counterpart of `load_key(s)` — routing's tile-window
-    /// fetch. Returns the count loaded; refuses a non-sorted / non-copyable
-    /// collection. A Sorted collection is a sorted INLINE vector, so the source
-    /// range is already ordered: build `local`'s vector directly in key order
-    /// (no per-element sort), then relocate each element's heap graph. Root + key
-    /// schema come from `local`'s live type (same collection type ⇒ same
-    /// structural root position in the image), NOT the raw bytes.
+    /// Load the entries with integer key in `[lo, hi]` from a persisted sorted
+    /// collection into the (empty) local `sorted<T[k]>`, fetching only the pages
+    /// the range walk touches — the range counterpart of `load_key(s)`. Returns
+    /// the count loaded; refuses a non-sorted or non-copyable collection. Because
+    /// a `Sorted` collection is a sorted inline vector, the source range is
+    /// already ordered: `local`'s vector is built directly in key order (no
+    /// per-element sort), and each element's heap graph is relocated into `local`.
+    /// Root and key schema come from `local`'s live type, not the raw bytes.
     #[cfg(paged_store)]
     pub fn load_range(&mut self, local: &DbRef, path: &str, lo: i64, hi: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
@@ -7247,21 +7067,18 @@ impl Stores {
             self.refuse_paged(path, "the target collection's store has no recorded type");
             return 0;
         }
-        // Range needs an ordered collection — `Sorted`, or its promoted `Ordered`
-        // form (a sorted collection whose element type is shared, renamed by
-        // `finish()`; without this a promoted sorted refused even as a plain local).
+        // Range requires an ordered collection — `Sorted`, or its promoted `Ordered`
+        // form (when the element type is shared across containers, `finish()` renames
+        // `Sorted` to `Ordered`).
         //
-        // NOT descended into a struct field like the hash loaders (#632): a paged
-        // range over a sorted collection declared as a struct field reads the flat
-        // element vector at the field's claim slot, which holds for a plain sorted
-        // but NOT for a promoted/linked `ordered` field (its elements sit behind an
-        // indirection the positional reader can't follow — whole-image `store_load`
-        // handles it). Since promotion depends on unrelated program structure,
-        // supporting the field form here would work or silently mis-read depending
-        // on whether the element type is shared. So a sorted collection declared as
-        // a field refuses AUDIBLY (its `known_type` is the wrapper struct) — the
-        // remaining @PLN97 arc G work. Hash-as-field IS supported (Hash never
-        // promotes, so its field layout is stable).
+        // Does NOT descend into a struct field (#632): a paged range over a sorted
+        // collection declared as a struct field reads the flat element vector at the
+        // field's claim slot, which holds for a plain `sorted` but not for a promoted
+        // `ordered` field (whose elements sit behind an indirection that whole-image
+        // `store_load` handles). Because promotion depends on whether the element type
+        // is shared elsewhere, a sorted collection declared as a field is refused
+        // audibly (`known_type` is the wrapper struct). Hash-as-field is supported
+        // because `Hash` never promotes, keeping its field layout stable.
         let Some(Parts::Sorted(content_tp, _) | Parts::Ordered(content_tp, _)) =
             self.types.get(tp as usize).map(|t| &t.parts)
         else {
@@ -7342,9 +7159,8 @@ impl Stores {
     /// comes from the live schema (`known_type`). Returns `true` when sound;
     /// `false` (with `[cr-check]` reasons on stderr) otherwise.
     ///
-    /// This is the instrument that makes the relocating working-set copy
-    /// (Phase 3b) *checkable*: after a `store_load*`, `store_verify(local)`
-    /// proves the copy left no pointer aimed outside the store.
+    /// After a `store_load*`, `store_verify(local)` checks that the relocating
+    /// working-set copy left no pointer aimed outside the store.
     pub fn verify_graph_ok(&self, r: &DbRef) -> bool {
         self.verify_as(r, super::image_sound::Own::Live)
     }
@@ -7403,13 +7219,10 @@ impl Stores {
     /// filesystem (or to the allocator, for a heap store); 0 when there was
     /// nothing to give, which is also what an out-of-range slot answers.
     ///
-    /// The program says when, and that is the whole design (@PLN123 A3): only a
-    /// live set that drops far below its peak AND STAYS THERE has anything to
-    /// give back, and whether a drop is permanent is something the program
-    /// knows and the runtime cannot infer.  Measured here, steady-state churn
-    /// held capacity flat across 36,000 insert+remove pairs and a refill reused
-    /// every byte — an always-on reclaimer would walk, coalesce and find
-    /// nothing, for everyone.
+    /// The program decides when to reclaim: only a live set that drops far below
+    /// its peak and stays there has tail capacity worth returning, whereas
+    /// steady-state insert/remove churn reuses freed space in place without moving
+    /// capacity.
     ///
     /// Nothing on the free path is touched, so `delete` stays O(1): the walk
     /// happens here, on a call the program asked for.
@@ -7464,12 +7277,8 @@ impl Stores {
             // An enum's value is a TAG BYTE stored inline, and a struct-enum
             // variant's payload lives in the record beside it — `copy_claims`
             // recurses on the SAME position for both.  So an enum relocates
-            // exactly when every variant it could be holding does, and a simple
-            // variant (`u16::MAX`, no payload) always does.  Without this arm
-            // every enum FIELD made a paged load refuse the whole collection,
-            // and the refusal blamed a `vector<text>` the type did not have —
-            // an asset pack's `bl_kind: BlobKind` was enough to lose the range
-            // read (@PLN146 F2).
+            // when every variant it could hold relocates, and a simple variant
+            // (`u16::MAX`, no payload) always does.
             Parts::Enum(values) => values
                 .iter()
                 .all(|(vt, _)| *vt == u16::MAX || self.is_copyable_field(*vt)),
@@ -7506,14 +7315,12 @@ impl Stores {
     /// THREE causes, and telling them apart is the whole value of the message.
     /// When the root is a keyed collection of the WRONG KIND, the shape is
     /// already what the author wrote and no declaration change can help — the
-    /// answer is `store_load`, and saying "declare it as an annotated local"
-    /// sends them to rewrite a line that is correct (a `trie` local was told
-    /// exactly that, loft#802). When the root is a `trie` the answer is neither:
-    /// a trie IS pageable (@PLN134), just not by the loader that asked, so the
-    /// cure is the trie's own call and sending the author to `store_load` would
-    /// cost them the whole saving — and the same is true of a `spatial` since
-    /// @PLN136. When the root is anything else, it is the #632 wrapper-struct trap
-    /// and the declaration IS the fix.
+    /// answer is `store_load`, not rewriting the declaration (loft#802). When
+    /// the root is a `trie` or a `spatial`, both are pageable through their own
+    /// loaders (`store_load_key_text` / `store_load_prefix` and `store_load_box`),
+    /// so point the caller at the matching loader rather than `store_load`. When
+    /// the root is anything else, it is the #632 wrapper-struct shape and the
+    /// declaration is the fix.
     pub(crate) fn wrong_collection_reason(&self, tp: u16, want: &str) -> String {
         let name = self.type_name(tp);
         let parts = self.types.get(tp as usize).map(|t| &t.parts);
@@ -7551,15 +7358,10 @@ impl Stores {
         }
     }
 
-    /// The refusal reason when an entry has a field the working-set copy cannot
-    /// relocate into the local store.
-    ///
-    /// It NAMES the field. The message used to blame a `vector<text>` /
-    /// `vector<vector>` whatever the real cause was, which sent an author looking
-    /// for a field their type did not have — an `enum` field was refused and
-    /// reported as a nested vector for as long as the enum arm was missing from
-    /// [`Stores::is_copyable_field`]. A refusal a reader cannot act on is barely
-    /// better than a silent one.
+    /// Format the refusal reason when an entry has a field the working-set copy
+    /// cannot relocate into the local store, naming the first offending
+    /// `field: Type` directly so the caller knows which field blocked the paged
+    /// load.
     pub(crate) fn not_copyable_reason(&self, content_tp: u16) -> String {
         let culprit = match &self.types[content_tp as usize].parts {
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields
@@ -7578,37 +7380,30 @@ impl Stores {
         )
     }
 
-    /// @PLN97 arc G / #632 — the keyed-collection type a paged loader should use,
-    /// given the bound store's `known_type` and the target ref.
+    /// Return the keyed-collection type a paged loader should use given the bound
+    /// store's `known_type` (#632).
     ///
-    /// When the store roots the collection DIRECTLY (`known_type` is
-    /// `Hash`/`Sorted`/`Index` — the annotated-local idiom `h: hash<T[k]> = []`),
-    /// that IS the type. When the collection is declared as a struct FIELD
-    /// (`struct Wrap { data: hash<T[k]> }`), the store roots the WRAPPER struct and
-    /// the collection is the field the target ref points at — `local.pos` is that
-    /// field's byte offset, exactly where `find_hash_entry` reads the collection
-    /// root claim in both the image and the target. So descend to the field at
-    /// `local.pos` whose type is a keyed collection. `u16::MAX` when `tp` is a
-    /// struct with no keyed-collection field there (a genuinely wrong shape).
+    /// When the store roots the collection directly (`known_type` is
+    /// `Hash`/`Sorted`/`Ordered`/`Index`/`Trie`/`Radix` — the annotated-local
+    /// idiom `h: hash<T[k]> = []`), that is the type. When the store roots a
+    /// wrapper struct (`struct Wrap { data: hash<T[k]> }`) with a single keyed
+    /// field, returns that field's type; otherwise returns `u16::MAX` (use
+    /// [`collection_type_at`](Self::collection_type_at) when `pos` disambiguates
+    /// multiple keyed fields).
     pub(crate) fn collection_type_of_store(&self, tp: u16) -> u16 {
-        // An untyped store has nothing to descend from, and `u16::MAX` is not an
-        // index. The paged callers happened to check first; @PLN129's do not,
-        // and a guard in the caller is a guard someone can forget.
+        // An untyped store (`u16::MAX`) has nothing to descend from.
         if tp == u16::MAX || tp as usize >= self.types.len() {
             return u16::MAX;
         }
-        // `Ordered` is the PROMOTED form of `Sorted` (`finish()` renames a
-        // sorted collection whose element is shared by >1 container), so a
-        // collection that is `Sorted` in a small program is `Ordered` in one where
-        // its element is reused — both are the same keyed collection here.
+        // `Ordered` is the promoted form of `Sorted` (`finish()` renames a
+        // sorted collection whose element is shared by >1 container), so both
+        // represent a keyed collection here.
         //
-        // `Trie` and `Radix` belong for the same reason `Hash` does and `Sorted`
-        // does not: their field form is a 4-byte claim slot holding the tree record
-        // id, and neither promotes, so the layout a paged descent reads at
-        // `local.pos` is the same whether the collection was declared as a local or
-        // as a struct field (@PLN134, @PLN136). A `sorted` field can be promoted to
-        // `ordered` by unrelated program structure, which is why `load_range`
-        // refuses that form audibly.
+        // `Trie` and `Radix` store a 4-byte claim slot holding the tree record id
+        // and never promote, so the layout a paged descent reads at `local.pos` is
+        // identical whether declared as a local or as a struct field. A `sorted`
+        // field can promote to `ordered` based on element sharing elsewhere, so
+        // `load_range` refuses the field form audibly.
         let is_keyed = |t: u16| {
             matches!(
                 self.types[t as usize].parts,
@@ -7673,18 +7468,16 @@ impl Stores {
         self.load_keys(local, path, std::slice::from_ref(&key)) > 0
     }
 
-    /// @PLN129 arc A — bind a COLLECTION to a lazy source, so a lookup that
-    /// misses consults it instead of answering "absent".
+    /// Bind a collection to a lazy source so a lookup that misses consults it
+    /// instead of answering "absent".
     ///
-    /// Per collection (`persons` and `companies` are different tables), so the
-    /// key is the collection's root ref. Rebinding replaces; binding is
-    /// configuration and may be set before the collection holds anything.
+    /// Keyed per collection (`(store_nr, rec, pos)`). Rebinding replaces the
+    /// active source; binding may be configured before the collection holds
+    /// anything.
     ///
-    /// Answers whether the binding was ACCEPTED. A source that can never serve
-    /// this collection's kind is refused HERE rather than at some later lookup,
-    /// because that is a static property of the pair and is knowable with no I/O
-    /// — and the alternative is what loft#802 reports: `true`, then `null`
-    /// forever, with the refusal on stderr where no program can read it.
+    /// Returns whether the binding was accepted. A source that can never serve
+    /// this collection's kind is refused immediately rather than failing silently
+    /// with `null` on every lookup (loft#802).
     pub fn bind_lazy(&mut self, coll: &DbRef, source: &str) -> bool {
         if let Some(why) = self.unservable_kind(coll, source) {
             self.lazy_sources
@@ -7693,28 +7486,22 @@ impl Stores {
             self.lazy_refuse((coll.store_nr, coll.rec, coll.pos), &why);
             return false;
         }
-        // @PLN129 arc D — pin the source's identity at bind. Rebinding RE-pins,
-        // which is how a caller says "I accept the new world" after drift.
+        // Pin the source's identity at bind; rebinding re-pins to accept a new
+        // version after drift.
         let pin = Self::source_pin(source);
         self.lazy_sources.insert(
             (coll.store_nr, coll.rec, coll.pos),
             crate::database::LazyBinding {
                 source: source.to_string(),
                 pin,
-                // @PLN129 arc B step 7 — a rebind re-decides the schema too: it
-                // says "a different world now", and the schema is part of it.
+                // Rebinding re-checks the schema as well as the source identity.
                 check: crate::database::SchemaCheck::Unchecked,
             },
         );
-        // The FAULT channel is deliberately NOT cleared here, and it took a suite failure
-        // to see why.  A rebind re-decides the source and the schema, so "the faults
-        // belong to a source this collection no longer reads" sounds right — but the
-        // faults describe the CONTENTS, not the source, and the contents do not reset:
-        // whatever the previous binding materialised is still resident, minus the rows
-        // that failed.  Clearing on rebind therefore answers "healthy" for a working set
-        // that is missing data, which is the silent wrong answer this channel exists to
-        // prevent.  `tests/scripts/129-lazy-bind.loft` pins exactly that shape — fail,
-        // rebind, succeed — and only `store_lazy_clear` may clear it.
+        // Do NOT clear the fault channel on rebind: faults describe the resident
+        // contents (which remain incomplete when earlier rows failed to load), not
+        // the source handle.  Only `store_lazy_clear` clears recorded faults
+        // (`tests/scripts/129-lazy-bind.loft`).
         true
     }
 
@@ -7723,10 +7510,10 @@ impl Stores {
     ///
     /// Static, and that is the point: a `.store` IMAGE is read by the paged
     /// loader, which serves a `hash` (integer- or text-keyed), a `trie` (one
-    /// text-keyed descent, @PLN134) and a `spatial` (a bounding-box walk over the
-    /// same tree, @PLN136). Every other keyed kind is refused at the first lookup
-    /// and would be refused at every lookup after it, so the answer is already
-    /// known when the binding is made and costs no I/O to give.
+    /// text-keyed descent) and a `spatial` (a bounding-box walk over the same
+    /// tree). Every other keyed kind is refused at the first lookup and would be
+    /// refused at every lookup after it, so the answer is already known when the
+    /// binding is made and costs no I/O to give.
     ///
     /// A kind that becomes servable and is not removed from here keeps refusing a
     /// binding that would now work, which is why the two move in ONE change.
@@ -7767,11 +7554,11 @@ impl Stores {
         ))
     }
 
-    /// The identity a local source is pinned to: `(len, mtime_secs)`.
+    /// The identity a local source is pinned to: `(len, mtime_ns, ino)`.
     ///
     /// `None` for anything that cannot be stat'ed cheaply — an `http(s)` URL, or
     /// a path that does not exist yet. No pin means no drift check, never a
-    /// silent pass: an unreachable source is already arc C's business.
+    /// silent pass: an unreachable source is recorded on the fault channel.
     fn source_pin(source: &str) -> Option<(u64, u64, u64)> {
         if source.starts_with("http://") || source.starts_with("https://") {
             return None;
@@ -7792,11 +7579,11 @@ impl Stores {
         Some((md.len(), mtime, ino))
     }
 
-    /// @PLN129 arc C — why a fetch could not reach this collection's
-    /// source, or `""` when it is healthy. The FIRST such reason, kept.
+    /// Return why a fetch could not reach this collection's source, or `""` when
+    /// healthy (retaining the first recorded failure reason).
     ///
-    /// Empty is the honest answer for a collection that was never bound: nothing
-    /// has failed. A caller distinguishing "absent" from "unreachable" asks this
+    /// Empty is the answer for a collection that was never bound: nothing has
+    /// failed. A caller distinguishing "absent" from "unreachable" asks this
     /// AFTER a lookup answered null — the lookup itself cannot say (@C80).
     #[must_use]
     pub fn lazy_error(&self, coll: &DbRef) -> String {
@@ -7806,11 +7593,11 @@ impl Stores {
             .unwrap_or_default()
     }
 
-    /// @PLN129 arc C — how many fetches for this collection could not reach its
-    /// source. `0` is healthy.
+    /// Return how many fetches for this collection could not reach its source
+    /// (`0` is healthy).
     ///
-    /// The magnitude behind [`lazy_error`]: it answers "how incomplete am I",
-    /// which is the question stickiness exists to make answerable.
+    /// Complements [`lazy_error`](Self::lazy_error) by quantifying how many
+    /// lookups failed while the fault channel remained sticky.
     #[must_use]
     pub fn lazy_faults(&self, coll: &DbRef) -> i64 {
         self.lazy_errors
@@ -7818,11 +7605,11 @@ impl Stores {
             .map_or(0, |(n, _)| i64::try_from(*n).unwrap_or(i64::MAX))
     }
 
-    /// @PLN129 arc C — acknowledge this collection's fetch failures. True when
-    /// there was something to clear.
+    /// Clear recorded fetch failures for this collection, returning `true` when
+    /// there was a failure to clear.
     ///
-    /// The ONLY thing that clears them, deliberately: a caller saying "I have
-    /// seen this" is a different event from a later fetch happening to succeed.
+    /// Explicit acknowledgement is the ONLY operation that clears sticky fetch
+    /// failures — a subsequent successful fetch leaves prior failures intact.
     pub fn lazy_clear(&mut self, coll: &DbRef) -> bool {
         self.lazy_errors
             .remove(&(coll.store_nr, coll.rec, coll.pos))
@@ -7858,8 +7645,8 @@ impl Stores {
             .map(|b| b.source.clone())
     }
 
-    /// @PLN129 arc D — has the source moved under this binding since it was
-    /// pinned? `false` when there is no pin (nothing to compare).
+    /// Return whether the source has changed on disk since this binding was
+    /// pinned (`false` when there is no pin to compare).
     #[must_use]
     fn lazy_drifted(&self, coll: &DbRef) -> bool {
         let Some(b) = self.lazy_sources.get(&(coll.store_nr, coll.rec, coll.pos)) else {
@@ -7869,27 +7656,15 @@ impl Stores {
         Self::source_pin(&b.source).is_none_or(|now| now != pinned)
     }
 
-    /// @PLN129 arc A — the MISS path: the one place the outside world is
-    /// consulted.
+    /// Consult a bound collection's external lazy source on a lookup miss,
+    /// inserting the fetched entry into the collection and re-running `find`.
     ///
-    /// `find` already answers a miss with `rec: 0`, so this changes nothing for
-    /// an unbound collection. For a bound one it fetches that single entry,
-    /// which INSERTS it into the collection (`load_one` ends in `hash::add`),
-    /// and re-runs the lookup so the answer comes from the collection either
-    /// way.
+    /// Re-running `find` rather than returning a detached ref keeps the
+    /// collection as the single source of truth for resident entries.
     ///
-    /// Re-running rather than returning the fetched ref is deliberate: the
-    /// collection stays the single source of truth for what is resident, which
-    /// is what makes identity fall out of it (README § the resident set IS the
-    /// cache). A path that answered from the fetch directly could hand back a
-    /// record the collection does not hold.
-    ///
-    /// **@PLN133 S8 — the miss and the fetch are separate calls, and their two
-    /// callers make the decision between them.** `Stores` cannot run a loft
-    /// function and `State` can, so a fetch that IS loft code needs the
-    /// `&mut Stores` borrow released between the two — which is only possible
-    /// where the borrow is taken. The retry is unchanged; only who sequences it
-    /// moved.
+    /// Lookup miss detection and external fetching are separate calls so a caller
+    /// (`State`) that runs a loft driver function can release its `&mut Stores`
+    /// borrow between them.
     pub(crate) fn fetch_missing(
         &mut self,
         data: &DbRef,
@@ -7903,15 +7678,9 @@ impl Stores {
                 pos: 0,
             };
         };
-        // @PLN129 arc D — the source must be the one this collection was pinned
-        // to. A store is a consistent image; a live file is not, and two faults
-        // in one traversal reading different worlds is a silent lie about what
-        // was read. Measured before the check existed: swapping the file between
-        // two lookups returned `grace` then `ALAN-v2` with nothing reporting it.
-        //
-        // Refuse rather than serve the new world: continuing would MIX two
-        // versions inside one collection, which is worse than an absence. Rebind
-        // to accept the new world deliberately.
+        // Verify the source still matches its pinned identity at bind time.
+        // Refusing on drift avoids mixing rows from two versions of a file inside
+        // one resident collection; callers rebind to accept a new version.
         if self.lazy_drifted(data) {
             let slot = (data.store_nr, data.rec, data.pos);
             let entry = self.lazy_errors.entry(slot).or_insert((
@@ -7925,9 +7694,8 @@ impl Stores {
                 pos: 0,
             };
         }
-        // @PLN129 arc B step 1 — through the SOURCE seam. Which source this is
-        // is the binding's business; what a fetch can ANSWER is the same three
-        // outcomes whatever it is.
+        // Dispatch through `LazySource`; every backend maps into the same three
+        // `Fetched` outcomes.
         let src = crate::database::lazy::LazySource::of(&source);
         let slot = (data.store_nr, data.rec, data.pos);
         match self.fetch_from_source(data, db, &src, key) {
@@ -7942,10 +7710,8 @@ impl Stores {
                 rec: 0,
                 pos: 0,
             },
-            // @PLN129 arc C — a failed fetch is TWO different facts, and answering
-            // `null` for both is the failure this channel exists to prevent: "no
-            // such person" is stable and true, "the source is unreachable" is
-            // neither. Sticky: count every failure, keep the FIRST reason.
+            // Distinguish an unreachable source from a genuine key absence:
+            // increment the sticky fault counter and retain the first reason.
             crate::database::lazy::Fetched::Unreachable(reason) => {
                 let entry = self.lazy_errors.entry(slot).or_insert((0, reason));
                 entry.0 += 1;
@@ -7958,13 +7724,10 @@ impl Stores {
         }
     }
 
-    /// @PLN97 arc G Phase 3b.6 — load ONE TEXT-keyed entry from a persisted
-    /// `hash<T[textkey]>` (e.g. a place-name or z/x/y tile-id index), fetching
-    /// only the pages the lookup touches. Same working-set fetch as
-    /// [`load_key`](Stores::load_key), keyed by a string: `find_hash_entry`
-    /// hashes the `Content::Str`, and the entry's text key is compared over the
-    /// reader. Returns false when absent / unreadable / not an integer-or-text
-    /// -keyed copyable hash.
+    /// Load one text-keyed entry from a persisted `hash<T[textkey]>` or
+    /// `trie<T[textkey]>` image, fetching only the pages the lookup touches — the
+    /// string-keyed counterpart of [`load_key`](Stores::load_key). Returns `false`
+    /// when absent, unreadable, or not a text-keyed copyable hash or trie.
     #[cfg(paged_store)]
     pub fn load_key_text(&mut self, local: &DbRef, path: &str, key: &str) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
@@ -7989,9 +7752,8 @@ impl Stores {
             return false;
         }
         let tp = self.collection_type_of_store(root_tp); // field form → the field's hash (#632)
-        // @PLN134 — a TRIE serves an exact text lookup too, by one root→leaf
-        // descent. Which kind decides how the record is LOCATED and how it is
-        // linked once copied; everything between is the same working-set copy.
+        // Both hash and trie serve exact text lookups: `kind` selects how the
+        // record is located and linked once copied; the working-set copy is shared.
         let (content_tp, kind) = match self.types.get(tp as usize).map(|t| &t.parts) {
             Some(Parts::Hash(c, _)) => (*c, PagedKind::Hash),
             Some(Parts::Trie(c, _)) => (*c, PagedKind::Trie),
@@ -8026,18 +7788,13 @@ impl Stores {
         found
     }
 
-    /// @PLN134 — load every entry whose TEXT key begins with `pre` from a persisted
+    /// Load every entry whose text key begins with `pre` from a persisted
     /// `trie<T[k]>` image into the (empty) local trie, fetching only the pages the
     /// prefix walk touches. Returns the count loaded.
     ///
-    /// The capability the trie kind exists for, now over a link: `t["kerk"..:20]`
-    /// costs a root→leaf descent plus the records it returns — ~3.8 pages of a
-    /// laid-out image (@PLN134 step 2) against a 5.9 MB whole-image download. A
-    /// phone typing one letter should not pull the vocabulary.
-    ///
     /// `limit < 0` means no cap, matching `build_trie_prefix_vec`. The cap bounds
-    /// the WALK, not just the answer: `paged_reader::trie_prefix_recs` stops
-    /// stepping at the cap, so the untaken tail is never fetched.
+    /// the walk itself: `paged_reader::trie_prefix_recs` stops stepping at the cap,
+    /// so the untaken tail is never fetched.
     #[cfg(paged_store)]
     pub fn load_prefix(&mut self, local: &DbRef, path: &str, pre: &str, limit: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
@@ -8107,21 +7864,14 @@ impl Stores {
         loaded
     }
 
-    /// @PLN136 — load every entry inside the bounding box `[from, till]` from a
-    /// persisted `spatial<T[…]>` image into the (empty) local spatial collection,
-    /// fetching only the pages the box walk touches. Returns the count loaded.
+    /// Load every entry inside the bounding box `[from, till]` from a persisted
+    /// `spatial<T[…]>` image into the (empty) local spatial collection, fetching
+    /// only the pages the box walk touches. Returns the count loaded.
     ///
-    /// The capability the spatial kind exists for, now over a link. Measured on a
-    /// 3.2 M-point map index (a 158 MB image, 2532 pages of 64 KB): one capped
-    /// viewport query touches 3.6 pages of nodes and 1.7 of records, and panning the
-    /// map costs ~1.5 pages a step against 426 from an image written as inserted.
-    ///
-    /// **Two bounds, and the plan is about both.** `limit < 0` means no cap, matching
-    /// `build_radix_range_vec`; the cap bounds the WALK, so the untaken tail is never
-    /// fetched. And the BOX bounds it: the Morton interval between two corners is a
-    /// superset that Z-order threads in and out of, so a walk that read the interval
-    /// and filtered would fetch 1.46 M records' pages to return 4 k on the wide,
-    /// shallow viewport a map actually issues.
+    /// Both `limit` (`limit < 0` means no cap, matching `build_radix_range_vec`)
+    /// and the bounding box bound the walk itself: `spatial_box_recs` stops at the
+    /// cap and skips Z-order intervals outside `[from, till]` rather than scanning
+    /// the full Morton range between the two corners.
     ///
     /// A corner given the other way round names the same box, as the resident
     /// surface reads it. Extra coordinates past the collection's own axes are
@@ -8218,13 +7968,12 @@ impl Stores {
         loaded
     }
 
-    /// @PLN97 arc G Phase 3a — load the requested integer keys' entries from a
-    /// persisted HASH image at `path` into the empty local hash `local`,
-    /// fetching only the pages the lookups touch. Returns the count actually
-    /// found (keys absent in the remote are silently skipped). The paged reader
-    /// is opened ONCE and shared across all keys, so its LRU cache is reused.
-    /// See [`load_key`](Stores::load_key) for the single-key form. Same
-    /// FLAT-struct restriction (scalar fields only — no relocation yet).
+    /// Load the requested integer keys' entries from a persisted hash image at
+    /// `path` into the empty local hash `local`, fetching only the pages the
+    /// lookups touch. Returns the count found (absent keys are skipped). Opens the
+    /// paged reader once and shares its LRU cache across all keys. See
+    /// [`load_key`](Stores::load_key) for the single-key form and
+    /// [`is_copyable_entry`](Stores::is_copyable_entry) for supported entry types.
     #[cfg(paged_store)]
     pub fn load_keys(&mut self, local: &DbRef, path: &str, keys_vals: &[i64]) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
@@ -8312,15 +8061,10 @@ impl Stores {
             return 0;
         }
         let tp = self.collection_type_of_store(root_tp);
-        // SAFE REFUSAL (3b.1) — `load_one` can copy an entry whose fields are
-        // inline-scalar (raw word-copy) or `text` (relocated string, 3b.2). A
-        // vector / nested / reference field still needs the recursive relocating
-        // copy (3b.3+); until then, refuse the whole collection (load nothing)
-        // rather than build a heap with a dangling pointer. `store_verify` would
-        // catch a broken copy — this makes sure one is never built.
+        // Refuse non-copyable entries upfront rather than building a local heap
+        // with dangling interior pointers.
         //
-        // @PLN134 — a TRIE serves an exact lookup too, by one root→leaf descent,
-        // the same kind split [`load_key_text`](Stores::load_key_text) makes.
+        // Both hash and trie serve exact lookups, matching `load_key_text`.
         let (content_tp, kind) = match self.types.get(tp as usize).map(|t| &t.parts) {
             Some(Parts::Hash(c, _)) => (*c, PagedKind::Hash),
             Some(Parts::Trie(c, _)) => (*c, PagedKind::Trie),
@@ -8389,13 +8133,9 @@ impl Stores {
                 })
                 .collect();
 
-            // Two EXACT warms rather than one speculative one: headers first (the size word
-            // says how long a record is), then exactly those bodies. Guessing a page per entry
-            // was tried and reverted — it fetched a page the walk did not need, and loft#729
-            // already established that buying depth with bytes just moves the cost.
-            // @PLN135 arc H — an entry is a SLOT at a known stride, so its extent is
-            // arithmetic and there is no per-entry header word to fetch first: one warm
-            // over exactly the bytes the copy reads replaces the header-then-body pair.
+            // A hash entry is a slot at a known stride, so its extent is computed
+            // directly without a separate header-word warm: warm the exact byte
+            // spans the copy will read without speculative extra pages (loft#729).
             let stride = crate::hash::stride_for(u32::from(self.size(content_tp)));
             let bodies: Vec<(u64, usize)> = found
                 .iter()
@@ -8446,8 +8186,8 @@ impl Stores {
         key_content: &[crate::keys::Content],
         kind: PagedKind,
     ) -> bool {
-        // `(record, offset)`: a trie entry is still a record whose payload starts at
-        // byte 8; a hash entry is a slot inside an arena chunk (@PLN135 arc H).
+        // `(record, offset)`: a trie entry is a record whose payload starts at
+        // byte 8; a hash entry is a slot inside an arena chunk.
         let matched = match kind {
             PagedKind::Hash => crate::paged_reader::find_hash_entry(
                 reader,
@@ -8495,10 +8235,9 @@ impl Stores {
         let (src_rec, src_pos) = matched;
         // How many bytes the entry occupies, and where the local copy goes.  A trie
         // entry is a record: its header says how long it is, and the copy claims one
-        // of its own.  A hash entry is an arena SLOT (@PLN135 arc H): its width is the
-        // element type's stride — there is no header to read — and the local copy is a
-        // slot handed out by the destination's own arena, never a claim, or the two
-        // halves of this collection would disagree about what an entry is.
+        // of its own.  A hash entry is an arena slot: its width is the element type's
+        // stride (no header to read), and the local copy is a slot handed out by the
+        // destination's own arena rather than a separate record claim.
         let (bytes, entry) = match kind {
             PagedKind::Hash => {
                 let stride = crate::hash::stride_for(u32::from(self.size(content_tp)));
@@ -8929,24 +8668,17 @@ impl Stores {
 }
 
 /// The word where the store image's last ACTIVE record ends — its high-water
-/// mark.  Walks the record chain (an i32 size word at each block's word
-/// position; abs = block size in words, negative = free), so a trailing free
-/// block is not counted.  `None` when the bytes do not describe a walkable
-/// chain that terminates exactly at `src_words` (corrupt size word, zero-size
+/// mark (`@FR-S-Image`).  Walks the record chain (an i32 size word at each
+/// block's word position; abs = block size in words, negative = free), so a
+/// trailing free block is not counted.  `None` when the bytes do not describe a
+/// walkable chain that terminates at `src_words` (corrupt size word, zero-size
 /// block, wrong layout) — the caller then persists the image verbatim rather
 /// than trusting a walk it could not complete.
 ///
-/// loft#710: a persisted store used to be the arena's whole CAPACITY, and the
-/// tail of that capacity is whatever the last growth (7/3) over-allocated —
-/// 43% of the reported 7 MB file was one trailing free block of zeros.  Because
-/// that has nothing to do with the data, two builds of the SAME records
-/// differed 1.84× by construction order alone (where each happened to land
-/// relative to a growth step) and, worse, the size did not move when the
-/// content changed by 1.8×.  Ending the image at the high-water mark makes it
-/// track the data.  Interior free blocks still remain: reclaiming those means
-/// relocating records and rewriting every `DbRef`, which is compaction, not
-/// this.
-/// Where an image ends: the last claimed block (`@FR-S-Image`).
+/// Ending the persisted image at the high-water mark makes file size track live
+/// content rather than arena growth slack (7/3 over-allocation; loft#710).
+/// Interior free blocks remain in place; reclaiming those requires relocating
+/// records via compaction.
 #[cfg_attr(not(any(feature = "mmap", feature = "wasm")), allow(dead_code))]
 pub(super) fn store_image_live_end(src: &[u8], src_words: u32) -> Option<u32> {
     // PRIMARY = 1 is the first record's word position.
@@ -8976,20 +8708,17 @@ pub(super) fn store_image_live_end(src: &[u8], src_words: u32) -> Option<u32> {
     }
 }
 
-/// @PLAN38 — build the Store byte image to persist, exactly `target_words`
-/// long, with the record chain still valid.
+/// Build the Store byte image to persist, `target_words` long, with a valid
+/// record chain (`@FR-S-Image`).
 ///
-/// Longer than the live data (the `MIN_BOUND_WORDS` floor, or an active record at the
-/// tail): the remainder becomes one trailing free block.  Exactly as long: the
-/// chain ends where the last record does, with no free tail at all — which is
-/// the loft#710 case, where the tail was 43% of the file.  Either way the
-/// result is walkable, and the free list is not in the image: `Store::open`
-/// rebuilds it from this chain, so dropping a trailing free block loses
-/// nothing.
+/// When `target_words` exceeds live data (padding up to the 1024-word
+/// `MIN_BOUND_WORDS` floor), the remainder becomes one trailing free block.
+/// When `target_words` equals the live end, the chain ends at the last active
+/// record with no free tail (loft#710).  `Store::open` rebuilds the free list
+/// from the block chain on load, so dropping a trailing free block loses nothing.
 ///
 /// Returns `None` if the source bytes don't describe a walkable record chain,
 /// or if `target_words` would cut into live data.
-/// The image's floor: one free block pads it to 1024 words (`@FR-S-Image`).
 #[cfg_attr(not(any(feature = "mmap", feature = "wasm")), allow(dead_code))]
 pub(super) fn build_padded_store_image(
     src: &[u8],
@@ -9024,7 +8753,7 @@ pub(super) fn build_padded_store_image(
 
 /// Write `bytes` to `path` without ever leaving a half-written file: build it
 /// beside the target and rename over.  Rename is atomic, so a reader either
-/// sees the old image or the new one — never a truncated store.  @PLN123 B3.
+/// sees the old image or the new one — never a truncated store.
 #[cfg(feature = "mmap")]
 pub(super) fn write_image_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
@@ -9049,31 +8778,16 @@ mod p318_hash_deepcopy {
     use crate::database::Stores;
     use crate::keys::DbRef;
 
-    /// @P318 — deep-copying a struct whose `hash<T[k]>` field is populated must
-    /// keep the hash FIND-CONSISTENT even when the destination bucket record is
-    /// OVER-sized.  `Store::claim` returns a block up to 1/3 larger than
-    /// requested without splitting (`claim_block`), and a hash reads its `room`
-    /// (bucket count, `elms = (room-2)*2`) from that size header — so the old
-    /// slot-for-slot copy laid the dest buckets out for the SOURCE room while
-    /// `find` later probed `key % dest_elms` (a DIFFERENT start slot) and missed
-    /// entries.  The gap `(room, room*4/3]` is tiny for small rooms (e.g. (9,12],
-    /// (17,22]), so a freed record easily lands in it.  This test forces the
-    /// over-size deterministically — claim `big, gap=room+1, big` contiguously
-    /// then delete the middle, so `claim_best_fit(room)` claims from the gap block — and
-    /// asserts every key survives the deep copy.
     /// Positive control for the hash arm of `validate_claims` (the walk behind
     /// `store_verify`) — a green check is only evidence once the detector is
     /// known to FIRE. Build a sound hash (must validate clean), then corrupt the
     /// root pointer to an out-of-range bucket record and confirm the walk NAMES
-    /// the broken edge instead of faulting on it — exactly what a bad relocation
-    /// would leave behind (a source rec-number larger than the small local store).
+    /// the broken edge instead of faulting on it — what a bad relocation leaves
+    /// behind (a source rec-number larger than the small local store).
     #[test]
-    // @PLN54 S5(b) — the DA gate: `validate_claims`' GRACEFUL out-of-range
-    // detection (name the broken edge, don't fault) is a RELEASE-mode contract.
-    // Under debug-assertions the lower-level `Store::addr` bounds `debug_assert!`
-    // (store.rs) fail-fasts on the dangling read FIRST — an equally valid, louder
-    // signal, but not the graceful path this positive control asserts.  So skip
-    // it under DA (where the fail-fast is the correct behavior), run it otherwise.
+    // `validate_claims`' graceful out-of-range detection (name the broken edge,
+    // don't fault) is a release-mode contract; under debug-assertions,
+    // `Store::addr`'s bounds `debug_assert!` panics on the dangling read first.
     #[cfg_attr(
         debug_assertions,
         ignore = "a release-mode walk: --release, or --ignored"
@@ -9125,6 +8839,12 @@ mod p318_hash_deepcopy {
         );
     }
 
+    /// Deep-copying a struct whose `hash<T[k]>` field is populated must keep the
+    /// hash find-consistent even when the destination bucket record is over-sized
+    /// (`Store::claim` returns a block up to 1/3 larger than requested without
+    /// splitting, and a hash reads its bucket count from that size header).
+    /// Forces an over-sized destination block (`big, gap=room+1, big`, middle
+    /// deleted) and asserts every key survives the deep copy.
     #[test]
     fn hash_deepcopy_survives_oversized_dest_bucket() {
         let mut stores = Stores::new();
@@ -9202,11 +8922,8 @@ mod p318_hash_deepcopy {
         );
     }
 
-    /// @PLN102 heap-free audit — the null/absent container is a no-op at the free/teardown
-    /// chokepoints, safe by CONSTRUCTION not by caller convention. Without the `remove_claims`
-    /// guard this indexes `allocations[u16::MAX]` (`for_each_owned_child` reads `store(rec)`) and
-    /// OOB-panics; the assertion is that it does not. `free_named`/`free` already guarded — pinned
-    /// here too so a future null-container caller can never reintroduce the panic.
+    /// Null/absent containers (`DbRef::NULL`, `store_nr == u16::MAX`) are no-ops at
+    /// the free and teardown chokepoints (`remove_claims`, `free_named`, `free`).
     #[test]
     fn free_and_teardown_no_op_on_the_null_sentinel() {
         let mut stores = Stores::new();
@@ -9219,15 +8936,11 @@ mod p318_hash_deepcopy {
         stores.free(&DbRef::NULL);
     }
 
-    /// @PLN102 heap copy/alias audit — positive control for the `elm == 0` (absent element)
-    /// guards in `copy_claims_array_body` (copy) and `remove_claims` (free). A `vector<S>`
-    /// field alongside an `index<S[k]>` over the SAME `S` becomes a record-per-element `Array`;
-    /// every runtime path keeps its length in sync with the filled slots, so a 0 rec-id slot
-    /// is unreachable in practice. Here we hand-build that state (slot0 = real element,
-    /// slot1 = 0) and assert the walks treat the 0 slot as an absent hole — the copy preserves
-    /// it as 0 (never fabricating an element from reserved record 0) and the free skips it
-    /// (never `delete(0)` nor recursing into record 0). Proven to FAIL without the copy guard:
-    /// the absent slot then copies as a bogus non-zero record id.
+    /// Positive control for the `elm == 0` (absent element) guards in
+    /// `copy_claims_array_body` and `remove_claims`. Hand-builds an `Array`
+    /// with `slot0 = real element, slot1 = 0` and asserts the copy preserves the
+    /// 0 slot without reading reserved record 0 and the free skips it without
+    /// calling `delete(0)`.
     #[test]
     fn array_copy_and_free_skip_an_absent_element_slot() {
         let mut stores = Stores::new();

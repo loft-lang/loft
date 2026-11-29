@@ -89,7 +89,7 @@ struct World {
                                      // heartbeat emit (sub-task 1.7, 1 Hz)
 }
 
-// ── Wire helpers — leaves first (@P281) ─────────────────────────────────────
+// ── Wire helpers — leaves first ──────────────────────────────────────────────
 
 fn cell_key(x: integer, y: integer) -> text { "{x},{y}" }
 
@@ -152,10 +152,10 @@ fn read_index() -> text {
 // when the timer elapses (NOT on every paint), so the per-event hot path
 // stays free of disk I/O.
 //
-// File layout (little-endian, versioned).  v2 adds the world tick +
-// per-cell birth_tick so age survives a server restart (sub-task 1.4).
+// File layout (little-endian, versioned).  v2 includes the world tick +
+// per-cell birth_tick so cell age survives a server restart:
 //
-//   v1 (legacy — written by commits prior to the tick loop):
+//   v1 (headerless):
 //     [4B u32 count]
 //     count × { [4B i32 x] [4B i32 y] [1B u8 color] }
 //
@@ -190,11 +190,8 @@ TICK_INTERVAL_US = 100000;           // 100 ms in µs
 // env-tunable (in ticks) so a load / visual test can speed erosion up:
 //   DECAY_BASE / DECAY_LEASE / DECAY_WINDOW.
 //
-// NOTE: the eligible-but-not-yet-removed shrink ANIMATION the design
-// describes needs per-cell age on the wire; the current text wire
-// (`4:x,y,color`) carries only colour, so this MVP does a hard removal at
-// full expiry and the client treats it like any other clear.  Wiring age
-// through is phase 1 step 2 (JSON-in / binary-out migration).
+// NOTE: the text wire (`4:x,y,color`) carries only colour (no per-cell age),
+// so expiry performs an immediate clear at the full lease threshold.
 DECAY_BASE_DEFAULT   = 3000;          // 5 min @ 10 Hz
 DECAY_LEASE_DEFAULT  = 600;           // +1 min per filled neighbour
 DECAY_WINDOW_DEFAULT = 300;           // 30 s eligible → removed

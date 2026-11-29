@@ -262,7 +262,7 @@ fn check_i4_every_var_placed(vars: &[Variable]) -> Option<usize> {
 /// byte range `[stack_pos, stack_pos + size)` exceeds the u16-addressable
 /// frame (`> u16::MAX`).  Slot offsets are u16, so anything past that has
 /// overflowed the claim a function can address — a sign of alignment-padding
-/// bloat or a runaway offset (@PLAN53 cluster 2).
+/// bloat or a runaway offset.
 fn check_i8_total_claim(vars: &[Variable]) -> Option<usize> {
     vars.iter().enumerate().find_map(|(idx, v)| {
         if v.argument || v.stack_pos == u16::MAX {
@@ -273,7 +273,7 @@ fn check_i8_total_claim(vars: &[Variable]) -> Option<usize> {
     })
 }
 
-/// @PLAN53 cluster 2 — alignment invariant for the **aligned V2 layout only**.
+/// Alignment invariant for the **aligned V2 layout only**.
 /// Every placed local must sit at an `align(tp)`-aligned slot offset so an
 /// `addr`/`addr_mut::<T>` into it is sound.  Panics on the first violation.
 ///
@@ -359,12 +359,11 @@ fn check_i5_kind_consistency(vars: &[Variable]) -> Option<(usize, usize)> {
 /// Block node, including zone-1 pre-reserves of all ancestor Blocks.
 ///
 /// **What this catches:** allocators that place a zone-1 var outside
-/// its declared scope's pre-reserved region — the exact failure
-/// class that under the V2-drive attempt (plan-04 retraction) put
-/// body-scope variables at inner-match-arm TOS, producing `Incorrect
-/// var X[slot] versus TOS` runtime panics.  V1's zone-1 pre-claim
-/// loop (`slots.rs:85-171`) satisfies this invariant by construction;
-/// any future allocator that changes placement must continue to.
+/// its declared scope's pre-reserved region (for example placing
+/// body-scope variables at an inner match-arm TOS, which causes
+/// `Incorrect var X[slot] versus TOS` runtime panics).  V1's zone-1
+/// pre-claim loop (`slots.rs`) satisfies this invariant by construction;
+/// any allocator that changes placement must satisfy it too.
 ///
 /// **What this does NOT catch:** zone-2 (large-type) placement —
 /// V1 places these sequentially, interleaved with child-scope frames,
@@ -577,7 +576,7 @@ pub fn validate_slots(function: &Function, data: &Data, def_nr: u32, scope_blind
     // overflowed the claim a function can address (and `frame_hwm`'s
     // saturating_add would silently mask it).  Guards alignment-padding
     // bloat / runaway offsets pushing a slot outside the function's total
-    // claim (@PLAN53 cluster 2).
+    // claim.
     if let Some(idx) = check_i8_total_claim(vars) {
         let v = &vars[idx];
         let end = u32::from(v.stack_pos) + u32::from(size(&v.type_def, &Context::Variable));
@@ -661,7 +660,7 @@ pub fn validate_slots(function: &Function, data: &Data, def_nr: u32, scope_blind
         );
     }
 
-    // ── I1: spatial+temporal overlap (historical check) ──────────────────
+    // ── I1: spatial+temporal overlap ─────────────────────────────────────
     // Build scope parent map from the IR tree so find_conflict can skip sibling-branch conflicts.
     let mut scope_parents: HashMap<u16, u16> = HashMap::new();
     build_scope_parents(&data.def(def_nr).code, u16::MAX, &mut scope_parents);
@@ -876,10 +875,9 @@ pub fn dump_variables(f: &mut dyn Write, function: &Function, data: &Data) -> Re
 
 #[cfg(test)]
 mod invariant_tests {
-    //! Regression guards for the invariant-check helpers introduced in
-    //! plan-04 Phase 2a.  Each test constructs a minimal `Function`
-    //! with a deliberately broken placement and asserts the
-    //! corresponding invariant fires.
+    //! Regression guards for the invariant-check helpers.  Each test
+    //! constructs a minimal `Function` with a deliberately broken placement
+    //! and asserts the corresponding invariant fires.
 
     use super::*;
     use crate::data::{Deps, IntegerSpec};
@@ -1086,7 +1084,7 @@ mod invariant_tests {
         assert_eq!(idx, 1);
     }
 
-    // I8 (@PLAN53 cluster 2): a slot whose byte range exceeds the
+    // I8: a slot whose byte range exceeds the
     // u16-addressable frame is flagged; normal slots pass.
     #[test]
     fn i8_slot_exceeding_u16_claim_flagged() {

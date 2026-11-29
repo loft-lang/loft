@@ -5,18 +5,11 @@
 //! What a package consists of — the ONE answer, for everyone who needs it.
 //!
 //! Two commands copy a package's files: `loft package` bundles the tarball, and
-//! `loft install <dir>` copies a local tree into `~/.loft/lib/<name>/`.  They used to
-//! answer "which files?" separately — the tarball by exclusion, the install by a
-//! whitelist of `loft.toml` + `src/*.loft` + `tests/` + `native/` — and the two answers
-//! disagreed twice.  First `native/`: a local install of an FFI library silently dropped
-//! it, so the consumer got undefined `n_*` symbols at link time.  Then `wasm/`: a local
-//! install of a `[wasm.bridge]` library dropped the bridge, and because `~/.loft/lib` is
-//! searched BEFORE the registry cache, the incomplete copy shadowed a complete registry
-//! one — every `--html` build against that library then failed to link, with an error
-//! naming the library rather than the install that broke it (loft#667).
-//!
-//! A whitelist re-derives the answer, so it can only ever lag by one directory.  Both
-//! commands now read [`is_excluded_entry`].
+//! `loft install <dir>` copies a local tree into `~/.loft/lib/<name>/`.  Both read
+//! [`is_excluded_entry`] so local installs and published tarballs include the exact
+//! same subdirectories (`src/`, `native/`, `wasm/`, `[wasm.bridge]` assets, `tests/`,
+//! `loft.toml`) and `~/.loft/lib` never shadows the registry cache with an incomplete
+//! copy (loft#667).
 //!
 //! This module is deliberately OUTSIDE `package` (which is `registry`-gated and pulls in
 //! tar/flate2/sha2): `loft install <dir>` works in a `--no-default-features` build, so the

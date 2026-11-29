@@ -29,8 +29,7 @@
 
 use server::*;
 
-// Leaf helpers FIRST so @P281 (pass-1 fn return-type inference) doesn't
-// trip the typer when callers are defined above them.
+// Leaf helpers declared before callers.
 
 // Hostname (or "" if /etc/hostname can't be read).  Used so the
 // startup banner can print http://<hostname>:<port>/ as a reachable
@@ -78,11 +77,8 @@ fn lan_ips() -> vector<text> {
 }
 
 fn read_index() -> text {
-  // Read on every request — dev-ergonomic; "edit + refresh" works
-  // without restarting the server.  Tiny perf hit at request time is
-  // fine for single-client dev.  Assign through a local to dodge a
-  // native-codegen `Str::new(&Str)` wrap on a direct method-call
-  // return (workaround for a known native-codegen quirk).
+  // Read on every request so "edit + refresh" works without restarting
+  // the dev server.
   f = file("doc/audience-demo/index.html");
   if f.format == Format.NotExists {
     return "<!DOCTYPE html><html><body><h1>500 — doc/audience-demo/index.html missing</h1>"

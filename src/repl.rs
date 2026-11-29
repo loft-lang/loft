@@ -2,23 +2,16 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F49 — REPL (interactive sessions)
 
-//! @PLN12 phase 03 — interactive REPL session.
+//! Interactive REPL and debugger session.
 //!
 //! Holds a parser with the stdlib loaded plus the accumulated session
 //! statements.  Each [`ReplSession::eval`] appends the input to one shared
 //! function scope and runs it, so a variable bound in one input is visible to
 //! the next (`x = 1` then `x + 1` sees `x`).
 //!
-//! **Scope / strategy note.**  This re-evaluates the accumulated body in a
-//! single shared scope each input.  As long as each binding's right-hand side
-//! is deterministic and side-effect-free — any value type — that is
-//! behaviourally correct: re-running yields the same values.  A statement with
-//! *side effects* (I/O)
-//! would re-run on each later input; eliminating that is the incremental,
-//! stack-resident model (compile only the new statement, keep the variable
-//! region on the stack across `reset_for_repl`) planned in
-//! `plans/12-repl-and-introspection/03-state-reset-and-append.md`.  That
-//! refinement sits behind this same `ReplSession` API.
+//! Each binding's right-hand side is evaluated once and snapshotted into the
+//! session store so observing a bound variable reads the stored value directly
+//! rather than re-running earlier statements with side effects.
 
 use crate::data::{DefType, Type};
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,18 +28,17 @@ use std::io::{BufRead, Write};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
-/// @PLN14 arc A — initial word size of the session store.  It grows on demand
-/// like any store; this only sets how much room the first few bindings get
-/// without a realloc.
+/// Initial word size of the session store.  It grows on demand like any store;
+/// this only sets how much room the first few bindings get without a realloc.
 const SESSION_STORE_WORDS: u32 = 1024;
 
-/// @PLN14 arc F — resume-image header: a magic so a foreign file is refused, and
-/// a format version so an older image is refused rather than misread.
+/// Resume-image header: a magic so a foreign file is refused, and a format
+/// version so an older image is refused rather than misread.
 const SESSION_IMAGE_MAGIC: &[u8; 8] = b"LOFTSES1";
 const SESSION_IMAGE_VERSION: u32 = 1;
 
-/// @PLN14 arc F — the outcome of loading a resume image.  Every non-`Loaded`
-/// variant means the session was left **untouched**, so the caller falls back.
+/// Outcome of loading a resume image.  Every non-`Loaded` variant means the
+/// session was left **untouched**, so the caller falls back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageLoad {
     /// The image was accepted; the session now holds its store-resident values.
@@ -102,16 +94,15 @@ fn shape_from_tags(tag: u8, kind: u8) -> Option<SessionShape> {
     })
 }
 
-/// @PLN14 arc E — whether a fresh session starts with store-backed observing on.
+/// Whether a fresh session starts with store-backed observing on.
 ///
-/// **Default ON** since Step 8: observing a store-resident binding reads the
-/// session store instead of replaying the accumulated body. `LOFT_NO_STORE_OBSERVE`
+/// Enabled by default: observing a store-resident binding reads the session
+/// store instead of replaying the accumulated body.  `LOFT_NO_STORE_OBSERVE`
 /// opts out, matching the repo's default-on `LOFT_NO_*` family.
 ///
-/// Safe to default because what a session PRINTS is byte-identical either way —
-/// `a_real_repl_session_prints_identically_with_the_flip` runs the real binary
-/// over one script with the flag both ways and diffs stdout. The store serves
-/// both renderings (display and own-format) precisely so this flip is invisible.
+/// What a session prints is byte-identical either way: the store serves both
+/// renderings (display and own-format), as verified by
+/// `a_real_repl_session_prints_identically_with_the_flip`.
 fn store_observe_default() -> bool {
     std::env::var("LOFT_NO_STORE_OBSERVE").is_err()
 }
@@ -149,8 +140,8 @@ pub fn run_repl<R: BufRead, W: Write>(
     chrome: &mut W,
 ) -> std::io::Result<()> {
     let mut session = ReplSession::open(ctx)?;
-    // @PLN16 G1 — the REPL is the interactive debugger surface: a breakpoint hit
-    // suspends into the paused sub-mode (inspect / edit / step), rather than the
+    // The REPL is the interactive debugger surface: a breakpoint hit suspends
+    // into the paused sub-mode (inspect / edit / step), rather than the
     // record-and-continue mode programmatic callers use.
     session.debug_stepping(true);
     writeln!(chrome, "loft REPL — :help for commands, :quit to exit")?;
@@ -159,7 +150,7 @@ pub fn run_repl<R: BufRead, W: Write>(
     run_loop(ctx, &mut session, input, chrome)
 }
 
-/// @PLN16 M5a — the **file-run debugger** (`loft debug prog.loft:42`).  Loads `file`
+/// Run the **file-run debugger** (`loft debug prog.loft:42`).  Loads `file`
 /// (parsed under its real path, so breakpoints address it by `file:line`), breaks at
 /// `file:line`, auto-runs `main()` to the breakpoint, then drops into the interactive
 /// `(dbg)` prompt — the same paused engine as the REPL, reading the rest from `input`.
@@ -168,14 +159,11 @@ pub fn run_repl<R: BufRead, W: Write>(
 /// read/parsed, has no `main()`, or `line` carries no breakable code (hinting the
 /// breakable lines).
 ///
+/// `lib_dirs` are the `--lib` import paths, so the debugged file resolves `use`
+/// imports identically to a normal run.
+///
 /// # Errors
 /// Returns an I/O error from the input/output streams.
-/// `lib_dirs` are the `--lib` import paths, so the debugged file can `use` a library
-/// exactly as running it does.  Passing them is not optional: without them a program
-/// whose `use` resolves through `--lib` fails to load and the debugger reports
-/// `Library '<x>' not found` on a file that runs fine — @PLN120 E1, reported by moros
-/// as "the debugger does not work on real programs".  The `--rpc` and `--serve` paths
-/// always did this; this one did not, which is why the fault was interactive-only.
 pub fn run_file_debug<R: BufRead, W: Write>(
     stdlib_dir: &str,
     lib_dirs: &[String],
@@ -188,7 +176,7 @@ pub fn run_file_debug<R: BufRead, W: Write>(
 }
 
 /// [`run_file_debug`], with the program's own functions compiled when `native`
-/// (`loft debug --native`, `@PLN206 P7`).
+/// (`loft debug --native`).
 ///
 /// # Errors
 /// As [`run_file_debug`].
@@ -299,8 +287,8 @@ fn run_loop<R: BufRead, W: Write>(
 }
 
 /// The continuation-aware prompt: the `(dbg)` prompt while suspended at a
-/// breakpoint (@PLN16 G1), the dotted prompt while a multi-line statement is still
-/// open, the primary prompt otherwise.
+/// breakpoint, the dotted prompt while a multi-line statement is still open,
+/// the primary prompt otherwise.
 fn prompt(pending: &str, debugging: bool) -> &'static str {
     if !pending.is_empty() {
         "..... > "
@@ -349,7 +337,7 @@ fn is_plain_ident(s: &str) -> bool {
 }
 
 /// The set of maximal identifier tokens (`[A-Za-z_][A-Za-z0-9_]*`) in `expr` — the names a debug
-/// eval expression could bind to a frame local (@PLN98 P1). Over-inclusive is harmless (an extra
+/// eval expression could bind to a frame local. Over-inclusive is harmless (an extra
 /// name matches no local); it must not MISS a referenced name (that would leave it unbound → a clean
 /// eval failure, never a wrong value). Field/method names after `.` are included too — they just do
 /// not match a local. Does not exclude keywords; a keyword never names a frame local.
@@ -457,7 +445,7 @@ fn methods_for_type(data: &crate::data::Data, type_name: &str) -> Vec<String> {
     out
 }
 
-/// The registry index already on this machine, verified — never fetched (@PLN183).
+/// The registry index already on this machine, verified — never fetched.
 #[cfg(feature = "registry")]
 fn cached_index() -> Result<crate::registry_index::RegistryIndex, String> {
     crate::install::cached_index()
@@ -467,7 +455,7 @@ fn cached_index() -> Result<crate::registry_index::RegistryIndex, String> {
 #[cfg(not(feature = "registry"))]
 const NO_REGISTRY: &str = "this loft is built without the package registry";
 
-/// `:doc <entry> run` (@PLN183) — run a catalogue entry's example in a SCRATCH session: the
+/// `:doc <entry> run` — run a catalogue entry's example in a SCRATCH session: the
 /// example defines its own `struct`s and `fn`s, which would collide with the user's names in
 /// theirs.  The example is the one `tests/docs/features/<tag>.loft` runs, so it is known to.
 fn run_example<W: Write>(
@@ -734,10 +722,10 @@ fn process_line<W: Write>(
     session_path: Option<&Path>,
     chrome: &mut W,
 ) -> std::io::Result<bool> {
-    // @PLN16 G1 — while suspended at a breakpoint, inputs drive the paused
-    // sub-mode (step verbs / value edits / frame eval), not a fresh evaluation.
-    // A debug op runs user code (a resumed program, a frame expression); catch a
-    // runtime panic so it abandons the debug session rather than killing the REPL,
+    // While suspended at a breakpoint, inputs drive the paused sub-mode (step
+    // verbs / value edits / frame eval), not a fresh evaluation.  A debug op
+    // runs user code (a resumed program, a frame expression); catch a runtime
+    // panic so it abandons the debug session rather than killing the REPL,
     // mirroring the eval path below.
     if pending.is_empty() && session.is_debugging() {
         let outcome =
@@ -746,12 +734,8 @@ fn process_line<W: Write>(
             Ok(res) => res,
             Err(payload) => {
                 session.abort_debug();
-                // @PLN120 E3a — SAY WHAT HAPPENED.  This used to print a fixed
-                // string and drop the payload, so every distinct cause looked
-                // identical and the one failure the debugger exists to explain —
-                // its own — was the one it could not.  It also left the user at a
-                // `loft>` prompt where `:continue` answers "unknown command",
-                // which reads as a typo rather than as "the session is over".
+                // Surface the panic payload and make clear that the paused debug
+                // session has ended while the outer REPL session stays open.
                 writeln!(
                     chrome,
                     "runtime error in the paused run: {}\n  \
@@ -780,7 +764,7 @@ fn process_line<W: Write>(
                  what there is: :features [word]  :libs  :api <library> [word]  :ops <Type>  \
                  :doc <name> [run]"
             )?,
-            // @PLN183 — the overview, then the lookups.
+            // Overview, then the lookups.
             "features" => print!(
                 "{}",
                 crate::repl_doc::features(&filter.join(" "), crate::repl_doc::WIDTH)
@@ -832,10 +816,8 @@ fn process_line<W: Write>(
             }
             "doc" => print!("{}", session.doc_text(&filter.join(" "), &ctx.stdlib_dir)),
             "reset" => {
-                // Re-open with the SAME resolution inputs.  Rebuilding from
-                // `stdlib_dir` alone silently un-libbed a session that was working —
-                // the @PLN120 E.1 fault turned inward, and latent because the only
-                // lib-bearing REPL route (`loft repl --lib`) was broken too.
+                // Re-open with the SAME resolution inputs so library import paths
+                // stay intact across `:reset`.
                 *session = ReplSession::open(ctx)?;
                 // Clearing state clears the persisted session too, so the next
                 // launch starts clean; keep persisting to the now-empty file.
@@ -893,8 +875,8 @@ fn process_line<W: Write>(
                     }
                 }
             },
-            // @PLN16 rich-bp — `:trace <fn>[:<line>] <expr>, <expr>` sets a tracepoint:
-            // on each hit it logs the expressions and the run continues (no pause).
+            // `:trace <fn>[:<line>] <expr>, <expr>` sets a tracepoint: on each hit
+            // it logs the expressions and the run continues without pausing.
             "trace" => {
                 let spec = filter.join(" ");
                 session.add_tracepoint(&spec);
@@ -913,7 +895,7 @@ fn process_line<W: Write>(
     match std::panic::catch_unwind(AssertUnwindSafe(|| session.eval(&src))) {
         Ok(Eval::Ran) => {
             pending.clear();
-            print_trace(session, chrome)?; // @PLN16 rich-bp — tracepoints fired this run
+            print_trace(session, chrome)?; // tracepoints fired this run
         }
         Ok(Eval::Paused) => {
             // The run hit a breakpoint and suspended — show the frame and enter
@@ -930,10 +912,8 @@ fn process_line<W: Write>(
             pending.clear();
         }
         Err(payload) => {
-            // Carry the cause, do not just name the category — the same fix @PLN120
-            // E3a made for the debug-abandon path.  A fixed string here collapses
-            // every distinct fault into one line, and it hid a compiler-invariant
-            // assert (the E.4 rollback guard) whose whole purpose is to explain itself.
+            // Include the panic payload so distinct runtime faults and compiler
+            // invariant assertions keep their specific cause.
             writeln!(
                 chrome,
                 "runtime error: {} (session preserved; :reset to clear state)",
@@ -945,11 +925,9 @@ fn process_line<W: Write>(
     Ok(false)
 }
 
-/// The text of a caught panic.  `catch_unwind` hands back a `Box<dyn Any>` whose
-/// payload is a `&'static str` for `panic!("literal")` and a `String` for a
-/// formatted one; anything else has no readable text.  Discarding it — which is
-/// what the debugger's abandon path used to do — collapses every distinct runtime
-/// fault into one message (@PLN120 E3a).
+/// Extract readable text from a caught panic payload.  `catch_unwind` hands back
+/// a `Box<dyn Any>` whose payload is a `&'static str` for `panic!("literal")`
+/// and a `String` for a formatted panic; anything else has no readable text.
 pub(crate) fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&'static str>() {
         (*s).to_string()
@@ -960,8 +938,8 @@ pub(crate) fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-/// @PLN16 G1 — handle one input while **suspended** at a breakpoint.  Step verbs
-/// resume execution (`:step`/`:s` into, `:next`/`:n` over, `:finish`/`:o` out,
+/// Handle one input while **suspended** at a breakpoint.  Step verbs resume
+/// execution (`:step`/`:s` into, `:next`/`:n` over, `:finish`/`:o` out,
 /// `:continue`/`:c` to the next breakpoint or the end); `name = <expr>` edits the
 /// live frame (scalar / text / enum / `pt.x` / `v[i]` / whole struct-or-vector);
 /// `:undo`/`:u` and `:redo`/`:r` walk this suspension's edit history; any other
@@ -992,7 +970,7 @@ fn handle_paused<W: Write>(
         println!("{v}");
         return Ok(false);
     }
-    // @PLN16 M3 — `:watch <expr>` sets a watchpoint (a scalar `pt.x` / `v[i]`); `:watch`
+    // `:watch <expr>` sets a watchpoint (a scalar `pt.x` / `v[i]`); `:watch`
     // lists; `:watch clear` clears.  Handled before the match because it takes an arg.
     if cmd == "watch" || cmd.starts_with("watch ") {
         let arg = cmd.strip_prefix("watch").unwrap_or("").trim();
@@ -1034,19 +1012,16 @@ fn handle_paused<W: Write>(
             if session.debug_undo() {
                 print_pause(session, chrome)?;
             } else if let Some((label, why)) = session.dropped_undo_here().first() {
-                // @PLN120 F — an empty stack because an edit was DROPPED is a different
-                // answer from "you made no edits", and saying the generic one here would
-                // re-lose the edit the drop notice just explained.
+                // Distinguish a dropped edit from "no edits made" so the user sees
+                // why that specific edit cannot be undone.
                 writeln!(
                     chrome,
                     "nothing to undo here — the edit to `{label}` is no longer \
                      undoable ({why})"
                 )?;
             } else {
-                // @PLN120 F.4 — ":undo" reads as time-travel, so an empty stack after
-                // plain stepping looked like a broken feature (it is correct: stepping
-                // makes no edits).  Name the boundary and point at the tool that does
-                // move the program backwards.
+                // Explain that `:undo` reverts interactive value edits, and point
+                // at `stepBack` for reverse execution.
                 writeln!(
                     chrome,
                     "no edits to undo at this pause — `:undo` reverts edits YOU made \
@@ -1076,8 +1051,7 @@ fn handle_paused<W: Write>(
             Some((name, rhs)) if session.debug_set(name, rhs) => {
                 print_pause(session, chrome)?;
             }
-            // @PLN120 A — a local the frame does not HOLD is refused, and the
-            // refusal names the reason rather than implying a typo.
+            // Refuse locals the frame does not hold with the specific reason.
             Some((name, _)) => match session.unheld_local_reason(name) {
                 Some(why) => writeln!(chrome, "can't set it: {why}")?,
                 None => writeln!(
@@ -1105,14 +1079,13 @@ fn handle_paused<W: Write>(
 }
 
 /// Print the current paused frame (function + its in-scope variables), or nothing
-/// when no longer paused.
+/// when not paused.
 fn print_pause<W: Write>(session: &ReplSession, chrome: &mut W) -> std::io::Result<()> {
     print_pause_filtered(session, chrome, false)
 }
 
 /// `print_pause`, with `all` to include the compiler's scratch variables
-/// (`:vars all`).  @PLN120 D1 — the default frame is the user's own locals; the
-/// temps are still there for compiler work, one word away.
+/// (`:vars all`).  By default only the user's own locals are shown.
 fn print_pause_filtered<W: Write>(
     session: &ReplSession,
     chrome: &mut W,
@@ -1120,7 +1093,7 @@ fn print_pause_filtered<W: Write>(
 ) -> std::io::Result<()> {
     if let Some(f) = session.paused_frame() {
         // A generic instance's literal names its template; its type says which instance
-        // (`g: Grid<integer> = Grid{…}`, @PLN165 D10).
+        // (`g: Grid<integer> = Grid{…}`).
         let shown = |n: &str, v: &str| match session
             .paused
             .as_deref()
@@ -1162,7 +1135,7 @@ fn step_and_report<W: Write>(
 ) -> std::io::Result<()> {
     let paused = session.debug_step(mode);
     print_trace(session, chrome)?;
-    // @PLN16 M3 — a watchpoint that fired during this resume is what stopped us; name it.
+    // Report any watchpoint that fired during this resume.
     if let Some(hit) = session.take_watch_hit() {
         writeln!(
             chrome,
@@ -1178,7 +1151,7 @@ fn step_and_report<W: Write>(
     Ok(())
 }
 
-/// @PLN16 rich-bp — print the tracepoint emissions from the most recent resume, one
+/// Print the tracepoint emissions from the most recent resume, one
 /// `⤳ <label> | k = v …` line per hit-batch (a tracepoint logs and the run continues).
 fn print_trace<W: Write>(session: &mut ReplSession, chrome: &mut W) -> std::io::Result<()> {
     let lines = session.take_trace_output();
@@ -1219,15 +1192,10 @@ fn parse_assign(s: &str) -> Option<(&str, &str)> {
     Some((name, rhs))
 }
 
-/// Reduce `Type::show`'s debug form to the loft-source type name: drop the
-/// `[...]` dep-tracking list, then unwrap a `ref(...)` reference wrapper
-/// (`vector<integer>["__vdb_1"]` → `vector<integer>`; `ref(P)` → `P`).  Shared by
-/// the value-snapshot capture (its cap-fn return type + `show_loft` schema
-/// lookup) and Tab completion's struct-field resolution.
-/// @PLN98 P1b — whether a base type name is an INLINE scalar (rides the call
-/// frame base, so [`State::eval_frame_reenter`] can read it straight back), as
-/// opposed to a heap value (struct / vector / collection — destination-passed,
-/// serialised via `.to_json()` instead).  `character` counts (an inline `u32`).
+/// Whether a base type name is an INLINE scalar (rides the call frame base, so
+/// [`State::eval_frame_reenter`] can read it straight back), as opposed to a
+/// heap value (struct / vector / collection — destination-passed, serialised via
+/// `.to_json()` instead).  `character` counts (an inline `u32`).
 fn is_scalar_type_name(t: &str) -> bool {
     matches!(
         t,
@@ -1235,16 +1203,16 @@ fn is_scalar_type_name(t: &str) -> bool {
     ) || t.starts_with("integer(")
 }
 
+/// Reduce `Type::show`'s debug form to the loft-source type name: drop the
+/// `[...]` dep-tracking list, then unwrap a `ref(...)` reference wrapper
+/// (`vector<integer>["__vdb_1"]` → `vector<integer>`; `ref(P)` → `P`).  Shared by
+/// the value-snapshot capture (its cap-fn return type + `show_loft` schema
+/// lookup) and Tab completion's struct-field resolution.
 fn base_type_name(show: &str) -> String {
     // A trailing `?` is part of the SOURCE name, and `Type::show` puts both of its debug
     // decorations INSIDE it — the dep list (`text["at"]?`) and the `ref(…)` wrapper
-    // (`ref(P)?`).  So the `?` has to come off first and go back on afterwards, rather
-    // than be reduced in place: splitting at `[` silently DROPPED it (a `text?` then took
-    // the non-null capture wrapper, reaching the raw `Str`-off-the-stack read @P293
-    // forbids), and the `ref(…)` unwrap failed outright against it (`ref(P)?` went to the
-    // parser as a type it cannot spell, so a nullable struct never captured at all).
-    // Both read as "the debugger declines a nullable"; only `integer?`, which carries
-    // neither decoration, came through — loft#1459.
+    // (`ref(P)?`).  Strip the `?` before removing `[...]` and `ref(...)`, then re-attach
+    // it so nullable types keep their `?` suffix (loft#1459).
     let (body, opt) = show.strip_suffix('?').map_or((show, ""), |b| (b, "?"));
     let base = body.split('[').next().unwrap_or(body);
     let base = base
@@ -1263,10 +1231,9 @@ fn float_literal(v: f64) -> String {
 }
 
 /// Render `raw` as a quoted, escaped loft `text` literal — the form the parser
-/// re-reads.  Used by the REPL.X value-snapshot to store a captured text binding
-/// as `name = "…"`.  Delegates to the shared
-/// [`state::loft_text_literal`](crate::interp::state::loft_text_literal) so the snapshot
-/// and the breakpoint frame renderer escape identically.
+/// re-reads when storing a captured text binding as `name = "…"`.  Delegates to
+/// [`state::loft_text_literal`](crate::interp::state::loft_text_literal) so the
+/// snapshot and the breakpoint frame renderer escape identically.
 fn escape_loft_text(raw: &str) -> String {
     crate::interp::state::loft_text_literal(raw)
 }
@@ -1287,10 +1254,10 @@ fn escape_loft_text(raw: &str) -> String {
 /// practice for a value the session just produced).
 ///
 /// `captured` receives the raw value the stack read consumed — the one chance to
-/// keep it, since `get_stack` pops.  @PLN14 gives it a home in the session store:
-/// arc B materializes a [`Captured::Heap`] ref, arc C boxes a
-/// [`Captured::Scalar`].  Raw, never the rendered literal: the store-resident
-/// value must be exact (a float round-tripped through its decimal form is not).
+/// keep it, since `get_stack` pops.  [`Captured::Heap`] is copied into the session
+/// store and [`Captured::Scalar`] is boxed there.  Raw, never the rendered literal:
+/// the store-resident value must be exact (a float round-tripped through its
+/// decimal form is not).
 #[expect(clippy::too_many_lines, reason = "inherited")]
 fn render_capture(
     state: &mut State,
@@ -1344,7 +1311,7 @@ fn render_capture(
                 format!("{v}f")
             })
         }
-        // @PLN17 @C73's three-state boolean: 0 and 1 are the values and every other
+        // @C73's three-state boolean: 0 and 1 are the values and every other
         // byte is the absence, which is the same split `Stores::is_null` makes (`> 1`)
         // rather than the narrower `== 255` — one home for the two to agree on.
         Type::Boolean => {
@@ -1478,9 +1445,9 @@ struct Savepoint {
     schema: (u16, u32, u64),
 }
 
-/// @PLN14 — the raw value a capture read off the stack, on its way to a home in
-/// the session store.  Split the way the store itself splits: a heap value is
-/// already a record (arc B copies it), a scalar is not (arc C boxes it).
+/// Raw value read off the stack during capture, ready to store in the session
+/// store: a heap value is already a record and is copied in; a scalar is boxed
+/// into a single-field record.
 enum Captured {
     /// A struct / vector / struct-enum: the record's root ref.
     Heap(crate::keys::DbRef),
@@ -1488,9 +1455,9 @@ enum Captured {
     Scalar(ScalarValue),
 }
 
-/// @PLN14 arc C — a scalar in the exact form it left the stack in.  Kept raw
-/// rather than as its literal so boxing is lossless (`float_literal` is a
-/// display form; round-tripping through it is not the identity).
+/// A scalar in the exact form it left the stack in.  Kept raw rather than as its
+/// literal so boxing is lossless (`float_literal` is a display form;
+/// round-tripping through it is not the identity).
 enum ScalarValue {
     Integer(i64),
     Float(f64),
@@ -1503,9 +1470,9 @@ enum ScalarValue {
     SimpleEnum(u8),
 }
 
-/// @PLN14 arc C — how a boxed scalar is read back out of the session store.
-/// Mirrors [`ScalarValue`] without the payload: the bytes live in the store, this
-/// only says how to interpret them.
+/// How a boxed scalar is read back out of the session store.  Mirrors
+/// [`ScalarValue`] without the payload: the bytes live in the store, this only
+/// says how to interpret them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarKind {
     Integer,
@@ -1531,7 +1498,7 @@ impl ScalarValue {
     }
 }
 
-/// Outcome of trying to value-snapshot a binding's RHS (REPL.X capture).
+/// Outcome of trying to value-snapshot a binding's RHS.
 enum Capture {
     /// The value was captured — store `name = <this literal>`.
     Done(String),
@@ -1556,8 +1523,8 @@ pub enum Eval {
     NeedMore,
     /// Parse error; the session is left exactly as it was before the call.
     Error(Vec<DiagEntry>),
-    /// @PLN16 G1 — the run hit a breakpoint and **suspended** (interactive
-    /// stepping is on).  The session now holds the live frame: inspect it with
+    /// The run hit a breakpoint and **suspended** (interactive stepping is on).
+    /// The session now holds the live frame: inspect it with
     /// [`ReplSession::paused_frame`], edit a value with
     /// [`ReplSession::debug_set`], and resume with [`ReplSession::debug_step`] /
     /// [`ReplSession::debug_continue`].  The observing statement finishes (and
@@ -1565,7 +1532,7 @@ pub enum Eval {
     Paused,
 }
 
-/// @PLN16 M5e — outcome of a **context-aware** REPL evaluation ([`ReplSession::repl_eval`]),
+/// Outcome of a **context-aware** REPL evaluation ([`ReplSession::repl_eval`]),
 /// for the browser REPL panel.
 #[derive(Debug)]
 pub struct ReplOutcome {
@@ -1585,7 +1552,7 @@ pub struct ReplOutcome {
     pub diagnostics: Vec<DiagEntry>,
 }
 
-/// @PLN16 M5e slice 5 — one test function's outcome, for the browser's test panel.
+/// One test function's outcome, for the browser's test panel.
 pub struct TestRun {
     /// The user function name (no `n_` prefix).
     pub name: String,
@@ -1597,7 +1564,7 @@ pub struct TestRun {
     pub line: u32,
 }
 
-/// @PLN16 M5e slice 6 — pump a child pipe into `buf` on a detached thread, line by line.
+/// Pump a child pipe into `buf` on a detached thread, line by line.
 /// Keeps the game's stdout/stderr flowing (an undrained pipe fills and stalls the child at
 /// its next print); the thread ends when the pipe closes (game exit / kill).
 fn drain_pipe<R: std::io::Read + Send + 'static>(
@@ -1631,24 +1598,24 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 pub struct ResumeStats {
     /// Saved entries that replayed cleanly.
     pub restored: usize,
-    /// Entries skipped because they no longer parse/run — a stale or corrupt
+    /// Entries skipped because they fail to parse or run — a stale or corrupt
     /// line never bricks the resume.
     pub skipped: usize,
 }
 
-/// @PLN16 rich-bp — where a breakpoint sits: a function-scoped spec (`"foo"` body
-/// start, `"foo:3"` line 3 of foo) or a `file:line` (the file-run debugger).
+/// Where a breakpoint sits: a function-scoped spec (`"foo"` body start,
+/// `"foo:3"` line 3 of foo) or a `file:line` (the file-run debugger).
 #[derive(Clone, PartialEq)]
 enum BpLocation {
     Function(String),
     File(String, u32),
 }
 
-/// @PLN16 rich-bp — a breakpoint with optional **condition** (break only when an
-/// expression over the frame holds — reuses E) and **tracepoint actions** (expressions
-/// emitted on each hit).  `stop` = pause (a breakpoint) vs continue (a tracepoint:
-/// emit the actions and run on).  This is the unit the wire protocol's `setBreakpoints`
-/// carries; the prompt sets it via `:break <loc> [if <cond>]` / `:trace <loc> <exprs>`.
+/// A breakpoint with optional **condition** (break only when an expression over
+/// the frame holds) and **tracepoint actions** (expressions emitted on each hit).
+/// `stop` = pause (a breakpoint) vs continue (a tracepoint: emit the actions and
+/// run on).  This is the unit the wire protocol's `setBreakpoints` carries; the
+/// prompt sets it via `:break <loc> [if <cond>]` / `:trace <loc> <exprs>`.
 #[derive(Clone, PartialEq)]
 struct BreakSpec {
     location: BpLocation,
@@ -1677,7 +1644,7 @@ impl BreakSpec {
     }
 }
 
-/// @PLN16 rich-bp — split a `:break` spec into its location and optional `if <cond>`
+/// Split a `:break` spec into its location and optional `if <cond>`
 /// (e.g. `foo:3 if c.n < 0` → `("foo:3", Some("c.n < 0"))`).
 fn parse_break_spec(spec: &str) -> (String, Option<String>) {
     if let Some(idx) = spec.find(" if ") {
@@ -1689,8 +1656,8 @@ fn parse_break_spec(spec: &str) -> (String, Option<String>) {
     (spec.trim().to_string(), None)
 }
 
-/// @PLN16 rich-bp — the per-offset metadata `resolve_pause` consults after a hit:
-/// rebuilt by `apply_breakpoints` keyed on the resolved bytecode offset.
+/// Per-offset metadata `resolve_pause` consults after a hit: rebuilt by
+/// `apply_breakpoints` keyed on the resolved bytecode offset.
 #[derive(Clone, Default)]
 struct BpMeta {
     condition: Option<String>,
@@ -1698,20 +1665,10 @@ struct BpMeta {
     stop: bool,
 }
 
-/// A live REPL session: stdlib + the statements entered so far.
-// The flags below (`replaying`, `stepping`, `reverse_armed`, `store_observe`) are
-// INDEPENDENT session modes, not the states of one machine: a session can be
-// replaying a saved file while stepping, with reverse armed, reading values from
-// the store.  Folding them into an enum would have to enumerate the product, so
-// the lint's suggested refactor is the worse shape here.
 /// Everything that decides which names a source can see — one value, so a session
-/// cannot be opened with a subset of it.
-///
-/// The parallel-parameter shape this replaces produced the same defect twice: a
-/// `--lib` wired into three entry points and forgotten in the fourth (@PLN120 E.1),
-/// and a `:reset` that rebuilt from `stdlib_dir` alone and dropped the libraries.
-/// Adding a field here is a compile error at every construction site, which is the
-/// property being bought.
+/// cannot be opened with a subset of it.  Adding a field here is a compile error
+/// at every construction site, keeping `--lib` and stdlib resolution in sync across
+/// session creation and `:reset`.
 #[derive(Clone, Debug, Default)]
 pub struct ResolutionContext {
     /// The `default/` standard library directory.
@@ -1730,19 +1687,25 @@ impl ResolutionContext {
         }
     }
 
-    /// Render for `--show-resolution`'s `context:` line — an empty `lib_dirs` under a
-    /// `--lib` invocation is @PLN120 E.1, visible without running the program.
+    /// Render for `--show-resolution`'s `context:` line so `stdlib` and `lib_dirs`
+    /// can be inspected without running the program.
     #[must_use]
     pub fn describe(&self) -> String {
         format!("stdlib={:?}  lib_dirs={:?}", self.stdlib_dir, self.lib_dirs)
     }
 }
 
+/// A live REPL session: stdlib + the statements entered so far.
+// The flags below (`replaying`, `stepping`, `reverse_armed`, `store_observe`) are
+// INDEPENDENT session modes, not the states of one machine: a session can be
+// replaying a saved file while stepping, with reverse armed, reading values from
+// the store.  Folding them into an enum would have to enumerate the product, so
+// the lint's suggested refactor is the worse shape here.
 #[allow(clippy::struct_excessive_bools)]
 pub struct ReplSession {
     pub(crate) parser: Parser,
-    /// @PLN120 follow-up — the resolution inputs this session was opened with, kept so
-    /// a re-open (`:reset`) restores them instead of silently degrading to stdlib-only.
+    /// Resolution inputs this session was opened with, kept so a re-open (`:reset`)
+    /// restores them in full.
     context: ResolutionContext,
     /// The standard-library directory this session was built from, kept so the test runner
     /// can spin up a **fresh** parser (stdlib + the file under test) — the clean single-parse
@@ -1761,82 +1724,76 @@ pub struct ReplSession {
     /// True only while [`resume_from`](Self::resume_from) is feeding saved
     /// inputs back in — suppresses re-recording them to the file.
     replaying: bool,
-    /// @PLN16 — every breakpoint + tracepoint (function-scoped and `file:line`), each
+    /// Active breakpoints and tracepoints (function-scoped and `file:line`), each
     /// with its optional condition / tracepoint actions.  Re-applied to the fresh
     /// `State` of every observing run by [`apply_breakpoints`](Self::apply_breakpoints).
     breakpoints: Vec<BreakSpec>,
-    /// `@PLN206 P7` — `loft debug --native`: the program's own functions run compiled too
-    /// (`native_artifact::adopt_program_for_session`), not only its libraries.
+    /// Whether `loft debug --native` is active so the program's own functions run
+    /// compiled (`native_artifact::adopt_program_for_session`), not only its libraries.
     native_program: bool,
-    /// @PLN16 rich-bp — resolved bytecode-offset → metadata for the current run, built
-    /// by `apply_breakpoints` and read by `resolve_pause` when a hit lands.
+    /// Resolved bytecode-offset → metadata for the current run, built by
+    /// `apply_breakpoints` and read by `resolve_pause` when a hit lands.
     bp_meta: std::collections::HashMap<u32, BpMeta>,
-    /// @PLN16 rich-bp — tracepoint emissions from the most recent resume, drained by the
-    /// driver (printed at the prompt, an `output` event over the wire protocol).
+    /// Tracepoint emissions from the most recent resume, drained by the driver
+    /// (printed at the prompt, an `output` event over the wire protocol).
     trace_output: Vec<String>,
-    /// @PLN120 B — breakpoint offsets whose condition could not be evaluated and has
-    /// already been reported.  The complaint is worth making once; on a hot line,
-    /// once per hit would bury the frame the user was sent to look at.
+    /// Breakpoint offsets whose condition could not be evaluated and has already
+    /// been reported once, avoiding repeated noise on a hot line.
     cond_unevaluable: std::collections::HashSet<u32>,
     /// Frames captured at breakpoints during the most recent observing run
     /// (record-and-continue mode — when `stepping` is off).
     last_hits: Vec<crate::interp::debugger::BreakHit>,
-    /// @PLN16 G1 — **interactive stepping**: when on, an observing run that
-    /// reaches a breakpoint *suspends* into the paused sub-mode (held in `paused`)
-    /// instead of recording all hits and continuing.  The interactive driver turns
-    /// it on; programmatic/piped callers that want the full hit list leave it off.
+    /// **Interactive stepping**: when on, an observing run that reaches a
+    /// breakpoint *suspends* into the paused sub-mode (held in `paused`) instead
+    /// of recording all hits and continuing.  The interactive driver turns it on;
+    /// programmatic/piped callers that want the full hit list leave it off.
     stepping: bool,
-    /// @PLN16 G1 — a run suspended at a breakpoint, held across REPL inputs so the
-    /// user can inspect the frame, edit a value, and step.  `None` unless paused.
-    /// Boxed because `State` is large and the paused case is rare.
+    /// A run suspended at a breakpoint, held across REPL inputs so the user can
+    /// inspect the frame, edit a value, and step.  `None` unless paused.  Boxed
+    /// because `State` is large and the paused case is rare.
     paused: Option<Box<State>>,
-    /// `@PLN226` — the output of the finished runs since the last [`Self::capture_take`], while
-    /// the session captures ([`Self::capture_begin`]).
+    /// Output of finished runs since the last [`Self::capture_take`], while the
+    /// session captures ([`Self::capture_begin`]).
     captured: String,
     /// The session captures its programs' output ([`Self::capture_begin`]).
     capturing: bool,
-    /// @PLN63 RX — whether reverse stepping is armed for this session.  Applied to the
-    /// paused `State` before each step (so its ring fills), so a later `step_back` can
+    /// Whether reverse stepping is armed for this session.  Applied to the paused
+    /// `State` before each step (so its ring fills), so a later `step_back` can
     /// reverse it.  Off by default (a normal debug session pays no snapshot cost).
     reverse_armed: bool,
-    /// @PLN16 M5e slice 3 — the editor's **write sandbox**: the canonical path of the one
-    /// file the browser may save back to (the `--serve` target).  `None` (e.g. `--rpc`)
-    /// rejects every `writeFile`.  Single-file for now; a workspace-root form lands with
-    /// multi-file editing.
+    /// The editor's **write sandbox**: the canonical path of the one file the
+    /// browser may save back to (the `--serve` target).  `None` (e.g. `--rpc`)
+    /// rejects every `writeFile`.
     workspace_file: Option<std::path::PathBuf>,
-    /// @PLN16 M5e slice 6 — the running **game child process** (`launchGame`), if any.
-    /// A game is a real `loft` run in its own process — its frame loop (and, once the
-    /// graphics library lands, its native window) must not block the serve loop.
+    /// The running **game child process** (`launchGame`), if any.  A game is a
+    /// real `loft` run in its own process so its frame loop and native window do
+    /// not block the serve loop.
     game: Option<GameProc>,
-    /// @PLN196 — where a game this session launched writes its world's layout
+    /// Where a game this session launched writes its world's layout
     /// (`LOFT_WORLD_LAYOUT_OUT`): [`compile`](Self::compile) checks each save against it.
     world_file: Option<std::path::PathBuf>,
-    /// @PLN14 arc A — **the session store**: one detached `Store` holding a
-    /// materialized copy of every heap-backed binding's value.  It is adopted into
-    /// each eval's throwaway `State` just long enough to materialize into, then
-    /// taken back out, so it outlives the run.  One `Store` suffices because a
-    /// materialized value is self-contained in it (see @PLN14 Step 0/1 findings).
+    /// **Session store**: one detached `Store` holding a materialized copy of
+    /// every store-resident binding's value.  Adopted into each eval's throwaway
+    /// `State` just long enough to materialize into, then taken back out so it
+    /// outlives the run.  One `Store` suffices because a materialized value is
+    /// self-contained in it.
     session_store: Option<crate::store::Store>,
-    /// @PLN14 arc A — **the binding environment**: name → where that binding's value
-    /// lives in [`session_store`](Self::session_store).
-    ///
-    /// **Write-only for now (Step 2).**  The replay model stays the source of truth;
-    /// this shadow is written on every bind and read only by
-    /// [`env_value`](Self::env_value), which is the differential oracle Step 4's
-    /// frame-seed will be checked against.
+    /// **Binding environment**: name → where that binding's value lives in
+    /// [`session_store`](Self::session_store).  Written on every bind and read by
+    /// [`env_value`](Self::env_value) and [`env_display`](Self::env_display).
     env: std::collections::HashMap<String, SessionValue>,
-    /// @PLN14 arc E — **the flip**: when on, observing a store-resident binding
-    /// reads the session store instead of replaying the accumulated body.  ON by
-    /// default since Step 8; `LOFT_NO_STORE_OBSERVE` opts out, and
-    /// [`set_store_observe`](Self::set_store_observe) overrides it for a test.
+    /// When on, observing a store-resident binding reads the session store instead
+    /// of replaying the accumulated body.  On by default; `LOFT_NO_STORE_OBSERVE`
+    /// opts out, and [`set_store_observe`](Self::set_store_observe) overrides it
+    /// for a test.
     store_observe: bool,
-    /// @PLN14 arc B — the value the most recent capture materialized, waiting to be
-    /// filed under the bound name by [`eval`](Self::eval).  `capture_typed` cannot
-    /// name it (only the caller knows the binding name), so it parks it here.
+    /// Value the most recent capture materialized, waiting to be filed under the
+    /// bound name by [`eval`](Self::eval).  `capture_typed` parks it here because
+    /// only the caller knows the binding name.
     pending_materialized: Option<SessionValue>,
 }
 
-/// @PLN14 arc A — one binding's home in the session store.
+/// One binding's home in the session store.
 ///
 /// Deliberately holds **no `store_nr`**: the session store is adopted at whatever
 /// slot is free in each eval's `State`, so the slot is not a stable identity.  A
@@ -1854,21 +1811,21 @@ struct SessionValue {
     shape: SessionShape,
 }
 
-/// @PLN14 — how a session-store entry is interpreted on read-back.
+/// How a session-store entry is interpreted on read-back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionShape {
     /// A record the schema can walk — rendered by `show_loft` with `type_name`'s
-    /// type id (arc B).
+    /// type id.
     Heap,
-    /// A scalar boxed into a 1-field record (arc C).
+    /// A scalar boxed into a 1-field record.
     Scalar(ScalarKind),
     /// A `text` binding stored as the single-element `vector<text>` that
-    /// `capture_binding` builds to dodge @P293.  The characters ARE store-resident
-    /// (the vector copied them in); only the wrapper has to be undone on read.
+    /// `capture_binding` builds so its bytes live in the store across frame
+    /// teardown; the wrapper is undone on read.
     TextInVector,
 }
 
-/// @PLN16 M5e slice 6 — a launched game: the child process + its drained output.
+/// A launched game: the child process + its drained output.
 /// stdout/stderr are pumped by detached threads into one shared buffer (a pipe left
 /// undrained would fill and stall the game at its next print).
 struct GameProc {
@@ -1879,14 +1836,8 @@ struct GameProc {
     readers: Vec<std::thread::JoinHandle<()>>,
 }
 
-/// @PLN14 arc D — one binding's frame-seed result, as the differential Step 4 is
-/// gated on.
-///
-/// `replayed` is what the slot held *before* seeding — the value the body replay
-/// put there, i.e. the model still known to be correct.  `seeded` is what it holds
-/// *after* the store-resident value was written in.  Step 4's whole safety
-/// argument is that these two are equal for every binding: the new path is checked
-/// against the old one rather than trusted.
+/// One binding's frame-seed differential result (`replayed` slot value before
+/// seeding vs `seeded` slot value after writing the store-resident value in).
 #[derive(Debug, Clone)]
 pub struct SeedReport {
     pub name: String,
@@ -1898,13 +1849,8 @@ impl ReplSession {
     /// Open a session from its full [`ResolutionContext`] — the constructor to use.
     ///
     /// Every input that decides which names a source can see travels as one value, so
-    /// a session cannot be built with a subset of them.  That shape is the fix for a
-    /// defect this repo hit twice: `--lib` was threaded into three entry points and
-    /// forgotten in the fourth (@PLN120 E.1, reported by a consumer as *"the debugger
-    /// does not work on real programs"*), and `:reset` rebuilt a live session from
-    /// `stdlib_dir` alone, silently dropping the libraries it had.  With one value a
-    /// new resolution input is a compile error at every site instead of a silent
-    /// degradation at one.
+    /// a session cannot be built with a subset of them or lose its `--lib` paths on
+    /// `:reset`.
     ///
     /// # Errors
     /// Returns the I/O error if the stdlib directory cannot be read.
@@ -1980,21 +1926,6 @@ impl ReplSession {
         })
     }
 
-    /// Load and wire the native cdylibs of every `#native` package the session has
-    /// parsed.  **Call this after `byte_code` on any State that will RUN user
-    /// code** — `byte_code` registers native STUBS, and a stub that is never wired
-    /// panics with *"native function not loaded"* the moment it is called.
-    ///
-    /// @PLN120 E3b: the CLI run path and `loft test` did this; the REPL's own
-    /// execute path did not, so the debugger died on the first call that crossed
-    /// into native code — `use web; sleep_ms(5)` — while the same file ran fine
-    /// under `--interpret`. Importing the package was harmless; calling the part
-    /// of it that is native was not, which is why it looked like a package problem.
-    /// A state that can RUN this session's code: compiled, with the native functions of every
-    /// library the session has `use`d wired in.  The one way the session builds one, because
-    /// a path that compiled without wiring ran `x = rand(0, 9)` into "native function
-    /// `n_rand` not loaded" while `println("{rand(0, 9)}")` one input earlier worked — the
-    /// statement path wired, the binding-snapshot path did not.
     /// Capture the output of the programs this session runs, for `output` events (`--rpc`,
     /// `serve`), instead of writing stdout.  The capture is the session's own: every state it
     /// builds captures (`Stores::output`, [`Self::new_state`]), and hands what it printed back
@@ -2047,6 +1978,9 @@ impl ReplSession {
         }
     }
 
+    /// Build a compiled `State` with all `#native` and shared-store library bridges wired
+    /// in so every run path (statement eval, binding snapshot, debugger) can call native
+    /// library functions.
     fn runnable_state(&mut self) -> State {
         let mut state = self.new_state(self.parser.database.clone());
         compile::byte_code(&mut state, &mut self.parser.data);
@@ -2054,17 +1988,20 @@ impl ReplSession {
         state
     }
 
+    /// Load and wire the native cdylibs of every `#native` package the session has
+    /// parsed.  Must run after `byte_code` on any `State` that executes user code so
+    /// native stubs registered during codegen are replaced by live symbols.
     fn wire_natives(&self, state: &mut State) {
         let pending = self.parser.pending_native_libs.clone();
         crate::interp::extensions::load_all(state, pending);
         crate::interp::extensions::wire_native_fns(state, &self.parser.data);
-        // The bridges of the compiled library units the session adopted (`@PLN206 P7a`).
+        // Wire the bridges of compiled library units adopted by the session.
         crate::interp::extensions::wire_shared_native_fns(state, &self.parser.data);
     }
 
     /// Build a session over an existing `parser` already loaded with a program's
-    /// definitions — used by the @PLN16 debugger to evaluate at a paused frame with
-    /// the program's types + functions in scope.  The accumulated body starts
+    /// definitions — so the debugger can evaluate at a paused frame with the
+    /// program's types and functions in scope.  The accumulated body starts
     /// empty; persistence is off.
     #[must_use]
     pub fn from_parser(mut parser: Parser) -> Self {
@@ -2105,15 +2042,13 @@ impl ReplSession {
         }
     }
 
-    /// Seed this session with a paused frame's variables (a @PLN16
-    /// [`BreakHit`](crate::interp::debugger::BreakHit)): each captured
+    /// Seed this session with a paused frame's variables
+    /// ([`BreakHit`](crate::interp::debugger::BreakHit)): each captured
     /// `(name, own-format literal)` becomes a binding `name = <literal>`, so
     /// expressions evaluated afterwards run against the frame's live values — the
-    /// **REPL-at-frame** bridge.  It reuses the literal each value already renders
-    /// to, so it needs no store-resident environment (exact value-for-value seeding
-    /// with frame mutation is the @PLN14 upgrade).  Returns the number of variables
-    /// bound; a value whose type isn't in scope (seeding a struct on a stdlib-only
-    /// session) is skipped, not fatal.
+    /// **REPL-at-frame** bridge.  Reuses the rendered literal of each value.
+    /// Returns the number of variables bound; a value whose type isn't in scope
+    /// (seeding a struct on a stdlib-only session) is skipped, not fatal.
     pub fn seed_frame(&mut self, hit: &crate::interp::debugger::BreakHit) -> usize {
         let mut bound = 0;
         for (name, literal) in hit.held_locals() {
@@ -2124,16 +2059,14 @@ impl ReplSession {
         bound
     }
 
-    /// Evaluate a boolean `condition` against a captured frame — the @PLN16 E
-    /// **conditional / test breakpoint** primitive.  Seeds the frame (D1) then
+    /// Evaluate a boolean `condition` against a captured frame — the
+    /// **conditional / test breakpoint** primitive.  Seeds the frame then
     /// `assert`s the condition: returns `true` iff it holds, so a caller keeps only
     /// the hits where it does ("break when `i > 3`") or where an invariant is
     /// violated ("break when `!(balance >= 0)`").  The session is mutated
     /// (re-seeded each call — a rebind, safe for one breakpoint's same-shaped
     /// frames), so build it with [`from_parser`](Self::from_parser) so heap values'
-    /// types are in scope.  This filters *recorded* hits post-run; skipping the
-    /// capture in-loop (so a non-matching breakpoint never even pauses) would need
-    /// the condition pre-compiled against the frame — a later refinement.
+    /// types are in scope.
     pub fn frame_holds(
         &mut self,
         hit: &crate::interp::debugger::BreakHit,
@@ -2149,8 +2082,8 @@ impl ReplSession {
     /// The current value of `expr` in this session, rendered as an own-format loft
     /// literal (`"99"`, `"Point{x:3,y:4}"`) — or `None` if it doesn't evaluate.
     /// Reuses the value-snapshot capture, so it covers every type the REPL renders.
-    /// The @PLN16 debugger uses it to read a value the user edited at a breakpoint
-    /// (`n = 99`) before writing it back into the live frame.
+    /// Used by the debugger to read a value edited at a breakpoint (`n = 99`)
+    /// before writing it back into the live frame.
     pub fn value_of(&mut self, expr: &str) -> Option<String> {
         self.value_of_fmt(expr, false)
     }
@@ -2167,9 +2100,9 @@ impl ReplSession {
     /// those fall through to [`capture_binding`] — scalars render as raw JSON there,
     /// a bare vector has no `.to_json()` and yields `None` (eval its elements instead).
     fn value_of_fmt(&mut self, expr: &str, json: bool) -> Option<String> {
-        // @PLN14 arc E — the own-format read (`value_of`) is answered from the
-        // session store too.  `json` keeps the existing path: the store read
-        // renders own-format, and the wire protocol wants JSON.
+        // Answer the own-format read (`value_of`) from the session store when
+        // available.  `json` keeps the evaluation path because the store read
+        // renders own-format while the wire protocol expects JSON.
         if !json
             && self.store_observe
             && let Some(name) = self.store_resident_name(expr)
@@ -2241,10 +2174,10 @@ impl ReplSession {
         });
     }
 
-    /// @PLN16 rich-bp — set a **tracepoint** (`:trace <loc> <expr>, <expr>`): on each
-    /// hit, evaluate the comma-separated expressions, emit them, and **continue** (no
-    /// pause) — a non-interactive log of values at a point.  `<loc>` is function-scoped
-    /// like `:break`.
+    /// Set a **tracepoint** (`:trace <loc> <expr>, <expr>`): on each hit, evaluate
+    /// the comma-separated expressions, emit them, and **continue** (no pause) — a
+    /// non-interactive log of values at a point.  `<loc>` is function-scoped like
+    /// `:break`.
     pub fn add_tracepoint(&mut self, spec: &str) {
         let Some((loc, rest)) = spec.trim().split_once(char::is_whitespace) else {
             return; // need both a location and at least one expression
@@ -2272,9 +2205,9 @@ impl ReplSession {
         }
     }
 
-    /// @PLN16 M5a — load a program's definitions from `src` (parsed under `filename`,
-    /// so the file-run debugger can address it by `file:line`) into this session, on
-    /// top of the stdlib already loaded.  On a parse error the session is rolled back
+    /// Load a program's definitions from `src` (parsed under `filename`, so the
+    /// file-run debugger can address it by `file:line`) into this session, on top
+    /// of the stdlib already loaded.  On a parse error the session is rolled back
     /// and the diagnostics returned.
     ///
     /// # Errors
@@ -2291,7 +2224,7 @@ impl ReplSession {
         Ok(())
     }
 
-    /// @PLN16 M5a — read a `.loft` file and load its definitions
+    /// Read a `.loft` file and load its definitions
     /// ([`load_program_str`](Self::load_program_str)).  The outer `Result` is the file
     /// read; the inner is the parse — split so the caller can word each failure.
     ///
@@ -2309,8 +2242,8 @@ impl ReplSession {
         self.parser = Parser::open_program(&self.stdlib_dir, &lib_dirs)?;
         self.parser.flag_lib_dirs = flag_lib_dirs;
         let loaded = self.load_program_str(&src, path);
-        // `@PLN206 P7a` — the libraries run compiled, as in a plain run; a routine the
-        // debugger wants runs interpreted (`Debugger::wants`).
+        // Libraries run compiled, as in a plain run; a routine the debugger wants
+        // runs interpreted (`Debugger::wants`).
         if loaded.is_ok() {
             let entry = crate::file_access::plain_canonical(std::path::Path::new(path));
             crate::native_artifact::adopt_for_session(
@@ -2331,14 +2264,14 @@ impl ReplSession {
         Ok(loaded)
     }
 
-    /// `@PLN206 P7` — run the program's own functions compiled under the debugger
+    /// Run the program's own functions compiled under the debugger
     /// (`loft debug --native`), from the next [`load_program`](Self::load_program) on.
     pub fn set_native_program(&mut self, on: bool) {
         self.native_program = on;
     }
 
-    /// @PLN16 M5e slice 2 — **check** `path` and return ALL its diagnostics (errors AND
-    /// warnings), leaving the session unchanged.  Unlike [`load_program`](Self::load_program)
+    /// **Check** `path` and return ALL its diagnostics (errors AND warnings),
+    /// leaving the session unchanged.  Unlike [`load_program`](Self::load_program)
     /// — which keeps the program on success and surfaces only *error*-level diagnostics —
     /// this always rolls back: a pure compiler-console feed, callable repeatedly (each edit,
     /// before/after a `launch`) without duplicating definitions.
@@ -2366,9 +2299,9 @@ impl ReplSession {
         (crate::platform::pid_alive(pid) != Some(false)).then(|| layout.to_string())
     }
 
-    /// @PLN16 M5e slice 5 — run every test in `path` and return a structured outcome per
-    /// test, for the browser's test panel.  A "test" is a zero-parameter user function
-    /// defined in `path` itself — the same discovery `loft --tests` uses (stdlib, library,
+    /// Run every test in `path` and return a structured outcome per test, for the
+    /// browser's test panel.  A "test" is a zero-parameter user function defined in
+    /// `path` itself — the same discovery `loft --tests` uses (stdlib, library,
     /// generator, and lambda functions are skipped).  Each runs in a **fresh** `State` (a
     /// clone of the parsed program), so one test can't pollute the next, and a panic or a
     /// typed runtime fault in one test is caught and reported, not fatal to the rest.  This
@@ -2519,7 +2452,7 @@ impl ReplSession {
         Ok(out)
     }
 
-    /// @PLN16 M5e slice 5 — run the **package suite**: the `loft test` semantics, in-session.
+    /// Run the **package suite**: the `loft test` semantics, in-session.
     /// Walks up from `start` (the served file) to the nearest `loft.toml`, mirrors the CLI's
     /// package setup — the manifest `entry`'s `src/` dir joins the import path, plus the
     /// package's **parent** dir when it has dependencies (so sibling packages resolve) — and
@@ -2592,17 +2525,17 @@ impl ReplSession {
         Ok(out)
     }
 
-    /// @PLN16 M5e slice 3 — set the **write sandbox**: the one file the editor may save
-    /// back to (the `--serve` target), stored canonical.  An unreadable path leaves the
-    /// sandbox `None`, so every [`write_file`](Self::write_file) is then refused.
+    /// Set the **write sandbox**: the one file the editor may save back to (the
+    /// `--serve` target), stored canonical.  An unreadable path leaves the sandbox
+    /// `None`, so every [`write_file`](Self::write_file) is then refused.
     pub fn set_workspace_file(&mut self, path: &str) {
         self.workspace_file = crate::file_access::try_plain_canonical(std::path::Path::new(path));
     }
 
-    /// @PLN16 M5e slice 3 — save the editor's `content` to `path`, **only** if `path`
-    /// canonicalises to the sandboxed workspace file ([`set_workspace_file`]).  Any other
-    /// path — or no sandbox set — is refused, so the browser can never write outside the
-    /// one file it opened.
+    /// Save the editor's `content` to `path`, **only** if `path` canonicalises to
+    /// the sandboxed workspace file ([`set_workspace_file`]).  Any other path — or
+    /// no sandbox set — is refused, so the browser can never write outside the one
+    /// file it opened.
     ///
     /// # Errors
     /// `Err` with a message when no sandbox is set, the target is outside it, or the write
@@ -2621,13 +2554,13 @@ impl ReplSession {
         }
     }
 
-    /// @PLN16 M5e slice 6 — launch `file` as a **game**: a real `loft` run in its own child
-    /// process (with the session's `--lib` dirs), so its frame loop — and, once the graphics
-    /// library lands on this branch, its native window — never blocks the serve loop.
-    /// stdout/stderr are drained into a buffer the poll-based [`game_status`](Self::game_status)
-    /// hands back in chunks.  The binary is this process's own executable (`loft debug --serve`
-    /// IS the loft binary); `LOFT_BIN` overrides it for tests, whose `current_exe` is the test
-    /// harness.  One game at a time: launching over a live game is refused (stop it first).
+    /// Launch `file` as a **game**: a real `loft` run in its own child process (with
+    /// the session's `--lib` dirs) so its frame loop and native window do not block
+    /// the serve loop.  stdout/stderr are drained into a buffer the poll-based
+    /// [`game_status`](Self::game_status) hands back in chunks.  The binary is this
+    /// process's own executable (`loft debug --serve` IS the loft binary); `LOFT_BIN`
+    /// overrides it for tests, whose `current_exe` is the test harness.  One game at a
+    /// time: launching over a live game is refused (stop it first).
     ///
     /// # Errors
     /// A message when a game is already running or the spawn fails.
@@ -2649,27 +2582,23 @@ impl ReplSession {
         for d in &self.parser.lib_dirs {
             spawn = spawn.arg("--lib").arg(d);
         }
-        // @PLN18 02 (the 6b wire-up): an IDE-launched game is live-editable
-        // by default — the child's file watcher reacts to every IDE save and
-        // hot-swaps the edited fn (tier 0); its `live-reload:` stderr lines
-        // are the structured feedback.  LOFT_LIVE_RELOAD=0 opts out.
-        // HELD: a save never changes the running game by itself — the
-        // edit is read and its warnings reviewed first, and the editor's Apply makes it active
-        // (`D!:apply`), because a warning does not stop a program.
+        // An IDE-launched game is live-editable by default (`hold` mode): edits are
+        // read and their warnings reviewed first, and the editor's Apply (`D!:apply`)
+        // activates the hot-swapped function.  `live-reload:` stderr lines carry the
+        // structured feedback; `LOFT_LIVE_RELOAD=0` opts out.
         if std::env::var_os("LOFT_LIVE_RELOAD").is_none() {
             spawn = spawn.env("LOFT_LIVE_RELOAD", "hold");
         }
-        // @PLN196 — the game writes its world's layout here, so each save is checked against
+        // The game writes its world's layout here, so each save is checked against
         // the world the next build has to carry.
         let world_file = crate::platform::scratch_dir()
             .join(format!("loft_serve_world_{}.dschema", std::process::id()));
         let _ = crate::file_access::remove_file(&world_file);
         spawn = spawn.env("LOFT_WORLD_LAYOUT_OUT", &world_file);
         self.world_file = Some(world_file);
-        // @PLN18 08-S7 editor support — an IDE-launched game is DEBUGGABLE by
-        // default: the D!: control channel answers on the game's port
-        // (loopback-only) and a compiled game keeps the parked interpreter
-        // for breakpoint flips.  Opt out with =0 (the LIVE_RELOAD pattern).
+        // An IDE-launched game is debuggable by default: the `D!:` control channel
+        // answers on the game's loopback port and a compiled game keeps the parked
+        // interpreter for breakpoint flips.  `LOFT_DEBUG_CONTROL=0` opts out.
         if std::env::var_os("LOFT_DEBUG_CONTROL").is_none() {
             spawn = spawn.env("LOFT_DEBUG_CONTROL", "1");
         }
@@ -2756,7 +2685,7 @@ impl ReplSession {
         ))
     }
 
-    /// @PLN16 M5a — set a `file:line` breakpoint for the file-run debugger.  Stored and
+    /// Set a `file:line` breakpoint for the file-run debugger.  Stored and
     /// re-applied to each observing run's fresh `State` via
     /// `State::set_breakpoint_file_line`.
     pub fn add_file_breakpoint(&mut self, file: &str, line: u32) {
@@ -2768,9 +2697,9 @@ impl ReplSession {
         });
     }
 
-    /// @PLN16 phase 2 — the wire protocol's `setBreakpoints` unit: a `file:line`
-    /// breakpoint with an optional condition (break only when it holds) and tracepoint
-    /// actions (`stop:false` → log the expressions and continue).
+    /// Wire protocol's `setBreakpoints` unit: a `file:line` breakpoint with an
+    /// optional condition (break only when it holds) and tracepoint actions
+    /// (`stop:false` → log the expressions and continue).
     pub fn add_file_breakpoint_rich(
         &mut self,
         file: &str,
@@ -2787,16 +2716,15 @@ impl ReplSession {
         });
     }
 
-    /// @PLN16 phase 2 — run `input` as an observing statement (the RPC `run` request),
-    /// returning whether it suspended at a breakpoint (vs ran to completion).
+    /// Run `input` as an observing statement (the RPC `run` request), returning
+    /// whether it suspended at a breakpoint (vs ran to completion).
     pub fn eval_observe(&mut self, input: &str) -> bool {
         let _ = self.eval(input);
         self.is_debugging()
     }
 
-    /// @PLN16 M5a — the breakable source lines in `file` of the loaded program (compiles
-    /// it), for the file-run debugger's "no breakable op on line N — try one of these"
-    /// hint.
+    /// Breakable source lines in `file` of the loaded program (compiles it), for
+    /// the file-run debugger's "no breakable op on line N — try one of these" hint.
     #[must_use]
     pub fn breakable_lines_in_file(&mut self, file: &str) -> Vec<u32> {
         crate::scopes::check(&mut self.parser.data, &mut self.parser.database);
@@ -2805,7 +2733,7 @@ impl ReplSession {
         state.breakable_lines_in_file(file, &self.parser.data)
     }
 
-    /// @PLN16 M5a — whether the session defines a function `name` (user or stdlib).
+    /// Whether the session defines a function `name` (user or stdlib).
     #[must_use]
     pub fn defines_function(&self, name: &str) -> bool {
         self.parser.data.def_nr(&format!("n_{name}")) < self.parser.data.definitions()
@@ -2829,9 +2757,9 @@ impl ReplSession {
         &self.last_hits
     }
 
-    /// @PLN16 G1 — turn **interactive stepping** on or off.  When on, an observing
-    /// run that reaches a breakpoint *suspends* into the paused sub-mode (rather
-    /// than recording every hit and continuing): inspect with
+    /// Turn **interactive stepping** on or off.  When on, an observing run that
+    /// reaches a breakpoint *suspends* into the paused sub-mode (rather than
+    /// recording every hit and continuing): inspect with
     /// [`paused_frame`](Self::paused_frame), edit with [`debug_set`](Self::debug_set),
     /// resume with [`debug_step`](Self::debug_step) / [`debug_continue`](Self::debug_continue).
     /// The interactive REPL driver enables it; programmatic callers that want the
@@ -2856,7 +2784,7 @@ impl ReplSession {
 
     /// The full runtime call stack at the current suspension (innermost frame first), each
     /// frame carrying its function, source line, and live locals — the multi-frame
-    /// `stackTrace` source (@PLN63 SF).  Empty when not paused.
+    /// `stackTrace` source.  Empty when not paused.
     #[must_use]
     pub fn paused_stack(&self) -> Vec<crate::interp::debugger::BreakHit> {
         self.paused
@@ -2872,15 +2800,13 @@ impl ReplSession {
         self.paused.as_deref().and_then(State::paused_line)
     }
 
-    /// Edit scalar local `name` in the **live** paused frame to the value of `rhs`
-    /// (the user types `n = 99`, `f = 2.0`, `b = !b` at the paused prompt), then
-    /// refresh the frame view.  `rhs` is **evaluated against the frame** first (so
-    /// it may be any expression — `n + 1`, `!b` — not just a literal), then written
-    /// type-directed by the local's declared type.  Returns `false` when not paused,
-    /// `rhs` doesn't evaluate, `name` isn't a local, the value's type doesn't match
-    /// the local, or the local is text / heap (those need the store-resident
-    /// write-back, not yet built).  The edit is picked up when the run resumes — the
-    /// @PLN16 F edit-and-continue, driven from the REPL.
+    /// Edit local `name` in the **live** paused frame to the value of `rhs`
+    /// (`n = 99`, `f = 2.0`, `b = !b`, `pt.x = 1`, `v[0] = 2`), then refresh the
+    /// frame view.  `rhs` is **evaluated against the frame** first (so it may be
+    /// any expression, not just a literal), then written type-directed by the
+    /// local's declared type.  Returns `false` when not paused, `rhs` doesn't
+    /// evaluate, `name` isn't a local, or the value's type doesn't match.  The
+    /// edit takes effect when the run resumes.
     pub fn debug_set(&mut self, name: &str, rhs: &str) -> bool {
         // A bare `null` has no type to evaluate at, and it is the own-format literal the frame
         // view prints for an absent value — so it is written as it is, and the local's own
@@ -2896,7 +2822,7 @@ impl ReplSession {
         if self.paused.is_none() {
             return false;
         }
-        // @PLN16 M2 — arm the per-edit undo journal; the frame-write sites record their
+        // Arm the per-edit undo journal; the frame-write sites record their
         // before/after bytes into it, and a successful edit commits it to the undo stack.
         if let Some(state) = self.paused.as_deref_mut() {
             state.begin_edit_journal();
@@ -2937,7 +2863,7 @@ impl ReplSession {
         } else {
             // Inline scalar / text / simple-enum edits in place; a heap local
             // (struct / vector / struct-enum) needs the value **materialised** in the
-            // live store and the slot repointed at it (@PLN16 M1a).
+            // live store and the slot repointed at it.
             let inplace = match self.paused.as_deref_mut() {
                 Some(state) => state.set_frame_literal(name, &lit, &self.parser.data),
                 None => return false,
@@ -2958,9 +2884,8 @@ impl ReplSession {
         };
         if let Some(state) = self.paused.as_deref_mut() {
             if ok {
-                // Push the recorded edit onto the undo stack; refresh the frame view.
-                // `name` labels the entry, so a drop notice at a later pause can say
-                // WHICH edit is no longer undoable.
+                // Push the recorded edit onto the undo stack and refresh the frame
+                // view; `name` labels the entry for any later drop notice.
                 state.commit_edit_journal(name, &self.parser.data);
                 state.refresh_paused_frame(&self.parser.data);
             } else {
@@ -2970,9 +2895,9 @@ impl ReplSession {
         ok
     }
 
-    /// @PLN16 M2 — undo the last interactive edit at this suspension (reverts its
-    /// journal) and refresh the frame view.  `false` when there is nothing to undo or
-    /// no pause.  The undone edit is then available via [`debug_redo`](Self::debug_redo).
+    /// Undo the last interactive edit at this suspension (reverts its journal)
+    /// and refresh the frame view.  `false` when there is nothing to undo or no
+    /// pause.  The undone edit is then available via [`debug_redo`](Self::debug_redo).
     pub fn debug_undo(&mut self) -> bool {
         let Some(state) = self.paused.as_deref_mut() else {
             return false;
@@ -2984,8 +2909,8 @@ impl ReplSession {
         ok
     }
 
-    /// @PLN16 M2 — redo the last undone edit (re-applies its journal) and refresh the
-    /// frame view.  `false` when there is nothing to redo or no pause.
+    /// Redo the last undone edit (re-applies its journal) and refresh the frame
+    /// view.  `false` when there is nothing to redo or no pause.
     pub fn debug_redo(&mut self) -> bool {
         let Some(state) = self.paused.as_deref_mut() else {
             return false;
@@ -2997,8 +2922,8 @@ impl ReplSession {
         ok
     }
 
-    /// @PLN16 M3 — set a **watchpoint** on the scalar heap region named by `expr`
-    /// (`pt.x`, `v[i]`) at the current pause: a resumed run pauses when a later write
+    /// Set a **watchpoint** on the scalar heap region named by `expr` (`pt.x`,
+    /// `v[i]`) at the current pause: a resumed run pauses when a later write
     /// changes it.  `false` when not paused or the expression isn't a watchable region.
     pub fn add_watchpoint(&mut self, expr: &str) -> bool {
         self.paused
@@ -3006,7 +2931,7 @@ impl ReplSession {
             .is_some_and(|s| s.add_watchpoint(expr, &self.parser.data))
     }
 
-    /// @PLN16 M3 — the active watchpoint labels (`:watch` list).
+    /// Active watchpoint labels (`:watch` list).
     #[must_use]
     pub fn watchpoints(&self) -> Vec<String> {
         self.paused
@@ -3014,22 +2939,22 @@ impl ReplSession {
             .map_or_else(Vec::new, State::watchpoint_labels)
     }
 
-    /// @PLN16 M3 — remove all watchpoints.
+    /// Remove all watchpoints.
     pub fn clear_watchpoints(&mut self) {
         if let Some(s) = self.paused.as_deref_mut() {
             s.clear_watchpoints();
         }
     }
 
-    /// @PLN16 M3 — the watchpoint that fired during the most recent resume (label +
-    /// old → new), taken so the driver reports it once.
+    /// Watchpoint that fired during the most recent resume (label + old → new),
+    /// taken so the driver reports it once.
     #[must_use]
     pub fn take_watch_hit(&mut self) -> Option<crate::interp::debugger::WatchHit> {
         self.paused.as_deref_mut().and_then(State::take_watch_hit)
     }
 
-    /// @PLN16 M1a — the loft-source type name of a **heap** frame local at the current
-    /// pause (struct / vector / struct-enum / collection — a `DbRef` slot), or `None`
+    /// Loft-source type name of a **heap** frame local at the current pause
+    /// (struct / vector / struct-enum / collection — a `DbRef` slot), or `None`
     /// when not paused or the local is inline / unknown.  Routes the whole-value edit.
     fn frame_heap_type(&self, name: &str) -> Option<String> {
         self.paused
@@ -3037,8 +2962,8 @@ impl ReplSession {
             .frame_heap_type(name, &self.parser.data)
     }
 
-    /// @PLN16 M1a — build the self-contained own-format heap literal `lit` (loft type
-    /// `ty`) into the live paused stores and return its root `DbRef`.  The constructor
+    /// Build the self-contained own-format heap literal `lit` (loft type `ty`)
+    /// into the live paused stores and return its root `DbRef`.  The constructor
     /// runs on a **throwaway build `State`** whose store high-water is raised above the
     /// live stores' ([`Stores::raise_floor`](crate::database::Stores::raise_floor)), so
     /// every value-store it claims sits on a slot FREE in the live store; those stores
@@ -3105,12 +3030,11 @@ impl ReplSession {
         if !self.resume_continue_with(mode) {
             return false;
         }
-        // @PLN16 rich-bp — honour the condition / tracepoint of whatever we stopped at.
+        // Honour the condition / tracepoint of whatever we stopped at.
         self.resolve_pause();
-        // @PLN120 F — an edit that stopped being undoable says so, once, on the same
-        // channel as arc B's diagnostics (so the interactive prompt prints it AND the
-        // RPC surface emits it as an `output` event, from one place).  A correct edit
-        // disappearing wordlessly is the failure this arc closes.
+        // Report any edit whose undo entry was invalidated, once, through
+        // `trace_output` so both the interactive prompt and the RPC `output`
+        // stream receive it.
         let dropped = self
             .paused
             .as_deref()
@@ -3132,7 +3056,7 @@ impl ReplSession {
         let Some(state) = self.paused.as_deref_mut() else {
             return false;
         };
-        // @PLN63 RX — keep the running frame's reverse ring armed per the session pref, so a
+        // Keep the running frame's reverse ring armed per the session pref, so a
         // forward step checkpoints its pre-step state (a no-op cost when reverse is off).
         state.set_reverse(armed);
         let still = state.debug_step(mode, &self.parser.data);
@@ -3142,7 +3066,7 @@ impl ReplSession {
         still
     }
 
-    /// @PLN63 RX — arm (or disarm) reverse stepping for this session.  Stored as a pref and
+    /// Arm (or disarm) reverse stepping for this session.  Stored as a pref and
     /// applied to the live paused frame + every subsequent step, so [`debug_step_back`] can
     /// reverse them.  Off by default (a normal debug session pays no snapshot cost).
     pub fn set_reverse(&mut self, on: bool) {
@@ -3152,7 +3076,7 @@ impl ReplSession {
         }
     }
 
-    /// @PLN63 RX — step **backward** one step: restore the most recent checkpoint (heap +
+    /// Step **backward** one step: restore the most recent checkpoint (heap +
     /// registers) so the paused frame returns to the state before the last forward step.
     /// Returns `false` at the ring floor (nothing earlier retained); the frame stays paused
     /// and unchanged either way.
@@ -3164,8 +3088,8 @@ impl ReplSession {
         }
     }
 
-    /// @PLN16 rich-bp — after a pause, honour the breakpoint's facets: a conditional
-    /// break whose condition is false auto-resumes; a tracepoint evaluates its actions
+    /// After a pause, honour the breakpoint's facets: a conditional break whose
+    /// condition is false auto-resumes; a tracepoint evaluates its actions
     /// (collected into `trace_output`) and auto-resumes; loop until a real stop or the
     /// run finishes.  Leaves `self.paused` reflecting the outcome.
     fn resolve_pause(&mut self) {
@@ -3180,14 +3104,11 @@ impl ReplSession {
             let Some(meta) = self.bp_meta.get(&off).cloned() else {
                 return; // a plain breakpoint with no metadata: stop
             };
-            // Conditional break — THREE outcomes, not two (@PLN120 B).  `debug_eval`
-            // returns `None` when the condition cannot be evaluated at this frame (a
-            // typo, or a name that is not in scope here).  Treating that as "false"
-            // is what made a breakpoint report `verified: true` at setBreakpoints and
-            // then never fire, with nothing said: the client was promised a
-            // breakpoint that could not exist.  Say so — once, because a hot line
-            // would bury the frame — and STOP, so a user who typo'd a condition
-            // lands at the line instead of reading a warning they may never see.
+            // Conditional break — three outcomes: true (stop), false (continue),
+            // or `None` when the condition cannot be evaluated at this frame (a
+            // typo, or a name not in scope here).  On `None`, emit a one-time
+            // diagnostic and stop rather than treating it as false so a broken
+            // condition never fails to fire without notice.
             if let Some(cond) = &meta.condition {
                 let cond = cond.clone();
                 match self.debug_eval(&cond).as_deref() {
@@ -3224,7 +3145,7 @@ impl ReplSession {
         }
     }
 
-    /// @PLN120 F — the undo entries the current pause dropped, `(label, reason)`.
+    /// Undo entries the current pause dropped, `(label, reason)`.
     #[must_use]
     pub fn dropped_undo_here(&self) -> Vec<(String, String)> {
         self.paused
@@ -3233,8 +3154,8 @@ impl ReplSession {
             .unwrap_or_default()
     }
 
-    /// @PLN16 rich-bp — drain the tracepoint emissions from the most recent resume (the
-    /// driver prints them; the wire protocol sends them as `output` events).
+    /// Drain the tracepoint emissions from the most recent resume (the driver
+    /// prints them; the wire protocol sends them as `output` events).
     #[must_use]
     pub fn take_trace_output(&mut self) -> Vec<String> {
         std::mem::take(&mut self.trace_output)
@@ -3264,11 +3185,10 @@ impl ReplSession {
         self.debug_eval_fmt(expr, false)
     }
 
-    /// @PLN120 A — why a bare local name that IS in the paused frame still cannot be
-    /// read or written: the frame does not hold its value.  `None` when the name is
-    /// not a frame local, or is one the frame holds (so the failure has another
-    /// cause).  A `<reused by …>` local is readable one line earlier, and saying so
-    /// is the difference between a diagnosis and "couldn't evaluate".
+    /// Explain why a bare local name declared in the paused function cannot be
+    /// read or written at the current line (out of scope, unset, or slot reused).
+    /// Returns `None` when `expr` is not a local name or is currently held by the
+    /// frame (so any failure has another cause).
     #[must_use]
     pub fn unheld_local_reason(&self, expr: &str) -> Option<String> {
         let name = expr.trim();
@@ -3287,10 +3207,8 @@ impl ReplSession {
             // Held: the failure has another cause, so the caller's generic message is
             // the right one.
             crate::interp::state::LocalState::Held => None,
-            // @PLN120 A follow-up — a name that IS a local of this function but is not
-            // in scope on this line used to get the same "couldn't evaluate" as a typo,
-            // which is what made the consumer read a working debugger as broken (their
-            // case: the loop iterator, read while stopped on the `for` line).
+            // Declared in this function (e.g. a loop iterator read while stopped on
+            // the `for` header) rather than an unknown identifier.
             crate::interp::state::LocalState::OutOfScope => Some(format!(
                 "`{name}` is a local of this function but is not in scope at this line \
                  — break inside the block that declares it"
@@ -3307,18 +3225,18 @@ impl ReplSession {
         }
     }
 
-    /// @PLN16 phase 2 — evaluate `expr` against the paused frame and render the result
-    /// as **JSON** — the form the wire protocol's `eval` reply carries.  A bare heap
-    /// local is read live and serialised with `show_json` (**D2**); a computed
-    /// struct/enum goes through `.to_json()`; scalars are raw JSON literals.  `None`
-    /// when not paused or it doesn't evaluate.
+    /// Evaluate `expr` against the paused frame and render the result as **JSON**
+    /// — the form the wire protocol's `eval` reply carries.  A bare heap local is
+    /// read live and serialised with `show_json`; a computed struct/enum goes
+    /// through `.to_json()`; scalars are raw JSON literals.  `None` when not
+    /// paused or it doesn't evaluate.
     pub fn debug_eval_json(&mut self, expr: &str) -> Option<String> {
         self.debug_eval_fmt(expr, true)
     }
 
-    /// @PLN16 M5e — the REPL panel's **context-aware** evaluation. When paused at a
-    /// breakpoint it evaluates against the **live frame** (D1/D2, `debug_eval`); otherwise
-    /// against the **session top level** (the normal `eval` — defines, bindings, statements,
+    /// REPL panel's **context-aware** evaluation.  When paused at a breakpoint it
+    /// evaluates against the **live frame** (`debug_eval`); otherwise against the
+    /// **session top level** (the normal `eval` — defines, bindings, statements,
     /// expressions). Incomplete input returns `more` (the multi-line continuation, which is
     /// **non-mutating** — the session is unchanged, so the buffer stays freely editable). A
     /// top-level expression's value is printed to the output sink (the transport drains it
@@ -3363,16 +3281,14 @@ impl ReplSession {
         }
     }
 
-    /// @PLN98 P1b — the invariant-honouring live-frame eval.  When `expr`
-    /// references a keyed-collection (`hash`/`sorted`/`index`) paused-frame local
-    /// — which the reconstruct path can't text-seed (it renders non-reparseable)
-    /// — bind that local as a typed argument of a synthetic eval fn and pass its
-    /// **live `DbRef`** into a `reenter_ret` over the paused State
-    /// ([`State::eval_frame_reenter`]), reading the collection where it lives.
-    /// Other referenced locals (scalars / vectors / structs reparse fine) stay in
-    /// the seed prefix.  Returns `None` when no keyed local is referenced — so the
-    /// caller's text-seed path still handles every previously-working expression
-    /// (`2 + 2`, a struct via `.to_json()`, a bare heap read) unchanged.
+    /// Live-frame evaluation for expressions referencing a keyed-collection
+    /// (`hash`/`sorted`/`index`) paused-frame local, whose rendered form cannot be
+    /// re-parsed by the text-seed path.  Binds that local as a typed argument of a
+    /// synthetic eval fn and passes its **live `DbRef`** into a `reenter_ret` over
+    /// the paused State ([`State::eval_frame_reenter`]), reading the collection in
+    /// place.  Other referenced locals (scalars / vectors / structs) stay in the
+    /// seed prefix.  Returns `None` when no keyed local is referenced so the
+    /// caller's text-seed path handles the expression.
     fn eval_frame_expr(&mut self, expr: &str, json: bool) -> Option<String> {
         let idents = expr_idents(expr);
         // Split the referenced live locals into keyed collections (the live-arg
@@ -3448,20 +3364,12 @@ impl ReplSession {
         // opened this branch to end: the branch was right and unreachable.
         let ret_bare = ret.strip_suffix('?').unwrap_or(ret.as_str()).to_string();
         if nullable && is_scalar_type_name(&ret_bare) && !(json && ret_bare == "character") {
-            // TWO re-entries, both on the plain-scalar path above, because that is the only
-            // shape measured to survive a frame teardown.  The single-wrapper form this branch
-            // used to carry — bind `__ev`, then yield `"null"` or `"{__ev?}"` — returns a text
-            // INTERPOLATED in the wrapper's own frame, and unlike the heap branch's
-            // `.to_json()` that is not a call-returned-owned text: it is the raw `Str`-off-the
-            // -stack read @P293 forbids, and it SIGSEGVs on re-entry.  The branch was
-            // unreachable when it was written (`base_type_name` re-attaches the `?`, which
-            // `is_scalar_type_name` rejects), so nothing had ever run it.
-            //
-            // Ask presence first, then the value: a `boolean` and then the bare scalar, each
-            // the shape the first branch already proves safe.  The cost is that `expr` is
-            // evaluated twice, so this is confined to a CALL-FREE expression — a projection or
-            // a subscript, which is what a paused frame is asked about.  Anything with a call
-            // keeps the old graceful decline rather than running a side effect twice.
+            // Use TWO plain-scalar re-entries — first presence (`boolean`), then the
+            // unwrapped scalar — rather than returning an interpolated text from a
+            // single wrapper, because reading a wrapper-local `Str` off a torn-down
+            // frame accesses freed memory.  Evaluating `expr` twice is confined to
+            // call-free expressions (projections and subscripts) so side effects never
+            // run twice.
             if !expr.contains('(') {
                 let absent = self.eval_frame_build_run(
                     &sig,
@@ -3512,10 +3420,9 @@ impl ReplSession {
         // A **heap** result (struct / vector / struct-enum) can't be returned via
         // `reenter_ret` — it is destination-passed, so the frame base still holds
         // the first arg.  Serialise it in-fn with `.to_json()` — a
-        // call-returned-owned text that survives the frame teardown (@P293-safe) —
-        // and return the raw JSON.  A type with no `.to_json()` (a bare `text`
-        // field, an odd result) fails the compile → `None` → the text-seed path
-        // renders it (its previous graceful `null` for a keyed reference).
+        // call-returned-owned text that survives frame teardown — and return the
+        // raw JSON.  A type with no `.to_json()` (a bare `text` field, an odd
+        // result) fails to compile → `None` → the text-seed path handles it.
         self.eval_frame_build_run(
             &sig,
             &seed,
@@ -3526,8 +3433,8 @@ impl ReplSession {
         )
     }
 
-    /// @PLN98 P1b — infer the loft type of `expr` evaluated with the keyed-arg
-    /// signature `sig` and seed prefix `seed` in scope (a paused-frame-aware
+    /// Infer the loft type of `expr` evaluated with the keyed-arg signature `sig`
+    /// and seed prefix `seed` in scope (a paused-frame-aware
     /// [`infer_type`](Self::infer_type)): compile `fn _(sig) { seed __t = (expr); }`
     /// and read `__t`'s type.  The throwaway def is rolled back.  `None` when the
     /// wrapper doesn't type-check.
@@ -3558,13 +3465,13 @@ impl ReplSession {
         result
     }
 
-    /// @PLN98 P1b — build `fn _(sig) -> ret_ty { seed (expr) }`, compile it, and
-    /// evaluate it over the paused frame via [`State::eval_frame_reenter`], the
-    /// keyed args (`arg_names`) bound to the paused frame's live `DbRef`s.  The
-    /// synthetic def is **kept** (not rolled back): its bytecode was appended into
-    /// the paused State, and a rollback would desync `fn_positions` from `data`
-    /// (it stays an unused throwaway).  `None` when the wrapper fails to compile
-    /// or the return type is unsupported.
+    /// Build `fn _(sig) -> ret_ty { seed (expr) }`, compile it, and evaluate it
+    /// over the paused frame via [`State::eval_frame_reenter`], binding the keyed
+    /// args (`arg_names`) to the paused frame's live `DbRef`s.  The synthetic def
+    /// is **kept** (not rolled back): its bytecode was appended into the paused
+    /// State, and a rollback would desync `fn_positions` from `data` (it stays an
+    /// unused throwaway).  `None` when the wrapper fails to compile or the return
+    /// type is unsupported.
     fn eval_frame_build_run(
         &mut self,
         sig: &str,
@@ -3598,16 +3505,10 @@ impl ReplSession {
         state.eval_frame_reenter(&mut self.parser.data, d, arg_names, &ret_type, json)
     }
 
-    /// Run one frame-eval attempt, catching a panic so the session survives — and
-    /// **reporting** the panic's message instead of discarding it.
-    ///
-    /// The two eval attempts used to be `catch_unwind(…).unwrap_or(None)`, so a compiler
-    /// invariant tripping inside them degraded to a bare "couldn't evaluate": exactly
-    /// the swallowed-payload defect @PLN120 E.3 fixed for the abandon path, still live
-    /// here.  It hid a real one — the @PLN120 E.4 rollback guard fires inside this call,
-    /// and its message never reached the surface.  The report rides `trace_output`, so
-    /// the interactive prompt prints it and the RPC surface emits it as an `output`
-    /// event, from one place.
+    /// Run one frame-eval attempt, catching any panic so the session survives and
+    /// routing the panic message to `trace_output` so both the interactive prompt
+    /// and the RPC `output` stream report internal compiler or runtime assertions
+    /// instead of collapsing them into "couldn't evaluate".
     fn eval_or_report_panic<F>(&mut self, attempt: F) -> Option<String>
     where
         F: FnOnce(&mut Self) -> Option<String>,
@@ -3624,14 +3525,12 @@ impl ReplSession {
     }
 
     fn debug_eval_fmt(&mut self, expr: &str, json: bool) -> Option<String> {
-        // @PLN16 D2 — a bare local that holds a heap value (struct / vector / collection)
-        // is read **live, in place**: render its actual `DbRef` from the paused store
-        // rather than reconstructing it from a rendered literal on a clone. That is both
-        // correct (a bare `vector` faults when returned from the reconstruct-eval capture
-        // fn) and *trustworthy* — it shows what is in the store, not a copy of it, which
-        // matters when the value being inspected is the suspect in a store-lifetime bug.
-        // A non-bare expression (a path, an index, any computed form) falls through to the
-        // reconstruct path below, which handles scalars + struct-via-`.to_json()`.
+        // Read a bare heap local (struct / vector / collection) **live, in place**:
+        // render its actual `DbRef` from the paused store rather than reconstructing
+        // it from a rendered literal on a clone.  That avoids faulting on bare
+        // `vector` returns from a synthetic capture fn and inspects what is actually
+        // in the store rather than a copy.  Non-bare expressions (paths, indices,
+        // computed forms) fall through to live-frame or text-seed evaluation below.
         let trimmed = expr.trim();
         let is_bare_ident = trimmed
             .chars()
@@ -3644,13 +3543,11 @@ impl ReplSession {
         {
             return Some(v);
         }
-        // @PLN98 P1b — an expression that REFERENCES a keyed-collection local
-        // (`hash`/`sorted`/`index`) can't be text-seeded (those render
-        // non-reparseable), so evaluate it live over the paused frame instead of
-        // through the reconstruct clone.  `None` when no keyed local is
-        // referenced → the text-seed path below still handles everything else.
-        // Guarded by the same `catch_unwind` as the reconstruct path so a codegen
-        // fault in the live-frame compile can't abandon the debug session.
+        // Evaluate expressions referencing a keyed-collection local (`hash`/`sorted`/
+        // `index`) live over the paused frame because keyed collections do not render
+        // to reparseable loft source.  `None` when no keyed local is referenced,
+        // falling through to the text-seed path below.  Guarded by `catch_unwind` so
+        // a codegen fault cannot abandon the debug session.
         let live = self.eval_or_report_panic(|s| s.eval_frame_expr(expr, json));
         if let Some(v) = live {
             return Some(v);
@@ -3658,12 +3555,10 @@ impl ReplSession {
         let prefix = {
             let state = self.paused.as_deref()?;
             let frame = state.paused_frame()?;
-            // @PLN98 P1 — seed ONLY the locals the expression actually NAMES. Seeding every frame
-            // local (as before) let ONE local whose captured literal is not loft source poison the
-            // WHOLE reconstruct parse — the F1 bug: `2 + 2` returned null merely because the frame
-            // HELD a vector, because that vector's compiler backing `__vdb_1` renders the un-reparseable
-            // `main_vector<integer>{vector:[1,2,3]}`. Restricting to referenced identifiers means an
-            // unrelated heap/keyed local can never break an expression that does not use it.
+            // Seed ONLY the locals `expr` actually names so an unreferenced frame
+            // local whose captured form is not reparseable loft source (such as a
+            // compiler backing store `__vdb_1` or a keyed collection) cannot break
+            // unrelated expressions.
             let idents = expr_idents(expr);
             let mut p = String::new();
             for (name, lit) in frame.held_locals() {
@@ -3679,7 +3574,7 @@ impl ReplSession {
                 // syntax, and annotating those would turn a rendering difference into a
                 // compile error.
                 // A generic instance's literal names its TEMPLATE (`Box{v:7}` for a `Box<u8>`),
-                // so it carries its type no more than `null` does (@PLN165 D10).
+                // so it needs an explicit type annotation just like `null`.
                 let ty = if lit == "null" {
                     state.frame_local_source_type(name, &self.parser.data)
                 } else {
@@ -3690,12 +3585,10 @@ impl ReplSession {
                     p.push_str(&ty);
                 }
                 p.push_str(" = ");
-                // Seed a HEAP local from the LIVE store, UNBOUNDED (the render path-A
-                // `eval_frame_heap` trusts for a bare ident) rather than the captured BOUNDED display
-                // literal (`[1,…,8,...]`), whose truncation tokens do not reparse for a large vector.
-                // Scalars (heap read → None) fall back to the captured literal. A REFERENCED value
-                // whose unbounded render is still not reparseable (keyed collections) stays the
-                // live-frame eval follow-up (P1b) — but it no longer poisons unrelated expressions.
+                // Seed a HEAP local from the LIVE store, UNBOUNDED, rather than the
+                // captured bounded display literal (`[1,…,8,...]`), whose truncation
+                // tokens do not reparse for a large vector.  Scalars (`None` from the
+                // heap read) use the captured literal.
                 match state.eval_frame_heap(name, false, &self.parser.data) {
                     Some(full) => p.push_str(&full),
                     None => p.push_str(lit),
@@ -3710,8 +3603,8 @@ impl ReplSession {
         result
     }
 
-    /// Abandon a paused debug session, dropping the held state — used to recover the
-    /// REPL after a debug operation panics.  The breakpoints stay set.
+    /// Abandon a paused debug session, dropping the held state so the REPL can
+    /// recover after a debug operation panics.  Breakpoints stay set.
     pub fn abort_debug(&mut self) {
         self.drop_paused();
     }
@@ -3741,8 +3634,8 @@ impl ReplSession {
                     state.set_breakpoint_file_line(file, *line, &self.parser.data)
                 }
             };
-            // @PLN16 rich-bp — record offset → (condition, actions, stop) so the pause
-            // resolver can honour a conditional break / tracepoint at this offset.
+            // Record offset → (condition, actions, stop) so the pause resolver can
+            // honour a conditional break or tracepoint at this offset.
             if let Some(off) = offset {
                 metas.push((
                     off,
@@ -3793,8 +3686,8 @@ impl ReplSession {
 
     /// Replay a saved session from `path` to rebuild state, before persistence
     /// is enabled.  Each NUL-separated entry is fed back through
-    /// [`eval`](Self::eval) with recording suppressed; an entry that no longer
-    /// parses (or panics) is skipped, never aborting the resume.  A missing file
+    /// [`eval`](Self::eval) with recording suppressed; an entry that fails to
+    /// parse (or panics) is skipped, never aborting the resume.  A missing file
     /// is an empty session.  Returns how many entries were restored vs skipped.
     pub fn resume_from(&mut self, path: &Path) -> ResumeStats {
         let mut stats = ResumeStats::default();
@@ -3870,9 +3763,9 @@ impl ReplSession {
             return Eval::Ran;
         }
         if let Some((var, declared)) = Self::binding_parts(input) {
-            // REPL.X value-snapshot — run the RHS once, capture the value, and
-            // store the binding as a literal (`name = 42`) so re-running `body`
-            // on every later observe does NOT repeat a side effect.
+            // Value-snapshot: run the RHS once, capture the value, and store the
+            // binding as a literal (`name = 42`) so re-running `body` on a later
+            // input does not repeat a side effect.
             let rhs = input.split_once('=').map_or("", |(_, r)| r.trim());
             // A declared type is the RHS's type: the capture runs it as that type.
             let captured = declared.as_ref().map_or_else(
@@ -3918,15 +3811,11 @@ impl ReplSession {
         // statement (`assert`, `print`) the temp binds to void and this fails to
         // compile — fall back to running the input plain so its side effects
         // still happen.
-        // @PLN14 arc E — THE FLIP: a bare name with a store-resident value is
-        // answered from the session store.  No generation is compiled and the
-        // accumulated body does not re-run, so a side effect in any earlier
-        // binding cannot repeat here and the observe cost stops growing with the
-        // session.  Not gated on `stepping`: answering from the store runs no
-        // code, so there is no breakpoint for stepping to catch — and the
-        // interactive driver turns stepping ON by default, which would otherwise
-        // disable the flip in exactly the session it is meant for.  Only an
-        // active pause is excluded (those inputs belong to the paused sub-mode).
+        // Answer a bare name with a store-resident value directly from the session
+        // store: no generation is compiled and the accumulated body does not
+        // re-run, avoiding repeated side effects and keeping observe cost O(1).
+        // Not gated on `stepping`: answering from the store executes no code, so
+        // only an active pause is excluded.
         if self.store_observe
             && self.paused.is_none()
             && let Some(name) = self.store_resident_name(input)
@@ -3971,27 +3860,18 @@ impl ReplSession {
         }
     }
 
-    /// @PLN16 M5e — map diagnostics from a **wrapped** REPL generation back to the user's
+    /// Map diagnostics from a **wrapped** REPL generation back to the user's
     /// INPUT lines.  An expression / binding is evaluated inside `fn replmain_N() { <body>
     /// <input> }` (a synthetic header line + the replayed session `body` prepended), so the
     /// engine's diagnostic line is offset by that prefix; subtract it so an error points at
     /// the line the user actually typed.  Only the wrapped paths call this — a top-level
     /// **definition** is parsed directly (no wrapper), so its lines are already input-relative.
-    /// (The *column* and a def-body line can still sit on the next token — a separate parser
-    /// position issue, not this offset.)  `<repl>`-only and clamped, so an underflow leaves
-    /// the line at 1 rather than wrapping.
+    /// `<repl>`-only and clamped, so an underflow leaves the line at 1 rather than wrapping.
     ///
-    /// A diagnostic at or below `prefix` is about the wrapper header or the **replayed
-    /// session body** — machinery the user did not type this turn — and the clamp above
-    /// would park it on their line 1 as if they had.  That produced the FU.3 cascade: one
-    /// typo answered with `Unknown function prnt` *and* `Variable x is never read` about
-    /// an earlier, correct binding, at a column inside the failing line.  So a prelude
-    /// **non-error is dropped**: the success path shows no warnings at all (this is the
-    /// only route by which any warning reaches the user), so surfacing the replay's
-    /// warnings only on failure was noise, and false noise at that — `x` *was* read, by
-    /// the input that failed to compile.  A prelude **error is kept**, imprecise line and
-    /// all: swallowing it would leave the REPL rejecting input while saying nothing, and a
-    /// bad position beats silence.
+    /// For diagnostics at or below `prefix` (inside the synthetic header or replayed
+    /// session body): non-errors are dropped so warnings from earlier bindings do not
+    /// surface when the current input fails to compile, while errors are kept so a
+    /// compilation failure is never silent.
     fn map_input_lines(&self, diags: Vec<DiagEntry>) -> Vec<DiagEntry> {
         let prefix = 1 + self.body.matches('\n').count() as u32;
         diags
@@ -4034,15 +3914,15 @@ impl ReplSession {
         if execute {
             // scopes::check assigns slots + does lifetime analysis (the real
             // pipeline runs it between parse and byte_code; without it locals get
-            // no slot and execution underflows).  A fresh State per input
-            // sidesteps the @P381 CONST_STORE re-lock and isolates a runtime
+            // no slot and execution underflows).  A fresh State per input avoids
+            // re-locking `CONST_STORE` on a reused State and isolates any runtime
             // panic to the throwaway clone.
             crate::scopes::check(&mut self.parser.data, &mut self.parser.database);
             let mut state = self.runnable_state();
-            // @PLN16 G1 — apply the session's breakpoints to this run.  In stepping
-            // mode a hit *suspends* execution; otherwise it records-and-continues.
-            // Only on a real observing run (`debug`), not the value-render re-runs
-            // (`:vars`, snapshot validation).
+            // Apply the session's breakpoints to this run.  In stepping mode a hit
+            // *suspends* execution; otherwise it records-and-continues.  Only on a
+            // real observing run (`debug`), not value-render re-runs (`:vars`,
+            // snapshot validation).
             if debug && !self.breakpoints.is_empty() {
                 self.apply_breakpoints(&mut state);
             }
@@ -4062,9 +3942,8 @@ impl ReplSession {
                 // the observing wrapper's `println` fires when the run is resumed
                 // to completion.  Return early; the run is not yet finished.
                 self.paused = Some(Box::new(state));
-                // @PLN16 rich-bp — a conditional break may not really stop here, and a
-                // tracepoint emits + continues; resolve before handing back to the caller
-                // (which checks `is_debugging()` to decide Paused vs Ran).
+                // Resolve conditional breakpoints and tracepoints before returning
+                // so `is_debugging()` reflects whether execution actually stopped.
                 self.resolve_pause();
                 return Ok(());
             }
@@ -4319,9 +4198,9 @@ impl ReplSession {
         Some(Ok(value))
     }
 
-    /// REPL.X value-snapshot — run a binding's RHS **once**, capture its value,
-    /// and render it as an own-format loft literal so the binding can be stored
-    /// as `name = <literal>` (side-effect-free on every later re-run of `body`).
+    /// Value-snapshot a binding's RHS: run it **once**, capture its value, and
+    /// render it as an own-format loft literal so the binding can be stored as
+    /// `name = <literal>` (side-effect-free on every later re-run of `body`).
     /// Returns a [`Capture`]: `Done(literal)` to store the snapshot, `Failed` if
     /// the RHS faulted (surface the error, store nothing), or `Skip` if it is not
     /// capturable (fall back to storing the RHS as source).
@@ -4335,10 +4214,10 @@ impl ReplSession {
     /// `DbRef`-backed heap values (struct, vector, struct-enum) rendered by
     /// `show_loft` on the returned `DbRef`.
     ///
-    /// **Text is the exception (@P293):** reading a text return off the entry stack
-    /// double-frees when the value borrows a local `String` the fn frees on teardown,
-    /// so a text RHS is captured via a store-resident single-element `vector<text>`
-    /// wrap (the heap path) and unwrapped — never returned bare.
+    /// **Text is wrapped in `vector<text>`:** reading a raw text return off the
+    /// entry stack accesses freed memory when the value borrows a local `String`
+    /// the fn frees on teardown, so a text RHS is captured via a store-resident
+    /// single-element `vector<text?>` (the heap path) and unwrapped.
     ///
     /// A binding whose RHS isn't a simple `<name> = <expr>`, or whose value's type
     /// name doesn't resolve, falls back to storing the RHS as source (re-run).
@@ -4351,24 +4230,13 @@ impl ReplSession {
             return Capture::Skip;
         };
         let ty = base_type_name(&ty_show);
-        // @P293 — a **text** value can't be captured by returning it from a synthetic
-        // entry fn and reading the `Str` off the stack: if the value borrows a local
-        // `String` the fn frees on teardown (a bare var read, a `+` concat, an
-        // interpolation, a `text[self]` borrow), the read sees freed memory and the
-        // buffer double-frees.  A *call*-returned-owned or const-backed text happens
-        // to survive, but the borrowed cases abort the process.  Wrap text in a
-        // single-element vector instead: building the vector **copies** the bytes into
-        // store-resident memory that outlives the teardown (a `DbRef`, captured by the
-        // working heap path), then unwrap the `["…"]` back to the bare text literal.
-        // The explicit `vector<text>` element type coerces a borrowed/work text
-        // (`text["__work_N"]`, e.g. a concat) to a plain owned element.
-        // The hazard @P293 names is the raw TEXT read, and a `text?` is read exactly like
-        // a `text` (`Optional(τ)` shares τ's layout) — so the wrapper has to cover both
-        // spellings or the nullable one reaches the very `Str`-off-the-stack read the
-        // wrapper exists to prevent.  It was unreachable only while `render_capture`
-        // declined every nullable outright (loft#1459).  The wrapper keeps the `?` on the
-        // ELEMENT type: `vector<text>` would take the null through (N-Store)'s warning and
-        // emit a diagnostic into the session for a value the user only asked to look at.
+        // Returning a `text` or `text?` directly from a synthetic entry fn and
+        // reading `Str` off the stack is unsound when the value borrows a local
+        // `String` freed on teardown (`+` concat, interpolation, `text[self]`
+        // borrow).  Wrap in a single-element `vector<text?>` instead: building the
+        // vector copies the bytes into store-resident memory that outlives teardown
+        // (`DbRef` heap path), and keeping `?` on the element type preserves null
+        // without triggering a store-null warning (loft#1459).
         if ty.strip_suffix('?').unwrap_or(&ty) == "text" {
             // A `text?` needs the same wrapper and a nullable ELEMENT, so the absence
             // survives the round trip (`vector<text>` would take it through (N-Store) and
@@ -4391,13 +4259,9 @@ impl ReplSession {
                     .map_or(Capture::Skip, |inner| Capture::Done(inner.to_string())),
                 other => other,
             };
-            // @PLN14 arc C — the wrapper above materialized a `vector<text>`, but
-            // the BINDING is a `text`.  Left as-is the env would report `["hi"]`
-            // for `t = "hi"`, so retag it: the characters are already store-
-            // resident inside that vector, and the read side unwraps the single
-            // element back to a bare text literal.  (Capturing the text directly
-            // instead is exactly what @P293 forbids — a borrowed text read off the
-            // stack aborts the process.)
+            // Retag the materialized `vector<text?>` wrapper as `TextInVector` so
+            // reading the binding back from the session store unwraps the single
+            // element to a bare text value rather than reporting `["hi"]`.
             if let Some(v) = self.pending_materialized.as_mut() {
                 v.shape = SessionShape::TextInVector;
             }
@@ -4454,11 +4318,8 @@ impl ReplSession {
         }
         let mut captured = None;
         let lit = render_capture(&mut state, &ret_ty, &schema_name, json, &mut captured);
-        // @PLN14 arcs B + C — SHADOW WRITE: give the value its own home in the
-        // session store, whatever its shape.  Nothing reads it yet (the replay
-        // literal below is still the source of truth), so this cannot change
-        // behaviour; it is the differential oracle Step 4's frame-seed gets
-        // checked against.
+        // Store the captured value in the session store (copying heap records or
+        // boxing scalars) so observing reads can serve it directly.
         self.pending_materialized = None;
         match captured {
             Some(Captured::Heap(root)) => self.materialize_into_session(&mut state, root, ty),
@@ -4507,9 +4368,9 @@ impl ReplSession {
         );
     }
 
-    /// @PLN14 arc B — copy `root` into the session store and park the resulting
-    /// location in [`pending_materialized`](Self::pending_materialized) for
-    /// [`eval`](Self::eval) to file under the bound name.
+    /// Copy `root` into the session store and park the resulting location in
+    /// [`pending_materialized`](Self::pending_materialized) for [`eval`](Self::eval)
+    /// to file under the bound name.
     ///
     /// The session store is adopted into this run's `State` only for the copy, then
     /// taken straight back out, so it survives the throwaway `State`.  The slot it
@@ -4538,15 +4399,11 @@ impl ReplSession {
         }
     }
 
-    /// @PLN14 arc C — **scalars at rest**: box `v` into a 1-field record in the
-    /// session store, so a scalar binding has a store-resident home exactly like a
-    /// heap one.  That uniformity is the point: Step 4's frame-seed reads every
-    /// prior name from the store along ONE path rather than branching on whether
-    /// the value happened to be inline.
+    /// Box scalar `v` into a 1-field record in the session store so scalar bindings
+    /// share the same store-resident representation as heap bindings.
     ///
-    /// The bytes are written raw (never via the display literal), so the value
-    /// read back is bit-identical — the reason Q2 keeps own-format out of the
-    /// session path.
+    /// Bytes are written raw (never via the display literal) so reading the value
+    /// back is bit-identical.
     fn box_scalar_into_session(&mut self, state: &mut State, v: &ScalarValue, type_name: &str) {
         let slot = self.session_slot(state);
         let store = &mut state.database.allocations[slot as usize];
@@ -4590,7 +4447,7 @@ impl ReplSession {
         });
     }
 
-    /// @PLN14 arc G — release a session-store entry whose name has been re-bound.
+    /// Release a session-store entry whose name has been re-bound.
     ///
     /// `n = n + 1` in a REPL replaces the env entry, and without this the old
     /// record stays claimed forever — a long session's store would grow with
@@ -4632,9 +4489,9 @@ impl ReplSession {
         self.session_store = Some(state.database.take_store(slot));
     }
 
-    /// @PLN14 arc A — the session store's slot in `state`, adopting the carried
-    /// store or creating one on the session's first binding.  The caller must take
-    /// it back out (`take_store`) before `state` is dropped.
+    /// Session store's slot in `state`, adopting the carried store or creating one
+    /// on the session's first binding.  The caller must take it back out
+    /// (`take_store`) before `state` is dropped.
     fn session_slot(&mut self, state: &mut State) -> u16 {
         match self.session_store.take() {
             Some(store) => state.database.adopt_store(store),
@@ -4648,14 +4505,9 @@ impl ReplSession {
         }
     }
 
-    /// @PLN14 arc A — read a binding back **from the session store** (not from the
-    /// replayed body), rendered own-format.  `None` when the name has no
-    /// store-resident value (an unbound name, or a bind the snapshot path
-    /// declined).
-    ///
-    /// This is the shadow's read side: Steps 2–3 use it purely as the differential
-    /// oracle (`env value == replayed value`); Step 5 is where observing switches
-    /// over to it and the body replay goes away.
+    /// Read a binding back **from the session store** (not from the replayed body),
+    /// rendered own-format.  `None` when the name has no store-resident value (an
+    /// unbound name, or a bind the snapshot path declined).
     pub fn env_value(&mut self, name: &str) -> Option<String> {
         let entry = self.env.get(name)?.clone();
         let store = self.session_store.take()?;
@@ -4726,9 +4578,8 @@ impl ReplSession {
                 let mut s = String::new();
                 state.database.show_loft(&mut s, db, tp);
                 if entry.shape == SessionShape::TextInVector {
-                    // Stored as the single-element `vector<text>` the @P293
-                    // work-around builds; unwrap it back to the bare text literal,
-                    // exactly as `capture_binding` unwraps the rendered one.
+                    // Stored as a single-element `vector<text?>`; unwrap it back to
+                    // the bare text literal, matching `capture_binding`.
                     return s
                         .strip_prefix('[')
                         .and_then(|x| x.strip_suffix(']'))
@@ -4739,19 +4590,11 @@ impl ReplSession {
         }
     }
 
-    /// @PLN14 arc D — **the frame-seed**: load prior names from the session store
-    /// into their slots in the currently paused frame, and report the
-    /// before/after differential per binding.
-    ///
-    /// This is the step where a prior-name reference *can* read from the store
-    /// instead of from a replayed literal. It is deliberately NOT wired into the
-    /// normal eval path yet: Step 4 proves the mechanism against the still-running
-    /// replay, and Step 5 is where observing switches over and the replay goes
-    /// away. Nothing calls this during an ordinary session, so it cannot change
-    /// behaviour.
+    /// Load prior names from the session store into their slots in the currently
+    /// paused frame, and report the before/after differential per binding.
     ///
     /// Only locals that are BOTH in the env and live in the frame are seeded;
-    /// anything else is left alone. Returns one entry per seeded binding, or an
+    /// anything else is left alone.  Returns one entry per seeded binding, or an
     /// empty vector when not paused.
     ///
     /// # Panics
@@ -4876,9 +4719,8 @@ impl ReplSession {
                 true
             }
             SessionShape::Scalar(kind) => Self::seed_scalar_slot(state, src, dest, kind),
-            // The wrapper is an implementation detail of the @P293 work-around, not
-            // a shape a frame slot ever has; seeding it would need the unwrapped
-            // text, which arc C stores inside the vector.  Left to Step 5.
+            // `TextInVector` wraps a text binding inside a single-element vector,
+            // which does not match a raw text frame slot's layout.
             SessionShape::TextInVector => false,
         }
     }
@@ -4936,31 +4778,27 @@ impl ReplSession {
                     .store_mut(dest)
                     .addr_mut::<u8>(dest.rec, dest.pos) = v;
             }
-            // Text needs the owned-`String` / borrowed-`Str` distinction the edit
-            // path makes (`set_frame_literal`); not part of Step 4's slice.
+            // Text requires the owned-`String` / borrowed-`Str` handling used by
+            // `set_frame_literal`, so direct byte seeding skips it.
             ScalarKind::Text => return false,
         }
         true
     }
 
-    /// @PLN14 arc E — turn store-backed observing on or off for this session.
+    /// Turn store-backed observing on or off for this session.
     pub fn set_store_observe(&mut self, on: bool) {
         self.store_observe = on;
     }
 
-    /// @PLN14 arc E — whether observing currently reads the session store.
+    /// Whether observing currently reads the session store.
     #[must_use]
     pub fn store_observe(&self) -> bool {
         self.store_observe
     }
 
     /// How many generations this session has compiled — i.e. how many times the
-    /// accumulated body has been replayed.
-    ///
-    /// This is the instrument Step 5 is measured with: the flip's whole point is
-    /// that observing a store-resident binding no longer advances this counter,
-    /// which is a direct proof that the body did not re-run (rather than an
-    /// indirect one via timing).
+    /// accumulated body has been replayed.  Observing a store-resident binding
+    /// reads directly from the session store without advancing this counter.
     #[must_use]
     pub fn generations(&self) -> u32 {
         self.counter
@@ -4984,12 +4822,10 @@ impl ReplSession {
         Some(name.to_string())
     }
 
-    /// @PLN14 arc E — a binding's value read from the session store and rendered
-    /// the way loft **displays** it (`hi`, `{x:7,y:9}`, `3`), which is what the
-    /// echo and `:vars` print — as opposed to [`env_value`](Self::env_value)'s
-    /// own-format literal (`"hi"`, `P{x:7,y:9}`, `3.0`), which is what `value_of`
-    /// returns.  The two renderings genuinely differ, so the flip needs both or it
-    /// would change what a session prints.
+    /// Read a binding's value from the session store and render it the way loft
+    /// **displays** it (`hi`, `{x:7,y:9}`, `3`) — matching echo and `:vars` — as
+    /// opposed to [`env_value`](Self::env_value)'s own-format literal (`"hi"`,
+    /// `P{x:7,y:9}`, `3.0`) returned by `value_of`.
     pub fn env_display(&mut self, name: &str) -> Option<String> {
         let entry = self.env.get(name)?.clone();
         let store = self.session_store.take()?;
@@ -5047,13 +4883,11 @@ impl ReplSession {
                     Some(state.database.enum_val(tp, disc).to_string())
                 }
             }
-            // A `text` binding is physically a 1-element `vector<text>`, and the
-            // native renderer QUOTES a vector's text elements (`["hi"]`), so
-            // unwrapping it yields `"hi"` where the session displays `hi`.
-            // Recovering the bare characters means either storing the raw text on
-            // this path or reading the element through a vector accessor — neither
-            // is Step 5's slice, so DECLINE and let the replay answer.  The
-            // own-format read (`env_value`) is unaffected: quoted is correct there.
+            // A `text` binding is physically a 1-element `vector<text?>`, and the
+            // native renderer quotes a vector's text elements (`["hi"]`), so
+            // unwrapping it yields `"hi"` where display mode prints `hi`.  Decline
+            // here so display reads fall back to replay; `env_value` is unaffected
+            // because own-format is quoted.
             SessionShape::TextInVector => None,
             SessionShape::Heap => {
                 if tp == u16::MAX {
@@ -5066,14 +4900,14 @@ impl ReplSession {
         }
     }
 
-    /// @PLN14 arc F — the layout key this session's stored values depend on.
+    /// Layout key this session's stored values depend on.
     ///
     /// `layout_algo_hash` folds the record sizes, field byte positions, narrow-int
     /// encodings, collection strides AND the host endianness of every type the env
-    /// references.  If any of those move — a different loft build, a changed
+    /// references.  If any of those differ — a different loft build, a changed
     /// struct, a different-endian machine — the key changes and the image is
-    /// refused.  `None` when a referenced type no longer resolves, which is itself
-    /// a reason to refuse.
+    /// refused.  `None` when a referenced type fails to resolve, which also refuses
+    /// the image.
     fn env_layout_key(&self) -> Option<u64> {
         let mut roots: Vec<u16> = Vec::new();
         for entry in self.env.values() {
@@ -5092,9 +4926,9 @@ impl ReplSession {
         Some(self.parser.database.layout_algo_hash(&roots))
     }
 
-    /// @PLN14 arc F — write the session's store-resident values to `path` as a
-    /// resume image: a header, the layout key, the binding environment, and the
-    /// session store's raw arena.
+    /// Write the session's store-resident values to `path` as a resume image: a
+    /// header, the layout key, the binding environment, and the session store's
+    /// raw arena.
     ///
     /// Returns `false` (writing nothing) when there is nothing to save.
     ///
@@ -5133,18 +4967,18 @@ impl ReplSession {
         Ok(true)
     }
 
-    /// @PLN14 arc F — restore a [`save_session_image`](Self::save_session_image).
+    /// Restore an image written by [`save_session_image`](Self::save_session_image).
     ///
     /// **Fail-closed by construction.** Every way the image can be wrong — absent,
     /// truncated, wrong magic or version, a layout key that does not match this
     /// build's schema, or a store arena `Store::from_bytes` rejects — returns a
     /// [`ImageLoad`] refusal and leaves the session **untouched**, so the caller
-    /// falls back to a fresh session (or to the shipped text-replay resume). The
-    /// image is never partially applied and a mismatch never miscomputes.
+    /// falls back to a fresh session (or to text-replay resume).  The image is
+    /// never partially applied and a mismatch never miscomputes.
     ///
     /// The caller must have replayed the session's **type definitions** first: the
     /// layout key is computed against the current schema, so an image referencing
-    /// a struct this session has not defined is correctly refused.
+    /// a struct this session has not defined is refused.
     pub fn load_session_image(&mut self, path: &Path) -> ImageLoad {
         let Ok(bytes) = crate::file_access::read(path) else {
             return ImageLoad::Missing;
@@ -5221,9 +5055,8 @@ impl ReplSession {
         Some((env, store_bytes, key))
     }
 
-    /// @PLN14 arc H — evaluate one line and **return** its rendered value instead
-    /// of printing it: the in-process eval API for an embedder or a GUI
-    /// (@PLN12's absorbed REPL.T tail).
+    /// Evaluate one line and **return** its rendered value instead of printing it:
+    /// the in-process eval API for an embedder or a GUI.
     ///
     /// `Ok(Some(text))` for an expression that produced a value, `Ok(None)` for a
     /// statement that did not (a binding, a definition, a `print`), and `Err` with
@@ -5231,9 +5064,8 @@ impl ReplSession {
     /// as it would through [`eval`](Self::eval) — this is the same evaluation, with
     /// the value handed back rather than written to stdout.
     ///
-    /// Nearly free at this point: the value is already store-resident and the
-    /// renderers (`show_loft` / `render_capture`) already exist, so a bare name
-    /// is answered from the session store without replaying the body at all.
+    /// Bare names with store-resident values are answered directly from the
+    /// session store without replaying `body`.
     ///
     /// # Errors
     /// Returns the diagnostics when the input does not parse or the run faults.
@@ -5265,10 +5097,10 @@ impl ReplSession {
         Ok(self.value_of(input))
     }
 
-    /// @PLN14 arc G — how many records the session store currently holds (`0`
-    /// before the first binding).  Exposed so the re-bind growth guard can assert
-    /// that orphaned records are actually released; the arena's byte size is
-    /// pre-allocated and therefore says nothing.
+    /// How many records the session store currently holds (`0` before the first
+    /// binding).  Exposed so the re-bind growth guard can assert that orphaned
+    /// records are released; the arena's byte size is pre-allocated and therefore
+    /// says nothing.
     #[must_use]
     pub fn session_store_records(&self) -> usize {
         self.session_store
@@ -5276,7 +5108,7 @@ impl ReplSession {
             .map_or(0, crate::store::Store::claims_count)
     }
 
-    /// @PLN14 arc A — the names that currently have a store-resident value.
+    /// Names that currently have a store-resident value.
     #[must_use]
     pub fn env_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.env.keys().cloned().collect();
@@ -5340,7 +5172,7 @@ impl ReplSession {
     /// Compile the current session and emit one introspection `section`
     /// (bytecode / slots / types) to stdout, optionally restricted to
     /// named functions — the engine behind the REPL's `:bytecode` /
-    /// `:slots` commands (reuses phase 01's `introspect`).
+    /// `:slots` commands.
     pub fn introspect(&mut self, section: Section, fn_filter: Vec<String>) {
         crate::scopes::check(&mut self.parser.data, &mut self.parser.database);
         let mut state = self.new_state(self.parser.database.clone());
@@ -5355,8 +5187,8 @@ impl ReplSession {
             crate::interp::introspect::emit_all(&mut self.parser.data, &mut state, end_def, &opts);
     }
 
-    /// `:ops <Type>` (@PLN183) — what a type can be written with: each operator and the
-    /// definition behind it (@PLN182's `operator` methods, the stdlib's own for a built-in
+    /// `:ops <Type>` — what a type can be written with: each operator and the
+    /// definition behind it (`operator` methods, or the stdlib's own for a built-in
     /// type), the `[ ]` forms it supports, and the interfaces it meets.  Text, for the REPL.
     #[must_use]
     pub fn ops_text(&self, ty: &str) -> String {
@@ -5370,7 +5202,7 @@ impl ReplSession {
         )
     }
 
-    /// `:doc <name>` (@PLN183) — a feature (`@F2`, `??`, `match`), then a function, type or
+    /// `:doc <name>` — a feature (`@F2`, `??`, `match`), then a function, type or
     /// method in scope (its signature and doc, read where it is defined — the hover's own
     /// route), then a library function (`time::now`) or a library from the registry index
     /// already on this machine.
@@ -5632,8 +5464,8 @@ impl ReplSession {
     /// Print each session variable and its current value (`name = value`, in
     /// loft's native rendering) to stdout — the `:vars` command.  Returns
     /// `Ok(false)` when nothing is bound (the caller reports it) or `Ok(true)`
-    /// once values are printed.  Realising the values re-runs the accumulated
-    /// body, so a side effect in a binding's RHS repeats here too (REPL.X).
+    /// once values are printed.  Answers from the session store when every bound
+    /// name has a store-resident value, falling back to replaying `body` otherwise.
     ///
     /// # Errors
     /// Returns the diagnostics if realising a value raises a parse or runtime
@@ -5644,7 +5476,7 @@ impl ReplSession {
         if names.is_empty() {
             return Ok(false);
         }
-        // @PLN14 arc E — answer from the session store when EVERY bound name has a
+        // Answer from the session store when EVERY bound name has a displayable
         // value there.  All-or-nothing on purpose: a name the snapshot path
         // declined has no store entry, and printing a partial list from one source
         // and the rest from another would be worse than replaying.
@@ -5787,7 +5619,7 @@ mod completion_tests {
         assert!(out.is_empty(), "{out:?}");
     }
 
-    // ── REPL.C member completion ─────────────────────────────────────────────
+    // ── Member completion ────────────────────────────────────────────────────
 
     /// `p.` with an empty prefix lists all of the struct variable's members —
     /// its methods (rendered `name(`) and its fields, together and sorted.
@@ -5871,13 +5703,8 @@ mod completion_tests {
 mod paused_prompt_tests {
     use super::{Eval, ReplSession, handle_paused, panic_message};
 
-    /// @PLN120 E3a — the abandon path must SURFACE the panic payload.
-    ///
-    /// It used to print a fixed category line and drop the `Box<dyn Any>`, so every
-    /// distinct runtime fault read identically and the debugger could not explain
-    /// its own failure. Recovering the text is what named E3b's cause ("native
-    /// function not loaded: its library's native cdylib is missing or stale") on
-    /// the first run after this landed.
+    /// A caught panic on the debug abandon path surfaces its payload message
+    /// rather than collapsing distinct runtime faults into a single category line.
     #[test]
     fn a_caught_panic_keeps_its_message() {
         let from_literal =
@@ -5896,14 +5723,10 @@ mod paused_prompt_tests {
         assert!(!unexpected.is_empty(), "{unexpected:?}");
     }
 
-    /// @PLN120 E3 — a bare verb must not shadow a live local of the same name.
-    ///
-    /// The paused prompt accepts verbs with or without the leading colon, and the
-    /// verb set (`s` `n` `c` `r` `o` `u` `q`, `step`, `next`, `vars`, …) collides
-    /// with the commonest loft local names there are.  Typing `n` to read the local
-    /// `n` used to run `:next` — and typing `c` ran `:continue`, resuming the
-    /// program and ending the session instead of printing a value.  A live local
-    /// wins; the colon form is always the verb.
+    /// A bare debugger verb must not shadow a live local of the same name: at a
+    /// paused prompt, a bare word (`n`, `c`, `s`) naming a live local evaluates
+    /// that local, while the colon-prefixed form (`:next`, `:continue`, `:step`)
+    /// always runs the verb.
     #[test]
     fn a_bare_word_naming_a_live_local_is_read_not_run() {
         let mut s = ReplSession::new("default").expect("stdlib");

@@ -15,7 +15,7 @@
 //! IR so both backends read it without a flag: a plain bind becomes the projection
 //! `t = OpGetField(a, 0)` — the node `s = o.inner` already is — and a join's arms lose their
 //! `__lift_N` copies and answer the source itself; `t`'s deps name its sources, and the frees
-//! of what is no longer minted go.
+//! of the elided stores are dropped.
 //!
 //! The disturbance question is asked of TYPES: an operation reaches only the records its
 //! operands' types can hold, so a push into a `vector<integer>` cannot move a `Coord`
@@ -467,7 +467,7 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
     why
 }
 
-/// Rewrite the admitted bind of `t` into a view and drop what is no longer minted.
+/// Rewrite the admitted bind of `t` into a view and drop the elided store frees.
 fn apply(
     code: &mut Value,
     data: &mut Data,

@@ -274,7 +274,7 @@ fn count_semis(kids: vector<Node>) -> integer {
   for nd in kids { match nd { Leaf { tok } => { if tok == ";" { c += 1; } }, Group { open, kids, close } => {}, } }
   c
 }
-// Count a bare top-level token among the DIRECT children (nested groups are skipped) — used to
+// Count a bare top-level token among the DIRECT children (nested groups are skipped) to
 // read a group's body shape.  A top-level `:` marks a `field: value` pair (a struct/variant
 // literal); it is a distinct token from the path separator `::`, so `math::vec3` is never
 // miscounted as a field.
