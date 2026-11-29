@@ -72,31 +72,6 @@ index 3a3b02e1af..531038293a 100644
              *code = Value::Insert(seq);
              return Type::Void;
          }
-diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index 0e161b3c94..6604bc24f0 100644
---- a/src/parser/mod.rs
-+++ b/src/parser/mod.rs
-@@ -1602,12 +1602,6 @@ pub struct Parser {
-     /// those were yielded and took a copy (`yield_owned_closure`).  Equal counts mean the local
-     /// is the generator's own again.
-     pub(crate) closure_capture_builds: std::collections::HashMap<(u32, u16), u32>,
--    /// loft#1862, `@FR-L-CapRebind` — per (function, local): the closure records built over it
--    /// so far in THIS pass, as (record local, capture slot position).  A keyed rebind asks them
--    /// whether a record still holds the store the local names ([`Parser::keyed_rebind_mint`]).
--    /// Entries carry the pass, so pass 2 reads only the builds it has already parsed — every
--    /// assignment after one of them is a reassignment.
--    pub(crate) capture_records: std::collections::HashMap<(bool, u32, u16), Vec<(u16, u16)>>,
-     pub(crate) yield_copied_captures: std::collections::HashMap<(u32, u16), u32>,
-     /// `@FR-H-RefHome` — the local vectors a stored `reference<T>` was set into, as (function,
-     /// local).  Kept across both passes, so a reassignment parsed before the write that names
-@@ -2454,7 +2448,6 @@ impl Parser {
-             last_closure_alloc: None,
-             last_closure_captured_vars: vec![],
-             closure_capture_builds: std::collections::HashMap::new(),
--            capture_records: std::collections::HashMap::new(),
-             yield_copied_captures: std::collections::HashMap::new(),
-             referenced_locals: crate::fxhash::FxHashSet::default(),
-             referenced_assigned: crate::fxhash::FxHashSet::default(),
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
 index e9339bf7d7..9a949ae1f4 100644
 --- a/src/parser/vectors.rs
