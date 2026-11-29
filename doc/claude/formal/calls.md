@@ -163,7 +163,12 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
   (F-ParamHeap)    a heap parameter (a struct / vector / keyed collection) is bound so that the
                    parameter and the caller's argument share the same store: a MUTATION THROUGH
                    the parameter — `p.field = v`, `p[i] = v`, `p.field += …` — IS VISIBLE to the
-                   caller.
+                   caller.  Passing the SAME place (or an overlapping projection not refused by
+                   binding.md B-Ref-Reshape) to two or more heap parameters of one call (`both(a, a)`,
+                   `step(o, o.inner)`) binds each parameter to that shared store: a mutation through
+                   one parameter is immediately visible through the other in evaluation order, even
+                   when the other parameter is declared `const` (`const` restricts writes through
+                   that name, never aliasing through a sibling parameter).
   (F-ParamGrow)    STRUCTURAL change is mutation, not replacement, so it is visible on the same
                    terms: `p += [x]`, `p.remove(i)`, `p.clear()` and a re-key all change the
                    shared store and the CALLER SEES THEM, at every container kind (vector,
@@ -249,7 +254,12 @@ spelling, that makes this a hazard — on BOTH sides: a PLAIN struct parameter a
 element exactly as a `&` one does, and a plain `vector` or struct CONTAINER parameter is the
 caller's container exactly as a `&vector` one is, so the container may also be a field inside one
 (`shift(b.items[2], b)`). A growth of a SIBLING field (`b.spare`) moves nothing the element names
-and compiles. This is the only static rejection at a call site besides `F-Arity`.
+and compiles. This is the only static rejection at a call site besides `F-Arity`: passing one place
+to two heap parameters without container disturbance (`both(a, a)`) is well-formed and aliases inside
+the callee (`loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft`).  Because two
+heap parameters (or one parameter and a field reachable from another) may name the same store at
+runtime, the C backend (`src/c/`) must not emit C99 `restrict` on heap pointer parameters without a
+static disjointness proof over arguments and reachable fields.
 
 ### The return value is independent
 

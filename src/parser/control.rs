@@ -17981,6 +17981,8 @@ impl Parser {
         } else {
             fn_param_types[0].without_deps()
         };
+        // @FR-D-iter-19 (loft#2712) — non-vector `reduce` does not yet fold into a non-`text`
+        // heap accumulator (`reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`).
         if !matches!(types[0], Type::Vector(_, _))
             && Self::is_heap_storage(&acc_named)
             && !matches!(acc_named.base(), Type::Text(_))

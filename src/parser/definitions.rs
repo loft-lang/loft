@@ -5552,17 +5552,18 @@ impl Parser {
             self.own_fact = Some(AliasFact::vector(std::mem::take(&mut self.type_fact)));
         }
         let tp = tp?;
-        // #318 sink R3: no collection of a closure-carrying struct.
-        // An element copy embeds a closure record whose raw DbRefs
-        // point into the constructing frame (silent corruption once
-        // the frame dies and slots are reused) — the same reason the
-        // plan-15 matrix CLOSED `vector<capturing fn>`; a struct
-        // wrapper was a loophole around that decision.  Checked in
-        // pass 2 (layout complete).
-        if !self.first_pass
-            && crate::parser::vectors::is_collection(&tp)
-            && self.type_carries_closure(&tp)
-        {
+        // @FR-L-Escape, @C116 (#318 sink R3): no collection of a closure-carrying struct.
+        if crate::parser::vectors::is_collection(&tp) {
+            self.refuse_closure_carrying_collection(&tp);
+        }
+        Some(tp)
+    }
+
+    /// `@FR-L-Escape`, `@C116` (#318 sink R3) — refuse a collection whose element type
+    /// transitively carries a capturing closure, whether the collection type was written in syntax
+    /// (`sub_type`) or inferred from a literal, comprehension, `map`, or generic substitution.
+    pub(crate) fn refuse_closure_carrying_collection(&mut self, elem_or_coll: &Type) {
+        if !self.first_pass && self.type_carries_closure(elem_or_coll) {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -5572,7 +5573,28 @@ impl Parser {
                  them down as arguments"
             );
         }
-        Some(tp)
+    }
+
+    /// True when `vec` received an explicit declared type parsed by [`Self::sub_type`] (a
+    /// `: TYPE` local annotation, a parameter, or the function's declared `-> vector<…>`
+    /// `__retbuf`), so `sub_type` has already checked [`Self::refuse_closure_carrying_collection`].
+    pub(crate) fn has_declared_collection_type(&self, vec: u16) -> bool {
+        if vec == u16::MAX {
+            return false;
+        }
+        let key = (self.context, vec);
+        self.plain_declared.contains(&key)
+            || self.abstract_vars.contains_key(&key)
+            || self.vars.is_argument(vec)
+            || self.vars.name(vec) == "__retbuf"
+    }
+
+    /// True when `tp` is already a collection with a resolved element type.
+    pub(crate) fn is_resolved_collection(tp: &Type) -> bool {
+        match tp.peel_link().base() {
+            Type::Vector(elm, _) => !elm.is_unknown(),
+            t => crate::parser::vectors::is_collection(t),
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]

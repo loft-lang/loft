@@ -248,6 +248,11 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               adopting its captures, and the struct releases them once at its death (loft#1867);
               placed into another struct's field, overwriting that field releases what the
               displaced closure adopted (loft#1877).
+              A COLLECTION element holds a plain fn-ref, never a capturing closure and never a
+              struct transitively carrying one (@C116, #318 — whether the collection type is
+              spelled out or inferred from a literal, comprehension, `map` or generic instance);
+              open-set per-element state lives in ordinary data fields beside a non-capturing
+              `fn` field.
 ```
 
 **In words.** A closure is an ordinary value. You can put it in a variable or a struct field, pass

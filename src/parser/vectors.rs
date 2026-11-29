@@ -4260,11 +4260,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
         // Finalise vector element type (same as parse_vector post-loop)
+        let already_checked = is_field || self.has_declared_collection_type(vec);
         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if !is_field {
             self.vars
                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
             self.data.vector_def(&mut self.lexer, in_t);
+        }
+        if !already_checked {
+            self.refuse_closure_carrying_collection(in_t);
         }
         let tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if self.first_pass {
@@ -5109,11 +5113,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             *val = Value::Insert(Vec::new());
             return Type::Unknown(0);
         }
+        let already_checked = is_field || keyed_dest || self.has_declared_collection_type(vec);
         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
         if !is_field && !keyed_dest && !self.append_leaves_untyped(vec) {
             self.vars
                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
             self.data.vector_def(&mut self.lexer, &in_t);
+        }
+        if !already_checked {
+            self.refuse_closure_carrying_collection(&in_t);
         }
         let tp = if keyed_dest {
             // `.base()` — a CONSTRUCTED literal is never absent, so it does not wear the

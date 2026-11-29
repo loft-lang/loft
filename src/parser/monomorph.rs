@@ -1101,6 +1101,7 @@ impl Parser {
             return None;
         }
         let elem = Self::substitute_all((**elem).clone(), bindings);
+        self.refuse_closure_carrying_collection(&elem);
         let fresh = self.data.vector_def(&mut self.lexer, &elem);
         self.vector_wrapper_known_type(fresh);
         let fresh = Type::Reference(fresh, deps.clone());

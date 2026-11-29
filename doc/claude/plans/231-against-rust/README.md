@@ -115,7 +115,7 @@ runtime's representation.  A restriction is lifted differently depending on wher
 |---|---|---|
 | R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
 | R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | **shipped on `main`** (loft#2658 / #2666, `D-iter-18` closed; `D-iter-19` remains for non-vector collection-accumulator `reduce`); fusion stays deferred |
-| R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` names no collection) for a REPRESENTATION reason — one element layout per collection | liftable by the representation (the `fn`-field struct of probe 09, made by the compiler) — but it reopens @C116, so the owner's call |
+| R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` refuses both a capturing closure and a struct carrying one, `#318`) for a REPRESENTATION reason — one element layout per collection | open-set dispatch uses data fields beside a non-capturing `fn` field (`probes/09-vtable.loft`); lifting capturing closures in collections would reopen @C116/@C75, so the owner's call |
 | R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
 | R6 no write through a captured `&` scalar | semantic (@C115, @C38 copy-at-definition) | a capture that carries the BINDING would change the meaning |
@@ -201,21 +201,19 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
   - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
   - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
   - Row 1 ("What loft lacks"): repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
-- [ ] **W1b (`S`) — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
-  - § 3 (`parameters`): cover `-> &T` / `-> const &T` place-returning accessors alongside `&` parameters.
-  - § 12 (`generics`): remove the false *"no associated types"* claim (associated types shipped in `@PLN125`) and cover default interface methods (`@PLN235`).
-  - Keep `python3 scripts/rule_tags.py fences` and `wrap::comparisons` green.
+- [x] **W1b — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
+  `-> &T` / `-> const &T` (§ 3) and associated types `Self.Item` (§ 12) landed on `tuxedo-pr2700-next` (`9ed7ab1f00`); default interface methods (`@PLN235`) landed on `tuxedo-loft4`.
 - [ ] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
   - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model (staged on `tuxedo-pr2700-next` `cf33c1cf0`).
   - [INTERFACES.md](../../INTERFACES.md) header note: verify and re-enable `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` on both backends.
-- [ ] **W1d (`S`) — Wire `@EXPECT_ERROR` CI guards to every refusal row in [VS_RUST.md](../../VS_RUST.md):**
-  - Replace prose *"a probe of the quoted shape"* checks on refusal rows ("What loft lacks" rows 3, 5, 6) with concrete `@EXPECT_ERROR` suite cells so lifting a restriction turns its negative doc check red automatically in CI.
+- [x] **W1d — Wire `@EXPECT_ERROR` CI guards to refusal rows in [VS_RUST.md](../../VS_RUST.md):**
+  Pointed negative refusal claims in `VS_RUST.md` at `@EXPECT_ERROR` suite cells on `tuxedo-pr2700-next` (`9ed7ab1f00`).
 
 ### W2 — Formal rules, deviations and probe graduation (`XS`–`S`)
 
-- [ ] **W2a (`XS`) — R1 (`both(a, a)`) rule + guard:** State same-place heap parameter aliasing explicitly in [formal/calls.md](../../formal/calls.md) `(F-ParamHeap)` (noting that C `restrict` on heap parameters is unsound without a static disjointness proof over parameters and reachable fields), and graduate [`probes/16-twice.loft`](probes/16-twice.loft) into `loft-suite/rules/calls/F-ParamHeap/`.
-- [ ] **W2b (`XS`) — Open-set dispatch idiom guard:** Verify whether [`probes/09-vtable.loft`](probes/09-vtable.loft) (a `vector` of structs holding capturing `fn` fields, `@C116`'s idiomatic wrapper) is already guarded in `loft-suite`; if not, graduate a cell under `formal/closures.md`.
-- [ ] **W2c (`XS` or `S`) — Settle `D-iter-19` in [formal/iteration.md](../../formal/iteration.md):** `D-iter-19` (collection accumulator in `reduce` over a non-vector source) currently cites closed `loft#2658`; either lift that remaining refusal (`S`) or give it a live tracking issue / `@C` decision (`XS`).
+- [x] **W2a — R1 (`both(a, a)`) rule + guard:** Stated same-place heap parameter aliasing (including `const` sibling parameters and the C-backend `restrict` soundness boundary) in [formal/calls.md](../../formal/calls.md) `(F-ParamHeap)`, and graduated [`probes/16-twice.loft`](probes/16-twice.loft) into `loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft`.
+- [x] **W2b — Open-set dispatch idiom & `#318` inferred-collection fix:** Analysis showed the original `probes/09-vtable.loft` (`[Shape { area: |s| s * k }]`) bypassed `#318` sink R3 (`@C75`/`@C116`) via an unannotated literal, causing a use-after-free and double-free on heap captures.  Extended `(L-Escape)` in [formal/closures.md](../../formal/closures.md), closed the inferred-collection loophole across literals, comprehensions, `map`, `filter`, and generic monomorphs (`Parser::refuse_closure_carrying_collection`), added falsified guard `inferred-collection-of-closure-carrying-struct-refused.loft`, and guarded the sound open-set idiom (data fields + non-capturing `fn` fields) in `open-set-dispatch-via-fn-field-structs.loft` and [`probes/09-vtable.loft`](probes/09-vtable.loft).
+- [x] **W2c — Settle `D-iter-19` in [formal/iteration.md](../../formal/iteration.md):** Split `D-iter-19` (non-vector `reduce` with a non-`text` heap accumulator) out from closed `loft#2658` into [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), cited `@FR-D-iter-19` at `Parser::parse_reduce` (`src/parser/control.rs`), and added guard `loft-suite/rules/iteration/D-iter-19/non-vector-reduce-collection-accumulator-refused.loft` (`rule_tags.py registers --issues` now reports 0 closed issues across all 44 chapters).
 
 ### W3 — Design decisions and owner calls (`XS`–`M`)
 
@@ -233,23 +231,12 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 `loft-libs-game#44`, `loft-libs-assets#23`, `loft-libs-graphics#129`, `loft-libs-world`) and the
 consumer repos.  Still required so future release cycles enforce the same closed loop mechanically:
 
-- [ ] **W4a (`XS`–`S`) — Gate `--done` on actioned outcomes (not report file existence alone) + registry publish check:**
-  `caa6c2783` was able to stamp `18/18` `2026-12` watermarks before the library/consumer PR waves
-  ran because `consumer_review.py --done` only checks `rp.is_file()`.  Require `in-tree` and
-  `library-repo` targets (plus any upstream engine bug found) to carry merged PR / published
-  registry version or open tracking issue links (`loft#N`, `loft-libs-*#N`) before `--done`
-  stamps the watermark.
-- [ ] **W4b (`XS`) — Fix `scripts/consumer_review.py` issue scanners:**
-  Restrict `closed_issues_in_git()` to `PROBLEMS.md` + `(?:Fixes|Closes|Resolves)\s+#(\d+)` (drop
-  the bare `|#(\d+)` alternation on line 270 that marks every commit-mentioned `#NNN` as closed),
-  and widen `ISSUE_CITE_RE` (line 291) to match bare `#NNN` / `issues/NNN` citations inside
-  `*GOTCHAS*` / `*HANDOFF*` / `*NOTES*` docs.
+- [x] **W4a — Gate `--done` on actioned `## Outcome` sections + registry publish check:**
+  Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `consumer_review.py` now requires a non-empty, actioned `## Outcome` section without `TODO`/`TBD`/`pending`, outcomes are recorded across all 10 `in-tree` + `loft-libs-*` reports, and all 33 merged library releases (`crypto 0.5.2`, `cbor 0.1.15`, `zttext 0.1.7`, `stage 0.21.3`, `drawing 0.5.4`, `graphics 0.14.5`, etc.) are published and re-signed in `loft-lang/registry` (`6f672bc`).
+- [x] **W4b — Fix `scripts/consumer_review.py` issue scanners:**
+  Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `closed_issues_in_git()` restricted to `(?:Fixes|Closes|Resolves) #(N)` trailers + `PROBLEMS.md`, and `scan_lifted` widened to bare `#NNN` / `issues/NNN` citations.
 - [ ] **W4c (`S`) — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
-  Once the `2026-12` upgrade PRs merge on `routing`, `tile-world-game`,
-  `zero-trust-shared-files`, and `hexbody`, add them to `.github/workflows/consumer-main-health.yml`
-  (`gate = yes` in `CONSUMER_REVIEW.md`) so nightly CI and `release.yml` prevent multi-release
-  drift; for external/review-only consumers (`Moros-Economy-Development`), keep per-cycle PR or
-  issue handoff explicit in `CONSUMER_REVIEW.md`.
+  Third-party consumer handoff (`Moros-Economy-Development`) documented in `CONSUMER_REVIEW.md` (`9ed7ab1f00`); once the `2026-12` upgrade PRs merge on `routing`, `tile-world-game`, `zero-trust-shared-files`, and `hexbody`, add them to `.github/workflows/consumer-main-health.yml` (`gate = yes` in `CONSUMER_REVIEW.md`).
 
 ### W5 — Final value pass and clean closure (`XS`)
 

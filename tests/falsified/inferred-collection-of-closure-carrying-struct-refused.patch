@@ -1,0 +1,149 @@
+diff --git b/src/parser/collections.rs a/src/parser/collections.rs
+index b904713df..856308d48 100644
+--- b/src/parser/collections.rs
++++ a/src/parser/collections.rs
+@@ -7242,7 +7242,6 @@ use #count instead"
+             self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
+         };
+ 
+-        self.refuse_closure_carrying_collection(&out_elem);
+         self.data.vector_def(&mut self.lexer, &out_elem);
+ 
+         let tp = result_type.clone();
+@@ -7425,9 +7424,6 @@ use #count instead"
+         // different points of the loop — the collect runs only when the predicate passed.
+         let (body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
+ 
+-        if !Self::is_resolved_collection(&types[0]) {
+-            self.refuse_closure_carrying_collection(&out_elem);
+-        }
+         self.data.vector_def(&mut self.lexer, &out_elem);
+ 
+         let tp = result_type.clone();
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index 1402b9c29..c5beb1e08 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -17806,8 +17806,6 @@ impl Parser {
+         } else {
+             fn_param_types[0].without_deps()
+         };
+-        // @FR-D-iter-19 (loft#2712) — non-vector `reduce` does not yet fold into a non-`text`
+-        // heap accumulator (`reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`).
+         if !matches!(types[0], Type::Vector(_, _))
+             && Self::is_heap_storage(&acc_named)
+             && !matches!(acc_named.base(), Type::Text(_))
+diff --git b/src/parser/definitions.rs a/src/parser/definitions.rs
+index dbe82d416..235a33b25 100644
+--- b/src/parser/definitions.rs
++++ a/src/parser/definitions.rs
+@@ -5553,18 +5553,17 @@ impl Parser {
+             self.own_fact = Some(AliasFact::vector(std::mem::take(&mut self.type_fact)));
+         }
+         let tp = tp?;
+-        // @FR-L-Escape, @C116 (#318 sink R3): no collection of a closure-carrying struct.
+-        if crate::parser::vectors::is_collection(&tp) {
+-            self.refuse_closure_carrying_collection(&tp);
+-        }
+-        Some(tp)
+-    }
+-
+-    /// `@FR-L-Escape`, `@C116` (#318 sink R3) — refuse a collection whose element type
+-    /// transitively carries a capturing closure, whether the collection type was written in syntax
+-    /// (`sub_type`) or inferred from a literal, comprehension, `map`, or generic substitution.
+-    pub(crate) fn refuse_closure_carrying_collection(&mut self, elem_or_coll: &Type) {
+-        if !self.first_pass && self.type_carries_closure(elem_or_coll) {
++        // #318 sink R3: no collection of a closure-carrying struct.
++        // An element copy embeds a closure record whose raw DbRefs
++        // point into the constructing frame (silent corruption once
++        // the frame dies and slots are reused) — the same reason the
++        // plan-15 matrix CLOSED `vector<capturing fn>`; a struct
++        // wrapper was a loophole around that decision.  Checked in
++        // pass 2 (layout complete).
++        if !self.first_pass
++            && crate::parser::vectors::is_collection(&tp)
++            && self.type_carries_closure(&tp)
++        {
+             diagnostic!(
+                 self.lexer,
+                 Level::Error,
+@@ -5574,28 +5573,7 @@ impl Parser {
+                  them down as arguments"
+             );
+         }
+-    }
+-
+-    /// True when `vec` received an explicit declared type parsed by [`Self::sub_type`] (a
+-    /// `: TYPE` local annotation, a parameter, or the function's declared `-> vector<…>`
+-    /// `__retbuf`), so `sub_type` has already checked [`Self::refuse_closure_carrying_collection`].
+-    pub(crate) fn has_declared_collection_type(&self, vec: u16) -> bool {
+-        if vec == u16::MAX {
+-            return false;
+-        }
+-        let key = (self.context, vec);
+-        self.plain_declared.contains(&key)
+-            || self.abstract_vars.contains_key(&key)
+-            || self.vars.is_argument(vec)
+-            || self.vars.name(vec) == "__retbuf"
+-    }
+-
+-    /// True when `tp` is already a collection with a resolved element type.
+-    pub(crate) fn is_resolved_collection(tp: &Type) -> bool {
+-        match tp.peel_link().base() {
+-            Type::Vector(elm, _) => !elm.is_unknown(),
+-            t => crate::parser::vectors::is_collection(t),
+-        }
++        Some(tp)
+     }
+ 
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+diff --git b/src/parser/monomorph.rs a/src/parser/monomorph.rs
+index 1f401c65b..f3bd930de 100644
+--- b/src/parser/monomorph.rs
++++ a/src/parser/monomorph.rs
+@@ -1094,7 +1094,6 @@ impl Parser {
+             return None;
+         }
+         let elem = Self::substitute_all((**elem).clone(), bindings);
+-        self.refuse_closure_carrying_collection(&elem);
+         let fresh = self.data.vector_def(&mut self.lexer, &elem);
+         self.vector_wrapper_known_type(fresh);
+         let fresh = Type::Reference(fresh, deps.clone());
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 841a56773..e24f3bb5a 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -4255,16 +4255,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+         self.in_loop = in_loop;
+         self.vars.finish_loop(loop_nr);
+         // Finalise vector element type (same as parse_vector post-loop)
+-        let already_checked = is_field || self.has_declared_collection_type(vec);
+         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
+         if !is_field {
+             self.vars
+                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
+             self.data.vector_def(&mut self.lexer, in_t);
+         }
+-        if !already_checked {
+-            self.refuse_closure_carrying_collection(in_t);
+-        }
+         let tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
+         if self.first_pass {
+             return tp;
+@@ -5074,16 +5070,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+             *val = Value::Insert(Vec::new());
+             return Type::Unknown(0);
+         }
+-        let already_checked = is_field || keyed_dest || self.has_declared_collection_type(vec);
+         let struct_tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
+         if !is_field && !keyed_dest && !self.append_leaves_untyped(vec) {
+             self.vars
+                 .change_var_type(vec, &struct_tp, &self.data, &mut self.lexer);
+             self.data.vector_def(&mut self.lexer, &in_t);
+         }
+-        if !already_checked {
+-            self.refuse_closure_carrying_collection(&in_t);
+-        }
+         let tp = if keyed_dest {
+             // `.base()` — a CONSTRUCTED literal is never absent, so it does not wear the
+             // destination's nullability.  A keyed literal is built THROUGH its destination

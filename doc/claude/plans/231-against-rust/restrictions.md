@@ -159,8 +159,9 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   inheritance are listed as out of scope "for now" in INTERFACES.md, not refused by a decision.
 - **Is it one?**  Partly.  A closed set of types dispatches through an enum's per-variant
   functions.  An open set — a library user adding a type — can be built by hand as a struct of
-  `fn` fields, and those fields may capture (probe 09).  What is missing is the convenience: the
-  compiler building that struct from an interface, and default bodies (probe 06).
+  non-capturing `fn` fields alongside data fields holding per-instance state (probe 09; a
+  collection of structs carrying *capturing* closures violates `#318` / `@C116` and is refused).
+  What is missing is the convenience: the compiler building that dispatch table from an interface.
 - **Still to probe.** The enum route when a library's enum is extended by its user: can it be,
   or is the open-set case only the `fn`-field form?
 - **What we could do.** Default `fn` method bodies **shipped** in
@@ -242,9 +243,12 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   (@C116).  A shared mutable scalar cell has no owner in the store model (@C74).  A closure holds
   a copy of the value, not of the binding (@C115).  A `par` worker reads an isolated clone, so a
   captured reference would point into a store it does not have.
-- **Is it one?**  Partly.  The cure @C116 names works: a vector of structs whose `fn` fields
-  capture runs on both backends (probe 09).  So the restriction is one wrapper struct deep.  For
-  `par`, a scalar or the loop element may be passed; a struct cannot (probe 14).
+- **Is it one?**  Partly.  A standalone struct's `fn` field holds any capturing closure (`@C75`,
+  `1874-a-fn-field-holds-any-closure.loft`), while inside a collection (`@C116`, `#318`) open-set
+  dispatch puts per-element state in data fields beside a non-capturing `fn` field (probe 09,
+  `open-set-dispatch-via-fn-field-structs.loft`).  An earlier unannotated `[Shape { area: |s| s * k }]`
+  bypassed `sub_type` and caused a use-after-free on heap captures; W2b closed that loophole across
+  literals, comprehensions, `map`, `filter`, and generic instances.
 - **Settled by the rules.** Probe 15 has a `par` worker `println`.  `@FR-C-Impure` makes an impure
   worker's result undefined and says loft does not check it, which is what `00-vs-rust.html` § 14
   says.  So the page is right, and the open choice is whether to CHECK purity: refuse a worker

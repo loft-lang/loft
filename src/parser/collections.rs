@@ -7242,6 +7242,7 @@ use #count instead"
             self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
         };
 
+        self.refuse_closure_carrying_collection(&out_elem);
         self.data.vector_def(&mut self.lexer, &out_elem);
 
         let tp = result_type.clone();
@@ -7424,6 +7425,9 @@ use #count instead"
         // different points of the loop — the collect runs only when the predicate passed.
         let (body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
 
+        if !Self::is_resolved_collection(&types[0]) {
+            self.refuse_closure_carrying_collection(&out_elem);
+        }
         self.data.vector_def(&mut self.lexer, &out_elem);
 
         let tp = result_type.clone();
