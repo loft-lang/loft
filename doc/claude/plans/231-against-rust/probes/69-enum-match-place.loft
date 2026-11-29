@@ -1,0 +1,30 @@
+// @PLN231 probe — PASSES on both backends
+// Probe 69 — `match` arms returning places inside one struct-enum parameter (`@FR-B-RefType-Return`
+// explicitly promises "across branches, `match` arms and early `return`s").
+struct Point { x: integer, y: integer }
+
+enum Widget {
+  Button { pos: Point, clicks: integer },
+  Slider { origin: Point, level: integer }
+}
+
+fn anchor_via_match(w: Widget) -> &Point {
+  match w {
+    Button { pos } => pos,
+    Slider { origin } => origin,
+  }
+}
+
+fn main() {
+  b: Widget = Button { pos: Point { x: 1, y: 2 }, clicks: 0 };
+  s: Widget = Slider { origin: Point { x: 10, y: 20 }, level: 0 };
+
+  anchor_via_match(b).x += 5;
+  anchor_via_match(s).y += 7;
+
+  b_ok = match b { Button { pos } => pos.x == 6 and pos.y == 2, _ => false };
+  s_ok = match s { Slider { origin } => origin.x == 10 and origin.y == 27, _ => false };
+  assert(b_ok, "Button match place write failed: {b}");
+  assert(s_ok, "Slider match place write failed: {s}");
+  println("probe 69 PASSED");
+}

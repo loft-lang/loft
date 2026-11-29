@@ -12,8 +12,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | Stage | Status |
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
-| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–60) |
-| C — Spinoffs and open work | 🟡 R10 shipped (`@PLN232` / loft#2659, `@FR-B-RefType-Return`); R5 shipped on `main` (loft#2658 / #2666, leaving `D-iter-19`); R11 pass specified (`doc/claude/CONSUMER_REVIEW.md` on `laptop-superinstructions`); remaining items tracked in [§ Open work](#open-work) |
+| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–71) |
+| C — Spinoffs, crossing passes, and open work | 🟡 R10 shipped (`@PLN232` / loft#2659, `@FR-B-RefType-Return`), crossing pass 1 (`probes 61–71`) filed [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711); R5 shipped on `main` (loft#2658 / #2666, leaving `D-iter-19`); R11 pass specified (`doc/claude/CONSUMER_REVIEW.md` on `laptop-superinstructions`); remaining passes and items tracked in [§ Open work](#open-work) |
 
 ## Goal
 
@@ -67,7 +67,7 @@ revisit trigger).
 | ID | Restriction | Bites? | Verdict | Cause | Probes |
 |---|---|---|---|---|---|
 | R11 | Consumers work around restrictions loft has lifted | **yes** — dryopea's notes cite 13 loft issues, all closed | lifted; the notes are stale | nothing tells a consumer an issue closed | 42–52 |
-| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | real, and the rules allow it | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18, 19 |
+| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), 5 crossing defects open (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
 | R1 | No proof against aliasing or data races | one loft-found case (loft#1605); no consumer | partial; the data-race half is not one | @C79, @C86; `par` isolation | 03, 04, 13, 14, 16 |
 | R2 | No moves, no consuming `self` | through R10: copies are what accessors lose writes to | by design | @C86 | 03 |
 | R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`) | INTERFACES.md § What is out of scope | 05, 06, 09 |
@@ -94,7 +94,7 @@ runtime's representation.  A restriction is lifted differently depending on wher
 
 | ID | Where it lives | What that means for the lift |
 |---|---|---|
-| R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed) |
+| R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
 | R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | **shipped on `main`** (loft#2658 / #2666, `D-iter-18` closed; `D-iter-19` remains for non-vector collection-accumulator `reduce`); fusion stays deferred |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` names no collection) for a REPRESENTATION reason — one element layout per collection | liftable by the representation (the `fn`-field struct of probe 09, made by the compiler) — but it reopens @C116, so the owner's call |
 | R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |

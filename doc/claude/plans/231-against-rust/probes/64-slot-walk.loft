@@ -1,0 +1,50 @@
+// @PLN231 probe — FAILS (@GH2709)
+// Probe 64 — Iterative BST slot walker (`fn find_slot(slot: &Tree?, k: integer) -> &Tree?`)
+// crossing `00-vs-rust.html` § 15 (`&Tree?`) with `@FR-B-RefType-Return`.
+struct Tree { k: integer, v: text, left: Tree?, right: Tree? }
+
+fn find_slot(slot: &Tree?, k: integer) -> &Tree? {
+  while slot != null and slot.k != k {
+    if k < slot.k! {
+      slot = &slot.left;
+    } else {
+      slot = &slot.right;
+    }
+  }
+  slot
+}
+
+fn take_min(slot: &Tree?) -> integer {
+  while slot.left != null { slot = &slot.left; }
+  res = slot.k!;
+  slot = slot.right;
+  res
+}
+
+fn main() {
+  root: Tree? = Tree {
+    k: 50, v: "fifty",
+    left: Tree { k: 30, v: "thirty" },
+    right: Tree { k: 70, v: "seventy", left: Tree { k: 60, v: "sixty" } }
+  };
+
+  // 1. Insert deep into absent leaf slots through find_slot(root, k) = Tree { ... }
+  find_slot(root, 65) = Tree { k: 65, v: "sixty-five" };
+  find_slot(root, 20) = Tree { k: 20, v: "twenty" };
+  assert((find_slot(root, 65).v ?? "missing") == "sixty-five", "deep insert 65");
+  assert((find_slot(root, 20).v ?? "missing") == "twenty", "deep insert 20");
+
+  // 2. Mutate payload field through deep slot return
+  find_slot(root, 60).v += "!";
+  assert((root.right.left.v ?? "") == "sixty!", "deep field write 60");
+
+  // 3. Compose take_min with find_slot
+  m = take_min(find_slot(root, 70));
+  assert(m == 60, "take_min at 70 returned {m}");
+  assert((root.right.left.k ?? -1) == 65, "60 unlinked, 65 promoted to 70.left");
+
+  // 4. Unlink a leaf by assigning null through find_slot
+  find_slot(root, 20) = null;
+  assert(root.left.left == null, "20 unlinked to null");
+  println("probe 64 PASSED");
+}

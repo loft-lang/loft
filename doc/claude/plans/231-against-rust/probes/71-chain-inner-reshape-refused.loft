@@ -1,0 +1,15 @@
+// @PLN231 probe — FAILS (@GH2708)
+// Probe 71 — B-Ref-Reshape across a 2-hop `-> &T` chain when the INNER vector grows via `g.row_mut(0).cells += [...]`.
+struct Row { cells: vector<integer> }
+struct Grid { rows: vector<Row> }
+
+fn row_mut(self: Grid, r: integer) -> &Row { self.rows[r] }
+fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
+
+fn main() {
+  g = Grid { rows: [Row { cells: [10, 20] }] };
+  p = &g.row_mut(0).cell_mut(0);
+  g.row_mut(0).cells += [30];
+  p += 1;
+  println("{p}");
+}

@@ -1,0 +1,49 @@
+// @PLN231 probe — FAILS (@GH2710)
+// Probe 66 — Polymorphic `enum` variant methods returning `-> &Point`, `-> &integer`, `-> &text`
+// dispatched dynamically on a value held as the parent `Widget` enum.
+struct Point { x: integer, y: integer }
+
+enum Widget {
+  Button { pos: Point, clicks: integer, label: text },
+  Slider { origin: Point, level: integer, title: text }
+}
+
+fn anchor(self: Button) -> &Point { self.pos }
+fn anchor(self: Slider) -> &Point { self.origin }
+
+fn metric(self: Button) -> &integer { self.clicks }
+fn metric(self: Slider) -> &integer { self.level }
+
+fn caption(self: Button) -> &text { self.label }
+fn caption(self: Slider) -> &text { self.title }
+
+fn shift(w: Widget, dx: integer, dy: integer) {
+  w.anchor().x += dx;
+  w.anchor().y += dy;
+}
+
+fn main() {
+  b: Widget = Button { pos: Point { x: 1, y: 2 }, clicks: 10, label: "ok" };
+  s: Widget = Slider { origin: Point { x: 5, y: 6 }, level: 50, title: "vol" };
+
+  shift(b, 10, 20);
+  shift(s, -2, 4);
+
+  b.metric() += 5;
+  s.metric() = 99;
+
+  b.caption() += "!";
+  s.caption() = "gain";
+
+  b_chk = match b {
+    Button { pos, clicks, label } => pos.x == 11 and pos.y == 22 and clicks == 15 and label == "ok!",
+    _ => false,
+  };
+  s_chk = match s {
+    Slider { origin, level, title } => origin.x == 3 and origin.y == 10 and level == 99 and title == "gain",
+    _ => false,
+  };
+  assert(b_chk, "Button dispatch place writes failed: {b}");
+  assert(s_chk, "Slider dispatch place writes failed: {s}");
+  println("probe 66 PASSED");
+}

@@ -62,6 +62,21 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   `@PLN232` / [loft#2659](https://github.com/loft-lang/loft/issues/2659) (`@FR-B-RefType-Return`
   in `formal/binding.md`, closing **D-call-32** in `formal/calls.md`); `VS_RUST.md` and
   `00-vs-rust.html` § 3 updates are tracked under W1a/W1b.
+- **Post-ship crossing pass (probes 61–71).** Crossing `-> &T` with `00-vs-rust` idioms
+  verified 2-hop/3-hop struct/scalar/text chains (probe 61), multi-hop generic `-> &T` /
+  `-> const &T` (probe 67), and `match`-arm struct-enum place returns (probe 69), and surfaced
+  five grouped compiler defects:
+  - [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (probe 62): `-> &vector<T>` and
+    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write.
+  - [`@GH2708`](https://github.com/loft-lang/loft/issues/2708) (probes 63, 71): `@FR-B-Ref-Reshape`
+    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at`.
+  - [`@GH2709`](https://github.com/loft-lang/loft/issues/2709) (probes 64, 65): `&Tree? -> &Tree?`
+    slot walkers lose `SLOT_FIELD_BIT` on absent-child insert / `= null` unlink and overflow
+    `use_analysis::projection_walk` on recursion.
+  - [`@GH2710`](https://github.com/loft-lang/loft/issues/2710) (probe 66): synthesized `enum`
+    and dynamic dispatchers omit `returned_ref` lowering and panic at `variables[65535]`.
+  - [`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (probes 68, 70): `infer_associated_for`
+    drops non-struct `Self.Assoc` companions and monomorphs miss `RefVar` place-return lowering.
 
 ### R11 — restrictions consumers still work around, which loft has lifted
 

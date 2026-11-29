@@ -1,0 +1,52 @@
+// @PLN231 probe — FAILS (@GH2707)
+// Probe 62 — `-> &vector<T>` collection-field place return + keyed `hash` / `sorted` element place return.
+struct Entry { key: text, val: integer }
+struct StoreBox {
+  vec: vector<integer>,
+  by_hash: hash<Entry[key]>,
+  by_sort: sorted<Entry[key]>
+}
+
+fn vec_mut(self: StoreBox) -> &vector<integer> { self.vec }
+fn hash_at(self: StoreBox, k: text) -> &Entry? { self.by_hash[k] }
+fn sort_at(self: StoreBox, k: text) -> &Entry? { self.by_sort[k] }
+
+fn push_ten(v: &vector<integer>) { v += [10]; }
+
+fn main() {
+  b = StoreBox {
+    vec: [1, 2],
+    by_hash: [Entry { key: "a", val: 10 }, Entry { key: "b", val: 20 }],
+    by_sort: [Entry { key: "m", val: 100 }, Entry { key: "n", val: 200 }]
+  };
+
+  // Collection field place return: append, indexed write, & link, &param, whole replace
+  b.vec_mut() += [3];
+  assert(len(b.vec) == 3 and b.vec[2] == 3, "vec_mut += failed");
+  b.vec_mut()[0] = 99;
+  assert(b.vec[0] == 99, "vec_mut index write failed");
+  push_ten(b.vec_mut());
+  assert(len(b.vec) == 4 and b.vec[3] == 10, "vec_mut &param failed");
+  lv = &b.vec_mut();
+  lv += [55];
+  assert(len(b.vec) == 5 and b.vec[4] == 55, "vec_mut & link failed");
+  b.vec_mut() = [7, 8];
+  assert(len(b.vec) == 2 and b.vec[0] == 7 and b.vec[1] == 8, "vec_mut whole replace failed");
+
+  // Plain bind of -> &vector<T> must COPY (B-Copy)
+  cp = b.vec_mut();
+  cp += [999];
+  assert(len(b.vec) == 2 and len(cp) == 3, "plain bind of -> &vector must copy");
+
+  // Keyed hash & sorted lookup place return (hit + miss no-op)
+  b.hash_at("a").val += 5;
+  b.hash_at("missing").val += 99;
+  assert((b.by_hash["a"].val ?? -1) == 15, "hash_at hit write: {b.by_hash[\"a\"].val ?? -1}");
+  assert(b.by_hash["missing"] == null, "hash_at miss stayed absent");
+
+  b.sort_at("n").val -= 25;
+  b.sort_at("zzz").val = 1;
+  assert((b.by_sort["n"].val ?? -1) == 175, "sort_at hit write: {b.by_sort[\"n\"].val ?? -1}");
+  assert(b.by_sort["zzz"] == null, "sort_at miss stayed absent");
+  println("probe 62 PASSED");
+}

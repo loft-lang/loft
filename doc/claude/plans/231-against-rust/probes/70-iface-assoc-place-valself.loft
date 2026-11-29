@@ -1,0 +1,46 @@
+// @PLN231 probe — FAILS (@GH2711)
+// Probe 70 — Interface with associated type `Self.Item` + default method returning `-> &Self.Item`
+// without `self: &Self` (isolating `@FR-B-RefType-Return` × `@FR-G-Companion` × `@FR-G-Default` from #2701/#2702).
+interface Readable {
+  fn read_tag(self: const Self) -> text;
+}
+
+struct Entry { n: integer }
+fn read_tag(self: const Entry) -> text { "E:{self.n}" }
+fn read_tag(self: const integer) -> text { "I:{self}" }
+fn read_tag(self: const text) -> text { "T:{self}" }
+
+struct EntryShelf { data: vector<Entry> }
+struct IntShelf { data: vector<integer> }
+struct TextShelf { data: vector<text> }
+
+interface MutShelf {
+  type Item: Readable;
+  fn slot_at(self: Self, i: integer) -> &Self.Item;
+  fn first_slot(self: Self) -> &Self.Item { self.slot_at(0) }
+  fn swap_first_with(self: Self, i: integer) {
+    tmp = self.first_slot();
+    self.first_slot() = self.slot_at(i);
+    self.slot_at(i) = tmp;
+  }
+}
+
+fn slot_at(self: EntryShelf, i: integer) -> &Entry { self.data[i] }
+fn slot_at(self: IntShelf, i: integer) -> &integer { self.data[i] }
+fn slot_at(self: TextShelf, i: integer) -> &text { self.data[i] }
+
+fn copy_second_to_first<S: MutShelf>(s: S) -> text {
+  s.first_slot() = s.slot_at(1);
+  s.first_slot().read_tag()
+}
+
+fn main() {
+  es = EntryShelf { data: [Entry { n: 1 }, Entry { n: 2 }] };
+  is_ = IntShelf { data: [10, 20] };
+  ts = TextShelf { data: ["old", "keep"] };
+
+  assert(copy_second_to_first(es) == "E:2" and es.data[0].n == 2, "EntryShelf generic place write");
+  assert(copy_second_to_first(is_) == "I:20" and is_.data[0] == 20, "IntShelf generic place write");
+  assert(copy_second_to_first(ts) == "T:keep" and ts.data[0] == "keep", "TextShelf generic place write");
+  println("probe 70 PASSED");
+}
