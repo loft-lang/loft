@@ -103,7 +103,7 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
 - **Full suite, detached**: `./scripts/find_problems.sh --bg` → `--peek` mid-run /
   `--wait` to block; structured summary on finish in `/tmp/loft_problems.txt`.
 - **Building**: which build answers which question (`cargo check`, the dev binary, one release
-  build per fix for the rlib, one heavy job at a time, receipts last) is the checklist in the
+  build per fix for `target/release/loft`, one heavy job at a time, receipts last) is the checklist in the
   `loft-codegen` skill § Before the push; CI_BUDGET.md holds the costs.
 
 ## The agent debug surface — `loft debug <file> --rpc` (drive a live session, don't println)

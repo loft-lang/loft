@@ -532,7 +532,7 @@ for i in rev(0..n) { }    // reverse range
 
 ### Loop attributes
 
-`v#index`, `v#count`, `v#first`, `v#next` and `v#remove` (filtered loops) inside a `for`:
+`v#index`, `v#count`, `v#first`, `v#next` and `v#remove` inside a `for`:
 [references/program-shape.md](references/program-shape.md).
 
 ### Parallel for-loops (`par`)
