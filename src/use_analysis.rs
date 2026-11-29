@@ -4065,6 +4065,12 @@ fn projection_walk_depth(
             && let Some(inner) = args.first()
             && !holds_no_store(data, inner)
         {
+            if !matches!(inner.unspan(), Value::Call(cd, _)
+                if (*cd as usize) < data.definitions.len() && data.def(*cd).returned_ref)
+            {
+                elems = elems.saturating_add(1);
+                in_run = false;
+            }
             cur = inner;
             continue;
         }

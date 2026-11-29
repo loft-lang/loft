@@ -6872,7 +6872,11 @@ use a separate collection or add after the loop"
         {
             self.vars.set_skip_free(var_nr);
         }
-        if amp_vector_replace {
+        if amp_vector_replace
+            && (matches!(code, Value::Insert(_))
+                || (matches!(code, Value::Block(_))
+                    && self.value_writes_into(code, &Value::Var(var_nr))))
+        {
             let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
             // After the build's snapshot of the destination, when it took one
             // (`build_snapshot_len`): the clear is the detach the snapshot must precede, as

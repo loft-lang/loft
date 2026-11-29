@@ -9,7 +9,7 @@
 use super::disturbance::{
     ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause, cleared_tagged_slots,
     grown_containers, named_place, overwritten_records, released_children, reshaped_containers,
-    value_write_clears,
+    reshaped_containers_except_slot, value_write_clears,
 };
 use super::places::{
     ParamPlace, add_offset, call_arg_at, compose_param_at, get_record_literal_keys,
@@ -112,7 +112,9 @@ fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     def.code.walk(&mut |v| {
         let Value::Set(slot, rhs) = v else { return };
-        if matches!(rhs.unspan(), Value::Null) {
+        if matches!(rhs.unspan(), Value::Null)
+            || link_set_repoints(data, &def.variables, *slot, rhs)
+        {
             return;
         }
         if let Some(a) = def.attributes.get(usize::from(*slot))
@@ -967,35 +969,7 @@ impl ViewWalk<'_> {
         {
             self.rebound = Some(*v);
         }
-        // A removal ends the views deeper than its container, as a growth does; at the root's
-        // own depth through the keyed-literal filter, a container inside an element through the
-        // literal-index one (loft#2161).
-        let mut whole: HashSet<(u16, u32)> = HashSet::default();
-        let released = released_children(stmt, self.data, self.function);
-        // Walked by reference: the map's by-value iterator, dropped half-built for an empty map,
-        // is a branch memcheck cannot follow through optimised code (the release Valgrind sweep).
-        let reshaped = reshaped_containers(stmt, self.data, self.function);
-        for (&place, &at) in &reshaped {
-            if released.contains_key(&place) {
-                self.shake_deeper_through_views(place, at.depth, None, ViewCause::Released);
-                continue;
-            }
-            if at.depth == 0 {
-                whole.insert(place);
-                if let Some((root, depth)) = self.through_views(place, 0) {
-                    self.shake_places_deeper(root, depth, None, ViewCause::Reshaped, None);
-                }
-            } else {
-                self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Reshaped);
-            }
-        }
-        self.shake_places_keyed(
-            &whole,
-            ViewCause::Reshaped,
-            None,
-            &keyed_removal_keys(stmt, self.data, self.function),
-            0,
-        );
+        self.disturb_reshaped(stmt);
         // A REBUILD (`w.a = [..]`, `w.a = f()`: an `OpClearVector` on the field, then the
         // appends or the callee filling it) gives the container a new value.  The view OF the
         // field survives it — `(B-Disturb)`: an overwritten place stays — and
@@ -1064,6 +1038,54 @@ impl ViewWalk<'_> {
             self.disturb_callees(stmt);
         }
         self.shake(&established, ViewCause::Reassigned, None);
+    }
+
+    /// Shake for removals and out-of-line child releases inside `stmt`.
+    fn disturb_reshaped(&mut self, stmt: &Value) {
+        // A removal ends the views deeper than its container, as a growth does; at the root's
+        // own depth through the keyed-literal filter, a container inside an element through the
+        // literal-index one (loft#2161).
+        let mut whole: HashSet<(u16, u32)> = HashSet::default();
+        let slot_self = slot_self_var(stmt, self.data, self.function)
+            .filter(|&lv| {
+                reshaped_containers_except_slot(stmt, self.data, self.function, Some(lv)).is_empty()
+            })
+            .map(|lv| (lv, self.shaken.get(&lv).copied()));
+        let released = released_children(stmt, self.data, self.function);
+        // Walked by reference: the map's by-value iterator, dropped half-built for an empty map,
+        // is a branch memcheck cannot follow through optimised code (the release Valgrind sweep).
+        let reshaped = reshaped_containers(stmt, self.data, self.function);
+        for (&place, &at) in &reshaped {
+            if released.contains_key(&place) {
+                self.shake_deeper_through_views(place, at.depth, None, ViewCause::Released);
+                continue;
+            }
+            if at.depth == 0 {
+                whole.insert(place);
+                if let Some((root, depth)) = self.through_views(place, 0) {
+                    self.shake_places_deeper(root, depth, None, ViewCause::Reshaped, None);
+                }
+            } else {
+                self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Reshaped);
+            }
+        }
+        if let Some((lv, prior)) = slot_self {
+            match prior {
+                Some(d) => {
+                    self.shaken.insert(lv, d);
+                }
+                None => {
+                    self.shaken.remove(&lv);
+                }
+            }
+        }
+        self.shake_places_keyed(
+            &whole,
+            ViewCause::Reshaped,
+            None,
+            &keyed_removal_keys(stmt, self.data, self.function),
+            0,
+        );
     }
 
     /// The place a disturbance names, read through the open views it was made through
@@ -2031,6 +2053,47 @@ pub(crate) fn link_set_repoints(data: &Data, function: &Function, var: u16, valu
 /// relation, so both spellings reach it.
 pub(super) fn is_place_link(function: &Function, v: u16) -> bool {
     !function.is_argument(v) && matches!(function.tp(v).base(), Type::RefVar(_))
+}
+
+/// `@FR-B-OutOfLine`, `@FR-B-RefType-Return` — the single local `&S?` slot link `stmt` mutates
+/// through (`lk = null`, `take_min(lk)`), whose write can release only the child strictly below
+/// `lk`'s own 4-byte field slot and never the parent record holding that slot.
+///
+/// Fallback (`None`, or when two distinct slot links appear): nothing is spared, keeping the
+/// conservative [`ViewCause::Released`] shake on every open link.
+fn slot_self_var(stmt: &Value, data: &Data, function: &Function) -> Option<u16> {
+    if let Value::Set(lv, rhs) = stmt.unspan()
+        && data.slot_link_def(function.tp(*lv)).is_some()
+        && !link_set_repoints(data, function, *lv, rhs)
+    {
+        return Some(*lv);
+    }
+    let mut found: Option<u16> = None;
+    let mut ambiguous = false;
+    stmt.walk(&mut |v| {
+        if let Value::Call(cd, cargs) = v
+            && (*cd as usize) < data.definitions.len()
+        {
+            for (i, arg) in cargs.iter().enumerate() {
+                if data
+                    .def(*cd)
+                    .attributes
+                    .get(i)
+                    .is_some_and(|a| data.slot_link_def(&a.typedef).is_some())
+                    && let Value::Var(lv) = arg.unspan()
+                    && !function.is_argument(*lv)
+                    && data.slot_link_def(function.tp(*lv)).is_some()
+                {
+                    match found {
+                        None => found = Some(*lv),
+                        Some(prev) if prev == *lv => {}
+                        Some(_) => ambiguous = true,
+                    }
+                }
+            }
+        }
+    });
+    if ambiguous { None } else { found }
 }
 
 /// Which half of [`established_stores`] to answer.
