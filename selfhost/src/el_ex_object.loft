@@ -2309,16 +2309,17 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
   // select; any other name, the definition `find_fn` resolves.
   set = if source < 0 { el_dispatch::own_set(e, name) } else { el_dispatch::source_set(e, source, name) };
+  has_dflt = len(types) > 0 && !(el_types::type_var(e, el_types::base(first)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(first))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
   // token after the call's `)`.
   // On the first pass a struct literal's type is still marked as built in place (`Rewritten`),
   // which only a parameter of exactly its type takes: a member reached by widening the literal
   // (a variant into its enum) is selected on the second pass, where its buffer is then minted.
   lits: vector<boolean> = [];
-  if e.first_pass && set >= 0 {
+  if e.first_pass && (set >= 0 || has_dflt) {
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
-  d = if set >= 0 { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
   // loft#2331 (`@FR-B-Scope`): pass 1 has not registered a function this file declares BELOW
   // the call, so the name reached another file's definition of it (a library's own
   // `type_named(a, b)` matched against the standard library's).  While the file still declares
@@ -3416,7 +3417,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // A method name that is an overload set reaches the member its argument types select, the
   // receiver first (`x.m(a)` is `m(x, a)`, `F-Recv`).
   mset = el_dispatch::own_set(e, name);
-  d = if mset >= 0 { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, routed_receiver(x.tp, types)) };
+  mrecv = routed_receiver(x.tp, types);
+  mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
   // `fn matches(self: Lexer, …)`) is reached through the type's member — the slot's routine
   // where no method spelling of this scope names it (`find_fn` asks this source and the
@@ -3961,7 +3964,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
     NdCall { def_nr } => {
       // (An order form the bound type answers through its `operator compare` is lowered in the
       // instance, `order_through_compare`: no method of the form's own name is needed.)
-      if stub_call(e, def_nr, h) && re_resolve_stub(e, def_nr, h, bound) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      if stub_call(e, def_nr, h) && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },

@@ -244,10 +244,6 @@ fn count(v: const vector<integer>) -> integer {
 fn add_to(n: &integer, delta: integer) {
     n += delta;
 }
-// -> &T: return a live place inside a parameter (no lifetime annotation)
-fn first_slot(v: vector<integer>) -> &integer {
-    v[0]
-}
 ```
 
 ```rust
@@ -261,12 +257,9 @@ fn count(v: &Vec<i32>) -> usize {
 fn add_to(n: &mut i32, delta: i32) {
     *n += delta;
 }
-fn first_slot(v: &mut Vec<i32>) -> &mut i32 {
-    &mut v[0]
-}
 ```
 
-Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds whole-value replacement (v = \[...\] or scalar write-back), and -\> &T returns a live place inside a single parameter with no lifetime syntax. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
+Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds exactly one thing on top of that: whole-value replacement, v = \[...\], seen by the caller. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
 
 Downside The compile-time guarantees are much weaker. Rust's borrow checker statically proves no aliased mutations, no dangling references, and no data races — before the program ever runs. Loft's const covers the name it marks and nothing more; aliasing is otherwise unchecked at compile time, and the engine's Rust runtime is what truly enforces memory safety.
 
@@ -503,9 +496,9 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 // One function works for all comparable types.
 ```
 
-Upside Generic functions (identity, pick\_second, wrappers) and structural interfaces with associated types (type Item, Self.Item) work without nominal impl boilerplate. Built-in collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level. No dyn Trait or impl Trait to learn.
+Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
 
-Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods/operators, and there are no trait objects (dyn Trait), interface inheritance, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
+Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required operators, and there are no trait objects (dyn Trait), associated types, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
 === String formatting — embedded expressions
 
@@ -5677,6 +5670,30 @@ fn test_walkable() {
 }
 ```
 
+=== Declaring your own interface and default methods
+
+An `interface` lists the methods a bound requires, using `Self` for the implementing type.  A `fn` member may also supply a default `{ … }` body written in terms of `self`'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.
+
+```rust
+interface Summarizable {
+  fn title(self: Self) -> text
+  fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+struct Note { body: text }
+fn title(self: Note) -> text { self.body }
+struct Headline { body: text }
+fn title(self: Headline) -> text { self.body }
+fn summary(self: Headline) -> text { "=== {self.body} ===" }
+fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn test_default_interface_methods() {
+  note = Note { body: "buy milk" };
+  head = Headline { body: "shipped" };
+  assert(render_summary(note) == "[buy milk]", "inherited default");
+  assert(render_summary(head) == "=== shipped ===", "concrete override");
+  assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+}
+```
+
 === Generic structs
 
 A struct may declare type variables: `struct Box\<T\> { v: T }`.  `Box\<integer\>` names an INSTANCE — an ordinary struct whose `v` is an `integer`, laid out as a hand-written `struct BoxInteger { v: integer }` would be.  A literal builds the instance its annotation names, or else the one its field values bind: `Box { v: 1 }` is a `Box\<integer\>`, as `identity(1)` makes T an integer.  A literal with nothing to bind a variable from (`Box {}`, `Box { v: \[\] }` for a `vector\<T\>` field) is refused, naming the variable; give the binding its type.
@@ -5737,6 +5754,7 @@ fn main() {
   test_combined_bounds();
   test_user_type_bounds();
   test_walkable();
+  test_default_interface_methods();
   test_generic_struct();
   test_two_variables();
 }

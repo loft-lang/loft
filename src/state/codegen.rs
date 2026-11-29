@@ -225,6 +225,7 @@ impl State {
             data.definitions[def_nr as usize].code_position = start;
             data.definitions[def_nr as usize].code_length = self.code_pos - start;
             self.record_frame_headroom(def_nr);
+            self.patch_forward_calls(def_nr, start);
             return;
         }
         let is_empty_stub = body_is_empty_block;
@@ -304,6 +305,7 @@ impl State {
                     .set_stack(v_nr, pos);
             }
             self.record_frame_headroom(def_nr);
+            self.patch_forward_calls(def_nr, start);
             return;
         }
         // Plan-04 Phase B.3 atomic bundle: single function-entry
@@ -450,17 +452,7 @@ impl State {
         data.definitions[def_nr as usize].code_position = start;
         data.definitions[def_nr as usize].code_length = self.code_pos - start;
         self.record_frame_headroom(def_nr);
-        if let Some(v) = self.calls.get(&def_nr) {
-            let old = self.code_pos;
-            for pos in v.clone() {
-                // `pos` IS the address of the i64 target operand — recorded at
-                // emission rather than re-derived from the opcode, which is not a
-                // fixed width (loft#1032).
-                self.code_pos = pos;
-                self.code_add(i64::from(start));
-            }
-            self.code_pos = old;
-        }
+        self.patch_forward_calls(def_nr, start);
         // @PLN120 A — every slotted USER local must have produced a store span.
         // `assign_slots_v2` gives a slot only to a variable with a live interval, and
         // `compute_intervals` derives one only from a `Set` or a `TuplePut` — the two
@@ -534,6 +526,20 @@ impl State {
             // armed build.
             true,
         );
+    }
+
+    fn patch_forward_calls(&mut self, def_nr: u32, start: u32) {
+        if let Some(v) = self.calls.get(&def_nr) {
+            let old = self.code_pos;
+            for pos in v.clone() {
+                // `pos` IS the address of the i64 target operand — recorded at
+                // emission rather than re-derived from the opcode, which is not a
+                // fixed width (loft#1032).
+                self.code_pos = pos;
+                self.code_add(i64::from(start));
+            }
+            self.code_pos = old;
+        }
     }
 
     /**

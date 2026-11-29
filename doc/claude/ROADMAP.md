@@ -164,7 +164,6 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | Plan | status | What it is |
 |---|---|---|
 | [@PLN231](plans/231-against-rust/README.md) | active | Restrictions that bite — which ones real programs run into, what causes each, and whether we can lift it |
-| [@PLN235](https://github.com/loft-lang/plans/issues/235) | future | Default method bodies on interfaces (`@FR-G-Default`) — `fn` defaults lowered to `<__Self: I>` templates over `(G-Select)` and `(G-Mono)`, with override precedence and cycle refusal ([plan](plans/235-interface-default-methods.md)) |
 | [@PLN192](https://github.com/loft-lang/plans/issues/192) | future | Regex captures, find-all and replace — a `Match` whose texts the compiler can keep a view of the subject ([plan](plans/192-regex-captures-as-spans.md)) |
 | [@PLN171](https://github.com/loft-lang/plans/issues/171) | future | LSP / DAP follow-ups |
 | [@PLN66](https://github.com/loft-lang/plans/issues/66) | future | Viewer ↔ LSP bridge |

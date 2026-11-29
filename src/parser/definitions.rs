@@ -4820,14 +4820,25 @@ impl Parser {
     /// interface-body loop and reported "Expected 'fn' in interface body" twice, pointing
     /// at neither the cause nor the line the author has to change.
     fn self_assoc_type(&mut self, base: &Type) -> Option<Type> {
-        let iface = self.context;
-        if iface == u32::MAX || !matches!(self.data.def_type(iface), DefType::Interface) {
+        let iface = if self.context != u32::MAX
+            && matches!(self.data.def_type(self.context), DefType::Interface)
+        {
+            let self_nr = self.data.def_nr("Self");
+            if self_nr == u32::MAX
+                || !matches!(base.base(), Type::Reference(nr, _) if *nr == self_nr)
+            {
+                return None;
+            }
+            self.context
+        } else if let Type::Reference(nr, _) = base.base()
+            && self.cur_type_vars.iter().any(|(_, h)| h == nr)
+            && let [only] = self.data.def(*nr).bounds.as_slice()
+            && matches!(self.data.def_type(*only), DefType::Interface)
+        {
+            *only
+        } else {
             return None;
-        }
-        let self_nr = self.data.def_nr("Self");
-        if self_nr == u32::MAX || !matches!(base, Type::Reference(nr, _) if *nr == self_nr) {
-            return None;
-        }
+        };
         if !self.lexer.has_token(".") {
             return None;
         }
@@ -7099,10 +7110,12 @@ impl Parser {
             let a_name = self.data.attr_name(child_nr, a_nr);
             let a_type = self.data.attr_type(child_nr, a_nr);
             let a_const = self.data.def(child_nr).attributes()[a_nr].value_const;
+            let a_val = self.data.def(child_nr).attributes()[a_nr].value.clone();
             let new_type = Self::substitute_type(a_type, self_nr, &holder);
             let stub_a = self
                 .data
                 .add_attribute(&mut self.lexer, t_stub_nr, &a_name, new_type);
+            self.data.set_attr_value(t_stub_nr, stub_a, a_val);
             // C124 — the stub stands in for the interface method at a call through a bound, so
             // it carries that method's `const` (a `self: const Self` answered a plain `self`).
             self.data.definitions[t_stub_nr as usize].attributes[stub_a].value_const = a_const;
@@ -7173,12 +7186,11 @@ impl Parser {
 
     /// Parse an `interface` declaration and register it as `DefType::Interface`.
     ///
-    /// Enforces @FR-G-Iface: an interface is a set of method SIGNATURES and nothing else —
-    /// no bodies — each taking `self: Self`, where `Self` stands for whatever concrete type
-    /// ends up satisfying it.  An operator requirement written `op <tok> (self: Self, …)`
-    /// desugars here to the canonical method name (`<` ⟶ `OpLt`).
+    /// Enforces @FR-G-Iface and @FR-G-Default: an interface declares method members taking
+    /// `self: Self` (`fn` signatures with optional `{ … }` default bodies, plus signature-only
+    /// `operator` members and `type` companions).
     ///
-    /// Syntax: `interface Name { fn method(params) -> type [;] ... }`
+    /// Syntax: `interface Name { fn method(params) -> type [; | { body }] ... }`
     ///
     /// Signatures are parsed for syntactic correctness only, with param/return types
     /// resolved against the current scope.  Whether a type SATISFIES the interface is a
@@ -7377,8 +7389,10 @@ impl Parser {
             // `@FR-Op-Iface` (@PLN182) — a member written `operator` is met only by an
             // `operator` definition of the type.
             let mut member_is_operator = false;
+            let mut member_is_op_syntax = false;
             // I3.1: `op <token> (params) -> type` desugars to an `OpCamelCase` method stub.
             let method_name = if self.lexer.has_keyword("op") {
+                member_is_op_syntax = true;
                 if let crate::lexer::LexItem::Token(tok) = self.lexer.peek().has.clone() {
                     self.lexer.cont();
                     // @PLN125 arc C — subscripting is spelled `op [] (self: Self, i: τ)`.
@@ -7468,11 +7482,11 @@ impl Parser {
                 self.parse_arguments(&method_name, &mut args);
                 self.lexer.token(")");
             }
-            let (return_tp, ret_ref, ret_const) = if self.lexer.has_token("->") {
-                let (tp, rr, rc, _) = self.parse_return_type(d_nr);
-                (Some(tp), rr, rc)
+            let (return_tp, ret_ref, ret_const, ret_not_null) = if self.lexer.has_token("->") {
+                let (tp, rr, rc, rnn) = self.parse_return_type(d_nr);
+                (Some(tp), rr, rc, rnn)
             } else {
-                (None, false, false)
+                (None, false, false, false)
             };
             // I6/I9-stub: register method stubs as children of the interface.
             // Use interface-scoped names (`__iface_{d_nr}_{method}`) to avoid
@@ -7498,6 +7512,7 @@ impl Parser {
                             &a.name,
                             a.typedef.clone(),
                         );
+                        self.data.set_attr_value(stub_nr, a_nr, a.default.clone());
                         // C124 — the interface method's `const` is part of the signature a
                         // call through a bound is judged by.
                         self.data.definitions[stub_nr as usize].attributes[a_nr].value_const =
@@ -7576,6 +7591,37 @@ impl Parser {
                     }
                 }
             }
+            // `@FR-G-Default` — optional `{ … }` default body on `fn` members; refused on
+            // `operator` / `op` members (`@C132`, `@C134`).
+            if self.lexer.peek_token("{") {
+                if member_is_operator || member_is_op_syntax {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "an 'operator' member in an interface cannot have a default body — \
+                             operators belong to the type that declares them; put the default on \
+                             a 'fn' method instead"
+                        );
+                    }
+                    self.skip_brace_block();
+                } else if d_nr != u32::MAX {
+                    self.parse_interface_default_body(
+                        d_nr,
+                        &id,
+                        &method_name,
+                        &args,
+                        return_tp.clone(),
+                        (ret_ref, ret_const, ret_not_null),
+                    );
+                } else {
+                    self.skip_brace_block();
+                }
+            } else {
+                self.pending_param_locks.clear();
+                self.pending_param_facts.clear();
+                self.pending_param_positions.clear();
+            }
             self.lexer.has_token(";");
         }
         self.lexer.token("}");
@@ -7602,6 +7648,303 @@ impl Parser {
         }
         self.context = context;
         true
+    }
+
+    fn skip_brace_block(&mut self) {
+        self.pending_param_locks.clear();
+        self.pending_param_facts.clear();
+        self.pending_param_positions.clear();
+        if !self.lexer.has_token("{") {
+            return;
+        }
+        let mut depth = 1usize;
+        while depth > 0 {
+            if self.lexer.peek().has == crate::lexer::LexItem::None {
+                break;
+            }
+            if self.lexer.has_token("{") {
+                depth += 1;
+            } else if self.lexer.has_token("}") {
+                depth -= 1;
+            } else {
+                self.lexer.cont();
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors parse_function's two-pass body pipeline"
+    )]
+    /// `@FR-G-Default` — lower `fn m(self: Self, p̄) -> R { body }` inside `interface I` to the
+    /// synthesised `DefType::Generic` template `n___iface_dflt_<LEN><I>_<arity>_<m>` over a
+    /// bounded `Self` type-variable placeholder (`Self#N: I`).
+    fn parse_interface_default_body(
+        &mut self,
+        iface_nr: u32,
+        iface_name: &str,
+        method_name: &str,
+        args: &[Argument],
+        return_tp: Option<Type>,
+        (returned_ref, returned_const, returned_not_null): (bool, bool, bool),
+    ) {
+        let header_var = HeaderVar {
+            name: "Self".to_string(),
+            bounds: vec![iface_name.to_string()],
+            at: *self.lexer.pos(),
+        };
+        let holder = self.bind_header_var(&header_var);
+        if holder == u32::MAX {
+            self.skip_brace_block();
+            return;
+        }
+        self.data.definitions[holder as usize].bounds = vec![iface_nr];
+        self.create_bound_method_stubs(holder, &[iface_nr]);
+        let self_nr = self.data.def_nr("Self");
+        let holder_tp = Type::Reference(holder, crate::data::Deps::none());
+        let sub_args: Vec<Argument> = args
+            .iter()
+            .map(|a| Argument {
+                name: a.name.clone(),
+                typedef: if self_nr == u32::MAX {
+                    a.typedef.clone()
+                } else {
+                    Self::substitute_type(a.typedef.clone(), self_nr, &holder_tp)
+                },
+                default: a.default.clone(),
+                constant: a.constant,
+                ref_pos: a.ref_pos,
+                const_pos: a.const_pos,
+            })
+            .collect();
+        let raw_ret = return_tp.unwrap_or(Type::Void);
+        let mut result = if self_nr == u32::MAX {
+            raw_ret
+        } else {
+            Self::substitute_type(raw_ret, self_nr, &holder_tp)
+        };
+        let key = crate::data::Data::iface_default_fn_name(iface_name, sub_args.len(), method_name);
+        let tmpl_nr = if self.first_pass {
+            let d = self.data.add_def(&key, self.lexer.pos(), DefType::Generic);
+            self.data.definitions[d as usize].bounds = vec![iface_nr];
+            for a in &sub_args {
+                let a_nr = self
+                    .data
+                    .add_attribute(&mut self.lexer, d, &a.name, a.typedef.clone());
+                self.data.set_attr_value(d, a_nr, a.default.clone());
+                self.data.definitions[d as usize].attributes[a_nr].value_const = a.constant;
+            }
+            for (idx, token) in std::mem::take(&mut self.pending_param_locks) {
+                self.param_locks.insert((d, idx as u32), token);
+            }
+            let attrs = &mut self.data.definitions[d as usize].attributes;
+            for (a, fact) in attrs.iter_mut().zip(self.pending_param_facts.drain(..)) {
+                a.fact = fact;
+            }
+            self.pending_param_facts.clear();
+            d
+        } else {
+            let d = match self.data.source_nr(self.data.source, &key) {
+                u32::MAX => self.data.any_source_nr(&key),
+                found => found,
+            };
+            if d != u32::MAX {
+                for (idx, pos, len) in std::mem::take(&mut self.pending_param_positions) {
+                    self.record_decl(
+                        &pos,
+                        len,
+                        crate::resolution::Resolution::Local {
+                            fn_def: d,
+                            var_nr: idx,
+                        },
+                    );
+                }
+            }
+            d
+        };
+        if tmpl_nr == u32::MAX {
+            self.skip_brace_block();
+            return;
+        }
+        let saved_context = self.context;
+        let saved_vars = std::mem::replace(
+            &mut self.vars,
+            Function::new(method_name, self.lexer.pos().file.as_str()),
+        );
+        let saved_type_vars =
+            std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
+        let saved_fn_has_body = self.fn_has_body;
+        let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
+        self.context = tmpl_nr;
+        self.fn_has_body = true;
+        self.parse_depth = 0;
+        self.depth_overflowed = false;
+        self.depth_trip_mark = None;
+
+        let needs_tuple_rewrite = matches!(result.base(), crate::data::Type::Tuple(elems)
+            if elems.iter().any(crate::data::has_lifetime_concern));
+        let generic_return_promotable = !self.return_shape_depends_on_type_var(&result);
+        if generic_return_promotable && needs_tuple_rewrite {
+            result = self.boxed_tuple_return(result);
+        }
+        let returned_fact = std::mem::take(&mut self.type_fact);
+        self.vars
+            .append(&mut self.data.definitions[tmpl_nr as usize].variables);
+        if !self.first_pass {
+            self.vars.strip_carried_deps();
+        }
+        if self.first_pass {
+            self.data.set_returned(tmpl_nr, result);
+            self.data.definitions[tmpl_nr as usize].returned_not_null = returned_not_null;
+            self.data.definitions[tmpl_nr as usize].returned_fact = returned_fact;
+            self.data.definitions[tmpl_nr as usize].returned_const = returned_const;
+            self.data.definitions[tmpl_nr as usize].returned_ref = returned_ref;
+        }
+        for (a_nr, a) in sub_args.iter().enumerate() {
+            if self.first_pass {
+                let v_nr = self.create_var(&a.name, &a.typedef);
+                if v_nr != u16::MAX {
+                    self.vars.become_argument(v_nr);
+                    self.var_usages(v_nr, false);
+                    if a.constant {
+                        self.vars.set_value_const(v_nr);
+                    }
+                }
+            } else {
+                let ctx = tmpl_nr as usize;
+                if a_nr < self.data.definitions[ctx].attributes.len()
+                    && self
+                        .data
+                        .names_unresolved(&self.data.definitions[ctx].attributes[a_nr].typedef)
+                    && !self.data.names_unresolved(&a.typedef)
+                {
+                    self.data.definitions[ctx].attributes[a_nr].typedef = a.typedef.clone();
+                    self.vars.set_type(a_nr as u16, a.typedef.clone());
+                }
+                self.change_var_type(a_nr as u16, &a.typedef);
+                if a.constant {
+                    self.vars.set_value_const(a_nr as u16);
+                }
+            }
+        }
+        self.seed_abstract_params();
+        if self.first_pass
+            && generic_return_promotable
+            && self.data.def(tmpl_nr).rust().is_empty()
+            && !self.data.def(tmpl_nr).returned_ref
+            && self.data.def(tmpl_nr).returned().takes_ret_buffer()
+        {
+            let ret = self.data.def(tmpl_nr).returned().ret_promo_base().clone();
+            let a = self
+                .data
+                .add_attribute(&mut self.lexer, tmpl_nr, "__retbuf", ret.clone());
+            self.data.definitions[tmpl_nr as usize].attributes[a].hidden = true;
+            let v = self.create_var("__retbuf", &ret);
+            if v != u16::MAX {
+                self.vars.become_argument(v);
+                self.var_usages(v, false);
+                self.vars.mark_used(v);
+            }
+        }
+        if self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
+        {
+            for v in 0..self.vars.count() {
+                if self.vars.is_argument(v)
+                    && !self.vars.name(v).starts_with("__")
+                    && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
+                    && Self::tuple_carries_heap(self.vars.tp(v))
+                {
+                    let name = self.vars.name(v).to_string();
+                    let tp = self.vars.tp(v).clone();
+                    let shadow =
+                        self.vars
+                            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+                    self.vars.set_promoted_from(shadow, v);
+                    if self.vars.is_value_const(v) {
+                        self.vars.set_value_const(shadow);
+                    }
+                    if self.vars.is_const_binding(v) {
+                        self.vars.set_const_binding(shadow);
+                    }
+                    self.vars.remap_name(&name, shadow);
+                    self.vars.defined(shadow);
+                }
+            }
+        }
+        if !self.first_pass {
+            self.tuple_param_seeds.clear();
+            for (shadow, original) in self.vars.promoted_text_args() {
+                let orig_name = self.vars.name(original).to_string();
+                self.vars.remap_name(&orig_name, shadow);
+                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
+                    && Self::tuple_carries_heap(self.vars.tp(original))
+                {
+                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
+                    self.vars.set_type(shadow, owned);
+                    self.tuple_param_seeds.push((shadow, seed));
+                }
+                self.vars.defined(shadow);
+                self.vars.mark_used(original);
+            }
+            self.flip_scalars_to_box_types();
+        }
+        self.vars.mark_declared_parameters(&self.data, tmpl_nr);
+        if !self.first_pass {
+            self.vars.seed_incoming_writes(&self.data, tmpl_nr);
+        }
+        let errors_before_body = self.lexer.diagnostics().error_count();
+        self.parse_code();
+        self.refuse_too_many_variables();
+        if let Some(mark) = self.depth_trip_mark.take() {
+            self.lexer.rewind_diagnostics(mark);
+        }
+        self.literal_body_constant();
+        self.refuse_unmarked_foreign_return();
+        if self.first_pass {
+            self.finalize_capture_storage(tmpl_nr);
+            self.add_capture_owner_slots(tmpl_nr);
+            self.box_nested_capture_attrs(tmpl_nr);
+            self.reject_shared_mutable_scalar_captures(tmpl_nr);
+        }
+        self.last_closure_work_var = u16::MAX;
+        if !self.first_pass {
+            self.check_ref_mutations(
+                &sub_args,
+                self.lexer.diagnostics().error_count() > errors_before_body,
+            );
+            let is_stub = {
+                let def = &self.data.definitions[tmpl_nr as usize];
+                let body_empty = matches!(def.code(), Value::Block(bl) if bl.operators.is_empty());
+                let first_is_self = def.attributes().first().is_some_and(|a| a.name == "self");
+                body_empty && first_is_self
+            };
+            let warn_pos = self.lexer.at();
+            let ctx = tmpl_nr as usize;
+            if !is_stub {
+                self.vars.test_used(
+                    &mut self.lexer,
+                    &self.data,
+                    &self.data.definitions[ctx].code,
+                    tmpl_nr,
+                );
+            }
+            self.vars
+                .warn_upper_case_locals(&mut self.lexer, &self.data.definitions[ctx].code);
+            self.warn_undefended_fault_sites();
+            self.warn_redundant_amp();
+            self.infer_function_null_safe();
+            self.lexer.to(warn_pos);
+        }
+        self.data.op_code(tmpl_nr);
+        self.data.definitions[tmpl_nr as usize]
+            .variables
+            .append(&mut self.vars);
+        self.vars = saved_vars;
+        self.cur_type_vars = saved_type_vars;
+        self.fn_has_body = saved_fn_has_body;
+        self.len_bound_locals = saved_len_bound;
+        self.context = saved_context;
     }
 
     /// The symbolic member an `operator` interface member stands for, and whether that member

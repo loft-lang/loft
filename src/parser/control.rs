@@ -3338,6 +3338,7 @@ impl Parser {
                 {
                     let t_nr = *tmp;
                     bl.operators[n - 1] = self.cl("OpVarRef", &[Value::Var(t_nr)]);
+                    bl.result = self.vars.tp(t_nr).clone();
                     bl.name = "place_ref_ret";
                 }
             }
@@ -18520,6 +18521,9 @@ impl Parser {
                         if !self.first_pass {
                             self.report_selection(name, &routed, &sel, None);
                         }
+                        if *fallback == u32::MAX {
+                            self.reported_dynamic_refusal = true;
+                        }
                         return *fallback;
                     }
                     // `Disp-Exhaustive`, as the bare spelling asks it (`Parser::call`): no
@@ -18541,7 +18545,8 @@ impl Parser {
                         // Nor is there one when several members take this receiver: the
                         // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
                         if !self.reported_dynamic_refusal
-                            && (self.data.def(*fallback).def_type == DefType::Dynamic
+                            && (*fallback == u32::MAX
+                                || self.data.def(*fallback).def_type == DefType::Dynamic
                                 || self.data.receiver_shared_in_set(name, dispatch))
                         {
                             if !self.first_pass {
@@ -18633,6 +18638,9 @@ impl Parser {
     /// The method a `t_<LEN><type>_<method>` key names — the spelling a call wrote.  A key of
     /// any other shape is answered whole.
     pub(crate) fn method_spelling(key: &str) -> String {
+        if let Some((_, _, m)) = crate::data::Data::parse_iface_default_fn(key) {
+            return m.to_string();
+        }
         crate::data::Data::split_key(key)
             .filter(|k| k.kind == crate::data::KeyKind::Method)
             .map_or_else(|| key.to_string(), |k| k.rest.to_string())

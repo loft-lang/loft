@@ -9988,6 +9988,175 @@ impl Data {
                 .is_some_and(|r| r.ends_with(Self::HOLDER_MARK))
     }
 
+    /// Prefix of a compiler-synthesised generic default-method template (`@FR-G-Default`):
+    /// `n___iface_dflt_<LEN><Interface>_<arity>_<method>`.  Lives in `definitions` as an
+    /// ordinary `DefType::Generic` over `Self#N: Interface` so no serialized `Definition`
+    /// field or IR-store schema change is needed.
+    pub const IFACE_DEFAULT_PREFIX: &'static str = "n___iface_dflt_";
+
+    #[must_use]
+    pub fn iface_default_fn_name(iface_name: &str, arity: usize, method: &str) -> String {
+        format!(
+            "{}{}{iface_name}_{arity}_{method}",
+            Self::IFACE_DEFAULT_PREFIX,
+            iface_name.len()
+        )
+    }
+
+    /// Parse `n___iface_dflt_<LEN><Interface>_<arity>_<method>` into `(iface_name, arity, method)`.
+    #[must_use]
+    pub fn parse_iface_default_fn(name: &str) -> Option<(&str, usize, &str)> {
+        let rest = name.strip_prefix(Self::IFACE_DEFAULT_PREFIX)?;
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let iface_len: usize = rest[..digits].parse().ok()?;
+        let after_len = rest.get(digits..)?;
+        let iface_name = after_len.get(..iface_len)?;
+        let after_iface = after_len.get(iface_len..)?.strip_prefix('_')?;
+        let (arity_str, method) = after_iface.split_once('_')?;
+        let arity: usize = arity_str.parse().ok()?;
+        Some((iface_name, arity, method))
+    }
+
+    /// `@FR-G-Default` — the synthesised `DefType::Generic` default body for interface member
+    /// stub `child_nr` (`__iface_<d_nr>#<arity>_<method>`), or `u32::MAX` when bodyless.
+    #[must_use]
+    pub fn interface_default_fn(&self, child_nr: u32) -> u32 {
+        if (child_nr as usize) >= self.definitions.len() {
+            return u32::MAX;
+        }
+        let iface_nr = self.def(child_nr).parent;
+        if (iface_nr as usize) >= self.definitions.len()
+            || self.def_type(iface_nr) != DefType::Interface
+        {
+            return u32::MAX;
+        }
+        let Some(rest) = self.def(child_nr).name().strip_prefix("__iface_") else {
+            return u32::MAX;
+        };
+        let Some((_, after_hash)) = rest.split_once('#') else {
+            return u32::MAX;
+        };
+        let Some((arity_s, method)) = after_hash.split_once('_') else {
+            return u32::MAX;
+        };
+        let Ok(arity) = arity_s.parse::<usize>() else {
+            return u32::MAX;
+        };
+        let key = Self::iface_default_fn_name(self.def(iface_nr).name(), arity, method);
+        let src = self.def(iface_nr).source;
+        let d = self.source_nr(src, &key);
+        if d == u32::MAX {
+            self.any_source_nr(&key)
+        } else {
+            d
+        }
+    }
+
+    /// `@FR-G-Default` — the default-method template backing bound stub `stub_nr`
+    /// (`t_<LEN><holder>#g<arity>_<method>`), or `u32::MAX` when no bound supplies a default.
+    #[must_use]
+    pub fn bound_stub_default_fn(&self, stub_nr: u32) -> u32 {
+        if (stub_nr as usize) >= self.definitions.len()
+            || !Self::is_bound_stub_name(self.def(stub_nr).name())
+        {
+            return u32::MAX;
+        }
+        let Some(first) = self.def(stub_nr).attributes.first() else {
+            return u32::MAX;
+        };
+        let holder_nr = self.type_def_nr(first.typedef.base());
+        if holder_nr == u32::MAX || (holder_nr as usize) >= self.definitions.len() {
+            return u32::MAX;
+        }
+        let Some(k) =
+            Self::split_key(self.def(stub_nr).name()).filter(|k| k.kind == KeyKind::Method)
+        else {
+            return u32::MAX;
+        };
+        let method = k.rest;
+        let arity = self
+            .def(stub_nr)
+            .attributes
+            .iter()
+            .filter(|a| !a.hidden)
+            .count();
+        for &iface_nr in &self.def(holder_nr).bounds {
+            let stub_key = format!("__iface_{iface_nr}#{arity}_{method}");
+            let child_nr = match self.source_nr(self.def(iface_nr).source, &stub_key) {
+                u32::MAX => self.any_source_nr(&stub_key),
+                found => found,
+            };
+            if child_nr != u32::MAX {
+                let dflt = self.interface_default_fn(child_nr);
+                if dflt != u32::MAX {
+                    return dflt;
+                }
+            }
+        }
+        u32::MAX
+    }
+
+    /// `@FR-G-Default` × `@C98` — every default-method template for `method_name` whose owning
+    /// `interface` is visible at the call site.  Under bare `use lib;`, `lib`'s interfaces are
+    /// not bound in the caller's scope, so their default methods do not hijack unqualified calls.
+    #[must_use]
+    pub fn visible_iface_defaults(
+        &self,
+        call_source: u16,
+        own_only: bool,
+        method_name: &str,
+    ) -> Vec<u32> {
+        let caller_src = if own_only && call_source != u16::MAX {
+            call_source
+        } else {
+            self.source
+        };
+        let mut out = Vec::new();
+        for d_nr in 0..self.definitions.len() as u32 {
+            let def = &self.definitions[d_nr as usize];
+            if def.def_type != DefType::Generic {
+                continue;
+            }
+            let Some((iface_name, _, m_name)) = Self::parse_iface_default_fn(&def.name) else {
+                continue;
+            };
+            if m_name != method_name {
+                continue;
+            }
+            let iface_nr = self.source_nr(def.source, iface_name);
+            if iface_nr == u32::MAX || self.def_type(iface_nr) != DefType::Interface {
+                continue;
+            }
+            let visible = if own_only {
+                def.source == caller_src
+                    && (self.def(iface_nr).pub_visible || self.source == caller_src)
+            } else {
+                def.source == caller_src
+                    || def.source == STD_SOURCE
+                    || self.def_names.get(iface_name, caller_src) == Some(iface_nr)
+                    || self
+                        .ambiguous
+                        .get(&(iface_name.to_string(), caller_src))
+                        .is_some_and(|v| v.contains(&iface_nr))
+                    || self.applied.iter().any(|imp| {
+                        imp.into_source == caller_src
+                            && imp.lib_source == def.source
+                            && imp
+                                .name
+                                .as_ref()
+                                .is_some_and(|(orig, _)| orig == iface_name)
+                    })
+            };
+            if visible {
+                out.push(d_nr);
+            }
+        }
+        out
+    }
+
     /// Is `name` taken by a definition in ANY source?
     ///
     /// [`Self::def_nr`] answers for the CURRENT source plus the stdlib, which is the right

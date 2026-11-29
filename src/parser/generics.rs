@@ -162,6 +162,9 @@ impl Parser {
         let mut all_stdlib = true;
         let mut receivers: Vec<String> = Vec::new();
         for d_nr in 0..self.data.definitions() {
+            if Data::is_bound_stub_name(self.data.def(d_nr).name()) {
+                continue;
+            }
             let Some(key) = Data::split_key(self.data.def(d_nr).name()) else {
                 continue;
             };
@@ -1046,6 +1049,8 @@ impl Parser {
         self.data.set_returned(d_nr, new_returned.clone());
         self.data.definitions[d_nr as usize].returned_ref = tmpl_ret_ref;
         self.data.definitions[d_nr as usize].returned_const = tmpl_ret_const;
+        self.data.definitions[d_nr as usize].returned_ref_param =
+            self.data.definitions[g_nr as usize].returned_ref_param;
         // Trace point: full instantiation result.  Used during plan-17
         // (A) debugging when verifying that the second-pass def
         // creation produced the right monomorphised signature.

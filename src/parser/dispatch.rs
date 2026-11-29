@@ -191,9 +191,20 @@ impl Parser {
         source: u16,
         name: &str,
         routed: &[Type],
+        own_only: bool,
     ) -> Option<Vec<(u32, Vec<Rank>)>> {
+        let on_bound_holder = routed.first().is_some_and(|t| {
+            let tn = self.data.type_def_nr(t.base());
+            tn != u32::MAX && self.data.def(tn).bound_holder
+        });
+        let defaults = if on_bound_holder {
+            Vec::new()
+        } else {
+            self.data.visible_iface_defaults(source, own_only, name)
+        };
         let main = self.data.source_nr(source, name);
-        if main == u32::MAX || self.data.def_type(main) != DefType::Dynamic {
+        let has_dynamic = main != u32::MAX && self.data.def_type(main) == DefType::Dynamic;
+        if !has_dynamic && defaults.is_empty() {
             return None;
         }
         // A `null` literal has no spelling of its own, yet it is the plainest argument a call
@@ -205,16 +216,38 @@ impl Parser {
         {
             return None;
         }
-        let routines: Vec<u32> = self
-            .data
-            .def(main)
-            .attributes
-            .iter()
-            .filter_map(|a| match a.typedef.base() {
-                Type::Routine(r) => Some(*r),
-                _ => None,
-            })
-            .collect();
+        let mut routines: Vec<u32> = if has_dynamic {
+            self.data
+                .def(main)
+                .attributes
+                .iter()
+                .filter_map(|a| match a.typedef.base() {
+                    Type::Routine(r) => Some(*r),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // `@FR-G-Default` × `@FR-G-Select` — when visible interface defaults participate, also
+        // pull any concrete `t_` method or free candidate on the receiver so concrete overrides
+        // (`EXACT`..`LOSSY`) always rank alongside and strictly beat `GENERIC` defaults.
+        if !defaults.is_empty() {
+            if let Some(first) = routed.first() {
+                for c in self.data.candidates(source, name, first) {
+                    if matches!(self.data.def_type(c), DefType::Function | DefType::Generic)
+                        && !routines.contains(&c)
+                    {
+                        routines.push(c);
+                    }
+                }
+            }
+            for d in defaults {
+                if !routines.contains(&d) {
+                    routines.push(d);
+                }
+            }
+        }
         let mut ranked = Vec::new();
         for r in routines {
             if let Some(ranks) = self.definition_ranks(r, routed) {
@@ -591,7 +624,7 @@ impl Parser {
         routed: &[Type],
         own_only: bool,
     ) -> Selection {
-        let Some(mut ranked) = self.ranked_overloads(source, name, routed) else {
+        let Some(mut ranked) = self.ranked_overloads(source, name, routed, own_only) else {
             return Selection::NotDecidable;
         };
         if own_only && source != u16::MAX {
@@ -864,15 +897,26 @@ impl Parser {
             }
             Selection::NoneApplicable => {
                 let bare = self.data.def_nr(name);
-                let declared: Vec<String> = self
-                    .data
-                    .def(bare)
-                    .attributes
-                    .iter()
-                    .filter_map(|a| match a.typedef.base() {
-                        Type::Routine(r) => Some(*r),
-                        _ => None,
-                    })
+                let mut routines: Vec<u32> = if bare == u32::MAX {
+                    Vec::new()
+                } else {
+                    self.data
+                        .def(bare)
+                        .attributes
+                        .iter()
+                        .filter_map(|a| match a.typedef.base() {
+                            Type::Routine(r) => Some(*r),
+                            _ => None,
+                        })
+                        .collect()
+                };
+                for d in self.data.visible_iface_defaults(u16::MAX, false, name) {
+                    if !routines.contains(&d) {
+                        routines.push(d);
+                    }
+                }
+                let declared: Vec<String> = routines
+                    .into_iter()
                     .map(|r| self.data.overload_signature(name, r))
                     .collect();
                 format!(

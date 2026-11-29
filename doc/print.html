@@ -2581,6 +2581,25 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">for</span> node <span class="kw">in</span> <span class="fn-call"><a href="stdlib-vector-aggregates.html">tree_walk</a></span>(tree, <span class="nm">10</span>) { seen += <span class="st">"{node.label} "</span>; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(seen == <span class="st">"root a b "</span>, <span class="st">"Walkable on a user type: {seen}"</span>);
 }</code></pre>
+<h2 id="declaring-your-own-interface-and-default-methods">Declaring your own interface and default methods</h2>
+<p>An <code>interface</code> lists the methods a bound requires, using <code>Self</code> for the implementing type.  A <code>fn</code> member may also supply a default <code>{ … }</code> body written in terms of <code>self</code>'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.</p>
+<pre><code>interface <span class="en">Summarizable</span> {
+  <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
+  <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
+}
+<span class="kw">struct</span> <span class="en">Note</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
+<span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">struct</span> <span class="en">Headline</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
+<span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"=== {self.body} ==="</span> }
+<span class="kw">fn</span> render_summary&lt;<span class="en">T</span>: <span class="en">Summarizable</span>&gt;(item: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { item.<span class="fn-call">summary</span>() }
+<span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
+  note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
+  head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(note) == <span class="st">"[buy milk]"</span>, <span class="st">"inherited default"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(head) == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete override"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(note.<span class="fn-call">summary</span>() == <span class="st">"[buy milk]"</span> &amp;&amp; head.<span class="fn-call">summary</span>() == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete call"</span>);
+}</code></pre>
 <h2 id="generic-structs">Generic structs</h2>
 <p>A struct may declare type variables: <code>struct Box&lt;T&gt; { v: T }</code>.  <code>Box&lt;integer&gt;</code> names an INSTANCE — an ordinary struct whose <code>v</code> is an <code>integer</code>, laid out as a hand-written <code>struct BoxInteger { v: integer }</code> would be.  A literal builds the instance its annotation names, or else the one its field values bind: <code>Box { v: 1 }</code> is a <code>Box&lt;integer&gt;</code>, as <code>identity(1)</code> makes T an integer.  A literal with nothing to bind a variable from (<code>Box {}</code>, <code>Box { v: [] }</code> for a <code>vector&lt;T&gt;</code> field) is refused, naming the variable; give the binding its type.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Box</span>&lt;<span class="en">T</span>&gt; { v: <span class="en">T</span> }
@@ -2621,6 +2640,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="fn-call">test_combined_bounds</span>();
   <span class="fn-call">test_user_type_bounds</span>();
   <span class="fn-call">test_walkable</span>();
+  <span class="fn-call">test_default_interface_methods</span>();
   <span class="fn-call">test_generic_struct</span>();
   <span class="fn-call">test_two_variables</span>();
 }</code></pre>

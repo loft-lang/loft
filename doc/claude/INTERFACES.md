@@ -22,6 +22,7 @@ Primarily motivated by enabling bounded generic functions (`<T: Ordered>`).
 - [Design principles](#design-principles)
 - [Syntax](#syntax)
 - [Semantics](#semantics)
+- [Default method bodies](#default-method-bodies)
 - [Operator interfaces](#operator-interfaces)
 - [Arithmetic in generic bodies](#arithmetic-in-generic-bodies)
 - [What is out of scope](#what-is-out-of-scope)
@@ -98,8 +99,10 @@ interface Printable {
 which a type meets with its own `operator compare`, so a type defining `less_than` does not satisfy it. The method form is for
 interfaces you declare yourself — see the Note under § Bound checking.
 
-`interface` is a new top-level keyword. Each method is a bare signature
-(no body). `Self` is the only type variable allowed inside the interface body.
+`interface` is a top-level keyword. Each `fn` member is either a bare signature
+or carries a default `{ … }` body (`@FR-G-Default`); `operator` members are
+signature-only. `Self` (and `Self.<Assoc>` for associated types declared on the
+interface) is the placeholder type variable inside the interface body.
 
 **A type variable's name is yours to reuse.** A bound's methods are keyed to the
 type VARIABLE, not to the name it is spelled with, so `fn render<T: Printable>` in
@@ -196,6 +199,48 @@ substituted throughout, exactly as the existing generic specialisation does.
 Satisfaction is checked using functions that are in scope at the **call site**,
 not at the interface definition site. A type defined in library A can satisfy
 an interface defined in library B as long as both are visible to the caller.
+
+---
+
+## Default method bodies
+
+Plain `fn` members inside an `interface` may carry a `{ … }` body (`@FR-G-Default`), written in
+terms of `self` and the interface's other members and companion types:
+
+```loft
+interface Summarizable {
+    fn title(self: Self) -> text
+    fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+
+struct Note { text_body: text }
+fn title(self: Note) -> text { self.text_body }
+
+struct Headline { text_body: text }
+fn title(self: Headline) -> text { self.text_body }
+fn summary(self: Headline) -> text { "=== {self.text_body} ===" }
+```
+
+- **Declaration-time checking.** The default body is type-checked at the `interface` declaration
+  against `Self: I` (all sibling members and `type` companions are in scope regardless of order),
+  catching unknown methods, `const` violations (`@C124`), and return mismatches even before any
+  concrete type uses the interface.
+- **Structural satisfaction and overrides.** An implementor need only define the bodyless members
+  (`Note` defines `title` and inherits `summary`). Defining `fn summary(self: Headline) -> text`
+  overrides the default — both at direct calls (`h.summary()`, `summary(h)`) and when another
+  default method in `Summarizable` calls `self.summary()`. Any override must still match the
+  interface member's parameter and return types (`@FR-G-Sat`).
+- **Mutual-default cycles are refused statically.** Symmetric defaults (`eq` calling `ne` and `ne`
+  calling `eq`) are valid when `C` implements at least one of them; omitting all members of a
+  default cycle is a compile error naming the cycle.
+- **Visibility and disambiguation (`@C98`, `@FR-G-Select`).** At a concrete call `c.m(…)` or
+  `m(c, …)`, default methods from visible interfaces satisfied by `C` enter `m`'s overload set at
+  `GENERIC` rank — losing to any concrete `fn m(self: C, …)`, and refused as ambiguous if two
+  unrelated visible interfaces both default `m` (resolved by defining `fn m(self: C, …)` or calling
+  through a `<T: I>` bound). Adding a `pub interface` to an un-imported library (`use lib;` without
+  importing the interface) never exposes its defaults at concrete call sites.
+- **`fn` members only.** `operator` members stay signature-only (`@C132`); writing `{ … }` on an
+  `operator` member in an `interface` is refused naming `fn`.
 
 ---
 
@@ -358,7 +403,6 @@ A unary member is checked exactly as a binary one is: a program's type meets it 
   supported. Interfaces are constraint annotations, not types.
 - **Composite interfaces / interface inheritance** — `interface A extends B` is
   not supported; declare the methods directly in the interface that needs them.
-- **Default method implementations** — no bodies inside interface declarations.
 - **Naming a companion type outside its interface** — an associated type is in scope
   (§ Associated types below), but `Self.<Name>` is spellable only inside the declaring
   interface's body, so a generic cannot write `S.Rows` in its own signature.
@@ -386,6 +430,7 @@ than it gets credit for. Measured on the current tree, not recalled:
 | `==` / `!=` | **yes, structural** | by the fields, for every type at every depth; no type redefines them (@C134) — a comparison of its own is a named method |
 | `for x in <value>` | **yes** | `operator next(self: T) -> τ?` on the type — a struct iterates like a collection |
 | bounded generics | **yes** | structural satisfaction, no `impl` block |
+| **default interface methods** | **yes** | `fn m(self: Self, …) { … }` inside `interface`; inherited when omitted, overridden by `fn m(self: T, …)` (`@FR-G-Default`) |
 | **receive the parts of `"{…}"`** | **yes** | `fn lit(self: T, s: text)` + `fn hole_<kind>(self: T, v: τ)` — the target type decides (@PLN124). A hole may be a scalar OR a value of a named type, whose kind is its own name in method case (`SqlIdent` → `hole_sql_ident`) |
 | **associated types** | **yes** | `type Rows: Cursor` in an interface body; `Self.Rows` in its signatures (@PLN125 arc A) |
 | `x[i]` indexing | **no, by decision** | `[…]` belongs to the built-in collections; a type reads through a named method, `x.at(i)` (@C132, see below) |
@@ -605,7 +650,7 @@ are not the same gap — an associated type names a COMPANION, while collapsing
 | Generic bounds | `[T interface{ M() }]` (Go 1.18+) | `<T: Interface>` (same concept) |
 | Operator requirements | Not natively expressible | `operator` members, met by `operator` methods |
 | Multiple bounds | `[T A ∩ B]` | `<T: A + B>` — supported |
-| Default methods | No | No |
+| Default methods | No | Yes — on `fn` members, specialised per concrete type |
 
 The dispatch model (no vtables, static specialisation) aligns with Go 1.18+
 generic constraints rather than classic Go interface values.

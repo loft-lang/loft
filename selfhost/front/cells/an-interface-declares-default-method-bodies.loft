@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Gate E cell: an interface declares `fn` members with default `{ … }` bodies (`@FR-G-Default`),
+// including defaults declared above the sibling members they call, parameter defaults, symmetric
+// mutual defaults with one side implemented, bounded and concrete dot/free calls, and concrete
+// overrides of both inner and outer defaults.
+// @FR-G-Default: default `fn` templates elaborate identically in Rust and selfhost.
+
+interface ForwardIface {
+  fn outer(self: Self, bonus: integer = 10) -> integer {
+    self.middle() + bonus
+  }
+  fn middle(self: Self) -> integer {
+    self.core() * 2
+  }
+  fn core(self: Self) -> integer
+}
+
+fn forward_caller<T: ForwardIface>(x: T) -> integer {
+  x.outer() + outer(x)
+}
+
+fn core(self: integer) -> integer { self }
+
+struct VNum { v: integer }
+fn core(self: VNum) -> integer { self.v }
+fn middle(self: VNum) -> integer { self.v * 100 }
+
+struct HBox { v: integer }
+fn core(self: HBox) -> integer { self.v }
+fn outer(self: HBox, bonus: integer = 10) -> integer { 999 + self.v + bonus }
+
+interface SymEq {
+  fn eq_val(self: Self, other: Self) -> boolean { !self.ne_val(other) }
+  fn ne_val(self: Self, other: Self) -> boolean { !self.eq_val(other) }
+}
+struct TagId { id: integer }
+fn eq_val(self: TagId, other: TagId) -> boolean { self.id == other.id }
+
+interface Short {
+  fn score(self: Self) -> integer
+  fn weight(self: Self) -> integer { self.score() + 1 }
+}
+interface Long {
+  fn score(self: Self) -> integer
+  fn weight(self: Self) -> integer { self.score() + 100 }
+}
+struct Item { n: integer }
+fn score(self: Item) -> integer { self.n }
+fn weight_as_short<T: Short>(x: T) -> integer { x.weight() + weight(x) }
+
+fn main() {
+  vn = VNum { v: 3 };
+  hb = HBox { v: 5 };
+  assert(forward_caller(4) == 36, "int");
+  assert(forward_caller(vn) == 620, "vnum");
+  assert(vn.outer() == 310 && outer(vn, 20) == 320, "vnum concrete");
+  assert(forward_caller(hb) == 2028 && hb.middle() == 10, "hbox");
+  t1 = TagId { id: 1 };
+  t2 = TagId { id: 2 };
+  assert(t1.ne_val(t2) && !t1.ne_val(t1), "sym");
+  it = Item { n: 7 };
+  assert(weight_as_short(it) == 16, "short");
+}

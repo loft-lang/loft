@@ -405,9 +405,12 @@ local is fine too.)
 
 ## Interfaces and bounded generics
 
-Structural: a type satisfies `interface Comparable { … }` when the methods exist — no `impl`
-block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Every type is
-`Equatable`.  Declaring one: [references/program-shape.md](references/program-shape.md).
+Structural: a type satisfies `interface Comparable { … }` when the required methods exist — no
+`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Plain `fn`
+members inside an `interface` may carry a default `{ … }` body (`fn ne_v(self: Self, o: Self) ->
+boolean { !self.eq_v(o) }`), inherited when omitted and overridden by a concrete `fn` on the type
+(`@FR-G-Default`); `operator` members stay signature-only.  Every type is `Equatable`.  Declaring
+one: [references/program-shape.md](references/program-shape.md).
 
 ---
 

@@ -590,15 +590,29 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // callee's parameters at this binding.  A callee instance whose signature grew (a hidden
   // buffer, `patch_tret_call`) is refused by name.
   nested = nested_targets(e, code, f, h, bound);
+  retired_bufs: vector<integer> = [];
   for nt in nested {
     if nt.inst < 0 {
       return false;
     }
-    if len(el::def(e, nt.inst).attributes) != len(el::def(e, nt.callee).attributes) {
+    n_inst = len(el::def(e, nt.inst).attributes);
+    n_cal = len(el::def(e, nt.callee).attributes);
+    if n_inst > n_cal {
       el::refuse(e, "a nested generic instance whose signature grew");
       return false;
     }
-    code = retarget(code, nt.callee, nt.inst);
+    code = el_ex_base::retarget_trim(code, nt.callee, nt.inst, if n_inst < n_cal { n_inst } else { -1 }, retired_bufs);
+  }
+  if len(retired_bufs) > 0 {
+    for fv in f.variables {
+      vt = fv.type_def[0] ?? ir::TyVoid;
+      ds = el_types::deps(vt);
+      kept = [for dp in ds if !retired_bufs.contains(dp) { dp }];
+      if len(kept) != len(ds) {
+        f.variables[fv#index].type_def = [el_types::with_deps(vt, kept)];
+      }
+    }
+    e.b.data.definitions[d].variables = f;
   }
   e.b.data.definitions[d].code = [code];
   // `fill_monomorph_body`'s tail: the text-return promotion the template took none of.
@@ -1504,7 +1518,9 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       }
       // (`user_only`: a standard-library template's call is skipped — on an unfilled body it may
       // be one Rust's fill builds in place, `filter` / `map`, and mints no instance for.)
-      if cd.def_type == el::DT_GENERIC && !seen && !(user_only && cd.source == el::STD_SOURCE) {
+      dflt = if cd.def_type == el::DT_GENERIC { -1 } else { el_ex_base::bound_stub_default_fn(e, def_nr) };
+      tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else { dflt };
+      if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {
         ts: vector<ir::TypeT> = [];
         k = 0;
         for a in cd.attributes {
@@ -1520,7 +1536,7 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
           }
           k += 1;
         }
-        r += [Nested { callee: def_nr, inst: instance_for(e, def_nr, ts) }];
+        r += [Nested { callee: def_nr, inst: instance_for(e, tmpl_t, ts) }];
       }
     },
     _ => {}

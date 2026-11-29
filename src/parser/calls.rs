@@ -209,6 +209,7 @@ impl Parser {
         if d_nr != u32::MAX && self.data.def(d_nr).def_type() == DefType::Generic {
             if self.data.def(d_nr).name().starts_with("t_")
                 || self.data.def(d_nr).is_free_overload()
+                || crate::data::Data::parse_iface_default_fn(self.data.def(d_nr).name()).is_some()
             {
                 method_template = d_nr;
             }

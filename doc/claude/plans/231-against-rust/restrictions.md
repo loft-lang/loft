@@ -145,14 +145,14 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   compiler building that struct from an interface, and default bodies (probe 06).
 - **Still to probe.** The enum route when a library's enum is extended by its user: can it be,
   or is the open-set case only the `fn`-field form?
-- **What we could do.** Default method bodies are the cheapest step: the body is an ordinary
-  generic function, so no new runtime mechanism — designed in
-  [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235);
-  companion `&T`/`&Self`/`-> Self` defects filed as
-  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2704`](https://github.com/loft-lang/loft/issues/2704)).
+- **What we could do.** Default `fn` method bodies **shipped** in
+  [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235),
+  `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion
+  `&T`/`&Self` defects filed as
+  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703)).
   An interface value (`x: Named`) is a struct of
   fn-refs the compiler fills from the concrete type.  That is a real feature, M or larger, and
-  it needs a decision.  Both are the owner's call.
+  it needs a decision (the owner's call).
 
 ### R4 — metaprogramming
 

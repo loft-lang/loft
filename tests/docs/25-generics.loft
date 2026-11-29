@@ -3,6 +3,7 @@
 // @NAME: Generics
 // @TITLE: Generic functions
 // @FR-G-Mono: one generic answers per type it is called with.
+// @FR-G-Default: a default `fn` body on an interface is inherited when omitted and overridden by a concrete method.
 // @FR-G-Sat: a user type meets a bound by defining the operators it names.
 // @FR-G-Select: a concrete overload is chosen over the generic one.
 // @FR-Op-Order: `<` on a user type is its `operator compare`.
@@ -195,6 +196,28 @@ fn test_walkable() {
   for node in tree_walk(tree, 10) { seen += "{node.label} "; }
   assert(seen == "root a b ", "Walkable on a user type: {seen}");
 }
+// ## Declaring your own interface and default methods
+// An `interface` lists the methods a bound requires, using `Self` for the
+// implementing type.  A `fn` member may also supply a default `{ … }` body
+// written in terms of `self`'s other interface methods: a type that omits it
+// inherits the default, and a type that defines its own replaces it.
+interface Summarizable {
+  fn title(self: Self) -> text
+  fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+struct Note { body: text }
+fn title(self: Note) -> text { self.body }
+struct Headline { body: text }
+fn title(self: Headline) -> text { self.body }
+fn summary(self: Headline) -> text { "=== {self.body} ===" }
+fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn test_default_interface_methods() {
+  note = Note { body: "buy milk" };
+  head = Headline { body: "shipped" };
+  assert(render_summary(note) == "[buy milk]", "inherited default");
+  assert(render_summary(head) == "=== shipped ===", "concrete override");
+  assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+}
 // ## Generic structs
 // A struct may declare type variables: `struct Box<T> { v: T }`.  `Box<integer>`
 // names an INSTANCE — an ordinary struct whose `v` is an `integer`, laid out as a
@@ -249,6 +272,7 @@ fn main() {
   test_combined_bounds();
   test_user_type_bounds();
   test_walkable();
+  test_default_interface_methods();
   test_generic_struct();
   test_two_variables();
 }

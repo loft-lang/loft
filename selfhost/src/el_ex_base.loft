@@ -1498,6 +1498,164 @@ pub fn visible_count(d: ir::Definition) -> integer {
   n
 }
 
+// `@FR-G-Default` — synthesised generic template name for an interface default method body:
+// `n___iface_dflt_<LEN><Interface>_<arity>_<method>`.
+pub fn iface_default_fn_name(iface_name: text, arity: integer, method: text) -> text {
+  "n___iface_dflt_{len(iface_name)}{iface_name}_{arity}_{method}"
+}
+
+fn parse_iface_default_parts(name: text) -> vector<text> {
+  if !name.starts_with("n___iface_dflt_") {
+    return [];
+  }
+  rest = name[15..len(name)];
+  digits = 0;
+  while digits < len(rest) && "{rest[digits]}" >= "0" && "{rest[digits]}" <= "9" {
+    digits += 1;
+  }
+  if digits == 0 {
+    return [];
+  }
+  ilen = rest[0..digits] as integer ?? -1;
+  if ilen <= 0 || digits + ilen + 2 > len(rest) || "{rest[digits + ilen]}" != "_" {
+    return [];
+  }
+  iface_name = rest[digits..digits + ilen];
+  after = rest[digits + ilen + 1..len(rest)];
+  us = -1;
+  i = 0;
+  while i < len(after) {
+    if "{after[i]}" == "_" {
+      us = i;
+      break;
+    }
+    i += 1;
+  }
+  if us <= 0 || us + 1 >= len(after) {
+    return [];
+  }
+  [iface_name, after[0..us], after[us + 1..len(after)]]
+}
+
+pub fn iface_default_iface(name: text) -> text {
+  ps = parse_iface_default_parts(name);
+  if len(ps) == 3 { ps[0]! } else { "" }
+}
+
+pub fn iface_default_method(name: text) -> text {
+  ps = parse_iface_default_parts(name);
+  if len(ps) == 3 { ps[2]! } else { "" }
+}
+
+// `@FR-G-Default` — default template `d_nr` for interface child stub `child_nr`, or -1.
+pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
+  if child_nr < 0 || child_nr >= len(e.b.data.definitions) {
+    return -1;
+  }
+  cdef = el::def(e, child_nr);
+  iface_nr = cdef.parent;
+  if iface_nr < 0 || iface_nr >= len(e.b.data.definitions) || el::def(e, iface_nr).def_type != el::DT_INTERFACE {
+    return -1;
+  }
+  if !cdef.name.starts_with("__iface_") {
+    return -1;
+  }
+  hash_at = -1;
+  hi = 8;
+  while hi < len(cdef.name) {
+    if "{cdef.name[hi]}" == "#" {
+      hash_at = hi;
+      break;
+    }
+    hi += 1;
+  }
+  if hash_at < 0 {
+    return -1;
+  }
+  tail = cdef.name[hash_at + 1..len(cdef.name)];
+  us = -1;
+  ui = 0;
+  while ui < len(tail) {
+    if "{tail[ui]}" == "_" {
+      us = ui;
+      break;
+    }
+    ui += 1;
+  }
+  if us <= 0 || us + 1 >= len(tail) {
+    return -1;
+  }
+  arity = tail[0..us] as integer ?? -1;
+  if arity < 0 {
+    return -1;
+  }
+  method = tail[us + 1..len(tail)];
+  key = iface_default_fn_name(el::def(e, iface_nr).name, arity, method);
+  src = el::def(e, iface_nr).source;
+  d = el::source_nr(e, src, key);
+  if d >= 0 { d } else { el::any_source_nr(e, key) }
+}
+
+// `@FR-G-Default` — default template backing bound stub `stub_nr`, or -1.
+pub fn bound_stub_default_fn(e: el::El, stub_nr: integer) -> integer {
+  if stub_nr < 0 || stub_nr >= len(e.b.data.definitions) {
+    return -1;
+  }
+  sd = el::def(e, stub_nr);
+  if !key_spelling(sd.name).contains("#g") || len(sd.attributes) == 0 {
+    return -1;
+  }
+  holder_nr = type_def_nr(e, el_types::base(sd.attributes[0]!.typedef[0] ?? ir::TyVoid));
+  if holder_nr < 0 || holder_nr >= len(e.b.data.definitions) {
+    return -1;
+  }
+  method = key_rest(sd.name);
+  arity = visible_count(sd);
+  for iface_nr in el::def(e, holder_nr).bounds {
+    stub_key = "__iface_{iface_nr}#{arity}_{method}";
+    child_nr = el::source_nr(e, el::def(e, iface_nr).source, stub_key);
+    if child_nr < 0 {
+      child_nr = el::any_source_nr(e, stub_key);
+    }
+    if child_nr >= 0 {
+      dflt = interface_default_fn(e, child_nr);
+      if dflt >= 0 {
+        return dflt;
+      }
+    }
+  }
+  -1
+}
+
+// `@FR-G-Default` × `@C98` — visible default templates for `method_name`.
+pub fn visible_iface_defaults(e: el::El, call_source: integer, method_name: text) -> vector<integer> {
+  caller_src = if call_source >= 0 { call_source } else { e.source };
+  out: vector<integer> = [];
+  for def in e.b.data.definitions {
+    if def.def_type != el::DT_GENERIC || !def.name.starts_with("n___iface_dflt_") {
+      continue;
+    }
+    ps = parse_iface_default_parts(def.name);
+    if len(ps) != 3 || ps[2]! != method_name {
+      continue;
+    }
+    iface_name = ps[0]!;
+    iface_nr = el::source_nr(e, def.source, iface_name);
+    if iface_nr < 0 || el::def(e, iface_nr).def_type != el::DT_INTERFACE {
+      continue;
+    }
+    visible = if call_source >= 0 {
+      def.source == caller_src && (el::def(e, iface_nr).pub_visible || e.source == caller_src)
+    } else {
+      def.source == caller_src || def.source == el::STD_SOURCE || el::source_nr(e, caller_src, iface_name) == iface_nr
+    };
+    if visible {
+      out += [def#index];
+    }
+  }
+  out
+}
+
 // `Parser::re_resolve_call` for a bound stub at a plain scalar or text binding: the method is
 // asked of the concrete type (`Data::candidates`) — its `t_` method, the free `n_` function,
 // else the first builtin operator of that name whose first parameter is the type — and the
@@ -1733,37 +1891,57 @@ pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
 
 // `retarget_calls`: every call of `from` in `n` aimed at `to`.
 pub fn retarget(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  retarget_trim(n, from, to, -1, [])
+}
+
+pub fn retarget_trim(n: ir::Node, from: integer, to: integer, max_args: integer, dropped: vector<integer>) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget(inner, from, to) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: if def_nr == from { to } else { def_nr }, args: retarget_all(args, from, to) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: retarget_all(args, from, to) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_trim(inner, from, to, max_args, dropped) },
+    NdCall { def_nr, args } => {
+      ra = retarget_all_trim(args, from, to, max_args, dropped);
+      if def_nr == from && max_args >= 0 && len(ra) > max_args {
+        for da in ra[max_args..len(ra)] {
+          match el_ir::unspan(da) {
+            NdVar { n: bv } => if !dropped.contains(bv) { dropped += [bv]; },
+            _ => {}
+          }
+        }
+        ra = ra[0..max_args];
+      }
+      ir::NdCall { def_nr: if def_nr == from { to } else { def_nr }, args: ra }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: retarget_all_trim(args, from, to, max_args, dropped) },
     NdBlock { block } => {
       bl = block[0]!;
-      bl.operators = retarget_all(bl.operators, from, to);
+      bl.operators = retarget_all_trim(bl.operators, from, to, max_args, dropped);
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = retarget_all(bl.operators, from, to);
+      bl.operators = retarget_all_trim(bl.operators, from, to, max_args, dropped);
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: retarget_all(items, from, to) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget(inner, from, to) },
-    NdReturn { inner } => ir::NdReturn { inner: retarget(inner, from, to) },
-    NdIf { cond, t, f } => ir::NdIf { cond: retarget(cond, from, to), t: retarget(t, from, to), f: retarget(f, from, to) },
-    NdDrop { inner } => ir::NdDrop { inner: retarget(inner, from, to) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget(create, from, to), next: retarget(next, from, to), init: retarget(init, from, to) },
-    NdTuple { items } => ir::NdTuple { items: retarget_all(items, from, to) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget(inner, from, to) },
-    NdYield { inner } => ir::NdYield { inner: retarget(inner, from, to) },
+    NdInsert { items } => ir::NdInsert { items: retarget_all_trim(items, from, to, max_args, dropped) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_trim(inner, from, to, max_args, dropped) },
+    NdReturn { inner } => ir::NdReturn { inner: retarget_trim(inner, from, to, max_args, dropped) },
+    NdIf { cond, t, f } => ir::NdIf { cond: retarget_trim(cond, from, to, max_args, dropped), t: retarget_trim(t, from, to, max_args, dropped), f: retarget_trim(f, from, to, max_args, dropped) },
+    NdDrop { inner } => ir::NdDrop { inner: retarget_trim(inner, from, to, max_args, dropped) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget_trim(create, from, to, max_args, dropped), next: retarget_trim(next, from, to, max_args, dropped), init: retarget_trim(init, from, to, max_args, dropped) },
+    NdTuple { items } => ir::NdTuple { items: retarget_all_trim(items, from, to, max_args, dropped) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget_trim(inner, from, to, max_args, dropped) },
+    NdYield { inner } => ir::NdYield { inner: retarget_trim(inner, from, to, max_args, dropped) },
     _ => n
   }
 }
 
 pub fn retarget_all(ns: vector<ir::Node>, from: integer, to: integer) -> vector<ir::Node> {
+  retarget_all_trim(ns, from, to, -1, [])
+}
+
+fn retarget_all_trim(ns: vector<ir::Node>, from: integer, to: integer, max_args: integer, dropped: vector<integer>) -> vector<ir::Node> {
   r: vector<ir::Node> = [];
   for c in ns {
-    r += [retarget(c, from, to)];
+    r += [retarget_trim(c, from, to, max_args, dropped)];
   }
   r
 }

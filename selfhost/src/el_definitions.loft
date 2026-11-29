@@ -2205,7 +2205,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
         }
         el::refuse(e, "an interface's associated type");
       },
-      SIFn { kind, name: method, params, ret, ret_amp, ret_const, end: mend } => {
+      SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
         member = if kind == "op" { "Op{op_rename(method)}" } else { method };
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
@@ -2214,7 +2214,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
           for pn in params {
             match e.p.nodes[pn] {
               SParam { name: an, amp, fixed, tp, init, cap: pcap } => {
-                if amp || init != null || pcap != null || tp == null {
+                if amp || pcap != null || tp == null {
                   el::refuse(e, "an interface method parameter with a `&`, a default, a capability or no type");
                   return;
                 }
@@ -2222,8 +2222,18 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
                 if pt == null {
                   return;
                 }
+                dv = ir::NdNull;
+                if init != null {
+                  dval = param_default(e, init!, pt!);
+                  if dval == null {
+                    el::refuse(e, "an interface method parameter with a `&`, a default, a capability or no type");
+                    return;
+                  }
+                  dv = dval!;
+                }
                 ma = el::attribute(an, pt!);
                 ma.value_const = fixed;
+                ma.value = [dv];
                 sig += [ma];
               },
               _ => {}
@@ -2270,6 +2280,15 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             }
           }
         }
+        if body != null {
+          if kind != "fn" {
+            el::refuse(e, "an operator member in an interface with a default body");
+            return;
+          }
+          if d >= 0 {
+            parse_iface_default_body(e, d, name, method, params, ret, ret_amp, ret_const, body!, mend);
+          }
+        }
       },
       _ => {}
     }
@@ -2282,6 +2301,182 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
       el::set_returned(e, sn, ir::TyBoolean);
     }
   }
+}
+
+// `@FR-G-Default` — elaborate a default `{ … }` body on `fn <method>` inside `interface <iface_name>`
+// into the synthesised `DT_GENERIC` template `n___iface_dflt_<LEN><iface_name>_<arity>_<method>`.
+fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, method: text, params: vector<integer>, ret: integer?, ret_amp: boolean, ret_const: boolean, body: integer, mend: integer) {
+  bpos = el::pos_at(e, mend);
+  holder = header_var(e, "Self", [iface_name], bpos);
+  if holder < 0 {
+    return;
+  }
+  if !bound_stubs(e, holder, bpos) {
+    return;
+  }
+  saved_ctx = e.context;
+  saved_tvs = e.type_vars;
+  e.type_vars = [el::TypeVar { spelling: "Self", holder: holder }];
+  vars = el_vars::new_vars(method, e.file);
+  arguments: vector<Argument> = [];
+  for pn in params {
+    match e.p.nodes[pn] {
+      SParam { name: an, amp, fixed, tp, init } => {
+        if amp || tp == null {
+          e.type_vars = saved_tvs;
+          e.context = saved_ctx;
+          return;
+        }
+        t = el_types::parse_type(e, tp!);
+        if t == null {
+          e.type_vars = saved_tvs;
+          e.context = saved_ctx;
+          return;
+        }
+        dv = ir::NdNull;
+        if init != null {
+          dval = param_default(e, init!, t!);
+          if dval != null {
+            dv = dval!;
+          }
+        }
+        arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
+      },
+      _ => {}
+    }
+  }
+  rt: ir::TypeT = ir::TyVoid;
+  if ret != null {
+    t = el_types::parse_type(e, ret!);
+    if t == null {
+      e.type_vars = saved_tvs;
+      e.context = saved_ctx;
+      return;
+    }
+    if ret_amp {
+      rb0 = el_types::base(t!);
+      if el_convert::plain_scalar(rb0) || rb0 is TyText || match rb0 { TyEnum { is_ref } => !is_ref, _ => false } {
+        rt = ir::TyRefVar { inner: t! };
+      } else {
+        rt = t!;
+      }
+    } else if !mentions_type_var(e, t!) {
+      rt = boxed_tuple_return(e, t!);
+    } else {
+      rt = t!;
+    }
+  }
+  key = el_ex_base::iface_default_fn_name(iface_name, len(arguments), method);
+  tmpl_nr = -1;
+  if e.first_pass {
+    tmpl_nr = el::add_def(e, key, bpos, el::DT_GENERIC);
+    e.b.data.definitions[tmpl_nr].bounds = [iface_nr];
+    for a in arguments {
+      ma = el::attribute(a.name, a.typedef);
+      ma.value_const = a.constant;
+      ma.value = [a.dflt];
+      e.b.data.definitions[tmpl_nr].attributes += [ma];
+    }
+  } else {
+    tmpl_nr = el::source_nr(e, e.source, key);
+    if tmpl_nr < 0 {
+      tmpl_nr = el::any_source_nr(e, key);
+    }
+  }
+  if tmpl_nr < 0 {
+    e.type_vars = saved_tvs;
+    e.context = saved_ctx;
+    return;
+  }
+  e.context = tmpl_nr;
+  el_vars::take_over(vars, el::def(e, tmpl_nr).variables);
+  for so in e.step_over {
+    if so.d == tmpl_nr && el_vars::var(vars, so.name) >= 0 {
+      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
+    }
+  }
+  if e.first_pass {
+    el::set_returned(e, tmpl_nr, rt);
+    e.b.data.definitions[tmpl_nr].returned_const = ret_const;
+    e.b.data.definitions[tmpl_nr].returned_ref = ret_amp;
+    e.b.data.definitions[tmpl_nr].returned_fact = if ret != null { alias_fact(e, ret!) } else { "" };
+    for pn in params {
+      match e.p.nodes[pn] {
+        SParam { name: an, tp } => {
+          if tp != null {
+            for a in el::def(e, tmpl_nr).attributes {
+              if a.name == an {
+                e.b.data.definitions[tmpl_nr].attributes[a#index].fact = alias_fact(e, tp!);
+              }
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  for a in arguments {
+    if e.first_pass {
+      v = el_vars::add_variable(vars, a.name, a.typedef);
+      el_vars::become_argument(vars, v);
+      el_vars::mark_user_named(vars, v, "mark_declared_parameters");
+      if vars.vars[v].uses > 0 {
+        el_vars::in_use(vars, v, false);
+      }
+      if a.constant {
+        el_vars::set_value_const(vars, v, "parse_function");
+      }
+    } else if a.constant {
+      el_vars::set_value_const(vars, a#index, "parse_function");
+    }
+  }
+  rp = match rt { TyOptional { inner } => inner, _ => rt };
+  if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) {
+    ra = el::attribute("__retbuf", el_types::without_deps(rp));
+    ra.hidden = true;
+    e.b.data.definitions[tmpl_nr].attributes += [ra];
+    rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp));
+    el_vars::become_argument(vars, rb);
+  }
+  seeds: vector<ir::Node> = [];
+  if !e.first_pass {
+    seeds = el_cell::flip(e, vars);
+  }
+  vars.start_ret_deps = el_types::deps(el::def(e, tmpl_nr).returned[0] ?? ir::TyVoid);
+  e.self_view_tail = !e.first_pass && tail_names_one_of(e, body, [for ta in arguments { ta.name }]);
+  vars.start_attr_names = [for sa in el::def(e, tmpl_nr).attributes { sa.name }];
+  code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body), seeds);
+  if e.first_pass {
+    for lm in vars.loop_made {
+      e.loop_made += [tmpl_nr * 65536 + lm];
+    }
+    e.loops_p1 += [tmpl_nr * 65536 + vars.loops_started];
+  }
+  e.b.data.definitions[tmpl_nr].code = [code];
+  el_retpromo::report(e, vars, code, body, el_retpromo::body_end(e, body), inferred: false);
+  if e.first_pass {
+    add_capture_owner_slots(e, vars, tmpl_nr);
+  }
+  if !e.first_pass && !el::def(e, tmpl_nr).null_safe {
+    nps = [for nx in vars.vars if nx.argument { nx#index }];
+    if len(nps) > 0 {
+      ng = leading_null_guards(e, code);
+      if len([for np in nps if !ng.contains(np) { np }]) == 0 {
+        e.b.data.definitions[tmpl_nr].null_safe = true;
+      }
+    }
+  }
+  if !e.first_pass {
+    e.bodies2 += [tmpl_nr];
+  }
+  if e.first_pass {
+    for s in el_vars::minted_parameters(vars) {
+      e.step_over += [el::StepOver { d: tmpl_nr, name: el_vars::name_of(vars, s.nr), site: s.site }];
+    }
+  }
+  e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
+  e.type_vars = saved_tvs;
+  e.context = saved_ctx;
 }
 
 // `Parser::symbolic_member`: the operator an `operator` member also answers as; "" for none.
@@ -3231,7 +3426,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       }
       method = interface_method_name(c.name);
       stub = el_ex_base::bound_stub_name(hname, method, len(c.attributes));
-      if el::def_nr(e, stub) >= 0 || !e.first_pass {
+      if el::def_nr(e, stub) >= 0 {
         continue;
       }
       for a in 1..10 {
@@ -3251,6 +3446,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       for a in c.attributes {
         na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
         na.value_const = a.value_const;
+        na.value = a.value;
         e.b.data.definitions[sd].attributes += [na];
       }
       // A stub's ABI is its implementation's (I9-text, @PLAN59): a text answer takes the hidden

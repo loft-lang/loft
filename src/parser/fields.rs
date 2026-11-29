@@ -606,6 +606,84 @@ impl Parser {
                     }
                 }
             }
+            // `@FR-G-Default` — concrete dot-call `x.m(…)` reaching a visible interface's
+            // default method body when the receiver declares no `m` of its own.
+            if self.lexer.peek_token("(") {
+                let defaults = self.data.visible_iface_defaults(u16::MAX, false, &field);
+                if !defaults.is_empty() {
+                    let dispatch = if receiver_optional {
+                        Type::optional(t.clone())
+                    } else {
+                        t.clone()
+                    };
+                    if self.first_pass {
+                        self.lexer.token("(");
+                        let hint = match defaults.as_slice() {
+                            [only] => *only,
+                            _ => u32::MAX,
+                        };
+                        return self.parse_method_selecting(
+                            code,
+                            hint,
+                            t.clone(),
+                            &super::control::MethodSelect::ByName {
+                                name: field.clone(),
+                                dispatch: dispatch.clone(),
+                                fallback: hint,
+                            },
+                        );
+                    }
+                    let applicable: Vec<u32> = defaults
+                        .iter()
+                        .copied()
+                        .filter(|&d| {
+                            Self::bind_template(&self.data, d, std::slice::from_ref(&dispatch))
+                                .is_some_and(|b| self.satisfies(d, &b))
+                        })
+                        .collect();
+                    if !applicable.is_empty() {
+                        self.lexer.token("(");
+                        let hint = match applicable.as_slice() {
+                            [only] => *only,
+                            _ => u32::MAX,
+                        };
+                        return self.parse_method_selecting(
+                            code,
+                            hint,
+                            t.clone(),
+                            &super::control::MethodSelect::ByName {
+                                name: field.clone(),
+                                dispatch,
+                                fallback: u32::MAX,
+                            },
+                        );
+                    }
+                    // If a candidate failed `satisfies` solely because of a mutual-default cycle
+                    // (`@C80`), report that cycle here rather than falling through to `Unknown field`.
+                    for &d in &defaults {
+                        if let Some(var_bindings) =
+                            Self::bind_template(&self.data, d, std::slice::from_ref(&dispatch))
+                        {
+                            let (assoc, clashes) = self.infer_associated(d, &var_bindings);
+                            if clashes.is_empty() {
+                                let msgs = self.satisfaction_messages(d, &var_bindings, &assoc);
+                                if !msgs.is_empty()
+                                    && msgs
+                                        .iter()
+                                        .all(|m| m.contains("mutually recursive defaults"))
+                                {
+                                    self.lexer.token("(");
+                                    let _ = self.parse_parameters();
+                                    for m in msgs {
+                                        diagnostic!(self.lexer, Level::Error, "{m}");
+                                    }
+                                    return Type::Never;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if self.first_pass && self.lexer.has_token("(") {
                 self.skip_remaining_args();
             } else if let Type::Enum(enum_d_nr, true, _) = t.base()

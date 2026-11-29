@@ -41,3 +41,21 @@ fn test_an_operator_bound_and_a_printable_bound() {
   assert(total(1.5, 2.5) == 4.0, "so does float");
   assert(show(42) == "42" and show("hi") == "hi", "Printable renders every kind");
 }
+
+interface Summarizable {
+  fn title(self: Self) -> text
+  fn summary(self: Self) -> text { "[{self.title()}]" }
+}
+
+struct Note { body: text }
+fn title(self: Note) -> text { self.body }
+
+struct Headline { body: text }
+fn title(self: Headline) -> text { self.body }
+fn summary(self: Headline) -> text { "=== {self.body} ===" }
+
+fn test_default_method_and_override() {
+  n = Note { body: "todo" };
+  h = Headline { body: "breaking" };
+  assert(n.summary() == "[todo]" and h.summary() == "=== breaking ===", "default vs override");
+}

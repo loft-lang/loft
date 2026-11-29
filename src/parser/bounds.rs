@@ -356,6 +356,20 @@ impl Parser {
             .is_some()
     }
 
+    /// `@FR-G-Default` — whether `found` is an unrelated free `n_<name>` taking a different
+    /// first-parameter type when `child_nr` has a default body (not an attempted override).
+    fn is_unrelated_free_for_default(&self, child_nr: u32, found: u32, params: &[Type]) -> bool {
+        self.data.interface_default_fn(child_nr) != u32::MAX
+            && !self.data.def(found).name().starts_with("t_")
+            && self
+                .data
+                .def(found)
+                .attributes
+                .first()
+                .zip(params.first())
+                .is_some_and(|(p, want_recv)| !self.data.param_fits(want_recv, &p.typedef))
+    }
+
     pub(crate) fn satisfaction_failures(&self, iface_nr: u32, concrete_nr: u32) -> Vec<String> {
         let concrete_name = self.data.def(concrete_nr).name().to_string();
         let concrete_type = self.data.def(concrete_nr).returned().clone();
@@ -367,6 +381,10 @@ impl Parser {
         let variant_type = (self.data.def_type(concrete_nr) == DefType::EnumValue)
             .then(|| Type::Reference(concrete_nr, crate::data::Deps::none()));
         let mut out = Vec::new();
+        // `@FR-G-Default` — defaulted members of `iface_nr` that `concrete_nr` left un-overridden:
+        // `(child_nr, method_name, default_template_nr)`.  Checked for mutual-recursion cycles once
+        // all individual member checks pass.
+        let mut unoverridden_defaults: Vec<(u32, String, u32)> = Vec::new();
         for child_nr in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
             // Only the METHODS are structural satisfaction; a companion type is matched
             // against the implementor's own by `associated_bindings`, not by looking for a
@@ -472,7 +490,9 @@ impl Parser {
                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
                         found = member;
                     } else {
-                        misfit = self.param_misfit(found, &params, &method_suffix);
+                        if !self.is_unrelated_free_for_default(child_nr, found, &params) {
+                            misfit = self.param_misfit(found, &params, &method_suffix);
+                        }
                         found = u32::MAX;
                     }
                 }
@@ -488,26 +508,127 @@ impl Parser {
             {
                 continue;
             }
-            if let Some(msg) = misfit {
-                out.push(msg);
-            } else if found == u32::MAX {
-                out.push(self.missing_member(&method_suffix, child_nr, &concrete_type));
-            } else if self.data.def(child_nr).operator_form()
-                && !self.data.def(found).operator_form()
-            {
-                // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
-                // definition; a plain `fn` of the name is an ordinary method.
-                out.push(format!(
-                    "`{method_suffix}` is a plain `fn`, and the interface asks for `operator \
-                     {method_suffix}`"
-                ));
-            } else if let Some(msg) =
-                self.return_type_mismatch(child_nr, found, concrete_nr, &method_suffix)
-            {
-                out.push(msg);
-            }
+            self.record_member_verdict(
+                child_nr,
+                found,
+                concrete_nr,
+                &concrete_type,
+                method_suffix,
+                misfit,
+                &mut unoverridden_defaults,
+                &mut out,
+            );
+        }
+        if out.is_empty()
+            && !unoverridden_defaults.is_empty()
+            && let Some(cycle) = self.find_default_method_cycle(&unoverridden_defaults)
+        {
+            out.push(format!(
+                "satisfies only through mutually recursive defaults ({cycle}) — implement at \
+                 least one of them"
+            ));
         }
         out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_member_verdict(
+        &self,
+        child_nr: u32,
+        found: u32,
+        concrete_nr: u32,
+        concrete_type: &Type,
+        method_suffix: String,
+        misfit: Option<String>,
+        unoverridden_defaults: &mut Vec<(u32, String, u32)>,
+        out: &mut Vec<String>,
+    ) {
+        let default_tmpl = self.data.interface_default_fn(child_nr);
+        if let Some(msg) = misfit {
+            out.push(msg);
+        } else if found == u32::MAX && default_tmpl != u32::MAX {
+            // `@FR-G-Default` — omitted member satisfied by the interface's default body.
+            unoverridden_defaults.push((child_nr, method_suffix, default_tmpl));
+        } else if found == u32::MAX {
+            out.push(self.missing_member(&method_suffix, child_nr, concrete_type));
+        } else if self.data.def(child_nr).operator_form() && !self.data.def(found).operator_form() {
+            // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
+            // definition; a plain `fn` of the name is an ordinary method.
+            out.push(format!(
+                "`{method_suffix}` is a plain `fn`, and the interface asks for `operator \
+                 {method_suffix}`"
+            ));
+        } else if let Some(msg) =
+            self.return_type_mismatch(child_nr, found, concrete_nr, &method_suffix)
+        {
+            out.push(msg);
+        }
+    }
+
+    /// `@FR-G-Default` (`@C80`) — detect a cycle in the call graph restricted to the defaulted
+    /// members of an interface that `concrete_nr` left un-overridden.
+    fn find_default_method_cycle(&self, defaults: &[(u32, String, u32)]) -> Option<String> {
+        let n = defaults.len();
+        let arities: Vec<usize> = defaults
+            .iter()
+            .map(|(child_nr, _, _)| Self::visible_arity(&self.data, *child_nr))
+            .collect();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (u, (_, _, tmpl_nr)) in defaults.iter().enumerate() {
+            self.data.def(*tmpl_nr).code.walk(&mut |v| {
+                if let crate::data::Value::Call(callee, _) = v
+                    && (*callee as usize) < self.data.definitions.len()
+                {
+                    let cname = self.data.def(*callee).name();
+                    for (w, (_, other_name, _)) in defaults.iter().enumerate() {
+                        if Data::is_bound_stub_for(cname, other_name, arities[w])
+                            && !adj[u].contains(&w)
+                        {
+                            adj[u].push(w);
+                        }
+                    }
+                }
+            });
+        }
+        let mut state = vec![0u8; n];
+        let mut stack: Vec<usize> = Vec::new();
+        fn dfs(
+            u: usize,
+            adj: &[Vec<usize>],
+            defaults: &[(u32, String, u32)],
+            state: &mut [u8],
+            stack: &mut Vec<usize>,
+        ) -> Option<String> {
+            state[u] = 1;
+            stack.push(u);
+            for &w in &adj[u] {
+                if state[w] == 1 {
+                    let start = stack.iter().position(|&x| x == w).unwrap_or(0);
+                    let mut names: Vec<&str> = stack[start..]
+                        .iter()
+                        .map(|&i| defaults[i].1.as_str())
+                        .collect();
+                    names.push(defaults[w].1.as_str());
+                    return Some(names.join(" -> "));
+                }
+                if state[w] == 0
+                    && let Some(found) = dfs(w, adj, defaults, state, stack)
+                {
+                    return Some(found);
+                }
+            }
+            stack.pop();
+            state[u] = 2;
+            None
+        }
+        for i in 0..n {
+            if state[i] == 0
+                && let Some(cycle) = dfs(i, &adj, defaults, &mut state, &mut stack)
+            {
+                return Some(cycle);
+            }
+        }
+        None
     }
 
     /// Check that the concrete type (identified by `concrete_nr`) implements every
@@ -607,13 +728,43 @@ impl Parser {
             } else {
                 self.shown_type_name(concrete_nr)
             };
-            for iface_nr in self.var_bounds(g_nr, *holder, i == 0) {
+            let bounds = self.var_bounds(g_nr, *holder, i == 0);
+            for &iface_nr in &bounds {
                 let iface_name = self.data.def(iface_nr).name().to_string();
-                for why in self.satisfaction_failures(iface_nr, concrete_nr) {
+                let failures = self.satisfaction_failures(iface_nr, concrete_nr);
+                let ok_here = failures.is_empty();
+                for why in failures {
                     messages.push(format!(
                         "'{concrete_name}' does not satisfy interface '{iface_name}': {why}"
                     ));
                 }
+                // `@FR-G-Default` × `@FR-G-Companion` — if every method naming `Self.Assoc` was
+                // defaulted and `concrete_nr` overrode none of them, no companion type was bound.
+                if ok_here {
+                    for child in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
+                        if self.data.def_type(child) == DefType::Struct
+                            && self.has_unbound_defaulted_companion(iface_nr, child, concrete_nr)
+                        {
+                            let ph_name = self.data.def(child).name();
+                            let short = ph_name
+                                .strip_prefix(&format!("{iface_name}."))
+                                .unwrap_or(ph_name);
+                            messages.push(format!(
+                                "'{concrete_name}' does not satisfy interface '{iface_name}': \
+                                 associated type '{short}' is unbound — implement a method naming \
+                                 'Self.{short}'"
+                            ));
+                        }
+                    }
+                }
+            }
+            if bounds.len() > 1 && messages.is_empty() {
+                self.check_conflicting_bound_defaults(
+                    &bounds,
+                    concrete_nr,
+                    &concrete_name,
+                    &mut messages,
+                );
             }
         }
         if first_concrete == u32::MAX {
@@ -662,6 +813,97 @@ impl Parser {
             }
         }
         messages
+    }
+
+    /// `@FR-G-Default` × `@FR-G-Companion` — true when at least one member of `iface_nr` names
+    /// associated-type placeholder `ph`, every such member has a default body, and `concrete_nr`
+    /// defines no concrete override for any of them (leaving `ph` with nothing to infer from).
+    fn has_unbound_defaulted_companion(&self, iface_nr: u32, ph: u32, concrete_nr: u32) -> bool {
+        let concrete_type = self.data.def(concrete_nr).returned().clone();
+        let variant_type = (self.data.def_type(concrete_nr) == DefType::EnumValue)
+            .then(|| Type::Reference(concrete_nr, crate::data::Deps::none()));
+        let mut any_mentions = false;
+        for child_nr in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
+            let Some(method) = Self::interface_method_name(&self.data, child_nr) else {
+                continue;
+            };
+            let mentions = self.data.def(child_nr).returned().contains_def(ph)
+                || self
+                    .data
+                    .def(child_nr)
+                    .attributes()
+                    .iter()
+                    .any(|a| a.typedef.contains_def(ph));
+            if !mentions {
+                continue;
+            }
+            any_mentions = true;
+            let found = variant_type
+                .as_ref()
+                .map(|v| self.data.find_fn(u16::MAX, &method, v))
+                .filter(|d| *d != u32::MAX)
+                .unwrap_or_else(|| self.data.find_fn(u16::MAX, &method, &concrete_type));
+            if found != u32::MAX {
+                return false;
+            }
+        }
+        any_mentions
+    }
+
+    /// `@FR-G-Default` — when `<T: A + B>` binds to `concrete_nr` and two distinct bounds both
+    /// provide a default for the same `(method, arity)` that `concrete_nr` left un-overridden,
+    /// refuse rather than silently picking the first bound's body.
+    fn check_conflicting_bound_defaults(
+        &self,
+        bounds: &[u32],
+        concrete_nr: u32,
+        concrete_name: &str,
+        messages: &mut Vec<String>,
+    ) {
+        let concrete_type = self.data.def(concrete_nr).returned().clone();
+        let variant_type = (self.data.def_type(concrete_nr) == DefType::EnumValue)
+            .then(|| Type::Reference(concrete_nr, crate::data::Deps::none()));
+        let mut seen: Vec<(String, usize, u32)> = Vec::new();
+        for &iface_nr in bounds {
+            for child_nr in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
+                let Some(method_suffix) = Self::interface_method_name(&self.data, child_nr) else {
+                    continue;
+                };
+                if self.data.interface_default_fn(child_nr) == u32::MAX {
+                    continue;
+                }
+                let want = Self::visible_arity(&self.data, child_nr);
+                let params = self.bound_params_at(child_nr, &concrete_type);
+                let found = variant_type
+                    .as_ref()
+                    .map(|v| self.data.find_fn(u16::MAX, &method_suffix, v))
+                    .filter(|d| *d != u32::MAX)
+                    .unwrap_or_else(|| self.data.find_fn(u16::MAX, &method_suffix, &concrete_type));
+                let overridden = found != u32::MAX
+                    && (self.data.params_fit(found, &params)
+                        || self
+                            .data
+                            .overload_with_params(&method_suffix, &params)
+                            .is_some());
+                if overridden {
+                    continue;
+                }
+                if let Some((_, _, prev_iface)) = seen
+                    .iter()
+                    .find(|(m, a, prev)| *m == method_suffix && *a == want && *prev != iface_nr)
+                {
+                    let b1 = self.data.def(*prev_iface).name();
+                    let b2 = self.data.def(iface_nr).name();
+                    messages.push(format!(
+                        "'{concrete_name}' inherits conflicting default implementations of \
+                         '{method_suffix}' from '{b1}' and '{b2}' — implement 'fn \
+                         {method_suffix}(self: {concrete_name}, …)' to choose one"
+                    ));
+                } else {
+                    seen.push((method_suffix, want, iface_nr));
+                }
+            }
+        }
     }
 
     /// @PLN125 A2a — does the implementor's method return a DIFFERENT named type
