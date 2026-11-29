@@ -27,7 +27,7 @@ struct CallRec {
 // port: text_replace.rs fn admit — over the functions `check` covers; `settled[d]` is true where
 // `d` was laid out.  Rewrites each declined site of a settled function to `OpSetText` and returns
 // the settled functions whose sites the refused callers decide.
-pub fn admit(b: ir::Bundle, settled: vector<boolean>) -> vector<integer> {
+pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<integer> {
   unsettled: vector<integer> = [];
   replace = scope_fn::def_nr(b, "OpSetTextReplace");
   set = scope_fn::def_nr(b, "OpSetText");
@@ -36,7 +36,7 @@ pub fn admit(b: ir::Bundle, settled: vector<boolean>) -> vector<integer> {
   }
   fresh: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 && d.source != 0 {
+    if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
       fresh += [d#index];
     }
   }

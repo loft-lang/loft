@@ -491,7 +491,7 @@ fn exclusive_vector(o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node,
 
 // port: vec_copy.rs fn shared_element_type — the schema type of the element both vectors hold,
 // -1 when they differ or the element has none.
-fn shared_element_type(b: ir::Bundle, f: ir::Function, t: integer, src: integer) -> integer {
+pub fn shared_element_type(b: ir::Bundle, f: ir::Function, t: integer, src: integer) -> integer {
   tc = match scope_fn::base(scope_fn::tp(f, t)) { TyVector { inner } => inner, _ => return -1 };
   sc = match scope_fn::base(scope_fn::tp(f, src)) { TyVector { inner } => inner, _ => return -1 };
   if "{scope_fn::base(tc)}" != "{scope_fn::base(sc)}" {

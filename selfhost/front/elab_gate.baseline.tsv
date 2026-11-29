@@ -5,7 +5,7 @@
 # moves it, with the reason.
 suite	cfc83ae1c6dd9a3caba9fc3f3b2757c6b51ca499
 
-layer	elab	agree	1988	of	2347
+layer	elab	agree	1990	of	2347
 elab	refused	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft
 elab	refused	loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft
 elab	refused	loft-suite/rules/binding/B-Copy/a-record-update-copies-its-base-then-writes-the-named-fields.loft
@@ -199,7 +199,6 @@ elab	refused	loft-suite/rules/ownership/O-Buffer/2623-a-function-declared-above-
 elab	refused	loft-suite/rules/ownership/O-Buffer/2684-an-exit-ahead-of-the-bind-the-renamed-buffer-views-frees-its-copy.loft
 elab	refused	loft-suite/rules/ownership/O-Buffer/2690-a-tail-call-handed-the-local-it-reads-fills-its-own-buffer.loft
 elab	refused	loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft
-elab	refused	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft
 elab	refused	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft
 elab	refused	loft-suite/rules/ownership/O-Complete/2488-a-branch-that-can-leave-copies-each-arm-into-the-return-buffer.loft
 elab	refused	loft-suite/rules/ownership/O-Complete/2671-a-joined-local-answered-on-one-arm-of-a-join-return-releases-its-stores.loft
@@ -229,7 +228,6 @@ elab	refused	loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element
 elab	refused	loft-suite/rules/rewrites/R-Fill/157-fill-hoist.loft
 elab	refused	loft-suite/rules/rewrites/R-Fill/a-fill-writes-every-element-wherever-its-loop-holds-the-vector.loft
 elab	refused	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft
-elab	refused	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft
 elab	refused	loft-suite/rules/rewrites/R-InPlace/a-link-is-rebound-and-hoisted-around-as-its-place-allows.loft
 elab	refused	loft-suite/rules/rewrites/R-InPlaceLiteral/1571-a-literal-written-in-place-reads-the-old-value-through-any-view.loft
 elab	refused	loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-field-of-plain-items-is-built-in-its-place.loft
@@ -366,7 +364,7 @@ elab	refused	tests/scripts/a-type-named-above-its-pub-declaration-is-published.l
 elab	refused	tests/scripts/pln125-a2c-companion.loft
 elab	refused	tests/scripts/pln133-optional-unify.loft
 
-layer	elab-functions	agree	8953	of	12480
+layer	elab-functions	agree	8933	of	12451
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::(schema)
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::A
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::BhP
@@ -5771,13 +5769,6 @@ elab-functions	agree	loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-
 elab-functions	agree	loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft::n_test_two_jumps
 elab-functions	agree	loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft::n_v_if
 elab-functions	agree	loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft::vector<T>
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::(schema)
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::Vars2408
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_grow2408
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_grow_text2408
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_main
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_test_the_rebind_is_skipped
-elab-functions	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_test_the_rebind_is_taken
 elab-functions	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::(schema)
 elab-functions	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::A
 elab-functions	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::B
@@ -6489,20 +6480,6 @@ elab-functions	agree	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field
 elab-functions	agree	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft::n_wipe
 elab-functions	agree	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft::vector<Ck>
 elab-functions	agree	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft::vector<float>
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::(schema)
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::Big
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_digits
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_firsts
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_hanoi
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_ladder
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_leaf
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_main
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_mid
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_mk
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_odd_chain
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_through
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_top
-elab-functions	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_total
 elab-functions	agree	loft-suite/rules/rewrites/R-InPlace/a-link-is-rebound-and-hoisted-around-as-its-place-allows.loft::(schema)
 elab-functions	agree	loft-suite/rules/rewrites/R-InPlace/a-link-is-rebound-and-hoisted-around-as-its-place-allows.loft::Hv
 elab-functions	agree	loft-suite/rules/rewrites/R-InPlace/a-link-is-rebound-and-hoisted-around-as-its-place-allows.loft::Sc
@@ -8204,6 +8181,7 @@ elab-functions	agree	tests/scripts/158-guard-free.loft::Big
 elab-functions	agree	tests/scripts/158-guard-free.loft::__closure_g6_0
 elab-functions	agree	tests/scripts/158-guard-free.loft::__closure_g6_1
 elab-functions	agree	tests/scripts/158-guard-free.loft::n_count_down
+elab-functions	agree	tests/scripts/158-guard-free.loft::n_even_big
 elab-functions	agree	tests/scripts/158-guard-free.loft::n_fib
 elab-functions	agree	tests/scripts/158-guard-free.loft::n_firsts
 elab-functions	agree	tests/scripts/158-guard-free.loft::n_g1
@@ -9321,7 +9299,7 @@ elab-functions	agree	tests/scripts/pln133-optional-unify.loft::t_7AnyText_take
 elab-functions	agree	tests/scripts/pln133-optional-unify.loft::t_7TDirect_take
 elab-functions	agree	tests/scripts/pln133-optional-unify.loft::t_7VDirect_take_v
 
-layer	elab-pass1	agree	20954	of	23529
+layer	elab-pass1	agree	20963	of	23538
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_all_inputs
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_assign_cells
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_axial_dq
@@ -18758,8 +18736,15 @@ elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2386-a-branch-argument-re
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2386-a-branch-argument-releases-the-record-its-call-arm-answered.loft::n_weight
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_grow2408
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_grow_text2408
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_in_a_loop
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_in_a_loop_branch
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_in_a_match_arm
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_in_an_if
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_main
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_of_texts
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_on_the_straight_line
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_test_the_rebind_is_taken
+elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft::n_to_a_literal
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::n_base
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::n_g
 elab-pass1	agree	loft-suite/rules/ownership/O-Complete/2467-a-call-that-copies-its-answer-owns-it-wherever-it-is-bound.loft::n_take
@@ -20889,6 +20874,7 @@ elab-pass1	agree	loft-suite/rules/rewrites/R-GroupPush/a-literal-group-that-outg
 elab-pass1	agree	loft-suite/rules/rewrites/R-GroupPush/a-literal-group-that-outgrows-its-reservation-refreshes-its-header.loft::n_three
 elab-pass1	agree	loft-suite/rules/rewrites/R-GroupPush/a-literal-group-that-outgrows-its-reservation-refreshes-its-header.loft::n_xs
 elab-pass1	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_digits
+elab-pass1	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_even_chain
 elab-pass1	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_firsts
 elab-pass1	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_hanoi
 elab-pass1	agree	loft-suite/rules/rewrites/R-GuardFree/a-recursion-without-a-fn-ref-registrant-leaks-and-answers-nothing-wrong.loft::n_leaf
@@ -26272,6 +26258,7 @@ elab-pass1	agree	tests/scripts/158-field-mint.loft::n_mkpts
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_sum_x
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_sum_y
 elab-pass1	agree	tests/scripts/158-guard-free.loft::n_count_down
+elab-pass1	agree	tests/scripts/158-guard-free.loft::n_even_big
 elab-pass1	agree	tests/scripts/158-guard-free.loft::n_fib
 elab-pass1	agree	tests/scripts/158-guard-free.loft::n_firsts
 elab-pass1	agree	tests/scripts/158-guard-free.loft::n_g1

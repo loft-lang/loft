@@ -86,6 +86,18 @@ fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Nod
   }
 }
 
+// `keep_entry_on_null`: a promoted return buffer still holding its caller's entry witness must
+// not be passed live to `loft_bind_copy`, whose null arm frees `*dst` (`@FR-O-Buffer`).
+fn keep_entry_on_null(w: W, f: ir::Function, var: integer, src: text, name: text, first: boolean, ind: integer) {
+  if !first && (env_variable("LOFT_C_NULL_FREES_ENTRY") ?? "") == "" {
+    witness = binds::entry_witness(f, var);
+    if witness != null {
+      wn = w.names[witness!]!;
+      line(w, ind, "if ({src}.store_nr == 0xFFFF && {name}.store_nr != 0xFFFF && {name}.store_nr == {wn}.store_nr) {name} = loft_ref_null(cx);");
+    }
+  }
+}
+
 // `link_rebind`: a write through a `&` record or collection parameter — the caller's variable
 // takes the value, and the store it displaces is released where the link owns the write-back.
 pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
@@ -296,6 +308,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   }
   joins = join_base >= 0;
   rebind_owned = !first && joins && binds::owns_displaced_store(b, f, var, value) && !binds::reads_var(value, var);
+  stashed_free = !rebind_owned && joins && arm == "R1" && rb != null && rb!.free == "stash" && (env_variable("LOFT_C_NO_STASHED_JOIN_FREE") ?? "") == "";
   if joins && (first || rebind_owned || arm == "R1") {
     if (w.shapes[join_base] ?? "") != "ref" {
       refuse(w, "a join on a base of shape {w.shapes[join_base] ?? ""}");
@@ -325,6 +338,13 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       buf = binds::displaced_buffer_witness(b, f, var, value);
       if buf != null {
         keep += " && {old}.store_nr != {w.names[buf!]!}.store_nr";
+      }
+      line(w, ind, "if ({keep}) loft_free_ref(cx, {old});");
+    } else if stashed_free {
+      keep = "{old}.store_nr != {name}.store_nr";
+      sw = if rb!.entry_w != null { rb!.entry_w } else { rb!.buffer_w };
+      if sw != null {
+        keep += " && {old}.store_nr != {w.names[sw!]!}.store_nr";
       }
       line(w, ind, "if ({keep}) loft_free_ref(cx, {old});");
     }
@@ -394,7 +414,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       line(w, ind, "{held} = {name};");
     }
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
-    entry = binds::entry_witness(f, var);
+    entry = if (env_variable("LOFT_C_NULL_FREES_ENTRY") ?? "") == "" { binds::entry_witness(f, var) } else { null };
     null_keeps_entry = if entry == null { "" } else { "if ({r}.store_nr == 0xFFFF && {name}.store_nr != 0xFFFF && {name}.store_nr == {w.names[entry!]!}.store_nr) {name} = loft_ref_null(cx); else " };
     if !frees {
       cgen_tables::copy_type(x, bytes);
@@ -440,6 +460,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
+    keep_entry_on_null(w, f, var, r, name, first, ind);
     cgen_tables::copy_type(x, bytes);
     line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
     flush(w, ind);
@@ -466,9 +487,11 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     sd = own::record_copy_source(b, f, var, src);
     if sd != null && own::copies_as(b, hd!, sd!) {
       bytes = b.data.definitions[hd!]!.known_type;
+      sn = w.names[src]!;
       fresh_unless_owned(x, w, f, var, value, first, name, ind);
+      keep_entry_on_null(w, f, var, sn, name, first, ind);
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {w.names[src]!});");
+      line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {sn});");
       return;
     }
   }

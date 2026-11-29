@@ -172,9 +172,9 @@ fn sets_any(n: ir::Node, vs: vector<integer>) -> boolean {
 }
 
 // port: shared_call.rs fn sharing_of — true when `w` is a sharing wrapper, its `Sharing` added.
-fn sharing_of(b: ir::Bundle, w: integer, free: vector<boolean>, total: vector<boolean>, out: vector<Sharing>) -> boolean {
+fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, total: vector<boolean>, out: vector<Sharing>) -> boolean {
   def = b.data.definitions[w]!;
-  if !(free[w] ?? false) || def.source == 0 {
+  if !(free[w] ?? false) || w < from {
     return false;
   }
   calls: vector<CallAt> = [];
@@ -1093,7 +1093,7 @@ fn calls_a_site(b: ir::Bundle, n: ir::Node, r: Rules) -> boolean {
 
 // port: pure_reuse.rs fn rewrite_program — every function of the program rewritten in place on
 // the parser's bodies; per definition the refusal (a rewrite not carried), "" for none.
-pub fn rewrite_program(b: ir::Bundle, free: vector<boolean>) -> vector<text> {
+pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> vector<text> {
   refused: vector<text> = [for _ in b.data.definitions { "" }];
   if (env_variable("LOFT_NO_PURE_REUSE") ?? "0") != "0" {
     return refused;
@@ -1110,7 +1110,7 @@ pub fn rewrite_program(b: ir::Bundle, free: vector<boolean>) -> vector<text> {
     }
     if projection_of(b, w, free, r.projections) {
       r.wrapper_at[w] = len(r.projections) - 1;
-    } else if sharing_of(b, w, free, tot, r.sharings) {
+    } else if sharing_of(b, from, w, free, tot, r.sharings) {
       r.sharer_at[w] = len(r.sharings) - 1;
     }
   }
@@ -1125,7 +1125,7 @@ pub fn rewrite_program(b: ir::Bundle, free: vector<boolean>) -> vector<text> {
   }
   for d in b.data.definitions {
     f = d#index;
-    if !candidate(d) || d.source == 0 || !calls_a_site(b, d.code[0]!, r) {
+    if !candidate(d) || f < from || !calls_a_site(b, d.code[0]!, r) {
       continue;
     }
     code = d.code[0]!;

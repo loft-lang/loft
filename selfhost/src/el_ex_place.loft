@@ -687,9 +687,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // that reads it is staged where the field is read.)
   outer_self = vars.self_read;
   outer_stage = vars.self_stage;
+  outer_slice = vars.slice_node;
   vars.self_stage = [];
   vars.self_read = match el_ir::unspan(p.code) { NdCall { def_nr: kd, args: ka } => if op == "=" && el::def(e, kd).name == "OpGetRecord" && len(ka) > 0 { place_root(e, el_ir::unspan(ka[0]!)) } else { -1 }, _ => -1 };
+  vars.slice_node = if op == "=" && el_types::base(p.tp) is TyVector && !(p.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") { el_ex_vector::slice_target(e, rhs) } else { -1 };
   x = el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs });
+  vars.slice_node = outer_slice;
   keyed_stage = vars.self_stage;
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "");
@@ -1862,6 +1865,23 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
     }
   }
   inner = match el_types::base(pt) { TyVector { inner: i } => i, _ => ir::TyUnknown { n: 0 } };
+  if pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT && !has_keyed_field(e, pd) && el_ir::unspan(x.code) is NdIter {
+    iel = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+    if !(iel is TyVoid) && el_types::is_equal(e, iel, inner) {
+      rec0 = el_ex_vector::append_row(e, inner);
+      if rec0 < 0 {
+        el::refuse(e, "a vector field of this element type bound whole: {type_kind(inner)}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      tmp0 = el_vars::create_unique(vars, "__p287_tmp", ir::TyVector { inner: inner, dep: [] });
+      el_vars::set_defined(vars, tmp0);
+      copy0 = el_ex_vector::slice_copy(e, vars, tmp0, ex(el_ir::unspan(x.code), ir::TyIterator { step: iel, inner: ir::TyNull }));
+      if copy0 == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(ir::NdInsert { items: [copy0!, el_ir::cl(e, "OpClearVector", [place]), el_ir::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp0 }, ir::NdInt { n: rec0 }])] }, ir::TyVoid);
+    }
+  }
   if pd < 0 || el::def(e, pd).def_type != el::DT_STRUCT || has_keyed_field(e, pd) || x.tp is TyOptional || !(el_types::base(x.tp) is TyVector) || !el_types::is_equal(e, x.tp, ir::TyVector { inner: inner, dep: [] }) {
     why = if pd < 0 { "the record is not a local" } else if el::def(e, pd).def_type != el::DT_STRUCT { "the record is not a plain struct" } else if has_keyed_field(e, pd) { "the record has a keyed field" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field of this record bound whole: {why}");

@@ -2415,7 +2415,7 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
   }
   match x {
     NdVar { n } => {
-      if !vars.vars[n].argument && !starts_with(el_vars::name_of(vars, n), "_") && len(el_types::deps(el_vars::tp(vars, n))) == 0 &&  el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      if !vars.vars[n].argument && !starts_with(el_vars::name_of(vars, n), "_") && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
     },
@@ -2751,25 +2751,6 @@ pub fn tail_bind_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> integer
   v = match el_ir::unspan(ops[-1]) { NdVar { n } => n, _ => return 0 };
   if attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) < 0 {
     return 0;
-  }
-  // (A callee declared below is the window wherever in the body the local is bound to it.)
-  for o in ops {
-    match el_ir::unspan(o) {
-      NdSet { var: fv, inner: fi } => {
-        if fv == v {
-          match el_ir::unspan(fi) {
-            NdCall { def_nr: fd, args: _ } => {
-              fc = el::def(e, fd);
-              if fd > e.context && fc.name.starts_with("n_") && heap_def(el_types::base(fc.returned[0] ?? ir::TyVoid)) >= 0 {
-                return 2;
-              }
-            },
-            _ => {}
-          }
-        }
-      },
-      _ => {}
-    }
   }
   // (The bind is the last STATEMENT before the tail; a line marker between them is none.)
   match el_ir::unspan(ops[-2]) {

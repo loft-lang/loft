@@ -59,10 +59,9 @@ use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
 
-// port: scopes.rs fn check — every function not laid out yet: the program's and its libraries'
-// (every source but the standard library's, which arrives scoped), each laid out or refused by
-// name.
-pub fn check(b: ir::Bundle) -> vector<text> {
+// port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
+// standard library's definitions, which arrive scoped), each laid out or refused by name.
+pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
   ops = scope_scan::ops_of(b);
@@ -70,9 +69,9 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   free = scope_pure::effect_free(b);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
-  reuse = scope_pure_reuse::rewrite_program(b, free);
+  reuse = scope_pure_reuse::rewrite_program(b, from, free);
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
-  scope_bound_append::rewrite_program(b);
+  scope_bound_append::rewrite_program(b, from);
   // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`), each
   // over every function in turn, on the parser's bodies.
   uo = scope_use_analysis::ops_of(b);
@@ -84,13 +83,13 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   }
   if env_variable("LOFT_NO_BORROW_ELIDE") == null {
     for d in b.data.definitions {
-      if d.def_type == 1 && len(d.code) > 0 && d.source != 0 {
+      if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
         scope_move_elide::elide_borrows(b, uo, d#index);
       }
     }
   }
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 && d.source != 0 {
+    if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
       w = scope_move_elide::move_elide(b, uo, d#index);
       if w != "" && (elide[d#index] ?? "") == "" {
         elide[d#index] = w;
@@ -105,7 +104,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
     if why == "" {
       why = elide[d#index] ?? "";
     }
-    if why == "" && d.def_type == 1 && len(d.code) > 0 && d.source != 0 {
+    if why == "" && d.def_type == 1 && len(d.code) > 0 && d#index >= from {
       why = program_rewrites(b, free, d.code[0]!, d.variables);
     }
     program += [why];
@@ -118,7 +117,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
       blocked += [d#index];
     }
   }
-  vs = scope_value_struct::value_struct_copy(b, own::ops_of(b), blocked);
+  vs = scope_value_struct::value_struct_copy(b, from, own::ops_of(b), blocked);
   for i in 0..len(vs) {
     if (vs[i] ?? "") != "" && (program[i] ?? "") == "" {
       program[i] = vs[i]!;
@@ -128,13 +127,13 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
   // The definitions with a settled body: the standard library's, and each one laid out below.
-  settled: vector<boolean> = [for d in b.data.definitions { d.source == 0 }];
+  settled: vector<boolean> = [for d in b.data.definitions { d#index < from }];
   // The functions refused so far: Rust laid each out before the ones after it, so a summary of
   // one of them (`use_analysis::return_ownership`) reads its SETTLED body, which the image here
   // does not hold.
   refused_nrs: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || len(d.code) == 0 || d.source == 0 {
+    if d.def_type != 1 || len(d.code) == 0 || d#index < from {
       continue;
     }
     d_nr = d#index;
@@ -145,7 +144,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
     // `(G-Hold)` — a generator handle shared by a second holder takes a hold on its frame.
     orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);
     why = program[d_nr] ?? "";
-    stale = stale_callees(b, d_nr, orig_code, refused_nrs);
+    stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
     // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body
     // first, then each scan's result, installed before the next.
     installed = d.code[0]!;
@@ -216,7 +215,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
       ph.code = scope_last_use::lastuse_reclaim(ph.code, ph.function, ops.database, ops.get_field, ops.free_ref, drop_bearing, ops.free_if_distinct);
     }
     if why == "" {
-      why = settled_rewrites(b, d, ph.code, ph.function);
+      why = settled_rewrites(b, ph.code, ph.function);
     }
     if why != "" {
       if all_reasons {
@@ -226,7 +225,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
           all += [pr];
         }
         all += ph.whys;
-        r = settled_rewrites(b, d, ph.code, ph.function);
+        r = settled_rewrites(b, ph.code, ph.function);
         if r != "" {
           all += [r];
         }
@@ -301,8 +300,8 @@ pub fn check(b: ir::Bundle) -> vector<text> {
     code = scope_take_local::rewrite(b, code, ph.function);
     // `(R-BoundedNest)`'s reduction is its loop kernel's call.
     code = scope_loop_kernel::rewrite(b, code);
-    // `@FR-R-ByteCopy`.
-    code = scope_byte_copy::rewrite(b, code);
+    // `@FR-R-ByteCopy` + `@FR-R-TextRun`.
+    code = scope_byte_copy::rewrite(b, d, ph.function, code);
     // `@FR-R-RepeatRun`.
     code = scope_repeat_run::rewrite(b, code, ph.function);
     // `@FR-R-VecCopy` (after `repeat_run`, refused above where it would fire).
@@ -324,19 +323,19 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now that
   // the deps say who owns and the frees say who releases.
   for d in b.data.definitions {
-    if d.source != 0 && (settled[d#index] ?? false) {
+    if d#index >= from && (settled[d#index] ?? false) {
       scope_buffer_detach::detach_owned_buffers(b, d#index);
     }
   }
   // `@FR-R-HostStore` — a recursion's result written back into the field it came from is built
   // in the field's store: decided on every callee's settled IR.
-  for i in scope_host_store::rewrite_program(b, settled) {
+  for i in scope_host_store::rewrite_program(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: host_store::rewrite_program: a callee this pass refused decides the write-back"];
   }
   // …and its result clause (`host_result::rewrite_program`), whose rewrite is not transcribed:
   // a function it admits refuses.
   for d in b.data.definitions {
-    if d.source != 0 && (settled[d#index] ?? false) && scope_host_result::admits(b, d#index) {
+    if d#index >= from && (settled[d#index] ?? false) && scope_host_result::admits(b, d#index) {
       refused += ["{d.name}: host_result::rewrite_program: a recursion answering its own calls' results"];
     }
   }
@@ -345,7 +344,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   // rewrite a settled body where a capture is rebound in a loop, or held by two records through
   // owner slots: not transcribed, refused where they fire.
   for d in b.data.definitions {
-    if d.source == 0 || !(settled[d#index] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if d#index < from || !(settled[d#index] ?? false) || d.def_type != 1 || len(d.code) == 0 {
       continue;
     }
     if env_variable("LOFT_NO_REBOUND_CAPTURES") == null {
@@ -367,7 +366,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   mb = scope_capture_adoption::mark_borrowed_captures(b, ops, settled);
   for i in mb.refuse {
     d = b.data.definitions[i]!;
-    if d.source != 0 {
+    if i >= from {
       refused += ["{d.name}: capture_adoption::mark_borrowed_captures: a closure record whose building frame this pass refused"];
     }
   }
@@ -378,7 +377,7 @@ pub fn check(b: ir::Bundle) -> vector<text> {
     i = d#index;
     if (decided[i] ?? false) && (settled[i] ?? false) {
       settled[i] = false;
-      if d.source != 0 {
+      if i >= from {
         refused += ["{d.name}: capture_adoption::mark_borrowed_captures: a drop cascade the building frame's capture verdicts decide"];
       }
     }
@@ -389,18 +388,18 @@ pub fn check(b: ir::Bundle) -> vector<text> {
   unsettled = scope_capture_adoption::prune_empty_cascades(b, settled);
   for i in unsettled {
     d = b.data.definitions[i]!;
-    if d.source != 0 {
+    if i >= from {
       refused += ["{d.name}: capture_adoption::prune_empty_cascades: a call of a cascade a refused function decides"];
     }
   }
   for i in scope_capture_adoption::cascade_before_record_frees(b, ops, settled, unsettled) {
     d = b.data.definitions[i]!;
-    if d.source != 0 {
+    if i >= from {
       refused += ["{d.name}: capture_adoption::cascade_before_record_frees: a closure record released, its cascade one this pass refused"];
     }
   }
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.
-  for i in scope_text_replace::admit(b, settled) {
+  for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
   refused
@@ -477,7 +476,7 @@ fn owner_holds_walk(n: ir::Node, f: ir::Function, set_dbref: integer, slots: vec
 // The callees and function values named in `code` whose ownership summary reaches, through
 // calls, a function Rust laid out before `d_nr` while this pass refused it: a summary read
 // through one reads a body this image does not hold.
-fn stale_callees(b: ir::Bundle, d_nr: integer, code: ir::Node, refused_nrs: vector<integer>) -> vector<integer> {
+fn stale_callees(b: ir::Bundle, from: integer, d_nr: integer, code: ir::Node, refused_nrs: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   if len(refused_nrs) == 0 {
     return out;
@@ -486,7 +485,7 @@ fn stale_callees(b: ir::Bundle, d_nr: integer, code: ir::Node, refused_nrs: vect
   callees(code, direct);
   memo: vector<integer> = [];
   for c in direct {
-    if !scope_fn::has(out, c) && reaches_refused(b, d_nr, c, refused_nrs, memo, []) {
+    if !scope_fn::has(out, c) && reaches_refused(b, from, d_nr, c, refused_nrs, memo, []) {
       out += [c];
     }
   }
@@ -495,7 +494,7 @@ fn stale_callees(b: ir::Bundle, d_nr: integer, code: ir::Node, refused_nrs: vect
 
 // Does `c`'s call closure reach a refused function?  Answered by a walk of the closure; `memo`
 // holds the definitions already known to reach one.
-fn reaches_refused(b: ir::Bundle, d_nr: integer, c: integer, refused_nrs: vector<integer>, memo: vector<integer>, path: vector<integer>) -> boolean {
+fn reaches_refused(b: ir::Bundle, from: integer, d_nr: integer, c: integer, refused_nrs: vector<integer>, memo: vector<integer>, path: vector<integer>) -> boolean {
   todo = [c];
   seen: vector<integer> = [];
   while len(todo) > 0 {
@@ -510,7 +509,7 @@ fn reaches_refused(b: ir::Bundle, d_nr: integer, c: integer, refused_nrs: vector
       return true;
     }
     xd = b.data.definitions[x];
-    if xd == null || xd!.def_type != 1 || xd!.source == 0 || len(xd!.code) == 0 {
+    if xd == null || xd!.def_type != 1 || x < from || len(xd!.code) == 0 {
       continue;
     }
     callees(xd!.code[0]!, todo);
@@ -547,13 +546,12 @@ fn note(w: Trigger, why: text) {
 }
 
 // The rewrites `check` runs on the settled IR after the scan, each refused where its trigger
-// is in the body: `byte_copy`'s vector clause, `repeat_run`.  `place_result`, `exit_vector`,
+// is in the body: `repeat_run`'s unported clauses.  `place_result`, `exit_vector`,
 // `exit_record`, `const_fn`, `literal_host`, `literal_append`, `copy_view`, `compact`, `take_local`,
-// `loop_kernel_rewrite`, `byte_copy`, `repeat_run`, `vec_copy`, `slice_text` and `slice_into`
-// are transcribed and run by `check`.
-fn settled_rewrites(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> text {
+// `loop_kernel_rewrite`, `byte_copy`, `text_run`, `repeat_run`, `vec_copy`, `slice_text` and
+// `slice_into` are transcribed and run by `check`.
+fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w = Trigger { why: "" };
-  note(w, scope_byte_copy::refusal(b, code));
   note(w, scope_repeat_run::refusal(b, code, f));
   w.why
 }

@@ -1,0 +1,544 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/text_run.rs` transcribed (`@FR-R-TextRun`): a byte vector built only as a run of
+// another, then read once as text, is never built — the text is read off the run in place.  Runs
+// right after `scope_byte_copy`'s vector clause on the copies just guarded.
+
+use ir;
+use scope_fn;
+use binds;
+
+struct Run {
+  guard: ir::Node,
+  t: integer,
+  v: integer,
+  lo: ir::Node,
+  hi: ir::Node,
+  fallback: ir::Node
+}
+
+struct Cx {
+  slice: integer,
+  from_bytes: integer,
+  from_range: integer,
+  get_field: integer,
+  set_int4: integer,
+  database: integer,
+  place_record: integer,
+  free_ref: integer,
+  free_record_in: integer,
+  read_ok: vector<integer>,
+  write_ok: vector<integer>,
+  retbuf: integer
+}
+
+struct Decl {
+  vdb: integer,
+  stmts: vector<integer>
+}
+
+struct Taken {
+  kept: ir::Node,
+  moved: ir::Node
+}
+
+fn call(v: ir::Node, op: integer) -> vector<ir::Node>? {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => if def_nr == op && op >= 0 { args } else { null },
+    _ => null
+  }
+}
+
+fn var_of(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) { NdVar { n } => n, _ => -1 }
+}
+
+fn int_of(v: ir::Node) -> integer? {
+  match scope_fn::unspan(v) { NdInt { n } => n, _ => null }
+}
+
+fn is_sig(v: ir::Node) -> boolean {
+  u = scope_fn::unspan(v);
+  !(u is NdLine) && !(u is NdNull)
+}
+
+fn has_call(v: ir::Node, op: integer) -> boolean {
+  match v {
+    NdCall { def_nr } => if def_nr == op { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    if has_call(c, op) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: text_run.rs fn rewrite
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, f: ir::Function, code: ir::Node) -> ir::Node {
+  slice = scope_fn::def_nr(b, "OpSliceVector");
+  if slice < 0 || !has_call(code, slice) {
+    return code;
+  }
+  h = binds::hidden_return_buffer_attr(d);
+  retbuf = if h != null { binds::var_named(f, d.attributes[h!]!.name) } else { -1 };
+  read_ok: vector<integer> = [];
+  for nm in ["OpGetField", "OpRefIsNull", "OpConvBoolFromRef", "OpConvBoolFromInt", "OpAddInt", "OpMinInt", "OpLeInt", "OpLtInt", "OpEqInt"] {
+    read_ok += [scope_fn::def_nr(b, nm)];
+  }
+  write_ok: vector<integer> = [];
+  for nm in ["OpDatabase", "OpSetInt", "OpSetInt4", "OpSetBoolean", "OpSetEnum", "OpSetByte", "OpSetFloat", "OpSetSingle"] {
+    write_ok += [scope_fn::def_nr(b, nm)];
+  }
+  cx = Cx {
+    slice: slice,
+    from_bytes: scope_fn::def_nr(b, "n_text_from_bytes"),
+    from_range: scope_fn::def_nr(b, "n_text_from_byte_range"),
+    get_field: scope_fn::def_nr(b, "OpGetField"),
+    set_int4: scope_fn::def_nr(b, "OpSetInt4"),
+    database: scope_fn::def_nr(b, "OpDatabase"),
+    place_record: scope_fn::def_nr(b, "OpPlaceRecord"),
+    free_ref: scope_fn::def_nr(b, "OpFreeRef"),
+    free_record_in: scope_fn::def_nr(b, "OpFreeRecordIn"),
+    read_ok: read_ok,
+    write_ok: write_ok,
+    retbuf: retbuf
+  };
+  visit(code, cx, code)
+}
+
+fn visit(v: ir::Node, cx: Cx, whole: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(inner, cx, whole) },
+    NdBlock { block: bl } => {
+      b0 = bl[0];
+      ops = rewrite_list(b0.operators, cx, whole);
+      ir::NdBlock { block: [ir::Block { name: b0.name, operators: [for x in ops { visit(x, cx, whole) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+    },
+    NdLoop { block: bl } => {
+      b0 = bl[0];
+      ir::NdLoop { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { visit(x, cx, whole) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+    },
+    NdInsert { items } => {
+      ops = rewrite_list(items, cx, whole);
+      ir::NdInsert { items: [for x in ops { visit(x, cx, whole) }] }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { visit(x, cx, whole) }] },
+    NdCallRef { var: r, args } => ir::NdCallRef { var: r, args: [for x in args { visit(x, cx, whole) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { visit(x, cx, whole) }] },
+    NdSet { var: x, inner } => ir::NdSet { var: x, inner: visit(inner, cx, whole) },
+    NdReturn { inner } => ir::NdReturn { inner: visit(inner, cx, whole) },
+    NdDrop { inner } => ir::NdDrop { inner: visit(inner, cx, whole) },
+    NdYield { inner } => ir::NdYield { inner: visit(inner, cx, whole) },
+    NdIf { cond, t, f } => ir::NdIf { cond: visit(cond, cx, whole), t: visit(t, cx, whole), f: visit(f, cx, whole) },
+    NdIter { var: x, create, next, init } => ir::NdIter { var: x, create: visit(create, cx, whole), next: visit(next, cx, whole), init: visit(init, cx, whole) },
+    NdTuplePut { var: x, idx, inner } => ir::NdTuplePut { var: x, idx: idx, inner: visit(inner, cx, whole) },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { visit(x, cx, whole) }] },
+    _ => v
+  }
+}
+
+fn rewrite_list(in_ops: vector<ir::Node>, cx: Cx, whole: ir::Node) -> vector<ir::Node> {
+  ops: vector<ir::Node> = [for x in in_ops { x }];
+  n = len(ops);
+  for j in 0..n {
+    run = parse_run(ops[j], cx);
+    if run == null {
+      continue;
+    }
+    decl = declaration(ops, j, run!.t, cx);
+    if decl == null {
+      continue;
+    }
+    use_at = read_after(ops, j, run!, decl!.vdb, cx);
+    if use_at < 0 {
+      continue;
+    }
+    if !mentions_ok(whole, run!, decl!.vdb, cx) {
+      continue;
+    }
+    ops[use_at] = replace_read(ops[use_at]!, run!, cx, [false]);
+    moved: vector<ir::Node> = [];
+    for k in decl!.stmts {
+      tk = take_decl(ops[k]!, decl!.vdb);
+      ops[k] = tk.kept;
+      moved += [tk.moved];
+    }
+    moved += [run!.fallback];
+    ops[j] = ir::NdIf { cond: run!.guard, t: ir::NdNull, f: ir::NdInsert { items: moved } };
+  }
+  ops
+}
+
+fn parse_run(v: ir::Node, cx: Cx) -> Run? {
+  match scope_fn::unspan(v) {
+    NdIf { cond: g, t: fast, f: slow } => {
+      match scope_fn::unspan(fast) {
+        NdInsert { items } => {
+          if len(items) != 1 {
+            return null;
+          }
+          a = call(items[0]!, cx.slice);
+          if a == null || len(a!) < 4 {
+            return null;
+          }
+          tv = var_of(a![0]!);
+          vv = var_of(a![1]!);
+          if tv < 0 || vv < 0 {
+            return null;
+          }
+          Run { guard: scope_fn::unspan(g), t: tv, v: vv, lo: a![2]!, hi: a![3]!, fallback: scope_fn::unspan(slow) }
+        },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
+fn declaration(ops: vector<ir::Node>, j: integer, t: integer, cx: Cx) -> Decl? {
+  before: vector<integer> = [];
+  k = j - 1;
+  while k >= 0 && len(before) < 3 {
+    if is_sig(ops[k]!) {
+      before += [k];
+    }
+    k -= 1;
+  }
+  if len(before) != 3 {
+    return null;
+  }
+  len0 = before[0]!;
+  bind = before[1]!;
+  wrap = before[2]!;
+  l = call(ops[len0]!, cx.set_int4);
+  if l == null || len(l!) < 3 {
+    return null;
+  }
+  vdb = var_of(l![0]!);
+  if vdb < 0 || int_of(l![1]!) != 0 || int_of(l![2]!) != 0 {
+    return null;
+  }
+  match scope_fn::unspan(ops[bind]!) {
+    NdSet { var: bt, inner: gf } => {
+      gfa = call(gf, cx.get_field);
+      if bt != t || gfa == null || len(gfa!) < 2 || var_of(gfa![0]!) != vdb || int_of(gfa![1]!) != 0 {
+        return null;
+      }
+    },
+    _ => { return null; }
+  }
+  if !wraps(ops[wrap]!, vdb, cx) {
+    return null;
+  }
+  Decl { vdb: vdb, stmts: [wrap, bind, len0] }
+}
+
+fn wraps(v: ir::Node, vdb: integer, cx: Cx) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => def_nr == cx.database && len(args) > 0 && var_of(args[0]!) == vdb,
+    NdSet { var: x, inner } => x == vdb && call(inner, cx.place_record) != null,
+    NdInsert { items } => {
+      last_i = -1;
+      for it in items {
+        if is_sig(it) {
+          last_i = it#index;
+        }
+      }
+      if last_i < 0 {
+        return false;
+      }
+      last = items[last_i]!;
+      wraps(last, vdb, cx) && !(scope_fn::unspan(last) is NdInsert)
+    },
+    _ => false
+  }
+}
+
+fn take_decl_insert(v: ir::Node, vdb: integer) -> Taken? {
+  match v {
+    NdSpan { pos, inner } => {
+      tk = take_decl_insert(inner, vdb);
+      if tk == null {
+        return null;
+      }
+      Taken { kept: ir::NdSpan { pos: pos, inner: tk!.kept }, moved: tk!.moved }
+    },
+    NdInsert { items } => {
+      last_i = -1;
+      for it in items {
+        if is_sig(it) {
+          last_i = it#index;
+        }
+      }
+      if last_i < 0 {
+        return null;
+      }
+      kept_items: vector<ir::Node> = [for it in items { if it#index == last_i { ir::NdSet { var: vdb, inner: ir::NdNull } } else { it } }];
+      Taken { kept: ir::NdInsert { items: kept_items }, moved: items[last_i]! }
+    },
+    _ => null
+  }
+}
+
+fn take_decl(v: ir::Node, vdb: integer) -> Taken {
+  ins = take_decl_insert(v, vdb);
+  if ins != null {
+    return ins!;
+  }
+  keep = match scope_fn::unspan(v) {
+    NdSet { var: x } => ir::NdSet { var: x, inner: ir::NdNull },
+    _ => ir::NdNull
+  };
+  Taken { kept: keep, moved: v }
+}
+
+fn collect_guard_vars(v: ir::Node, out: vector<integer>) {
+  match v {
+    NdVar { n } => if !scope_fn::has(out, n) { out += [n]; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    collect_guard_vars(c, out);
+  }
+}
+
+fn read_after(ops: vector<ir::Node>, j: integer, run: Run, vdb: integer, cx: Cx) -> integer {
+  protected: vector<integer> = [run.t, run.v, vdb];
+  collect_guard_vars(run.guard, protected);
+  k = j + 1;
+  while k < len(ops) {
+    op = ops[k]!;
+    if holds_read(op, run.t, cx) {
+      return if path_ok(op, run.t, protected, cx) { k } else { -1 };
+    }
+    if !inert(op, protected, cx) {
+      return -1;
+    }
+    k += 1;
+  }
+  -1
+}
+
+fn is_read(v: ir::Node, t: integer, cx: Cx) -> boolean {
+  a = call(v, cx.from_bytes);
+  a != null && len(a!) == 1 && var_of(a![0]!) == t
+}
+
+fn holds_read(v: ir::Node, t: integer, cx: Cx) -> boolean {
+  if is_read(v, t, cx) {
+    return true;
+  }
+  for c in scope_fn::children(v) {
+    if holds_read(c, t, cx) {
+      return true;
+    }
+  }
+  false
+}
+
+fn seq_ok(items: vector<ir::Node>, t: integer, protected: vector<integer>, cx: Cx) -> boolean {
+  for it in items {
+    if holds_read(it, t, cx) {
+      return path_ok(it, t, protected, cx);
+    }
+    if !inert(it, protected, cx) {
+      return false;
+    }
+  }
+  false
+}
+
+fn path_ok(v: ir::Node, t: integer, protected: vector<integer>, cx: Cx) -> boolean {
+  if is_read(v, t, cx) {
+    return true;
+  }
+  match scope_fn::unspan(v) {
+    NdBlock { block: bl } => seq_ok(bl[0].operators, t, protected, cx),
+    NdInsert { items } => seq_ok(items, t, protected, cx),
+    NdSet { var: dest, inner: rhs } => !scope_fn::has(protected, dest) && path_ok(rhs, t, protected, cx),
+    NdCall { args } => seq_ok(args, t, protected, cx),
+    NdIf { cond, t: then_b, f: other_b } => {
+      inert(cond, protected, cx) && if holds_read(then_b, t, cx) { path_ok(then_b, t, protected, cx) } else { path_ok(other_b, t, protected, cx) }
+    },
+    _ => false
+  }
+}
+
+fn inert(v: ir::Node, protected: vector<integer>, cx: Cx) -> boolean {
+  u = scope_fn::unspan(v);
+  if u is NdLine || u is NdNull || u is NdInt || u is NdLong || u is NdBoolean || u is NdFloat || u is NdSingle || u is NdText || u is NdEnum || u is NdVar {
+    return true;
+  }
+  match u {
+    NdIf { cond, t: a, f: b } => inert(cond, protected, cx) && inert(a, protected, cx) && inert(b, protected, cx),
+    NdBlock { block: bl } => {
+      for o in bl[0].operators {
+        if !inert(o, protected, cx) {
+          return false;
+        }
+      }
+      true
+    },
+    NdInsert { items } => {
+      for o in items {
+        if !inert(o, protected, cx) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSet { var: x, inner: rhs } => !scope_fn::has(protected, x) && inert(rhs, protected, cx),
+    NdCall { def_nr, args } => {
+      if scope_fn::has(cx.read_ok, def_nr) {
+        for a in args {
+          if !inert(a, protected, cx) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if scope_fn::has(cx.write_ok, def_nr) {
+        if len(args) == 0 || !in_retbuf(args[0]!, cx) {
+          return false;
+        }
+        for a in args[1..] {
+          if !inert(a, protected, cx) {
+            return false;
+          }
+        }
+        return true;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn in_retbuf(v: ir::Node, cx: Cx) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => cx.retbuf >= 0 && x == cx.retbuf,
+    NdCall { def_nr, args } => def_nr == cx.get_field && len(args) == 3 && int_of(args[1]!) != null && int_of(args[2]!) != null && in_retbuf(args[0]!, cx),
+    _ => false
+  }
+}
+
+fn count_reads(v: ir::Node, t: integer, cx: Cx) -> integer {
+  match v {
+    NdSpan { inner } => { return count_reads(inner, t, cx); },
+    _ => {}
+  }
+  n = if is_read(v, t, cx) { 1 } else { 0 };
+  for c in scope_fn::children(v) {
+    n += count_reads(c, t, cx);
+  }
+  n
+}
+
+fn count_assigned_reads(v: ir::Node, t: integer, cx: Cx) -> integer {
+  n = match v {
+    NdSet { inner: rhs } => if is_read(rhs, t, cx) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(v) {
+    n += count_assigned_reads(c, t, cx);
+  }
+  n
+}
+
+fn mentions_ok(whole: ir::Node, run: Run, vdb: integer, cx: Cx) -> boolean {
+  reads = count_reads(whole, run.t, cx);
+  stray = [false];
+  check_mentions(whole, run, vdb, cx, stray, false);
+  reads == 1 && !stray[0]! && count_assigned_reads(whole, run.t, cx) == 1
+}
+
+fn check_mentions(v: ir::Node, run: Run, vdb: integer, cx: Cx, stray: vector<boolean>, in_run0: boolean) {
+  if stray[0]! {
+    return;
+  }
+  pr = parse_run(v, cx);
+  in_run = in_run0 || (pr != null && pr!.t == run.t);
+  u = scope_fn::unspan(v);
+  if is_read(u, run.t, cx) {
+    return;
+  }
+  match u {
+    NdVar { n: x } => {
+      if (x == run.t || x == vdb) && !in_run {
+        stray[0] = true;
+      }
+      return;
+    },
+    NdSet { var: x, inner: rhs } => {
+      if x == run.t && !in_run {
+        gfa = call(rhs, cx.get_field);
+        bind = gfa != null && len(gfa!) > 0 && var_of(gfa![0]!) == vdb;
+        if !bind && !(scope_fn::unspan(rhs) is NdNull) {
+          stray[0] = true;
+        }
+        return;
+      }
+      if x == vdb && !in_run {
+        if !(scope_fn::unspan(rhs) is NdNull) && call(rhs, cx.place_record) == null {
+          stray[0] = true;
+        } else {
+          check_mentions(rhs, run, vdb, cx, stray, in_run);
+        }
+        return;
+      }
+    },
+    NdCall { def_nr, args } => {
+      if !in_run && len(args) > 0 && var_of(args[0]!) == vdb {
+        if def_nr == cx.free_ref || def_nr == cx.free_record_in || def_nr == cx.set_int4 || def_nr == cx.database || def_nr == cx.get_field {
+          return;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    check_mentions(c, run, vdb, cx, stray, in_run);
+  }
+}
+
+fn replace_read(v: ir::Node, run: Run, cx: Cx, done: vector<boolean>) -> ir::Node {
+  if done[0]! {
+    return v;
+  }
+  match scope_fn::unspan(v) {
+    NdSet { var: x, inner: rhs } => if is_read(rhs, run.t, cx) {
+      done[0] = true;
+      range = ir::NdCall { def_nr: cx.from_range, args: [ir::NdVar { n: run.v }, run.lo, run.hi] };
+      return ir::NdIf { cond: run.guard, t: ir::NdSet { var: x, inner: range }, f: v };
+    },
+    _ => {}
+  }
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_read(inner, run, cx, done) },
+    NdBlock { block: bl } => {
+      b0 = bl[0];
+      ir::NdBlock { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { replace_read(x, run, cx, done) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+    },
+    NdLoop { block: bl } => {
+      b0 = bl[0];
+      ir::NdLoop { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { replace_read(x, run, cx, done) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { replace_read(x, run, cx, done) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { replace_read(x, run, cx, done) }] },
+    NdCallRef { var: r, args } => ir::NdCallRef { var: r, args: [for x in args { replace_read(x, run, cx, done) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { replace_read(x, run, cx, done) }] },
+    NdSet { var: x, inner } => ir::NdSet { var: x, inner: replace_read(inner, run, cx, done) },
+    NdReturn { inner } => ir::NdReturn { inner: replace_read(inner, run, cx, done) },
+    NdDrop { inner } => ir::NdDrop { inner: replace_read(inner, run, cx, done) },
+    NdYield { inner } => ir::NdYield { inner: replace_read(inner, run, cx, done) },
+    NdIf { cond, t, f } => ir::NdIf { cond: replace_read(cond, run, cx, done), t: replace_read(t, run, cx, done), f: replace_read(f, run, cx, done) },
+    NdIter { var: x, create, next, init } => ir::NdIter { var: x, create: replace_read(create, run, cx, done), next: replace_read(next, run, cx, done), init: replace_read(init, run, cx, done) },
+    NdTuplePut { var: x, idx, inner } => ir::NdTuplePut { var: x, idx: idx, inner: replace_read(inner, run, cx, done) },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { replace_read(x, run, cx, done) }] },
+    _ => v
+  }
+}
