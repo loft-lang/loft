@@ -563,11 +563,12 @@ impl Parser {
             return false;
         }
         if !self.declared_fn_names.contains_key(file.as_str()) {
-            let text = self
-                .lexer
-                .source_text(file.as_str())
-                .map_or_else(|| self.read_source(file.as_str()), str::to_string);
-            let counts = count_declared_fn_names(&text);
+            let counts = if let Some(text) = self.lexer.source_text(file.as_str()) {
+                count_declared_fn_names(text)
+            } else {
+                let owned = self.read_source(file.as_str());
+                count_declared_fn_names(&owned)
+            };
             self.declared_fn_names.insert(file.to_string(), counts);
         }
         let declared = self
@@ -1633,6 +1634,7 @@ impl Parser {
     }
 }
 
+#[derive(Clone, Copy)]
 enum QuoteScan {
     Double { escaped: bool, hole: usize },
     Backtick { hole: usize },
@@ -1640,23 +1642,27 @@ enum QuoteScan {
 
 fn step_quote_literal(
     c: char,
-    quotes: &mut Vec<QuoteScan>,
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    quotes: &mut [QuoteScan; 16],
+    qlen: &mut usize,
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
     after_fn: &mut bool,
 ) -> bool {
-    match quotes.last_mut() {
-        Some(QuoteScan::Double { escaped, hole }) if *hole == 0 => {
+    if *qlen == 0 {
+        return false;
+    }
+    match &mut quotes[*qlen - 1] {
+        QuoteScan::Double { escaped, hole } if *hole == 0 => {
             if c == '"' || c == '\n' {
-                quotes.pop();
+                *qlen -= 1;
             } else if c == '\\' {
-                if *escaped && chars.peek() == Some(&'"') {
+                if *escaped && chars.peek().map(|&(_, ch)| ch) == Some('"') {
                     chars.next();
-                    quotes.pop();
+                    *qlen -= 1;
                 } else {
                     chars.next();
                 }
             } else if c == '{' {
-                if chars.peek() == Some(&'{') {
+                if chars.peek().map(|&(_, ch)| ch) == Some('{') {
                     chars.next();
                 } else {
                     *hole = 1;
@@ -1665,13 +1671,13 @@ fn step_quote_literal(
             }
             true
         }
-        Some(QuoteScan::Backtick { hole }) if *hole == 0 => {
+        QuoteScan::Backtick { hole } if *hole == 0 => {
             if c == '`' {
-                quotes.pop();
+                *qlen -= 1;
             } else if c == '\\' {
                 chars.next();
             } else if c == '{' {
-                if chars.peek() == Some(&'{') {
+                if chars.peek().map(|&(_, ch)| ch) == Some('{') {
                     chars.next();
                 } else {
                     *hole = 1;
@@ -1688,70 +1694,86 @@ fn step_quote_literal(
 /// literals (with `{…}` format-expression holes), and anonymous `fn(…)` lambdas or types.
 fn count_declared_fn_names(text: &str) -> std::collections::HashMap<String, usize> {
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut quotes: Vec<QuoteScan> = Vec::new();
+    let mut quotes = [QuoteScan::Backtick { hole: 0 }; 16];
+    let mut qlen = 0usize;
     let mut after_fn = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if step_quote_literal(c, &mut quotes, &mut chars, &mut after_fn) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if step_quote_literal(c, &mut quotes, &mut qlen, &mut chars, &mut after_fn) {
             continue;
         }
-        if c == '/' && chars.peek() == Some(&'/') {
-            for ch in chars.by_ref() {
+        let peek_ch = chars.peek().map(|&(_, ch)| ch);
+        if c == '/' && peek_ch == Some('/') {
+            for (_, ch) in chars.by_ref() {
                 if ch == '\n' {
                     break;
                 }
             }
         } else if c == '"' {
-            quotes.push(QuoteScan::Double {
-                escaped: false,
-                hole: 0,
-            });
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Double {
+                    escaped: false,
+                    hole: 0,
+                };
+                qlen += 1;
+            }
             after_fn = false;
-        } else if c == '\\' && chars.peek() == Some(&'"') {
+        } else if c == '\\' && peek_ch == Some('"') {
             chars.next();
-            quotes.push(QuoteScan::Double {
-                escaped: true,
-                hole: 0,
-            });
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Double {
+                    escaped: true,
+                    hole: 0,
+                };
+                qlen += 1;
+            }
             after_fn = false;
         } else if c == '`' {
-            quotes.push(QuoteScan::Backtick { hole: 0 });
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Backtick { hole: 0 };
+                qlen += 1;
+            }
             after_fn = false;
         } else if c == '\'' {
-            if chars.peek() == Some(&'\\') {
+            if peek_ch == Some('\\') {
                 chars.next();
             }
             chars.next();
-            if chars.peek() == Some(&'\'') {
+            if chars.peek().map(|&(_, ch)| ch) == Some('\'') {
                 chars.next();
             }
             after_fn = false;
         } else if c == '{' {
-            if let Some(QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
-                quotes.last_mut()
-            {
+            if qlen > 0 {
+                let (QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                    &mut quotes[qlen - 1];
                 *hole += 1;
             }
             after_fn = false;
         } else if c == '}' {
-            if let Some(QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
-                quotes.last_mut()
-            {
-                *hole -= 1;
+            if qlen > 0 {
+                let (QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                    &mut quotes[qlen - 1];
+                *hole = hole.saturating_sub(1);
             }
             after_fn = false;
         } else if c.is_alphabetic() || c == '_' {
-            let mut word = String::from(c);
-            while let Some(&ch) = chars.peek() {
+            let mut end = start + c.len_utf8();
+            while let Some(&(idx, ch)) = chars.peek() {
                 if ch.is_alphanumeric() || ch == '_' {
-                    word.push(ch);
+                    end = idx + ch.len_utf8();
                     chars.next();
                 } else {
                     break;
                 }
             }
+            let word = &text[start..end];
             if after_fn {
-                *counts.entry(word.clone()).or_default() += 1;
+                if let Some(n) = counts.get_mut(word) {
+                    *n += 1;
+                } else {
+                    counts.insert(word.to_string(), 1);
+                }
             }
             after_fn = word == "fn";
         } else if !c.is_whitespace() {
