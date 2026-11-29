@@ -387,17 +387,18 @@ impl Run<'_> {
                 }
                 // A store the slot of a closure record now holds is held by that record wherever
                 // it is live: a path on which `w` names no record does not hold it there.
-                // Only an OWNER slot (`OpSetDbRef(w, off, __own_x)`, the capture hand-over)
-                // takes its store over; a view capture beside the store's backing does not.
-                let owner_src = src.is_some_and(|x| {
+                // Only an adopting OWNER slot (`__own_x` or a slot `k`'s `_OpDropAll` frees)
+                // takes its store over; a borrowed or view capture does not.
+                let owner_slot = src.is_some_and(|x| {
                     self.data
                         .def(self.d_nr)
                         .variables
                         .name(x)
                         .starts_with("__own_")
-                });
+                }) || (!held.pts.contains(&Pt::Null)
+                    && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
-                    && owner_src
+                    && owner_slot
                     && let [only] = Self::stores_of(&held.pts)[..]
                     && let Some(info) = st.stores.get_mut(&only)
                     && info.has(LIVE)

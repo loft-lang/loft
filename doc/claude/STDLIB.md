@@ -722,13 +722,13 @@ to report precisely what was wrong.  Both are supported.
 
 ## Higher-order functions
 
-`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce a new vector or scalar.  The source is anything a `for` walks except a text: a vector, a `hash`, `sorted` or `index` (its records, in the order a `for` visits them) or a generator (its items), spelled `map(src, f)` or `src.map(f)`.  A text maps through the comprehension, `[for c in t { … }]`.  Over a source that is not a vector, `reduce` folds into a scalar or a `text`; a collection accumulator over one is written as the loop.
+`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce an eager `vector` (`map`, `filter`) or folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
 
 | Signature | Description |
 |---|---|
-| `map(v: vector<T>, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element and collects the results |
-| `filter(v: vector<T>, pred: fn(T) -> boolean) -> vector<T>` | Keeps only elements for which `pred` returns `true` |
-| `reduce(v: vector<T>, init: U, f: fn(U, T) -> U) -> U` | Left-folds `v` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text` or a COLLECTION; `U` is read off `f`'s first parameter, so `v.reduce([], f)` and an init spelled `vector<integer>` are the same fold |
+| `map(src, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element of `src` and collects the results into a fresh `vector<U>` |
+| `filter(src, pred: fn(T) -> boolean) -> vector<T>` | Keeps only elements of `src` for which `pred` returns `true` in a fresh `vector<T>` |
+| `reduce(src, init: U, f: fn(U, T) -> U) -> U` | Left-folds `src` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text`, tuple, struct, enum or collection; when `init` is `[]`, `U` is read off `f`'s first parameter |
 
 <!-- from tests/reference/higher-order.loft -->
 ```loft
