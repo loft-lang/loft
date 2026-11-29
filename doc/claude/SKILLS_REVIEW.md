@@ -80,13 +80,13 @@ row whose skill was deleted.
 | skill | reviewed through | commit |
 |---|---|---|
 | `design-protocol` | 2026-11-29 | `bdb6f04214` |
-| `doc-quality` | 2026-11-29 | `bdb6f04214` |
+| `doc-quality` | 2026-11-29 | `9b4efb67ff` |
 | `draw` | 2026-11-29 | `0e95172cdc` |
 | `engineering-rigor` | 2026-11-29 | `a18a54b034` |
 | `formal-rules` | 2026-11-29 | `bdb6f04214` |
 | `loft-codegen` | 2026-11-29 | `bdb6f04214` |
 | `loft-debug` | 2026-11-29 | `a18a54b034` |
-| `loft-library` | 2026-11-29 | `faaaa271d6` |
+| `loft-library` | 2026-11-29 | `9b4efb67ff` |
 | `loft-optimize` | 2026-11-29 | `bdb6f04214` |
 | `loft-plan-workflow` | 2026-11-29 | `97f2764165` |
 | `loft-test` | 2026-11-29 | `bdb6f04214` |

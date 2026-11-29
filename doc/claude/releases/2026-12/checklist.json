@@ -14,6 +14,16 @@
     "commit": "5a1cfc86333e20da5f0e0723cedd9c7e3dee8315",
     "note": "Brought doc/claude/WINDOWS.md (0 findings, 84 lines, dated probes/closed gaps moved to WINDOWS-history.md) and PACKAGES.md (single H1) under DOC_CONTRACT.md in code-free commit faaaa271d6; baseline 3514 -> 2471 after 216-file comment cleanup 5d85223b25"
   },
+  "M-doc-validation": {
+    "at": "2026-11-29 21:02",
+    "commit": "9b4efb67fffef537f471354b07fc14f5c9a24e36",
+    "note": "Pre-tag pass at 9b4efb67ff: 67/67 libraries current on origin/main (0 to re-read), 40/40 reference chapters current, 13/13 skills current, 264/264 user-doc sections cleared, gendoc refreshed across cached packages, features-check clean."
+  },
+  "M-doc-validation-mid": {
+    "at": "2026-11-29 21:02",
+    "commit": "9b4efb67fffef537f471354b07fc14f5c9a24e36",
+    "note": "Libraries: 67/67 reviewed (0 never reviewed, 0 undocumented across 1839 published pub items), new gpu getting-started guide and 10 @TAG worked examples merged across core#67, net#40, game#45, world#64, graphics#130; User docs: 264/264 doc_review.py sections cleared; Features: all 24 moved @F entries verified on both backends, features-check clean."
+  },
   "M-docs-review": {
     "at": "2026-11-29 11:51",
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",

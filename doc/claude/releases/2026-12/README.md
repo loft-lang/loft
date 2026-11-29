@@ -36,8 +36,8 @@ settles and the candidate's `release-gate.yml` is green.
 |---|---|---|
 | `A-main` | ✅ | HEAD contains `origin/main` (`bdb6f04214`) |
 | `A-registry-prev` | ✅ | `v2026.11.0` present in signed registry index with 4 anchored binaries; `A-selfupdate-resolves` green |
-| `A-audit` | ✅ | `cargo audit`: 0 advisories across 187 crates in `Cargo.lock` |
-| `A-thirdparty` | ✅ | Tier-2 semver patch updates applied in `Cargo.lock` (12 crates incl. `cc` 1.12.0, `nix` 0.32.0, `zip` 9.9.0, `zlib-rs` 0.6.9 — `78431fb130`); `thirdparty.py --check --release` reports 0 actions needed |
+| `A-audit` | ✅ | `cargo audit`: 0 advisories across 192 crates in `Cargo.lock` (`ed25519-dalek` `2.2.0 → 3.0.0` / `curve25519-dalek` `4.1.3 → 5.1.0`, clearing `RUSTSEC-2026-0620`; `9b4efb67ff`) |
+| `A-thirdparty` | ✅ | Tier-2 semver patch updates (`78431fb130`) plus `ed25519-dalek` `3.0.0` (`9b4efb67ff`); `thirdparty.py --check --release` reports 0 actions needed |
 | `A-docs-lint` | ✅ | Cleaned stale journey/workaround/stamp comments across 216 files (`5d85223b25`, `.lint_comments_baseline` `1930 → 665`) and re-pinned `docs-lint.baseline` (`3968 → 2471`, `-1497` findings, `0` new) |
 | `A-skills-review` | ✅ | All 13 skills read on content / usability / conciseness; retired Rust-codegen / `rlib` / `--emit-c` claims and `v#remove` loop scope updated across `loft-library`, `loft-optimize`, `loft-debug`, `loft-test`, `loft-write`, and `engineering-rigor` (`a18a54b034`), watermarks stamped (`13/13` current) |
 | `A-reference-review` | ✅ | All 30 moved chapters read and verified on both `--interpret` and `--native`; 14 chapters (`03`, `05`–`11`, `17`, `23`, `25`, `27`, `29`, `31`), `default/`, and user comparison/performance/install pages updated (`97f2764165`, `5a1cfc8633`), watermarks stamped (`40/40` current) |
