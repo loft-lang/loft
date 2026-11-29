@@ -3031,7 +3031,7 @@ impl<'a> FnWriter<'a> {
             }
             ("OpLengthVector", [v]) => Ok(self
                 .held_vector(v)
-                .map(|h| E::new(format!("{h}.len"), wint()))),
+                .map(|h| E::new(format!("((loft_int) {h}.len)"), wint()))),
             ("OpGetInt" | "OpGetFloat", [inner, fld]) => {
                 let Some((vec, size, idx, report)) = elem(inner) else {
                     return Ok(None);
@@ -5037,7 +5037,7 @@ impl<'a> FnWriter<'a> {
 
     fn destination_level(
         &mut self,
-        level: &crate::lower::destination::Level<'_>,
+        level: &crate::lower::destination::Level,
         names: &mut Vec<String>,
         filled: &mut Vec<(Value, u16)>,
         ind: usize,
@@ -5095,7 +5095,7 @@ impl<'a> FnWriter<'a> {
                 &format!("loft_remove_claims(cx, loft_types, {vt}, {});", as_ref(r)?),
             );
         }
-        self.stmt(level.else_v, ind + 1)?;
+        self.stmt(&level.else_v, ind + 1)?;
         self.line(ind, "}");
         filled.pop();
         names.pop();
@@ -5964,7 +5964,7 @@ impl<'a> FnWriter<'a> {
                 self.line(
                     ind + 1,
                     &format!(
-                        "if ({next} >= 0 && {next} < (int64_t) ({src}).len && (unsigned) (unsigned char) ({src}).p[{next}] - 1u < 0x7Fu) {{"
+                        "if (LOFT_LIKELY((uint64_t) {next} < ({src}).len && (unsigned) (unsigned char) ({src}).p[{next}] - 1u < 0x7Fu)) {{"
                     ),
                 );
                 self.line(ind + 2, &format!("{index} = {next};"));
@@ -8690,7 +8690,7 @@ impl<'a> FnWriter<'a> {
             return Ok(Some(E::new(format!("((int64_t) st{t}.n)"), K::Int)));
         }
         if let Some(h) = self.held_vector(v) {
-            return Ok(Some(E::new(format!("{h}.len"), wint())));
+            return Ok(Some(E::new(format!("((loft_int) {h}.len)"), wint())));
         }
         self.pushed_mint("OpLengthVector", args, ind)
     }

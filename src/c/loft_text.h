@@ -7,17 +7,17 @@
 
 
 
-static loft_str loft_lit(loft_cx *cx, const char *p, size_t len) {
+LOFT_HOT_INLINE loft_str loft_lit(loft_cx *cx, const char *p, size_t len) {
     loft_str s;
     s.p = p;
     s.len = len;
     return s;
 }
 
-static int loft_text_is_null(loft_cx *cx, const loft_text *t);
-static loft_str loft_null_text(loft_cx *cx);
+LOFT_HOT_INLINE int loft_text_is_null(loft_cx *cx, const loft_text *t);
+LOFT_HOT_INLINE loft_str loft_null_text(loft_cx *cx);
 
-static loft_str loft_view(loft_cx *cx, const loft_text *t) {
+LOFT_HOT_INLINE loft_str loft_view(loft_cx *cx, const loft_text *t) {
     if (loft_text_is_null(cx, t)) return loft_null_text(cx);
     return loft_lit(cx, t->p ? t->p : "", t->len);
 }
@@ -29,11 +29,11 @@ static loft_str loft_view(loft_cx *cx, const loft_text *t) {
  * when it has no pointer (the interpreter's `Str::null`), an owned text when it has a pointer
  * and neither length nor room (`loft_text_set_null`).  Neither test compares an address, so
  * both hold across every unit a program is built from. */
-static loft_str loft_null_text(loft_cx *cx) {
+LOFT_HOT_INLINE loft_str loft_null_text(loft_cx *cx) {
     return loft_lit(cx, 0, 0);
 }
 
-static int loft_str_is_null(loft_cx *cx, loft_str s) {
+LOFT_HOT_INLINE int loft_str_is_null(loft_cx *cx, loft_str s) {
     return s.p == 0;
 }
 
@@ -44,11 +44,9 @@ static int loft_str_is_null(loft_cx *cx, loft_str s) {
  * buffer directly stays right; a buffer past the cache's depth goes back to malloc.  Measured on
  * the library benches' text routines (gcc -O3, one E-core): markdown render_inline -27 %,
  * server header -16 %. */
-static int loft_tp_class(loft_cx *cx, size_t cap) {
+LOFT_HOT_INLINE int loft_tp_class(loft_cx *cx, size_t cap) {
     if (cap < 16 || cap > 4096 || (cap & (cap - 1)) != 0) return -1;
-    int c = 0;
-    while (((size_t) 16 << c) < cap) c++;
-    return c;
+    return (int) LOFT_CTZ32((uint32_t) cap) - 4;
 }
 /* A sanitizer or poison build, or `-DLOFT_NO_TEXT_POOL`, frees every buffer: a reader of a freed
  * text then reads freed memory, which those builds report, not a buffer the cache handed on. */
@@ -89,8 +87,8 @@ static void loft_reserve(loft_cx *cx, loft_text *t, size_t extra) {
     size_t need = t->len + extra;
     if (need <= t->cap) return;
     /* On a 32-bit target a size can wrap: a sum below the length, or a doubling past the
-     * largest size, which ended in a loop that never ends. */
-    if (need < t->len) { fputs("loft: out of memory\n", stderr); abort(); }
+     * largest size, which ended in a loop that never ends; `PTRDIFF_MAX` bounds the copy too. */
+    if (need < t->len || extra > (size_t) PTRDIFF_MAX) { fputs("loft: out of memory\n", stderr); abort(); }
     size_t cap = t->cap ? t->cap * 2 : 16;
     if (cap < t->cap) cap = need;
     while (cap < need) cap = cap > SIZE_MAX / 2 ? need : cap * 2;
@@ -104,7 +102,7 @@ static void loft_reserve(loft_cx *cx, loft_text *t, size_t extra) {
     t->cap = cap;
 }
 
-static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
+LOFT_COLD static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
     if (n == 0) return;
     if (t->p && p >= t->p && p < t->p + t->cap) {
         /* Appending a part of itself: the buffer may move, so copy the part first. */
@@ -167,7 +165,7 @@ static void loft_push_char(loft_cx *cx, loft_text *t, char c) {
 
 /* An owned text's absence: is it the null text, make it the null text, make it "" (a null
  * one too — the start of every assignment). */
-static int loft_text_is_null(loft_cx *cx, const loft_text *t) {
+LOFT_HOT_INLINE int loft_text_is_null(loft_cx *cx, const loft_text *t) {
     return t->p && t->cap == 0 && t->len == 0;
 }
 /* The owned null: a pointer, no length, no room.  Every fast path sees no room and goes the
@@ -241,7 +239,7 @@ LOFT_TEXT_INLINE void loft_text_set(loft_cx *cx, loft_text *t, loft_str s) {
     loft_push(cx, t, s.p, s.len);
 }
 
-static void loft_text_free(loft_cx *cx, loft_text *t) {
+LOFT_HOT_INLINE void loft_text_free(loft_cx *cx, loft_text *t) {
     if (t->p && t->cap) loft_tp_give(cx, t->p, t->cap);
     t->p = 0;
     t->len = 0;
@@ -280,7 +278,7 @@ static inline void loft_wpark_put(loft_cx *cx, loft_text *slot, loft_text *t) {
 
 /* `*to = *from` for a `from` nothing else names: `to` releases what it held and takes `from`'s
  * buffer, which is left empty — the value `loft_text_set` would copy, without the copy. */
-static void loft_text_move(loft_cx *cx, loft_text *to, loft_text *from) {
+LOFT_HOT_INLINE void loft_text_move(loft_cx *cx, loft_text *to, loft_text *from) {
     if (to == from) return;
     loft_text_free(cx, to);
     *to = *from;

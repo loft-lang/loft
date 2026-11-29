@@ -25,7 +25,7 @@
 //! container.  Both compiled writers read it (the C's twin is `f__d`, `c::body`); the
 //! interpreter moves as before and is the reference.
 
-use crate::data::{Data, Type, Value};
+use crate::data::{Block, Data, Type, Value};
 use crate::database::{Parts, Stores};
 use std::collections::HashMap;
 
@@ -267,7 +267,7 @@ fn compute_shape(data: &Data, stores: &Stores, d_nr: u32, vo: i64) -> Option<Sha
 
 /// One call of a destination chain: the call, its twin's shape, where it builds, and the
 /// statements of its `ok` arm around the next level (or, at the last level, the arm's rest).
-pub struct Level<'a> {
+pub struct Level {
     pub callee: u32,
     pub call_args: Vec<Value>,
     pub at: usize,
@@ -279,10 +279,10 @@ pub struct Level<'a> {
     /// The `ok` arm's statements before the next level (all of them at the last level), with
     /// the chain's scalar reads named `__ds#m#.k` for level `m`'s tuple.
     pub pre: Vec<Value>,
-    pub inner: Option<Box<Level<'a>>>,
+    pub inner: Option<Box<Level>>,
     /// The `ok` arm's statements after the next level.
     pub post: Vec<Value>,
-    pub else_v: &'a Value,
+    pub else_v: Value,
 }
 
 /// A caller window the twins replace: the statements it consumes, the element's mint (hoisted
@@ -291,7 +291,7 @@ pub struct Site<'a> {
     pub first: usize,
     pub last: usize,
     pub mint: Vec<&'a Value>,
-    pub top: Level<'a>,
+    pub top: Level,
 }
 
 impl Site<'_> {
@@ -326,18 +326,35 @@ fn mentions(v: &Value, x: u16) -> usize {
     n
 }
 
-/// One window: the optional refill of the pooled buffer, `r = f(…, B)`, `if r.ok { … } else
-/// { … }` and the free of `r` against `B`.
+fn is_free_pair(op: &Value, r: u16, b: u16, data: &Data) -> bool {
+    matches!(op.unspan(), Value::Call(fd, fa)
+        if name(data, *fd) == "OpFreeRefIfDistinct"
+            && fa.first().is_some_and(|a| is_var(a, r))
+            && fa.get(1).is_some_and(|a| is_var(a, b)))
+}
+
+/// How the failing arm of one window is written in the IR (`@FR-R-Destination`): either the
+/// `else` block of `if r.ok { … } else { … }`, or the diverging body of an early-exit guard
+/// `if !r.ok { …; break/continue }` before the `ok` statements that follow it.
+enum ElseArm<'a> {
+    Nested(&'a Value),
+    EarlyExit(&'a Block),
+}
+
+/// One window: the optional refill of the pooled buffer, `r = f(…, B)`, either
+/// `if r.ok { … } else { … }; OpFreeRefIfDistinct(r, B)` or
+/// `if !r.ok { …; break/continue }; …; OpFreeRefIfDistinct(r, B)`.
 struct Window<'a> {
     first: usize,
     last: usize,
     r: u16,
+    b: u16,
     callee: u32,
     call_args: &'a [Value],
     at: usize,
     ok_off: i64,
     then_ops: &'a [Value],
-    else_v: &'a Value,
+    else_src: ElseArm<'a>,
 }
 
 fn window<'a>(ops: &'a [Value], i: usize, data: &Data) -> Option<Window<'a>> {
@@ -368,36 +385,58 @@ fn window<'a>(ops: &'a [Value], i: usize, data: &Data) -> Option<Window<'a>> {
     let Value::If(test, then_v, else_v) = ops.get(ki)?.unspan() else {
         return None;
     };
-    let fi = skip_lines(ops, ki + 1);
-    let Value::Call(fd, fa) = ops.get(fi)?.unspan() else {
-        return None;
-    };
-    if name(data, *fd) != "OpFreeRefIfDistinct"
-        || !fa.first().is_some_and(|a| is_var(a, *r))
-        || !fa.get(1).is_some_and(|a| is_var(a, *b))
-    {
-        return None;
-    }
     let Value::Call(td, ta) = test.unspan() else {
         return None;
     };
-    if name(data, *td) != "OpGetBoolean" || !ta.first().is_some_and(|a| is_var(a, *r)) {
-        return None;
+    if name(data, *td) == "OpGetBoolean" && ta.first().is_some_and(|a| is_var(a, *r)) {
+        let fi = skip_lines(ops, ki + 1);
+        if !is_free_pair(ops.get(fi)?, *r, *b, data) {
+            return None;
+        }
+        let Value::Block(tb) = then_v.unspan() else {
+            return None;
+        };
+        return Some(Window {
+            first: i,
+            last: fi,
+            r: *r,
+            b: *b,
+            callee: *callee,
+            call_args,
+            at,
+            ok_off: ta.get(1).and_then(int)?,
+            then_ops: &tb.operators,
+            else_src: ElseArm::Nested(else_v),
+        });
     }
-    let Value::Block(tb) = then_v.unspan() else {
-        return None;
-    };
-    Some(Window {
-        first: i,
-        last: fi,
-        r: *r,
-        callee: *callee,
-        call_args,
-        at,
-        ok_off: ta.get(1).and_then(int)?,
-        then_ops: &tb.operators,
-        else_v,
-    })
+    if name(data, *td) == "OpNot"
+        && let [inner] = &ta[..]
+        && let Value::Call(gd, ga) = inner.unspan()
+        && name(data, *gd) == "OpGetBoolean"
+        && ga.first().is_some_and(|a| is_var(a, *r))
+        && matches!(else_v.unspan(), Value::Null)
+        && let Value::Block(fb) = then_v.unspan()
+        && matches!(fb.result.base(), Type::Never)
+        && fb
+            .operators
+            .last()
+            .is_some_and(|op| matches!(op.unspan(), Value::Break(_) | Value::Continue(_)))
+    {
+        let fi = ((ki + 1)..ops.len()).find(|&j| is_free_pair(&ops[j], *r, *b, data))?;
+        return Some(Window {
+            first: i,
+            last: fi,
+            r: *r,
+            b: *b,
+            callee: *callee,
+            call_args,
+            at,
+            ok_off: ga.get(1).and_then(int)?,
+            then_ops: &ops[(ki + 1)..fi],
+            else_src: ElseArm::EarlyExit(fb),
+        });
+    }
+    None
 }
 
 /// The chain of windows from statement `i`: each level's window found inside the `ok` arm of
@@ -553,17 +592,75 @@ fn owned_by_window(window: &[Value], code: &Value, rs: &[u16]) -> bool {
     })
 }
 
+/// Could `v` leave the `ok` arm without reaching its end (`Return`, `Yield`, or a `Break` /
+/// `Continue` targeting a loop outside `loops` nested `Loop`s)?  Every compound `Value`
+/// variant is walked through `for_each_child` (entering `Loop` increments `loops`); leaf
+/// variants (`Int`, `Long`, `Float`, `Single`, `Text`, `Var`, `Null`, `Boolean`, `Enum`,
+/// `FnRef`, `FnRefDnr`, `RawExpr`, `Line`, `Insert`) perform no control transfer, so their
+/// fallback `false` cannot miss an exit.
+fn exits_arm(v: &Value, loops: u16) -> bool {
+    let v = v.unspan();
+    match v {
+        Value::Return(_) | Value::Yield(_) => true,
+        Value::Break(d) | Value::Continue(d) => *d >= loops,
+        Value::Loop(b) => b.operators.iter().any(|op| exits_arm(op, loops + 1)),
+        _ => {
+            let mut out = false;
+            v.for_each_child(&mut |c| {
+                if exits_arm(c, loops) {
+                    out = true;
+                }
+            });
+            out
+        }
+    }
+}
+
+/// Does `v` contain a `Return` or `Yield`?  `any_node` visits every node of the subtree, so
+/// the `false` predicate fallback omits only non-`Return`/non-`Yield` nodes, none of which
+/// exits the enclosing function or suspends a generator.
+fn has_return_or_yield(v: &Value) -> bool {
+    v.any_node(&mut |n| matches!(n, Value::Return(_) | Value::Yield(_)))
+}
+
+/// Strip the scope-exit `OpFreeRefIfDistinct(r_q, b_q)` calls for the chain's active results
+/// `rbs` (`0..=m`) from an early-exit guard block (`if !r.ok { …; break/continue }`), requiring
+/// every active `(r_q, b_q)` to appear once and no `Return` or `Yield` anywhere in the block.
+fn clean_guard_else(fb: &Block, rbs: &[(u16, u16)], data: &Data) -> Option<Value> {
+    if fb.operators.iter().any(has_return_or_yield) {
+        return None;
+    }
+    let mut seen = vec![false; rbs.len()];
+    let mut ops = Vec::with_capacity(fb.operators.len());
+    for op in &fb.operators {
+        if let Some(q) = rbs.iter().position(|&(r, b)| is_free_pair(op, r, b, data)) {
+            if seen[q] {
+                return None;
+            }
+            seen[q] = true;
+            continue;
+        }
+        ops.push(op.clone());
+    }
+    if !seen.into_iter().all(|s| s) {
+        return None;
+    }
+    let mut cleaned = fb.clone();
+    cleaned.operators = ops;
+    Some(Value::Block(Box::new(cleaned)))
+}
+
 /// The chain's levels as one tree, outermost first.
-fn nest<'a>(
-    wins: &[Window<'a>],
+fn nest(
+    wins: &[Window<'_>],
     shapes: Vec<Shape>,
     args: Vec<Vec<Value>>,
     dests: Vec<Value>,
-    levels: Vec<(Vec<Value>, Vec<Value>)>,
-) -> Option<Level<'a>> {
-    let mut top: Option<Level<'a>> = None;
+    levels: Vec<(Vec<Value>, Vec<Value>, Value)>,
+) -> Option<Level> {
+    let mut top: Option<Level> = None;
     let parts = shapes.into_iter().zip(args).zip(dests).zip(levels);
-    for (w, (((sh, call_args), dest), (pre, post))) in wins.iter().zip(parts).rev() {
+    for (w, (((sh, call_args), dest), (pre, post, else_v))) in wins.iter().zip(parts).rev() {
         let ok = sh.scalar_at(w.ok_off)?;
         if sh.scalars[ok].rust != "u8" {
             return None;
@@ -578,7 +675,7 @@ fn nest<'a>(
             pre,
             inner: top.map(Box::new),
             post,
-            else_v: w.else_v,
+            else_v,
         });
     }
     top
@@ -597,6 +694,10 @@ fn trace_site(data: &Data, d_nr: u32, calls: usize, callee: u32) {
 /// The window chain from statement `i` of `ops`, in function `d_nr`, when every call in it
 /// has a twin, the last `ok` arm mints one element and moves each call's result into it once,
 /// and the results are read otherwise only as scalars.
+#[expect(
+    clippy::too_many_lines,
+    reason = "caller-side admission checks window chain, arm rewrites, guard cleanup, and container reach together"
+)]
 pub fn site<'a>(
     ops: &'a [Value],
     i: usize,
@@ -607,6 +708,7 @@ pub fn site<'a>(
 ) -> Option<Site<'a>> {
     let (wins, cuts) = chain(ops, i, data)?;
     let rs: Vec<u16> = wins.iter().map(|w| w.r).collect();
+    let rbs: Vec<(u16, u16)> = wins.iter().map(|w| (w.r, w.b)).collect();
     let t_ops = wins.last()?.then_ops;
     let LastArm {
         mint,
@@ -645,7 +747,7 @@ pub fn site<'a>(
         Some(v)
     };
     // Each level's arm, around the next level's window.
-    let mut levels: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
+    let mut levels: Vec<(Vec<Value>, Vec<Value>, Value)> = Vec::new();
     for (m, w) in wins.iter().enumerate() {
         let (pre_src, post_src): (Vec<(usize, &Value)>, Vec<(usize, &Value)>) =
             if m + 1 < wins.len() {
@@ -663,16 +765,31 @@ pub fn site<'a>(
             if last && drop.contains(&j) {
                 continue;
             }
-            pre.push(rewrite(op, last && j < mint_j)?);
+            let rw = rewrite(op, last && j < mint_j)?;
+            if exits_arm(&rw, 0) {
+                return None;
+            }
+            pre.push(rw);
         }
         let mut post = Vec::new();
         for (_, op) in post_src {
-            post.push(rewrite(op, false)?);
+            let rw = rewrite(op, false)?;
+            if exits_arm(&rw, 0) {
+                return None;
+            }
+            post.push(rw);
         }
-        levels.push((pre, post));
-        if rs.iter().any(|r| mentions(w.else_v, *r) > 0) || mentions(w.else_v, e) > 0 {
+        let else_v = match w.else_src {
+            ElseArm::Nested(ev) => ev.clone(),
+            ElseArm::EarlyExit(fb) => clean_guard_else(fb, &rbs[..=m], data)?,
+        };
+        if rs.iter().any(|r| mentions(&else_v, *r) > 0)
+            || aliases.keys().any(|a| mentions(&else_v, *a) > 0)
+            || mentions(&else_v, e) > 0
+        {
             return None;
         }
+        levels.push((pre, post, else_v));
     }
     // The calls' arguments: no reach into the container; a scalar of an earlier result named.
     let reach = crate::opt::body_writes::views(data.def(d_nr).variables(), container);

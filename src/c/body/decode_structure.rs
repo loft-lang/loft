@@ -429,7 +429,7 @@ impl FnWriter<'_> {
                 };
                 (word, "INT64_C(0)".to_string())
             }
-            Slot::Text(guard, lo, hi) => {
+            Slot::Text(Some(guard), lo, hi) => {
                 let test = self.expr(guard, ind)?;
                 let test = as_cond(test)?;
                 let (lo_t, hi_t) = (self.temp(CType::Int), self.temp(CType::Int));
@@ -445,6 +445,13 @@ impl FnWriter<'_> {
                 self.line(ind + 1, &format!("{hi_t} = 0;"));
                 self.line(ind, "}");
                 (lo_t, hi_t)
+            }
+            Slot::Text(None, lo, hi) => {
+                let lo = self.expr(lo, ind)?;
+                let lo = as_shape(self.cx, lo, CType::Int)?;
+                let hi = self.expr(hi, ind)?;
+                let hi = as_shape(self.cx, hi, CType::Int)?;
+                (lo, hi)
             }
             Slot::Built => ("LOFT_INT_NULL".to_string(), "INT64_C(0)".to_string()),
         };

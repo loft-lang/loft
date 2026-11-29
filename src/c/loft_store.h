@@ -96,6 +96,15 @@ typedef struct { uint64_t *bits; uint32_t nwords; uint32_t live; uint32_t cap; }
 #ifndef LOFT_HOT_INLINE
 #define LOFT_HOT_INLINE static inline
 #endif
+#ifndef LOFT_COLD
+#define LOFT_COLD
+#endif
+#ifndef LOFT_LIKELY
+#define LOFT_LIKELY(x) (x)
+#endif
+#ifndef LOFT_UNLIKELY
+#define LOFT_UNLIKELY(x) (x)
+#endif
 #ifndef LOFT_EXIT
 #define LOFT_EXIT(code) exit(code)
 #endif
@@ -134,20 +143,22 @@ LOFT_HOT_INLINE int loft_bits_contains(loft_cx *cx, const loft_bits *b, uint32_t
     return w < b->nwords && loft_bit64_test(cx, b->bits[w], pos & 63);
 }
 
-static int loft_bits_insert(loft_cx *cx, loft_bits *b, uint32_t pos) {
-    uint32_t w = pos >> 6;
-    if (w >= b->nwords) {
-        uint32_t n = w + 1;
-        if (n > b->cap) {
-            uint32_t cap = b->cap * 2 > n ? b->cap * 2 : n;
-            uint64_t *nb = (uint64_t *) realloc(b->bits, (size_t) cap * 8);
-            if (!nb) { fputs("loft: out of memory\n", stderr); abort(); }
-            b->bits = nb;
-            b->cap = cap;
-        }
-        memset(b->bits + b->nwords, 0, (size_t) (n - b->nwords) * 8);
-        b->nwords = n;
+LOFT_COLD static void loft_bits_grow(loft_bits *b, uint32_t w) {
+    uint32_t n = w + 1;
+    if (n > b->cap) {
+        uint32_t cap = b->cap * 2 > n ? b->cap * 2 : n;
+        uint64_t *nb = (uint64_t *) realloc(b->bits, (size_t) cap * 8);
+        if (!nb) { fputs("loft: out of memory\n", stderr); abort(); }
+        b->bits = nb;
+        b->cap = cap;
     }
+    memset(b->bits + b->nwords, 0, (size_t) (n - b->nwords) * 8);
+    b->nwords = n;
+}
+
+LOFT_HOT_INLINE int loft_bits_insert(loft_cx *cx, loft_bits *b, uint32_t pos) {
+    uint32_t w = pos >> 6;
+    if (LOFT_UNLIKELY(w >= b->nwords)) loft_bits_grow(b, w);
     uint64_t mask = loft_bit64(cx, pos & 63);
     int fresh = (b->bits[w] & mask) == 0;
     b->bits[w] |= mask;
@@ -155,7 +166,7 @@ static int loft_bits_insert(loft_cx *cx, loft_bits *b, uint32_t pos) {
     return fresh;
 }
 
-static int loft_bits_remove(loft_cx *cx, loft_bits *b, uint32_t pos) {
+LOFT_HOT_INLINE int loft_bits_remove(loft_cx *cx, loft_bits *b, uint32_t pos) {
     uint32_t w = pos >> 6;
     uint64_t mask = loft_bit64(cx, pos & 63);
     if (w < b->nwords && (b->bits[w] & mask)) {
@@ -166,7 +177,7 @@ static int loft_bits_remove(loft_cx *cx, loft_bits *b, uint32_t pos) {
     return 0;
 }
 
-static void loft_bits_clear(loft_cx *cx, loft_bits *b) {
+LOFT_HOT_INLINE void loft_bits_clear(loft_cx *cx, loft_bits *b) {
     b->nwords = 0;
     b->live = 0;
 }
@@ -501,34 +512,34 @@ static int loft_trace_mark(loft_cx *cx, const char *m) {
 #define LOFT_TRACE_MARK(m) 0
 #endif
 
-static int32_t loft_st_i32(loft_cx *cx, const loft_store_t *s, uint32_t rec, uint32_t fld) {
+LOFT_HOT_INLINE int32_t loft_st_i32(loft_cx *cx, const loft_store_t *s, uint32_t rec, uint32_t fld) {
     int32_t v;
     memcpy(&v, s->buf + (size_t) rec * 8 + fld, 4);
     return v;
 }
 
-static uint32_t loft_st_u32(loft_cx *cx, const loft_store_t *s, uint32_t rec, uint32_t fld) {
+LOFT_HOT_INLINE uint32_t loft_st_u32(loft_cx *cx, const loft_store_t *s, uint32_t rec, uint32_t fld) {
     uint32_t v;
     memcpy(&v, s->buf + (size_t) rec * 8 + fld, 4);
     return v;
 }
 
-static void loft_st_set_i32(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t fld, int32_t v) {
+LOFT_HOT_INLINE void loft_st_set_i32(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t fld, int32_t v) {
     memcpy(s->buf + (size_t) rec * 8 + fld, &v, 4);
 }
 
-static void loft_st_set_u32(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t fld, uint32_t v) {
+LOFT_HOT_INLINE void loft_st_set_u32(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t fld, uint32_t v) {
     memcpy(s->buf + (size_t) rec * 8 + fld, &v, 4);
 }
 
-static void loft_set_free_header(loft_cx *cx, loft_store_t *s, uint32_t pos, int32_t words) {
+LOFT_HOT_INLINE void loft_set_free_header(loft_cx *cx, loft_store_t *s, uint32_t pos, int32_t words) {
     loft_st_set_i32(cx, s, pos, 0, -words);
     loft_st_set_i32(cx, s, pos + (uint32_t) words - 1, 4, -words);
 }
 
 /* ---- the LLRB free-space tree ---- */
 
-static int32_t loft_fl_size(loft_cx *cx, const loft_store_t *s, uint32_t p) { return -loft_st_i32(cx, s, p, 0); }
+LOFT_HOT_INLINE int32_t loft_fl_size(loft_cx *cx, const loft_store_t *s, uint32_t p) { return -loft_st_i32(cx, s, p, 0); }
 static uint32_t loft_fl_left(loft_cx *cx, const loft_store_t *s, uint32_t p) { return loft_st_u32(cx, s, p, LOFT_FL_LEFT); }
 static uint32_t loft_fl_right(loft_cx *cx, const loft_store_t *s, uint32_t p) { return loft_st_u32(cx, s, p, LOFT_FL_RIGHT) & LOFT_FL_RIGHT_MASK; }
 static int loft_fl_red(loft_cx *cx, const loft_store_t *s, uint32_t p) { return (loft_st_u32(cx, s, p, LOFT_FL_RIGHT) & LOFT_FL_RED_BIT) != 0; }
@@ -752,7 +763,8 @@ static uint32_t loft_pop_parked(loft_cx *cx, loft_store_t *s, uint32_t size) {
     return rec;
 }
 
-static void loft_parked_clear(loft_cx *cx, loft_store_t *s) {
+LOFT_HOT_INLINE void loft_parked_clear(loft_cx *cx, loft_store_t *s) {
+    if (!s->parked_count) return;
     memset(s->parked_heads, 0, sizeof s->parked_heads);
     loft_bits_clear(cx, &s->parked_set);
     s->parked_count = 0;
@@ -1064,7 +1076,7 @@ static uint32_t loft_claim_best_fit(loft_cx *cx, loft_store_t *s, uint32_t size)
     return loft_claim_block(cx, s, found, size);
 }
 
-static uint32_t loft_bump_wild(loft_cx *cx, loft_store_t *s, uint32_t size) {
+LOFT_HOT_INLINE uint32_t loft_bump_wild(loft_cx *cx, loft_store_t *s, uint32_t size) {
     uint32_t pos = s->wild;
     if (pos == 0 || s->free_root != 0 || !LOFT_WILD_BUMPS) return 0;
     int32_t req = (int32_t) size;
@@ -1230,9 +1242,12 @@ static uint32_t loft_st_claim_discarded(loft_cx *cx, loft_store_t *s, uint32_t s
 
 /* `Store::claim`: a record of `size` words, its header written; the payload holds whatever the
  * block held (`@FR-H-Claim`). */
-static uint32_t loft_st_claim(loft_cx *cx, loft_store_t *s, uint32_t size) {
+LOFT_HOT_INLINE uint32_t loft_st_claim(loft_cx *cx, loft_store_t *s, uint32_t size) {
     if (LOFT_WRITE_REFUSED(s)) return loft_st_claim_discarded(cx, s, size);
-    uint32_t pos = loft_st_claim_inner(cx, s, size);
+    uint32_t pos = 0;
+    if (LOFT_LIKELY(size >= 1 && !(s->lazy && s->dead_words >= LOFT_LAZY_FLOOR_WORDS) && !s->parked_count))
+        pos = loft_bump_wild(cx, s, size);
+    if (LOFT_UNLIKELY(!pos)) pos = loft_st_claim_inner(cx, s, size);
     if (pos == LOFT_ST_PRIMARY) s->released_root = 0;
     LOFT_TRACE("C %s %d %u\n", loft_trace_name(cx, s), loft_st_i32(cx, s, pos, 0), pos);
 #ifdef LOFT_POISON_CLAIM

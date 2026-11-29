@@ -265,8 +265,8 @@ pub enum Slot<'a> {
     None,
     /// A number or boolean field.
     Num(&'a Value),
-    /// A text run over the frame: `(guard, lo, hi)`.
-    Text(&'a Value, &'a Value, &'a Value),
+    /// A text run over the frame: `(optional guard, lo, hi)`.
+    Text(Option<&'a Value>, &'a Value, &'a Value),
     /// A field only the built value answers (a byte string, a text that is no run).
     Built,
 }
@@ -836,7 +836,7 @@ pub(crate) fn parse_return<'a>(data: &Data, prod: &Producer, bl: &'a Block) -> O
                 };
                 if op_name(data, *op) != "OpSliceVector" || sargs.len() != 5 {
                     return None;
-                }
+                };
                 let Value::Call(get, get_args) = sargs[0].unspan() else {
                     return None;
                 };
