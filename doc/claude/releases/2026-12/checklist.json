@@ -9,6 +9,11 @@
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
     "note": "Re-ran scripts/close-shipped-plans.sh --range v2026.11.0..HEAD --dry-run at dba016d19e: directives found for loft-lang/plans #219 and #232; both already closed with status:finished."
   },
+  "M-doc-review": {
+    "at": "2026-11-29 19:58",
+    "commit": "5a1cfc86333e20da5f0e0723cedd9c7e3dee8315",
+    "note": "Brought doc/claude/WINDOWS.md (0 findings, 84 lines, dated probes/closed gaps moved to WINDOWS-history.md) and PACKAGES.md (single H1) under DOC_CONTRACT.md in code-free commit faaaa271d6; baseline 3514 -> 2471 after 216-file comment cleanup 5d85223b25"
+  },
   "M-docs-review": {
     "at": "2026-11-29 11:51",
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",

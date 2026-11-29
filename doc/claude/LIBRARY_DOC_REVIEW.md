@@ -260,57 +260,73 @@ as a STALE ROW rather than ignored.
 
 | library | reviewed through | at commit | notes |
 |---|---|---|---|
-| `default` | 2026-11 | `9701f0e6` | Read at the #2482 join: `u32` at its whole width, `bits` / `float_from_bits`, the `f64` / `i64` spellings; `File.size` is `i64` (STDLIB_FILES.md corrected); float `divided_by` answers inf on a zero divisor (comment corrected) |
-| `lib/git` | 2026-11 | `46ec215e` | @GIT-001..005 tagged to live uses in `scan.loft` + `refresh.loft`; 13 pub fns read. A query that cannot be ASKED halts instead of answering `""` (loft#1061), and the doc above `git_query` and `branch` says so |
-| `lib/lexer.loft` | 2026-11 | `231a813a` | @LEX-001 (matches/test/identifier), @LEX-002 (anchor/revert backtracking) — both tagged to live uses in `parser.loft` (`function`, `object`), exercised by the `16-parser` doc test; format-protocol/comment fns still owe examples (need a non-rendered demo). `Lexer`, `Anchor.start`, `split_token` and `offset` documented with their reasons |
-| `lib/parser.loft` | 2026-11 | `a8cc8a38` | One `pub fn` (`parse`); @PAR-001 tags the doc test `tests/docs/16-parser.loft`, the clearest call site there is. Its doc states the contract of the grammar it has — `while`, `match` with guards, both lambda forms, `::` names, the optional `;` after a block (loft#1800) — and the doc test asserts both what it parses and the listed constructs it does not |
-| `lib/code.loft` | 2026-11 | `cdd792e8` | `define` writes one record set; no signature or doc statement moved |
+| `default` | 2026-12 | `5a1cfc86` | `path_inside(root, path)` confines untrusted relative paths (`@FR-Path-Inside`); `store_load_url` pins `.dschema` with `schema_sha256`; refused paths return `FileResult.Other` (`@FR-Path-Refuse`); `exp` calls libm; all `///` prose verified on both backends |
+| `lib/git` | 2026-12 | `5a1cfc86` | `@GIT-001..005` cite live callers in `scan.loft` and `refresh.loft`; 14 `pub fn`s match `src/git_query.rs` and `loft.toml` carries `description` |
+| `lib/lexer.loft` | 2026-12 | `5a1cfc86` | `@LEX-001..002` cite `lib/parser.loft` (`16-parser.loft`); 26 `pub fn`s and token/escape docs match their bodies |
+| `lib/parser.loft` | 2026-12 | `5a1cfc86` | `parse` (`@PAR-001` -> `tests/docs/16-parser.loft`) documents the supported grammar and matches `16-parser.loft` |
+| `lib/code.loft` | 2026-12 | `5a1cfc86` | `type_name` and `def_type` guard out-of-range indices; `Code` and `Structure` documented; `deferred` in `examples-exempt.tsv` pending an emitter caller |
+| `lib/logger.loft` | 2026-12 | `5a1cfc86` | `Log` and `Level` (`Debug`, `Info`, `Warning`, `Error`, `Fatal`) documented on all 3 `pub fn`s (`warning`, `error`, `fatal`); `exempt` in `examples-exempt.tsv` as the internal sink of `lib/parser.loft` |
 | `lib/testlib.loft` | 2026-11 | `231a813a` | `exempt` in `examples-exempt.tsv` — a fixture for `tests/docs/17-libraries.loft` and `tests/diagnostic_reach.rs`, deliberately trivial, so a call site teaches nothing its signature does not. `Point` and `Bag` documented as the fixtures they are |
 | `lib/docs.loft` | 2026-11 | `a8cc8a38` | `exempt` in `examples-exempt.tsv` — one unfinished function writing heading-only pages. Comments restated as rules instead of the loft#1339 story; its gating nullable warnings (and two in `lib/lexer.loft`) discharged |
-| `lib/process` | 2026-11 | `c3122aa5` | Pre-tag: one join since `3de09bde`, no `pub` line changed.  12 `pub` items read against `src/process_run.rs` and probed: `Run.code`'s `128 + n` / `-1` hold; `hole_float` promised a "shortest" form that `1.0e20` does not get, and `args` now says a `-`-led word refuses the command even after `--`. `deferred` in `examples-exempt.tsv` until a @PLN179 port calls it |
-| `lib/audience_crystal` | 2026-11 | `3de09bde` | @ACR-001..003 tagged to the `01-editor-helpers` test (picking inverse, incr editor loop, erase) |
-| `lib/engine_host` | 2026-11 | `46ec215e` | @EHK-001..004 tagged to CI-spawned audience-demo kernels (run loop, broadcast, sync lanes, run_client drain); 37 pub fns read while tagging |
-| `arguments` | 2026-11 | `1b276274` | Every doc probed on both backends; three untrue promises fixed in code (0.2.4): a value option takes the next word whatever it looks like, `-h`/`-V` go to the program's own option, a short-only option is queried by its short name |
-| `cbor` | 2026-11 | `4c152941` | 0.1.13: `read_value` takes slices (internal); catalogue matches |
-| `crypto` | 2026-11 | `1b276274` | Malformed base64 decoded to other bytes at every door; strict decode, each door refuses (0.3.11). The `+=` CAUTION on `base64_to_bytes` was stale and is gone. Two `pub` TEST-ONLY HPKE fns remain a surface question |
-| `random` | 2026-11 | `1b276274` | `RandStream` described; `rand_indices`' negative case named (0.3.4) |
-| `regex` | 2026-11 | `3e23a2cf` | `regex_find`'s supersession named the wrong `search`; roadmap's FFI-gap cause was stale (0.4.2) |
-| `zttext` | 2026-11 | `0b3f1eb6` | Guide written and falsified; `zttext_version()` answers the manifest; design pointers name where the notation lives (0.1.3) |
-| `assets` | 2026-11 | `7108f355` | 0.5.2: a version and a test; no doc statement moved |
-| `glb` | 2026-11 | `ca791ae3` | 0.1.8: a light's rotation is bound before the `if` that chooses it (internal) and a test; no doc statement moved |
-| `mesh3d` | 2026-11 | `ac5049fe` | Guide written; `mat4_scale` is per-axis, not uniform; the bare-import claim predated @C98 (0.1.3) |
-| `drawing` | 2026-11 | `a4981c41` | 0.5: `Brush.img`, `Layer.px` and `hair_brush`'s answer are `vector<u32>`; the README names no element type and the catalogue carries the new signature |
-| `graphics` | 2026-11 | `badee5f7` | README listed `mesh3d` and `glb` as sub-modules it does not pass on; every listed function exists, the wasm PNG and blend claims measured (0.9.5) |
-| `gridmesh` | 2026-11 | `ed4d1575` | 0.2.7: a test's guard clause; no doc statement moved |
-| `imaging` | 2026-11 | `72464377` | README only: `--native-wasm` builds and decodes as the interpreter does; @IMG-002 described as RGBA with alpha carried (0.4.2) |
-| `shapes` | 2026-11 | `72464377` | Guide written; a depth is the distance out, not the part inside (0.5.2) |
-| `stage` | 2026-11 | `4c18041f` | 0.20.0, two declared breaks (`gl_stage`, `add_mask`'s `vector<u8>`); README's 102 names exist; the local catalogue was stale and is rebuilt |
-| `text2d` | 2026-11 | `4c18041f` | The bench hashes a canvas's u32 pixels; no source or doc statement moved |
-| `tween` | 2026-11 | `e780c015` | Guide and @TWN-001..003 written; the README's fixstep example did not compile under @C98 (0.1.2). Found loft's misleading bare-variant import advice (fixed in loft) |
-| `fixstep` | 2026-11 | `45a02641` | Guide written: a frame clock banking its remainder, a rate through a `Bank`, a cooldown firing once. The `--native-wasm` row was "not yet exercised"; measured, it answers as the interpreter does (0.1.3) |
-| `input` | 2026-11 | `bd5a7404` | 0.3.0, a declared break: `input_tick(self, w, events)` and the device calls; README, guide and catalogue carry the new signatures |
-| `time` | 2026-11 | `e34fb068` | Read at 0.4.0, the @PLN182 P5 release (operator definitions; loft-libs-game#16). Every README claim measured on both backends; its bare `use time;` example did not compile — the @C98 qualifier and, under it, no operator of the type (D-opr-1, fixed in loft); the README imports the names. Floored on the dated daily `>=2026.10.20261002` |
-| `game_protocol` | 2026-11 | `0c37bcf8` | Guide written (JSON on the wire with `:j` and `GameEnvelope.parse`); the README promised framing and ack/retransmit the package does not have — it is message types and constructors (0.1.5) |
-| `ssh` | 2026-11 | `b4075f3f` | 0.1.5: the natives are loft's `net` component; README and manifest rewritten and read against `src/c/loft_ssh.h` |
-| `server` | 2026-11 | `0b6f2463` | Read at 0.7.3 (`next` is an `operator next`; loft-libs-net#29). Its three `use server;` examples iterated `for req in srv`, unreachable through a bare `use` (D-opr-1, fixed in loft); they import the names, and all five README blocks compile warning-clean. Floored on `>=2026.10.20261002` |
-| `web` | 2026-11 | `0c37bcf8` | `byte_at`'s argument order was reversed in the README; the browser `fetch()` backend described as shipped, with what the browser does differently; `pack_u32_le` keeps the low 32 bits of a 64-bit `integer` (0.4.3) |
-| `hex_body` | 2026-11 | `f5291ead` | Guide written; history in README and source restated (0.3.3) |
-| `hex_draw` | 2026-11 | `a237c97a` | The bench's Rust twin only; catalogue matches (23 fns) |
-| `hex_edge` | 2026-11 | `15b93718` | Guide written; a material does not open a gate — `passable` reads only the surface mark; `SURF_NONE` slot is i32, not u16 (0.2.2) |
-| `hex_field` | 2026-11 | `f5291ead` | Status said stencils, the document format and the edge layer were "landing next"; all ship. `tests/08-hex-grid-parity.loft` keeps the restated lattice equal to `hex_grid` (0.1.4) |
-| `hex_fit` | 2026-11 | `f5291ead` | Guide written; comments cited a `tests/fit.loft` the package lacks (0.1.3) |
-| `hex_form` | 2026-11 | `f5291ead` | README and USAGE cited hexbody's SPEC / ROUNDTRIP.md, unreachable from the package (0.1.6) |
-| `hex_grid` | 2026-11 | `dc5e100a` | Five packages build on it, not "four"; `hex_field` and `hex_world` do not (0.1.3) |
-| `hex_place` | 2026-11 | `a931ce7b` | Guide written; USAGE omitted the seat_* family and five more functions (0.1.2) |
-| `hex_recover` | 2026-11 | `f5291ead` | Guide written; comments cited a `tests/trip.loft` the package lacks (0.1.4) |
-| `hex_roof` | 2026-11 | `f5291ead` | Guide written; `roof_match` answering `ROOF_UNKNOWN` dropped the closest ridge's far end — fixed in code and guarded (0.1.6) |
-| `hex_shape` | 2026-11 | `c4c907e8` | Guide written; the wall-direction error is 1.1021°, the header said 4.11° (0.1.4) |
-| `hex_terrain` | 2026-11 | `f5291ead` | Guide written; the README example was refused under @C98 (0.1.5) |
-| `hex_way` | 2026-11 | `f5291ead` | Guide written; the README listed six of seven examples and half the surface (0.1.3) |
-| `hex_world` | 2026-11 | `f5291ead` | Guide written; the README named two consumers that do not use it. Ships `src/overland.loft` and `src/wall.loft`, which fail `--check` and nothing reaches — left for the owner to remove (0.2.2) |
-| `pluginabi` | 2026-11 | `66fabda1` | 0.1.10: `request` decodes each payload once; catalogue matches (12 fns) |
-| `html` | 2026-11 | `defa6704` | @HTM-001..002 written: escaping is one pass but not idempotent (escape once, at the output), and the apostrophe keeps a single-quoted attribute closed. "`&` is escaped first" described a replace chain the function is not (0.1.2) |
-| `markdown` | 2026-11 | `dd260f04` | @MKD-001..003 written: a non-empty `base_dir` routes relative links through `/file/` (undocumented until now), a heading's text is raw with `render`'s slug, `html_escape` leaves `'`. Only `@P<n>` / `@PLAN<n>` mentions are linked (0.2.4) |
+| `lib/process` | 2026-12 | `5a1cfc86` | 20 `pub` items match `src/process_run.rs` and `loft.toml` carries `description`; `deferred` in `examples-exempt.tsv` pending an external caller |
+| `lib/audience_crystal` | 2026-12 | `5a1cfc86` | `@ACR-001..003` cite `01-editor-helpers.loft`; `crystal_mesh_to_lines` documents `graphics` line upload and `loft.toml` carries `description` |
+| `lib/engine_host` | 2026-12 | `5a1cfc86` | `@EHK-001..004` cite audience-demo kernels; `swap_start`, per-connection UDP session keys, and `run_local` match their docs |
+| `arguments` | 2026-12 | `bd18dfe7` | 0.2.9: manifest `description`, `categories`, and `width32 = true` match the 22-item CLI parser surface and guide |
+| `cbor` | 2026-12 | `bd18dfe7` | 0.1.15: zero-copy `get(self: const CborValue, key: text) -> const &CborValue?` and bounded input lengths match README, `///` docs, and catalogue |
+| `crypto` | 2026-12 | `bd18dfe7` | 0.5.2: BearSSL + Monocypher `[c] shim`, Argon2id `password_hash`/`password_verify`, `hmac_sha256_verify`, `constant_time_equal`, and `@CRY-001..008` match README and guide; two `*_for_test` HPKE fns remain `pub` |
+| `random` | 2026-12 | `bd18dfe7` | 0.5.3: `rand_below` and the 32-bit `Rand32` xoshiro128** tier (`seed32`, `get32`, `bits31`, `unit32`, `indices32`, `rand32*`, `seed_hw`) match the three-tier README and source docs |
+| `regex` | 2026-12 | `276986c2` | 0.6.4: C99 backtracking `[c] shim`, `Match` result of `search`, step-budget null return, and `@RGX-001..003` match README and `docs/01-getting-started.loft` |
+| `script` | 2026-12 | `276986c2` | 0.4.0: all 11 `pub` items documented, `set(words)` builder trigger and `use script;` import rule documented in README/source, `@SCP-001..002` tagged; owes `docs/*.loft` guide |
+| `zttext` | 2026-12 | `bd18dfe7` | 0.1.7: `zttext_version()` matches `loft.toml`; `insert_text`, `apply_bidi`, and `justify` match README and guide |
+| `assets` | 2026-12 | `52556752` | 0.5.3: pack builder/reader surface, `--ship` benchmark notes, and guide match |
+| `glb` | 2026-12 | `52556752` | 0.1.9: `save_glb` and `save_scene_glb` surface, manifest metadata, and guide match |
+| `mesh3d` | 2026-12 | `52556752` | 0.1.6: `width32 = true`, manifest metadata, `@MSH-001..005`, and guide match |
+| `drawing` | 2026-12 | `0cb67ffb` | 0.5.4: `width32 = true`, `i64` colour fields for 32-bit parity, and `--ship` benchmark docs match API and guide |
+| `gpu` | 2026-12 | `30b80cb9` | 0.4.3: all 73 `pub` items carry `///` docs (`pointer_y`, `present_into`, `capture`, `into`, `close`), README and new `docs/01-getting-started.loft` guide compile and run on both backends, `@GPU-001..002` tagged |
+| `gpu_gl` | 2026-12 | `1a283f6d` | 0.3.6: all 6 `pub fn`s (`table`, `renderer`, `checked`, `check`, `faults`, `check_catches`) documented for the OpenGL 3.3 / GLES3 / WebGL2 backend; owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `gpu_host` | 2026-12 | `0cb67ffb` | 0.1.1: all 4 `pub fn`s (`backends`, `open`, `open_fullscreen`, `open_on`) documented (`Metal -> OpenGL -> Vulkan` order and `GPU_HOST` override); owes worked-example verdict and `docs/*.loft` guide |
+| `gpu_metal` | 2026-12 | `5a3e66c3` | 0.2.3: all 5 `pub fn`s (`table`, `checked`, `check`, `faults`, `check_catches`) documented for the macOS Metal backend (`msl` + `gpu_position`); owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `gpu_paint` | 2026-12 | `30b80cb9` | 0.2.1: all 9 `pub` items, `p.resize` table row, C-backend target prose, and `@GPP-001` match README and tests; owes `docs/*.loft` guide |
+| `gpu_record` | 2026-12 | `f2f1dd23` | 0.3.1: all 5 `pub fn`s (`table`, `log`, `reset`, `live`, `refuse_source`) documented for headless GPU call logging (exercised by `gpu/docs/01-getting-started.loft`); owes worked-example verdict |
+| `gpu_vulkan` | 2026-12 | `1a283f6d` | 0.2.4: all 5 `pub fn`s (`table`, `checked`, `check`, `faults`, `check_catches`) documented for the Linux Vulkan 1.3 backend (`spirv` via `spirv.py`); owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `graphics` | 2026-12 | `30b80cb9` | 0.14.5: all 123 `pub` items carry `///` docs (including `blend_pixel`, `save_png`, `load_png`, `load_png_bytes`, `rgba`) over `gpu`, `width32 = true`, README and guide match |
+| `gridmesh` | 2026-12 | `0cb67ffb` | 0.2.9: `width32 = true` and `loft.toml` metadata; 32-item surface and docs match |
+| `imaging` | 2026-12 | `1cca065f` | 0.5.6: lodepng `[c] shim`, `width32 = true`, `Pixel.rgba() -> i64`, and `File.png(max_pixels = 67108864)` (`@IMG-006`) match README, guide, and manifest |
+| `scene3d` | 2026-12 | `0cb67ffb` | 0.6.2: all 23 `pub` items (`Scene`, tiles, cell light, 64-torch reach/flicker, billboard cards, hero cut-away, fixed/free cameras) carry `///` docs matching README; owes `@S3D` citation and `docs/*.loft` guide |
+| `shapes` | 2026-12 | `0cb67ffb` | 0.5.6: `width32 = true` and `loft.toml` metadata; collision/geometry docs and guide match |
+| `stage` | 2026-12 | `30b80cb9` | 0.21.3: `gl_stage(w)` / `gl_render(g, w, ...)`, `i64` `opaque`, `width32 = true`, and the 6 place-returning `node`/`layer`/`view` (`_ref`) accessors match README and guide |
+| `text2d` | 2026-12 | `0cb67ffb` | 0.4.9: `width32 = true` and `graphics >=0.14.3` floor; vector-glyph surface and docs match |
+| `tiles` | 2026-12 | `30b80cb9` | 0.7.2: all 30 `pub` items carry `///` docs (`colour_count`, `free_sheet`, `free_surface`, `free_layer`, `get_cell`), `use tiles;` README example and `test_rgb565` verified, `@TIL-001` tagged; owes `docs/*.loft` guide |
+| `tween` | 2026-12 | `0cb67ffb` | 0.1.3: `width32 = true` with single-precision tolerances; README, guide, and `@TWN-001..003` match |
+| `audio` | 2026-12 | `f3cd1470` | 0.2.8: all 23 `pub` items carry `///` docs (`clip_rate`, `clip_channels`), Vorbis and Web Audio target docs match `c/audio_miniaudio.c` (miniaudio 0.11.26), `test_render` and `@AUD-001` verified with guide |
+| `audio_bus` | 2026-12 | `f3cd1470` | 0.2.0: all 20 `pub` items, `width32 = true`, C-backend target prose, `@BUS-001`, README, and guide verified on both backends |
+| `fixstep` | 2026-12 | `64596af1` | 0.1.4: `categories = ["game", "time"]` in `loft.toml`; clock, bank, and timer guide and README match |
+| `input` | 2026-12 | `64596af1` | 0.3.2: `graphics >=0.14.4` and compatibility floors in `loft.toml`; README, guide, and catalogue match |
+| `screen` | 2026-12 | `f3cd1470` | 0.2.2: all 15 `pub` items carry `///` docs (`height`, pointer/`typed` helpers, `open(..., fill)`), `test_scale_helpers` and `@SCR-001` verified with README and guide |
+| `time` | 2026-12 | `64596af1` | 0.4.2: `categories = ["time", "game"]` in `loft.toml`; operator and proleptic-Gregorian docs and `@TIM-001..002` match |
+| `game_protocol` | 2026-12 | `bb96bee1` | 0.1.8: wire JSON decoding via `text as GameEnvelope?` and `server >=0.7.6` / `web >=0.5.0` floors match README and guide |
+| `server` | 2026-12 | `ab1806d1` | 0.8.0: `net` component works on both `--interpret` and `--native`, `srv.allow_origins` and `WsEvent.headers` / `ev.header(name)` documented in README and `src/server.loft` |
+| `ssh` | 2026-12 | `ab1806d1` | 0.1.6: `connect_pinned(host, port, key)` and `session.host_key()` (`SHA256:...`) documented across README, `src/ssh.loft`, and `docs/01-getting-started.loft` |
+| `web` | 2026-12 | `cd99f3a4` | 0.5.0: `net` component on host and `fetch()`/`WebSocket` in `--html`, certificate-validated `wss://`, and all 23 `pub` items match README, guide, and `loft.toml` |
+| `hex_body` | 2026-12 | `9e5a1910` | 0.3.x: `width32 = true` and `loft.toml` metadata; guide and surface docs match |
+| `hex_draw` | 2026-12 | `9e5a1910` | 0.1.10+: straight cell walls, openings, and rooms (`cellwalls`, `cellopen`, `cellrooms`) documented in `USAGE.md` and `docs/02-walls-from-cells.loft`; `width32 = true` and `[dependencies]` match |
+| `hex_edge` | 2026-12 | `9e5a1910` | 0.2.7+: `loft.toml` metadata and explicit `[dependencies]`; guide and `passable` surface docs match |
+| `hex_field` | 2026-12 | `9e5a1910` | 0.1.12: `trace_edges` (`EdgeMap`), stencil queries, `const` `height_get`/`label_get`, and `width32 = true` match README and guide |
+| `hex_fit` | 2026-12 | `9e5a1910` | 0.1.6+: `width32 = true`, explicit `[dependencies]`, and `loft.toml` metadata; guide and docs match |
+| `hex_form` | 2026-12 | `9e5a1910` | 0.1.9+: exact miter/dot helpers, explicit `[dependencies]`, and `loft.toml` metadata; README and `USAGE.md` match |
+| `hex_grid` | 2026-12 | `9e5a1910` | 0.1.4+: `width32 = true` and `loft.toml` metadata; lattice docs match |
+| `hex_ground` | 2026-12 | `9e5a1910` | 0.1.4: all 23 `pub` items (`Ground`, terraces, hill, seat, dig, `ground_cliffs`, `ground_sharpen`, `ground_height_on`), `USAGE.md`, and `docs/01-getting-started.loft` match; owes `@HGR` citation |
+| `hex_place` | 2026-12 | `9e5a1910` | 0.1.7+: 30-degree structure/stencil turning (`cellturn`, `stenciltext`, `hexseat`) documented in `USAGE.md` and `docs/02-turning.loft`; `width32 = true` and `[dependencies]` match |
+| `hex_recover` | 2026-12 | `9e5a1910` | 0.1.7+: `width32 = true`, explicit `[dependencies]`, and guide/surface docs match |
+| `hex_roof` | 2026-12 | `9e5a1910` | 0.1.10+: `width32 = true`, explicit `[dependencies]`, and guide/surface docs match |
+| `hex_shape` | 2026-12 | `9e5a1910` | 0.1.11: multi-rectangle `box_part` / `parts_fill` / `parts_reach` documented in `USAGE.md`; `[dependencies]` and `loft.toml` metadata match |
+| `hex_terrain` | 2026-12 | `9e5a1910` | 0.1.x: `width32 = true` and `loft.toml` metadata; guide and README match |
+| `hex_way` | 2026-12 | `9e5a1910` | 0.1.7+: `width32 = true` and explicit `[dependencies]`; guide and README match |
+| `hex_world` | 2026-12 | `9e5a1910` | 0.2.x: `width32 = true`; guide and README match (unreached `src/overland.loft` and `src/wall.loft` remain for owner removal) |
+| `tile_world` | 2026-12 | `da81b94a` | 0.14.2: all 60 `pub` items carry `///` docs (`changed_since` monotonic-counter contract, `shades`, `copy`, `walkable_kind`, `thing_height`, `VOID`), all 7 `tests/*.loft` run `test_*` functions, `@TLW-001..002` tagged; owes `docs/*.loft` guide |
+| `pluginabi` | 2026-12 | `3e7c4dab` | 0.1.11: single-decode `reply_is_ok` and `check_request`, place-returning `pa_get`, `crypto >=0.5.1` floor, `@PAB-001..003`, and README match |
+| `html` | 2026-12 | `cce32e41` | 0.1.4: `width32 = true`, `loft.toml` metadata, and `@HTM-001..002` docs on `escape_html` match |
+| `markdown` | 2026-12 | `cce32e41` | 0.2.6: `width32 = true`, `byte_at` block scanners, and CommonMark `html_escape` doc (`@MKD-003`) match |
 
 Each pass's notes, row by row, are in [LIBRARY_DOC_REVIEW-history.md](LIBRARY_DOC_REVIEW-history.md).
 
