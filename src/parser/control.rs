@@ -3992,7 +3992,11 @@ impl Parser {
         }
     }
 
-    fn strip_ool_leaf(node: &mut Value, data: &crate::data::Data, null_sentinel: &Value) {
+    pub(super) fn strip_ool_leaf(
+        node: &mut Value,
+        data: &crate::data::Data,
+        null_sentinel: &Value,
+    ) {
         match node {
             Value::Span(b) => Self::strip_ool_leaf(&mut b.1, data, null_sentinel),
             Value::If(_, t, e) => {

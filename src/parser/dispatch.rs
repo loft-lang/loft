@@ -1196,12 +1196,26 @@ impl Parser {
         // `Fireball` leaf answering `integer` beside an enum-level leaf answering `text` read the
         // text through the integer's frame on the interpreter and did not compile on `--native`.
         // A static site calls one definition and is not this question.
+        let ret_ref = self.data.def(leaves[0].1).returned_ref;
+        let p_attr = if self.data.def(leaves[0].1).returned_ref_param == u16::MAX {
+            0
+        } else {
+            self.data.def(leaves[0].1).returned_ref_param
+        };
         let differs = leaves
             .iter()
             .map(|(_, d, _)| *d)
             .chain(null_leaf)
             .find(|d| {
-                self.data.key_identity(self.data.def(*d).returned()) != self.data.key_identity(&ret)
+                let def = self.data.def(*d);
+                let dp = if def.returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    def.returned_ref_param
+                };
+                self.data.key_identity(def.returned()) != self.data.key_identity(&ret)
+                    || def.returned_ref != ret_ref
+                    || (ret_ref && dp != p_attr)
             });
         if let Some(other) = differs {
             self.report_mixed_returns(name, routed, leaves[0].1, other);
@@ -1305,12 +1319,33 @@ impl Parser {
         let saved_vars = std::mem::replace(&mut self.vars, Function::new(dyn_name, file.as_str()));
         let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let fn_nr = self.data.add_fn(&mut self.lexer, dyn_name, &args);
+        let ret_const = leaves
+            .iter()
+            .map(|(_, d, _)| *d)
+            .chain(null_leaf)
+            .any(|d| self.data.def(d).returned_const);
+        let ret_ool = ret_ref
+            && leaves
+                .iter()
+                .map(|(_, d, _)| *d)
+                .chain(null_leaf)
+                .all(|d| self.data.def(d).returned_ref_ool);
+        let mut ret = ret;
+        if ret_ref && !matches!(ret.base(), Type::Tuple(_)) {
+            ret = ret.rewrap_deps(&Deps::attrs(vec![p_attr]));
+        }
         let built = if fn_nr == u32::MAX {
             None
         } else {
             self.data.mark_synthetic(fn_nr, "dynamic_dispatcher");
             self.context = fn_nr;
             self.data.set_returned(fn_nr, ret.clone());
+            self.data.definitions[fn_nr as usize].returned_ref = ret_ref;
+            self.data.definitions[fn_nr as usize].returned_const = ret_const;
+            self.data.definitions[fn_nr as usize].returned_ref_ool = ret_ool;
+            if ret_ref {
+                self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
+            }
             for a in &args {
                 let v = self.create_var(&a.name, &a.typedef);
                 if v != u16::MAX {
@@ -1371,7 +1406,11 @@ impl Parser {
                 // the nullable-subject paragraph), and it must be the TYPED null: a bare
                 // `Value::Null` pushes nothing, which the interpreter returned as stale stack
                 // bytes and native as `0` (loft#1778).
-                let null = self.null_value(&ret);
+                let null = if ret_ref {
+                    self.cl("OpNullRefSentinel", &[])
+                } else {
+                    self.null_value(&ret)
+                };
                 ls.push(Value::Return(Box::new(null)));
             }
             self.data.definitions[fn_nr as usize].code = v_block(ls, ret, "dynamic_fn");
@@ -1422,7 +1461,7 @@ impl Parser {
         let at = *self.lexer.pos();
         let arg_pos = vec![at; call_args.len()];
         let mut code = Value::Null;
-        self.call_nr(
+        let call_tp = self.call_nr(
             &mut code,
             d,
             &call_args,
@@ -1431,6 +1470,14 @@ impl Parser {
             &arg_pos,
             Some(&at),
         );
+        if self.data.def(self.context).returned_ref {
+            let expected = self.data.def(self.context).returned().clone();
+            let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
+            if self.data.def(self.context).returned_ref_ool {
+                let null_sentinel = self.cl("OpNullRefSentinel", &[]);
+                Self::strip_ool_leaf(&mut code, &self.data, &null_sentinel);
+            }
+        }
         code
     }
 }
@@ -1507,10 +1554,16 @@ impl Parser {
             .collect::<Vec<_>>()
             .join(", ");
         let shown = |data: &crate::data::Data, d: u32| {
+            let def = data.def(d);
+            let amp = if def.returned_ref && !matches!(def.returned().base(), Type::RefVar(_)) {
+                "&"
+            } else {
+                ""
+            };
             format!(
-                "{} -> {}",
+                "{} -> {amp}{}",
                 data.overload_signature(name, d),
-                data.def(d).returned().source_name(data)
+                def.returned().source_name(data)
             )
         };
         let (a, b) = (shown(&self.data, one), shown(&self.data, other));

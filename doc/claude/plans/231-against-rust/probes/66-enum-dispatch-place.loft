@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2710)
+// @PLN231 probe — PASSES on both backends (fixed in @GH2710)
 // Probe 66 — Polymorphic `enum` variant methods returning `-> &Point`, `-> &integer`, `-> &text`
 // dispatched dynamically on a value held as the parent `Widget` enum.
 struct Point { x: integer, y: integer }

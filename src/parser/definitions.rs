@@ -292,17 +292,35 @@ impl Parser {
                     && self.data.def(*v).parent == e_nr
             })
             .collect();
-        let spelling = |data: &crate::data::Data, d: u32| data.key_identity(data.def(d).returned());
+        let ret_key = |data: &crate::data::Data, d: u32| {
+            let def = data.def(d);
+            let p = if def.returned_ref {
+                if def.returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    def.returned_ref_param
+                }
+            } else {
+                u16::MAX
+            };
+            (data.key_identity(def.returned()), def.returned_ref, p)
+        };
         if let Some(((first, _), rest)) = impls.split_first()
             && let Some((other, _)) = rest
                 .iter()
-                .find(|(d, _)| spelling(&self.data, *d) != spelling(&self.data, *first))
+                .find(|(d, _)| ret_key(&self.data, *d) != ret_key(&self.data, *first))
         {
             let shown = |data: &crate::data::Data, d: u32| {
+                let def = data.def(d);
+                let amp = if def.returned_ref && !matches!(def.returned().base(), Type::RefVar(_)) {
+                    "&"
+                } else {
+                    ""
+                };
                 format!(
-                    "{} -> {}",
+                    "{} -> {amp}{}",
                     data.overload_signature(&name, d),
-                    data.def(d).returned().source_name(data)
+                    def.returned().source_name(data)
                 )
             };
             let (a, b) = (shown(&self.data, *first), shown(&self.data, *other));
@@ -517,6 +535,30 @@ impl Parser {
                 });
             }
         }
+        let mut ret_ref = self.data.def(from_nr).returned_ref;
+        let p_attr = if self.data.def(from_nr).returned_ref_param == u16::MAX {
+            0
+        } else {
+            self.data.def(from_nr).returned_ref_param
+        };
+        let ret_mismatch = nrs.iter().skip(1).any(|&nr| {
+            let def = self.data.def(nr as u32);
+            let nr_p = if def.returned_ref_param == u16::MAX {
+                0
+            } else {
+                def.returned_ref_param
+            };
+            self.data.key_identity(def.returned())
+                != self.data.key_identity(self.data.def(from_nr).returned())
+                || def.returned_ref != ret_ref
+                || (ret_ref && nr_p != p_attr)
+        });
+        if ret_mismatch {
+            ret_ref = false;
+        }
+        let ret_const = nrs
+            .iter()
+            .any(|&nr| self.data.def(nr as u32).returned_const);
         let fn_nr = self.data.add_fn(&mut self.lexer, &name, &args);
         // `add_fn` answers `u32::MAX` when it refused the definition, and it has already
         // said why. Indexing the definition table with that sentinel panicked the compiler
@@ -530,8 +572,16 @@ impl Parser {
         self.data.mark_synthetic(fn_nr, "enum_dispatcher");
         self.context = fn_nr;
         self.vars = Function::new(&name, self.data.def(from_nr).position().file.as_str());
-        self.data
-            .set_returned(fn_nr, self.data.def(from_nr).returned().clone());
+        let mut returned = self.data.def(from_nr).returned().clone();
+        if ret_ref && !matches!(returned.base(), Type::Tuple(_)) {
+            returned = returned.rewrap_deps(&crate::data::Deps::attrs(vec![p_attr]));
+        }
+        self.data.set_returned(fn_nr, returned.clone());
+        self.data.definitions[fn_nr as usize].returned_ref = ret_ref;
+        self.data.definitions[fn_nr as usize].returned_const = ret_const;
+        if ret_ref {
+            self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
+        }
         for a in &args {
             let v_nr = self.create_var(&a.name, &a.typedef);
             if v_nr != u16::MAX {
@@ -561,9 +611,11 @@ impl Parser {
             }
         }
         let mut ls = Vec::new();
-        let get_enum = self.cl("OpGetEnum", &[Value::Var(0), Value::Int(0)]);
-        let get_int = self.cl("OpConvIntFromEnum", &[get_enum]);
-        self.enum_numbers(nrs.to_vec(), &name, &mut ls, &get_int, &forwarded);
+        if !ret_mismatch {
+            let get_enum = self.cl("OpGetEnum", &[Value::Var(0), Value::Int(0)]);
+            let get_int = self.cl("OpConvIntFromEnum", &[get_enum]);
+            self.enum_numbers(nrs.to_vec(), &name, &mut ls, &get_int, &forwarded);
+        }
         // No-variant-matched fallback, which only an ABSENT receiver reaches: discriminant 0
         // is no variant, and an uncovered variant is refused (`Disp-Exhaustive`).  An explicit
         // `return`, not a bare tail — as the tail of a value-typed block a bare Null was
@@ -572,11 +624,13 @@ impl Parser {
         // this dispatcher is answers null for an absent subject (@FR-M-Variant, the
         // nullable-subject paragraph), and an untyped `Value::Null` pushes nothing — the
         // interpreter returned stale eval-stack bytes and native `return 0` (loft#1778).
-        let returned = self.data.def(from_nr).returned().clone();
-        let null = self.null_value(&returned);
+        let null = if ret_ref {
+            self.cl("OpNullRefSentinel", &[])
+        } else {
+            self.null_value(&returned)
+        };
         ls.push(Value::Return(Box::new(null)));
-        self.data.definitions[fn_nr as usize].code =
-            v_block(ls, self.data.def(from_nr).returned().clone(), "dynamic_fn");
+        self.data.definitions[fn_nr as usize].code = v_block(ls, returned, "dynamic_fn");
         self.data.definitions[self.context as usize].variables = self.vars.clone();
     }
 
@@ -742,7 +796,7 @@ impl Parser {
             }
             let mut code = Value::Null;
             let name_pos = *self.lexer.pos();
-            self.call(
+            let call_tp = self.call(
                 &mut code,
                 u16::MAX,
                 name,
@@ -752,6 +806,10 @@ impl Parser {
                 &[],
                 &name_pos,
             );
+            if self.data.def(self.context).returned_ref {
+                let expected = self.data.def(self.context).returned().clone();
+                let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
+            }
             let ret_call = v_block(
                 vec![Value::Return(Box::new(code.clone()))],
                 Type::Void,

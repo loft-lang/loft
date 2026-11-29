@@ -653,6 +653,24 @@ impl Parser {
         // newly-heap return gets its `__retbuf` in the same breath.
         self.resolve_forward_generic_returns();
         let adopted = self.data.resolve_adopted_stubs(&mut self.lexer);
+        for d in 0..self.data.definitions.len() {
+            let def = &self.data.definitions[d];
+            if def.synthetic == Some("enum_dispatcher")
+                && def.returned_ref
+                && !matches!(def.returned.base(), Type::Tuple(_))
+            {
+                let p_attr = if def.returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    def.returned_ref_param
+                };
+                let updated = def
+                    .returned
+                    .clone()
+                    .rewrap_deps(&crate::data::Deps::attrs(vec![p_attr]));
+                self.data.definitions[d].returned = updated;
+            }
+        }
         self.refuse_forward_tuple_returns(&adopted);
         self.refuse_forward_ref_tuple_params(&adopted);
         self.record_forward_ref_tuple_links();

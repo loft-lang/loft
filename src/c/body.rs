@@ -6293,7 +6293,7 @@ impl<'a> FnWriter<'a> {
             };
             return base.map(|base| (data.def(d).known_type(), base));
         };
-        if !data.def(f).is_loft_defined() {
+        if !data.def(f).is_loft_defined() || data.def(f).returned_ref {
             return None;
         }
         match ua::ownership_of(data, self.d, x) {

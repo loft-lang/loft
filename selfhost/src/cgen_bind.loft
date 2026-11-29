@@ -290,7 +290,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         binds::choice_var_arm(b, x.ops, d, f, value, var)
       };
       join_base = choice ?? -1;
-    } else if binds::is_loft_defined(b.data.definitions[callee!]!) {
+    } else if binds::is_loft_defined(b.data.definitions[callee!]!) && !b.data.definitions[callee!]!.returned_ref {
       join_base = own::named_join_base(own::ownership_of(b, x.ops, d, value)) ?? -1;
     }
   }

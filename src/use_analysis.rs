@@ -4644,7 +4644,7 @@ pub fn nullable_join_first_bind(
         return None;
     };
     let callee = data.def(*fn_nr);
-    if !callee.is_loft_defined() || !callee.returns_borrowed_view() {
+    if !callee.is_loft_defined() || callee.returned_ref || !callee.returns_borrowed_view() {
         return None;
     }
     // loft#1550 — a borrow of ONE OF SEVERAL arguments has no witness, and the bind copies on
