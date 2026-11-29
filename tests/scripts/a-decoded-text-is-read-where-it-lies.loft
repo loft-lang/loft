@@ -4,10 +4,12 @@
 // computation gives; the interpreter keeps every field owned and is the oracle, and
 // `LOFT_NO_DECODE_VIEW=1` must answer the same.
 //
-// The decoder is cbor's `read_value` in miniature, so the copies `(R-ByteCopy)` and
-// `(R-TextRun)` see are the shapes the rule takes: a frame is `[tag, …]` with tag 1 an
-// integer (one byte, minus 100), 2 a text and 3 a byte string (a length byte, then the bytes),
-// 4 a map (a count byte, then key / value pairs).
+// The decoder is cbor's `read_value` in miniature, so the copies `(R-ByteCopy)`,
+// `(R-TextRun)`, `(R-SliceText)` and `(R-SliceInto)` see are the shapes the rule takes: a frame
+// is `[tag, …]` with tag 1 an integer (one byte, minus 100), 2 a text and 3 a byte string (a
+// length byte, then a byte-push loop), 4 a map (a count byte, then key / value pairs), 5 a text
+// (`text_from_bytes(bytes[at..at + arg])`, lowered to `text_from_byte_range`) and 6 a byte
+// string (`bytes[at..at + arg]`, sliced directly into the variant field).
 //
 // Predictions (`tests/decode_view.rs` pins them on the emitted C): roots `lookup`,
 // `shout`, `measure`, `nested`, `first_key`, `count_unread`, `copied`, `mixed` and
@@ -56,6 +58,14 @@ fn read_v(bytes: vector<u8>, pos: integer, depth: integer) -> Dec {
     tb: vector<u8> = [];
     for k in 0..arg { tb += [bytes[at + k] ?? 0]; }
     return Dec { value: VText { value: text_from_bytes(tb) }, next: at + arg, ok: true };
+  }
+  if tag == 5 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VText { value: text_from_bytes(bytes[at..at + arg]) }, next: at + arg, ok: true };
+  }
+  if tag == 6 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VBytes { value: bytes[at..at + arg] }, next: at + arg, ok: true };
   }
   if tag == 4 {
     entries: vector<Entry> = [];
@@ -284,6 +294,18 @@ fn main() {
   // c16 — `-5`, then "hi", then "a<0x80>" which decodes to the empty text.
   w: vector<u8> = [1, 95, 2, 2, 104, 105, 2, 2, 97, 128];
   assert(walk_values(w) == "[-][hi][]", "c16: {walk_values(w)}");
+
+  // c17 — cbor's slice idioms (`text_from_bytes(bytes[at..at + arg])` and `bytes[at..at + arg]`):
+  // unread byte slice + sliced text key/value in `lookup`, invalid UTF-8, and a read byte slice.
+  fs: vector<u8> = [4, 2,
+    5, 2, 111, 112,  5, 5, 97, 112, 112, 108, 121,
+    5, 2, 115, 116,  6, 4, 4, 3, 2, 1];
+  assert(lookup(fs, "op") == "apply", "c17 op: {lookup(fs, \"op\")}");
+  assert(count_unread(fs) == 2, "c17 unread: {count_unread(fs)}");
+  assert(bytes_len(fs, "st") == 4, "c17 bytes_len: {bytes_len(fs, \"st\")}");
+  assert(shout([5, 3, 97, 128, 98]) == "<!>", "c17 bad utf8");
+  s2: vector<u8> = [5, 2, 104, 105];
+  assert(scribble(s2) == "hi" && (s2[2] ?? 0) == 88, "c17 scribble");
 
   println("ok");
 }

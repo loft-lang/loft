@@ -12,16 +12,19 @@ use std::process::Command;
 const CELLS: &str = "tests/scripts/a-decoded-value-is-read-at-its-position.loft";
 
 /// The roots read in their positional form: each calls a positional twin.  `each` (a value
-/// read in a loop), `two` (one value handed on twice) and `keep` (a value returned) keep the
-/// built form.
+/// read in a loop), `two` (one value handed on twice), `keep` (a value returned) and
+/// `first_pair` (`entries[0]` outside a `0..len` walk) keep the built form.
 const ROOTS: &[&str] = &[
     "n_checked",
     "n_deep",
+    "n_err_code",
     "n_find",
     "n_flag",
     "n_flag_num",
+    "n_has_key",
     "n_lookup",
     "n_num",
+    "n_req_op",
     "n_status",
     "n_total",
 ];
@@ -31,6 +34,8 @@ const CONSUMERS: &[&str] = &[
     "n_dec",
     "n_find_in",
     "n_get",
+    "n_get_at",
+    "n_map_at",
     "n_num_of",
     "n_rd",
     "n_sum_items",

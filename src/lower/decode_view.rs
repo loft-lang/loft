@@ -454,16 +454,21 @@ pub struct TextRun<'a> {
 
 #[must_use]
 pub fn text_run<'a>(data: &Data, val: &'a Value) -> Option<TextRun<'a>> {
+    const TRUE_GUARD: Value = Value::Boolean(true);
     let Value::Block(bl) = val.unspan() else {
         return None;
     };
     let [first, last] = bl.operators.as_slice() else {
         return None;
     };
-    let (Value::If(guard, then, _), Value::Var(w)) = (first.unspan(), last.unspan()) else {
+    let Value::Var(w) = last.unspan() else {
         return None;
     };
-    let Value::Set(tw, rhs) = only_op(then) else {
+    let (guard, set_op) = match first.unspan() {
+        Value::If(guard, then, _) => (guard.as_ref(), only_op(then)),
+        other => (&TRUE_GUARD, other),
+    };
+    let Value::Set(tw, rhs) = set_op else {
         return None;
     };
     if tw != w {
@@ -614,7 +619,16 @@ impl<'a> Scan<'a> {
             }
             ("OpSliceVector", [dst, b, lo, hi, _]) if self.is_frame(b) => {
                 self.sites += 1;
-                self.walk(dst);
+                // A direct slice into a byte-string field (`@FR-R-SliceInto`) writes it, as
+                // `OpMoveVector` below does.
+                if let Value::Call(g, gargs) = dst.unspan()
+                    && op_name(data, *g) == "OpGetField"
+                    && let [rec, _, _] = gargs.as_slice()
+                {
+                    self.walk(rec);
+                } else {
+                    self.walk(dst);
+                }
                 self.walk(lo);
                 self.walk(hi);
             }

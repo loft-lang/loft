@@ -8065,10 +8065,10 @@ variant's size and has no such room: a region that mints one declines.
 - Not yet admitted: a frame held in a local of the root, a struct (no free bytes), a byte
   string read as a value.
 
-pluginabi `check_request` admits no root today: cbor's `read_value` reads a decoded byte
-string, the third case above, so the lane runs as written (the trace names the read; the
-numbers are in [the companion](rewrites-history.md#r-decodeview-on-the-c)), every row's hash
-unchanged.  Switch `LOFT_NO_DECODE_VIEW`;
+pluginabi `check_request`, `req_op`, `reply_is_ok` and `reply_err_code` admit roots over
+cbor's `read_value` (which writes byte-string spans directly through `(R-SliceInto)` into
+`CBytes.value`); `req_state_b64`, `req_arg_b64` and `reply_out_b64` read a decoded byte
+string, the third case above, and keep owned fields.  Switch `LOFT_NO_DECODE_VIEW`;
 trace `LOFT_TRACE_DECODE_VIEW` names each root admitted and each one declined with the
 mention that declined it.  Guard `tests/scripts/a-decoded-text-is-read-where-it-lies.loft`,
 its value cells hand-computed on both backends — a lookup by key, a format, a length and a
@@ -8150,12 +8150,14 @@ and answers the same value.
 - A CONSUMER is every other function of the root's chain, written as its twin `G__ps` taking
   the frame first; a root is written in that form under its own name.  It holds a value as a
   struct (`loft_tup<n>`): `(0, position…)`, or `(2, 0…, tag)` for a unit literal it returns;
-  a decoded record as `(position, scalar fields…)`; an element as a struct of positions.  The reads (7) admits:
-  the tag (the shape, computed once per arm), a number, boolean or text field inside the arm
-  that proved the variant, a scalar field of the record, an in-order walk of a vector field
-  (`for e in v.entries`, the loop's body becoming the walk twin's closure, which leaves only
-  by `return`).  An index, a length, a second walk, a value stored or handed to a non-loft
-  function declines the root.
+  a decoded record as `(position, scalar fields…)`; an element as a struct of positions; a
+  `null` answer from a `-> const &T?` consumer as `(2, 0…, 255)`.  The reads (7) admits:
+  the tag (the shape, computed once per arm, including after an `is` prelude), a number,
+  boolean or text field inside the arm that proved the variant, a scalar field of the record,
+  an in-order walk of a vector field (`for e in v.entries`, or `for i in 0..len(entries)`
+  where `entries` and `i` appear only as `entries[i]`, the loop's body becoming the walk
+  twin's closure, which leaves only by `return`).  An arbitrary index, a length, a second
+  walk, a value stored or handed to a non-loft function declines the root.
 - (6) in instance 1: a tag test reads the head and a field read inside its arm is part of
   that match; a walk, a copy, a hand-off to a consumer or a return HANDS a position ON, and
   a position handed on twice declines.  No position made outside a loop or a walk is read
@@ -8167,13 +8169,12 @@ and answers the same value.
 - A positional body is written statement by statement and keeps no vector hoist, so every
   statement meets the clause.  A twin the C cannot write takes the clause away from the whole
   unit, and a root it cannot write keeps its built form; the trace names either.
-- Not yet admitted: a byte-string field read, a value walked by index, a decoder with two
-  slot fields in one variant, a consumer that is recursive, a walk inside a walk.
+- Not yet admitted: a byte-string field read, an arbitrary index into a vector, a decoder
+  with two slot fields in one variant, a consumer that is recursive, a walk inside a walk.
 
 A position decoded where it was made — the decoder's own call in `decode`, each part a walk
 appends — carries that decode's tag and slots, so no reader decodes its head again.  pluginabi
-`check_request` reaches the clause only through the view clause's roots, which it does not
-admit today (above); the measurements are in
+`check_request` reaches the clause through the view clause's roots; the measurements are in
 [the companion](rewrites-history.md#r-decodeview-on-the-c).  Switch `LOFT_NO_DECODE_STRUCTURE` (instance 1 of the view clause alone); trace
 `LOFT_TRACE_DECODE_STRUCTURE` names each producer and root admitted and each decline with its
 reason, `=2` also prints each consumer's IR.  Guard

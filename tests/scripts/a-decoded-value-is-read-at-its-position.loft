@@ -11,8 +11,9 @@
 // The decoder is cbor's `read_value` in miniature: a value is `[tag, arg, …]` — tag 1 an
 // integer (`arg - 100`), 2 a text (`arg` bytes), 3 a byte string, 4 a map (`arg` key/value
 // pairs), 5 an array (`arg` items), 6 a boolean (`arg != 0`), 7 a label (the text `L<arg>`,
-// built by a format: only the built value holds it).  A value nested deeper than 3 fails, and
-// so does every map or array around it.
+// built by a format: only the built value holds it), 8 a sliced text
+// (`text_from_bytes(bytes[at..at + arg])`), 9 a sliced byte string (`bytes[at..at + arg]`).  A
+// value nested deeper than 3 fails, and so does every map or array around it.
 //
 // Predictions, hand-computed:
 // F1 { "op": "apply", "n": 7, "ok": true, "lb": L42, "op": "dup" } — 39 bytes.
@@ -39,6 +40,10 @@
 //    a copy left the buffer code of the twin's positions in, and it did not compile (loft#2130).
 // F14 the same with a match inside an arm, over a second decode (`flag_num`): F1 → 7 (ok,
 //    n 7), F13 { "ok": false, "n": 3 } → -1, F11 (no "ok") → -99, F7 → -1000.
+// F15 `-> const &Val?` readers (`get_at` over `for i in 0..len(entries)` and `map_at` returning
+//    `null` out of an `if … is VMap … else { null }` tail) + `is Variant` guards (`req_op`,
+//    `has_key`, `err_code`), over both tag-2/3 and sliced tag-8/9 frames; `first_pair` indexes
+//    `entries[0]` outside a `0..len` walk and declines positional form while answering `"op=apply"`.
 //
 // @falsify-tier: ship
 //
@@ -87,6 +92,14 @@ fn rd(bytes: vector<u8>, pos: integer, depth: integer) -> Dec {
     bs: vector<u8> = [];
     for k in 0..arg { bs += [bytes[at + k] ?? 0]; }
     return Dec { value: VBytes { value: bs }, next: at + arg, ok: true };
+  }
+  if tag == 8 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VText { value: text_from_bytes(bytes[at..at + arg]) }, next: at + arg, ok: true };
+  }
+  if tag == 9 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VBytes { value: bytes[at..at + arg] }, next: at + arg, ok: true };
   }
   if tag == 4 {
     entries: vector<Entry> = [];
@@ -196,6 +209,25 @@ fn find_in(v: Val, key: text) -> Val {
   return VNull;
 }
 
+/// Optional borrowed lookup over a vector parameter by `0..len(entries)` index (`pluginabi::pa_get`).
+fn get_at(entries: const vector<Entry>, key: text) -> const &Val? {
+  for i in 0..len(entries) {
+    if entries[i].key is VText { value } {
+      if value == key { return entries[i].value; }
+    }
+  }
+  return null;
+}
+
+/// Optional borrowed lookup over a map value with an `if … is … else { null }` tail (`cbor::get`).
+fn map_at(m: const Val, key: text) -> const &Val? {
+  if m is VMap { entries } {
+    get_at(entries, key)
+  } else {
+    null
+  }
+}
+
 // ── the roots ──────────────────────────────────────────────────────────────
 
 fn lookup(frame: vector<u8>, key: text) -> text {
@@ -284,6 +316,43 @@ fn flag_num(frame: vector<u8>) -> integer {
   }
 }
 
+/// `pluginabi::req_op` shape: `is VMap { entries }` + `get_at(entries, key) is VText { value }`.
+fn req_op(frame: vector<u8>, key: text) -> text {
+  d = dec(frame);
+  if !d.ok { return "bad"; }
+  if d.value is VMap { entries } {
+    if get_at(entries, key) is VText { value } { return "{value}"; }
+    return "-";
+  }
+  return "not-map";
+}
+
+/// Nullability check on a `-> const &Val?` positional return (`!= null`).
+fn has_key(frame: vector<u8>, key: text) -> boolean {
+  d = dec(frame);
+  if !d.ok { return false; }
+  map_at(d.value, key) != null
+}
+
+/// `pluginabi::reply_err_code` shape: `map_at(d.value, "n") is VInt { value }`.
+fn err_code(frame: vector<u8>) -> integer {
+  d = dec(frame);
+  if !d.ok { return -1; }
+  if map_at(d.value, "n") is VInt { value } { return value; }
+  return -2;
+}
+
+/// Arbitrary indexing (`entries[0]` outside a `0..len` walk) declines positional form cleanly.
+fn first_pair(frame: vector<u8>) -> text {
+  d = dec(frame);
+  if !d.ok { return "bad"; }
+  if d.value is VMap { entries } {
+    if len(entries) > 0 { return "{text_of(entries[0].key)}={text_of(entries[0].value)}"; }
+    return "empty";
+  }
+  return "not-map";
+}
+
 fn f1() -> vector<u8> {
   [4, 5,
    2, 2, 111, 112,  2, 5, 97, 112, 112, 108, 121,
@@ -362,5 +431,28 @@ fn main() {
   assert(flag_num(f7) == -1000, "F14 F7: {flag_num(f7)}");
   k = keep(f);
   assert(text_of(get(k, "op")) == "apply", "F11 keep: {text_of(get(k, \"op\"))}");
+
+  // F15 — optional borrowed lookups (`get_at`, `map_at`), `is Variant` guards, and sliced
+  // tag-8/9 frames (`{ "op": "apply", "st": <3 bytes>, "n": 7, "bad": a<0x80>b }`).
+  assert(req_op(f, "op") == "apply", "F15 req_op op: {req_op(f, \"op\")}");
+  assert(req_op(f, "n") == "-", "F15 req_op n: {req_op(f, \"n\")}");
+  assert(req_op(f, "zz") == "-", "F15 req_op zz: {req_op(f, \"zz\")}");
+  assert(req_op(f2, "op") == "not-map", "F15 req_op arr: {req_op(f2, \"op\")}");
+  assert(req_op(f7, "op") == "bad", "F15 req_op bad: {req_op(f7, \"op\")}");
+  assert(has_key(f, "op") && has_key(f, "n") && !has_key(f, "zz") && !has_key(f2, "op"), "F15 has_key");
+  assert(err_code(f) == 7 && err_code(f11) == -2 && err_code(f7) == -1, "F15 err_code");
+  assert(first_pair(f) == "op=apply" && first_pair(f9) == "empty", "F15 first_pair");
+
+  f15s: vector<u8> = [4, 4,
+    8, 2, 111, 112,  8, 5, 97, 112, 112, 108, 121,
+    8, 2, 115, 116,  9, 3, 9, 8, 7,
+    8, 1, 110,  1, 107,
+    8, 3, 98, 97, 100,  8, 3, 97, 128, 98];
+  assert(req_op(f15s, "op") == "apply", "F15s op: {req_op(f15s, \"op\")}");
+  assert(req_op(f15s, "st") == "-", "F15s st: {req_op(f15s, \"st\")}");
+  assert(req_op(f15s, "bad") == "", "F15s bad utf8: {req_op(f15s, \"bad\")}");
+  assert(has_key(f15s, "st") && !has_key(f15s, "zz"), "F15s has_key");
+  assert(err_code(f15s) == 7, "F15s err_code: {err_code(f15s)}");
+
   println("done");
 }

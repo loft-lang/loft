@@ -33,9 +33,11 @@ use super::{E, EPILOGUE_MARK, FnWriter, K, as_cond, as_shape, var_name};
 use crate::c::{CType, Cx, held, passed};
 use crate::data::{Block, Value};
 use crate::lower::decode_structure::{
-    self as ds, Producer, PsPlan, Slot, addr, op_name, unit_literal, unit_return,
+    self as ds, Producer, PsPlan, Slot, addr, null_position, op_name, unit_literal, unit_return,
 };
-use crate::lower::decode_structure_scan::{Consumer, Rep, Walk, tag_test};
+use crate::lower::decode_structure_scan::{
+    Consumer, Rep, Walk, indexed_elem, tag_test_with_prelude,
+};
 use crate::lower::decode_view::int_of;
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -71,6 +73,8 @@ pub(crate) struct PsBody {
     plan: Rc<PsPlan>,
     /// Inside an arm that tested a value's tag: the value and the local holding its shape.
     shapes: Vec<(Value, String)>,
+    /// Enclosing `for i in 0..len(vv)` walks: `(vv, i, vtp, c_elem_name)`.
+    indexed_walks: Vec<(u16, u16, u16, String)>,
     /// How deep in walk closures the writer is.
     walk: usize,
     bypass: usize,
@@ -224,6 +228,7 @@ impl FnWriter<'_> {
             mode,
             plan,
             shapes: Vec::new(),
+            indexed_walks: Vec::new(),
             walk: 0,
             bypass: 0,
             closures: Vec::new(),
@@ -493,8 +498,7 @@ impl FnWriter<'_> {
                 Ok(true)
             }
             Value::Return(r) if cons.returns.is_some() => {
-                let code = self.ps_rep_value(prod, cons, r)?;
-                self.ps_return(prod, cons, &code, ind)?;
+                self.ps_return_expr(pd, prod, cons, r, ind)?;
                 Ok(true)
             }
             Value::Block(bl)
@@ -517,32 +521,81 @@ impl FnWriter<'_> {
                 let Some(src) = src else {
                     return Ok(false);
                 };
-                let code = self.ps_rep_value(prod, cons, src)?;
+                let code = self.ps_rep_value(prod, cons, src, ind)?;
                 self.ps_return(prod, cons, &code, ind)?;
                 Ok(true)
             }
-            Value::If(test, _, _) => {
-                let Some((x, _)) = tag_test(self.cx.data, test) else {
-                    return Ok(false);
-                };
-                if !self.ps_is_rep_expr(cons, x) {
-                    return Ok(false);
-                }
-                // The value's shape, once for the test and the arm.
-                let s = self.ps_shape_of(pd, prod, cons, x, ind)?;
-                let key = addr(v.unspan());
-                let ps = self.ps.as_mut().ok_or("no plan")?;
-                ps.shapes.push((x.clone(), s));
-                let saved = std::mem::replace(&mut ps.bypass, key);
-                let r = self.stmt(v, ind);
-                let ps = self.ps.as_mut().ok_or("no plan")?;
-                ps.bypass = saved;
-                ps.shapes.pop();
-                r?;
-                Ok(true)
+            Value::If(test, then_v, else_v) => {
+                self.ps_consumer_if(v, test, then_v, else_v, pd, prod, cons, ind)
             }
             _ => Ok(false),
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "forwards consumer context to if-arm rewrite"
+    )]
+    fn ps_consumer_if(
+        &mut self,
+        v: &Value,
+        test: &Value,
+        then_v: &Value,
+        else_v: &Value,
+        pd: u32,
+        prod: &Producer,
+        cons: &Consumer,
+        ind: usize,
+    ) -> Result<bool, String> {
+        let Some((prelude, alias, tail, x, _)) = tag_test_with_prelude(self.cx.data, test) else {
+            return Ok(false);
+        };
+        if !self.ps_is_rep_expr(cons, x) {
+            return Ok(false);
+        }
+        for item in prelude {
+            self.stmt(item, ind)?;
+        }
+        // The value's shape, once for the test and the arm.
+        let s = self.ps_shape_of(pd, prod, cons, x, ind)?;
+        let ps = self.ps.as_mut().ok_or("no plan")?;
+        ps.shapes.push((x.clone(), s.clone()));
+        if let Some(av) = alias {
+            ps.shapes.push((Value::Var(av), s));
+        }
+        let r = if prelude.is_empty() {
+            let key = addr(v.unspan());
+            let saved = std::mem::replace(&mut ps.bypass, key);
+            let res = self.stmt(v, ind);
+            if let Some(ps) = self.ps.as_mut() {
+                ps.bypass = saved;
+            }
+            res
+        } else {
+            match self.expr(tail, ind).and_then(as_cond) {
+                Ok(guard) => {
+                    self.line(ind, &format!("if ({}) {{", super::bare(&guard)));
+                    let mut res = self.stmt(then_v, ind + 1);
+                    if res.is_ok() && !matches!(else_v.unspan(), Value::Null) {
+                        self.line(ind, "} else {");
+                        res = self.stmt(else_v, ind + 1);
+                    }
+                    if res.is_ok() {
+                        self.line(ind, "}");
+                        self.flush(ind);
+                    }
+                    res
+                }
+                Err(e) => Err(e),
+            }
+        };
+        let ps = self.ps.as_mut().ok_or("no plan")?;
+        if alias.is_some() {
+            ps.shapes.pop();
+        }
+        ps.shapes.pop();
+        r?;
+        Ok(true)
     }
 
     /// `return code`: from the function, or — inside a walk's closure — into the site's
@@ -572,29 +625,171 @@ impl FnWriter<'_> {
         Ok(())
     }
 
+    fn ps_return_expr(
+        &mut self,
+        pd: u32,
+        prod: &Producer,
+        cons: &Consumer,
+        r: &Value,
+        ind: usize,
+    ) -> Result<(), String> {
+        match r.unspan() {
+            Value::If(test, then_v, else_v) => {
+                if let Some((prelude, alias, tail, x, _)) =
+                    tag_test_with_prelude(self.cx.data, test)
+                    && self.ps_is_rep_expr(cons, x)
+                {
+                    for item in prelude {
+                        self.stmt(item, ind)?;
+                    }
+                    let s = self.ps_shape_of(pd, prod, cons, x, ind)?;
+                    let ps = self.ps.as_mut().ok_or("no plan")?;
+                    ps.shapes.push((x.clone(), s.clone()));
+                    if let Some(av) = alias {
+                        ps.shapes.push((Value::Var(av), s));
+                    }
+                    let guard = self.expr(tail, ind)?;
+                    let guard = as_cond(guard)?;
+                    self.line(ind, &format!("if ({}) {{", super::bare(&guard)));
+                    let r_then = self.ps_return_expr(pd, prod, cons, then_v, ind + 1);
+                    if let Some(ps) = self.ps.as_mut() {
+                        if alias.is_some() {
+                            ps.shapes.pop();
+                        }
+                        ps.shapes.pop();
+                    }
+                    r_then?;
+                    self.line(ind, "} else {");
+                    self.ps_return_expr(pd, prod, cons, else_v, ind + 1)?;
+                    self.line(ind, "}");
+                    return Ok(());
+                }
+                let guard = self.expr(test, ind)?;
+                let guard = as_cond(guard)?;
+                self.line(ind, &format!("if ({}) {{", super::bare(&guard)));
+                self.ps_return_expr(pd, prod, cons, then_v, ind + 1)?;
+                self.line(ind, "} else {");
+                self.ps_return_expr(pd, prod, cons, else_v, ind + 1)?;
+                self.line(ind, "}");
+                Ok(())
+            }
+            Value::Block(bl) if unit_literal(self.cx.data, r).is_none() => {
+                let Some((last, init)) = bl.operators.split_last() else {
+                    return Err("decode structure: empty return block".into());
+                };
+                for o in init {
+                    self.stmt(o, ind)?;
+                }
+                self.ps_return_expr(pd, prod, cons, last, ind)
+            }
+            Value::Call(callee, args) if self.cx.ps_twin(*callee) => {
+                let code = self.ps_twin_call(prod, cons, *callee, args, ind)?;
+                self.ps_return(prod, cons, &code, ind)
+            }
+            _ => {
+                let code = self.ps_rep_value(prod, cons, r, ind)?;
+                self.ps_return(prod, cons, &code, ind)
+            }
+        }
+    }
+
     fn ps_is_rep_expr(&self, cons: &Consumer, x: &Value) -> bool {
+        if self.ps.as_ref().is_some_and(|p| {
+            p.indexed_walks
+                .iter()
+                .rev()
+                .any(|(vv, at, _, _)| indexed_elem(self.cx.data, x, *vv, *at))
+        }) {
+            return true;
+        }
         match x.unspan() {
             Value::Var(v) => cons.reps.contains_key(v),
+            Value::Call(callee, _) if self.cx.ps_twin(*callee) => {
+                self.ps_plan()
+                    .consumers
+                    .get(callee)
+                    .and_then(|gc| gc.returns)
+                    == Some(Rep::T)
+            }
             Value::Call(callee, args) if op_name(self.cx.data, *callee) == "OpGetField" => {
                 matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if cons.reps.contains_key(v))
+                    || args.first().is_some_and(|base| {
+                        matches!(base.unspan(), Value::Call(c, _)
+                            if self.cx.ps_twin(*c)
+                                && self.ps_plan().consumers.get(c).and_then(|gc| gc.returns) == Some(Rep::D))
+                            || self.ps.as_ref().is_some_and(|p| {
+                                p.indexed_walks
+                                    .iter()
+                                    .rev()
+                                    .any(|(vv, at, _, _)| indexed_elem(self.cx.data, base, *vv, *at))
+                            })
+                    })
             }
             _ => false,
         }
     }
 
-    /// A position-valued expression: a position local, a field of a decoded record or of an
-    /// element, a unit literal.
-    fn ps_rep_value(&self, prod: &Producer, cons: &Consumer, x: &Value) -> Result<String, String> {
+    /// A position-valued expression: a position local, a consumer call, a field of a decoded
+    /// record or of an element, a unit literal, or `null` (`255`).
+    fn ps_rep_value(
+        &mut self,
+        prod: &Producer,
+        cons: &Consumer,
+        x: &Value,
+        ind: usize,
+    ) -> Result<String, String> {
+        if null_position(self.cx.data, x) {
+            return Ok(self.cx.ps_unit_rep(prod, 255));
+        }
         if let Some(tag) = unit_literal(self.cx.data, x) {
             return Ok(self.cx.ps_unit_rep(prod, tag));
         }
+        if let Some((_, _, vtp, cname)) = self.ps.as_ref().and_then(|p| {
+            p.indexed_walks
+                .iter()
+                .rev()
+                .find(|(vv, at, _, _)| indexed_elem(self.cx.data, x, *vv, *at))
+        }) && prod.elem.get(vtp).is_some_and(|(_, whole)| *whole)
+        {
+            return Ok(cname.clone());
+        }
         match x.unspan() {
             Value::Var(v) => Ok(self.var(*v)),
+            Value::Call(callee, args) if self.cx.ps_twin(*callee) => {
+                self.ps_twin_call(prod, cons, *callee, args, ind)
+            }
             Value::Call(callee, args) if op_name(self.cx.data, *callee) == "OpGetField" => {
-                let Some(Value::Var(v)) = args.first().map(Value::unspan) else {
-                    return Err("decode structure: a field of no position".into());
-                };
                 let off = int_of(&args[1]).unwrap_or(0);
+                if let Some(Value::Call(c, cargs)) = args.first().map(Value::unspan)
+                    && self.cx.ps_twin(*c)
+                    && self.ps_plan().consumers.get(c).and_then(|gc| gc.returns) == Some(Rep::D)
+                {
+                    let d_code = self.ps_twin_call(prod, cons, *c, cargs, ind)?;
+                    let dt = self.temp(self.cx.ps_rep_ctype(prod, Rep::D));
+                    self.line(ind, &format!("{dt} = {d_code};"));
+                    return Ok(format!("{dt}.f0"));
+                }
+                let Some(Value::Var(v)) = args.first().map(Value::unspan) else {
+                    let Some((_, _, vtp, cname)) = self.ps.as_ref().and_then(|p| {
+                        let base = args.first()?;
+                        p.indexed_walks
+                            .iter()
+                            .rev()
+                            .find(|(vv, at, _, _)| indexed_elem(self.cx.data, base, *vv, *at))
+                    }) else {
+                        return Err("decode structure: a field of no position".into());
+                    };
+                    let Some((etp, false)) = prod.elem.get(vtp) else {
+                        return Ok(cname.clone());
+                    };
+                    let k = self
+                        .cx
+                        .ps_elem_fields(*etp)
+                        .iter()
+                        .position(|o| *o == off)
+                        .unwrap_or(0);
+                    return Ok(format!("{cname}.f{k}"));
+                };
                 Ok(match cons.reps.get(v) {
                     Some(Rep::D) => format!("{}.f0", self.var(*v)),
                     Some(Rep::E(etp)) => {
@@ -634,7 +829,7 @@ impl FnWriter<'_> {
         let shape_t = self.cx.ps_shape_t(prod);
         let r = self.temp(CType::Tuple(rep_t));
         let s = self.temp(CType::Tuple(shape_t));
-        let code = self.ps_rep_value(prod, cons, x)?;
+        let code = self.ps_rep_value(prod, cons, x, ind)?;
         self.line(ind, &format!("{r} = {code};"));
         let k = prod.params.len();
         let mut call = format!(
@@ -747,7 +942,7 @@ impl FnWriter<'_> {
                 Ok(())
             }
             _ => {
-                let code = self.ps_rep_value(prod, cons, rhs)?;
+                let code = self.ps_rep_value(prod, cons, rhs, ind)?;
                 self.line(ind, &format!("{xv} = {code};"));
                 Ok(())
             }
@@ -788,7 +983,7 @@ impl FnWriter<'_> {
             if gc.retbuf == Some(v) {
                 keep[i] = false;
             } else if gc.reps.contains_key(&v) {
-                xs[i] = self.ps_rep_value(prod, cons, &args[i])?;
+                xs[i] = self.ps_rep_value(prod, cons, &args[i], ind)?;
             } else {
                 let e = self.expr(&args[i], ind)?;
                 xs[i] = as_shape(self.cx, e, shapes[i])?;
@@ -856,6 +1051,11 @@ impl FnWriter<'_> {
                 let s = self.ps_shape_of(pd, &prod, &cons, x, ind)?;
                 return Ok(Some(E::new(format!("{s}.f0"), K::Enum)));
             }
+            ("OpRefIsNull" | "OpConvBoolFromRef", [x]) if self.ps_is_rep_expr(&cons, x) => {
+                let s = self.ps_shape_of(pd, &prod, &cons, x, ind)?;
+                let cmp = if name == "OpRefIsNull" { "==" } else { "!=" };
+                return Ok(Some(E::new(format!("({s}.f0 {cmp} 255)"), K::Cond)));
+            }
             ("OpGetText", [x, off]) if self.ps_is_rep_expr(&cons, x) => {
                 return self.ps_text_read(pd, &prod, &cons, x, off, ind).map(Some);
             }
@@ -901,7 +1101,7 @@ impl FnWriter<'_> {
         let field_view = std::mem::take(&mut self.field_view);
         let s = self.ps_shape_of(pd, prod, cons, x, ind)?;
         let q = self.temp(CType::Tuple(self.cx.ps_rep_t(prod)));
-        let code = self.ps_rep_value(prod, cons, x)?;
+        let code = self.ps_rep_value(prod, cons, x, ind)?;
         self.line(ind, &format!("{q} = {code};"));
         let frame = self.ps_frame(prod, Some(cons));
         let t = self.temp(CType::Text);
@@ -964,56 +1164,11 @@ impl FnWriter<'_> {
             _ => None,
         });
         let owner = match owner {
-            Some(src) => self.ps_rep_value(prod, cons, src)?,
+            Some(src) => self.ps_rep_value(prod, cons, src, ind)?,
             None => self.var(walk.vec),
         };
         let ec = self.cx.ps_elem_ctype(prod, walk.field.1);
-        // The closure's statements, written by this writer into a body of their own.
-        let temps_before = self.temps.len();
-        let decls_before = self.decls.len();
-        let saved_body = std::mem::take(&mut self.body);
-        let saved_pending = std::mem::take(&mut self.pending);
-        if let Some(p) = self.ps.as_mut() {
-            p.walk += 1;
-        }
-        let elem = self.var(walk.elem);
-        let mut r = Ok(());
-        for o in &lb.operators[walk.body_from..] {
-            if matches!(o.unspan(), Value::Line(_)) {
-                continue;
-            }
-            r = self.stmt(o, 1);
-            if r.is_err() {
-                break;
-            }
-        }
-        self.flush(1);
-        if let Some(p) = self.ps.as_mut() {
-            p.walk -= 1;
-        }
-        let text = std::mem::replace(&mut self.body, saved_body);
-        self.pending = saved_pending;
-        r?;
-        let copies = self.ps_closure_copies(&text, walk.elem, temps_before, decls_before)?;
-        let id = self.ps.as_ref().map_or(0, |p| p.closures.len());
-        let name = format!("{}__psc{id}", crate::c::c_name(self.cx.data, self.d));
-        let pv = if copies.is_empty() {
-            "0".to_string()
-        } else {
-            copies
-                .iter()
-                .map(|(c, _)| format!("(void *) &{c}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        if let Some(p) = self.ps.as_mut() {
-            p.closures.push(Closure {
-                name: name.clone(),
-                text,
-                copies,
-                elem: (held(self.cx, ec), elem),
-            });
-        }
+        let (name, pv) = self.ps_walk_closure(lb, walk, ec)?;
         crate::rewrite_census::fired("R-DecodeView/structure", 1);
         let rep_t = self.cx.ps_rep_t(prod);
         let o = self.temp(CType::Tuple(rep_t));
@@ -1044,6 +1199,72 @@ impl FnWriter<'_> {
         Ok(())
     }
 
+    fn ps_walk_closure(
+        &mut self,
+        lb: &Block,
+        walk: &Walk,
+        ec: CType,
+    ) -> Result<(String, String), String> {
+        // The closure's statements, written by this writer into a body of their own.
+        let temps_before = self.temps.len();
+        let decls_before = self.decls.len();
+        let saved_body = std::mem::take(&mut self.body);
+        let saved_pending = std::mem::take(&mut self.pending);
+        let id = self.ps.as_ref().map_or(0, |p| p.closures.len());
+        let elem = if walk.elem == u16::MAX {
+            format!("loft_pe_{id}")
+        } else {
+            self.var(walk.elem)
+        };
+        if let Some(p) = self.ps.as_mut() {
+            p.walk += 1;
+            if let Some(at) = walk.indexed_at {
+                p.indexed_walks
+                    .push((walk.vec, at, walk.field.1, elem.clone()));
+            }
+        }
+        let mut r = Ok(());
+        for o in &lb.operators[walk.body_from..] {
+            if matches!(o.unspan(), Value::Line(_)) {
+                continue;
+            }
+            r = self.stmt(o, 1);
+            if r.is_err() {
+                break;
+            }
+        }
+        self.flush(1);
+        if let Some(p) = self.ps.as_mut() {
+            if walk.indexed_at.is_some() {
+                p.indexed_walks.pop();
+            }
+            p.walk -= 1;
+        }
+        let text = std::mem::replace(&mut self.body, saved_body);
+        self.pending = saved_pending;
+        r?;
+        let copies = self.ps_closure_copies(&text, walk.elem, temps_before, decls_before)?;
+        let name = format!("{}__psc{id}", crate::c::c_name(self.cx.data, self.d));
+        let pv = if copies.is_empty() {
+            "0".to_string()
+        } else {
+            copies
+                .iter()
+                .map(|(c, _)| format!("(void *) &{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if let Some(p) = self.ps.as_mut() {
+            p.closures.push(Closure {
+                name: name.clone(),
+                text,
+                copies,
+                elem: (held(self.cx, ec), elem),
+            });
+        }
+        Ok((name, pv))
+    }
+
     /// What a walk's closure copies in and back: every local, parameter, temporary and
     /// declaration of the enclosing body its `text` names but the element `elem`, and the
     /// frame this body was handed.
@@ -1054,7 +1275,11 @@ impl FnWriter<'_> {
         temps_before: usize,
         decls_before: usize,
     ) -> Result<Vec<(String, Option<String>)>, String> {
-        let skip = var_name(self.vars.name(elem), elem);
+        let skip = if elem == u16::MAX {
+            String::new()
+        } else {
+            var_name(self.vars.name(elem), elem)
+        };
         let names = super::parallel::identifiers(text);
         let mut copies = Vec::new();
         for v in 0..self.shapes.len() {
@@ -1118,11 +1343,19 @@ impl FnWriter<'_> {
                 let _ = writeln!(bodies, "    memcpy(&{name}, loft_pv[{at}], sizeof {name});");
             }
             let _ = writeln!(bodies, "    (void) loft_pv;\n    (void) loft_pr;");
-            let _ = writeln!(
-                bodies,
-                "    {} = *(const {} *) loft_pe;",
-                c.elem.1, c.elem.0
-            );
+            if c.elem.1.starts_with("loft_pe_") {
+                let _ = writeln!(
+                    bodies,
+                    "    const {} {} = *(const {} *) loft_pe;",
+                    c.elem.0, c.elem.1, c.elem.0
+                );
+            } else {
+                let _ = writeln!(
+                    bodies,
+                    "    {} = *(const {} *) loft_pe;",
+                    c.elem.1, c.elem.0
+                );
+            }
             let mut out_lines = String::new();
             for (at, (name, _)) in c.copies.iter().enumerate() {
                 let _ = write!(

@@ -310,6 +310,15 @@ fn enum_tag(v: &Value) -> Option<u8> {
     }
 }
 
+/// `null` as a position answer (`-> const &T?`): `Value::Null` or `OpNullRefSentinel()`.
+pub(crate) fn null_position(data: &Data, v: &Value) -> bool {
+    match v.unspan() {
+        Value::Null => true,
+        Value::Call(op, a) => op_name(data, *op) == "OpNullRefSentinel" && a.is_empty(),
+        _ => false,
+    }
+}
+
 /// `{ OpDatabase(x, tp); OpSetEnum(x, 0, tag); x }` — a unit variant literal.  Answers its tag.
 pub(crate) fn unit_literal(data: &Data, v: &Value) -> Option<u8> {
     let Value::Block(bl) = v.unspan() else {
@@ -818,6 +827,27 @@ pub(crate) fn parse_return<'a>(data: &Data, prod: &Producer, bl: &'a Block) -> O
     for stmt in &bl.operators {
         let args = match stmt.unspan() {
             Value::Line(_) | Value::Null | Value::Return(_) | Value::If(..) | Value::Insert(_) => {
+                continue;
+            }
+            Value::Block(sb) if sb.name == "slice into" => {
+                // `@FR-R-SliceInto` into a byte-string field: a slot only the built value answers.
+                let Some(Value::Call(op, sargs)) = sb.operators.last().map(Value::unspan) else {
+                    return None;
+                };
+                if op_name(data, *op) != "OpSliceVector" || sargs.len() != 5 {
+                    return None;
+                }
+                let Value::Call(get, get_args) = sargs[0].unspan() else {
+                    return None;
+                };
+                if op_name(data, *get) != "OpGetField" || !value_field(data, prod, &get_args[0]) {
+                    return None;
+                }
+                let vtp = u16::try_from(int_of(get_args.get(2)?)?).ok()?;
+                if !prod.elem.contains_key(&vtp) {
+                    slots += 1;
+                    slot = Slot::Built;
+                }
                 continue;
             }
             Value::Call(op, args) => (op_name(data, *op), args.as_slice()),
