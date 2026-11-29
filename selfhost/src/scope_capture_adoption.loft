@@ -23,6 +23,7 @@ use scope_phase;
 use ir_pass_tree;
 use scope_backings;
 use scope_handles;
+use scope_view_walk;
 
 // port: capture_adoption.rs fn capture_attr_is_cascade_relevant
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {
@@ -313,7 +314,8 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   d = b.data.definitions[d_nr]!;
   f = d.variables;
   code = d.code[0]!;
-  builds = scope_capture_builds::capture_build_backings(b, ops.set_dbref, f, code);
+  mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed);
+  builds = scope_capture_builds::capture_build_backings(b, ops.set_dbref, f, code, mat);
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);

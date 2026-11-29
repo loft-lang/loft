@@ -148,6 +148,97 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   -1
 }
 
+// port: backings.rs fn delivered_lift — loft#2697: the `__lift_N` argument a call whose hidden
+// buffer is `v` hands back whole on every return, or -1.
+pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer) -> integer {
+  tail = scope_fn::unspan(rhs);
+  while true {
+    match tail {
+      NdBlock { block } => {
+        k = len(block[0].operators);
+        if k == 0 {
+          return -1;
+        }
+        tail = scope_fn::unspan(block[0].operators[k - 1]!);
+      },
+      NdInsert { items } => {
+        k = len(items);
+        if k == 0 {
+          return -1;
+        }
+        tail = scope_fn::unspan(items[k - 1]!);
+      },
+      _ => { break; }
+    }
+  }
+  d_nr = -1;
+  args: vector<ir::Node> = [];
+  match tail {
+    NdCall { def_nr, args: a } => {
+      d_nr = def_nr;
+      args = a;
+    },
+    _ => { return -1; }
+  }
+  def = b.data.definitions[d_nr];
+  if def == null || def!.def_type != 1 || def!.name.starts_with("Op") {
+    return -1;
+  }
+  buffer_is_v = false;
+  for a in args {
+    at = def!.attributes[a#index];
+    if at != null && at!.hidden && (match scope_fn::unspan(a) { NdVar { n: x } => x == v, _ => false }) {
+      buffer_is_v = true;
+    }
+  }
+  if !buffer_is_v {
+    return -1;
+  }
+  body = scope_fn::unspan(def!.code[0] ?? ir::NdNull);
+  while true {
+    match body {
+      NdBlock { block } => {
+        k = len(block[0].operators);
+        if k == 0 {
+          return -1;
+        }
+        body = scope_fn::unspan(block[0].operators[k - 1]!);
+      },
+      NdInsert { items } => {
+        k = len(items);
+        if k == 0 {
+          return -1;
+        }
+        body = scope_fn::unspan(items[k - 1]!);
+      },
+      NdReturn { inner } => { body = scope_fn::unspan(inner); },
+      _ => { break; }
+    }
+  }
+  returned = match body { NdVar { n } => n, _ => -1 };
+  if returned < 0 {
+    return -1;
+  }
+  if env_variable("LOFT_NO_DELIVERED_EVERY_RETURN") == null && other_return(def!.code[0] ?? ir::NdNull, returned) {
+    return -1;
+  }
+  for k in scope_fn::depend(def!.returned[0] ?? ir::TyVoid) {
+    at = def!.attributes[k];
+    if k != returned || at == null || at!.hidden {
+      continue;
+    }
+    arg = args[k];
+    if arg == null {
+      continue;
+    }
+    match scope_fn::unspan(arg!) {
+      NdVar { n: l } => if l != v && scope_fn::name(f, l).starts_with("__lift_") { return l; },
+      _ => {}
+    }
+  }
+  -1
+}
+
 // port: backings.rs fn construction_work_refs — every arm's construction work-ref of a join,
 // else `delivered_work_ref`'s single answer.
 pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<integer> {

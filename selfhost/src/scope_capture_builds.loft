@@ -649,7 +649,8 @@ struct BuildWalk {
   at: integer,
   null_sets: vector<integer>,
   arm_joins: vector<ArmJoin>,
-  builds_records: boolean
+  builds_records: boolean,
+  materialised: vector<integer>
 }
 
 // One entry of `arm_written_joins`, keyed by the else arm's last assignment's walk position.
@@ -661,7 +662,7 @@ struct ArmJoin {
 
 // port: capture_builds.rs fn capture_build_backings — the closure-build facts of one body.
 // A body with no captured local and no closure record has none any reader asks about.
-pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function, code: ir::Node) -> CaptureBuilds {
+pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function, code: ir::Node, materialised: vector<integer>) -> CaptureBuilds {
   out = no_capture_builds();
   if !builds_closures(f) {
     return out;
@@ -674,7 +675,7 @@ pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function
   }
   w = BuildWalk {
     latest: [], minted: [], join_arms: [], generation: [], built: [], resolved: [], at: 0,
-    null_sets: [], arm_joins: [], builds_records: builds_records
+    null_sets: [], arm_joins: [], builds_records: builds_records, materialised: materialised
   };
   if env_variable("LOFT_NO_NULL_SLOT_GENERATION") == null {
     null_slot_sets(b, code, w);
@@ -735,7 +736,7 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
 fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v: integer, rhs: ir::Node, out: CaptureBuilds, w: BuildWalk) {
   // A build inside this statement's own right-hand side captures the value the local held
   // BEFORE the assignment: resolved here, against `latest` as it still stands.
-  for t in captures_built_in(b, f, rhs, set_dbref, w.latest) {
+  for t in captures_built_in(b, f, rhs, set_dbref, w.latest, w.materialised) {
     scope_scan::set_add(w.built, t.c);
     if t.backing >= 0 {
       record_backing(out, w, t.c, t.backing);
@@ -752,7 +753,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   }
   held_before = scope_scan::get(w.latest, v);
   roots: vector<integer> = [];
-  viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!);
+  viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!, w.materialised);
   cb = scope_backings::call_buffer_of(rhs, f);
   if viewed {
     scope_scan::put(w.latest, v, store_holder(w.latest, roots[0]!));
@@ -829,19 +830,19 @@ struct Found {
 
 // port: capture_builds.rs fn captures_built_in — the `(record, capture, backing)` of every
 // build inside `rhs`, against a copy of `outer`.
-fn captures_built_in(b: ir::Bundle, f: ir::Function, rhs: ir::Node, set_dbref: integer, outer: vector<integer>) -> vector<Found> {
+fn captures_built_in(b: ir::Bundle, f: ir::Function, rhs: ir::Node, set_dbref: integer, outer: vector<integer>, materialised: vector<integer>) -> vector<Found> {
   latest = [for x in outer { x }];
   found: vector<Found> = [];
-  built_in_walk(b, f, rhs, set_dbref, latest, found);
+  built_in_walk(b, f, rhs, set_dbref, latest, materialised, found);
   found
 }
 
-fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer, latest: vector<integer>, found: vector<Found>) {
+fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer, latest: vector<integer>, materialised: vector<integer>, found: vector<Found>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: c, inner: src } => {
       roots: vector<integer> = [];
-      if own::view_root_slots(b, src, roots) && len(roots) == 1 && bind_views_root(f, c, src, roots[0]!) {
+      if own::view_root_slots(b, src, roots) && len(roots) == 1 && bind_views_root(f, c, src, roots[0]!, materialised) {
         scope_scan::put(latest, c, roots[0]!);
       } else {
         scope_scan::put(latest, c, -1);
@@ -859,7 +860,7 @@ fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    built_in_walk(b, f, ch, set_dbref, latest, found);
+    built_in_walk(b, f, ch, set_dbref, latest, materialised, found);
   }
 }
 
@@ -877,10 +878,9 @@ fn store_holder(latest: vector<integer>, root: integer) -> integer {
   holder
 }
 
-// port: capture_builds.rs fn bind_views_root.  `Function::materialised_views` is empty here: a
-// frame with a view to materialise is refused before the scan (`pre_scan_refusals`).
-fn bind_views_root(f: ir::Function, v: integer, rhs: ir::Node, root: integer) -> boolean {
-  root != v && !scope_fn::is_argument(f, root)
+// port: capture_builds.rs fn bind_views_root.
+fn bind_views_root(f: ir::Function, v: integer, rhs: ir::Node, root: integer, materialised: vector<integer>) -> boolean {
+  root != v && scope_scan::get(materialised, v) < 0 && !scope_fn::is_argument(f, root)
     && (!rhs_is_a_bare_local_read(rhs) || scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
 }
 

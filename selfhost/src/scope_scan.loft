@@ -256,6 +256,11 @@ pub struct Scopes {
   pub loop_refills: vector<VarList>,
   pub handle_views: vector<integer>,
   pub views_to_materialise: vector<integer>,
+  pub materialise_buffers: vector<integer>,
+  pub arm_projection_temps: vector<integer>,
+  pub read_only_locals: vector<boolean>,
+  pub callref_join_bases: vector<VarList>,
+  pub snapshot_witness: vector<integer>,
   pub drop_transferred: vector<integer>,
   pub arm_lift_temps: vector<integer>,
   pub free_transferred: vector<integer>,
@@ -785,6 +790,49 @@ fn drop_span_peel(scanned: ir::Node) -> ir::Node {
   }
 }
 
+// port: scan.rs fn materialise_buffer — the buffer made before the scan, or a new one.
+pub fn materialise_buffer(s: Scopes, f: ir::Function, t: ir::TypeT, v: integer) -> integer {
+  ex = get(s.materialise_buffers, v);
+  if ex >= 0 {
+    return ex;
+  }
+  new_buffer_var(s, f, t)
+}
+
+// port: scan.rs fn new_buffer_var — a `__lift_N` buffer homed at the function's root scope.
+pub fn new_buffer_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", t);
+  root = if len(s.stack) > 1 { s.stack[1]! } else { s.scope };
+  put(s.lift_decl_depth, tmp, 0);
+  set_scope_of(s, tmp, root);
+  s.var_order += [tmp];
+  s.lift_vars += [tmp];
+  tmp
+}
+
+// port: scan_set.rs fn snapshot_witness_for — the witness slot for a collection local bound from
+// a closure's `Join` return where the base variable cannot stand witness itself.
+pub fn snapshot_witness_for(s: Scopes, v: integer, base: integer, f: ir::Function) -> integer {
+  ex = get(s.snapshot_witness, v);
+  if ex >= 0 {
+    return ex;
+  }
+  s.lift_counter += 1;
+  tp = scope_inline_returns::with_deps(scope_fn::base(scope_fn::tp(f, base)), [base]);
+  wit = scope_fn::add_temp_var(f, "__wit_{s.lift_counter}", tp);
+  f.variables[wit].skip_free = true;
+  home = get(s.var_scope, v);
+  if home < 0 {
+    home = s.scope;
+  }
+  set_scope_of(s, wit, home);
+  s.var_order += [wit];
+  s.lift_vars += [wit];
+  put(s.snapshot_witness, v, wit);
+  wit
+}
+
 // port: scan.rs fn new_lift_var — a `__lift_N` temporary that owns an inline value, taking the
 // join witnesses `inline_struct_return` left for it.
 pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
@@ -976,6 +1024,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
           set_add(s.drop_transferred, w);
         }
       }
+      scope_scan_set::pre_arm_loop_literal_buffers(s, b, lp, f);
       ls = scope_convert::convert(s, b, lp, f, false);
       owned_after_body = copy_ints(s.owned_refs);
       s.owned_refs.clear();
@@ -1388,9 +1437,25 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
     ops += [call];
     ops += postamble;
   } else {
-    refuse(s, "scan: a call with a store-back postamble answering a value (__wbret_N)");
-    ops += [call];
+    is_scalar = match ret {
+      TyInteger => true,
+      TyFloat => true,
+      TySingle => true,
+      TyBoolean => true,
+      TyCharacter => true,
+      _ => false
+    };
+    rtmp = if is_scalar {
+      s.lift_counter += 1;
+      t = scope_fn::add_temp_var(f, "__wbret_{s.lift_counter}", ret);
+      set_scope_of(s, t, s.scope);
+      t
+    } else {
+      new_lift_var(s, f, ret)
+    };
+    ops += [lift_set(s, b, rtmp, call, f)];
     ops += postamble;
+    ops += [ir::NdVar { n: rtmp }];
   }
   ir::NdInsert { items: ops }
 }

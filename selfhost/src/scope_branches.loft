@@ -57,9 +57,27 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: branches.rs fn split_variable — the view walk's materialise orders are empty here.
+// port: branches.rs fn split_variable — a split variable inherits `ov`'s materialise order
+// and buffer where a bind of `ov` in the branches reads the disturbed container.
 pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
-  scope_fn::copy_variable(f, ov)
+  nv = scope_fn::copy_variable(f, ov);
+  cause_c = scope_scan::get(s.views_to_materialise, ov);
+  if cause_c >= 0 {
+    reads = false;
+    for bd in binds {
+      if scope_fn::reads_var(bd, cause_c) {
+        reads = true;
+      }
+    }
+    if reads {
+      scope_scan::put(s.views_to_materialise, nv, cause_c);
+      mb = scope_scan::get(s.materialise_buffers, ov);
+      if mb >= 0 {
+        scope_scan::put(s.materialise_buffers, nv, mb);
+      }
+    }
+  }
+  nv
 }
 
 // port: branches.rs fn scan_if

@@ -198,7 +198,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     ls.clear();
     ls += guarded;
   }
-  pair_literal_buffers(s, b, f, ls);
+  pair_literal_buffers(s, b, f, ls, delivered.sources);
   ls
 }
 
@@ -811,7 +811,7 @@ fn mentions(op: ir::Node, w: integer) -> boolean {
 
 // port: get_free_vars.rs fn pair_literal_buffers — a literal buffer's free paired with the
 // local that adopted its store, moved ahead of the local's first mention.
-fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>) {
+fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, returned: vector<integer>) {
   any = false;
   for x in s.literal_buffer {
     if x >= 0 {
@@ -846,16 +846,8 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
             if def_nr == s.ops.free_ref || guarded {
               w = scope_scan::get(s.literal_buffer, bv);
               if w >= 0 && w != bv {
-                hit = scope_fn::has(rebound_params, w);
-                for op in ls {
-                  if frees_var(s, op, w) {
-                    hit = true;
-                  }
-                }
-                if hit {
-                  pb = bv;
-                  pw = w;
-                }
+                pb = bv;
+                pw = w;
               }
             }
           },
@@ -868,7 +860,17 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       i += 1;
       continue;
     }
-    scope_scan::remove_node(ls, i);
+    released_here = scope_fn::has(rebound_params, pw);
+    for op in ls {
+      if frees_var(s, op, pw) {
+        released_here = true;
+      }
+    }
+    returned_adopter = !released_here && scope_fn::has(returned, pw) && env_variable("LOFT_NO_RETURNED_ADOPTER_DISARM") == null;
+    if !released_here && !returned_adopter {
+      i += 1;
+      continue;
+    }
     multi = scope_fn::has(s.multi_assigned, pw);
     for o in s.var_mapping {
       if o == pw && scope_fn::has(s.multi_assigned, o#index) {
@@ -877,10 +879,14 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
     }
     owner = scope_fn::proxy_says_owned(f, pw) || (scope_fn::is_argument(f, pw) && scope_fn::has(rebound_params, pw)) || scope_fn::has(s.late_owners, pw);
     if multi && owner {
-      // `adopter_released` — the buffer takes no free (a fact of the code generators, not in
-      // the image).
+      scope_scan::remove_node(ls, i);
       continue;
     }
+    if returned_adopter {
+      i += 1;
+      continue;
+    }
+    scope_scan::remove_node(ls, i);
     at = len(ls);
     for op in ls {
       if at == len(ls) && mentions(op, pw) {

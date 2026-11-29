@@ -53,11 +53,18 @@ struct VW {
   bound_at: vector<integer>,
   // The deepest element-read count below each open view's root, -1 unknown.
   view_depth: vector<integer>,
-  // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed).
+  // Whole-container `_mv_` bindings (`whole_container`, view_walk.rs:1541): -1 none.
+  wc_c: vector<integer>,
+  wc_f: vector<integer>,
+  // Per variable: -1 not shaken, else the provisional loop level of its record (0 confirmed),
+  // and `shaken_by` the container variable that shook it (`Disturbance::container`).
   shaken: vector<integer>,
+  shaken_by: vector<integer>,
   // The variables that are an open view on one path and not on another (`maybe_own`).
   maybe_own: vector<boolean>,
-  out: vector<boolean>,
+  // Per variable: -1 not condemned, else its provisional level, and `out_c` its container.
+  out: vector<integer>,
+  out_c: vector<integer>,
   loop_level: integer,
   loop_edge: integer,
   dmap: vector<opt_vr_disturb::DPlace>,
@@ -69,6 +76,7 @@ struct Snap {
   open: vector<Entry>,
   view_depth: vector<integer>,
   shaken: vector<integer>,
+  shaken_by: vector<integer>,
   maybe_own: vector<boolean>
 }
 
@@ -87,8 +95,9 @@ pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
   opt_vr_disturb::params_map(b)
 }
 
-// port: view_walk.rs fn collect_views_to_materialise — the views a disturbance of their container
-// may reach while they are used (a superset of Rust's answer, see the header).
+// port: view_walk.rs fn collect_views_to_materialise — per variable, the disturbed container
+// variable (`Disturbance::container`, >= 0) where a disturbance may reach the view while it is
+// used, -1 otherwise (`scope_scan::get` / `put` format).
 pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<integer> {
   n = scope_fn::count(f);
   dhas: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
@@ -103,19 +112,25 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     open: [],
     bound_at: [for _ in 0..n { -1 }],
     view_depth: [for _ in 0..n { -1 }],
+    wc_c: [for _ in 0..n { -1 }],
+    wc_f: [for _ in 0..n { -1 }],
     shaken: [for _ in 0..n { -1 }],
+    shaken_by: [for _ in 0..n { -1 }],
     maybe_own: [for _ in 0..n { false }],
-    out: [for _ in 0..n { false }],
+    out: [for _ in 0..n { -1 }],
+    out_c: [for _ in 0..n { -1 }],
     loop_level: 0,
     loop_edge: 0,
     dmap: dmap,
     dhas: dhas
   };
   walk_block(w, b, [code]);
-  res: vector<integer> = [];
+  res: vector<integer> = [for _ in 0..n { -1 }];
   for o in w.out {
-    if o {
-      res += [o#index];
+    v = o#index;
+    nm = scope_fn::name(f, v);
+    if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") {
+      res[v] = w.out_c[v]!;
     }
   }
   res
@@ -130,6 +145,7 @@ fn snap(w: VW) -> Snap {
     open: [for e in w.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }],
     view_depth: [for x in w.view_depth { x }],
     shaken: [for x in w.shaken { x }],
+    shaken_by: [for x in w.shaken_by { x }],
     maybe_own: [for x in w.maybe_own { x }]
   }
 }
@@ -138,6 +154,7 @@ fn restore(w: VW, s: Snap) {
   w.open = [for e in s.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.view_depth = [for x in s.view_depth { x }];
   w.shaken = [for x in s.shaken { x }];
+  w.shaken_by = [for x in s.shaken_by { x }];
   w.maybe_own = [for x in s.maybe_own { x }];
 }
 
@@ -168,10 +185,12 @@ fn merge(a: Snap, b: Snap) -> Snap {
     }
   }
   shaken: vector<integer> = [for x in a.shaken { x }];
+  shaken_by: vector<integer> = [for x in a.shaken_by { x }];
   for x in b.shaken {
     i = x#index;
-    if x >= 0 && (shaken[i]! < 0 || x < shaken[i]!) {
+    if x >= 0 && (shaken[i]! < 0 || (shaken[i]! > 0 && x == 0)) {
       shaken[i] = x;
+      shaken_by[i] = b.shaken_by[i]!;
     }
   }
   // A view open at the end of one arm and not the other is a view on one path only.
@@ -198,7 +217,7 @@ fn merge(a: Snap, b: Snap) -> Snap {
       own[e.view] = true;
     }
   }
-  Snap { open: open, view_depth: depth, shaken: shaken, maybe_own: own }
+  Snap { open: open, view_depth: depth, shaken: shaken, shaken_by: shaken_by, maybe_own: own }
 }
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
@@ -276,16 +295,19 @@ fn walk_loop(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>) {
   scoped(w, b, ops);
   disturb_loop_edge(w, b, stmt, level);
   once = [for x in w.shaken { x }];
+  once_by = [for x in w.shaken_by { x }];
   scoped(w, b, ops);
   for x in once {
     i = x#index;
     if x >= 0 && (w.shaken[i]! < 0 || x < w.shaken[i]!) {
       w.shaken[i] = x;
+      w.shaken_by[i] = once_by[i]!;
     }
   }
   for i in 0..len(w.shaken) {
     if w.shaken[i]! == level {
       w.shaken[i] = -1;
+      w.shaken_by[i] = -1;
     }
   }
   w.loop_level -= 1;
@@ -341,8 +363,17 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
 // port: view_walk.rs fn leaf — the statement's disturbances, then its uses, then its binding.
 fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
   note_binding_depth(w, stmt);
-  disturb(w, b, stmt);
-  note_uses(w, b, stmt);
+  early = callee_argument_uses(w, b, stmt);
+  if len(early) > 0 {
+    producers(w, b, stmt);
+    established(w, b, stmt);
+    note_uses(w, b, stmt, []);
+    callees(w, b, stmt);
+    note_uses(w, b, stmt, early);
+  } else {
+    disturb(w, b, stmt);
+    note_uses(w, b, stmt, []);
+  }
   record_target(w, b, stmt);
 }
 
@@ -364,23 +395,27 @@ fn vdepth(w: VW, v: integer) -> integer {
 // `shake_places_at` (`shake_places_keyed` at a minimum depth): every open view of `(c, f)` at
 // least `min` element reads below its root is shaken; a record made at the loop head is
 // provisional (`record_cause`).
-fn shake_at(w: VW, c: integer, f: integer, min: integer) {
+fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
   for e in w.open {
+    if !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
+      continue;
+    }
     if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= min {
-      record(w.shaken, e.view, w.loop_edge);
+      record(w.shaken, w.shaken_by, e.view, c, w.loop_edge);
     }
   }
 }
 
 // `record_cause`'s provisional order: a confirmed record (0) is never demoted, and an outer
 // loop's record outlives an inner one's.
-fn record(map: vector<integer>, v: integer, prov: integer) {
+fn record(map: vector<integer>, by: vector<integer>, v: integer, c: integer, prov: integer) {
   if v < 0 || v >= len(map) {
     return;
   }
   cur = map[v]!;
   if cur < 0 || prov < cur {
     map[v] = prov;
+    by[v] = c;
   }
 }
 
@@ -431,10 +466,10 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
 // field stands for a run of slots this walk cannot size, so the place it names through a view is
 // the whole root.
 fn shake_deeper(w: VW, c: integer, f: integer, depth: integer, sure: boolean) {
-  shake_at(w, c, f, depth + 1);
+  shake_at(w, c, f, depth + 1, false);
   r = resolve(w, c, f);
   if r.c != c {
-    shake_at(w, r.c, if sure { r.f } else { ANY }, r.depth + depth + 1);
+    shake_at(w, r.c, if sure { r.f } else { ANY }, r.depth + depth + 1, false);
   }
 }
 
@@ -489,8 +524,13 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
       if nm == "OpRemove" {
         p = arg_place(b, args, 1);
-      } else if nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpHashRemove" || nm == "OpMoveChildRec" || nm == "OpClearVector" {
+      } else if nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" {
         p = arg_place(b, args, 0);
+      } else if nm == "OpHashRemove" {
+        q = arg_place(b, args, 0);
+        if q.v >= 0 && q.f == ANY && q.depth == 0 && scope_fn::is_keyed(scope_fn::tp(w.f, q.v)) {
+          p = q;
+        }
       } else if nm == "OpSetChildRec" && len(args) == 3 {
         p = arg_place(b, args, 0);
         vb = scope_fn::unspan(args[1]!);
@@ -526,10 +566,10 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         // deeper) are not read: the whole place, at the slot's depth.
         q = arg_place(b, args, 0);
         if q.v >= 0 {
-          shake_at(w, q.v, ANY, q.depth);
+          shake_at(w, q.v, ANY, q.depth, false);
           r = resolve(w, q.v, ANY);
           if r.c != q.v {
-            shake_at(w, r.c, ANY, r.depth + q.depth);
+            shake_at(w, r.c, ANY, r.depth + q.depth, false);
           }
         }
       } else if nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" {
@@ -622,7 +662,7 @@ fn note_established(w: VW, v: integer) {
   coll = match t { TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
   if rec || coll {
     // `shake` — every open view of the variable, at any depth (`Reassigned`).
-    shake_at(w, v, ANY, 0);
+    shake_at(w, v, ANY, 0, true);
   }
 }
 
@@ -698,8 +738,24 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
           if e.d == def_nr && e.slot < len(args) {
             base = opt_vr_disturb::call_arg_place(b, args[e.slot]!);
             if base.v >= 0 {
-              d = base.depth + e.depth;
-              shake_at(w, base.v, ANY, (if d > MAXD { MAXD } else { d }) + 1);
+              cf = if base.depth == 0 { opt_vr_disturb::add_offset(base.f, e.f) } else { base.f };
+              cd = base.depth + e.depth;
+              saved_sh: vector<integer> = [];
+              saved_by: vector<integer> = [];
+              saved_v: vector<integer> = [];
+              for wc in w.wc_c {
+                if wc >= 0 {
+                  vw = wc#index;
+                  saved_v += [vw];
+                  saved_sh += [w.shaken[vw]!];
+                  saved_by += [w.shaken_by[vw]!];
+                }
+              }
+              shake_deeper(w, base.v, cf, if cd > MAXD { MAXD } else { cd }, true);
+              for vw in saved_v {
+                w.shaken[vw] = saved_sh[vw#index]!;
+                w.shaken_by[vw] = saved_by[vw#index]!;
+              }
             }
           }
         }
@@ -721,6 +777,109 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
   for c in scope_fn::children(u) {
     callees(w, b, c);
   }
+}
+
+struct Early {
+  calls: integer,
+  has_loop: boolean,
+  any_var: boolean,
+  counts: vector<integer>
+}
+
+fn is_scalar_param_type(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// port: view_walk.rs fn argument_cannot_carry_a_view (loft#2349)
+fn argument_cannot_carry_a_view(b: ir::Bundle, d_nr: integer, i: integer, arg: ir::Node) -> boolean {
+  d = b.data.definitions[d_nr];
+  if d != null && i >= 0 && i < len(d!.attributes) {
+    at = d!.attributes[i]!.typedef[0] ?? ir::TyVoid;
+    if !(scope_fn::base(at) is TyRefVar) && is_scalar_param_type(at) {
+      return true;
+    }
+  }
+  match scope_fn::unspan(arg) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Object" && len(bl.operators) > 0 {
+        match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
+          NdVar { n: wv } => {
+            deps = scope_fn::depend(bl.result[0] ?? ir::TyVoid);
+            len(deps) == 1 && deps[0]! == wv
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
+
+// port: view_walk.rs fn call_disturbs_below
+fn call_disturbs_below(w: VW, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  if def_nr >= 0 && def_nr < len(w.dhas) && w.dhas[def_nr]! {
+    return true;
+  }
+  d = b.data.definitions[def_nr];
+  if d != null && binds::is_loft_defined(d!) {
+    for i in reassigned_ref_params(d!) {
+      if i < len(args) && (peel_stack_ref(b, args[i]!) is NdVar) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn count_vars_in(n: ir::Node, st: Early) {
+  match n {
+    NdVar { n: x } => if x >= 0 && x < len(st.counts) {
+      st.counts[x] = st.counts[x]! + 1;
+      st.any_var = true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count_vars_in(c, st);
+  }
+}
+
+fn walk_early(w: VW, b: ir::Bundle, n: ir::Node, st: Early) {
+  match n {
+    NdLoop => { st.has_loop = true; },
+    NdCall { def_nr, args } => if call_disturbs_below(w, b, def_nr, args) {
+      st.calls += 1;
+      if st.calls == 1 && !st.has_loop {
+        for a in args {
+          if argument_cannot_carry_a_view(b, def_nr, a#index, a) {
+            count_vars_in(a, st);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_early(w, b, c, st);
+  }
+}
+
+// port: view_walk.rs fn callee_argument_uses (loft#2349)
+fn callee_argument_uses(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
+  st = Early { calls: 0, has_loop: false, any_var: false, counts: [for _ in 0..len(w.shaken) { 0 }] };
+  walk_early(w, b, stmt, st);
+  if st.calls == 1 && !st.has_loop && st.any_var { st.counts } else { [] }
 }
 
 // port: view_walk.rs fn reassigned_ref_params — the `&` parameters a body reassigns wholesale.
@@ -793,16 +952,32 @@ fn vars_in(n: ir::Node, out: vector<integer>) {
   }
 }
 
+fn vars_in_discounted(n: ir::Node, discount: vector<integer>, out: vector<integer>) {
+  match n {
+    NdVar { n: x } => {
+      if x >= 0 && x < len(discount) && discount[x]! > 0 {
+        discount[x] = discount[x]! - 1;
+      } else {
+        out += [x];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    vars_in_discounted(c, discount, out);
+  }
+}
+
 // port: view_walk.rs fn note_uses — a shaken view read or written by `stmt` is condemned; a
 // captured one at once.  The group-member element (loft#1664, `group_write_views`, not in the
 // image) is read as every vector its type names.
-fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node) {
+fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   any = false;
   for x in w.shaken {
     if x >= 0 {
       any = true;
       if scope_fn::is_captured(w.f, x#index) {
-        w.out[x#index] = true;
+        record(w.out, w.out_c, x#index, w.shaken_by[x#index]!, x);
       }
     }
   }
@@ -810,7 +985,12 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node) {
     return;
   }
   used: vector<integer> = [];
-  vars_in(stmt, used);
+  if len(before) == 0 {
+    vars_in(stmt, used);
+  } else {
+    disc = [for c in before { c }];
+    vars_in_discounted(stmt, disc, used);
+  }
   match scope_fn::unspan(stmt) {
     NdSet { var, inner } => if is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, inner) {
       used += [var];
@@ -828,7 +1008,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node) {
   used += extra;
   for v in used {
     if in_range(w, v) && w.shaken[v]! >= 0 {
-      w.out[v] = true;
+      record(w.out, w.out_c, v, w.shaken_by[v]!, w.shaken[v]!);
     }
   }
 }
@@ -852,8 +1032,11 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
     return;
   }
   w.shaken[var] = -1;
+  w.shaken_by[var] = -1;
   w.maybe_own[var] = false;
   w.open = [for e in w.open if e.view != var { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
+  w.wc_c[var] = -1;
+  w.wc_f[var] = -1;
   w.view_depth[var] = -1;
   t = scope_fn::tp(w.f, var);
   viewish = match scope_fn::base(t) {
@@ -869,6 +1052,13 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   // parser mints it as `_vector_N` at the three loop-source sites and nowhere else.
   if !viewish || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::name(w.f, var).starts_with("_vector_")) {
     return;
+  }
+  if scope_fn::name(w.f, var).starts_with("_mv_") {
+    vp = view_source_place_depth(b, rhs);
+    if vp != null && vp!.depth == 0 {
+      w.wc_c[var] = vp!.v;
+      w.wc_f[var] = vp!.f;
+    }
   }
   ba = w.bound_at[var]!;
   depth = if ba < 0 { len_open(w) } else { ba };

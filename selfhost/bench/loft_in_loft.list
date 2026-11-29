@@ -3,15 +3,22 @@
 # unit for it, which runs alike.  Checked by selfhost/bench/lil_check.py; re-pinned by
 # `lil_check.py --discover --write` in the commit that moves it.
 loft-suite/rules/binding/B-Copy/1319-a-nullable-whole-value-bind-copies-like-its-dense-twin.loft
+loft-suite/rules/binding/B-Copy/1353-a-nullable-record-from-a-fn-ref-copies-when-reassigned-or-joined.loft
 loft-suite/rules/binding/B-Copy/1472-a-materialised-value-struct-view-keeps-its-absence.loft
 loft-suite/rules/binding/B-Copy/1612-a-coalesce-chain-copies-the-operand-it-chooses.loft
 loft-suite/rules/binding/B-Copy/1686-a-local-bound-from-a-vector-constant-copies-it.loft
 loft-suite/rules/binding/B-Copy/1690-a-bind-written-into-the-arms-of-a-coalesce-is-the-same-on-both-passes.loft
 loft-suite/rules/binding/B-Copy/201-bind-copies-projection-views.loft
+loft-suite/rules/binding/B-Copy/2334-an-owning-local-bound-to-a-block-valued-variable-copies-it.loft
 loft-suite/rules/binding/B-Copy/a-keyed-local-rebound-from-a-call-that-reads-it-keeps-its-records.loft
 loft-suite/rules/binding/B-Copy/a-parameter-copy-the-owner-witness-names-is-released-by-the-caller-only.loft
 loft-suite/rules/binding/B-Copy/a-re-bind-of-a-whole-local-copies-in-every-spelling.loft
+loft-suite/rules/binding/B-Disturb/2358-a-view-of-a-ref-parameter-materialises-when-the-parameter-is-reassigned.loft
+loft-suite/rules/binding/B-Disturb/2365-a-view-disturbed-only-on-a-returning-path-stays-a-view.loft
+loft-suite/rules/binding/B-Disturb/2433-a-write-through-a-view-or-link-ends-the-views-below-it.loft
 loft-suite/rules/binding/B-Disturb/an-element-view-read-before-an-element-first-append-is-not-moved.loft
+loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft
+loft-suite/rules/binding/B-Ref-Alias/2195-a-by-value-parameter-keeps-the-record-a-ref-rebind-displaced.loft
 loft-suite/rules/binding/B-Ref-Intro/1372-a-reference-links-a-nullable-slot.loft
 loft-suite/rules/binding/B-Ref-Lvalue/a-generator-parameter-or-local-is-a-place-a-link-names.loft
 loft-suite/rules/binding/B-Ref-Repoint/157-link-repoint.loft
@@ -44,12 +51,14 @@ loft-suite/rules/binding/Const-Foreign/a-mapped-vector-appended-as-an-element-is
 loft-suite/rules/binding/Const-Foreign/a-view-of-foreign-data-reads-in-place-and-its-copies-are-the-readers-own.loft
 loft-suite/rules/binding/Const-Foreign/a-whole-copy-of-a-foreign-record-is-the-readers-own.loft
 loft-suite/rules/binding/Const-Value/a-value-const-scalar-local-can-be-declared.loft
+loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-and-a-rest-is-fresh.loft
 loft-suite/rules/calls/F-Block/1382-a-statement-if-discards-either-arms-value.loft
 loft-suite/rules/calls/F-Block/2456-a-statement-match-whose-arm-assigns-its-vector-capture-is-a-statement.loft
 loft-suite/rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft
 loft-suite/rules/calls/F-Block/f_block_place_lib.loft
 loft-suite/rules/calls/F-OneBody/2318-a-library-function-under-a-runtime-natives-name-leaves-the-runtimes-call.loft
 loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft
+loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft
 loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-member-is-the-callees-copy.loft
 loft-suite/rules/calls/F-ParamScalar/a-generic-scalar-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/calls/F-ParamScalar/a-generic-text-parameter-reassigns-like-its-twin.loft
@@ -188,6 +197,7 @@ loft-suite/rules/heap/H-Handle/a-file-field-takes-an-append-as-a-file-local-does
 loft-suite/rules/heap/H-Handle/a-file-moved-out-by-return-or-block-value-keeps-its-handle.loft
 loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-keyed-collection-holds-while-it-grows.loft
 loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft
+loft-suite/rules/heap/H-Materialise/1693-a-disturbed-struct-enum-view-is-materialised-on-both-backends.loft
 loft-suite/rules/heap/H-Move/1563-a-moved-tuple-releases-a-call-minted-member-once.loft
 loft-suite/rules/heap/H-Move/1563-a-variable-rebound-to-a-join-over-itself-releases-once.loft
 loft-suite/rules/heap/H-Move/1591-a-coalesce-chain-that-holds-its-destination-releases-once.loft
@@ -229,6 +239,7 @@ loft-suite/rules/layout/L-Null-Which/2572-a-join-of-a-nullable-field-with-null-r
 loft-suite/rules/layout/L-Null-Which/2609-a-literal-written-under-a-tagged-holder-is-the-field-s-value.loft
 loft-suite/rules/layout/L-Null-Which/2618-the-child-of-an-absent-holder-reads-null.loft
 loft-suite/rules/layout/L-Null-Which/a-multi-pattern-arm-binds-a-nullable-field-of-each-variant.loft
+loft-suite/rules/layout/L-Null-Which/the-field-decides-whether-a-nullable-takes-a-tag.loft
 loft-suite/rules/layout/L-Null/1782-an-omitted-nullable-struct-enum-field-is-absent.loft
 loft-suite/rules/layout/L-Null/a-nullable-collection-local-takes-its-typed-null.loft
 loft-suite/rules/layout/L-Ref/a-collection-field-is-a-pointer-and-a-reference-field-a-whole-dbref.loft
@@ -294,6 +305,7 @@ loft-suite/rules/operators/Op-Name/an-operator-definition-is-also-an-ordinary-me
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
 loft-suite/rules/ownership/O-Borrow-Scalar/a-link-to-a-link-keeps-the-place-alive.loft
 loft-suite/rules/ownership/O-Borrow/2338-a-view-through-a-match-capture-outlives-the-match.loft
+loft-suite/rules/ownership/O-Buffer/1624-a-captured-default-arm-is-delivered-into-the-buffer.loft
 loft-suite/rules/ownership/O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer.loft
 loft-suite/rules/ownership/O-Buffer/164-adopt-buffer-reuse.loft
 loft-suite/rules/ownership/O-Buffer/1643-a-null-led-nullable-local-takes-the-pooled-buffer.loft
@@ -312,6 +324,7 @@ loft-suite/rules/ownership/O-Complete/2386-a-branch-argument-releases-the-record
 loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft
 loft-suite/rules/ownership/O-Complete/2467-an-enum-join-of-a-call-and-a-view-owns-the-call.loft
 loft-suite/rules/ownership/O-Complete/a-coalesce-fallback-read-inline-is-released.loft
+loft-suite/rules/ownership/O-Deps/1335-a-fn-ref-return-of-any-shape-maps-its-deps-into-the-caller.loft
 loft-suite/rules/ownership/O-Deps/2376-an-element-read-off-a-borrowing-calls-field-names-no-callee-dep.loft
 loft-suite/rules/ownership/O-Derived/1683-a-field-hoisted-out-of-a-literal-is-a-view-and-is-never-freed.loft
 loft-suite/rules/ownership/O-Derived/a-call-argument-a-recursive-join-answers-is-not-freed-before-the-return.loft
@@ -321,6 +334,7 @@ loft-suite/rules/ownership/O-Detach/a-heap-parameter-rebound-to-itself-keeps-its
 loft-suite/rules/ownership/O-Latest/1128-a-conditionally-assigned-return-buffer-frees-what-it-displaces.loft
 loft-suite/rules/ownership/O-Latest/1447b-a-captured-keyed-local-rebinds-into-a-fresh-store.loft
 loft-suite/rules/ownership/O-Latest/a-branch-arm-releases-the-source-the-other-arm-took.loft
+loft-suite/rules/ownership/O-Latest/a-discharged-projection-materialises-like-its-plain-twin.loft
 loft-suite/rules/ownership/O-Latest/a-shared-destination-releases-the-arm-that-did-not-run.loft
 loft-suite/rules/ownership/O-Latest/a-tail-call-frees-the-store-its-buffer-var-stops-holding.loft
 loft-suite/rules/ownership/O-Latest/a-whole-value-copy-of-a-droppable-releases-once.loft
@@ -341,14 +355,17 @@ loft-suite/rules/ownership/O-Oracle/2471-a-tuple-argument-is-witnessed-by-its-he
 loft-suite/rules/ownership/O-Oracle/2472-a-tuple-argument-with-several-heap-members-is-witnessed-by-each.loft
 loft-suite/rules/ownership/O-Override/164-consumed-keyed-lift-rebind.loft
 loft-suite/rules/ownership/O-Override/2319-a-lifted-result-moved-into-an-element-is-read-back-null-after-the-move.loft
+loft-suite/rules/ownership/O-Owner/1201-a-mapped-lambdas-collection-does-not-own-the-buffer.loft
 loft-suite/rules/ownership/O-Owner/2258-a-keyed-collection-from-a-fn-ref-has-one-owner-per-pass.loft
 loft-suite/rules/ownership/O-Owner/a-borrowing-vector-local-owns-a-fresh-native-result.loft
 loft-suite/rules/ownership/O-Owner/a-returned-vector-bound-from-a-native-call-frees-it.loft
 loft-suite/rules/ownership/O-Owner/a-slice-of-a-fresh-native-result-frees-it.loft
+loft-suite/rules/ownership/O-Proxy/1320-a-branch-joined-binding-frees-the-arm-that-minted.loft
 loft-suite/rules/ownership/O-Proxy/1369-a-nullable-rebind-from-an-absent-source-releases-what-it-displaces.loft
 loft-suite/rules/ownership/O-Proxy/1456-a-key-write-through-a-nullable-collections-view-materialises.loft
 loft-suite/rules/ownership/O-Proxy/a-borrowed-local-before-its-first-bind-is-null-on-every-backend.loft
 loft-suite/rules/ownership/O-Proxy/an-annotated-struct-enum-local-owns-what-it-mints.loft
+loft-suite/rules/ownership/O-Proxy/an-is-payload-binding-borrows-its-subject-like-its-match-twin.loft
 loft-suite/rules/ownership/O-ViewField/a-site-that-takes-the-field-keeps-every-sites-copy.loft
 loft-suite/rules/ownership/O-ViewField/a-write-through-a-view-of-the-container-does-not-reach-the-result-field.loft
 loft-suite/rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-the-field.loft
@@ -406,6 +423,7 @@ loft-suite/rules/rewrites/R-FileHold/a-held-cursor-decodes-every-typed-width-and
 loft-suite/rules/rewrites/R-Fill/a-fill-is-the-in-place-set-at-every-element-width.loft
 loft-suite/rules/rewrites/R-FlatCopy/a-flat-copy-moves-its-bytes-between-the-addresses-its-block-holds.loft
 loft-suite/rules/rewrites/R-FlatCopy/a-record-that-owns-no-heap-copies-as-its-bytes.loft
+loft-suite/rules/rewrites/R-FnRefValue/a-fn-ref-dispatch-answers-the-tuple-its-arms-answer.loft
 loft-suite/rules/rewrites/R-FoldCompare/a-text-predicate-over-a-case-fold-builds-no-fold.loft
 loft-suite/rules/rewrites/R-FormatAppend/a-format-appended-by-rebinding-reads-its-destination-as-it-stood.loft
 loft-suite/rules/rewrites/R-FormatAppend/an-appended-format-goes-into-its-destination-unless-a-hole-reads-it.loft
@@ -434,6 +452,7 @@ loft-suite/rules/rewrites/R-Inputs/a-field-path-twin-input-is-stale-after-every-
 loft-suite/rules/rewrites/R-Inputs/a-twin-takes-the-header-its-caller-holds-for-an-indexed-or-viewed-path.loft
 loft-suite/rules/rewrites/R-Invariant/157-invariant-arith.loft
 loft-suite/rules/rewrites/R-KeyedEntry/a-group-member-takes-the-plain-insert-and-keeps-every-member.loft
+loft-suite/rules/rewrites/R-KeyedEntry/a-keyed-insert-writes-the-entry-its-key-names.loft
 loft-suite/rules/rewrites/R-KeyedEntry/a-subscript-literal-is-staged-then-written-into-the-entry-one-probe-finds.loft
 loft-suite/rules/rewrites/R-LazySplit/a-lazy-split-walks-the-pieces-split-answers-whatever-the-separator-and-source.loft
 loft-suite/rules/rewrites/R-LitHoist/157-literal-hoist.loft
@@ -447,9 +466,11 @@ loft-suite/rules/rewrites/R-MaskRange/a-mask-goes-only-where-the-range-facts-car
 loft-suite/rules/rewrites/R-MaskRange/a-mask-over-a-shifted-summed-or-merged-range-goes-only-as-far-as-the-range-reaches.loft
 loft-suite/rules/rewrites/R-Mint/a-minted-element-evicts-no-hoisted-scalar-and-an-alias-write-does.loft
 loft-suite/rules/rewrites/R-MoveAppend/157-move-append.loft
+loft-suite/rules/rewrites/R-MoveChild/a-link-set-to-its-own-childs-child-leaves-the-rest-of-the-chain.loft
 loft-suite/rules/rewrites/R-MoveLast/2192-a-local-copied-into-two-literals-is-moved-only-at-its-last.loft
 loft-suite/rules/rewrites/R-MoveLast/2445-a-field-built-from-a-view-of-itself-keeps-the-copy.loft
 loft-suite/rules/rewrites/R-MoveLast/a-vector-given-up-to-another-local-is-exchanged-only-where-exact.loft
+loft-suite/rules/rewrites/R-Place/164-place-result.loft
 loft-suite/rules/rewrites/R-Place/a-place-in-a-store-a-parameter-names-into-is-filled-as-written.loft
 loft-suite/rules/rewrites/R-Place/a-placed-loop-buffer-is-released-at-every-exit.loft
 loft-suite/rules/rewrites/R-Prefill/164-prefill-image.loft
@@ -485,6 +506,7 @@ loft-suite/rules/rewrites/R-RecPtr/a-minted-element-takes-a-value-local-through-
 loft-suite/rules/rewrites/R-RecPtr/a-nested-field-read-through-an-address-sees-a-sub-record-write.loft
 loft-suite/rules/rewrites/R-RecPtr/a-record-parameter-holds-its-address-only-while-nothing-moves-it.loft
 loft-suite/rules/rewrites/R-RecPtr/a-value-record-is-copied-through-one-address.loft
+loft-suite/rules/rewrites/R-RecPtr/a-view-address-is-the-places-for-as-long-as-the-place-lives.loft
 loft-suite/rules/rewrites/R-RefillBuffer/a-buffer-of-text-records-is-refilled-where-it-is.loft
 loft-suite/rules/rewrites/R-RefillBuffer/a-live-buffer-is-refilled-where-it-is.loft
 loft-suite/rules/rewrites/R-RefillBuffer/a-refilled-repeat-literal-is-overwritten-in-place.loft
@@ -538,6 +560,7 @@ loft-suite/rules/rewrites/R-TextRun/a-byte-run-read-as-text-answers-what-the-loo
 loft-suite/rules/rewrites/R-TypedKeyed/a-keyed-lookup-by-several-integers-or-a-text-finds-the-entry-its-key-names.loft
 loft-suite/rules/rewrites/R-TypedKeyed/a-keyed-removal-starts-where-the-key-is-found.loft
 loft-suite/rules/rewrites/R-TypedRead/a-float-read-is-decoded-at-its-site-through-a-held-cursor.loft
+loft-suite/rules/rewrites/R-ValueLocal/158-a-callees-own-buffer-is-a-fresh-record.loft
 loft-suite/rules/rewrites/R-ValueLocal/a-lifted-call-passes-a-value-record-parameter-as-its-tuple.loft
 loft-suite/rules/rewrites/R-ValueLocal/a-small-record-local-written-field-wise-is-a-tuple.loft
 loft-suite/rules/rewrites/R-ValueLocal/a-small-record-parameter-is-a-tuple.loft
@@ -545,6 +568,8 @@ loft-suite/rules/rewrites/R-ValueLocal/a-value-local-is-materialised-wherever-a-
 loft-suite/rules/rewrites/R-ValueLocal/a-value-record-local-rebound-through-a-call-has-no-store-to-track.loft
 loft-suite/rules/rewrites/R-ValueRecord/157-value-chain.loft
 loft-suite/rules/rewrites/R-ValueRecord/157-value-record.loft
+loft-suite/rules/rewrites/R-ValueRecord/157-value-tail.loft
+loft-suite/rules/rewrites/R-ValueRecord/158-a-seven-field-record-returns-by-value.loft
 loft-suite/rules/rewrites/R-ValueRecord/1847-a-lifted-value-record-call-with-a-built-argument-compiles.loft
 loft-suite/rules/rewrites/R-ValueRecord/1992-a-record-returned-from-a-branch-that-holds-a-match-compiles.loft
 loft-suite/rules/rewrites/R-ValueRecord/a-nullable-record-returns-its-fields-in-registers.loft
@@ -560,6 +585,7 @@ loft-suite/rules/rewrites/R-VecCopy/a-vector-walked-into-another-is-that-vector-
 loft-suite/rules/rewrites/R-Version/an-inner-loops-calls-are-decided-once-per-outer-entry-at-the-boxs-corners.loft
 loft-suite/rules/rewrites/R-View/a-view-header-holds-only-while-the-remainder-writes-in-place.loft
 loft-suite/rules/rewrites/R-ViewReturn/a-found-entry-is-read-where-it-lies.loft
+loft-suite/rules/rewrites/R-WorkBuffer/2001-a-work-buffer-through-a-function-value-is-its-own-store.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-frame-pools-its-work-buffers-across-call-sites.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-copied-whole-is-an-independent-copy.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-handed-by-value-is-written-through.loft
@@ -676,6 +702,7 @@ tests/scripts/136-persist-copy-morton-order.loft
 tests/scripts/14-formatting.loft
 tests/scripts/146-keyed-rekey-through-view.loft
 tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft
+tests/scripts/148-view-liveness-across-reshape.loft
 tests/scripts/1506-a-call-result-projection-releases-once.loft
 tests/scripts/1513-a-rebound-adoption-hooks-live-memory.loft
 tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
@@ -684,6 +711,7 @@ tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft
 tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft
 tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft
 tests/scripts/157-a-loop-record-keeps-its-vectors.loft
+tests/scripts/157-a-read-only-record-local-keeps-the-view.loft
 tests/scripts/157-a-struct-return-builds-into-the-callers-buffer.loft
 tests/scripts/157-a-vector-element-is-built-in-place.loft
 tests/scripts/157-bounded-nest.loft
@@ -692,6 +720,7 @@ tests/scripts/157-guarded-chain.loft
 tests/scripts/157-lazy-split.loft
 tests/scripts/157-null-buffer-hoist.loft
 tests/scripts/157-range-arith.loft
+tests/scripts/157-record-ptr.loft
 tests/scripts/157-reset-capacity.loft
 tests/scripts/157-twin-base.loft
 tests/scripts/158-apart-records.loft
@@ -717,6 +746,7 @@ tests/scripts/160-long-fill.loft
 tests/scripts/162-plan53-remove-vector-oob.loft
 tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft
 tests/scripts/164-adopt-first-bind.loft
+tests/scripts/164-callee-disturb.loft
 tests/scripts/164-element-place.loft
 tests/scripts/164-forward-tuple.loft
 tests/scripts/164-plan53-fn-ref-slot-uninit.loft
@@ -832,6 +862,7 @@ tests/scripts/978-branch-join-carries-both-arms-borrows.loft
 tests/scripts/981-split-ownership-return.loft
 tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft
 tests/scripts/a-buffered-file-read-moves-the-cursor-it-would-have.loft
+tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft
 tests/scripts/a-byte-classifier-reads-its-table.loft
 tests/scripts/a-byte-run-read-once-as-text-is-read-in-place.loft
 tests/scripts/a-byte-wise-text-copy-is-one-append.loft
@@ -842,6 +873,7 @@ tests/scripts/a-checked-element-read-answers-from-one-header-read.loft
 tests/scripts/a-compound-keyed-insert-writes-the-entry-its-key-names.loft
 tests/scripts/a-comprehension-element-goes-straight-into-its-push.loft
 tests/scripts/a-computed-range-start-steps-one-counter.loft
+tests/scripts/a-copied-group-indexes-its-own-records.loft
 tests/scripts/a-count-a-run-of-statements-repeats-is-made-once.loft
 tests/scripts/a-counted-loop-pushing-one-value-is-one-fill.loft
 tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft
@@ -856,6 +888,7 @@ tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
 tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft
 tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft
+tests/scripts/a-function-value-answering-a-vector-is-carried-by-every-backend.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
 tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
 tests/scripts/a-hash-of-plain-entries-copies-whole.loft
@@ -868,6 +901,7 @@ tests/scripts/a-join-arms-order-does-not-change-the-callers-lowering.loft
 tests/scripts/a-kept-vector-field-follows-its-appends-across-calls.loft
 tests/scripts/a-keyed-bind-from-a-call-on-a-vector-literal-compiles-natively.loft
 tests/scripts/a-keyed-entry-agrees-across-key-widths-and-removals.loft
+tests/scripts/a-keyed-insert-stages-its-values-before-the-entry-is-found.loft
 tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft
 tests/scripts/a-leaf-bounds-test-is-taken-once-per-loop.loft
 tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft
@@ -941,6 +975,8 @@ tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft
 tests/scripts/a-vector-is-written-to-a-file-as-its-stored-bytes.loft
 tests/scripts/a-vector-of-raw-scalars-is-written-as-one-block.loft
 tests/scripts/a-vector-of-unsigned-four-byte-integers-sorts-by-value.loft
+tests/scripts/a-vector-only-read-keeps-its-header-beside-a-writer.loft
+tests/scripts/a-vector-prepended-to-is-rebuilt-in-place.loft
 tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft
 tests/scripts/a-walk-of-a-built-vector-streams-its-elements.loft
 tests/scripts/a-walk-the-body-cannot-resize-is-a-counted-loop.loft

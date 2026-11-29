@@ -366,6 +366,16 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       }
       result += [free];
     }
+    // `@FR-O-Witness`, loft#2691 — a WITNESSED source of the join releases through its witness
+    // wherever the value returned is another store.
+    for src in scope_handles::sorted([for sr in sources if scope_scan::get(s.owner_witness, sr) >= 0 { sr }]) {
+      w = scope_scan::get(s.owner_witness, src);
+      result += [ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] },
+        t: scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, src, w)),
+        f: ir::NdNull
+      }];
+    }
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
   }

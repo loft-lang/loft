@@ -64,7 +64,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { b: b, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+    ro = Ro { b: b, mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
     ro_walk(ro, out, "", true);
     for v in 0..len(ro.ok) {
       if ro.sets[v]! != 1 {
@@ -142,9 +142,27 @@ fn unspan_path(n: ir::Node, path: text) -> text {
   p
 }
 
+// port: use_analysis.rs fn read_only_record_locals — `read_only_uses` with `marked` false and
+// `through` false: per variable, whether its one `Set` is the only write and every read is under
+// a scalar getter.
+pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
+  oks: vector<boolean> = [for _ in 0..n_vars { true }];
+  sets: vector<integer> = [for _ in 0..n_vars { 0 }];
+  ro = Ro { b: b, mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+  ro_walk(ro, body, "", true);
+  for v in 0..len(ro.ok) {
+    if ro.sets[v]! != 1 {
+      ro.ok[v] = false;
+    }
+  }
+  ro.ok
+}
+
 // `use_analysis::read_only_uses`'s state, with the admitted calls keyed by path.
 struct Ro {
   b: ir::Bundle,
+  mark: boolean,
+  through: boolean,
   ok: vector<boolean>,
   sets: vector<integer>,
   calls: vector<text>,
@@ -181,7 +199,7 @@ fn ro_arg(ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolea
   up = unspan_path(val, path);
   match u {
     NdVar { n: v } => if !(under_getter && read) { deny(ro, v); },
-    NdCall { def_nr, args } => if marked(ro.b, def_nr) {
+    NdCall { def_nr, args } => if ro.mark && marked(ro.b, def_nr) {
       if under_getter && read {
         ro.calls += [up];
       }
@@ -191,7 +209,7 @@ fn ro_arg(ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolea
     } else {
       ro_walk(ro, val, path, read);
     },
-    NdBlock { block } => {
+    NdBlock { block } => if ro.through {
       ops = block[0]!.operators;
       n = len(ops);
       for op in ops {
@@ -202,6 +220,8 @@ fn ro_arg(ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolea
           ro_walk(ro, op, step(up, i), true);
         }
       }
+    } else {
+      ro_walk(ro, val, path, read);
     },
     _ => ro_walk(ro, val, path, read)
   }
@@ -236,11 +256,13 @@ fn ro_walk(ro: Ro, node: ir::Node, path: text, read: boolean) {
       ru = scope_fn::unspan(inner);
       rp = unspan_path(inner, step(up, 0));
       match ru {
-        NdVar { n: w } => {
+        NdVar { n: w } => if ro.through {
           ro.alias_w += [v];
           ro.alias_v += [w];
+        } else {
+          ro_arg(ro, inner, step(up, 0), false, false);
         },
-        NdCall { def_nr, args } => if marked(ro.b, def_nr) {
+        NdCall { def_nr, args } => if ro.mark && marked(ro.b, def_nr) {
           ro.bound_path += [rp];
           ro.bound_var += [v];
           for a in args {
