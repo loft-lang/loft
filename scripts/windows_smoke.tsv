@@ -39,6 +39,7 @@ scripts/ci_shards.py	--help
 scripts/claim.py	--help
 scripts/clippy-review.py	--help
 scripts/close-shipped-plans.sh	--help
+scripts/consumer_review.py	--help
 scripts/contract_labels.py	--help
 scripts/corpus.py	--help
 scripts/corpus_files.sh	--help

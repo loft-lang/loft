@@ -220,7 +220,7 @@ def iter_target_files(base: pathlib.Path, exts: tuple[str, ...]) -> list[tuple[s
         if ls.returncode == 0:
             out: list[tuple[str, str]] = []
             for rel in ls.stdout.splitlines():
-                parts = rel.split("/")
+                parts = pathlib.PurePosixPath(rel).parts
                 if any(p in SKIP_DIRS for p in parts[:-1]):
                     continue
                 fn = parts[-1]

@@ -192,10 +192,14 @@ fn trace_set_rhs_borrow(
         );
         return true;
     }
-    matches!(rhs.tail().unspan(), Value::Var(w)
-        if function.is_compiler_generated(*w)
-            && !function.tp(*w).depend().contains(&place.0)
-            && !matches!(function.tp(*w).base(), Type::RefVar(_)))
+    if let Value::Var(w) = rhs.tail().unspan()
+        && function.is_compiler_generated(*w)
+        && !function.tp(*w).depend().contains(&place.0)
+        && !matches!(function.tp(*w).base(), Type::RefVar(_))
+    {
+        return true;
+    }
+    false
 }
 
 /// `@FR-B-Ref-Reshape` — queue `next` for `Set`-tracing when its static type can reach `place.0`
