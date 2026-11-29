@@ -28,8 +28,10 @@ struct RefHoist {
 }
 
 struct RefPlaceOwn {
+  site: integer,
   home: integer,
   host: integer,
+  own: boolean,
   lasts: vector<integer>
 }
 
@@ -68,6 +70,9 @@ struct RefWalk {
   hoists: vector<RefHoist>,
   places: vector<RefPlaceOwn>,
   evacs: vector<RefEvac>,
+  site_ord: integer,
+  cur_site: integer,
+  cur_lit: boolean,
   refused: boolean
 }
 
@@ -110,7 +115,10 @@ fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolea
       if el::def(e, def_nr).name == "OpSetDbRef" && len(args) >= 3 {
         h = root(e, args[0] ?? ir::NdNull);
         holder = if h >= 0 { vars.variables[h] } else { null };
-        fresh = match el_ir::unspan(args[2] ?? ir::NdNull) { NdBlock { block } => block[0].name == "Object", NdCall { def_nr: c } => !starts_with(el::def(e, c).name, "Op"), _ => false };
+        val = args[2] ?? ir::NdNull;
+        home = value_home(e, vars, val);
+        placed_lit = home >= 0 && ref_hidden(vars, home) && literal_mint_in(e, val, home);
+        fresh = !placed_lit && match el_ir::unspan(val) { NdBlock { block } => block[0].name == "Object", NdCall { def_nr: c } => !starts_with(el::def(e, c).name, "Op"), _ => false };
         if fresh && holder != null && holder!.argument {
           return true;
         }
@@ -144,6 +152,9 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
     hoists: [],
     places: [],
     evacs: [],
+    site_ord: 0,
+    cur_site: -1,
+    cur_lit: false,
     refused: false
   };
   walk_ref_node(e, w, code);
@@ -153,15 +164,26 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
   // `one_host_per_own_record`: every `PlaceOwn` of one `home` must share `lasts`, taking the first `host`.
   kept_places: vector<RefPlaceOwn> = [];
   for p in w.places {
+    if !p.own {
+      if len([for kp in kept_places if kp.site == p.site { 1 }]) == 0 {
+        kept_places += [p];
+      }
+      continue;
+    }
     first_idx = -1;
     for kp in kept_places {
-      if kp.home == p.home {
+      if kp.own && kp.home == p.home {
         first_idx = kp#index;
       }
     }
     if first_idx >= 0 {
       if kept_places[first_idx]!.lasts != p.lasts {
         return false;
+      }
+      adj_p = p;
+      adj_p.host = kept_places[first_idx]!.host;
+      if len([for kp in kept_places if kp.own && kp.home == adj_p.home { 1 }]) == 0 {
+        kept_places += [adj_p];
       }
     } else {
       kept_places += [p];
@@ -179,14 +201,43 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
   if len(kept_places) > 0 {
     db_op = el::def_nr(e, "OpDatabase");
     pl_op = el::def_nr(e, "OpPlaceRecord");
+    set_ref_op = el::def_nr(e, "OpSetDbRef");
+    site_places: vector<RefPlaceOwn> = [];
+    site_fresh: vector<integer> = [];
     for p in kept_places {
       vt = el::def(e, d_nr).variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
-      ds = el_types::deps(vt);
-      if !ds.contains(p.host) {
-        ds += [p.host];
+      bt = borrowing_type(vt, p.host);
+      if p.own {
+        e.b.data.definitions[d_nr].variables.variables[p.home].type_def = [bt];
+      } else {
+        fresh = len(el::def(e, d_nr).variables.variables);
+        nv = el::def(e, d_nr).variables.variables[p.home]!;
+        nv.name = "__place_{fresh}";
+        nv.type_def = [bt];
+        nv.scope = 65535;
+        nv.stack_pos = 65535;
+        nv.viewed = [];
+        nv.ref_home = false;
+        nv.place_buffer = false;
+        nv.user_appended = false;
+        nv.copy_bound = false;
+        nv.argument = false;
+        nv.view_elided = false;
+        nv.lazy_buffer = false;
+        nv.deferred_first_bind = false;
+        e.b.data.definitions[d_nr].variables.variables += [nv];
+        site_places += [p];
+        site_fresh += [fresh];
       }
-      e.b.data.definitions[d_nr].variables.variables[p.home].type_def = [el_types::with_deps(vt, ds)];
-      nc = claim_every_mint(nc, p.home, p.host, db_op, pl_op);
+    }
+    if len(site_places) > 0 {
+      ord = [0];
+      nc = apply_place_sites(nc, ord, site_places, site_fresh, set_ref_op, db_op, pl_op);
+    }
+    for p in kept_places {
+      if p.own {
+        nc = claim_every_mint(nc, p.home, p.host, db_op, pl_op);
+      }
     }
   }
   for ev in w.evacs {
@@ -253,6 +304,114 @@ fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
     NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
     _ => n
   }
+}
+
+fn borrowing_type(tp: ir::TypeT, host: integer) -> ir::TypeT {
+  match tp {
+    TyOptional { inner } => ir::TyOptional { inner: borrowing_type(inner, host) },
+    TyReference { n } => ir::TyReference { n: n, dep: [host] },
+    _ => tp
+  }
+}
+
+fn mint_at_ops(ops: vector<ir::Node>, home: integer, db_op: integer) -> integer {
+  for op in ops {
+    u = el_ir::unspan(op);
+    match u {
+      NdLine => {},
+      NdSet { var: sv, inner } => {
+        if sv != home || !(el_ir::unspan(inner) is NdNull) {
+          return -1;
+        }
+      },
+      NdCall { def_nr, args } => {
+        if def_nr == db_op && len(args) == 2 && el_ir::unspan(args[0]!) == (ir::NdVar { n: home }) {
+          return op#index;
+        }
+        return -1;
+      },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+fn literal_mint_in(e: el::El, val: ir::Node, home: integer) -> boolean {
+  match el_ir::unspan(val) {
+    NdBlock { block } => mint_at_ops(block[0]!.operators, home, el::def_nr(e, "OpDatabase")) >= 0,
+    _ => false
+  }
+}
+
+fn rename_var_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: v } => if v == from { ir::NdVar { n: to } } else { n },
+    NdSet { var: v, inner } => {
+      c = rename_var_node(inner, from, to);
+      ir::NdSet { var: if v == from { to } else { v }, inner: c }
+    },
+    NdSpan { pos, inner } => {
+      c = rename_var_node(inner, from, to);
+      ir::NdSpan { pos: pos, inner: c }
+    },
+    _ => {
+      kids = el_ir::children(n);
+      if len(kids) == 0 {
+        return n;
+      }
+      with_kids(n, [for ch in kids { rename_var_node(ch, from, to) }])
+    }
+  }
+}
+
+fn place_in_literal(val: ir::Node, home: integer, host: integer, fresh: integer, db_op: integer, pl_op: integer) -> ir::Node {
+  match val {
+    NdSpan { pos, inner } => {
+      c = place_in_literal(inner, home, host, fresh, db_op, pl_op);
+      ir::NdSpan { pos: pos, inner: c }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      at = mint_at_ops(bl.operators, home, db_op);
+      if at < 0 {
+        return val;
+      }
+      bl.result = [borrowing_type(bl.result[0] ?? ir::TyVoid, host)];
+      kt_arg = match el_ir::unspan(bl.operators[at]!) { NdCall { args } => args[1]!, _ => ir::NdNull };
+      bl.operators = [for op in bl.operators { rename_var_node(op, home, fresh) }];
+      bl.operators[at] = el_ir::v_set(fresh, ir::NdCall { def_nr: pl_op, args: [ir::NdVar { n: host }, kt_arg] });
+      ir::NdBlock { block: [bl] }
+    },
+    _ => val
+  }
+}
+
+fn apply_place_sites(n: ir::Node, ord: vector<integer>, places: vector<RefPlaceOwn>, fresh_vars: vector<integer>, set_ref_op: integer, db_op: integer, pl_op: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => {
+      c = apply_place_sites(inner, ord, places, fresh_vars, set_ref_op, db_op, pl_op);
+      return ir::NdSpan { pos: pos, inner: c };
+    },
+    _ => {}
+  }
+  kids = el_ir::children(n);
+  rebuilt = if len(kids) == 0 { n } else { with_kids(n, [for ch in kids { apply_place_sites(ch, ord, places, fresh_vars, set_ref_op, db_op, pl_op) }]) };
+  match rebuilt {
+    NdCall { def_nr, args } => {
+      if def_nr == set_ref_op && len(args) == 3 {
+        site = ord[0]!;
+        ord[0] = site + 1;
+        for p in places {
+          if p.site == site {
+            placed = place_in_literal(args[2]!, p.home, p.host, fresh_vars[p#index]!, db_op, pl_op);
+            return ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, placed] };
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  rebuilt
 }
 
 fn claim_every_mint(n: ir::Node, home: integer, host: integer, db_op: integer, pl_op: integer) -> ir::Node {
@@ -408,7 +567,9 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
           _ => {}
         }
       } else if nm == "OpSetDbRef" && len(args) == 3 {
-        walk_write(e, w, args[0]!, args[1]!, args[2]!);
+        site = w.site_ord;
+        w.site_ord += 1;
+        walk_write(e, w, args[0]!, args[1]!, args[2]!, site);
       } else if nm == "OpCopyRecord" && len(args) == 3 {
         walk_copy(e, w, args[0]!, args[1]!);
       } else if !starts_with(nm, "Op") {
@@ -757,7 +918,7 @@ fn only_literal_mints_in(e: el::El, n: ir::Node, v: integer, counts: vector<inte
   }
 }
 
-fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: ir::Node) {
+fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: ir::Node, site: integer) {
   f = el::def(e, w.d_nr).variables;
   pos = match el_ir::unspan(pos_node) { NdInt { n: pn } => pn, _ => -1 };
   hkt = place_record_kt(e, f, holder);
@@ -783,7 +944,9 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
       if el::def(e, gd).name == "OpGetDbRef" && len(ga) > 0 {
         src = walk_root(e, ga[0]!);
         if src >= 0 {
-          walk_carry(e, w, h, caller, p, holds_of(w, f, src), false);
+          w.cur_site = -1;
+          w.cur_lit = false;
+          walk_carry(e, w, h, caller, p, holds_of(w, f, src));
         }
         return;
       }
@@ -806,7 +969,9 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
     hd.at_off = fp[1]! + pos;
   }
   hd.target = tkt;
-  walk_carry(e, w, h, caller, p, [hd], true);
+  w.cur_site = site;
+  w.cur_lit = literal_mint_in(e, val, home);
+  walk_carry(e, w, h, caller, p, [hd]);
 }
 
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
@@ -845,7 +1010,9 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
   if !caller && lp == null {
     return;
   }
-  walk_carry(e, w, d, caller, lp ?? [], adj, false);
+  w.cur_site = -1;
+  w.cur_lit = false;
+  walk_carry(e, w, d, caller, lp ?? [], adj);
 }
 
 fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
@@ -872,7 +1039,9 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
         if hd0 != null {
           hd = hd0!;
           hd.root = el_ir::unspan(a) is NdVar;
-          walk_carry(e, w, buf, caller, lp ?? [], [hd], false);
+          w.cur_site = -1;
+          w.cur_lit = false;
+          walk_carry(e, w, buf, caller, lp ?? [], [hd]);
           if w.refused {
             return;
           }
@@ -882,7 +1051,7 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   }
 }
 
-fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, holds: vector<RefHold>, has_site: boolean) {
+fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, holds: vector<RefHold>) {
   f = el::def(e, w.d_nr).variables;
   kept: vector<RefHold> = [];
   for hold in holds {
@@ -896,7 +1065,7 @@ fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<inte
       kept += [hold];
       continue;
     }
-    resolved = resolve_hold(e, w, h, caller, p, hold, has_site);
+    resolved = resolve_hold(e, w, h, caller, p, hold);
     if resolved == 0 {
       w.refused = true;
       return;
@@ -909,9 +1078,10 @@ fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<inte
   remember_holds(w, f, h, kept);
 }
 
-// 0 = refuse, 1 = hoist, 2 = place_own, 3 = evacuate.
-fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, hold: RefHold, has_site: boolean) -> integer {
+// 0 = refuse, 1 = hoist, 2 = place, 3 = evacuate.
+fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, hold: RefHold) -> integer {
   f = el::def(e, w.d_nr).variables;
+  site = w.cur_site;
   refilled = len([for b in hold.home_path if w.loops.contains(b) && !p.contains(b) { 1 }]) > 0;
   // 1. `hoist`
   if !caller && !ref_hidden(f, hold.home) && len(p) > 0 && path_starts_with(w.path, p) && !(refilled && hold.root) {
@@ -928,13 +1098,18 @@ fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<in
       }
     }
   }
+  // 2a. `place` (`Place { own: false, call: None }` — a literal written straight into a holder)
+  if site >= 0 && ref_hidden(f, hold.home) && w.cur_lit {
+    w.places += [RefPlaceOwn { site: site, home: hold.home, host: h, own: false, lasts: if caller { [] } else { p } }];
+    return 2;
+  }
   reassigned = w.last_order[h]! > 0 && w.last_order[hold.home]! > 0 && w.last_order[h]! > w.last_order[hold.home]!;
-  // 2. `place_own` (`Place { own: true }` only; `Place { own: false }` stays refused)
-  if has_site && !caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
+  // 2b. `place_own` (`Place { own: true }`)
+  if site >= 0 && !caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
     counts = [0, 0];
     only_literal_mints_in(e, el::def(e, w.d_nr).code[0] ?? ir::NdNull, hold.home, counts);
     if counts[0]! > 0 && counts[1]! == 0 {
-      w.places += [RefPlaceOwn { home: hold.home, host: h, lasts: p }];
+      w.places += [RefPlaceOwn { site: site, home: hold.home, host: h, own: true, lasts: p }];
       return 2;
     }
   }

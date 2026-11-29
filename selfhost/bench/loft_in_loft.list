@@ -79,6 +79,7 @@ loft-suite/rules/closures/L-CapOwn/1476-a-record-delivered-on-some-paths-is-free
 loft-suite/rules/closures/L-CapOwn/2354-a-displaced-fn-field-record-pre-init-runs-no-cascade.loft
 loft-suite/rules/closures/L-CapOwn/2487-a-lambda-argument-in-a-loop-borrows-what-it-captured.loft
 loft-suite/rules/closures/L-CapWrite/two-closures-share-a-struct-field-in-both-directions.loft
+loft-suite/rules/closures/L-Escape/1877-a-closure-carrying-struct-placed-in-a-field-releases-what-it-displaces.loft
 loft-suite/rules/closures/L-Escape/a-function-type-can-name-a-link-parameter.loft
 loft-suite/rules/closures/L-FnRef/2190-a-function-of-exactly-a-fn-type-converts-to-it.loft
 loft-suite/rules/closures/L-FnRef/a-keyed-collection-of-fn-refs-dispatches-by-name.loft
@@ -936,6 +937,7 @@ tests/scripts/one-file-handle-reads-and-writes-and-a-short-read-is-null.loft
 tests/scripts/pln105-expose-iterate.loft
 tests/scripts/pln125-c-index.loft
 tests/scripts/repro_p343.loft
+tests/scripts/store_compact_b2.loft
 tests/scripts/store_compact_kinds.loft
 tests/scripts/store_compact_slack_730.loft
 tests/scripts/store_digest_b0.loft

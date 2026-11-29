@@ -1544,12 +1544,6 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   if e.first_pass {
     return code;
   }
-  // A `null` arm of a vector that is not declared nullable is delivered another way (the
-  // literal's own store renamed onto the buffer, cleared at the head): refused by name.
-  if arms && !(result is TyOptional) && null_arm(e, tail) && literal_arm(tail) {
-    el::refuse(e, "a vector `if` tail with a `null` arm in a function whose vector is not nullable");
-    return code;
-  }
   elem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
   rec = element_content(e, elem);
   if rec < 0 {
@@ -1701,6 +1695,7 @@ pub fn literal_or_halt_arms(e: el::El, n: ir::Node, stores: vector<integer>) -> 
       }
       literal_or_halt_arms(e, ops[-1]!, stores)
     },
+    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
     _ => false
   }
 }

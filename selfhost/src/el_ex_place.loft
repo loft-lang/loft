@@ -976,9 +976,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if el_types::is_unknown(fxd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), fxd);
+      return record_place_write(e, vars, p.code, el_types::base(pt), fxd);
     }
-    return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), x);
+    return record_place_write(e, vars, p.code, el_types::base(pt), x);
   }
   // `copy_ref` for a struct-enum FIELD written whole (`h.e = c`, `h.e = g.e`, `h.e = mk(5)`):
   // the value's record copied into the field's bytes, a fresh call's store freed after.  A
@@ -1270,7 +1270,8 @@ fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
   }
 }
 
-pub fn record_place_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
+pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
+  place = el_ir::unspan(raw_place);
   rd = struct_ref(e, pt);
   // (An element of a LINKED vector — any keyed collection over the record exists — is read
   // through `OpVectorRef`: the same place.)
@@ -1281,10 +1282,6 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: i
   src = struct_ref(e, el_types::base(x.tp));
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
     el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  if holds_closure(e, rd, []) {
-    el::refuse(e, "a record place whose record holds a closure");
     return ex(ir::NdNull, ir::TyVoid);
   }
   kt = el::def(e, rd).known_type;
@@ -1299,7 +1296,8 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: i
     _ => {}
   }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
-  ex(el_ir::cl(e, "OpCopyRecord", [src_code, place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
+  dst_place = if e.first_pass { place } else { release_displaced_closures(e, vars, raw_place, place, pt) };
+  ex(el_ir::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
 // `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
@@ -1731,6 +1729,73 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     }
   }
   ex(ir::NdInsert { items: ops! }, ir::TyVoid)
+}
+
+struct DisplacedClosure {
+  path_pos: vector<integer>,
+  path_kt: vector<integer>,
+  crec: integer,
+  record: integer
+}
+
+fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer>, path_kt: vector<integer>, out: vector<DisplacedClosure>, seen: vector<integer>) {
+  d = match el_types::base(tp) {
+    TyReference { n } => if el_types::is_pointer(el_types::base(tp)) || seen.contains(n) { -1 } else { n },
+    _ => -1
+  };
+  if d < 0 {
+    return;
+  }
+  kt = el::def(e, d).known_type;
+  for a in el::def(e, d).attributes {
+    crec = el_schema::field_position(e, kt, "{a.name}__closure_rec");
+    if crec != el::NO_TYPE && crec >= 0 && a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 {
+      record = el::def(e, a.assigned_lambda_d_nr).closure_record;
+      if record != el::NONE && record >= 0 {
+        out += [DisplacedClosure { path_pos: path_pos, path_kt: path_kt, crec: crec, record: record }];
+      }
+    } else {
+      at = el_types::base(a.typedef[0] ?? ir::TyVoid);
+      match at {
+        TyReference { n: m } => {
+          if !el_types::is_pointer(at) {
+            pos = el_schema::field_position(e, kt, a.name);
+            if pos != el::NO_TYPE && pos >= 0 {
+              collect_displaced_closures(e, a.typedef[0] ?? ir::TyVoid, path_pos + [pos], path_kt + [el::def(e, m).known_type], out, seen + [d]);
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+}
+
+// `Parser::release_displaced_closures` (`@FR-L-CapOwn`, loft#1877): bind `___oldrec_N` views of
+// any inline closure records overwritten at `to` so their capture cascades run before the copy.
+pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::Node, to: ir::Node, tp: ir::TypeT) -> ir::Node {
+  if e.first_pass {
+    return to;
+  }
+  fields: vector<DisplacedClosure> = [];
+  collect_displaced_closures(e, tp, [], [], fields, []);
+  if len(fields) == 0 {
+    return to;
+  }
+  rroot = use_place_root(e, to);
+  ops: vector<ir::Node> = [];
+  for f in fields {
+    sub = raw_to;
+    for p in f.path_pos {
+      sub = el_ir::cl(e, "OpGetField", [sub, ir::NdInt { n: p }, ir::NdInt { n: f.path_kt[p#index]! }]);
+    }
+    fld = el_ir::cl(e, "OpGetField", [sub, ir::NdInt { n: f.crec }, ir::NdInt { n: 0 }]);
+    old = el_vars::create_unique(vars, "__oldrec", ir::TyReference { n: f.record, dep: if rroot >= 0 { [rroot] } else { [] } });
+    el_vars::set_skip_free(vars, old, "bind_displaced_closure");
+    ops += [el_ir::v_set(old, el_ir::cl(e, "OpRefFromChildRec", [fld]))];
+  }
+  ops += [raw_to];
+  el_ir::v_block(ops, tp, "displaced_closures")
 }
 
 // Does record `rd` hold a closure, itself or in a record field it holds inline
