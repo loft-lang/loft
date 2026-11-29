@@ -235,15 +235,15 @@ make work                                # the open issues that are PICK-UP work
 make disk-headroom                       # ROOM FOR A GATE: every gate runs this first; by hand
                                          #   when a build says `No space left on device`.  This
                                          #   checkout's scratch only, never a sibling's live run
-make janitor-install                     # once per box: scripts/disk_janitor.sh runs, detached,
-                                         #   beside every agent build (a user-level hook) and
-                                         #   beside find_problems/stats.py — every checkout's
-                                         #   stale artefacts, under cargo's build lock, and what
-                                         #   git IGNORES there once nothing wrote it for 3 days
-                                         #   (probe caches, scratch builds, finished agent
-                                         #   worktrees).  Keep an artefact with a line in
-                                         #   scripts/janitor_keep.txt; `scripts/sweep_ignored.sh
-                                         #   --dry-run .` shows what would go — RUN_BOUNDS.md
+make janitor-install                     # once per box: installs loft-disk-janitor +
+                                         #   loft-sweep-target, wires Claude Code and Antigravity
+                                         #   (agy) hooks (including an ENOSPC PreInvocation
+                                         #   circuit breaker), and enables a 15-min systemd user
+                                         #   timer — sweeps superseded/idle Cargo 1.100+ units
+                                         #   under .cargo-lock, ~/.loft caches, and git-ignored
+                                         #   scratch older than 3 days (scripts/janitor_keep.txt
+                                         #   opts paths out; `scripts/disk_janitor.sh --dry-run`
+                                         #   shows what would go) — RUN_BOUNDS.md
 make sweep-scratch                       # reclaim loft's temp scratch (dead-process native
                                          #   artefacts, aged test caches, old agent sessions);
                                          #   `df -h /` before a gate — a full disk fails the

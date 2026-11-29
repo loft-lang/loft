@@ -1,70 +1,66 @@
 #!/bin/bash
-# disk_janitor.sh — the builds clean up what the builds create, on every loft checkout of this box.
+# disk_janitor.sh — single box-wide authority that reclaims regenerable build and test scratch.
 #
-#   scripts/disk_janitor.sh              # act if due (hourly, or now when the disk is low)
-#   scripts/disk_janitor.sh --background # the same, detached: returns at once, runs beside
-#                                        # whatever started it
-#   scripts/disk_janitor.sh --force      # act now
+#   scripts/disk_janitor.sh              # act if due (every 15 min, or now when disk/tmp is low)
+#   scripts/disk_janitor.sh --background # the same, detached: returns at once
+#   scripts/disk_janitor.sh --force      # act synchronously now
 #   scripts/disk_janitor.sh --dry-run    # say what would be swept, remove nothing
-#   scripts/disk_janitor.sh --hook       # a Claude Code PreToolUse hook: reads the tool call on
-#                                        # stdin; acts, detached, only beside a BUILD-shaped command
+#   scripts/disk_janitor.sh --hook       # Claude Code PreToolUse & Antigravity (agy) PreInvocation/PostToolUse hook
 #
-# Why: measured 2026-09-29, the disk went from 18 GB free to 0 while agents ran builds and
-# tests; a test run then failed 19 native tests as CODE.  None of it was data anyone needed:
-# 117 GB of cargo artefacts no build had used for two days (stale-hash test binaries in
-# `target/*/deps`, across `loft` and `loft2`), 21 GB of finished runs' native binaries in
-# `~/.cache/loft-scratch`, 16 GB of `tests/**/.loft/cache` programs.  The cleanup rules already
-# existed (sweep_scratch.sh, disk_headroom.sh) but ran only before a gate, only on the checkout
-# running it, and kept 14 days of artefacts.  So whatever STARTS a build starts this beside it,
-# detached: find_problems.sh, bench/stats.py, and — for a bare `cargo` or `make` an agent types —
-# an async PreToolUse hook (`make janitor-install`).  It never delays the build.
-#
-# Cheap when not due: one stamp stat and one `df`.  Due = the last run is an hour old, or free
-# space is under LOW_GB (50).  One janitor at a time (flock); a second one leaves.
+# Driven by three triggers (`make janitor-install`):
+#   1. Antigravity (`~/.gemini/config/hooks.json`):
+#      - `PostToolUse` (`run_command`): starts a detached sweep beside build/test commands when due
+#      - `PreInvocation`: circuit-breaker before a model turn — if `/` is under FLOOR_GB (25 GB) or
+#        `/tmp` is under TMP_FLOOR_MB (1024 MB), runs a synchronous sweep first and, if still below
+#        floor, terminates the turn cleanly with an error message so `agy`'s SQLite/task logs never
+#        hit ENOSPC.
+#   2. Claude Code (`~/.claude/settings.json`): `PreToolUse` (`Bash`) detached sweep beside builds.
+#   3. `systemd --user` `disk-sweep.timer` (every 15 min on Linux): catches detached background runs.
 #
 # Per checkout (every git worktree of ~/workspace/loft, and every ~/workspace/loft* checkout):
-#   1. `cargo sweep --time 3` — artefacts no build used in 3 days (--time 1 under LOW_GB) —
-#      then `cargo sweep --maxsize` down to the newest TARGET_KEEP_GB (70) by last use: a
-#      feature or flag change rebuilds every test binary under a new hash, and the superseded
-#      set is as recent as the build that replaced it, so no age rule reaches it (measured
-#      2026-10-20: 175 GB of superseded test binaries in one checkout's target/debug/deps
-#      filled the disk inside a day; one complete build is well under the cap)
-#   2. incremental sessions older than a day
-#   3. `.loft/cache` entries under tests/ older than 2 days
-#   4. everything else git IGNORES that nothing wrote for 3 days (1 under LOW_GB), unless the
-#      checkout's keep-list names it — scripts/sweep_ignored.sh, scripts/janitor_keep.txt: the
-#      program caches beside every probe, `native-auto/`, fixture and scratch build trees, the
-#      stores and traces tests leave, an agent's finished worktree.  Left for the next round
-#      while a build, a test or a run is working inside the checkout.
-# Any other project under ~/workspace takes part in step 4 by carrying a `.janitor-keep` at
-# its root; one without it is never touched.
-# Steps 1 and 2 run BESIDE builds, so they hold cargo's own build locks while they do
-# (`target/<profile>/.cargo-lock`, the flock every cargo build takes): a build that starts
-# meanwhile waits the seconds a sweep takes, and a checkout whose lock a build already holds is
-# left for the next round.  A process working inside a checkout that holds no lock — a test
-# binary, a `loft --native` run — also leaves it for the next round.
-# Box-wide: every checkout's gate scratch (/var/tmp/loft-test-scratch-<tag>) whose gate is not
-# alive and that nothing wrote for 3 days (1 under LOW_GB) — a parked checkout's finished
-# runs, 133 GB of them on 2026-10-20 — then scripts/sweep_scratch.sh over every scratch location loft writes (its own standing
-# rules), `loft-tmp-cleanup` for the RAM /tmp when installed, and perf's ~/.debug older than 14
-# days.  Never a file outside those; in a working tree never a tracked file, never an
-# untracked file git does not ignore, never what the keep-list names.
-#
-# Silent.  Each run that freed space appends a line to ~/.cache/loft-janitor/log, and step 4
-# names every path it removed in ~/.cache/loft-janitor/removed.log; under CRIT_GB
-# (15) after running it says so on the desktop (notify-send) and in that log, naming the
-# largest directories — a full disk announced before a build fails on it.
+#   1. `scripts/sweep_target.py` (under Python non-blocking `flock` on `target/*/.cargo-lock`):
+#      - drops superseded `test-*` / `bench-*` hashes (keeping newest 1 linked hash, separating
+#        `.rmeta`-only clippy units, and protecting hardlinked top-level binaries)
+#      - drops units unused for 3 days (1 day under LOW_GB) and `incremental/*` older than 1 day
+#      - on idle checkouts (untouched > 24h, or > 2h under LOW_GB), drops `test-*` / `bench-*`
+#        binaries while keeping `loft`, `libloft`, and all dependency crates warm (~80 GB -> ~1.5 GB)
+#      - enforces a per-checkout ceiling (`TARGET_KEEP_GB`, default 95 GB; 60 GB under LOW_GB)
+#   2. `.loft/cache` entries under `tests/` older than 2 days
+#   3. ignored working-tree scratch older than 3 days (1 under LOW_GB) via `scripts/sweep_ignored.sh`
+# Box-wide:
+#   4. `loft cache prune` + aged `~/.loft/{registry/*/native-auto,build-cache}` entries (> 7d, or > 2d)
+#   5. orphaned `/var/tmp/loft-test-scratch-*`, `sweep_scratch.sh` (`~/.cache/loft-scratch`, `$TMPDIR`,
+#      `/tmp`), headless Chromium `scoped_dir*`, aged `~/.claude/jobs/*/tmp`, aged `agy` `cli-*.log`,
+#      and `~/.debug` older than 14 days.
 set -u
-LOW_GB=${LOFT_JANITOR_LOW_GB:-50}
-CRIT_GB=${LOFT_JANITOR_CRIT_GB:-15}
-EVERY_MIN=${LOFT_JANITOR_EVERY_MIN:-60}
-TARGET_KEEP_GB=${LOFT_JANITOR_TARGET_KEEP_GB:-70}
+
 WORKSPACE=${LOFT_JANITOR_WORKSPACE:-$HOME/workspace}
 STATE="$HOME/.cache/loft-janitor"
+EVERY_MIN=${LOFT_JANITOR_EVERY_MIN:-15}
+
+total_gb() { df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print int($2 / 1048576) }'; }
+free_gb() { df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'; }
+free_mb_of() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }'; }
+mount_of() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $6 }'; }
+
+tot=$(total_gb)
+default_low=200
+[ "${tot:-0}" -gt 0 ] && [ $((tot / 4)) -lt "$default_low" ] && default_low=$((tot / 4))
+[ "$default_low" -lt 20 ] && default_low=20
+default_floor=25
+[ "${tot:-0}" -gt 0 ] && [ $((tot / 10)) -lt "$default_floor" ] && default_floor=$((tot / 10))
+[ "$default_floor" -lt 5 ] && default_floor=5
+
+LOW_GB=${LOFT_JANITOR_LOW_GB:-$default_low}
+FLOOR_GB=${LOFT_JANITOR_FLOOR_GB:-$default_floor}
+CRIT_GB=${LOFT_JANITOR_CRIT_GB:-$FLOOR_GB}
+TMP_FLOOR_MB=${LOFT_JANITOR_TMP_FLOOR_MB:-1024}
+TARGET_KEEP_GB=${LOFT_JANITOR_TARGET_KEEP_GB:-95}
+
 mode=run; force=0; dry=0; background=0
 for a in "$@"; do
   case "$a" in
-    --hook) mode=hook; background=1;;
+    --hook) mode=hook;;
     --background) background=1;;
     --force) force=1;;
     --dry-run) dry=1; force=1;;
@@ -72,24 +68,63 @@ for a in "$@"; do
   esac
 done
 
+top_consumers() {
+  du -xsh "$WORKSPACE"/* "$HOME"/.cache/* "$HOME"/.loft/* 2>/dev/null | sort -hr | head -4 | awk '{printf "%s %s; ", $1, $2}'
+}
+
+tmp_below_floor() {
+  local d
+  for d in /tmp "${TMPDIR:-}"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    if [ "$(free_mb_of "$d")" -lt "$TMP_FLOOR_MB" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [ "$mode" = hook ]; then
-  # Only a command that builds, tests or runs the toolchain; everything else costs a grep.
-  cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null)
-  printf '%s' "$cmd" | grep -Eq '(^|[;&|(]|\s)(cargo|make|nextest|find_problems\.sh|ci-run\.sh|stats\.py|falsify\.sh|loft)(\s|$)' || exit 0
+  payload=$(cat 2>/dev/null || true)
+  event=$(printf '%s' "$payload" | jq -r '.hookEventName // empty' 2>/dev/null || true)
+  if [ "$event" = "PreInvocation" ]; then
+    # Antigravity (agy) turn-start circuit breaker: never touch tool permissions; only act if
+    # free space is dangerously close to ENOSPC, or start a detached sweep when due.
+    if [ "$(free_gb)" -lt "$FLOOR_GB" ] || tmp_below_floor; then
+      LOFT_JANITOR_DETACHED=1 "$0" --force >/dev/null 2>&1 || true
+      if [ "$(free_gb)" -lt "$FLOOR_GB" ] || tmp_below_floor; then
+        msg="Disk headroom critically low ($(free_gb) GB free on /, $(free_mb_of /tmp) MB free on /tmp; floor is ${FLOOR_GB} GB / ${TMP_FLOOR_MB} MB) even after emergency sweep. Stopping turn so session logs and SQLite state do not hit ENOSPC. Largest dirs: $(top_consumers)"
+        jq -nc --arg m "$msg" '{"injectSteps":[{"errorMessage":{"userMessage":$m}}],"terminationBehavior":"terminate"}'
+        exit 0
+      fi
+    elif [ "$(free_gb)" -lt "$LOW_GB" ] || [ -z "$(find "$STATE/stamp" -mmin "-$EVERY_MIN" 2>/dev/null)" ]; then
+      LOFT_JANITOR_DETACHED=1 setsid "$0" </dev/null >/dev/null 2>&1 &
+    fi
+    echo '{}'
+    exit 0
+  fi
+
+  cmd=$(printf '%s' "$payload" | jq -r '.toolCall.args.CommandLine // .tool_input.command // empty' 2>/dev/null || true)
+  if printf '%s' "$cmd" | grep -Eq '(^|[;&|(]|\s)(cargo|make|nextest|find_problems\.sh|ci-run\.sh|stats\.py|falsify\.sh|loft)(\s|$)' \
+     || [ "$(free_gb)" -lt "$LOW_GB" ]; then
+    LOFT_JANITOR_DETACHED=1 setsid "$0" </dev/null >/dev/null 2>&1 &
+  fi
+  # Antigravity PostToolUse expects `{}` on stdout; Claude Code PreToolUse expects empty stdout.
+  [ -n "$event" ] && echo '{}'
+  exit 0
 fi
+
 if [ "$background" = 1 ] && [ -z "${LOFT_JANITOR_DETACHED:-}" ]; then
-  # Beside the build, never ahead of it: detach and return.
   args=(); [ "$force" = 1 ] && args+=(--force)
   LOFT_JANITOR_DETACHED=1 setsid "$0" ${args[@]+"${args[@]}"} </dev/null >/dev/null 2>&1 &
   exit 0
 fi
 
-free_gb() { df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 mkdir -p "$STATE"
 free=$(free_gb)
 stamp="$STATE/stamp"
 due=$force
 [ "$free" -lt "$LOW_GB" ] && due=1
+tmp_below_floor && due=1
 [ -n "$(find "$stamp" -mmin "-$EVERY_MIN" 2>/dev/null)" ] || due=1
 [ "$due" = 1 ] || exit 0
 
@@ -97,29 +132,28 @@ exec 9>"$STATE/lock"
 flock -n 9 || exit 0
 [ "$dry" = 1 ] || touch "$stamp"
 
-# The checkouts: every worktree of the main clone, and the sibling loft* checkouts.
 checkouts() {
   {
     git -C "$WORKSPACE/loft" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p'
-    for d in "$WORKSPACE"/loft*/; do [ -d "$d/.git" ] || [ -f "$d/.git" ] && echo "${d%/}"; done
-  } | sort -u | while read -r d; do [ -f "$d/Cargo.toml" ] && echo "$d"; done
+    for d in "$WORKSPACE"/loft*/ "$HOME/.cache/loft-main/"; do
+      [ -d "$d/.git" ] || [ -f "$d/.git" ] && echo "${d%/}"
+    done
+  } | awk '!seen[$0]++' | while read -r d; do [ -f "$d/Cargo.toml" ] && echo "$d"; done
 }
-# The working directories of every process that is not a shell, an editor or an agent: read
-# once, because one pass over /proc costs a second and there are dozens of checkouts.
-working=()
-# Whether a process named `$1` is one of those: shells, agents, editors and their language
-# servers (rust-analyzer lives in the main checkout for good and never links an artefact), and
-# the short-lived text tools a command line pipes through.  Anything else — cargo, rustc, a
-# test binary, loft, make, python — is work.
+
+# Shells, TUI agents (`claude`, `agy`, `antigravity*`, `language_server*`), editors, and language
+# servers sit inside a checkout at rest without building anything; treat them as idle so their
+# checkout can still be swept.
 idle_command() {
   case "$1" in
-    bash|sh|zsh|dash|fish|claude|node|git|less|vim|nvim|code|tmux|sleep|flock|disk_janitor.sh) return 0;;
+    bash|sh|zsh|dash|fish|claude|agy|antigravity*|language_server*|node|git|less|vim|nvim|code|tmux|sleep|flock|disk_janitor.sh|loft-disk-janit*) return 0;;
     rust-analyzer*|find|readlink|cat|grep|sed|awk|cut|sort|uniq|head|tail|tr|wc|du|df|jq|ps|xargs|tee|lsof) return 0;;
   esac
   return 1
 }
+
+working=()
 if [ ! -d /proc ]; then
-  # No /proc (macOS): the processes by `ps`, their working directories by one `lsof`.
   pids=
   while read -r pid comm; do
     idle_command "${comm##*/}" || pids="${pids:+$pids,}$pid"
@@ -129,14 +163,15 @@ if [ ! -d /proc ]; then
       case "$line" in n/*) working+=("${line#n}/");; esac
     done < <(lsof -a -d cwd -Fn -p "$pids" 2>/dev/null)
   fi
+else
+  for p in /proc/[0-9]*; do
+    [ -r "$p/comm" ] || continue
+    read -r comm < "$p/comm" 2>/dev/null || continue
+    idle_command "$comm" && continue
+    cwd=$(readlink "$p/cwd" 2>/dev/null) && working+=("$cwd/")
+  done
 fi
-for p in /proc/[0-9]*; do
-  [ -r "$p/comm" ] || continue
-  read -r comm < "$p/comm" 2>/dev/null || continue
-  idle_command "$comm" && continue
-  cwd=$(readlink "$p/cwd" 2>/dev/null) && working+=("$cwd/")
-done
-# Is a build, a test or a run working inside checkout `$1`?
+
 busy() {
   local cwd
   for cwd in ${working[@]+"${working[@]}"}; do
@@ -147,11 +182,27 @@ busy() {
 run() { if [ "$dry" = 1 ]; then echo "would: $*"; else "$@"; fi; }
 
 sweep_days=3
-[ "$free" -lt "$LOW_GB" ] && sweep_days=1
-kept=()
-# Step 4's sweeper and the keep-list a loft checkout falls back on while its branch has none.
-tools="$WORKSPACE/loft/scripts"
-[ -x "$tools/sweep_ignored.sh" ] || tools="$(dirname "${BASH_SOURCE[0]}")"
+idle_hours=24
+loft_home_days=7
+max_gb=$TARGET_KEEP_GB
+if [ "$free" -lt "$LOW_GB" ]; then
+  sweep_days=1
+  idle_hours=2
+  loft_home_days=2
+  [ "$max_gb" -gt 60 ] && max_gb=60
+fi
+
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Locate helper scripts (installed copy in ~/.local/bin, this checkout's scripts/, or ~/workspace/loft/scripts/)
+target_sweeper=""
+for cand in "$self_dir/sweep_target.py" "$HOME/.local/bin/loft-sweep-target" "$WORKSPACE/loft3/scripts/sweep_target.py" "$WORKSPACE/loft/scripts/sweep_target.py"; do
+  if [ -f "$cand" ]; then target_sweeper="$cand"; break; fi
+done
+
+tools="$self_dir"
+[ -x "$tools/sweep_ignored.sh" ] || tools="$WORKSPACE/loft/scripts"
+[ -x "$tools/sweep_ignored.sh" ] || tools="$WORKSPACE/loft3/scripts"
+
 sweep_ignored() { # <checkout> [--keep <file>]
   [ -x "$tools/sweep_ignored.sh" ] || return 0
   local co=$1; shift
@@ -161,42 +212,23 @@ sweep_ignored() { # <checkout> [--keep <file>]
     "$tools/sweep_ignored.sh" --days "$sweep_days" --log "$STATE/removed.log" "$@" "$co" >/dev/null 2>&1
   fi
 }
-# Take every build lock of checkout `$1` without waiting, in a subshell that then runs the
-# rest of its arguments; exit 3 when a build holds one.  cargo locks with flock(2), so the
-# util-linux `flock` here excludes a cargo build and is excluded by it.
-with_build_locks() {
-  local co=$1; shift
-  (
-    fd=9 # numbered by hand: macOS's bash (3.2) has no `exec {fd}>`
-    for lock in "$co"/target/*/.cargo-lock; do
-      [ -e "$lock" ] || continue
-      fd=$((fd + 1))
-      eval "exec $fd>>\"\$lock\"" || exit 3
-      flock -n "$fd" || exit 3
-    done
-    "$@"
-  )
-}
-sweep_target() {
-  local co=$1
-  if cargo sweep --version >/dev/null 2>&1; then
-    (cd "$co" && run cargo sweep --time "$sweep_days" >/dev/null 2>&1)
-    [ -d "$co/target" ] && (cd "$co" && run cargo sweep --maxsize "${TARGET_KEEP_GB}GB" >/dev/null 2>&1)
-  fi
-  for inc in "$co"/target/*/incremental; do
-    [ -d "$inc" ] && run find "$inc" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf {} +
-  done
-  return 0
-}
+
+kept=()
 loft_checkouts=$(checkouts)
 while read -r co; do
   [ -n "$co" ] || continue
   working_here=0; busy "$co" && working_here=1
-  if [ -d "$co/target" ]; then
+  if [ -d "$co/target" ] && [ -n "$target_sweeper" ]; then
     if [ "$working_here" = 1 ]; then
       kept+=("$(basename "$co")")
     else
-      with_build_locks "$co" sweep_target "$co" || kept+=("$(basename "$co")")
+      t_args=(--days "$sweep_days" --idle-hours "$idle_hours" --max-gb "$max_gb")
+      [ "$dry" = 1 ] && t_args+=(--dry-run)
+      if [ "$dry" = 1 ]; then
+        python3 "$target_sweeper" "${t_args[@]}" "$co" || kept+=("$(basename "$co")")
+      else
+        python3 "$target_sweeper" "${t_args[@]}" "$co" >> "$STATE/removed.log" 2>/dev/null || kept+=("$(basename "$co")")
+      fi
     fi
   fi
   [ -d "$co/tests" ] && run find "$co/tests" -xdev -path '*/.loft/cache/*' -mindepth 1 -mtime +2 -delete 2>/dev/null
@@ -206,9 +238,11 @@ while read -r co; do
     elif [ -f "$tools/janitor_keep.txt" ]; then
       sweep_ignored "$co" --keep "$tools/janitor_keep.txt"
     fi
+    [ "$dry" = 0 ] && git -C "$co" worktree prune 2>/dev/null || true
   fi
 done <<< "$loft_checkouts"
-# The other projects of the workspace that carry their own keep-list.
+
+# Other workspace projects that opt in via `.janitor-keep`.
 for d in "$WORKSPACE"/*/; do
   d=${d%/}
   [ -f "$d/.janitor-keep" ] || continue
@@ -216,10 +250,23 @@ for d in "$WORKSPACE"/*/; do
   busy "$d" || sweep_ignored "$d"
 done
 
-# Every checkout's gate scratch: emptied when its gate is not alive (the pid file
-# find_problems.sh writes, liveness-tested) and nothing in it is newer than the sweep age.
-# A live or recent run is never touched; the directory itself stays, as find_problems expects.
-# The pid file's directory is find_problems.sh's `PID_FILE`, and must stay that one.
+# ~/.loft caches: dead compiler generations via `loft cache prune` + aged native-auto/build-cache entries.
+if command -v loft >/dev/null 2>&1; then
+  if [ "$dry" = 1 ]; then
+    loft cache status 2>/dev/null | grep -E 'reclaimable' | tail -1 || true
+  else
+    loft cache prune >/dev/null 2>&1 || true
+  fi
+fi
+if [ -n "$target_sweeper" ] && [ -d "$HOME/.loft" ]; then
+  if [ "$dry" = 1 ]; then
+    python3 "$target_sweeper" --dry-run --loft-home "$HOME/.loft" --loft-home-days "$loft_home_days"
+  else
+    python3 "$target_sweeper" --loft-home "$HOME/.loft" --loft-home-days "$loft_home_days" >> "$STATE/removed.log" 2>/dev/null || true
+  fi
+fi
+
+# Orphaned gate scratch directories in /var/tmp.
 pid_dir=/tmp
 for gs in /var/tmp/loft-test-scratch-*; do
   [ -d "$gs" ] || continue
@@ -229,12 +276,45 @@ for gs in /var/tmp/loft-test-scratch-*; do
   [ -n "$(find "$gs" -mindepth 1 -mtime "-$sweep_days" -print -quit 2>/dev/null)" ] && continue
   run find "$gs" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
 done
-# Box-wide scratch, by the standing rules of the one script that owns them.
-sweeper="$WORKSPACE/loft/scripts/sweep_scratch.sh"
-[ -x "$sweeper" ] || sweeper="$(dirname "${BASH_SOURCE[0]}")/sweep_scratch.sh"
+
+# Box-wide temp scratch.
+sweeper="$tools/sweep_scratch.sh"
 if [ -x "$sweeper" ]; then
-  run "$sweeper" --sessions "$HOME/.cache/loft-scratch" "${TMPDIR:-$HOME/.cache/tmp}" "$HOME/.cache/tmp" /tmp >/dev/null 2>&1
+  if [ "$dry" = 1 ]; then
+    echo "would: $sweeper --sessions $HOME/.cache/loft-scratch ${TMPDIR:-$HOME/.cache/tmp} $HOME/.cache/tmp /tmp"
+  else
+    "$sweeper" --sessions "$HOME/.cache/loft-scratch" "${TMPDIR:-$HOME/.cache/tmp}" "$HOME/.cache/tmp" /tmp >/dev/null 2>&1
+  fi
 fi
+# Top-level $TMPDIR/.loft/cache aged entries.
+for td in "${TMPDIR:-}" "$HOME/.cache/tmp" /tmp; do
+  [ -n "$td" ] && [ -d "$td/.loft/cache" ] || continue
+  run find "$td/.loft/cache" -mindepth 1 -maxdepth 1 -mtime "+$sweep_days" -exec rm -rf {} + 2>/dev/null
+done
+
+# Headless Chromium profiles left behind when no headless Chromium is running.
+chrom_dir="$HOME/snap/chromium/common/chromium-headless"
+if [ -d "$chrom_dir" ] && ! ps -eo args 2>/dev/null | grep -q '[/]chrome.*--headless'; then
+  run find "$chrom_dir" -mindepth 1 -maxdepth 1 -name 'scoped_dir*' -mtime +1 -exec rm -rf {} + 2>/dev/null
+fi
+
+# Finished background-job scratch (~/.claude/jobs/*/tmp) and aged agy CLI logs (never active cli.log).
+if [ -d "$HOME/.claude/jobs" ]; then
+  for jd in "$HOME"/.claude/jobs/*/tmp; do
+    [ -d "$jd" ] || continue
+    [ -n "$(find "$jd" -type f -mtime "-$loft_home_days" -print -quit 2>/dev/null)" ] && continue
+    run rm -rf -- "$jd" 2>/dev/null
+  done
+fi
+agy_log_dir="$HOME/.gemini/antigravity-cli/log"
+if [ -d "$agy_log_dir" ]; then
+  active_log=$(readlink -f "$HOME/.gemini/antigravity-cli/cli.log" 2>/dev/null || true)
+  while IFS= read -r -d '' lf; do
+    [ -n "$active_log" ] && [ "$(readlink -f "$lf" 2>/dev/null)" = "$active_log" ] && continue
+    run rm -f -- "$lf" 2>/dev/null
+  done < <(find "$agy_log_dir" -maxdepth 1 -type f -name 'cli-*.log' -mtime +7 -print0 2>/dev/null)
+fi
+
 command -v loft-tmp-cleanup >/dev/null 2>&1 && run loft-tmp-cleanup -q >/dev/null 2>&1
 [ -d "$HOME/.debug" ] && run find "$HOME/.debug" -type f -mtime +14 -delete 2>/dev/null
 
@@ -247,8 +327,7 @@ line="disk janitor: ${after} GB free (was ${free} GB)"
 [ ${#kept[@]} -gt 0 ] && line="$line; kept the targets of ${kept[*]} (a build is running there)"
 [ "$after" -gt "$free" ] && echo "$(date '+%F %T') $line" >> "$STATE/log"
 if [ "$after" -lt "$CRIT_GB" ]; then
-  top=$(du -xsh "$WORKSPACE"/* "$HOME"/.cache/* 2>/dev/null | sort -h | tail -4 | awk '{printf "%s %s; ", $1, $2}')
-  msg="$line — still under ${CRIT_GB} GB. Largest: $top"
+  msg="$line — still under ${CRIT_GB} GB. Largest: $(top_consumers)"
   echo "$(date '+%F %T') $msg" >> "$STATE/log"
   command -v notify-send >/dev/null 2>&1 && notify-send -u critical "Disk nearly full" "$msg" 2>/dev/null
   [ -t 2 ] && echo "$msg" >&2

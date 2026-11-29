@@ -13,8 +13,8 @@
 #   1. loft's own dead or aged scratch      scripts/sweep_scratch.sh — the standing rules
 #                                           (RUN_BOUNDS.md § Scratch hygiene), nothing newer
 #   2. cargo's incremental caches           target/*/incremental — costs a rebuild's time
-#   2b. superseded cargo artefacts           `cargo sweep --maxsize` down to the newest
-#                                           KEEP_GB (70, LOFT_TARGET_KEEP_GB) by last use:
+#   2b. superseded cargo artefacts           `scripts/sweep_target.py` down to the newest
+#                                           KEEP_GB (75, LOFT_TARGET_KEEP_GB) by last use:
 #                                           a feature or flag change leaves a whole set of
 #                                           test binaries under old hashes, as recent as
 #                                           their replacements — costs a rebuild only if
@@ -25,7 +25,7 @@
 #                                           fixtures are garbage and the run about to start
 #                                           writes fresh ones — what is lost is the native
 #                                           test cache, so this step waits its turn
-#   4. cargo artefacts no build used in 14 days   `cargo sweep --time 14`, when installed
+#   4. aged cargo & ~/.loft artefacts        `scripts/sweep_target.py` (1-day age + ~/.loft)
 #
 # Bounded in TIME as well as room: the steps share LOFT_HEADROOM_SECS (300), and a step that
 # would start past it is skipped and named — the gate's own budget is 20 minutes, and an
@@ -105,9 +105,9 @@ if [ "$(free_gb)" -lt "$min_gb" ]; then
 fi
 if [ "$(free_gb)" -lt "$min_gb" ] && late; then
   steps+=("out of time after ${LOFT_HEADROOM_SECS:-300} s")
-elif [ "$(free_gb)" -lt "$min_gb" ] && cargo sweep --version >/dev/null 2>&1; then
-  # 2b. superseded artefacts: everything past the newest KEEP_GB of target/, by last use.
-  cargo sweep --maxsize "${LOFT_TARGET_KEEP_GB:-70}GB" >/dev/null 2>&1
+elif [ "$(free_gb)" -lt "$min_gb" ] && [ -f scripts/sweep_target.py ]; then
+  # 2b. superseded artefacts: drop replaced hashes and cap target/ at KEEP_GB.
+  python3 scripts/sweep_target.py --days 3 --idle-hours 12 --max-gb "${LOFT_TARGET_KEEP_GB:-75}" "$REPO_ROOT" >/dev/null 2>&1 || true
   steps+=("superseded cargo artefacts swept")
 fi
 if [ "$(free_gb)" -lt "$min_gb" ] && [ -d "$scratch" ] && ! late; then
@@ -119,10 +119,10 @@ if [ "$(free_gb)" -lt "$min_gb" ] && [ -d "$scratch" ] && ! late; then
     steps+=("gate scratch emptied")
   fi
 fi
-if [ "$(free_gb)" -lt "$min_gb" ] && ! late && cargo sweep --version >/dev/null 2>&1; then
-  # 4. cargo artefacts no build touched in two weeks.
-  cargo sweep --time 14 >/dev/null 2>&1
-  steps+=("cargo swept")
+if [ "$(free_gb)" -lt "$min_gb" ] && ! late && [ -f scripts/sweep_target.py ]; then
+  # 4. tighter 1-day sweep + ~/.loft native-auto/build-cache entries.
+  python3 scripts/sweep_target.py --days 1 --idle-hours 1 --max-gb 40 --loft-home "$HOME/.loft" --loft-home-days 2 "$REPO_ROOT" >/dev/null 2>&1 || true
+  steps+=("cargo and loft caches swept")
 fi
 end=$(free_gb)
 line="disk: ${end} GB free (was ${start} GB; $(IFS=,; echo "${steps[*]}"))"
