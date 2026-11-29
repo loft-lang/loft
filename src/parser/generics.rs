@@ -1151,7 +1151,7 @@ impl Parser {
                 // Closed: `b: Grid<T>` at `T = text` is `Grid<text>`, where a plain substitution
                 // leaves the open instance `Grid<T>`, which no argument converts to.
                 let expected = self.close_open(&params[i].1, var_bindings);
-                if let Type::RefVar(inner) = &expected {
+                if let Type::RefVar(inner) = expected.base() {
                     if self.data.key_identity(types[i].peel_link().base())
                         == self.data.key_identity(inner.base())
                     {

@@ -11408,10 +11408,31 @@ impl Data {
     /// (`parse_errors::a_reference_self_tuple_member_is_not_a_cycle`). So the normalisation
     /// applies to an INFERRED dep list only, and a marked list is left exactly as written.
     pub fn tuple_member_stored(t: &Type) -> Type {
+        // `@FR-T-Record`, `@FR-L-Tuple` — a stored tuple's global `__tuple<…>` record owns its
+        // inline members, so frame-local deps on `text`, collections, records, enums, functions
+        // and nested tuples never enter the shared definition; only the `u16::MAX` pointer/share
+        // marker on `Reference` (`@FR-L-Ref`) is a layout property and stays.
         match t {
+            Type::Text(_) => Type::Text(Deps::none()),
             Type::Reference(d, deps) if !deps.is_empty() && !deps.contains(&u16::MAX) => {
                 Type::Reference(*d, Deps::none())
             }
+            Type::Enum(d, is_ref, _) => Type::Enum(*d, *is_ref, Deps::none()),
+            Type::Index(d, keys, _) => Type::Index(*d, keys.clone(), Deps::none()),
+            Type::Radix(d, keys, _) => Type::Radix(*d, keys.clone(), Deps::none()),
+            Type::Trie(d, key, _) => Type::Trie(*d, key.clone(), Deps::none()),
+            Type::Hash(d, keys, _) => Type::Hash(*d, keys.clone(), Deps::none()),
+            Type::Sorted(d, keys, _) => Type::Sorted(*d, keys.clone(), Deps::none()),
+            Type::Vector(elem, _) => {
+                Type::Vector(Box::new(Self::tuple_member_stored(elem)), Deps::none())
+            }
+            Type::Function(params, ret, _, consts) => Type::Function(
+                params.iter().map(Self::tuple_member_stored).collect(),
+                Box::new(Self::tuple_member_stored(ret)),
+                Deps::none(),
+                *consts,
+            ),
+            Type::RefVar(inner) => Type::RefVar(Box::new(Self::tuple_member_stored(inner))),
             Type::Optional(inner) => {
                 let base = Self::tuple_member_stored(inner);
                 if &base == inner.as_ref() {
@@ -11420,7 +11441,20 @@ impl Data {
                     Type::Optional(Box::new(base))
                 }
             }
+            Type::Tuple(elems) => {
+                Type::Tuple(elems.iter().map(Self::tuple_member_stored).collect())
+            }
             _ => t.clone(),
+        }
+    }
+
+    /// Normalize member-level frame deps on a tuple (or nullable-in-flight tuple) element type via
+    /// [`Self::tuple_member_stored`], leaving non-tuple types untouched.
+    pub fn normalize_stored_tuple_type(t: &Type) -> Type {
+        if matches!(t.base(), Type::Tuple(_)) {
+            Self::tuple_member_stored(t)
+        } else {
+            t.clone()
         }
     }
 

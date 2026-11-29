@@ -908,6 +908,13 @@ script_test!(
     "tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft"
 );
 
+// loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`: tuple comprehensions, literals, and `map` strip
+// frame-local borrows from stored `__tuple<...>` fields and vector element types.
+script_test!(
+    tuple_comprehension_stored_member_deps,
+    "tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

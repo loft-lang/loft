@@ -93,13 +93,13 @@ impl Parser {
         // `@FR-F-ParamRef` / `@FR-Disp-Applicable` — a `&τ` parameter links to a place of type
         // `τ`, so it ranks on `τ`'s identity without value conversions or integer width steps
         // (and a `null` literal has no place to link).
-        let param_is_ref = matches!(param, Type::RefVar(_));
+        let param_is_ref = matches!(param.base(), Type::RefVar(_));
         let (arg_opt, param_opt) = (arg.link_nullable(), param.link_nullable());
         let (a, p) = (arg.peel_link(), param.peel_link());
         // A `null` literal fits a `τ?` slot as it is, and a dense one only by storing a null
         // where none is declared — `(N-Store)`'s step, LOSSY.  So a declared `τ?` member is
         // the selection, and two of them tie (loft#2081, `@FR-Disp-Applicable`).
-        if matches!(a, Type::Null) {
+        if matches!(a.base(), Type::Null) {
             if param_is_ref {
                 return None;
             }
@@ -112,7 +112,8 @@ impl Parser {
             EXACT
         } else if param_is_ref {
             // The one cross-spelling place link `convert` honours (`__nullable<S>` into `&S`).
-            if let (Type::Enum(enum_d, true, _), Type::Reference(struct_d, _)) = (a, p)
+            if let (Type::Enum(enum_d, true, _), Type::Reference(struct_d, _)) =
+                (a.base(), p.base())
                 && self.data.def(*enum_d).name
                     == format!("__nullable<{}>", self.data.def(*struct_d).name())
             {
@@ -120,7 +121,7 @@ impl Parser {
             } else {
                 return None;
             }
-        } else if let (Type::Integer(_), Type::Integer(_)) = (a, p)
+        } else if let (Type::Integer(_), Type::Integer(_)) = (a.base(), p.base())
             && crate::keys::element_key_enabled()
         {
             // `@FR-C-Int` — an integer into a range that holds all of it is the widening the
@@ -137,7 +138,7 @@ impl Parser {
                 return None;
             }
             WIDENED
-        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) = (a, p)
+        } else if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) = (a.base(), p.base())
             && self.data.def_type(*v_nr) == DefType::EnumValue
             && self.data.def(*v_nr).parent() == *e_nr
         {

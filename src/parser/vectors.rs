@@ -4213,6 +4213,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // type; pass 2 converts.  The nullable-hint arm above is outside all of this: its
         // body is built AS the declared element (the `Some` variant), so the type the block
         // answers is what the vector holds.
+        // `@FR-T-Record` — each tuple element is copied member by member into the vector's own
+        // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
+        // vector's element type.
+        elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
@@ -4458,6 +4462,36 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         )
     }
 
+    /// `@FR-T-Record` — `_comp_N` holds a comprehension body's tuple for the step before its
+    /// members are copied into `_elm_N`.  `text` members stay dep-free like `in_t`
+    /// (`tuple_owns_text` is false on compiler temporaries), while store-backed members keep any
+    /// frame borrow from `body_tp` so `tuple_owned_elem_frees` does not release a body work-ref or
+    /// outer local at iteration end.
+    fn comprehension_tuple_slot_type(in_t: &Type, body_tp: &Type) -> Type {
+        match in_t {
+            Type::Optional(inner) => {
+                Type::optional(Self::comprehension_tuple_slot_type(inner, body_tp))
+            }
+            Type::Tuple(in_elems) => match body_tp.base() {
+                Type::Tuple(body_elems) if in_elems.len() == body_elems.len() => Type::Tuple(
+                    in_elems
+                        .iter()
+                        .zip(body_elems.iter())
+                        .map(|(ie, be)| match ie.base() {
+                            Type::Tuple(_) => Self::comprehension_tuple_slot_type(ie, be),
+                            Type::Text(_) => ie.clone(),
+                            Type::Reference(_, d) if d.is_pointer_marker() => ie.clone(),
+                            _ if !be.depend().is_empty() => ie.with_deps_of(be),
+                            _ => ie.clone(),
+                        })
+                        .collect(),
+                ),
+                _ => in_t.clone(),
+            },
+            _ => in_t.clone(),
+        }
+    }
+
     /// Build the second-pass bytecode for a `[for ... { body }]` vector comprehension.
     // parser helper threading IR-construction params alongside &mut self; no sensible grouping reduces the count
     #[allow(clippy::too_many_arguments)]
@@ -4525,9 +4559,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //
         // Narrowed to a bare `Var` on purpose: that is the only shape where the slot is an
         // ALIAS rather than a fresh value, so it is exactly the case where the free is wrong.
-        let comp_tp = match &body {
+        let comp_tp = match body.unspan() {
             Value::Var(v) if *v != u16::MAX && !self.vars.tp(*v).depend().is_empty() => {
                 in_t.depending(*v)
+            }
+            Value::Block(bl) => {
+                let raw = bl.result.clone().unrewritten();
+                Self::comprehension_tuple_slot_type(in_t, &raw)
             }
             _ => in_t.clone(),
         };
@@ -7007,6 +7045,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     t.without_deps()
                 }
                 Type::Text(_) => t.without_deps(),
+                Type::Tuple(_) => crate::data::Data::tuple_member_stored(&t),
                 _ => t.clone(),
             };
         }

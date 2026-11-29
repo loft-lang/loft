@@ -17,7 +17,7 @@
 
 extern crate loft;
 
-use loft::data::{Data, Value};
+use loft::data::{Data, Type, Value};
 use loft::parser::Parser;
 
 fn parse(script: &str) -> Data {
@@ -93,4 +93,124 @@ fn a_tuple_return_whose_member_is_an_argument_is_unchanged() {
         1,
         "an argument member is copied once, by the record"
     );
+}
+
+fn has_frame_deps(tp: &Type) -> bool {
+    match tp {
+        Type::Optional(inner) | Type::RefVar(inner) | Type::Rewritten(inner) => {
+            has_frame_deps(inner)
+        }
+        Type::Reference(_, deps) => deps.iter().any(|&d| d != u16::MAX),
+        Type::Vector(elem, deps) => !deps.is_empty() || has_frame_deps(elem),
+        Type::Tuple(elems) => elems.iter().any(has_frame_deps),
+        Type::Function(params, ret, deps, _) => {
+            !deps.is_empty() || params.iter().any(has_frame_deps) || has_frame_deps(ret)
+        }
+        _ => !tp.depend().is_empty(),
+    }
+}
+
+// loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`, `@FR-L-Ref`: global `__tuple<...>` definitions
+// strip frame-local deps from `text`, collection, record, enum, function, and nested tuple
+// attributes while preserving the `u16::MAX` pointer marker on `reference<T>`.
+#[test]
+fn stored_tuple_definitions_carry_no_frame_deps() {
+    let data = parse(
+        "enum Tag { TNone, TVal { k: integer } }
+         struct Rec { v: integer }
+         struct KeyRec { k: integer, w: text }
+         struct Node { n: integer, p: (integer, reference<Node>?) }
+         fn seed(a: integer, b: integer, c: integer) -> integer {
+           xs = [for i in 0..2 { (i + a + b + c, \"x{i}\") }];
+           h: hash<KeyRec[k]> = [KeyRec { k: a, w: \"hk\" }];
+           r = Rec { v: b };
+           ys = [(a, \"s{b}\", [a, b], r, Tag::TVal { k: c }, h, (a, \"t{c}\"))];
+           len(xs) + len(ys)
+         }
+         fn main() {
+           leaf = Node { n: 1, p: (0, null) };
+           println(\"{seed(1, 2, 3)} {leaf.n}\");
+         }",
+    );
+    let mut checked = 0usize;
+    let mut saw_pointer_marker = false;
+    for d_nr in 0..data.definitions() {
+        let def = data.def(d_nr);
+        if !def.name.starts_with("__tuple<") {
+            continue;
+        }
+        checked += 1;
+        for attr in &def.attributes {
+            assert!(
+                !has_frame_deps(&attr.typedef),
+                "`{}.{}` retained frame-local deps in global STD_SOURCE definition: {:?}",
+                def.name,
+                attr.name,
+                attr.typedef
+            );
+            if matches!(attr.typedef.base(), Type::Reference(_, deps) if deps.is_pointer_marker()) {
+                saw_pointer_marker = true;
+            }
+        }
+    }
+    assert!(
+        checked >= 3,
+        "expected synthetic `__tuple<...>` definitions"
+    );
+    assert!(
+        saw_pointer_marker,
+        "`reference<Node>` inside `(integer, reference<Node>)` must keep its pointer marker"
+    );
+}
+
+// loft#2706 — `@FR-T-Record`: `Vector comprehension` and `Vector` blocks and their element
+// variables normalize tuple member types so frame-local `__work_N` text borrows do not remain on
+// the vector's element type before `scopes::check`.
+#[test]
+fn tuple_comprehension_and_literal_blocks_strip_member_frame_deps() {
+    let data = parse(
+        "fn mk() -> vector<(integer, text)> {
+           [for i in 0..3 { (i, \"x{i}\") }]
+         }
+         fn seed(a: integer, b: integer) -> integer {
+           xs = [for i in 0..2 { (i + a + b, \"y{i}\") }];
+           ys = [(0, \"z{a}\"), (1, \"b\")];
+           ms = [0, 1].map(|i| { (i, \"m{i}\") });
+           len(xs) + len(ys) + len(ms)
+         }
+         fn main() { println(\"{len(mk())} {seed(1, 2)}\"); }",
+    );
+    for fn_name in ["n_mk", "n_seed"] {
+        let d_nr = data.def_nr(fn_name);
+        assert_ne!(d_nr, u32::MAX, "missing {fn_name}");
+        let mut saw_vec_block = false;
+        data.def(d_nr).code.walk(&mut |v: &Value| {
+            if let Value::Block(bl) = v.unspan()
+                && (bl.name == "Vector comprehension" || bl.name == "Vector")
+                && let Type::Vector(elem, _) = bl.result.base()
+            {
+                saw_vec_block = true;
+                assert!(
+                    !has_frame_deps(elem),
+                    "`{fn_name}` block `{}` retained tuple-member frame deps on `{:?}`",
+                    bl.name,
+                    bl.result
+                );
+            }
+        });
+        assert!(saw_vec_block, "expected vector block in `{fn_name}`");
+        let vars = data.def(d_nr).variables();
+        for v in 0..vars.count() {
+            if let Type::Vector(elem, _) = vars.tp(v).base()
+                && matches!(elem.base(), Type::Tuple(_))
+            {
+                assert!(
+                    !has_frame_deps(elem),
+                    "`{fn_name}` var `{}` retained tuple-member frame deps on `{:?}`",
+                    vars.name(v),
+                    vars.tp(v)
+                );
+            }
+        }
+    }
 }

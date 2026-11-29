@@ -7193,7 +7193,7 @@ use #count instead"
         let for_var = self.create_unique("map_elm", &var_tp);
         self.vars.defined(for_var);
 
-        let out_elem = fn_ret_type.clone();
+        let out_elem = crate::data::Data::normalize_stored_tuple_type(&fn_ret_type);
         let result_type = Type::Vector(Box::new(out_elem.clone()), crate::data::Deps::none());
         let result_vec = self.create_unique("map_result", &result_type);
         let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);

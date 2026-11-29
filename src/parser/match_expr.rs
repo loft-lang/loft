@@ -1254,7 +1254,7 @@ impl Parser {
         // sentinel (`OpNullRefSentinel`, typed collection null, or `Enum(0, _)`), and restore the
         // outer match's counter so a nested enum/struct match does not widen its parent.
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0
-            || arms.iter().any(|a| matches!(a.tp, Type::Null));
+            || arms.iter().any(|a| matches!(a.tp.base(), Type::Null));
 
         // @FR-M-Exhaust — a match on an enum covers EVERY variant, or carries a `_`; a match
         // that forgets one is a STATIC error naming what is missing, never a runtime fault.
@@ -1401,9 +1401,9 @@ impl Parser {
         if crate::keys::pln25_dn1_enabled()
             && Self::null_arm_widens(&result_type)
             && (has_null_arm
-                || arms
-                    .iter()
-                    .any(|a| matches!(a.tp, Type::Null) || self.arm_yields_direct_null(&a.code)))
+                || arms.iter().any(|a| {
+                    matches!(a.tp.base(), Type::Null) || self.arm_yields_direct_null(&a.code)
+                }))
         {
             result_type = Type::optional(result_type);
         }

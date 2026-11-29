@@ -1001,7 +1001,7 @@ impl Parser {
         // takes a place of the referent type, so the call argument arrives as `τ` while the
         // template parameter is `RefVar(…T…)`.  Peel the parameter's `&` link just like an
         // already-linked argument's above so `T` binds to the referent's data shape.
-        if let Type::RefVar(inner) = template_tp {
+        if let Type::RefVar(inner) = template_tp.base() {
             return Self::resolve_type_var(data, inner, tv_nr, concrete_tp);
         }
         match template_tp {
