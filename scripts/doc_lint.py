@@ -119,7 +119,7 @@ def is_contract_doc(path: str) -> bool:
 
 def is_user_prose(path: str) -> bool:
     return path == "README.md" or (path.startswith("doc/") and path.endswith(".md")
-                                   and not path.startswith("doc/claude/")) or \
+                                   and not path.startswith(("doc/claude/", "doc/security/"))) or \
         (path.startswith("tests/docs/") and path.endswith(".loft"))
 
 

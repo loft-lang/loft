@@ -117,10 +117,8 @@ fn cmd_generate(extra: &[String]) {
         );
         std::process::exit(2);
     }
-    // Use the OS CSPRNG via getrandom — `ed25519_dalek::SigningKey`'s
-    // `generate` takes a `CryptoRngCore`; OsRng from rand_core 0.6 (the
-    // version dalek 2.x expects).  We're already paying for the dalek
-    // dependency, so use its bundled prelude here.
+    // Read 32 bytes from the OS CSPRNG into `SigningKey::from_bytes` so
+    // `loft-keygen` needs no `rand_core` dependency.
     let mut seed = [0u8; 32];
     getrandom_fill(&mut seed).unwrap_or_else(|e| {
         eprintln!("loft-keygen: cannot read OS entropy: {e}");
