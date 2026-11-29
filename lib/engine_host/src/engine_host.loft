@@ -249,9 +249,7 @@ pub fn keyframe(cid: integer, msg: text) -> boolean;
 // normal = the default (must-deliver, in order, on WS);
 // slow = bulk (budget-ingested — declared today, lands with 05c; behaves as
 // normal until then, so the line is already correct to write).
-// The handler-registry column of the service model waits on collected
-// closures (@P213/@P214); until then the per-kind split lives in your
-// on_event — exactly the shape the language prescribes (#318).
+// Per-kind dispatch lives in `on_event`.
 
 // Example: @EHK-003
 pub fn fast_lane(msg_id: integer) {

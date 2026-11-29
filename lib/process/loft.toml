@@ -6,9 +6,10 @@
 # (`run` drains every pipe).  Design: doc/claude/plans/179-scripts-in-loft/PROCESS.md.
 
 [package]
-name    = "process"
-version = "0.1.0"
-loft    = ">=0.8"
+name        = "process"
+version     = "0.1.0"
+loft        = ">=0.8"
+description = "Typed subprocess execution with argument-safe commands and drained pipes."
 
 [library]
 entry = "src/process.loft"

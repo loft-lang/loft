@@ -329,10 +329,18 @@ pub fn end_loop(self: Code) {
 }
 
 pub fn type_name(self: Code, tp: u16) -> text {
-  d = self.types[tp].definition;
-  self.definitions[d].name
+  if tp < len(self.types) {
+    d = self.types[tp].definition ?? -1;
+    if d >= 0 && d < len(self.definitions) {
+      return self.definitions[d].name ?? "";
+    }
+  }
+  ""
 }
 
 pub fn def_type(self: Code, def: i32) -> u16 {
-  self.definitions[def].typedef ?? 0
+  if def >= 0 && def < len(self.definitions) {
+    return self.definitions[def].typedef ?? 0;
+  }
+  0
 }
