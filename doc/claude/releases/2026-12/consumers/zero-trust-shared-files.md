@@ -36,3 +36,7 @@ Format-hole scope rules: audited; **0 violations**.  2026-12 `"\0"` valid 1-byte
 ## 4 — `reinvented`
 
 - Retire `text_lt` / `text_le` in `oplog`, `docmodel`, `footprint`, `sync` (use built-in `text` `<` / `<=`) and `ztexport::byte_len` (use `size(s)`).
+
+## Outcome
+
+- Merged in <https://github.com/jjstwerff/zero-trust-shared-files/pull/122> (`loft-2026-12-upgrade`, bumping manifests/lockfiles onto C-shim releases incl. `crypto 0.5.2`, porting `ztfont`/`ztpdf` and the 6 `client/*` wasm bridges off retired Rust crates, wiring `loft-wasi.js` in `parity_check.mjs`, and fixing all `0..len(s)` + `byte_at` UTF-8 truncation sites).

@@ -35,3 +35,7 @@ Format-hole scope rules (`{x:spec}`) and `\0` text semantics: audited across all
 ## 4 — `reinvented`
 
 - Un-vendoring `lib/{web,server,imaging}` retires three forked library copies (`web::http_get_file` is 2 lines over `web::http_get` + `write_bytes`).
+
+## Outcome
+
+- Merged in <https://github.com/jjstwerff/routing/pull/74> (`loft-2026-12-upgrade`, un-vendoring `lib/{web,server,imaging}` onto registry C-shim releases, migrating `--native-release` → `--ship`, wiring `wasi_snapshot_preview1` in `browser/store-kernel.mjs`, adopting `@PLN232` `-> &PTile?` in `ensure_tile` / `want_tile`, and passing live GitHub CI + WASM parity gate).

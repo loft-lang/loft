@@ -28,3 +28,7 @@ Audited at `18429cf` (`main`, 2026-11-18 — already conforms to `@C98`, `@C140`
 ## 4 — `reinvented`
 
 - Finish `HANDOFF_FROM_LOFT.md:110-129` step L8: port `render3d.loft` (first-person view) from legacy `graphics::Window`/`Shader`/`GpuMesh` onto `gpu` + `scene3d` alongside `fixedview.loft` (fixing dual-window X11 focus and enabling headless `gpu_record` tests), and add `gpu_metal` / `gpu_vulkan` / `gpu_host`.
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/tile-world-game/pull/1> (`loft-2026-12-upgrade`, replacing `fetch-libs.sh` with root `loft.toml` + `loft.lock` + `.loft/api/` over published registry packages, retiring redundant `--native-c` flags and closed November `loft#` workarounds/repros, and verifying all 536 tests + `--html` web build).

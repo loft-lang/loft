@@ -162,10 +162,10 @@ every `consumer-main-health.yml` matrix entry, and every `loft-libs-*` repositor
 | `dryopea` | `game` | `../dryopea` | `hit-by:dryopea` | `yes` | `2026-12` |
 | `crawler` | `game` | `../crawler` | `hit-by:crawler` | `yes` | `2026-12` |
 | `moros-economy` | `port` | `../Moros-Economy-Development` | `hit-by:planets` | `yes` | `2026-12` |
-| `tile-world-game` | `game` | `../tile-world-game` | `hit-by:tile-world` | `no` | `2026-12` |
-| `hexbody` | `game` | `../hexbody` | `-` | `no` | `2026-12` |
-| `routing` | `service` | `../routing` | `hit-by:routing` | `no` | `2026-12` |
-| `zero-trust-shared-files` | `service` | `../zero-trust-shared-files` | `hit-by:zerotrust` | `no` | `2026-12` |
+| `tile-world-game` | `game` | `../tile-world-game` | `hit-by:tile-world` | `yes` | `2026-12` |
+| `hexbody` | `game` | `../hexbody` | `-` | `yes` | `2026-12` |
+| `routing` | `service` | `../routing` | `hit-by:routing` | `yes` | `2026-12` |
+| `zero-trust-shared-files` | `service` | `../zero-trust-shared-files` | `hit-by:zerotrust` | `yes` | `2026-12` |
 
 Design-only repositories with no `.loft` code yet (such as `../crew_punk`) enter this table once
 they gain their first `loft.toml` or `.loft` source file.

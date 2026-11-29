@@ -111,6 +111,26 @@ jobs:
             # own lib/.  A manifest cannot name them (`lib_dirs` is flags only), so without
             # these the check refuses every bundle `use` — the consumer's layout, not loft.
             libs: 'bundles/*/ bundles/*/items/ ../loft-src/lib/'
+          - name: tile-world-game
+            repo: loft-lang/tile-world-game
+            ref: main
+            packages: '.'
+            private: false
+          - name: hexbody
+            repo: loft-lang/hexbody
+            ref: main
+            packages: '.'
+            private: false
+          - name: routing
+            repo: jjstwerff/routing
+            ref: main
+            packages: 'lib/*'
+            private: false
+          - name: zero-trust-shared-files
+            repo: jjstwerff/zero-trust-shared-files
+            ref: main
+            packages: 'lib/* protocol/* plugins/* client/* server/* tools/*'
+            private: false
     steps:
       - name: Selected?
         id: sel

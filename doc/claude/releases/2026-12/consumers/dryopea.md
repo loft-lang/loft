@@ -28,3 +28,7 @@ Audited at `fd06171` (`main`, 2026-08-31).
 ## 4 — `reinvented`
 
 - Migrate raw OpenGL calls in `ground_gl.loft`, `entity_gl.loft`, `play_view.loft` onto `gpu` + `gpu_record` / `scene3d` + `screen` (eliminating `xvfb-run` from `validate_gl.sh`), and evaluate `tween 0.1.3` for `render_camera.loft:550`.
+
+## Outcome
+
+- Merged in <https://github.com/jjstwerff/dryopea/pull/6> (`loft-2026-12-upgrade`, merging `graphics-0.14` onto `main`, flipping `validate.sh` and `validate_gl.sh` onto C `--native` / `--ship`, restoring `field_of -> const &FlowField` and `partset_get -> const &Part`, and clearing closed `loft#` workarounds).
