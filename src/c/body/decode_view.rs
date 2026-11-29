@@ -5,7 +5,8 @@
 //! `@FR-R-DecodeView` (`@C141`) in the C, the view clause: the emission of the plan
 //! `lower::decode_view` decides ([`crate::c::Cx::dv_plan`]).
 //!
-//! - NAMES: a region function is written again as `<f>__dv` (the [`crate::c::DV_BIT`] twin)
+//! - NAMES: a region function is written again as `<f>__dv` (the
+//!   [`crate::twins::Assumption::DecodeView`] twin)
 //!   beside its own body, and every call a twin or a root makes to a region function takes the
 //!   bit, so a twin's other variants (`__rg`, `__d`, …) are its `__dv` variants too.
 //! - THE FRAME: a root names its frame `cx->dv_frame` for the length of its call, in its frame

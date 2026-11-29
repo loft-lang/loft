@@ -798,14 +798,21 @@ fn add_twin(data: &mut Data, d: u32) -> u32 {
     add_copy(
         data,
         d,
+        crate::twins::Assumption::TupleReturn,
         "tuple",
         "the tuple twin of a small-record return (@PLN180)",
     )
 }
 
 /// A copy of function `d` named `<d>_<suffix>`: no `pub` API, no native symbol — a new
-/// loft function the program alone calls.
-fn add_copy(data: &mut Data, d: u32, suffix: &str, why: &'static str) -> u32 {
+/// loft function the program alone calls, registered in [`Data::twins`].
+fn add_copy(
+    data: &mut Data,
+    d: u32,
+    assumption: crate::twins::Assumption,
+    suffix: &str,
+    why: &'static str,
+) -> u32 {
     let base = data.def(d).name().to_string();
     let mut name = format!("{base}_{suffix}");
     let mut n = 1;
@@ -824,6 +831,8 @@ fn add_copy(data: &mut Data, d: u32, suffix: &str, why: &'static str) -> u32 {
     def.native = String::new();
     def.synthetic = Some(why);
     data.definitions[t as usize] = def;
+    data.twins
+        .register_ir(d, crate::twins::Assumptions::one(assumption), t);
     t
 }
 
@@ -858,6 +867,7 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
                 add_copy(
                     data,
                     d,
+                    crate::twins::Assumption::InternalEscape,
                     "in",
                     "the internal copy of a pub function (R-Escape)",
                 ),

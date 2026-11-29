@@ -10,6 +10,21 @@ The record companion of [facts.md](facts.md): closed deviation entries and what 
 
 ## Deviations carried by facts.md, @PLN211
 
+### D-fact-3 — CLOSED 2026-11-29 (@PLN211) — each twin kind carries its own key
+- **Violates:** `Fact-Twin` (one key, one registry)
+- **Where:** `src/c/mod.rs` (`INV_BIT` … `VF_BIT`, `NN_MASK`); the bit keys OR'd into a
+  definition number (`DV_BIT`, `src/lower/decode_view.rs`); the IR's `_tuple`, `__given_` and `@st` names
+- **Effect:** a twin under two assumptions is a hand-made combination; the C's mask has eight
+  named bits and 24 parameter bits left, guarded by a compile-time assert.
+- **Removal:** a key of (function, assumptions) and one registry, the existing twins re-keyed
+  with their emission unchanged — designed in `plans/211-rule-phases/design.md` § D-fact-3.
+- **Closed by:** `src/twins.rs` (`TwinKey { of, assume: Assumptions }`, `TwinBody::{Writer, Ir}`,
+  `Twins`): C's raw `u64` bitmask (`INV_BIT` … `VF_BIT`, `DV_BIT`, `RG_BIT`, `NN_MASK`) and
+  `twin_name` replaced by `Cx::twins: RefCell<Twins>` and `c::spell_twin`; unused
+  `lower::decode_view::DV_BIT` removed; `Data::variant_origin` folded into `Data::twins` across
+  `add_variant_fn`, `shared_call`, `value_record` (`_tuple`, `_in`) and `store_text` (`@st`, with
+  `is_store_text_instance` narrowed from `@` to `@st`), proven byte-identical on bytecode and C.
+
 ### D-fact-1 — CLOSED 2026-11-29 (@PLN211) — three callee facts keep their own walk or memo
 - **Violates:** `Fact-One`
 - **Where:** `lower::view_return::callee` (native's `vr_memo`), `opt::ret_adopt::callee_reinits_buffer`,

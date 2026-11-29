@@ -3,7 +3,7 @@
 // @I68 — Native Rust generator: a second compiled target, C
 
 //! `@FR-R-Version` in the C: a held-inputs twin's call in an innermost counted loop takes the
-//! leaf's FAST twin (`f__inv__vf`, [`super::super::VF_BIT`]) where the leaf's precondition
+//! leaf's FAST twin (`f__inv__vf`, [`crate::twins::Assumption::Fast`]) where the leaf's precondition
 //! holds over the whole range of the loop's counter, and the twin as written elsewhere.
 //!
 //! - THE LOOP'S PRELUDE decides a flag `vg<k>` per call site of a leaf: the precondition

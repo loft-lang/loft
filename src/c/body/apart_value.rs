@@ -244,8 +244,9 @@ impl FnWriter<'_> {
             xs.push(as_shape(self.cx, e, shape)?);
         }
         xs.push(dest.to_string());
-        self.cx.request_twin(g, super::super::APV_BIT);
-        let name = super::super::twin_name(self.cx.data, g, super::super::APV_BIT);
+        let key = crate::twins::TwinKey::one(g, crate::twins::Assumption::ApartValue);
+        let name = super::super::spell_twin(self.cx.data, &key);
+        self.cx.request_twin(key);
         crate::rewrite_census::fired("R-Apart", 1);
         self.line(ind, &format!("{name}({});", crate::c::cx_args(&xs)));
         Ok(())
