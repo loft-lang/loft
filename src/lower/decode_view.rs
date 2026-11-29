@@ -39,9 +39,6 @@ use crate::data::{Data, DefType, Type, Value};
 use crate::database::{Parts, Stores};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-/// The bit a `__dv` twin's request carries on its function number in the twin queues.
-pub const DV_BIT: u32 = 1 << 31;
-
 /// The span fields of one view type.
 #[derive(Clone, Debug, Default)]
 pub struct DvType {

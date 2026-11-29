@@ -187,6 +187,11 @@ impl Parser {
         self.data.source = saved_source;
         def.name = name;
         self.data.definitions[nd as usize] = def;
+        self.data.twins.register_ir(
+            d,
+            crate::twins::Assumptions::one(crate::twins::Assumption::StoreText(mask)),
+            nd,
+        );
         let params: HashSet<u16> = self.data.definitions[nd as usize]
             .attributes
             .iter()

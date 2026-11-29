@@ -150,6 +150,9 @@ fn kind_of(c: CType) -> K {
     }
 }
 
+/// Admission bound on `__nn` parameter seeding per call (`@FR-R-NonSentinelParam`).
+const NN_TWIN_PARAMS: usize = 22;
+
 /// One function's body under construction.
 // Its flags are independent per-rewrite facts about one function, not one state to enumerate.
 #[allow(clippy::struct_excessive_bools)]
@@ -212,9 +215,9 @@ pub(crate) struct FnWriter<'a> {
     /// The grown headers the statement being emitted handed to a `__kh` twin, which kept them
     /// current: the refresh after it skips them.
     kh_passed: std::collections::HashSet<String>,
-    /// A `__nn` twin: the parameters its caller's arguments prove (`super::NN_MASK`).
+    /// A `__nn` twin (`Assumption::NonSentinel`): the parameters its caller's arguments prove.
     nn_seed: Vec<u16>,
-    /// A `__rg` twin (`super::RG_BIT`): its integer parameters seeded within `[-L, L]`, the
+    /// A `__rg` twin (`Assumption::Interval`): its integer parameters seeded within `[-L, L]`, the
     /// base of its range facts (`nn_facts`).
     rg_seed: crate::opt::range::Ranges,
     /// `@FR-R-RangedCall`'s guarded copy: the facts the copy being written runs under, which
@@ -307,7 +310,7 @@ pub(crate) struct FnWriter<'a> {
     /// chain operators, and the guard they branch on (`None` in the plain copy of an innermost
     /// loop, where every one is plain).
     plain_chains: Vec<(std::collections::HashSet<usize>, Option<String>)>,
-    /// `@FR-R-Version` — a fast twin's leaf plan (`super::VF_BIT`), and per enclosing loop the
+    /// `@FR-R-Version` — a fast twin's leaf plan (`Assumption::Fast`), and per enclosing loop the
     /// facts of an innermost counted one (`None` for any other loop).
     vf: Option<std::rc::Rc<crate::opt::version::Leaf>>,
     versions: Vec<Option<version::VLoop>>,
@@ -1076,7 +1079,7 @@ impl<'a> FnWriter<'a> {
         )
     }
 
-    /// This is the place twin for `mask` (`twin_name`): each `&` parameter whose bit is set is
+    /// This is the place twin for `mask` (`spell_twin`): each `&` parameter whose bit is set is
     /// a store link — a `loft_ref` to the place — as a `&` local bound to a field is.
     pub(crate) fn places(mut self, mask: u64) -> Self {
         if mask != 0 {
@@ -1101,7 +1104,7 @@ impl<'a> FnWriter<'a> {
 
     /// This is an `__inv` twin (`@FR-R-Inputs`): `frame` is the headers its caller hands it,
     /// valid for the call, since an admitted callee grows no store.
-    /// An `__ap` twin (`super::AP_BIT`, `@FR-R-AppendTwin`): the return buffer is the caller's
+    /// An `__ap` twin (`Assumption::AppendBuf`, `@FR-R-AppendTwin`): the return buffer is the caller's
     /// vector, so none of its clears run and it is minted only where the caller handed none;
     /// the result never adopts the buffer (`@FR-R-RetAdopt` binds the result to it and clears
     /// it — the caller's elements).
@@ -1150,7 +1153,7 @@ impl<'a> FnWriter<'a> {
         self.tr.is_some() || self.ps_lean()
     }
 
-    /// A `__d` twin (`super::DS_BIT`, `@FR-R-Destination`): the return buffer is the caller's
+    /// A `__d` twin (`Assumption::Destination`, `@FR-R-Destination`): the return buffer is the caller's
     /// fresh element, a write to one of its scalar fields is the local the twin answers, and
     /// `return buf` answers those locals as a tuple.  The result never adopts the buffer.
     pub(crate) fn destination(mut self, on: bool) -> Self {
@@ -1161,7 +1164,7 @@ impl<'a> FnWriter<'a> {
         self
     }
 
-    /// A fast twin (`super::VF_BIT`, `@FR-R-Version`): each decided `if` its arm, each proven
+    /// A fast twin (`Assumption::Fast`, `@FR-R-Version`): each decided `if` its arm, each proven
     /// element access at its index, each tested operation plain.
     pub(crate) fn version_fast(mut self, on: bool) -> Result<Self, String> {
         if on {
@@ -1175,7 +1178,7 @@ impl<'a> FnWriter<'a> {
         Ok(self)
     }
 
-    /// A `__nk` twin (`super::NK_BIT`): the body without its keep statement.
+    /// A `__nk` twin (`Assumption::NoKeep`): the body without its keep statement.
     pub(crate) fn nokeep(mut self, on: bool) -> Result<Self, String> {
         if on {
             self.nk_skip = Some(
@@ -1186,7 +1189,7 @@ impl<'a> FnWriter<'a> {
         Ok(self)
     }
 
-    /// A `__kh` twin (`super::KH_BIT`): its caller's header `(*khp)`, in the input frame, is a
+    /// A `__kh` twin (`Assumption::Kept`): its caller's header `(*khp)`, in the input frame, is a
     /// grown header — derived again through the pointer after every growth statement.
     pub(crate) fn kept_growth(mut self, on: bool) -> Self {
         if on {
@@ -1195,14 +1198,13 @@ impl<'a> FnWriter<'a> {
         self
     }
 
-    /// A `__nn` twin (`super::NN_MASK`): its proof seeds the parameters the mask names.
-    pub(crate) fn nn_seed(mut self, mask: u64) -> Self {
-        let bits = (mask & super::NN_MASK) >> super::NN_SHIFT;
-        self.nn_seed = (0..26u16).filter(|i| bits & (1 << i) != 0).collect();
+    /// A `__nn` twin (`Assumption::NonSentinel`): its proof seeds the proven parameters.
+    pub(crate) fn nn_seed(mut self, seed: Vec<u16>) -> Self {
+        self.nn_seed = seed;
         self
     }
 
-    /// A `__rg` twin (`super::RG_BIT`): its range facts start from its parameters' seeds —
+    /// A `__rg` twin (`Assumption::Interval`): its range facts start from its parameters' seeds —
     /// and, for an `__inv` twin (`inv`), its scalar inputs' too, which its call site proved.
     pub(crate) fn ranged(mut self, on: bool, inv: bool) -> Self {
         if on {
@@ -8849,7 +8851,8 @@ impl<'a> FnWriter<'a> {
         }
         // `@FR-R-Header`'s kept-twin clause: a callee handed a vector this body holds a GROWN
         // header for takes that header by pointer and keeps it current; no refresh follows.
-        let mut mask = places;
+        use crate::twins::{Assumption, TwinKey};
+        let mut twin = TwinKey::from_places(d, places);
         let mut version: Option<String> = None;
         // A transient twin takes no other twin's arguments.
         if tr_name.is_none() {
@@ -8860,11 +8863,11 @@ impl<'a> FnWriter<'a> {
             {
                 xs.push(format!("&{h}"));
                 self.kh_passed.insert(h);
-                mask |= super::KH_BIT;
+                twin.insert(Assumption::Kept);
                 crate::rewrite_census::fired("R-Header/kept-twin", 1);
             }
             // `@FR-R-Inputs`: a callee whose every header input this body holds takes them.
-            if mask & super::KH_BIT == 0
+            if !twin.has(Assumption::Kept)
                 && super::native_c(route).is_none()
                 && args.len() < 64
                 && !self.apr_twin_call(d, args)
@@ -8875,75 +8878,74 @@ impl<'a> FnWriter<'a> {
                     version = self.version_flag(args, &inputs);
                 }
                 xs.extend(inputs);
-                mask |= super::INV_BIT;
+                twin.insert(Assumption::Inputs);
             }
-            crate::rewrite_census::fired("R-Inputs", usize::from(mask & super::INV_BIT != 0));
+            crate::rewrite_census::fired("R-Inputs", usize::from(twin.has(Assumption::Inputs)));
             if self.nk_call == Some(d) {
                 self.nk_call = None;
-                mask |= super::NK_BIT;
+                twin.insert(Assumption::NoKeep);
             }
             if self.append_call(d, args) {
-                mask |= super::AP_BIT;
+                twin.insert(Assumption::AppendBuf);
             }
             if self
                 .ds_site
                 .is_some_and(|(c, at)| c == d && at == args.as_ptr() as usize)
             {
                 self.ds_site = None;
-                mask |= super::DS_BIT;
+                twin.insert(Assumption::Destination(0));
                 crate::rewrite_census::fired("R-Destination", 1);
             }
             // `@FR-R-NonSentinelParam`'s twin clause: the parameters this call's arguments prove
             // beyond the program-wide fact go to a `__nn` twin that seeds them.
             if super::native_c(route).is_none()
-                && args.len() <= super::NN_PARAMS
+                && args.len() <= NN_TWIN_PARAMS
                 && !self.apr_twin_call(d, args)
             {
-                let bits = self.nn_twin_bits(d, args);
-                if bits != 0 {
-                    mask |= bits << super::NN_SHIFT;
+                for p in self.nn_twin_params(d, args) {
+                    twin.insert(Assumption::NonSentinel(p));
                 }
             }
             // `@FR-R-RangedCall`: a call whose integer arguments this body proves within
             // `[-L, L]` takes the callee's `__rg` twin, which seeds its parameters there.
             if super::native_c(route).is_none()
                 && !self.apr_twin_call(d, args)
-                && self.ranged_call(d, args, mask & super::INV_BIT != 0)
+                && self.ranged_call(d, args, twin.has(Assumption::Inputs))
             {
-                mask |= super::RG_BIT;
+                twin.insert(Assumption::Interval);
             }
             // `@FR-R-Apart` instance 4: an apart value handed over goes to the callee's `__apr` twin,
             // which takes it as its buffers (`expr` answered them at that argument).
             if self.apr_twin_call(d, args) {
-                mask |= super::APR_BIT;
+                twin.insert(Assumption::Apart);
             }
             // `@FR-R-DecodeView`: a region function called from a twin or a root is its `__dv`
             // twin, with whatever other variant this call takes.
             if self.dv_call(d) {
-                mask |= super::DV_BIT;
+                twin.insert(Assumption::DecodeView);
             }
         }
         let tr_named = tr_name.is_some();
         let name = if let Some(n) = tr_name {
             n
-        } else if mask == 0 {
+        } else if twin.is_plain() {
             name
         } else if super::native_c(route).is_some() || args.len() > 63 {
             return Err(format!("a store place handed to a & parameter of {callee}"));
         } else {
-            cx.request_twin(d, mask);
-            if mask & super::INV_BIT != 0
+            cx.request_twin(twin.clone());
+            if twin.has(Assumption::Inputs)
                 && let Some(calls) = self.loop_calls.last()
             {
                 cx.loop_callees.borrow_mut().extend(calls.iter().copied());
             }
-            super::twin_name(cx.data, d, mask)
+            super::spell_twin(cx.data, &twin)
         };
         // `@FR-R-AppendTwin`'s window clause: a twin that takes its caller's window gets this
         // twin's own where the buffer is one of its window paths, else one opened over the
         // buffer for the call and synced after it.
         let mut fresh = None;
-        if mask & super::AP_BIT != 0
+        if twin.has(Assumption::AppendBuf)
             && let Some(size) = cx.ap_window(d)
         {
             let at = def
@@ -8976,7 +8978,7 @@ impl<'a> FnWriter<'a> {
             }
         }
         // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-        let wr = self.wr_call == Some(args.as_ptr() as usize) && mask == 0 && !tr_named;
+        let wr = self.wr_call == Some(args.as_ptr() as usize) && twin.is_plain() && !tr_named;
         let name = if wr {
             self.wr_call = None;
             cx.work_twin(d).ok_or("no work twin")?
@@ -8985,20 +8987,24 @@ impl<'a> FnWriter<'a> {
         };
         // `@FR-R-Version`'s callee clause: inside a fast twin, a leaf it walked calls that
         // leaf's own fast twin (its decided tests are in this one's precondition).
-        let callee_fast =
-            mask & super::INV_BIT != 0 && self.vf.as_ref().is_some_and(|l| l.callees.contains(&d));
+        let callee_fast = twin.has(Assumption::Inputs)
+            && self.vf.as_ref().is_some_and(|l| l.callees.contains(&d));
         let call = match &version {
             _ if callee_fast => {
-                cx.request_twin(d, mask | super::VF_BIT);
-                let fast = super::twin_name(cx.data, d, mask | super::VF_BIT);
+                let fast_key = twin.with(Assumption::Fast);
+                let fast = super::spell_twin(cx.data, &fast_key);
+                cx.request_twin(fast_key);
                 format!("{fast}({})", super::cx_args(&xs))
             }
             // `@FR-R-Version`: the fast twin where the flag holds, the twin as written elsewhere.
             Some(flag)
-                if mask & super::INV_BIT != 0 && mask & super::AP_BIT == 0 && fresh.is_none() =>
+                if twin.has(Assumption::Inputs)
+                    && !twin.has(Assumption::AppendBuf)
+                    && fresh.is_none() =>
             {
-                cx.request_twin(d, mask | super::VF_BIT);
-                let fast = super::twin_name(cx.data, d, mask | super::VF_BIT);
+                let fast_key = twin.with(Assumption::Fast);
+                let fast = super::spell_twin(cx.data, &fast_key);
+                cx.request_twin(fast_key);
                 let xs = super::cx_args(&xs);
                 if self.versions_hold.contains(flag) {
                     format!("{fast}({xs})")
@@ -9029,15 +9035,15 @@ impl<'a> FnWriter<'a> {
         // through its `__wr` twin, and the call's value is a view of that buffer — what the
         // interpreter's text return is — not a copy of it taken on the way out.
         if ret == CType::Text
-            && mask == 0
+            && twin.is_plain()
             && !tr_named
             && !native
             && !crate::env_once!(std::env::var("LOFT_NO_BUFFER_RETURN").is_ok_and(|v| v != "0"))
             && let Some(p) = cx.answers_work(d, true)
             && xs.get(p).is_some_and(|x| plain_place(x))
-            && let Some(twin) = cx.work_twin(d)
+            && let Some(wt) = cx.work_twin(d)
         {
-            self.line(ind, &format!("{twin}({});", super::cx_args(&xs)));
+            self.line(ind, &format!("{wt}({});", super::cx_args(&xs)));
             crate::rewrite_census::fired("R-BufferReturn", 1);
             if call_site_buffer(&args[p])
                 && let Some(w) = xs[p].strip_prefix('&')
@@ -9057,18 +9063,18 @@ impl<'a> FnWriter<'a> {
         })
     }
 
-    /// `@FR-R-NonSentinelParam`'s twin clause: the bit set of `d`'s parameters this call's
+    /// `@FR-R-NonSentinelParam`'s twin clause: the parameter positions of `d` this call's
     /// arguments prove non-sentinel — under this function's own facts, a `__nn` twin's seed
     /// included — that the program-wide fact does not.  Only for a callee where the seed can
     /// buy a plain operator: one that divides or takes a remainder by a literal, itself or in a
-    /// function it calls directly.  0 under `LOFT_NO_NN_TWINS=1`.
-    fn nn_twin_bits(&mut self, d: u32, args: &[Value]) -> u64 {
+    /// function it calls directly.  Empty under `LOFT_NO_NN_TWINS=1`.
+    fn nn_twin_params(&mut self, d: u32, args: &[Value]) -> Vec<u16> {
         if crate::env_once!(std::env::var("LOFT_NO_NN_TWINS").is_ok_and(|v| v != "0")) {
-            return 0;
+            return Vec::new();
         }
         let data = self.cx.data;
         let Some(cand) = crate::opt::non_sentinel::candidate_params(data, d) else {
-            return 0;
+            return Vec::new();
         };
         let divides = |f: u32| {
             let mut hit = false;
@@ -9098,23 +9104,24 @@ impl<'a> FnWriter<'a> {
             hit
         };
         if !worth {
-            return 0;
+            return Vec::new();
         }
         let global = crate::opt::non_sentinel::proven_param_flags(data, d).unwrap_or_default();
         let facts = self.nn_facts();
-        let mut bits = 0u64;
-        for (i, a) in args.iter().enumerate().take(super::NN_PARAMS) {
+        let mut proven = Vec::new();
+        for (i, a) in args.iter().enumerate().take(NN_TWIN_PARAMS) {
             if cand.get(i).copied().unwrap_or(false)
                 && !global.get(i).copied().unwrap_or(false)
                 && crate::opt::non_sentinel::non_sentinel(data, &facts.0, a)
+                && let Ok(idx) = u16::try_from(i)
             {
-                bits |= 1 << i;
+                proven.push(idx);
             }
         }
-        if bits != 0 {
+        if !proven.is_empty() {
             crate::rewrite_census::fired("R-NonSentinelParam/twin", 1);
         }
-        bits
+        proven
     }
 
     /// The grown header (with its base) an enclosing frame holds for the vector argument of
@@ -9296,7 +9303,7 @@ impl<'a> FnWriter<'a> {
         let mut xs = vec![String::new(); shapes.len()];
         let mut values = Vec::new();
         // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) —
-        // the last reaches each function through its place twin (`twin_name`).
+        // the last reaches each function through its place twin (`spell_twin`).
         let mut modes = Vec::with_capacity(shapes.len());
         for (i, (c, link)) in sig_params.iter().enumerate() {
             if *link {
