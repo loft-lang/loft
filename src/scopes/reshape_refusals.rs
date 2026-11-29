@@ -130,14 +130,45 @@ fn arg_references_element_in(
                 continue;
             }
             resolved = true;
-            if let Value::Call(d, cargs) = rhs.unspan()
-                && matches!(data.def(*d).name(), "OpVarRef" | "OpCreateStack")
-                && let Some(Value::Var(next)) = cargs.first().map(Value::unspan)
-                && matches!(function.tp(*next).base(), Type::RefVar(_))
-                && seen.len() < 8
-                && seen.insert(*next)
+            let forwarded = match rhs.unspan() {
+                Value::Var(next) => Some(*next),
+                Value::Call(d, cargs)
+                    if matches!(data.def(*d).name(), "OpVarRef" | "OpCreateStack") =>
+                {
+                    match cargs.first().map(Value::unspan) {
+                        Some(Value::Var(next)) => Some(*next),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(next) = forwarded {
+                enqueue_borrowed_var(next, place, function, &mut queue, &mut seen, &mut resolved);
+                continue;
+            }
+            if let Value::Call(d_nr, cargs) = rhs.unspan()
+                && (*d_nr as usize) < data.definitions.len()
+                && !data.def(*d_nr).returned_ref
+                && !data.def(*d_nr).name().starts_with("Op")
             {
-                queue.push(*next);
+                trace_plain_call_borrow(
+                    *d_nr,
+                    cargs,
+                    place,
+                    function,
+                    data,
+                    &mut queue,
+                    &mut seen,
+                    &mut names,
+                    &mut resolved,
+                );
+                continue;
+            }
+            if let Value::Var(w) = rhs.tail().unspan()
+                && function.is_compiler_generated(*w)
+                && !function.tp(*w).depend().contains(&place.0)
+                && !matches!(function.tp(*w).base(), Type::RefVar(_))
+            {
                 continue;
             }
             if names_element_in(rhs, place, function, data) {
@@ -148,6 +179,112 @@ fn arg_references_element_in(
         }
     }
     names || !resolved
+}
+
+/// `@FR-B-Ref-Reshape` — queue `next` for `Set`-tracing when its static type can reach `place.0`
+/// (either a `RefVar` link or a local carrying `place.0` in `depend()`).  Passing `place.0` itself
+/// or exceeding the cycle/depth cap sets `resolved = false` so refusing remains the fallback.
+fn enqueue_borrowed_var(
+    next: u16,
+    place: ParamPlace,
+    function: &Function,
+    queue: &mut Vec<u16>,
+    seen: &mut HashSet<u16>,
+    resolved: &mut bool,
+) {
+    if next == place.0 {
+        *resolved = false;
+        return;
+    }
+    if !matches!(function.tp(next).base(), Type::RefVar(_))
+        && !function.tp(next).depend().contains(&place.0)
+    {
+        return;
+    }
+    if seen.contains(&next) {
+        return;
+    }
+    if seen.len() < 16 {
+        seen.insert(next);
+        queue.push(next);
+    } else {
+        *resolved = false;
+    }
+}
+
+/// `@FR-B-Ref-Reshape` — trace a plain (non-`-> &T`, non-`Op*`) call's borrowed arguments via
+/// `Definition::returned().depend()`: a call whose return borrows only parameter `0` (`d.code[0]!`)
+/// cannot alias a sibling vector passed at parameter `3` (`d.variables`), while any unresolvable or
+/// depth-0 root-record argument sets `resolved = false` so refusing stays conservative.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads the worklist and verdicts of arg_references_element_in"
+)]
+fn trace_plain_call_borrow(
+    d_nr: u32,
+    cargs: &[Value],
+    place: ParamPlace,
+    function: &Function,
+    data: &Data,
+    queue: &mut Vec<u16>,
+    seen: &mut HashSet<u16>,
+    names: &mut bool,
+    resolved: &mut bool,
+) {
+    let cdef = data.def(d_nr);
+    let attrs = cdef.attributes();
+    for raw in cdef.returned().depend() {
+        let crate::data::DepEntry::Attr(dep) = crate::data::DepEntry::decode(raw) else {
+            continue;
+        };
+        if dep == u16::MAX {
+            continue;
+        }
+        let idx = usize::from(dep);
+        if attrs.get(idx).is_some_and(|a| a.hidden) {
+            continue;
+        }
+        let Some(carg) = cargs.get(idx) else {
+            *resolved = false;
+            continue;
+        };
+        if let Value::Var(next) = arg_target(carg, data) {
+            let mut lifted_sets = false;
+            carg.walk(&mut |n| {
+                if let Value::Set(ls, lrhs) = n
+                    && *ls == *next
+                {
+                    lifted_sets = true;
+                    if names_element_in(lrhs, place, function, data) {
+                        *names = true;
+                    } else {
+                        let places = value_view_places_depth(lrhs, data, function);
+                        if places.is_empty()
+                            || places
+                                .iter()
+                                .any(|(p, elems)| p.0 == place.0 && *elems == 0)
+                        {
+                            *resolved = false;
+                        }
+                    }
+                }
+            });
+            if !lifted_sets {
+                enqueue_borrowed_var(*next, place, function, queue, seen, resolved);
+            }
+        } else if names_element_in(carg, place, function, data) {
+            *names = true;
+        } else {
+            let places = value_view_places_depth(carg, data, function);
+            if places.is_empty()
+                || places
+                    .iter()
+                    .any(|(p, elems)| p.0 == place.0 && *elems == 0)
+            {
+                *resolved = false;
+            }
+        }
+    }
 }
 
 /// Does `value` name an ELEMENT inside `place` — a read that crossed an element of the

@@ -4470,6 +4470,49 @@ fn b_ref_reshape_call_site_growth_of_a_sibling_field_compiles() {
     .result(Value::Int(100));
 }
 
+/// `@FR-B-Ref-Reshape` — a local bound through a borrowing call on a SIBLING field (`d.code[0]!`)
+/// does not alias a vector grown in another field (`d.variables`), even when the callee's body
+/// walks elements of its parameter across nested calls (`selfhost/src/scope.loft:60`).
+#[test]
+fn b_ref_reshape_call_site_borrowed_call_on_sibling_field_compiles() {
+    code!(
+        "struct Block { operators: vector<Node> } \
+         enum Node { NdNull, NdBlock { block: vector<Block> }, NdSet { inner: Node } } \
+         struct Variable { name: text } \
+         struct Function { name: text, variables: vector<Variable> } \
+         struct Definition { code: vector<Node>, variables: Function } \
+         struct Bundle { definitions: vector<Definition> } \
+         fn number(x: Node) -> Node { x } \
+         fn sweep_block(bl: Block, f: Function) -> Block { \
+           f.variables += [Variable { name: \"tmp\" }]; \
+           out: vector<Node> = []; \
+           for op in bl.operators { out += [sweep_node(op, f)]; } \
+           bl.operators = out; bl \
+         } \
+         fn sweep_node(n: Node, f: Function) -> Node { \
+           match n { \
+             NdBlock { block } => NdBlock { block: [sweep_block(block[0], f)] }, \
+             NdSet { inner } => NdSet { inner: sweep_node(inner, f) }, \
+             _ => n \
+           } \
+         } \
+         fn check() -> integer { \
+           b = Bundle { definitions: [Definition { \
+             code: [NdBlock { block: [Block { operators: [NdNull] }] }], \
+             variables: Function { name: \"g\", variables: [] } \
+           }] }; \
+           for d in b.definitions { \
+             code = number(d.code[0]!); \
+             code = sweep_node(code, d.variables); \
+             if !(code is NdBlock) { return 0; } \
+           } \
+           len(b.definitions[0].variables.variables) \
+         }"
+    )
+    .expr("check()")
+    .result(Value::Int(1));
+}
+
 /// loft#1554 — …nor a callee that disturbs a DIFFERENT container parameter than the one the
 /// element lives in…
 #[test]

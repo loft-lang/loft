@@ -4281,10 +4281,10 @@ pub(crate) fn collect_callee_param_projections(
     code: &Value,
     param_var: u16,
     nullable_reads: bool,
-    depth: u8,
+    call_depth: u8,
     out: &mut Vec<(u32, u8, Option<(u32, i32)>, u32)>,
 ) {
-    if depth > 8 {
+    if call_depth > 8 {
         return;
     }
     let mut env: Vec<(u16, &Value)> = Vec::new();
@@ -4301,12 +4301,30 @@ pub(crate) fn collect_callee_param_projections(
             .find(|o| !matches!(o.unspan(), Value::Line(_)))
             && !matches!(tail.unspan(), Value::Return(_))
         {
-            collect_leaf_param_proj(data, tail, param_var, nullable_reads, &env, depth, out);
+            collect_leaf_param_proj(
+                data,
+                tail,
+                param_var,
+                nullable_reads,
+                &env,
+                call_depth,
+                0,
+                out,
+            );
         }
     }
     code.walk(&mut |n| {
         if let Value::Return(inner) = n.unspan() {
-            collect_leaf_param_proj(data, inner, param_var, nullable_reads, &env, depth, out);
+            collect_leaf_param_proj(
+                data,
+                inner,
+                param_var,
+                nullable_reads,
+                &env,
+                call_depth,
+                0,
+                out,
+            );
         }
     });
 }
@@ -4315,23 +4333,46 @@ pub(crate) fn collect_callee_param_projections(
     clippy::too_many_lines,
     reason = "recursively collects callee return projections across branches and blocks"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps inter-frame call_depth separate from intra-frame AST wrapper step"
+)]
 fn collect_leaf_param_proj<'a>(
     data: &Data,
     val: &'a Value,
     param_var: u16,
     nullable_reads: bool,
     env: &[(u16, &'a Value)],
-    depth: u8,
+    call_depth: u8,
+    step: u8,
     out: &mut Vec<(u32, u8, Option<(u32, i32)>, u32)>,
 ) {
-    if depth > 12 {
+    if step > 12 {
         return;
     }
     match val.unspan() {
         Value::Null => {}
         Value::If(_, t, e) => {
-            collect_leaf_param_proj(data, t, param_var, nullable_reads, env, depth + 1, out);
-            collect_leaf_param_proj(data, e, param_var, nullable_reads, env, depth + 1, out);
+            collect_leaf_param_proj(
+                data,
+                t,
+                param_var,
+                nullable_reads,
+                env,
+                call_depth,
+                step + 1,
+                out,
+            );
+            collect_leaf_param_proj(
+                data,
+                e,
+                param_var,
+                nullable_reads,
+                env,
+                call_depth,
+                step + 1,
+                out,
+            );
         }
         Value::Block(bl) => {
             let mut inner_env = env.to_vec();
@@ -4352,7 +4393,8 @@ fn collect_leaf_param_proj<'a>(
                     param_var,
                     nullable_reads,
                     &inner_env,
-                    depth + 1,
+                    call_depth,
+                    step + 1,
                     out,
                 );
             }
@@ -4375,7 +4417,8 @@ fn collect_leaf_param_proj<'a>(
                     param_var,
                     nullable_reads,
                     &inner_env,
-                    depth + 1,
+                    call_depth,
+                    step + 1,
                     out,
                 );
             }
@@ -4384,14 +4427,23 @@ fn collect_leaf_param_proj<'a>(
             if *v == param_var {
                 out.push((ANY_FIELD, 0, None, ANY_FIELD));
             } else if let Some((_, rhs)) = env.iter().rev().find(|(x, _)| x == v) {
-                collect_leaf_param_proj(data, rhs, param_var, nullable_reads, env, depth + 1, out);
+                collect_leaf_param_proj(
+                    data,
+                    rhs,
+                    param_var,
+                    nullable_reads,
+                    env,
+                    call_depth,
+                    step + 1,
+                    out,
+                );
             }
         }
         other => {
-            // Handle `OpGetStackRef(OpVarRef(p), 0)` / `OpVarRef(p)` (`&` parameter forward).
+            // Handle `OpGetStackRef(OpVarRef(p), 0)` / `OpVarRef(p)` (`&` parameter or `_plink` forward).
             if let Value::Call(d, args) = other {
                 let nm = data.def(*d).name();
-                if nm == "OpVarRef"
+                if matches!(nm, "OpVarRef" | "OpGetStackRef" | "OpGetSlotRef")
                     && let Some(first) = args.first()
                 {
                     collect_leaf_param_proj(
@@ -4400,28 +4452,21 @@ fn collect_leaf_param_proj<'a>(
                         param_var,
                         nullable_reads,
                         env,
-                        depth + 1,
+                        call_depth,
+                        step + 1,
                         out,
                     );
                     return;
                 }
-                if (nm == "OpGetStackRef" || nm == "OpGetSlotRef")
-                    && let Some(Value::Call(vd, vargs)) = args.first().map(Value::unspan)
-                    && data.def(*vd).name() == "OpVarRef"
-                    && matches!(vargs.first().map(Value::unspan), Some(Value::Var(v)) if *v == param_var)
-                {
-                    out.push((ANY_FIELD, 0, None, ANY_FIELD));
-                    return;
-                }
             }
             if let Some((c, f, el, idx, nr)) =
-                projection_walk_depth(data, other, nullable_reads, depth + 1)
+                projection_walk_depth(data, other, nullable_reads, call_depth + 1)
             {
                 if c == param_var {
                     out.push((f, el, idx, nr));
                 } else if let Some((_, rhs)) = env.iter().rev().find(|(x, _)| *x == c)
                     && let Some((bc, bf, bel, bidx, bnr)) =
-                        projection_walk_depth(data, rhs, nullable_reads, depth + 1)
+                        projection_walk_depth(data, rhs, nullable_reads, call_depth + 1)
                     && bc == param_var
                 {
                     let tf = if bel > 0 {

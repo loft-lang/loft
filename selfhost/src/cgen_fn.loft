@@ -433,13 +433,16 @@ fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     }
   }
   if name == "OpGetStackRef" && len(args) == 2 {
-    if args[0] is NdCall { def_nr: vd, args: vargs } {
-      if own::def_name(x.b, vd) == "OpVarRef" && len(vargs) == 1 {
-        lv = loop_shape::var_of(loop_shape::unspan(vargs[0]));
-        if lv >= 0 && (w.links[lv] ?? false) {
-          return E { code: "(*{w.raw[lv]!})", kind: K_REF };
+    match args[0] {
+      NdCall { def_nr: vd, args: vargs } => {
+        if own::def_name(x.b, vd) == "OpVarRef" && len(vargs) == 1 {
+          lv = loop_shape::var_of(loop_shape::unspan(vargs[0]));
+          if lv >= 0 && (w.links[lv] ?? false) {
+            return E { code: "(*{w.raw[lv]!})", kind: K_REF };
+          }
         }
-      }
+      },
+      _ => {}
     }
   }
   for a in args {
