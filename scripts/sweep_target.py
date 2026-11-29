@@ -65,7 +65,7 @@ def acquire_cargo_locks(target_dir: pathlib.Path) -> list[object] | None:
             candidates.append(p)
     for lock_path in candidates:
         try:
-            fh = open(lock_path, "a+b")
+            fh = open(lock_path, "ab")
         except OSError:
             for held in locks:
                 held.close()
@@ -500,7 +500,7 @@ def self_test() -> int:
 
         # 3. Held `.cargo-lock` skips checkout with exit code 3
         if fcntl is not None:
-            with open(co / "target" / "debug" / ".cargo-lock", "a+b") as held:
+            with open(co / "target" / "debug" / ".cargo-lock", "ab") as held:
                 fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 rc_locked, _, _ = sweep_checkout(co, days=3, idle_hours=24, inc_days=1, max_gb=95, dry_run=False, now=now)
                 assert rc_locked == 3, f"expected rc=3 when lock held, got {rc_locked}"

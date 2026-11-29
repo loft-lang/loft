@@ -119,6 +119,7 @@ scripts/suite_curate.py	--help
 scripts/suite_pin.py	--help
 scripts/sweep_ignored.sh	--help
 scripts/sweep_scratch.sh	--help
+scripts/sweep_target.py	--help
 scripts/tanmatsu_log.py	--help
 scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
