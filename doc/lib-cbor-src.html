@@ -23,23 +23,24 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>cbor source</h1>
 <article>
-<p><a href="lib-cbor.html">← cbor</a> · <a href="lib-cbor-api.html">API reference</a> · version 0.1.14</p>
-<p class="lib-legend">3 file(s), 570 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-cbor.html">← cbor</a> · <a href="lib-cbor-api.html">API reference</a> · version 0.1.15</p>
+<p class="lib-legend">3 file(s), 611 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>CborValue</code> <span class="search-kind">enum</span></td><td><a href="#src-cbor-loft-L26">26</a></td><td><a href="#tests-worked-examples-loft-L58">CBR-002</a></td><td><a href="#src-cbor-loft-L32">32</a> <a href="#src-cbor-loft-L38">38</a> <a href="#src-cbor-loft-L39">39</a> <a href="#src-cbor-loft-L156">156</a> <a href="#src-cbor-loft-L192">192</a> <a href="#src-cbor-loft-L267">267</a> … (7 total)</td></tr>
-<tr><td><code>CborEntry</code> <span class="search-kind">struct</span></td><td><a href="#src-cbor-loft-L37">37</a></td><td>—</td><td><a href="#src-cbor-loft-L33">33</a> <a href="#src-cbor-loft-L107">107</a> <a href="#src-cbor-loft-L281">281</a> <a href="#src-cbor-loft-L291">291</a> <a href="#tests-cbor-loft-L48">48</a> <a href="#tests-cbor-loft-L49">49</a> … (25 total)</td></tr>
-<tr><td><code>key</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L38">38</a></td><td>—</td><td><a href="#src-cbor-loft-L115">115</a> <a href="#src-cbor-loft-L291">291</a> <a href="#tests-cbor-loft-L48">48</a> <a href="#tests-cbor-loft-L49">49</a> <a href="#tests-cbor-loft-L55">55</a> <a href="#tests-cbor-loft-L56">56</a> … (24 total)</td></tr>
-<tr><td><code>value</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L39">39</a></td><td>—</td><td><a href="#src-cbor-loft-L28">28</a> <a href="#src-cbor-loft-L29">29</a> <a href="#src-cbor-loft-L30">30</a> <a href="#src-cbor-loft-L31">31</a> <a href="#src-cbor-loft-L140">140</a> <a href="#src-cbor-loft-L159">159</a> … (87 total)</td></tr>
-<tr><td><code>encode</code> <span class="search-kind">fn</span></td><td><a href="#src-cbor-loft-L156">156</a></td><td><a href="#tests-worked-examples-loft-L112">CBR-004</a></td><td><a href="#src-cbor-loft-L115">115</a> <a href="#src-cbor-loft-L140">140</a> <a href="#src-cbor-loft-L178">178</a> <a href="#tests-cbor-loft-L14">14</a> <a href="#tests-cbor-loft-L16">16</a> <a href="#tests-cbor-loft-L21">21</a> … (33 total)</td></tr>
-<tr><td><code>Decoded</code> <span class="search-kind">struct</span></td><td><a href="#src-cbor-loft-L191">191</a></td><td>—</td><td><a href="#src-cbor-loft-L207">207</a> <a href="#src-cbor-loft-L209">209</a> <a href="#src-cbor-loft-L247">247</a> <a href="#src-cbor-loft-L249">249</a> <a href="#src-cbor-loft-L250">250</a> <a href="#src-cbor-loft-L258">258</a> … (21 total)</td></tr>
-<tr><td><code>value</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L192">192</a></td><td>—</td><td><a href="#src-cbor-loft-L28">28</a> <a href="#src-cbor-loft-L29">29</a> <a href="#src-cbor-loft-L30">30</a> <a href="#src-cbor-loft-L31">31</a> <a href="#src-cbor-loft-L39">39</a> <a href="#src-cbor-loft-L140">140</a> … (87 total)</td></tr>
-<tr><td><code>next</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L193">193</a></td><td>—</td><td><a href="#src-cbor-loft-L209">209</a> <a href="#src-cbor-loft-L247">247</a> <a href="#src-cbor-loft-L249">249</a> <a href="#src-cbor-loft-L250">250</a> <a href="#src-cbor-loft-L258">258</a> <a href="#src-cbor-loft-L259">259</a> … (23 total)</td></tr>
-<tr><td><code>ok</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L194">194</a></td><td>—</td><td><a href="#src-cbor-loft-L209">209</a> <a href="#src-cbor-loft-L247">247</a> <a href="#src-cbor-loft-L249">249</a> <a href="#src-cbor-loft-L250">250</a> <a href="#src-cbor-loft-L258">258</a> <a href="#src-cbor-loft-L259">259</a> … (39 total)</td></tr>
-<tr><td><code>MAX_DEPTH</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L201">201</a></td><td>—</td><td><a href="#src-cbor-loft-L209">209</a> <a href="#tests-cbor-loft-L102">102</a> <a href="#tests-cbor-loft-L103">103</a></td></tr>
-<tr><td><code>decode</code> <span class="search-kind">fn</span></td><td><a href="#src-cbor-loft-L313">313</a></td><td><a href="#tests-worked-examples-loft-L112">CBR-004</a></td><td><a href="#tests-cbor-loft-L14">14</a> <a href="#tests-cbor-loft-L86">86</a> <a href="#tests-cbor-loft-L87">87</a> <a href="#tests-cbor-loft-L88">88</a> <a href="#tests-cbor-loft-L95">95</a> <a href="#tests-cbor-loft-L98">98</a> … (16 total)</td></tr>
+<tr><td><code>CborValue</code> <span class="search-kind">enum</span></td><td><a href="#src-cbor-loft-L26">26</a></td><td><a href="#tests-worked-examples-loft-L58">CBR-002</a></td><td><a href="#src-cbor-loft-L32">32</a> <a href="#src-cbor-loft-L38">38</a> <a href="#src-cbor-loft-L39">39</a> <a href="#src-cbor-loft-L145">145</a> <a href="#src-cbor-loft-L180">180</a> <a href="#src-cbor-loft-L255">255</a> … (11 total)</td></tr>
+<tr><td><code>CborEntry</code> <span class="search-kind">struct</span></td><td><a href="#src-cbor-loft-L37">37</a></td><td>—</td><td><a href="#src-cbor-loft-L33">33</a> <a href="#src-cbor-loft-L99">99</a> <a href="#src-cbor-loft-L269">269</a> <a href="#src-cbor-loft-L279">279</a> <a href="#src-cbor-loft-L309">309</a> <a href="#tests-cbor-loft-L48">48</a> … (34 total)</td></tr>
+<tr><td><code>key</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L38">38</a></td><td>—</td><td><a href="#src-cbor-loft-L107">107</a> <a href="#src-cbor-loft-L279">279</a> <a href="#src-cbor-loft-L309">309</a> <a href="#src-cbor-loft-L311">311</a> <a href="#src-cbor-loft-L313">313</a> <a href="#src-cbor-loft-L325">325</a> … (38 total)</td></tr>
+<tr><td><code>value</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L39">39</a></td><td>—</td><td><a href="#src-cbor-loft-L28">28</a> <a href="#src-cbor-loft-L29">29</a> <a href="#src-cbor-loft-L30">30</a> <a href="#src-cbor-loft-L31">31</a> <a href="#src-cbor-loft-L131">131</a> <a href="#src-cbor-loft-L148">148</a> … (101 total)</td></tr>
+<tr><td><code>encode</code> <span class="search-kind">fn</span></td><td><a href="#src-cbor-loft-L145">145</a></td><td><a href="#tests-worked-examples-loft-L112">CBR-004</a></td><td><a href="#src-cbor-loft-L107">107</a> <a href="#src-cbor-loft-L131">131</a> <a href="#src-cbor-loft-L166">166</a> <a href="#tests-cbor-loft-L14">14</a> <a href="#tests-cbor-loft-L16">16</a> <a href="#tests-cbor-loft-L21">21</a> … (34 total)</td></tr>
+<tr><td><code>Decoded</code> <span class="search-kind">struct</span></td><td><a href="#src-cbor-loft-L179">179</a></td><td>—</td><td><a href="#src-cbor-loft-L195">195</a> <a href="#src-cbor-loft-L197">197</a> <a href="#src-cbor-loft-L235">235</a> <a href="#src-cbor-loft-L237">237</a> <a href="#src-cbor-loft-L238">238</a> <a href="#src-cbor-loft-L246">246</a> … (21 total)</td></tr>
+<tr><td><code>value</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L180">180</a></td><td>—</td><td><a href="#src-cbor-loft-L28">28</a> <a href="#src-cbor-loft-L29">29</a> <a href="#src-cbor-loft-L30">30</a> <a href="#src-cbor-loft-L31">31</a> <a href="#src-cbor-loft-L39">39</a> <a href="#src-cbor-loft-L131">131</a> … (101 total)</td></tr>
+<tr><td><code>next</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L181">181</a></td><td>—</td><td><a href="#src-cbor-loft-L197">197</a> <a href="#src-cbor-loft-L235">235</a> <a href="#src-cbor-loft-L237">237</a> <a href="#src-cbor-loft-L238">238</a> <a href="#src-cbor-loft-L246">246</a> <a href="#src-cbor-loft-L247">247</a> … (23 total)</td></tr>
+<tr><td><code>ok</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L182">182</a></td><td>—</td><td><a href="#src-cbor-loft-L197">197</a> <a href="#src-cbor-loft-L235">235</a> <a href="#src-cbor-loft-L237">237</a> <a href="#src-cbor-loft-L238">238</a> <a href="#src-cbor-loft-L246">246</a> <a href="#src-cbor-loft-L247">247</a> … (42 total)</td></tr>
+<tr><td><code>MAX_DEPTH</code> <span class="search-kind">const</span></td><td><a href="#src-cbor-loft-L189">189</a></td><td>—</td><td><a href="#src-cbor-loft-L197">197</a> <a href="#tests-cbor-loft-L102">102</a> <a href="#tests-cbor-loft-L103">103</a></td></tr>
+<tr><td><code>decode</code> <span class="search-kind">fn</span></td><td><a href="#src-cbor-loft-L301">301</a></td><td><a href="#tests-worked-examples-loft-L112">CBR-004</a></td><td><a href="#tests-cbor-loft-L14">14</a> <a href="#tests-cbor-loft-L86">86</a> <a href="#tests-cbor-loft-L87">87</a> <a href="#tests-cbor-loft-L88">88</a> <a href="#tests-cbor-loft-L95">95</a> <a href="#tests-cbor-loft-L98">98</a> … (17 total)</td></tr>
+<tr><td><code>get</code> <span class="search-kind">fn</span></td><td><a href="#src-cbor-loft-L325">325</a></td><td>—</td><td><a href="#tests-cbor-loft-L127">127</a> <a href="#tests-cbor-loft-L128">128</a> <a href="#tests-cbor-loft-L129">129</a> <a href="#tests-cbor-loft-L130">130</a> <a href="#tests-cbor-loft-L131">131</a> <a href="#tests-cbor-loft-L132">132</a> … (8 total)</td></tr>
 </table>
 <h2 id="src-cbor-loft">src/cbor.loft</h2>
 <pre class="src"><code><span id="src-cbor-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -122,245 +123,257 @@
 <span id="src-cbor-loft-L78"><span class="cm">// Bytewise lexicographic less-than (RFC 8949 §4.2.1 canonical map-key order)</span></span>
 <span id="src-cbor-loft-L79"><span class="cm">// between two keys held as slices [oa,oa+la) and [ob,ob+lb) of the shared flat</span></span>
 <span id="src-cbor-loft-L80"><span class="cm">// buffer `kb`: at the first differing byte the smaller byte wins, and a proper</span></span>
-<span id="src-cbor-loft-L81"><span class="cm">// prefix sorts before the longer string. Slice form (no materialised vectors), so</span></span>
-<span id="src-cbor-loft-L82"><span class="cm">// the ranking loop compares precomputed key bytes without allocating.</span></span>
-<span id="src-cbor-loft-L83"><span class="kw">fn</span> <span class="fn-call">key_lt</span>(kb: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;, oa: <span class="ty"><a href="stdlib-types.html">integer</a></span>, la: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ob: <span class="ty"><a href="stdlib-types.html">integer</a></span>, lb: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-cbor-loft-L84">  m = <span class="kw">if</span> la &lt; lb { la } <span class="kw">else</span> { lb };</span>
-<span id="src-cbor-loft-L85">  <span class="kw">for</span> t <span class="kw">in</span> <span class="nm">0..</span>m {</span>
-<span id="src-cbor-loft-L86">    ca = kb[oa + t] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L87">    cb = kb[ob + t] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L88">    <span class="kw">if</span> ca != cb { <span class="kw">return</span> ca &lt; cb; }</span>
-<span id="src-cbor-loft-L89">  }</span>
-<span id="src-cbor-loft-L90">  <span class="kw">return</span> la &lt; lb;</span>
-<span id="src-cbor-loft-L91">}</span>
-<span id="src-cbor-loft-L92"></span>
-<span id="src-cbor-loft-L93"><span class="cm">// Encode a map with its entries in canonical key order: keys compared by their</span></span>
-<span id="src-cbor-loft-L94"><span class="cm">// deterministic encodings, bytewise (RFC 8949 §4.2.1).  Emits each entry at the</span></span>
-<span id="src-cbor-loft-L95"><span class="cm">// position equal to its key's RANK (how many keys sort before it) — a formulation</span></span>
-<span id="src-cbor-loft-L96"><span class="cm">// that uses only append + read (no marker array, no vector element assignment,</span></span>
-<span id="src-cbor-loft-L97"><span class="cm">// no nested vectors), so it codegens identically on the interpreter and --native.</span></span>
-<span id="src-cbor-loft-L98"><span class="cm">//</span></span>
-<span id="src-cbor-loft-L99"><span class="cm">// O(n^2): each key is encoded ONCE into a flat buffer (`keybuf` + offset/length</span></span>
-<span id="src-cbor-loft-L100"><span class="cm">// tables), then ranks are computed by comparing those precomputed bytes in place.</span></span>
-<span id="src-cbor-loft-L101"><span class="cm">// The earlier form re-encoded every key inside a triple loop (O(n^3) key-encodings)</span></span>
-<span id="src-cbor-loft-L102"><span class="cm">// — fine for a 3-field record, but a directory / oplog-snapshot map with hundreds</span></span>
-<span id="src-cbor-loft-L103"><span class="cm">// of entries hit a wall (measured 100 entries 4 ms, 200 entries 33 ms). Ties are</span></span>
-<span id="src-cbor-loft-L104"><span class="cm">// broken by original index so the rank is a strict total order (a well-formed</span></span>
-<span id="src-cbor-loft-L105"><span class="cm">// canonical map has distinct keys; this just keeps a malformed one deterministic</span></span>
-<span id="src-cbor-loft-L106"><span class="cm">// instead of dropping or duplicating an entry).</span></span>
-<span id="src-cbor-loft-L107"><span class="kw">fn</span> <span class="fn-call">encode_map</span>(entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
-<span id="src-cbor-loft-L108">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(entries);</span>
-<span id="src-cbor-loft-L109">  buf = <span class="fn-call">head</span>(<span class="nm">5</span>, n);</span>
-<span id="src-cbor-loft-L110">  <span class="cm">// 1) encode each key exactly once into a shared flat buffer + offset/length tables</span></span>
-<span id="src-cbor-loft-L111">  keybuf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; = [];</span>
-<span id="src-cbor-loft-L112">  koff: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-cbor-loft-L113">  klen: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-cbor-loft-L114">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-cbor-loft-L115">    k = <span class="fn-call">encode</span>(entries[i].key);</span>
-<span id="src-cbor-loft-L116">    koff += [ <span class="bi"><a href="stdlib-text.html">len</a></span>(keybuf) ];</span>
-<span id="src-cbor-loft-L117">    klen += [ <span class="bi"><a href="stdlib-text.html">len</a></span>(k) ];</span>
-<span id="src-cbor-loft-L118">    keybuf += k;</span>
-<span id="src-cbor-loft-L119">  }</span>
-<span id="src-cbor-loft-L120">  <span class="cm">// 2) rank[i] = how many keys sort strictly before key i (index breaks ties)</span></span>
-<span id="src-cbor-loft-L121">  ranks: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-cbor-loft-L122">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-cbor-loft-L123">    oi = koff[i] ?? <span class="nm">0</span>; li = klen[i] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L124">    r = <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L125">    <span class="kw">for</span> j <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-cbor-loft-L126">      <span class="kw">if</span> j != i {</span>
-<span id="src-cbor-loft-L127">        oj = koff[j] ?? <span class="nm">0</span>; lj = klen[j] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L128">        <span class="kw">if</span> <span class="fn-call">key_lt</span>(keybuf, oj, lj, oi, li) { r = r + <span class="nm">1</span>; }</span>
-<span id="src-cbor-loft-L129">        <span class="kw">else</span> <span class="kw">if</span> (j &lt; i) &amp;&amp; !<span class="fn-call">key_lt</span>(keybuf, oi, li, oj, lj) { r = r + <span class="nm">1</span>; }  <span class="cm">// equal keys: lower index first</span></span>
-<span id="src-cbor-loft-L130">      }</span>
-<span id="src-cbor-loft-L131">    }</span>
-<span id="src-cbor-loft-L132">    ranks += [ r ];</span>
-<span id="src-cbor-loft-L133">  }</span>
-<span id="src-cbor-loft-L134">  <span class="cm">// 3) emit entries in ascending rank (append-only; key bytes reused from keybuf)</span></span>
-<span id="src-cbor-loft-L135">  <span class="kw">for</span> target <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-cbor-loft-L136">    <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
-<span id="src-cbor-loft-L137">      <span class="kw">if</span> (ranks[i] ?? <span class="nm">0</span>) == target {</span>
-<span id="src-cbor-loft-L138">        oi = koff[i] ?? <span class="nm">0</span>; li = klen[i] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L139">        <span class="kw">for</span> t <span class="kw">in</span> <span class="nm">0..l</span>i { buf += [ keybuf[oi + t] ?? <span class="nm">0</span> ]; }</span>
-<span id="src-cbor-loft-L140">        buf += <span class="fn-call">encode</span>(entries[i].value);</span>
-<span id="src-cbor-loft-L141">      }</span>
-<span id="src-cbor-loft-L142">    }</span>
-<span id="src-cbor-loft-L143">  }</span>
-<span id="src-cbor-loft-L144">  <span class="kw">return</span> buf;</span>
-<span id="src-cbor-loft-L145">}</span>
-<span id="src-cbor-loft-L146"></span>
-<span id="src-cbor-loft-L147"><span class="cm">/// Encode a `CborValue` to canonical CBOR bytes.</span></span>
-<span id="src-cbor-loft-L148"><span class="cm">/// A map's entries are SORTED here by their encoded key bytes, so the order you</span></span>
-<span id="src-cbor-loft-L149"><span class="cm">/// built the map in never reaches the wire.</span></span>
-<span id="src-cbor-loft-L150"><span class="cm">// Example: @CBR-001 — two maps built in opposite orders encode identically, which</span></span>
-<span id="src-cbor-loft-L151"><span class="cm">// is what keeps a signature over the bytes valid.</span></span>
-<span id="src-cbor-loft-L152"><span class="cm">// Example: @CBR-002 — `CBytes` and `CText` are different wire types, so the</span></span>
-<span id="src-cbor-loft-L153"><span class="cm">// loft-side choice is part of what gets signed.</span></span>
-<span id="src-cbor-loft-L154"><span class="cm">// Example: @CBR-004 — canonical is about ORDER, not uniqueness: duplicate keys</span></span>
-<span id="src-cbor-loft-L155"><span class="cm">// encode without complaint.</span></span>
-<span id="src-cbor-loft-L156"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">encode</span>(v: <span class="en">CborValue</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
-<span id="src-cbor-loft-L157">  match v {</span>
-<span id="src-cbor-loft-L158">    <span class="en">CNull</span> =&gt; <span class="fn-call">head</span>(<span class="nm">7</span>, <span class="nm">22</span>),                                   <span class="cm">// 0xf6</span></span>
-<span id="src-cbor-loft-L159">    <span class="en">CBool</span> { value } =&gt; <span class="fn-call">head</span>(<span class="nm">7</span>, <span class="kw">if</span> value { <span class="nm">21</span> } <span class="kw">else</span> { <span class="nm">20</span> }), <span class="cm">// 0xf5 / 0xf4</span></span>
-<span id="src-cbor-loft-L160">    <span class="en">CInt</span> { value } =&gt; <span class="kw">if</span> value &gt;= <span class="nm">0</span> { <span class="fn-call">head</span>(<span class="nm">0</span>, value) } <span class="kw">else</span> { <span class="fn-call">head</span>(<span class="nm">1</span>, <span class="nm">0</span> - value - <span class="nm">1</span>) },</span>
-<span id="src-cbor-loft-L161">    <span class="en">CBytes</span> { value } =&gt; {</span>
-<span id="src-cbor-loft-L162">      buf = <span class="fn-call">head</span>(<span class="nm">2</span>, <span class="bi"><a href="stdlib-text.html">len</a></span>(value));</span>
-<span id="src-cbor-loft-L163">      buf += value;</span>
-<span id="src-cbor-loft-L164">      buf</span>
-<span id="src-cbor-loft-L165">    },</span>
-<span id="src-cbor-loft-L166">    <span class="en">CText</span> { value } =&gt; {</span>
-<span id="src-cbor-loft-L167">      <span class="cm">// RFC 8949 major type 3 is length-prefixed in BYTES, so this must be `size` (bytes),</span></span>
-<span id="src-cbor-loft-L168">      <span class="cm">// not `len` (characters, since @PLN110). With `len` a multi-byte character wrote a short</span></span>
-<span id="src-cbor-loft-L169">      <span class="cm">// header and truncated the copy — "héllo" (5 chars, 6 bytes) lost its last byte and the</span></span>
-<span id="src-cbor-loft-L170">      <span class="cm">// round-trip failed. ASCII was unaffected, which is why it survived unnoticed.</span></span>
-<span id="src-cbor-loft-L171">      n = <span class="fn-call"><a href="stdlib-text.html">size</a></span>(value);</span>
-<span id="src-cbor-loft-L172">      buf = <span class="fn-call">head</span>(<span class="nm">3</span>, n);</span>
-<span id="src-cbor-loft-L173">      <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n { buf += [(value.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &amp; <span class="nm">255</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>]; }</span>
-<span id="src-cbor-loft-L174">      buf</span>
-<span id="src-cbor-loft-L175">    },</span>
-<span id="src-cbor-loft-L176">    <span class="en">CArray</span> { items } =&gt; {</span>
-<span id="src-cbor-loft-L177">      buf = <span class="fn-call">head</span>(<span class="nm">4</span>, <span class="bi"><a href="stdlib-text.html">len</a></span>(items));</span>
-<span id="src-cbor-loft-L178">      <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(items) { buf += <span class="fn-call">encode</span>(items[i]); }</span>
-<span id="src-cbor-loft-L179">      buf</span>
-<span id="src-cbor-loft-L180">    },</span>
-<span id="src-cbor-loft-L181">    <span class="en">CMap</span> { entries } =&gt; <span class="fn-call">encode_map</span>(entries),</span>
-<span id="src-cbor-loft-L182">  }</span>
+<span id="src-cbor-loft-L81"><span class="cm">// prefix sorts before the longer string.</span></span>
+<span id="src-cbor-loft-L82"><span class="kw">fn</span> <span class="fn-call">key_lt</span>(kb: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;, oa: <span class="ty"><a href="stdlib-types.html">integer</a></span>, la: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ob: <span class="ty"><a href="stdlib-types.html">integer</a></span>, lb: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-cbor-loft-L83">  m = <span class="kw">if</span> la &lt; lb { la } <span class="kw">else</span> { lb };</span>
+<span id="src-cbor-loft-L84">  <span class="kw">for</span> t <span class="kw">in</span> <span class="nm">0..</span>m {</span>
+<span id="src-cbor-loft-L85">    ca = kb[oa + t] ?? <span class="nm">0</span>;</span>
+<span id="src-cbor-loft-L86">    cb = kb[ob + t] ?? <span class="nm">0</span>;</span>
+<span id="src-cbor-loft-L87">    <span class="kw">if</span> ca != cb { <span class="kw">return</span> ca &lt; cb; }</span>
+<span id="src-cbor-loft-L88">  }</span>
+<span id="src-cbor-loft-L89">  <span class="kw">return</span> la &lt; lb;</span>
+<span id="src-cbor-loft-L90">}</span>
+<span id="src-cbor-loft-L91"></span>
+<span id="src-cbor-loft-L92"><span class="cm">// Encode a map with its entries in canonical key order: keys compared by their</span></span>
+<span id="src-cbor-loft-L93"><span class="cm">// deterministic encodings, bytewise (RFC 8949 §4.2.1).  Each key is encoded</span></span>
+<span id="src-cbor-loft-L94"><span class="cm">// once into a shared flat buffer (`keybuf` + offset/length tables), an index</span></span>
+<span id="src-cbor-loft-L95"><span class="cm">// permutation `order` is insertion-sorted in place (preserving original</span></span>
+<span id="src-cbor-loft-L96"><span class="cm">// relative order on equal keys so even duplicate-key maps encode</span></span>
+<span id="src-cbor-loft-L97"><span class="cm">// deterministically), and each entry's key slice and encoded value are appended</span></span>
+<span id="src-cbor-loft-L98"><span class="cm">// in sorted order.</span></span>
+<span id="src-cbor-loft-L99"><span class="kw">fn</span> <span class="fn-call">encode_map</span>(entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
+<span id="src-cbor-loft-L100">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(entries);</span>
+<span id="src-cbor-loft-L101">  buf = <span class="fn-call">head</span>(<span class="nm">5</span>, n);</span>
+<span id="src-cbor-loft-L102">  keybuf: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; = [];</span>
+<span id="src-cbor-loft-L103">  koff: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-cbor-loft-L104">  klen: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-cbor-loft-L105">  order: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-cbor-loft-L106">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-cbor-loft-L107">    k = <span class="fn-call">encode</span>(entries[i].key);</span>
+<span id="src-cbor-loft-L108">    koff += [<span class="bi"><a href="stdlib-text.html">len</a></span>(keybuf)];</span>
+<span id="src-cbor-loft-L109">    klen += [<span class="bi"><a href="stdlib-text.html">len</a></span>(k)];</span>
+<span id="src-cbor-loft-L110">    keybuf += k;</span>
+<span id="src-cbor-loft-L111">    order += [i];</span>
+<span id="src-cbor-loft-L112">  }</span>
+<span id="src-cbor-loft-L113">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..</span>n {</span>
+<span id="src-cbor-loft-L114">    cur = order[i]!;</span>
+<span id="src-cbor-loft-L115">    oc = koff[cur]!;</span>
+<span id="src-cbor-loft-L116">    lc = klen[cur]!;</span>
+<span id="src-cbor-loft-L117">    j = i;</span>
+<span id="src-cbor-loft-L118">    while j &gt; <span class="nm">0</span> {</span>
+<span id="src-cbor-loft-L119">      prev = order[j - <span class="nm">1</span>]!;</span>
+<span id="src-cbor-loft-L120">      <span class="kw">if</span> !<span class="fn-call">key_lt</span>(keybuf, oc, lc, koff[prev]!, klen[prev]!) { <span class="kw">break</span>; }</span>
+<span id="src-cbor-loft-L121">      order[j] = prev;</span>
+<span id="src-cbor-loft-L122">      j -= <span class="nm">1</span>;</span>
+<span id="src-cbor-loft-L123">    }</span>
+<span id="src-cbor-loft-L124">    order[j] = cur;</span>
+<span id="src-cbor-loft-L125">  }</span>
+<span id="src-cbor-loft-L126">  <span class="kw">for</span> p <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-cbor-loft-L127">    idx = order[p]!;</span>
+<span id="src-cbor-loft-L128">    oi = koff[idx]!;</span>
+<span id="src-cbor-loft-L129">    li = klen[idx]!;</span>
+<span id="src-cbor-loft-L130">    buf += keybuf[oi..oi + li];</span>
+<span id="src-cbor-loft-L131">    buf += <span class="fn-call">encode</span>(entries[idx]!.value);</span>
+<span id="src-cbor-loft-L132">  }</span>
+<span id="src-cbor-loft-L133">  <span class="kw">return</span> buf;</span>
+<span id="src-cbor-loft-L134">}</span>
+<span id="src-cbor-loft-L135"></span>
+<span id="src-cbor-loft-L136"><span class="cm">/// Encode a `CborValue` to canonical CBOR bytes.</span></span>
+<span id="src-cbor-loft-L137"><span class="cm">/// A map's entries are SORTED here by their encoded key bytes, so the order you</span></span>
+<span id="src-cbor-loft-L138"><span class="cm">/// built the map in never reaches the wire.</span></span>
+<span id="src-cbor-loft-L139"><span class="cm">// Example: @CBR-001 — two maps built in opposite orders encode identically, which</span></span>
+<span id="src-cbor-loft-L140"><span class="cm">// is what keeps a signature over the bytes valid.</span></span>
+<span id="src-cbor-loft-L141"><span class="cm">// Example: @CBR-002 — `CBytes` and `CText` are different wire types, so the</span></span>
+<span id="src-cbor-loft-L142"><span class="cm">// loft-side choice is part of what gets signed.</span></span>
+<span id="src-cbor-loft-L143"><span class="cm">// Example: @CBR-004 — canonical is about ORDER, not uniqueness: duplicate keys</span></span>
+<span id="src-cbor-loft-L144"><span class="cm">// encode without complaint.</span></span>
+<span id="src-cbor-loft-L145"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">encode</span>(v: <span class="en">CborValue</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
+<span id="src-cbor-loft-L146">  match v {</span>
+<span id="src-cbor-loft-L147">    <span class="en">CNull</span> =&gt; <span class="fn-call">head</span>(<span class="nm">7</span>, <span class="nm">22</span>),                                   <span class="cm">// 0xf6</span></span>
+<span id="src-cbor-loft-L148">    <span class="en">CBool</span> { value } =&gt; <span class="fn-call">head</span>(<span class="nm">7</span>, <span class="kw">if</span> value { <span class="nm">21</span> } <span class="kw">else</span> { <span class="nm">20</span> }), <span class="cm">// 0xf5 / 0xf4</span></span>
+<span id="src-cbor-loft-L149">    <span class="en">CInt</span> { value } =&gt; <span class="kw">if</span> value &gt;= <span class="nm">0</span> { <span class="fn-call">head</span>(<span class="nm">0</span>, value) } <span class="kw">else</span> { <span class="fn-call">head</span>(<span class="nm">1</span>, <span class="nm">0</span> - value - <span class="nm">1</span>) },</span>
+<span id="src-cbor-loft-L150">    <span class="en">CBytes</span> { value } =&gt; {</span>
+<span id="src-cbor-loft-L151">      buf = <span class="fn-call">head</span>(<span class="nm">2</span>, <span class="bi"><a href="stdlib-text.html">len</a></span>(value));</span>
+<span id="src-cbor-loft-L152">      buf += value;</span>
+<span id="src-cbor-loft-L153">      buf</span>
+<span id="src-cbor-loft-L154">    },</span>
+<span id="src-cbor-loft-L155">    <span class="en">CText</span> { value } =&gt; {</span>
+<span id="src-cbor-loft-L156">      <span class="cm">// RFC 8949 major type 3 is length-prefixed in BYTES, so this must be `size` (bytes),</span></span>
+<span id="src-cbor-loft-L157">      <span class="cm">// not `len` (characters, since @PLN110).  `@FR-R-ByteCopy` lowers the byte range into a</span></span>
+<span id="src-cbor-loft-L158">      <span class="cm">// single `OpAppendTextBytes` block copy.</span></span>
+<span id="src-cbor-loft-L159">      n = <span class="fn-call"><a href="stdlib-text.html">size</a></span>(value);</span>
+<span id="src-cbor-loft-L160">      buf = <span class="fn-call">head</span>(<span class="nm">3</span>, n);</span>
+<span id="src-cbor-loft-L161">      <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n { buf += [(value.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &amp; <span class="nm">255</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>]; }</span>
+<span id="src-cbor-loft-L162">      buf</span>
+<span id="src-cbor-loft-L163">    },</span>
+<span id="src-cbor-loft-L164">    <span class="en">CArray</span> { items } =&gt; {</span>
+<span id="src-cbor-loft-L165">      buf = <span class="fn-call">head</span>(<span class="nm">4</span>, <span class="bi"><a href="stdlib-text.html">len</a></span>(items));</span>
+<span id="src-cbor-loft-L166">      <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(items) { buf += <span class="fn-call">encode</span>(items[i]); }</span>
+<span id="src-cbor-loft-L167">      buf</span>
+<span id="src-cbor-loft-L168">    },</span>
+<span id="src-cbor-loft-L169">    <span class="en">CMap</span> { entries } =&gt; <span class="fn-call">encode_map</span>(entries),</span>
+<span id="src-cbor-loft-L170">  }</span>
+<span id="src-cbor-loft-L171">}</span>
+<span id="src-cbor-loft-L172"></span>
+<span id="src-cbor-loft-L173"><span class="cm">// --- decode (A3) ---</span></span>
+<span id="src-cbor-loft-L174"></span>
+<span id="src-cbor-loft-L175"><span class="cm">/// The result of decoding one CBOR value: the `value`, the byte position just</span></span>
+<span id="src-cbor-loft-L176"><span class="cm">/// past it (`next`), and `ok` — false on any malformed / non-canonical /</span></span>
+<span id="src-cbor-loft-L177"><span class="cm">/// truncated input, and on nesting deeper than `MAX_DEPTH`.  Decoding never</span></span>
+<span id="src-cbor-loft-L178"><span class="cm">/// crashes (loft-safe): a bad byte stream yields ok=false rather than a trap.</span></span>
+<span id="src-cbor-loft-L179"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Decoded</span> {</span>
+<span id="src-cbor-loft-L180">  <span class="kw">pub</span> const value: <span class="en">CborValue</span>,</span>
+<span id="src-cbor-loft-L181">  <span class="kw">pub</span> const next:  <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-cbor-loft-L182">  <span class="kw">pub</span> const ok:    <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
 <span id="src-cbor-loft-L183">}</span>
 <span id="src-cbor-loft-L184"></span>
-<span id="src-cbor-loft-L185"><span class="cm">// --- decode (A3) ---</span></span>
-<span id="src-cbor-loft-L186"></span>
-<span id="src-cbor-loft-L187"><span class="cm">/// The result of decoding one CBOR value: the `value`, the byte position just</span></span>
-<span id="src-cbor-loft-L188"><span class="cm">/// past it (`next`), and `ok` — false on any malformed / non-canonical /</span></span>
-<span id="src-cbor-loft-L189"><span class="cm">/// truncated input, and on nesting deeper than `MAX_DEPTH`.  Decoding never</span></span>
-<span id="src-cbor-loft-L190"><span class="cm">/// crashes (loft-safe): a bad byte stream yields ok=false rather than a trap.</span></span>
-<span id="src-cbor-loft-L191"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Decoded</span> {</span>
-<span id="src-cbor-loft-L192">  <span class="kw">pub</span> const value: <span class="en">CborValue</span>,</span>
-<span id="src-cbor-loft-L193">  <span class="kw">pub</span> const next:  <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
-<span id="src-cbor-loft-L194">  <span class="kw">pub</span> const ok:    <span class="ty"><a href="stdlib-types.html">boolean</a></span>,</span>
-<span id="src-cbor-loft-L195">}</span>
-<span id="src-cbor-loft-L196"></span>
-<span id="src-cbor-loft-L197"><span class="cm">/// How deep arrays and maps may nest in bytes `decode` accepts — a value inside</span></span>
-<span id="src-cbor-loft-L198"><span class="cm">/// `MAX_DEPTH` enclosing arrays or maps is the deepest that decodes.  Deeper input is</span></span>
-<span id="src-cbor-loft-L199"><span class="cm">/// refused with ok=false: each level is one call, and a hostile byte stream of</span></span>
-<span id="src-cbor-loft-L200"><span class="cm">/// nothing but array heads would otherwise exhaust the call stack.</span></span>
-<span id="src-cbor-loft-L201"><span class="kw">pub</span> const <span class="en">MAX_DEPTH</span> = <span class="nm">256</span>;</span>
-<span id="src-cbor-loft-L202"></span>
-<span id="src-cbor-loft-L203"><span class="cm">// Decode one CBOR value starting at `pos`, `depth` levels inside the top-level one.</span></span>
-<span id="src-cbor-loft-L204"><span class="cm">// Recursive: arrays/maps thread the running position through their children.</span></span>
-<span id="src-cbor-loft-L205"><span class="cm">// Enforces canonical shortest-form heads (an overlong argument is rejected),</span></span>
-<span id="src-cbor-loft-L206"><span class="cm">// definite lengths only, and `MAX_DEPTH`.</span></span>
-<span id="src-cbor-loft-L207"><span class="kw">fn</span> <span class="fn-call">read_value</span>(bytes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>, depth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Decoded</span> {</span>
-<span id="src-cbor-loft-L208">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(bytes);</span>
-<span id="src-cbor-loft-L209">  <span class="kw">if</span> pos &gt;= n || depth &gt; <span class="en">MAX_DEPTH</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L210">  <span class="cm">// Every `bytes[…]` read below is already bounds-guarded (the `&gt;= n` checks set</span></span>
-<span id="src-cbor-loft-L211">  <span class="cm">// `argok = false`), so `?? 0` only discharges the nullable-index type the current</span></span>
-<span id="src-cbor-loft-L212">  <span class="cm">// loft gives `bytes[i]` (@PLN25) — the default is never actually reached.</span></span>
-<span id="src-cbor-loft-L213">  b = bytes[pos] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L214">  major = b / <span class="nm">32</span>;</span>
-<span id="src-cbor-loft-L215">  info = b % <span class="nm">32</span>;</span>
-<span id="src-cbor-loft-L216">  <span class="cm">// --- argument (length / integer payload), canonical shortest-form ---</span></span>
-<span id="src-cbor-loft-L217">  arg = <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L218">  argpos = pos + <span class="nm">1</span>;</span>
-<span id="src-cbor-loft-L219">  argok = <span class="kw">true</span>;</span>
-<span id="src-cbor-loft-L220">  <span class="kw">if</span> info &lt; <span class="nm">24</span> {</span>
-<span id="src-cbor-loft-L221">    arg = info;</span>
-<span id="src-cbor-loft-L222">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">24</span> {</span>
-<span id="src-cbor-loft-L223">    <span class="kw">if</span> argpos &gt;= n { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L224">    <span class="kw">else</span> { arg = bytes[argpos] ?? <span class="nm">0</span>; argpos = argpos + <span class="nm">1</span>; <span class="kw">if</span> arg &lt; <span class="nm">24</span> { argok = <span class="kw">false</span>; } }</span>
-<span id="src-cbor-loft-L225">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">25</span> {</span>
-<span id="src-cbor-loft-L226">    <span class="kw">if</span> argpos + <span class="nm">1</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L227">    <span class="kw">else</span> { arg = (bytes[argpos] ?? <span class="nm">0</span>) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">1</span>] ?? <span class="nm">0</span>); argpos = argpos + <span class="nm">2</span>; <span class="kw">if</span> arg &lt; <span class="nm">256</span> { argok = <span class="kw">false</span>; } }</span>
-<span id="src-cbor-loft-L228">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">26</span> {</span>
-<span id="src-cbor-loft-L229">    <span class="kw">if</span> argpos + <span class="nm">3</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L230">    <span class="kw">else</span> {</span>
-<span id="src-cbor-loft-L231">      arg = (((bytes[argpos] ?? <span class="nm">0</span>) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">1</span>] ?? <span class="nm">0</span>)) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">2</span>] ?? <span class="nm">0</span>)) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">3</span>] ?? <span class="nm">0</span>);</span>
-<span id="src-cbor-loft-L232">      argpos = argpos + <span class="nm">4</span>;</span>
-<span id="src-cbor-loft-L233">      <span class="kw">if</span> arg &lt; <span class="nm">65536</span> { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L234">    }</span>
-<span id="src-cbor-loft-L235">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">27</span> {</span>
-<span id="src-cbor-loft-L236">    <span class="kw">if</span> argpos + <span class="nm">7</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L237">    <span class="kw">else</span> <span class="kw">if</span> (bytes[argpos] ?? <span class="nm">0</span>) &gt;= <span class="nm">128</span> { argok = <span class="kw">false</span>; }   <span class="cm">// exceeds i64 range</span></span>
-<span id="src-cbor-loft-L238">    <span class="kw">else</span> {</span>
-<span id="src-cbor-loft-L239">      arg = bytes[argpos] ?? <span class="nm">0</span>;</span>
-<span id="src-cbor-loft-L240">      <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">1..8</span> { arg = arg * <span class="nm">256</span> + (bytes[argpos + k] ?? <span class="nm">0</span>); }</span>
-<span id="src-cbor-loft-L241">      argpos = argpos + <span class="nm">8</span>;</span>
-<span id="src-cbor-loft-L242">      <span class="kw">if</span> arg &lt; <span class="nm">4294967296</span> { argok = <span class="kw">false</span>; }</span>
-<span id="src-cbor-loft-L243">    }</span>
-<span id="src-cbor-loft-L244">  } <span class="kw">else</span> {</span>
-<span id="src-cbor-loft-L245">    argok = <span class="kw">false</span>;   <span class="cm">// 28/29/30 reserved, 31 indefinite — not canonical</span></span>
-<span id="src-cbor-loft-L246">  }</span>
-<span id="src-cbor-loft-L247">  <span class="kw">if</span> !argok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L248">  <span class="cm">// --- dispatch on major type ---</span></span>
-<span id="src-cbor-loft-L249">  <span class="kw">if</span> major == <span class="nm">0</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CInt</span> { value: arg }, next: argpos, ok: <span class="kw">true</span> }; }</span>
-<span id="src-cbor-loft-L250">  <span class="kw">if</span> major == <span class="nm">1</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CInt</span> { value: <span class="nm">0</span> - arg - <span class="nm">1</span> }, next: argpos, ok: <span class="kw">true</span> }; }</span>
-<span id="src-cbor-loft-L251">  <span class="cm">// The payload arms take their span of the frame in ONE block (`bytes[argpos..argpos + arg]`,</span></span>
-<span id="src-cbor-loft-L252">  <span class="cm">// a slice at a field and at an argument position): no per-byte loop, no buffer of their own.</span></span>
-<span id="src-cbor-loft-L253">  <span class="cm">// On a frame the host hands over as read-only bytes the span is read in place.</span></span>
-<span id="src-cbor-loft-L254">  <span class="cm">// A length is the sender's word.  Each is held against the bytes that are left before it</span></span>
-<span id="src-cbor-loft-L255">  <span class="cm">// sizes anything: `arg &gt; n - argpos` cannot overflow where `argpos + arg` can, and an array</span></span>
-<span id="src-cbor-loft-L256">  <span class="cm">// of `arg` items needs at least a byte each, a map two.</span></span>
-<span id="src-cbor-loft-L257">  <span class="kw">if</span> major == <span class="nm">2</span> {</span>
-<span id="src-cbor-loft-L258">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L259">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBytes</span> { value: bytes[argpos..argpos + arg] }, next: argpos + arg, ok: <span class="kw">true</span> };</span>
-<span id="src-cbor-loft-L260">  }</span>
-<span id="src-cbor-loft-L261">  <span class="kw">if</span> major == <span class="nm">3</span> {</span>
-<span id="src-cbor-loft-L262">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L263">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CText</span> { value: <span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">text_from_bytes</a></span>(bytes[argpos..argpos + arg]) }, next: argpos + arg, ok: <span class="kw">true</span> };</span>
-<span id="src-cbor-loft-L264">  }</span>
-<span id="src-cbor-loft-L265">  <span class="kw">if</span> major == <span class="nm">4</span> {</span>
-<span id="src-cbor-loft-L266">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L267">    items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborValue</span>&gt; = [];</span>
-<span id="src-cbor-loft-L268">    p = argpos;</span>
-<span id="src-cbor-loft-L269">    aok = <span class="kw">true</span>;</span>
-<span id="src-cbor-loft-L270">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>arg {</span>
-<span id="src-cbor-loft-L271">      sub = <span class="fn-call">read_value</span>(bytes, p, depth + <span class="nm">1</span>);</span>
-<span id="src-cbor-loft-L272">      <span class="kw">if</span> !sub.ok { aok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
-<span id="src-cbor-loft-L273">      items += [sub.value];</span>
-<span id="src-cbor-loft-L274">      p = sub.next;</span>
-<span id="src-cbor-loft-L275">    }</span>
-<span id="src-cbor-loft-L276">    <span class="kw">if</span> !aok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L277">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CArray</span> { items: items }, next: p, ok: <span class="kw">true</span> };</span>
-<span id="src-cbor-loft-L278">  }</span>
-<span id="src-cbor-loft-L279">  <span class="kw">if</span> major == <span class="nm">5</span> {</span>
-<span id="src-cbor-loft-L280">    <span class="kw">if</span> arg &gt; (n - argpos) / <span class="nm">2</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L281">    entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt; = [];</span>
-<span id="src-cbor-loft-L282">    p = argpos;</span>
-<span id="src-cbor-loft-L283">    mok = <span class="kw">true</span>;</span>
-<span id="src-cbor-loft-L284">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>arg {</span>
-<span id="src-cbor-loft-L285">      kd = <span class="fn-call">read_value</span>(bytes, p, depth + <span class="nm">1</span>);</span>
-<span id="src-cbor-loft-L286">      <span class="kw">if</span> !kd.ok { mok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
-<span id="src-cbor-loft-L287">      vd = <span class="fn-call">read_value</span>(bytes, kd.next, depth + <span class="nm">1</span>);</span>
-<span id="src-cbor-loft-L288">      <span class="kw">if</span> !vd.ok { mok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
-<span id="src-cbor-loft-L289">      kv = kd.value;</span>
-<span id="src-cbor-loft-L290">      vv = vd.value;</span>
-<span id="src-cbor-loft-L291">      entries += [<span class="en">CborEntry</span> { key: kv, value: vv }];</span>
-<span id="src-cbor-loft-L292">      p = vd.next;</span>
-<span id="src-cbor-loft-L293">    }</span>
-<span id="src-cbor-loft-L294">    <span class="kw">if</span> !mok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
-<span id="src-cbor-loft-L295">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CMap</span> { entries: entries }, next: p, ok: <span class="kw">true</span> };</span>
-<span id="src-cbor-loft-L296">  }</span>
-<span id="src-cbor-loft-L297">  <span class="kw">if</span> major == <span class="nm">7</span> {</span>
-<span id="src-cbor-loft-L298">    <span class="kw">if</span> info == <span class="nm">20</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBool</span> { value: <span class="kw">false</span> }, next: argpos, ok: <span class="kw">true</span> }; }</span>
-<span id="src-cbor-loft-L299">    <span class="kw">if</span> info == <span class="nm">21</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBool</span> { value: <span class="kw">true</span> },  next: argpos, ok: <span class="kw">true</span> }; }</span>
-<span id="src-cbor-loft-L300">    <span class="kw">if</span> info == <span class="nm">22</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: argpos, ok: <span class="kw">true</span> }; }</span>
-<span id="src-cbor-loft-L301">  }</span>
-<span id="src-cbor-loft-L302">  <span class="cm">// major 6 (tags), float / undefined simples — unsupported in the signable subset</span></span>
-<span id="src-cbor-loft-L303">  <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> };</span>
-<span id="src-cbor-loft-L304">}</span>
-<span id="src-cbor-loft-L305"></span>
-<span id="src-cbor-loft-L306"><span class="cm">/// Decode canonical CBOR bytes into a `CborValue`.  Returns `ok=false` on any</span></span>
-<span id="src-cbor-loft-L307"><span class="cm">/// malformed, non-canonical, or truncated input, on nesting deeper than</span></span>
-<span id="src-cbor-loft-L308"><span class="cm">/// `MAX_DEPTH` — and rejects trailing bytes after the top-level value.  Never</span></span>
-<span id="src-cbor-loft-L309"><span class="cm">/// crashes.</span></span>
-<span id="src-cbor-loft-L310"><span class="cm">// Example: @CBR-003 — `ok=false` is one answer for four different problems, and</span></span>
-<span id="src-cbor-loft-L311"><span class="cm">// the surprising one is that well-formed but NON-canonical CBOR is refused.</span></span>
-<span id="src-cbor-loft-L312"><span class="cm">// Example: @CBR-004 — a map carrying two entries under one key decodes ok=true.</span></span>
-<span id="src-cbor-loft-L313"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">decode</span>(bytes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;) -&gt; <span class="en">Decoded</span> {</span>
-<span id="src-cbor-loft-L314">  d = <span class="fn-call">read_value</span>(bytes, <span class="nm">0</span>, <span class="nm">0</span>);</span>
-<span id="src-cbor-loft-L315">  <span class="kw">if</span> d.ok {</span>
-<span id="src-cbor-loft-L316">    <span class="kw">if</span> d.next != <span class="bi"><a href="stdlib-text.html">len</a></span>(bytes) { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: d.next, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L185"><span class="cm">/// How deep arrays and maps may nest in bytes `decode` accepts — a value inside</span></span>
+<span id="src-cbor-loft-L186"><span class="cm">/// `MAX_DEPTH` enclosing arrays or maps is the deepest that decodes.  Deeper input is</span></span>
+<span id="src-cbor-loft-L187"><span class="cm">/// refused with ok=false: each level is one call, and a hostile byte stream of</span></span>
+<span id="src-cbor-loft-L188"><span class="cm">/// nothing but array heads would otherwise exhaust the call stack.</span></span>
+<span id="src-cbor-loft-L189"><span class="kw">pub</span> const <span class="en">MAX_DEPTH</span> = <span class="nm">256</span>;</span>
+<span id="src-cbor-loft-L190"></span>
+<span id="src-cbor-loft-L191"><span class="cm">// Decode one CBOR value starting at `pos`, `depth` levels inside the top-level one.</span></span>
+<span id="src-cbor-loft-L192"><span class="cm">// Recursive: arrays/maps thread the running position through their children.</span></span>
+<span id="src-cbor-loft-L193"><span class="cm">// Enforces canonical shortest-form heads (an overlong argument is rejected),</span></span>
+<span id="src-cbor-loft-L194"><span class="cm">// definite lengths only, and `MAX_DEPTH`.</span></span>
+<span id="src-cbor-loft-L195"><span class="kw">fn</span> <span class="fn-call">read_value</span>(bytes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>, depth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en">Decoded</span> {</span>
+<span id="src-cbor-loft-L196">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(bytes);</span>
+<span id="src-cbor-loft-L197">  <span class="kw">if</span> pos &gt;= n || depth &gt; <span class="en">MAX_DEPTH</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L198">  <span class="cm">// Every `bytes[…]` read below is already bounds-guarded (the `&gt;= n` checks set</span></span>
+<span id="src-cbor-loft-L199">  <span class="cm">// `argok = false`), so `?? 0` only discharges the nullable-index type the current</span></span>
+<span id="src-cbor-loft-L200">  <span class="cm">// loft gives `bytes[i]` (@PLN25) — the default is never actually reached.</span></span>
+<span id="src-cbor-loft-L201">  b = bytes[pos] ?? <span class="nm">0</span>;</span>
+<span id="src-cbor-loft-L202">  major = b / <span class="nm">32</span>;</span>
+<span id="src-cbor-loft-L203">  info = b % <span class="nm">32</span>;</span>
+<span id="src-cbor-loft-L204">  <span class="cm">// --- argument (length / integer payload), canonical shortest-form ---</span></span>
+<span id="src-cbor-loft-L205">  arg = <span class="nm">0</span>;</span>
+<span id="src-cbor-loft-L206">  argpos = pos + <span class="nm">1</span>;</span>
+<span id="src-cbor-loft-L207">  argok = <span class="kw">true</span>;</span>
+<span id="src-cbor-loft-L208">  <span class="kw">if</span> info &lt; <span class="nm">24</span> {</span>
+<span id="src-cbor-loft-L209">    arg = info;</span>
+<span id="src-cbor-loft-L210">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">24</span> {</span>
+<span id="src-cbor-loft-L211">    <span class="kw">if</span> argpos &gt;= n { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L212">    <span class="kw">else</span> { arg = bytes[argpos] ?? <span class="nm">0</span>; argpos = argpos + <span class="nm">1</span>; <span class="kw">if</span> arg &lt; <span class="nm">24</span> { argok = <span class="kw">false</span>; } }</span>
+<span id="src-cbor-loft-L213">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">25</span> {</span>
+<span id="src-cbor-loft-L214">    <span class="kw">if</span> argpos + <span class="nm">1</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L215">    <span class="kw">else</span> { arg = (bytes[argpos] ?? <span class="nm">0</span>) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">1</span>] ?? <span class="nm">0</span>); argpos = argpos + <span class="nm">2</span>; <span class="kw">if</span> arg &lt; <span class="nm">256</span> { argok = <span class="kw">false</span>; } }</span>
+<span id="src-cbor-loft-L216">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">26</span> {</span>
+<span id="src-cbor-loft-L217">    <span class="kw">if</span> argpos + <span class="nm">3</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L218">    <span class="kw">else</span> {</span>
+<span id="src-cbor-loft-L219">      arg = (((bytes[argpos] ?? <span class="nm">0</span>) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">1</span>] ?? <span class="nm">0</span>)) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">2</span>] ?? <span class="nm">0</span>)) * <span class="nm">256</span> + (bytes[argpos + <span class="nm">3</span>] ?? <span class="nm">0</span>);</span>
+<span id="src-cbor-loft-L220">      argpos = argpos + <span class="nm">4</span>;</span>
+<span id="src-cbor-loft-L221">      <span class="kw">if</span> arg &lt; <span class="nm">65536</span> { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L222">    }</span>
+<span id="src-cbor-loft-L223">  } <span class="kw">else</span> <span class="kw">if</span> info == <span class="nm">27</span> {</span>
+<span id="src-cbor-loft-L224">    <span class="kw">if</span> argpos + <span class="nm">7</span> &gt;= n { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L225">    <span class="kw">else</span> <span class="kw">if</span> (bytes[argpos] ?? <span class="nm">0</span>) &gt;= <span class="nm">128</span> { argok = <span class="kw">false</span>; }   <span class="cm">// exceeds i64 range</span></span>
+<span id="src-cbor-loft-L226">    <span class="kw">else</span> {</span>
+<span id="src-cbor-loft-L227">      arg = bytes[argpos] ?? <span class="nm">0</span>;</span>
+<span id="src-cbor-loft-L228">      <span class="kw">for</span> k <span class="kw">in</span> <span class="nm">1..8</span> { arg = arg * <span class="nm">256</span> + (bytes[argpos + k] ?? <span class="nm">0</span>); }</span>
+<span id="src-cbor-loft-L229">      argpos = argpos + <span class="nm">8</span>;</span>
+<span id="src-cbor-loft-L230">      <span class="kw">if</span> arg &lt; <span class="nm">4294967296</span> { argok = <span class="kw">false</span>; }</span>
+<span id="src-cbor-loft-L231">    }</span>
+<span id="src-cbor-loft-L232">  } <span class="kw">else</span> {</span>
+<span id="src-cbor-loft-L233">    argok = <span class="kw">false</span>;   <span class="cm">// 28/29/30 reserved, 31 indefinite — not canonical</span></span>
+<span id="src-cbor-loft-L234">  }</span>
+<span id="src-cbor-loft-L235">  <span class="kw">if</span> !argok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L236">  <span class="cm">// --- dispatch on major type ---</span></span>
+<span id="src-cbor-loft-L237">  <span class="kw">if</span> major == <span class="nm">0</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CInt</span> { value: arg }, next: argpos, ok: <span class="kw">true</span> }; }</span>
+<span id="src-cbor-loft-L238">  <span class="kw">if</span> major == <span class="nm">1</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CInt</span> { value: <span class="nm">0</span> - arg - <span class="nm">1</span> }, next: argpos, ok: <span class="kw">true</span> }; }</span>
+<span id="src-cbor-loft-L239">  <span class="cm">// The payload arms take their span of the frame in ONE block (`bytes[argpos..argpos + arg]`,</span></span>
+<span id="src-cbor-loft-L240">  <span class="cm">// a slice at a field and at an argument position): no per-byte loop, no buffer of their own.</span></span>
+<span id="src-cbor-loft-L241">  <span class="cm">// On a frame the host hands over as read-only bytes the span is read in place.</span></span>
+<span id="src-cbor-loft-L242">  <span class="cm">// A length is the sender's word.  Each is held against the bytes that are left before it</span></span>
+<span id="src-cbor-loft-L243">  <span class="cm">// sizes anything: `arg &gt; n - argpos` cannot overflow where `argpos + arg` can, and an array</span></span>
+<span id="src-cbor-loft-L244">  <span class="cm">// of `arg` items needs at least a byte each, a map two.</span></span>
+<span id="src-cbor-loft-L245">  <span class="kw">if</span> major == <span class="nm">2</span> {</span>
+<span id="src-cbor-loft-L246">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L247">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBytes</span> { value: bytes[argpos..argpos + arg] }, next: argpos + arg, ok: <span class="kw">true</span> };</span>
+<span id="src-cbor-loft-L248">  }</span>
+<span id="src-cbor-loft-L249">  <span class="kw">if</span> major == <span class="nm">3</span> {</span>
+<span id="src-cbor-loft-L250">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L251">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CText</span> { value: <span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">text_from_byte_range</a></span>(bytes, argpos, argpos + arg) }, next: argpos + arg, ok: <span class="kw">true</span> };</span>
+<span id="src-cbor-loft-L252">  }</span>
+<span id="src-cbor-loft-L253">  <span class="kw">if</span> major == <span class="nm">4</span> {</span>
+<span id="src-cbor-loft-L254">    <span class="kw">if</span> arg &gt; n - argpos { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L255">    items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborValue</span>&gt; = [];</span>
+<span id="src-cbor-loft-L256">    p = argpos;</span>
+<span id="src-cbor-loft-L257">    aok = <span class="kw">true</span>;</span>
+<span id="src-cbor-loft-L258">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>arg {</span>
+<span id="src-cbor-loft-L259">      sub = <span class="fn-call">read_value</span>(bytes, p, depth + <span class="nm">1</span>);</span>
+<span id="src-cbor-loft-L260">      <span class="kw">if</span> !sub.ok { aok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
+<span id="src-cbor-loft-L261">      items += [sub.value];</span>
+<span id="src-cbor-loft-L262">      p = sub.next;</span>
+<span id="src-cbor-loft-L263">    }</span>
+<span id="src-cbor-loft-L264">    <span class="kw">if</span> !aok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L265">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CArray</span> { items: items }, next: p, ok: <span class="kw">true</span> };</span>
+<span id="src-cbor-loft-L266">  }</span>
+<span id="src-cbor-loft-L267">  <span class="kw">if</span> major == <span class="nm">5</span> {</span>
+<span id="src-cbor-loft-L268">    <span class="kw">if</span> arg &gt; (n - argpos) / <span class="nm">2</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L269">    entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt; = [];</span>
+<span id="src-cbor-loft-L270">    p = argpos;</span>
+<span id="src-cbor-loft-L271">    mok = <span class="kw">true</span>;</span>
+<span id="src-cbor-loft-L272">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>arg {</span>
+<span id="src-cbor-loft-L273">      kd = <span class="fn-call">read_value</span>(bytes, p, depth + <span class="nm">1</span>);</span>
+<span id="src-cbor-loft-L274">      <span class="kw">if</span> !kd.ok { mok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
+<span id="src-cbor-loft-L275">      vd = <span class="fn-call">read_value</span>(bytes, kd.next, depth + <span class="nm">1</span>);</span>
+<span id="src-cbor-loft-L276">      <span class="kw">if</span> !vd.ok { mok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
+<span id="src-cbor-loft-L277">      kv = kd.value;</span>
+<span id="src-cbor-loft-L278">      vv = vd.value;</span>
+<span id="src-cbor-loft-L279">      entries += [<span class="en">CborEntry</span> { key: kv, value: vv }];</span>
+<span id="src-cbor-loft-L280">      p = vd.next;</span>
+<span id="src-cbor-loft-L281">    }</span>
+<span id="src-cbor-loft-L282">    <span class="kw">if</span> !mok { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L283">    <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CMap</span> { entries: entries }, next: p, ok: <span class="kw">true</span> };</span>
+<span id="src-cbor-loft-L284">  }</span>
+<span id="src-cbor-loft-L285">  <span class="kw">if</span> major == <span class="nm">7</span> {</span>
+<span id="src-cbor-loft-L286">    <span class="kw">if</span> info == <span class="nm">20</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBool</span> { value: <span class="kw">false</span> }, next: argpos, ok: <span class="kw">true</span> }; }</span>
+<span id="src-cbor-loft-L287">    <span class="kw">if</span> info == <span class="nm">21</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CBool</span> { value: <span class="kw">true</span> },  next: argpos, ok: <span class="kw">true</span> }; }</span>
+<span id="src-cbor-loft-L288">    <span class="kw">if</span> info == <span class="nm">22</span> { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: argpos, ok: <span class="kw">true</span> }; }</span>
+<span id="src-cbor-loft-L289">  }</span>
+<span id="src-cbor-loft-L290">  <span class="cm">// major 6 (tags), float / undefined simples — unsupported in the signable subset</span></span>
+<span id="src-cbor-loft-L291">  <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: pos, ok: <span class="kw">false</span> };</span>
+<span id="src-cbor-loft-L292">}</span>
+<span id="src-cbor-loft-L293"></span>
+<span id="src-cbor-loft-L294"><span class="cm">/// Decode canonical CBOR bytes into a `CborValue`.  Returns `ok=false` on any</span></span>
+<span id="src-cbor-loft-L295"><span class="cm">/// malformed, non-canonical, or truncated input, on nesting deeper than</span></span>
+<span id="src-cbor-loft-L296"><span class="cm">/// `MAX_DEPTH` — and rejects trailing bytes after the top-level value.  Never</span></span>
+<span id="src-cbor-loft-L297"><span class="cm">/// crashes.</span></span>
+<span id="src-cbor-loft-L298"><span class="cm">// Example: @CBR-003 — `ok=false` is one answer for four different problems, and</span></span>
+<span id="src-cbor-loft-L299"><span class="cm">// the surprising one is that well-formed but NON-canonical CBOR is refused.</span></span>
+<span id="src-cbor-loft-L300"><span class="cm">// Example: @CBR-004 — a map carrying two entries under one key decodes ok=true.</span></span>
+<span id="src-cbor-loft-L301"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">decode</span>(bytes: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;) -&gt; <span class="en">Decoded</span> {</span>
+<span id="src-cbor-loft-L302">  d = <span class="fn-call">read_value</span>(bytes, <span class="nm">0</span>, <span class="nm">0</span>);</span>
+<span id="src-cbor-loft-L303">  <span class="kw">if</span> d.ok {</span>
+<span id="src-cbor-loft-L304">    <span class="kw">if</span> d.next != <span class="bi"><a href="stdlib-text.html">len</a></span>(bytes) { <span class="kw">return</span> <span class="en">Decoded</span> { value: <span class="en">CNull</span>, next: d.next, ok: <span class="kw">false</span> }; }</span>
+<span id="src-cbor-loft-L305">  }</span>
+<span id="src-cbor-loft-L306">  <span class="kw">return</span> d;</span>
+<span id="src-cbor-loft-L307">}</span>
+<span id="src-cbor-loft-L308"></span>
+<span id="src-cbor-loft-L309"><span class="kw">fn</span> <span class="fn-call">get_entry_value</span>(entries: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt;, key: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; const &amp;<span class="en">CborValue</span>? {</span>
+<span id="src-cbor-loft-L310">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..l</span><span class="fn-call">en</span>(entries) {</span>
+<span id="src-cbor-loft-L311">    k = entries[i].key;</span>
+<span id="src-cbor-loft-L312">    <span class="kw">if</span> k is <span class="en">CText</span> { value } {</span>
+<span id="src-cbor-loft-L313">      <span class="kw">if</span> value == key {</span>
+<span id="src-cbor-loft-L314">        <span class="kw">return</span> entries[i].value;</span>
+<span id="src-cbor-loft-L315">      }</span>
+<span id="src-cbor-loft-L316">    }</span>
 <span id="src-cbor-loft-L317">  }</span>
-<span id="src-cbor-loft-L318">  <span class="kw">return</span> d;</span>
+<span id="src-cbor-loft-L318">  <span class="kw">null</span></span>
 <span id="src-cbor-loft-L319">}</span>
+<span id="src-cbor-loft-L320"></span>
+<span id="src-cbor-loft-L321"><span class="cm">/// Look up the first `CText` entry equal to `key` in a `CMap`, returning a</span></span>
+<span id="src-cbor-loft-L322"><span class="cm">/// read-only place inside `self` without copying its payload, or `null` when</span></span>
+<span id="src-cbor-loft-L323"><span class="cm">/// `self` is not a `CMap` or carries no matching `CText` key.  Callable both as</span></span>
+<span id="src-cbor-loft-L324"><span class="cm">/// `get(m, "k")` and `m.get("k")`.</span></span>
+<span id="src-cbor-loft-L325"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">get</span>(self: const <span class="en">CborValue</span>, key: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; const &amp;<span class="en">CborValue</span>? {</span>
+<span id="src-cbor-loft-L326">  <span class="kw">if</span> self is <span class="en">CMap</span> { entries } {</span>
+<span id="src-cbor-loft-L327">    <span class="fn-call">get_entry_value</span>(entries, key)</span>
+<span id="src-cbor-loft-L328">  } <span class="kw">else</span> {</span>
+<span id="src-cbor-loft-L329">    <span class="kw">null</span></span>
+<span id="src-cbor-loft-L330">  }</span>
+<span id="src-cbor-loft-L331">}</span>
 </code></pre>
 <h2 id="tests-cbor-loft">tests/cbor.loft</h2>
 <pre class="src"><code><span id="tests-cbor-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -469,16 +482,45 @@
 <span id="tests-cbor-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">decode</span>(<span class="fn-call">nested_arrays</span>(<span class="nm">100000</span>)).ok, <span class="st">"100000 levels are refused, not a crash"</span>);</span>
 <span id="tests-cbor-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">roundtrip</span>(<span class="en">CArray</span> { items: [<span class="en">CArray</span> { items: [<span class="en">CInt</span> { value: <span class="nm">1</span> }] }] }), <span class="st">"shallow nesting still round-trips"</span>);</span>
 <span id="tests-cbor-loft-L106"></span>
-<span id="tests-cbor-loft-L107">  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"cbor: all RFC 8949 vectors pass"</span>);</span>
-<span id="tests-cbor-loft-L108">}</span>
-<span id="tests-cbor-loft-L109"></span>
-<span id="tests-cbor-loft-L110"><span class="cm">// A null inside `depth` one-element arrays: a value at nesting depth `depth`.</span></span>
-<span id="tests-cbor-loft-L111"><span class="kw">fn</span> <span class="fn-call">nested_arrays</span>(depth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
-<span id="tests-cbor-loft-L112">  b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; = [];</span>
-<span id="tests-cbor-loft-L113">  <span class="kw">for</span> _i <span class="kw">in</span> <span class="nm">0..</span>depth { b += [<span class="nm">0x81</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>]; }</span>
-<span id="tests-cbor-loft-L114">  b += [<span class="nm">0xf6</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>];</span>
-<span id="tests-cbor-loft-L115">  b</span>
-<span id="tests-cbor-loft-L116">}</span>
+<span id="tests-cbor-loft-L107">  <span class="cm">// Larger map with varied key lengths and major types: canonical bytewise order + roundtrip</span></span>
+<span id="tests-cbor-loft-L108">  many_entries: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">CborEntry</span>&gt; = [];</span>
+<span id="tests-cbor-loft-L109">  <span class="kw">for</span> i <span class="kw">in</span> <span class="bi">rev</span>(<span class="nm">0..32</span>) {</span>
+<span id="tests-cbor-loft-L110">    many_entries += [<span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"k{i}"</span> }, value: <span class="en">CInt</span> { value: i } }];</span>
+<span id="tests-cbor-loft-L111">  }</span>
+<span id="tests-cbor-loft-L112">  many_map = <span class="en">CMap</span> { entries: many_entries };</span>
+<span id="tests-cbor-loft-L113">  many_dec = <span class="fn-call">decode</span>(<span class="fn-call">encode</span>(many_map));</span>
+<span id="tests-cbor-loft-L114">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(many_dec.ok, <span class="st">"32-entry map decodes"</span>);</span>
+<span id="tests-cbor-loft-L115">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">roundtrip</span>(many_map), <span class="st">"32-entry map round-trips canonically"</span>);</span>
+<span id="tests-cbor-loft-L116"></span>
+<span id="tests-cbor-loft-L117">  <span class="cm">// Zero-copy `get` lookup on `CMap` (free-fn and method call spellings)</span></span>
+<span id="tests-cbor-loft-L118">  lookup_map = <span class="en">CMap</span> { entries: [</span>
+<span id="tests-cbor-loft-L119">    <span class="en">CborEntry</span> { key: <span class="en">CInt</span> { value: <span class="nm">1</span> }, value: <span class="en">CText</span> { value: <span class="st">"int-key"</span> } },</span>
+<span id="tests-cbor-loft-L120">    <span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"op"</span> }, value: <span class="en">CText</span> { value: <span class="st">"render"</span> } },</span>
+<span id="tests-cbor-loft-L121">    <span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"count"</span> }, value: <span class="en">CInt</span> { value: <span class="nm">42</span> } },</span>
+<span id="tests-cbor-loft-L122">    <span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"nested"</span> }, value: <span class="en">CMap</span> { entries: [</span>
+<span id="tests-cbor-loft-L123">      <span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"ok"</span> }, value: <span class="en">CBool</span> { value: <span class="kw">true</span> } },</span>
+<span id="tests-cbor-loft-L124">    ] } },</span>
+<span id="tests-cbor-loft-L125">    <span class="en">CborEntry</span> { key: <span class="en">CText</span> { value: <span class="st">"op"</span> }, value: <span class="en">CText</span> { value: <span class="st">"second"</span> } },</span>
+<span id="tests-cbor-loft-L126">  ] };</span>
+<span id="tests-cbor-loft-L127">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(match <span class="fn-call">get</span>(lookup_map, <span class="st">"op"</span>) { <span class="en">CText</span> { value } =&gt; value, _ =&gt; <span class="st">""</span> } == <span class="st">"render"</span>, <span class="st">"get free-fn returns first matching CText key"</span>);</span>
+<span id="tests-cbor-loft-L128">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(match lookup_map.<span class="fn-call">get</span>(<span class="st">"count"</span>) { <span class="en">CInt</span> { value } =&gt; value, _ =&gt; -<span class="nm">1</span> } == <span class="nm">42</span>, <span class="st">"get method returns CInt entry"</span>);</span>
+<span id="tests-cbor-loft-L129">  nested_ref = lookup_map.<span class="fn-call">get</span>(<span class="st">"nested"</span>);</span>
+<span id="tests-cbor-loft-L130">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nested_ref != <span class="kw">null</span> &amp;&amp; match nested_ref.<span class="fn-call">get</span>(<span class="st">"ok"</span>) { <span class="en">CBool</span> { value } =&gt; value, _ =&gt; <span class="kw">false</span> }, <span class="st">"get chains into nested CMap"</span>);</span>
+<span id="tests-cbor-loft-L131">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get</span>(lookup_map, <span class="st">"missing"</span>) == <span class="kw">null</span>, <span class="st">"get returns null on missing key"</span>);</span>
+<span id="tests-cbor-loft-L132">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get</span>(lookup_map, <span class="st">"1"</span>) == <span class="kw">null</span>, <span class="st">"get ignores non-CText keys"</span>);</span>
+<span id="tests-cbor-loft-L133">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get</span>(<span class="en">CNull</span>, <span class="st">"op"</span>) == <span class="kw">null</span>, <span class="st">"get returns null on non-map CborValue"</span>);</span>
+<span id="tests-cbor-loft-L134">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get</span>(<span class="en">CInt</span> { value: <span class="nm">5</span> }, <span class="st">"op"</span>) == <span class="kw">null</span>, <span class="st">"get returns null on scalar CborValue"</span>);</span>
+<span id="tests-cbor-loft-L135"></span>
+<span id="tests-cbor-loft-L136">  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"cbor: all RFC 8949 vectors pass"</span>);</span>
+<span id="tests-cbor-loft-L137">}</span>
+<span id="tests-cbor-loft-L138"></span>
+<span id="tests-cbor-loft-L139"><span class="cm">// A null inside `depth` one-element arrays: a value at nesting depth `depth`.</span></span>
+<span id="tests-cbor-loft-L140"><span class="kw">fn</span> <span class="fn-call">nested_arrays</span>(depth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; {</span>
+<span id="tests-cbor-loft-L141">  b: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt; = [];</span>
+<span id="tests-cbor-loft-L142">  <span class="kw">for</span> _i <span class="kw">in</span> <span class="nm">0..</span>depth { b += [<span class="nm">0x81</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>]; }</span>
+<span id="tests-cbor-loft-L143">  b += [<span class="nm">0xf6</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>];</span>
+<span id="tests-cbor-loft-L144">  b</span>
+<span id="tests-cbor-loft-L145">}</span>
 </code></pre>
 <h2 id="tests-worked-examples-loft">tests/worked-examples.loft</h2>
 <pre class="src"><code><span id="tests-worked-examples-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

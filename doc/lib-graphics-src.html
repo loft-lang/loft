@@ -23,7 +23,7 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>graphics source</h1>
 <article>
-<p><a href="lib-graphics.html">← graphics</a> · <a href="lib-graphics-api.html">API reference</a> · version 0.14.4</p>
+<p><a href="lib-graphics.html">← graphics</a> · <a href="lib-graphics-api.html">API reference</a> · version 0.14.5</p>
 <p class="lib-legend">32 file(s), 7182 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
@@ -359,9 +359,9 @@
 <span id="src-graphics-loft-L115">  <span class="kw">if</span> gx &lt; <span class="nm">0</span> <span class="kw">or</span> gx &gt;= self.width <span class="kw">or</span> gy &lt; <span class="nm">0</span> <span class="kw">or</span> gy &gt;= self.height {</span>
 <span id="src-graphics-loft-L116">    <span class="nm">0l</span></span>
 <span id="src-graphics-loft-L117">  } <span class="kw">else</span> {</span>
-<span id="src-graphics-loft-L118">    gp_idx = gy * self.width + gx;</span>
-<span id="src-graphics-loft-L119">    gp_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L120">    <span class="kw">if</span> gp_idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(gp_d) { (gp_d[gp_idx] ?? <span class="nm">0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span> } <span class="kw">else</span> { <span class="nm">0l</span> }</span>
+<span id="src-graphics-loft-L118">    idx = gy * self.width + gx;</span>
+<span id="src-graphics-loft-L119">    d = &amp;self.data;</span>
+<span id="src-graphics-loft-L120">    <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(d) { (d[idx] ?? <span class="nm">0</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i64</a></span> } <span class="kw">else</span> { <span class="nm">0l</span> }</span>
 <span id="src-graphics-loft-L121">  }</span>
 <span id="src-graphics-loft-L122">}</span>
 <span id="src-graphics-loft-L123"></span>
@@ -373,20 +373,20 @@
 <span id="src-graphics-loft-L129"><span class="cm">// wrong index is a missing part of the drawing, never a message.</span></span>
 <span id="src-graphics-loft-L130"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_pixel</span>(self: <span class="en">Canvas</span>, sx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, sy: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
 <span id="src-graphics-loft-L131">  <span class="kw">if</span> sx &gt;= <span class="nm">0</span> <span class="kw">and</span> sx &lt; self.width <span class="kw">and</span> sy &gt;= <span class="nm">0</span> <span class="kw">and</span> sy &lt; self.height {</span>
-<span id="src-graphics-loft-L132">    sp_idx = sy * self.width + sx;</span>
-<span id="src-graphics-loft-L133">    sp_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L134">    <span class="kw">if</span> sp_idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(sp_d) {</span>
-<span id="src-graphics-loft-L135">      sp_d[sp_idx] = color &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L132">    idx = sy * self.width + sx;</span>
+<span id="src-graphics-loft-L133">    d = &amp;self.data;</span>
+<span id="src-graphics-loft-L134">    <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(d) {</span>
+<span id="src-graphics-loft-L135">      d[idx] = color &amp; <span class="nm">4294967295</span>;</span>
 <span id="src-graphics-loft-L136">    }</span>
 <span id="src-graphics-loft-L137">  }</span>
 <span id="src-graphics-loft-L138">}</span>
 <span id="src-graphics-loft-L139"></span>
 <span id="src-graphics-loft-L140"><span class="cm">// Fill the entire canvas with a solid color.</span></span>
 <span id="src-graphics-loft-L141"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(self: <span class="en">Canvas</span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-graphics-loft-L142">  cl_n = self.data.<span class="bi"><a href="stdlib-text.html">len</a></span>();</span>
-<span id="src-graphics-loft-L143">  cl_c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
-<span id="src-graphics-loft-L144">  <span class="kw">for</span> cl_i <span class="kw">in</span> <span class="nm">0..</span>cl_n {</span>
-<span id="src-graphics-loft-L145">    self.data[cl_i] = cl_c;</span>
+<span id="src-graphics-loft-L142">  n = self.data.<span class="bi"><a href="stdlib-text.html">len</a></span>();</span>
+<span id="src-graphics-loft-L143">  c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L144">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-graphics-loft-L145">    self.data[i] = c;</span>
 <span id="src-graphics-loft-L146">  }</span>
 <span id="src-graphics-loft-L147">}</span>
 <span id="src-graphics-loft-L148"></span>
@@ -409,10 +409,10 @@
 <span id="src-graphics-loft-L165"><span class="cm">// Example: @GFX-002 — store versus composite, side by side.</span></span>
 <span id="src-graphics-loft-L166"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">blend_pixel</span>(self: <span class="en">Canvas</span>, bx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
 <span id="src-graphics-loft-L167">  <span class="kw">if</span> bx &gt;= <span class="nm">0</span> <span class="kw">and</span> bx &lt; self.width <span class="kw">and</span> by &gt;= <span class="nm">0</span> <span class="kw">and</span> by &lt; self.height {</span>
-<span id="src-graphics-loft-L168">    bp_idx = by * self.width + bx;</span>
-<span id="src-graphics-loft-L169">    bp_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L170">    <span class="kw">if</span> bp_idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(bp_d) {</span>
-<span id="src-graphics-loft-L171">      bp_d[bp_idx] = <span class="fn-call">blend</span>(bp_d[bp_idx] ?? <span class="nm">0</span>, color) &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L168">    idx = by * self.width + bx;</span>
+<span id="src-graphics-loft-L169">    d = &amp;self.data;</span>
+<span id="src-graphics-loft-L170">    <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(d) {</span>
+<span id="src-graphics-loft-L171">      d[idx] = <span class="fn-call">blend</span>(d[idx] ?? <span class="nm">0</span>, color) &amp; <span class="nm">4294967295</span>;</span>
 <span id="src-graphics-loft-L172">    }</span>
 <span id="src-graphics-loft-L173">  }</span>
 <span id="src-graphics-loft-L174">}</span>
@@ -426,14 +426,14 @@
 <span id="src-graphics-loft-L182">  y0 = <span class="kw">if</span> ry &lt; <span class="nm">0</span> { <span class="nm">0</span> } <span class="kw">else</span> { ry };</span>
 <span id="src-graphics-loft-L183">  x1 = <span class="kw">if</span> rx + rw &gt; self.width { self.width } <span class="kw">else</span> { rx + rw };</span>
 <span id="src-graphics-loft-L184">  y1 = <span class="kw">if</span> ry + rh &gt; self.height { self.height } <span class="kw">else</span> { ry + rh };</span>
-<span id="src-graphics-loft-L185">  fr_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L186">  fr_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(fr_d);</span>
-<span id="src-graphics-loft-L187">  fr_c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
-<span id="src-graphics-loft-L188">  <span class="kw">for</span> fr_y <span class="kw">in</span> y0..y1 {</span>
-<span id="src-graphics-loft-L189">    <span class="kw">for</span> fr_x <span class="kw">in</span> x0..x1 {</span>
-<span id="src-graphics-loft-L190">      fr_idx = fr_y * self.width + fr_x;</span>
-<span id="src-graphics-loft-L191">      <span class="kw">if</span> fr_idx &lt; fr_n {</span>
-<span id="src-graphics-loft-L192">        fr_d[fr_idx] = fr_c;</span>
+<span id="src-graphics-loft-L185">  d = &amp;self.data;</span>
+<span id="src-graphics-loft-L186">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(d);</span>
+<span id="src-graphics-loft-L187">  c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L188">  <span class="kw">for</span> y <span class="kw">in</span> y0..y1 {</span>
+<span id="src-graphics-loft-L189">    <span class="kw">for</span> x <span class="kw">in</span> x0..x1 {</span>
+<span id="src-graphics-loft-L190">      idx = y * self.width + x;</span>
+<span id="src-graphics-loft-L191">      <span class="kw">if</span> idx &lt; n {</span>
+<span id="src-graphics-loft-L192">        d[idx] = c;</span>
 <span id="src-graphics-loft-L193">      }</span>
 <span id="src-graphics-loft-L194">    }</span>
 <span id="src-graphics-loft-L195">  }</span>
@@ -447,13 +447,13 @@
 <span id="src-graphics-loft-L203">  <span class="kw">if</span> hy &lt; <span class="nm">0</span> <span class="kw">or</span> hy &gt;= self.height { <span class="kw">return</span>; }</span>
 <span id="src-graphics-loft-L204">  left = <span class="kw">if</span> hx0 &lt; <span class="nm">0</span> { <span class="nm">0</span> } <span class="kw">else</span> { hx0 };</span>
 <span id="src-graphics-loft-L205">  right = <span class="kw">if</span> hx1 &gt; self.width { self.width } <span class="kw">else</span> { hx1 };</span>
-<span id="src-graphics-loft-L206">  hl_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L207">  hl_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(hl_d);</span>
-<span id="src-graphics-loft-L208">  hl_c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
-<span id="src-graphics-loft-L209">  <span class="kw">for</span> hl_x <span class="kw">in</span> left..right {</span>
-<span id="src-graphics-loft-L210">    hl_idx = hy * self.width + hl_x;</span>
-<span id="src-graphics-loft-L211">    <span class="kw">if</span> hl_idx &lt; hl_n {</span>
-<span id="src-graphics-loft-L212">      hl_d[hl_idx] = hl_c;</span>
+<span id="src-graphics-loft-L206">  d = &amp;self.data;</span>
+<span id="src-graphics-loft-L207">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(d);</span>
+<span id="src-graphics-loft-L208">  c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L209">  <span class="kw">for</span> x <span class="kw">in</span> left..right {</span>
+<span id="src-graphics-loft-L210">    idx = hy * self.width + x;</span>
+<span id="src-graphics-loft-L211">    <span class="kw">if</span> idx &lt; n {</span>
+<span id="src-graphics-loft-L212">      d[idx] = c;</span>
 <span id="src-graphics-loft-L213">    }</span>
 <span id="src-graphics-loft-L214">  }</span>
 <span id="src-graphics-loft-L215">}</span>
@@ -465,13 +465,13 @@
 <span id="src-graphics-loft-L221">  <span class="kw">if</span> vx &lt; <span class="nm">0</span> <span class="kw">or</span> vx &gt;= self.width { <span class="kw">return</span>; }</span>
 <span id="src-graphics-loft-L222">  top = <span class="kw">if</span> vy0 &lt; <span class="nm">0</span> { <span class="nm">0</span> } <span class="kw">else</span> { vy0 };</span>
 <span id="src-graphics-loft-L223">  bottom = <span class="kw">if</span> vy1 &gt; self.height { self.height } <span class="kw">else</span> { vy1 };</span>
-<span id="src-graphics-loft-L224">  vl_d = &amp;self.data;</span>
-<span id="src-graphics-loft-L225">  vl_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(vl_d);</span>
-<span id="src-graphics-loft-L226">  vl_c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
-<span id="src-graphics-loft-L227">  <span class="kw">for</span> vl_y <span class="kw">in</span> top..bottom {</span>
-<span id="src-graphics-loft-L228">    vl_idx = vl_y * self.width + vx;</span>
-<span id="src-graphics-loft-L229">    <span class="kw">if</span> vl_idx &lt; vl_n {</span>
-<span id="src-graphics-loft-L230">      vl_d[vl_idx] = vl_c;</span>
+<span id="src-graphics-loft-L224">  d = &amp;self.data;</span>
+<span id="src-graphics-loft-L225">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(d);</span>
+<span id="src-graphics-loft-L226">  c: <span class="ty"><a href="stdlib-types.html">u32</a></span> = color &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L227">  <span class="kw">for</span> y <span class="kw">in</span> top..bottom {</span>
+<span id="src-graphics-loft-L228">    idx = y * self.width + vx;</span>
+<span id="src-graphics-loft-L229">    <span class="kw">if</span> idx &lt; n {</span>
+<span id="src-graphics-loft-L230">      d[idx] = c;</span>
 <span id="src-graphics-loft-L231">    }</span>
 <span id="src-graphics-loft-L232">  }</span>
 <span id="src-graphics-loft-L233">}</span>
@@ -565,35 +565,35 @@
 <span id="src-graphics-loft-L321"></span>
 <span id="src-graphics-loft-L322"><span class="cm">// Fill an axis-aligned ellipse (solid). Center (cx, cy), radii (rx, ry).</span></span>
 <span id="src-graphics-loft-L323"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_ellipse</span>(self: <span class="en">Canvas</span>, fex: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fey: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ferx: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fery: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-graphics-loft-L324">  fe_x = <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L325">  fe_y = fery;</span>
-<span id="src-graphics-loft-L326">  fe_rx2 = ferx * ferx;</span>
-<span id="src-graphics-loft-L327">  fe_ry2 = fery * fery;</span>
-<span id="src-graphics-loft-L328">  fe_d1 = fe_ry2 - fe_rx2 * fery + fe_rx2 / <span class="nm">4</span>;</span>
+<span id="src-graphics-loft-L324">  ex = <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L325">  ey = fery;</span>
+<span id="src-graphics-loft-L326">  rx2 = ferx * ferx;</span>
+<span id="src-graphics-loft-L327">  ry2 = fery * fery;</span>
+<span id="src-graphics-loft-L328">  d1 = ry2 - rx2 * fery + rx2 / <span class="nm">4</span>;</span>
 <span id="src-graphics-loft-L329">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..f</span>erx + fery + <span class="nm">1</span> {</span>
-<span id="src-graphics-loft-L330">    <span class="kw">if</span> fe_ry2 * fe_x &gt; fe_rx2 * fe_y { <span class="kw">break</span>; }</span>
-<span id="src-graphics-loft-L331">    self.<span class="fn-call">hline</span>(fex - fe_x, fex + fe_x + <span class="nm">1</span>, fey + fe_y, color);</span>
-<span id="src-graphics-loft-L332">    self.<span class="fn-call">hline</span>(fex - fe_x, fex + fe_x + <span class="nm">1</span>, fey - fe_y, color);</span>
-<span id="src-graphics-loft-L333">    <span class="kw">if</span> fe_d1 &lt; <span class="nm">0</span> {</span>
-<span id="src-graphics-loft-L334">      fe_d1 += fe_ry2 * (<span class="nm">2</span> * fe_x + <span class="nm">3</span>);</span>
+<span id="src-graphics-loft-L330">    <span class="kw">if</span> ry2 * ex &gt; rx2 * ey { <span class="kw">break</span>; }</span>
+<span id="src-graphics-loft-L331">    self.<span class="fn-call">hline</span>(fex - ex, fex + ex + <span class="nm">1</span>, fey + ey, color);</span>
+<span id="src-graphics-loft-L332">    self.<span class="fn-call">hline</span>(fex - ex, fex + ex + <span class="nm">1</span>, fey - ey, color);</span>
+<span id="src-graphics-loft-L333">    <span class="kw">if</span> d1 &lt; <span class="nm">0</span> {</span>
+<span id="src-graphics-loft-L334">      d1 += ry2 * (<span class="nm">2</span> * ex + <span class="nm">3</span>);</span>
 <span id="src-graphics-loft-L335">    } <span class="kw">else</span> {</span>
-<span id="src-graphics-loft-L336">      fe_d1 += fe_ry2 * (<span class="nm">2</span> * fe_x + <span class="nm">3</span>) + fe_rx2 * (-<span class="nm">2</span> * fe_y + <span class="nm">2</span>);</span>
-<span id="src-graphics-loft-L337">      fe_y -= <span class="nm">1</span>;</span>
+<span id="src-graphics-loft-L336">      d1 += ry2 * (<span class="nm">2</span> * ex + <span class="nm">3</span>) + rx2 * (-<span class="nm">2</span> * ey + <span class="nm">2</span>);</span>
+<span id="src-graphics-loft-L337">      ey -= <span class="nm">1</span>;</span>
 <span id="src-graphics-loft-L338">    }</span>
-<span id="src-graphics-loft-L339">    fe_x += <span class="nm">1</span>;</span>
+<span id="src-graphics-loft-L339">    ex += <span class="nm">1</span>;</span>
 <span id="src-graphics-loft-L340">  }</span>
-<span id="src-graphics-loft-L341">  fe_d2 = fe_ry2 * (fe_x * <span class="nm">2</span> + <span class="nm">1</span>) * (fe_x * <span class="nm">2</span> + <span class="nm">1</span>) / <span class="nm">4</span> + fe_rx2 * (fe_y - <span class="nm">1</span>) * (fe_y - <span class="nm">1</span>) - fe_rx2 * fe_ry2;</span>
+<span id="src-graphics-loft-L341">  d2 = ry2 * (ex * <span class="nm">2</span> + <span class="nm">1</span>) * (ex * <span class="nm">2</span> + <span class="nm">1</span>) / <span class="nm">4</span> + rx2 * (ey - <span class="nm">1</span>) * (ey - <span class="nm">1</span>) - rx2 * ry2;</span>
 <span id="src-graphics-loft-L342">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..f</span>erx + fery + <span class="nm">1</span> {</span>
-<span id="src-graphics-loft-L343">    <span class="kw">if</span> fe_y &lt; <span class="nm">0</span> { <span class="kw">break</span>; }</span>
-<span id="src-graphics-loft-L344">    self.<span class="fn-call">hline</span>(fex - fe_x, fex + fe_x + <span class="nm">1</span>, fey + fe_y, color);</span>
-<span id="src-graphics-loft-L345">    self.<span class="fn-call">hline</span>(fex - fe_x, fex + fe_x + <span class="nm">1</span>, fey - fe_y, color);</span>
-<span id="src-graphics-loft-L346">    <span class="kw">if</span> fe_d2 &gt; <span class="nm">0</span> {</span>
-<span id="src-graphics-loft-L347">      fe_d2 += fe_rx2 * (-<span class="nm">2</span> * fe_y + <span class="nm">3</span>);</span>
+<span id="src-graphics-loft-L343">    <span class="kw">if</span> ey &lt; <span class="nm">0</span> { <span class="kw">break</span>; }</span>
+<span id="src-graphics-loft-L344">    self.<span class="fn-call">hline</span>(fex - ex, fex + ex + <span class="nm">1</span>, fey + ey, color);</span>
+<span id="src-graphics-loft-L345">    self.<span class="fn-call">hline</span>(fex - ex, fex + ex + <span class="nm">1</span>, fey - ey, color);</span>
+<span id="src-graphics-loft-L346">    <span class="kw">if</span> d2 &gt; <span class="nm">0</span> {</span>
+<span id="src-graphics-loft-L347">      d2 += rx2 * (-<span class="nm">2</span> * ey + <span class="nm">3</span>);</span>
 <span id="src-graphics-loft-L348">    } <span class="kw">else</span> {</span>
-<span id="src-graphics-loft-L349">      fe_d2 += fe_ry2 * (<span class="nm">2</span> * fe_x + <span class="nm">2</span>) + fe_rx2 * (-<span class="nm">2</span> * fe_y + <span class="nm">3</span>);</span>
-<span id="src-graphics-loft-L350">      fe_x += <span class="nm">1</span>;</span>
+<span id="src-graphics-loft-L349">      d2 += ry2 * (<span class="nm">2</span> * ex + <span class="nm">2</span>) + rx2 * (-<span class="nm">2</span> * ey + <span class="nm">3</span>);</span>
+<span id="src-graphics-loft-L350">      ex += <span class="nm">1</span>;</span>
 <span id="src-graphics-loft-L351">    }</span>
-<span id="src-graphics-loft-L352">    fe_y -= <span class="nm">1</span>;</span>
+<span id="src-graphics-loft-L352">    ey -= <span class="nm">1</span>;</span>
 <span id="src-graphics-loft-L353">  }</span>
 <span id="src-graphics-loft-L354">}</span>
 <span id="src-graphics-loft-L355"></span>
@@ -646,55 +646,55 @@
 <span id="src-graphics-loft-L402"><span class="cm">// Flatness threshold: max deviation of control points from the chord.</span></span>
 <span id="src-graphics-loft-L403"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_bezier</span>(self: <span class="en">Canvas</span>, bx0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by2: <span class="ty"><a href="stdlib-types.html">integer</a></span>, bx3: <span class="ty"><a href="stdlib-types.html">integer</a></span>, by3: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
 <span id="src-graphics-loft-L404">  <span class="cm">// Stack-based adaptive subdivision. Each segment = 8 entries (4 points × 2 coords).</span></span>
-<span id="src-graphics-loft-L405">  <span class="cm">// Use a stack pointer (`bz_top`) with truncate-then-append on each</span></span>
+<span id="src-graphics-loft-L405">  <span class="cm">// Use a stack pointer (`top`) with truncate-then-append on each</span></span>
 <span id="src-graphics-loft-L406">  <span class="cm">// push so the lint sees only appends + slice reads, never indexed</span></span>
 <span id="src-graphics-loft-L407">  <span class="cm">// writes — see the push site below.</span></span>
-<span id="src-graphics-loft-L408">  bz_sx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [bx0, bx1, bx2, bx3];</span>
-<span id="src-graphics-loft-L409">  bz_sy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [by0, by1, by2, by3];</span>
-<span id="src-graphics-loft-L410">  bz_top = <span class="nm">4</span>;  <span class="cm">// stack pointer = current vector length post-push</span></span>
+<span id="src-graphics-loft-L408">  sx: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [bx0, bx1, bx2, bx3];</span>
+<span id="src-graphics-loft-L409">  sy: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [by0, by1, by2, by3];</span>
+<span id="src-graphics-loft-L410">  top = <span class="nm">4</span>;  <span class="cm">// stack pointer = current vector length post-push</span></span>
 <span id="src-graphics-loft-L411">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..1000</span> {</span>
-<span id="src-graphics-loft-L412">    <span class="kw">if</span> bz_top == <span class="nm">0</span> { <span class="kw">break</span>; }</span>
+<span id="src-graphics-loft-L412">    <span class="kw">if</span> top == <span class="nm">0</span> { <span class="kw">break</span>; }</span>
 <span id="src-graphics-loft-L413">    <span class="cm">// Pop segment (read 4 values, then decrease pointer).  `?? 0`</span></span>
-<span id="src-graphics-loft-L414">    <span class="cm">// suppresses the OOB lint — `bz_top` is the stack pointer kept</span></span>
-<span id="src-graphics-loft-L415">    <span class="cm">// invariantly &gt;= 4 by the `break if bz_top == 0` guard above plus</span></span>
+<span id="src-graphics-loft-L414">    <span class="cm">// suppresses the OOB lint — `top` is the stack pointer kept</span></span>
+<span id="src-graphics-loft-L415">    <span class="cm">// invariantly &gt;= 4 by the `break if top == 0` guard above plus</span></span>
 <span id="src-graphics-loft-L416">    <span class="cm">// the push-4-pop-4 protocol below.</span></span>
-<span id="src-graphics-loft-L417">    bz_p0x = bz_sx[bz_top - <span class="nm">4</span>] ?? <span class="nm">0</span>; bz_p1x = bz_sx[bz_top - <span class="nm">3</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L418">    bz_p2x = bz_sx[bz_top - <span class="nm">2</span>] ?? <span class="nm">0</span>; bz_p3x = bz_sx[bz_top - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L419">    bz_p0y = bz_sy[bz_top - <span class="nm">4</span>] ?? <span class="nm">0</span>; bz_p1y = bz_sy[bz_top - <span class="nm">3</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L420">    bz_p2y = bz_sy[bz_top - <span class="nm">2</span>] ?? <span class="nm">0</span>; bz_p3y = bz_sy[bz_top - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L421">    bz_top -= <span class="nm">4</span>;</span>
+<span id="src-graphics-loft-L417">    p0x = sx[top - <span class="nm">4</span>] ?? <span class="nm">0</span>; p1x = sx[top - <span class="nm">3</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L418">    p2x = sx[top - <span class="nm">2</span>] ?? <span class="nm">0</span>; p3x = sx[top - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L419">    p0y = sy[top - <span class="nm">4</span>] ?? <span class="nm">0</span>; p1y = sy[top - <span class="nm">3</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L420">    p2y = sy[top - <span class="nm">2</span>] ?? <span class="nm">0</span>; p3y = sy[top - <span class="nm">1</span>] ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L421">    top -= <span class="nm">4</span>;</span>
 <span id="src-graphics-loft-L422">    <span class="cm">// Flatness test: cross product distances of control points from chord</span></span>
-<span id="src-graphics-loft-L423">    bz_dx = bz_p3x - bz_p0x;</span>
-<span id="src-graphics-loft-L424">    bz_dy = bz_p3y - bz_p0y;</span>
-<span id="src-graphics-loft-L425">    bz_d1 = (bz_p1x - bz_p3x) * bz_dy - (bz_p1y - bz_p3y) * bz_dx;</span>
-<span id="src-graphics-loft-L426">    bz_d2 = (bz_p2x - bz_p3x) * bz_dy - (bz_p2y - bz_p3y) * bz_dx;</span>
-<span id="src-graphics-loft-L427">    <span class="kw">if</span> bz_d1 &lt; <span class="nm">0</span> { bz_d1 = -bz_d1; }</span>
-<span id="src-graphics-loft-L428">    <span class="kw">if</span> bz_d2 &lt; <span class="nm">0</span> { bz_d2 = -bz_d2; }</span>
-<span id="src-graphics-loft-L429">    bz_flat = <span class="kw">if</span> bz_d1 &gt; bz_d2 { bz_d1 } <span class="kw">else</span> { bz_d2 };</span>
-<span id="src-graphics-loft-L430">    bz_chord2 = bz_dx * bz_dx + bz_dy * bz_dy;</span>
-<span id="src-graphics-loft-L431">    <span class="kw">if</span> bz_flat * bz_flat &lt;= bz_chord2 <span class="kw">or</span> bz_chord2 == <span class="nm">0</span> {</span>
-<span id="src-graphics-loft-L432">      self.<span class="fn-call">draw_line</span>(bz_p0x, bz_p0y, bz_p3x, bz_p3y, color);</span>
+<span id="src-graphics-loft-L423">    dx = p3x - p0x;</span>
+<span id="src-graphics-loft-L424">    dy = p3y - p0y;</span>
+<span id="src-graphics-loft-L425">    d1 = (p1x - p3x) * dy - (p1y - p3y) * dx;</span>
+<span id="src-graphics-loft-L426">    d2 = (p2x - p3x) * dy - (p2y - p3y) * dx;</span>
+<span id="src-graphics-loft-L427">    <span class="kw">if</span> d1 &lt; <span class="nm">0</span> { d1 = -d1; }</span>
+<span id="src-graphics-loft-L428">    <span class="kw">if</span> d2 &lt; <span class="nm">0</span> { d2 = -d2; }</span>
+<span id="src-graphics-loft-L429">    flat = <span class="kw">if</span> d1 &gt; d2 { d1 } <span class="kw">else</span> { d2 };</span>
+<span id="src-graphics-loft-L430">    chord2 = dx * dx + dy * dy;</span>
+<span id="src-graphics-loft-L431">    <span class="kw">if</span> flat * flat &lt;= chord2 <span class="kw">or</span> chord2 == <span class="nm">0</span> {</span>
+<span id="src-graphics-loft-L432">      self.<span class="fn-call">draw_line</span>(p0x, p0y, p3x, p3y, color);</span>
 <span id="src-graphics-loft-L433">    } <span class="kw">else</span> {</span>
 <span id="src-graphics-loft-L434">      <span class="cm">// de Casteljau subdivision at t=0.5</span></span>
-<span id="src-graphics-loft-L435">      bz_m01x = (bz_p0x + bz_p1x) / <span class="nm">2</span>; bz_m01y = (bz_p0y + bz_p1y) / <span class="nm">2</span>;</span>
-<span id="src-graphics-loft-L436">      bz_m12x = (bz_p1x + bz_p2x) / <span class="nm">2</span>; bz_m12y = (bz_p1y + bz_p2y) / <span class="nm">2</span>;</span>
-<span id="src-graphics-loft-L437">      bz_m23x = (bz_p2x + bz_p3x) / <span class="nm">2</span>; bz_m23y = (bz_p2y + bz_p3y) / <span class="nm">2</span>;</span>
-<span id="src-graphics-loft-L438">      bz_m012x = (bz_m01x + bz_m12x) / <span class="nm">2</span>; bz_m012y = (bz_m01y + bz_m12y) / <span class="nm">2</span>;</span>
-<span id="src-graphics-loft-L439">      bz_m123x = (bz_m12x + bz_m23x) / <span class="nm">2</span>; bz_m123y = (bz_m12y + bz_m23y) / <span class="nm">2</span>;</span>
-<span id="src-graphics-loft-L440">      bz_mx = (bz_m012x + bz_m123x) / <span class="nm">2</span>; bz_my = (bz_m012y + bz_m123y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L435">      m01x = (p0x + p1x) / <span class="nm">2</span>; m01y = (p0y + p1y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L436">      m12x = (p1x + p2x) / <span class="nm">2</span>; m12y = (p1y + p2y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L437">      m23x = (p2x + p3x) / <span class="nm">2</span>; m23y = (p2y + p3y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L438">      m012x = (m01x + m12x) / <span class="nm">2</span>; m012y = (m01y + m12y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L439">      m123x = (m12x + m23x) / <span class="nm">2</span>; m123y = (m12y + m23y) / <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L440">      mx = (m012x + m123x) / <span class="nm">2</span>; my = (m012y + m123y) / <span class="nm">2</span>;</span>
 <span id="src-graphics-loft-L441">      <span class="cm">// Push second half first (so first half is popped next).</span></span>
-<span id="src-graphics-loft-L442">      <span class="cm">// Truncate-then-append: the stack pointer `bz_top` is always</span></span>
-<span id="src-graphics-loft-L443">      <span class="cm">// the next free slot; truncating to `bz_top` ensures `+=`</span></span>
+<span id="src-graphics-loft-L442">      <span class="cm">// Truncate-then-append: the stack pointer `top` is always</span></span>
+<span id="src-graphics-loft-L443">      <span class="cm">// the next free slot; truncating to `top` ensures `+=`</span></span>
 <span id="src-graphics-loft-L444">      <span class="cm">// appends at that slot.  A vector keeps its own slice in place</span></span>
 <span id="src-graphics-loft-L445">      <span class="cm">// (`v = v[0..n]`), so the pop costs no copy.</span></span>
-<span id="src-graphics-loft-L446">      bz_sx = bz_sx[<span class="nm">0..</span>bz_top];</span>
-<span id="src-graphics-loft-L447">      bz_sy = bz_sy[<span class="nm">0..</span>bz_top];</span>
-<span id="src-graphics-loft-L448">      bz_sx += [bz_mx, bz_m123x, bz_m23x, bz_p3x];</span>
-<span id="src-graphics-loft-L449">      bz_sy += [bz_my, bz_m123y, bz_m23y, bz_p3y];</span>
-<span id="src-graphics-loft-L450">      bz_top += <span class="nm">4</span>;</span>
-<span id="src-graphics-loft-L451">      bz_sx += [bz_p0x, bz_m01x, bz_m012x, bz_mx];</span>
-<span id="src-graphics-loft-L452">      bz_sy += [bz_p0y, bz_m01y, bz_m012y, bz_my];</span>
-<span id="src-graphics-loft-L453">      bz_top += <span class="nm">4</span>;</span>
+<span id="src-graphics-loft-L446">      sx = sx[<span class="nm">0..</span>top];</span>
+<span id="src-graphics-loft-L447">      sy = sy[<span class="nm">0..</span>top];</span>
+<span id="src-graphics-loft-L448">      sx += [mx, m123x, m23x, p3x];</span>
+<span id="src-graphics-loft-L449">      sy += [my, m123y, m23y, p3y];</span>
+<span id="src-graphics-loft-L450">      top += <span class="nm">4</span>;</span>
+<span id="src-graphics-loft-L451">      sx += [p0x, m01x, m012x, mx];</span>
+<span id="src-graphics-loft-L452">      sy += [p0y, m01y, m012y, my];</span>
+<span id="src-graphics-loft-L453">      top += <span class="nm">4</span>;</span>
 <span id="src-graphics-loft-L454">    }</span>
 <span id="src-graphics-loft-L455">  }</span>
 <span id="src-graphics-loft-L456">}</span>
@@ -704,53 +704,53 @@
 <span id="src-graphics-loft-L460"><span class="cm">// Draw an anti-aliased line using Xiaolin Wu's algorithm.</span></span>
 <span id="src-graphics-loft-L461"><span class="cm">// Uses blend_pixel for sub-pixel coverage.</span></span>
 <span id="src-graphics-loft-L462"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">draw_aa_line</span>(self: <span class="en">Canvas</span>, ax0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ay0: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ax1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, ay1: <span class="ty"><a href="stdlib-types.html">integer</a></span>, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-graphics-loft-L463">  aa_dx = <span class="kw">if</span> ax1 &gt; ax0 { ax1 - ax0 } <span class="kw">else</span> { ax0 - ax1 };</span>
-<span id="src-graphics-loft-L464">  aa_dy = <span class="kw">if</span> ay1 &gt; ay0 { ay1 - ay0 } <span class="kw">else</span> { ay0 - ay1 };</span>
-<span id="src-graphics-loft-L465">  aa_steep = aa_dy &gt; aa_dx;</span>
+<span id="src-graphics-loft-L463">  dx = <span class="kw">if</span> ax1 &gt; ax0 { ax1 - ax0 } <span class="kw">else</span> { ax0 - ax1 };</span>
+<span id="src-graphics-loft-L464">  dy = <span class="kw">if</span> ay1 &gt; ay0 { ay1 - ay0 } <span class="kw">else</span> { ay0 - ay1 };</span>
+<span id="src-graphics-loft-L465">  steep = dy &gt; dx;</span>
 <span id="src-graphics-loft-L466">  <span class="cm">// If steep, we step along y instead of x.</span></span>
 <span id="src-graphics-loft-L467">  <span class="cm">// Map to canonical form: always step along the longer axis.</span></span>
-<span id="src-graphics-loft-L468">  aa_x0 = <span class="kw">if</span> aa_steep { ay0 } <span class="kw">else</span> { ax0 };</span>
-<span id="src-graphics-loft-L469">  aa_y0 = <span class="kw">if</span> aa_steep { ax0 } <span class="kw">else</span> { ay0 };</span>
-<span id="src-graphics-loft-L470">  aa_x1 = <span class="kw">if</span> aa_steep { ay1 } <span class="kw">else</span> { ax1 };</span>
-<span id="src-graphics-loft-L471">  aa_y1 = <span class="kw">if</span> aa_steep { ax1 } <span class="kw">else</span> { ay1 };</span>
+<span id="src-graphics-loft-L468">  x0 = <span class="kw">if</span> steep { ay0 } <span class="kw">else</span> { ax0 };</span>
+<span id="src-graphics-loft-L469">  y0 = <span class="kw">if</span> steep { ax0 } <span class="kw">else</span> { ay0 };</span>
+<span id="src-graphics-loft-L470">  x1 = <span class="kw">if</span> steep { ay1 } <span class="kw">else</span> { ax1 };</span>
+<span id="src-graphics-loft-L471">  y1 = <span class="kw">if</span> steep { ax1 } <span class="kw">else</span> { ay1 };</span>
 <span id="src-graphics-loft-L472">  <span class="cm">// Ensure we draw left-to-right</span></span>
-<span id="src-graphics-loft-L473">  <span class="kw">if</span> aa_x0 &gt; aa_x1 {</span>
-<span id="src-graphics-loft-L474">    aa_tmp = aa_x0; aa_x0 = aa_x1; aa_x1 = aa_tmp;</span>
-<span id="src-graphics-loft-L475">    aa_tmp = aa_y0; aa_y0 = aa_y1; aa_y1 = aa_tmp;</span>
+<span id="src-graphics-loft-L473">  <span class="kw">if</span> x0 &gt; x1 {</span>
+<span id="src-graphics-loft-L474">    tmp = x0; x0 = x1; x1 = tmp;</span>
+<span id="src-graphics-loft-L475">    tmp = y0; y0 = y1; y1 = tmp;</span>
 <span id="src-graphics-loft-L476">  }</span>
-<span id="src-graphics-loft-L477">  aa_run = aa_x1 - aa_x0;</span>
-<span id="src-graphics-loft-L478">  <span class="kw">if</span> aa_run == <span class="nm">0</span> {</span>
+<span id="src-graphics-loft-L477">  run = x1 - x0;</span>
+<span id="src-graphics-loft-L478">  <span class="kw">if</span> run == <span class="nm">0</span> {</span>
 <span id="src-graphics-loft-L479">    <span class="cm">// Single pixel</span></span>
 <span id="src-graphics-loft-L480">    self.<span class="fn-call">set_pixel</span>(ax0, ay0, color);</span>
 <span id="src-graphics-loft-L481">    <span class="kw">return</span>;</span>
 <span id="src-graphics-loft-L482">  }</span>
 <span id="src-graphics-loft-L483">  <span class="cm">// Fixed-point gradient: rise * 256 / run.  `?? 0` suppresses the</span></span>
-<span id="src-graphics-loft-L484">  <span class="cm">// div-by-zero lint — `aa_run == 0` is the vertical-line case</span></span>
+<span id="src-graphics-loft-L484">  <span class="cm">// div-by-zero lint — `run == 0` is the vertical-line case</span></span>
 <span id="src-graphics-loft-L485">  <span class="cm">// handled above with `set_pixel(...); return;`.  Parens scope `??`</span></span>
 <span id="src-graphics-loft-L486">  <span class="cm">// to the div so the parser's null-fallback swap recognises it.</span></span>
-<span id="src-graphics-loft-L487">  aa_rise = aa_y1 - aa_y0;</span>
-<span id="src-graphics-loft-L488">  aa_grad256 = (aa_rise * <span class="nm">256</span> / aa_run) ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L487">  rise = y1 - y0;</span>
+<span id="src-graphics-loft-L488">  grad256 = (rise * <span class="nm">256</span> / run) ?? <span class="nm">0</span>;</span>
 <span id="src-graphics-loft-L489">  <span class="cm">// y in fixed-point (8 fractional bits)</span></span>
-<span id="src-graphics-loft-L490">  aa_yf = aa_y0 * <span class="nm">256</span>;</span>
-<span id="src-graphics-loft-L491">  aa_cr = graphics::<span class="fn-call">color_r</span>(color);</span>
-<span id="src-graphics-loft-L492">  aa_cg = graphics::<span class="fn-call">color_g</span>(color);</span>
-<span id="src-graphics-loft-L493">  aa_cb = graphics::<span class="fn-call">color_b</span>(color);</span>
-<span id="src-graphics-loft-L494">  <span class="kw">for</span> aa_xi <span class="kw">in</span> aa_x0..aa_x1 + <span class="nm">1</span> {</span>
-<span id="src-graphics-loft-L495">    aa_yi = aa_yf / <span class="nm">256</span>;</span>
-<span id="src-graphics-loft-L496">    aa_frac = aa_yf - aa_yi * <span class="nm">256</span>;</span>
-<span id="src-graphics-loft-L497">    <span class="kw">if</span> aa_frac &lt; <span class="nm">0</span> { aa_frac += <span class="nm">256</span>; aa_yi -= <span class="nm">1</span>; }</span>
-<span id="src-graphics-loft-L498">    aa_a1 = <span class="nm">255</span> - aa_frac;</span>
-<span id="src-graphics-loft-L499">    aa_a2 = aa_frac;</span>
-<span id="src-graphics-loft-L500">    aa_c1 = graphics::<span class="fn-call">rgba</span>(aa_cr, aa_cg, aa_cb, aa_a1);</span>
-<span id="src-graphics-loft-L501">    aa_c2 = graphics::<span class="fn-call">rgba</span>(aa_cr, aa_cg, aa_cb, aa_a2);</span>
-<span id="src-graphics-loft-L502">    <span class="kw">if</span> aa_steep {</span>
-<span id="src-graphics-loft-L503">      self.<span class="fn-call">blend_pixel</span>(aa_yi, aa_xi, aa_c1);</span>
-<span id="src-graphics-loft-L504">      <span class="kw">if</span> aa_a2 &gt; <span class="nm">0</span> { self.<span class="fn-call">blend_pixel</span>(aa_yi + <span class="nm">1</span>, aa_xi, aa_c2); }</span>
+<span id="src-graphics-loft-L490">  yf = y0 * <span class="nm">256</span>;</span>
+<span id="src-graphics-loft-L491">  cr = graphics::<span class="fn-call">color_r</span>(color);</span>
+<span id="src-graphics-loft-L492">  cg = graphics::<span class="fn-call">color_g</span>(color);</span>
+<span id="src-graphics-loft-L493">  cb = graphics::<span class="fn-call">color_b</span>(color);</span>
+<span id="src-graphics-loft-L494">  <span class="kw">for</span> xi <span class="kw">in</span> x0..x1 + <span class="nm">1</span> {</span>
+<span id="src-graphics-loft-L495">    yi = yf / <span class="nm">256</span>;</span>
+<span id="src-graphics-loft-L496">    frac = yf - yi * <span class="nm">256</span>;</span>
+<span id="src-graphics-loft-L497">    <span class="kw">if</span> frac &lt; <span class="nm">0</span> { frac += <span class="nm">256</span>; yi -= <span class="nm">1</span>; }</span>
+<span id="src-graphics-loft-L498">    a1 = <span class="nm">255</span> - frac;</span>
+<span id="src-graphics-loft-L499">    a2 = frac;</span>
+<span id="src-graphics-loft-L500">    c1 = graphics::<span class="fn-call">rgba</span>(cr, cg, cb, a1);</span>
+<span id="src-graphics-loft-L501">    c2 = graphics::<span class="fn-call">rgba</span>(cr, cg, cb, a2);</span>
+<span id="src-graphics-loft-L502">    <span class="kw">if</span> steep {</span>
+<span id="src-graphics-loft-L503">      self.<span class="fn-call">blend_pixel</span>(yi, xi, c1);</span>
+<span id="src-graphics-loft-L504">      <span class="kw">if</span> a2 &gt; <span class="nm">0</span> { self.<span class="fn-call">blend_pixel</span>(yi + <span class="nm">1</span>, xi, c2); }</span>
 <span id="src-graphics-loft-L505">    } <span class="kw">else</span> {</span>
-<span id="src-graphics-loft-L506">      self.<span class="fn-call">blend_pixel</span>(aa_xi, aa_yi, aa_c1);</span>
-<span id="src-graphics-loft-L507">      <span class="kw">if</span> aa_a2 &gt; <span class="nm">0</span> { self.<span class="fn-call">blend_pixel</span>(aa_xi, aa_yi + <span class="nm">1</span>, aa_c2); }</span>
+<span id="src-graphics-loft-L506">      self.<span class="fn-call">blend_pixel</span>(xi, yi, c1);</span>
+<span id="src-graphics-loft-L507">      <span class="kw">if</span> a2 &gt; <span class="nm">0</span> { self.<span class="fn-call">blend_pixel</span>(xi, yi + <span class="nm">1</span>, c2); }</span>
 <span id="src-graphics-loft-L508">    }</span>
-<span id="src-graphics-loft-L509">    aa_yf += aa_grad256;</span>
+<span id="src-graphics-loft-L509">    yf += grad256;</span>
 <span id="src-graphics-loft-L510">  }</span>
 <span id="src-graphics-loft-L511">}</span>
 <span id="src-graphics-loft-L512"></span>
@@ -763,15 +763,15 @@
 <span id="src-graphics-loft-L519">  ta_x = tx0; ta_y = ty0;</span>
 <span id="src-graphics-loft-L520">  tb_x = tx1; tb_y = ty1;</span>
 <span id="src-graphics-loft-L521">  tc_x = tx2; tc_y = ty2;</span>
-<span id="src-graphics-loft-L522">  <span class="kw">if</span> ta_y &gt; tb_y { tr_t = ta_x; ta_x = tb_x; tb_x = tr_t; tr_t = ta_y; ta_y = tb_y; tb_y = tr_t; }</span>
-<span id="src-graphics-loft-L523">  <span class="kw">if</span> tb_y &gt; tc_y { tr_t = tb_x; tb_x = tc_x; tc_x = tr_t; tr_t = tb_y; tb_y = tc_y; tc_y = tr_t; }</span>
-<span id="src-graphics-loft-L524">  <span class="kw">if</span> ta_y &gt; tb_y { tr_t = ta_x; ta_x = tb_x; tb_x = tr_t; tr_t = ta_y; ta_y = tb_y; tb_y = tr_t; }</span>
+<span id="src-graphics-loft-L522">  <span class="kw">if</span> ta_y &gt; tb_y { tmp = ta_x; ta_x = tb_x; tb_x = tmp; tmp = ta_y; ta_y = tb_y; tb_y = tmp; }</span>
+<span id="src-graphics-loft-L523">  <span class="kw">if</span> tb_y &gt; tc_y { tmp = tb_x; tb_x = tc_x; tc_x = tmp; tmp = tb_y; tb_y = tc_y; tc_y = tmp; }</span>
+<span id="src-graphics-loft-L524">  <span class="kw">if</span> ta_y &gt; tb_y { tmp = ta_x; ta_x = tb_x; tb_x = tmp; tmp = ta_y; ta_y = tb_y; tb_y = tmp; }</span>
 <span id="src-graphics-loft-L525">  <span class="kw">if</span> ta_y == tc_y { <span class="kw">return</span>; }  <span class="cm">// degenerate</span></span>
-<span id="src-graphics-loft-L526">  <span class="kw">for</span> tr_y <span class="kw">in</span> ta_y..tc_y + <span class="nm">1</span> {</span>
+<span id="src-graphics-loft-L526">  <span class="kw">for</span> y <span class="kw">in</span> ta_y..tc_y + <span class="nm">1</span> {</span>
 <span id="src-graphics-loft-L527">    <span class="cm">// x along edge A→C (the long edge, always valid).</span></span>
 <span id="src-graphics-loft-L528">    <span class="cm">//</span></span>
 <span id="src-graphics-loft-L529">    <span class="cm">// MULTIPLY BEFORE DIVIDING.  These are integers, so</span></span>
-<span id="src-graphics-loft-L530">    <span class="cm">// `(tr_y - ta_y) / (tc_y - ta_y)` on its own is 0 on every</span></span>
+<span id="src-graphics-loft-L530">    <span class="cm">// `(y - ta_y) / (tc_y - ta_y)` on its own is 0 on every</span></span>
 <span id="src-graphics-loft-L531">    <span class="cm">// scanline but the last — which collapses the whole fill to a</span></span>
 <span id="src-graphics-loft-L532">    <span class="cm">// vertical line at the apex plus the base row.  Scaling the run</span></span>
 <span id="src-graphics-loft-L533">    <span class="cm">// first keeps the ratio's precision inside the integer divide.</span></span>
@@ -780,23 +780,23 @@
 <span id="src-graphics-loft-L536">    <span class="cm">// guaranteed by the degenerate-triangle early-return above.</span></span>
 <span id="src-graphics-loft-L537">    <span class="cm">// Parens scope `??` to just the div so the parser's null-fallback</span></span>
 <span id="src-graphics-loft-L538">    <span class="cm">// swap fires.</span></span>
-<span id="src-graphics-loft-L539">    tr_xac = ta_x + ((tc_x - ta_x) * (tr_y - ta_y) / (tc_y - ta_y) ?? <span class="nm">0</span>);</span>
+<span id="src-graphics-loft-L539">    xac = ta_x + ((tc_x - ta_x) * (y - ta_y) / (tc_y - ta_y) ?? <span class="nm">0</span>);</span>
 <span id="src-graphics-loft-L540">    <span class="cm">// x along the short edge (A→B or B→C depending on scanline).</span></span>
 <span id="src-graphics-loft-L541">    <span class="cm">// Both branches gate their divisor explicitly with the AND-side</span></span>
 <span id="src-graphics-loft-L542">    <span class="cm">// `!= ta_y` / `!= tb_y` check, so `?? 0` is lint suppression.</span></span>
-<span id="src-graphics-loft-L543">    tr_xother = tr_xac;</span>
-<span id="src-graphics-loft-L544">    <span class="kw">if</span> tr_y &lt; tb_y <span class="kw">and</span> tb_y != ta_y {</span>
-<span id="src-graphics-loft-L545">      tr_xother = ta_x + ((tb_x - ta_x) * (tr_y - ta_y) / (tb_y - ta_y) ?? <span class="nm">0</span>);</span>
+<span id="src-graphics-loft-L543">    xother = xac;</span>
+<span id="src-graphics-loft-L544">    <span class="kw">if</span> y &lt; tb_y <span class="kw">and</span> tb_y != ta_y {</span>
+<span id="src-graphics-loft-L545">      xother = ta_x + ((tb_x - ta_x) * (y - ta_y) / (tb_y - ta_y) ?? <span class="nm">0</span>);</span>
 <span id="src-graphics-loft-L546">    }</span>
-<span id="src-graphics-loft-L547">    <span class="kw">if</span> tr_y &gt;= tb_y <span class="kw">and</span> tc_y != tb_y {</span>
-<span id="src-graphics-loft-L548">      tr_xother = tb_x + ((tc_x - tb_x) * (tr_y - tb_y) / (tc_y - tb_y) ?? <span class="nm">0</span>);</span>
+<span id="src-graphics-loft-L547">    <span class="kw">if</span> y &gt;= tb_y <span class="kw">and</span> tc_y != tb_y {</span>
+<span id="src-graphics-loft-L548">      xother = tb_x + ((tc_x - tb_x) * (y - tb_y) / (tc_y - tb_y) ?? <span class="nm">0</span>);</span>
 <span id="src-graphics-loft-L549">    }</span>
-<span id="src-graphics-loft-L550">    <span class="kw">if</span> tr_y &gt;= tb_y <span class="kw">and</span> tc_y == tb_y {</span>
-<span id="src-graphics-loft-L551">      tr_xother = tb_x;</span>
+<span id="src-graphics-loft-L550">    <span class="kw">if</span> y &gt;= tb_y <span class="kw">and</span> tc_y == tb_y {</span>
+<span id="src-graphics-loft-L551">      xother = tb_x;</span>
 <span id="src-graphics-loft-L552">    }</span>
-<span id="src-graphics-loft-L553">    tr_left = <span class="kw">if</span> tr_xac &lt; tr_xother { tr_xac } <span class="kw">else</span> { tr_xother };</span>
-<span id="src-graphics-loft-L554">    tr_right = <span class="kw">if</span> tr_xac &gt; tr_xother { tr_xac } <span class="kw">else</span> { tr_xother };</span>
-<span id="src-graphics-loft-L555">    self.<span class="fn-call">hline</span>(tr_left, tr_right + <span class="nm">1</span>, tr_y, color);</span>
+<span id="src-graphics-loft-L553">    left = <span class="kw">if</span> xac &lt; xother { xac } <span class="kw">else</span> { xother };</span>
+<span id="src-graphics-loft-L554">    right = <span class="kw">if</span> xac &gt; xother { xac } <span class="kw">else</span> { xother };</span>
+<span id="src-graphics-loft-L555">    self.<span class="fn-call">hline</span>(left, right + <span class="nm">1</span>, y, color);</span>
 <span id="src-graphics-loft-L556">  }</span>
 <span id="src-graphics-loft-L557">}</span>
 <span id="src-graphics-loft-L558"></span>
@@ -832,24 +832,24 @@
 <span id="src-graphics-loft-L588"><span class="cm">/// usually takes. See the note on `polygon_crossings`.</span></span>
 <span id="src-graphics-loft-L589"><span class="cm">// Example: @GFX-006 — the star's hollow middle, and the triangle agreement.</span></span>
 <span id="src-graphics-loft-L590"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">fill_polygon</span>(self: <span class="en">Canvas</span>, pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Coord</span>&gt;, color: <span class="ty"><a href="stdlib-types.html">i64</a></span>) {</span>
-<span id="src-graphics-loft-L591">  fp_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
-<span id="src-graphics-loft-L592">  <span class="kw">if</span> fp_n &lt; <span class="nm">3</span> { <span class="kw">return</span>; }</span>
-<span id="src-graphics-loft-L593">  fp_top = pts[<span class="nm">0</span>]?.py;</span>
-<span id="src-graphics-loft-L594">  fp_bot = fp_top;</span>
+<span id="src-graphics-loft-L591">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
+<span id="src-graphics-loft-L592">  <span class="kw">if</span> n &lt; <span class="nm">3</span> { <span class="kw">return</span>; }</span>
+<span id="src-graphics-loft-L593">  top = pts[<span class="nm">0</span>]?.py;</span>
+<span id="src-graphics-loft-L594">  bot = top;</span>
 <span id="src-graphics-loft-L595">  <span class="kw">for</span> p <span class="kw">in</span> pts {</span>
-<span id="src-graphics-loft-L596">    <span class="kw">if</span> p.py &lt; fp_top { fp_top = p.py; }</span>
-<span id="src-graphics-loft-L597">    <span class="kw">if</span> p.py &gt; fp_bot { fp_bot = p.py; }</span>
+<span id="src-graphics-loft-L596">    <span class="kw">if</span> p.py &lt; top { top = p.py; }</span>
+<span id="src-graphics-loft-L597">    <span class="kw">if</span> p.py &gt; bot { bot = p.py; }</span>
 <span id="src-graphics-loft-L598">  }</span>
-<span id="src-graphics-loft-L599">  <span class="kw">if</span> fp_top &lt; <span class="nm">0</span> { fp_top = <span class="nm">0</span>; }</span>
-<span id="src-graphics-loft-L600">  <span class="kw">if</span> fp_bot &gt;= self.height { fp_bot = self.height - <span class="nm">1</span>; }</span>
-<span id="src-graphics-loft-L601">  <span class="kw">for</span> fp_y <span class="kw">in</span> fp_top..=fp_bot {</span>
-<span id="src-graphics-loft-L602">    fp_xs = <span class="fn-call">polygon_crossings</span>(pts, fp_y, fp_y == fp_bot);</span>
-<span id="src-graphics-loft-L603">    fp_i = <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L604">    while fp_i + <span class="nm">1</span> &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(fp_xs) {</span>
+<span id="src-graphics-loft-L599">  <span class="kw">if</span> top &lt; <span class="nm">0</span> { top = <span class="nm">0</span>; }</span>
+<span id="src-graphics-loft-L600">  <span class="kw">if</span> bot &gt;= self.height { bot = self.height - <span class="nm">1</span>; }</span>
+<span id="src-graphics-loft-L601">  <span class="kw">for</span> y <span class="kw">in</span> top..=bot {</span>
+<span id="src-graphics-loft-L602">    xs = <span class="fn-call">polygon_crossings</span>(pts, y, y == bot);</span>
+<span id="src-graphics-loft-L603">    i = <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L604">    while i + <span class="nm">1</span> &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(xs) {</span>
 <span id="src-graphics-loft-L605">      <span class="cm">// Inclusive span, like `fill_triangle`: `hline` takes a half-open end, so</span></span>
 <span id="src-graphics-loft-L606">      <span class="cm">// the right edge is +1.</span></span>
-<span id="src-graphics-loft-L607">      self.<span class="fn-call">hline</span>(fp_xs[fp_i]?, fp_xs[fp_i + <span class="nm">1</span>]? + <span class="nm">1</span>, fp_y, color);</span>
-<span id="src-graphics-loft-L608">      fp_i += <span class="nm">2</span>;</span>
+<span id="src-graphics-loft-L607">      self.<span class="fn-call">hline</span>(xs[i]?, xs[i + <span class="nm">1</span>]? + <span class="nm">1</span>, y, color);</span>
+<span id="src-graphics-loft-L608">      i += <span class="nm">2</span>;</span>
 <span id="src-graphics-loft-L609">    }</span>
 <span id="src-graphics-loft-L610">  }</span>
 <span id="src-graphics-loft-L611">}</span>
@@ -870,43 +870,43 @@
 <span id="src-graphics-loft-L626"><span class="cm">/// is counted twice. Measured: left half-open throughout, a triangle loses its</span></span>
 <span id="src-graphics-loft-L627"><span class="cm">/// bottom vertex (1 px) or its whole base (34 px on a 34-wide one), which was the</span></span>
 <span id="src-graphics-loft-L628"><span class="cm">/// entire `fill_triangle` disagreement.</span></span>
-<span id="src-graphics-loft-L629"><span class="kw">fn</span> <span class="fn-call">polygon_crossings</span>(pc_pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Coord</span>&gt;, pc_y: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-graphics-loft-L629"><span class="kw">fn</span> <span class="fn-call">polygon_crossings</span>(pts: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Coord</span>&gt;, y: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
 <span id="src-graphics-loft-L630">                     closing: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {</span>
-<span id="src-graphics-loft-L631">  pc_out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-graphics-loft-L632">  pc_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pc_pts);</span>
-<span id="src-graphics-loft-L633">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>pc_n {</span>
-<span id="src-graphics-loft-L634">    pc_a = pc_pts[i]?;</span>
-<span id="src-graphics-loft-L635">    <span class="cm">// `% pc_n` types nullable because a zero divisor answers null; `?? 0` names the</span></span>
+<span id="src-graphics-loft-L631">  out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-graphics-loft-L632">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(pts);</span>
+<span id="src-graphics-loft-L633">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-graphics-loft-L634">    a = pts[i]?;</span>
+<span id="src-graphics-loft-L635">    <span class="cm">// `% n` types nullable because a zero divisor answers null; `?? 0` names the</span></span>
 <span id="src-graphics-loft-L636">    <span class="cm">// wrap target, which is where the last edge closes anyway.  The loop does not run</span></span>
-<span id="src-graphics-loft-L637">    <span class="cm">// at all when `pc_n` is 0, so the default is unreachable rather than chosen.</span></span>
-<span id="src-graphics-loft-L638">    pc_b = pc_pts[(i + <span class="nm">1</span>) % pc_n ?? <span class="nm">0</span>]?;</span>
-<span id="src-graphics-loft-L639">    pc_ylo = <span class="kw">if</span> pc_a.py &lt; pc_b.py { pc_a.py } <span class="kw">else</span> { pc_b.py };</span>
-<span id="src-graphics-loft-L640">    pc_yhi = <span class="kw">if</span> pc_a.py &lt; pc_b.py { pc_b.py } <span class="kw">else</span> { pc_a.py };</span>
+<span id="src-graphics-loft-L637">    <span class="cm">// at all when `n` is 0, so the default is unreachable rather than chosen.</span></span>
+<span id="src-graphics-loft-L638">    b = pts[(i + <span class="nm">1</span>) % n ?? <span class="nm">0</span>]?;</span>
+<span id="src-graphics-loft-L639">    ylo = <span class="kw">if</span> a.py &lt; b.py { a.py } <span class="kw">else</span> { b.py };</span>
+<span id="src-graphics-loft-L640">    yhi = <span class="kw">if</span> a.py &lt; b.py { b.py } <span class="kw">else</span> { a.py };</span>
 <span id="src-graphics-loft-L641">    <span class="cm">// A horizontal edge crosses no scanline: its endpoints are already carried by</span></span>
 <span id="src-graphics-loft-L642">    <span class="cm">// the two edges that meet it, and counting it would flip parity along a row it</span></span>
 <span id="src-graphics-loft-L643">    <span class="cm">// only touches.</span></span>
-<span id="src-graphics-loft-L644">    <span class="kw">if</span> pc_ylo == pc_yhi { <span class="kw">continue</span> }</span>
-<span id="src-graphics-loft-L645">    <span class="kw">if</span> pc_y &lt; pc_ylo { <span class="kw">continue</span> }</span>
-<span id="src-graphics-loft-L646">    <span class="kw">if</span> pc_y &gt; pc_yhi { <span class="kw">continue</span> }</span>
-<span id="src-graphics-loft-L647">    <span class="kw">if</span> pc_y == pc_yhi &amp;&amp; !closing { <span class="kw">continue</span> }</span>
+<span id="src-graphics-loft-L644">    <span class="kw">if</span> ylo == yhi { <span class="kw">continue</span> }</span>
+<span id="src-graphics-loft-L645">    <span class="kw">if</span> y &lt; ylo { <span class="kw">continue</span> }</span>
+<span id="src-graphics-loft-L646">    <span class="kw">if</span> y &gt; yhi { <span class="kw">continue</span> }</span>
+<span id="src-graphics-loft-L647">    <span class="kw">if</span> y == yhi &amp;&amp; !closing { <span class="kw">continue</span> }</span>
 <span id="src-graphics-loft-L648">    <span class="cm">// Interpolate from the edge's TOP end, and multiply before dividing — the</span></span>
 <span id="src-graphics-loft-L649">    <span class="cm">// same integer-precision rule `fill_triangle` documents.</span></span>
-<span id="src-graphics-loft-L650">    pc_ty = <span class="kw">if</span> pc_a.py &lt; pc_b.py { pc_a } <span class="kw">else</span> { pc_b };</span>
-<span id="src-graphics-loft-L651">    pc_by = <span class="kw">if</span> pc_a.py &lt; pc_b.py { pc_b } <span class="kw">else</span> { pc_a };</span>
-<span id="src-graphics-loft-L652">    pc_out += [pc_ty.px + ((pc_by.px - pc_ty.px) * (pc_y - pc_ty.py) / (pc_by.py - pc_ty.py) ?? <span class="nm">0</span>)];</span>
+<span id="src-graphics-loft-L650">    ty = <span class="kw">if</span> a.py &lt; b.py { a } <span class="kw">else</span> { b };</span>
+<span id="src-graphics-loft-L651">    by = <span class="kw">if</span> a.py &lt; b.py { b } <span class="kw">else</span> { a };</span>
+<span id="src-graphics-loft-L652">    out += [ty.px + ((by.px - ty.px) * (y - ty.py) / (by.py - ty.py) ?? <span class="nm">0</span>)];</span>
 <span id="src-graphics-loft-L653">  }</span>
 <span id="src-graphics-loft-L654">  <span class="cm">// Insertion sort: a crossing list is a handful of numbers, and a fresh vector</span></span>
 <span id="src-graphics-loft-L655">  <span class="cm">// per scanline would cost more than the compare.</span></span>
-<span id="src-graphics-loft-L656">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..l</span><span class="fn-call">en</span>(pc_out) {</span>
-<span id="src-graphics-loft-L657">    pc_v = pc_out[i]?;</span>
-<span id="src-graphics-loft-L658">    pc_j = i;</span>
-<span id="src-graphics-loft-L659">    while pc_j &gt; <span class="nm">0</span> &amp;&amp; pc_out[pc_j - <span class="nm">1</span>]? &gt; pc_v {</span>
-<span id="src-graphics-loft-L660">      pc_out[pc_j] = pc_out[pc_j - <span class="nm">1</span>]?;</span>
-<span id="src-graphics-loft-L661">      pc_j -= <span class="nm">1</span>;</span>
+<span id="src-graphics-loft-L656">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..l</span><span class="fn-call">en</span>(out) {</span>
+<span id="src-graphics-loft-L657">    v = out[i]?;</span>
+<span id="src-graphics-loft-L658">    j = i;</span>
+<span id="src-graphics-loft-L659">    while j &gt; <span class="nm">0</span> &amp;&amp; out[j - <span class="nm">1</span>]? &gt; v {</span>
+<span id="src-graphics-loft-L660">      out[j] = out[j - <span class="nm">1</span>]?;</span>
+<span id="src-graphics-loft-L661">      j -= <span class="nm">1</span>;</span>
 <span id="src-graphics-loft-L662">    }</span>
-<span id="src-graphics-loft-L663">    pc_out[pc_j] = pc_v;</span>
+<span id="src-graphics-loft-L663">    out[j] = v;</span>
 <span id="src-graphics-loft-L664">  }</span>
-<span id="src-graphics-loft-L665">  pc_out</span>
+<span id="src-graphics-loft-L665">  out</span>
 <span id="src-graphics-loft-L666">}</span>
 <span id="src-graphics-loft-L667"></span>
 <span id="src-graphics-loft-L668"><span class="cm">// ── Resampling ──────────────────────────────────────────────────────</span></span>
@@ -921,8 +921,8 @@
 <span id="src-graphics-loft-L677"></span>
 <span id="src-graphics-loft-L678"><span class="kw">fn</span> <span class="fn-call">sinc_at</span>(x: f64) -&gt; f64 {</span>
 <span id="src-graphics-loft-L679">  <span class="kw">if</span> x == <span class="nm">0.0</span>d { <span class="kw">return</span> <span class="nm">1.0</span>d }</span>
-<span id="src-graphics-loft-L680">  sc_xp = x * <span class="en">RESAMPLE_PI</span>;</span>
-<span id="src-graphics-loft-L681">  (<span class="bi"><a href="stdlib-math.html">sin</a></span>(sc_xp) / sc_xp)?</span>
+<span id="src-graphics-loft-L680">  xp = x * <span class="en">RESAMPLE_PI</span>;</span>
+<span id="src-graphics-loft-L681">  (<span class="bi"><a href="stdlib-math.html">sin</a></span>(xp) / xp)?</span>
 <span id="src-graphics-loft-L682">}</span>
 <span id="src-graphics-loft-L683"></span>
 <span id="src-graphics-loft-L684"><span class="cm">/// Pillow's bicubic kernel — the Keys cubic with `a = -0.5d`, support 2.</span></span>
@@ -930,17 +930,17 @@
 <span id="src-graphics-loft-L686"><span class="cm">/// The two branches are one polynomial each and the constant is the whole</span></span>
 <span id="src-graphics-loft-L687"><span class="cm">/// identity of the filter: `a = -0.5d` is Catmull-Rom, and another `a` is a</span></span>
 <span id="src-graphics-loft-L688"><span class="cm">/// different picture, not a rounding difference.</span></span>
-<span id="src-graphics-loft-L689"><span class="kw">fn</span> <span class="fn-call">bicubic_at</span>(bc_x0: f64) -&gt; f64 {</span>
-<span id="src-graphics-loft-L690">  bc_x = <span class="kw">if</span> bc_x0 &lt; <span class="nm">0.0</span>d { -bc_x0 } <span class="kw">else</span> { bc_x0 };</span>
-<span id="src-graphics-loft-L691">  <span class="kw">if</span> bc_x &lt; <span class="nm">1.0</span>d { <span class="kw">return</span> ((<span class="en">BICUBIC_A</span> + <span class="nm">2.0</span>d) * bc_x - (<span class="en">BICUBIC_A</span> + <span class="nm">3.0</span>d)) * bc_x * bc_x + <span class="nm">1.0</span>d }</span>
-<span id="src-graphics-loft-L692">  <span class="kw">if</span> bc_x &lt; <span class="nm">2.0</span>d { <span class="kw">return</span> (((bc_x - <span class="nm">5.0</span>d) * bc_x + <span class="nm">8.0</span>d) * bc_x - <span class="nm">4.0</span>d) * <span class="en">BICUBIC_A</span> }</span>
+<span id="src-graphics-loft-L689"><span class="kw">fn</span> <span class="fn-call">bicubic_at</span>(x0: f64) -&gt; f64 {</span>
+<span id="src-graphics-loft-L690">  x = <span class="kw">if</span> x0 &lt; <span class="nm">0.0</span>d { -x0 } <span class="kw">else</span> { x0 };</span>
+<span id="src-graphics-loft-L691">  <span class="kw">if</span> x &lt; <span class="nm">1.0</span>d { <span class="kw">return</span> ((<span class="en">BICUBIC_A</span> + <span class="nm">2.0</span>d) * x - (<span class="en">BICUBIC_A</span> + <span class="nm">3.0</span>d)) * x * x + <span class="nm">1.0</span>d }</span>
+<span id="src-graphics-loft-L692">  <span class="kw">if</span> x &lt; <span class="nm">2.0</span>d { <span class="kw">return</span> (((x - <span class="nm">5.0</span>d) * x + <span class="nm">8.0</span>d) * x - <span class="nm">4.0</span>d) * <span class="en">BICUBIC_A</span> }</span>
 <span id="src-graphics-loft-L693">  <span class="nm">0.0</span>d</span>
 <span id="src-graphics-loft-L694">}</span>
 <span id="src-graphics-loft-L695"></span>
 <span id="src-graphics-loft-L696"><span class="cm">/// The Lanczos-3 kernel: `sinc(x) * sinc(x/3)` inside a radius of 3, else 0.</span></span>
-<span id="src-graphics-loft-L697"><span class="kw">fn</span> <span class="fn-call">lanczos_at</span>(lz_x0: f64) -&gt; f64 {</span>
-<span id="src-graphics-loft-L698">  lz_x = <span class="kw">if</span> lz_x0 &lt; <span class="nm">0.0</span>d { -lz_x0 } <span class="kw">else</span> { lz_x0 };</span>
-<span id="src-graphics-loft-L699">  <span class="kw">if</span> lz_x &lt; <span class="nm">3.0</span>d { <span class="kw">return</span> <span class="fn-call">sinc_at</span>(lz_x) * <span class="fn-call">sinc_at</span>(lz_x / <span class="nm">3.0</span>d) }</span>
+<span id="src-graphics-loft-L697"><span class="kw">fn</span> <span class="fn-call">lanczos_at</span>(x0: f64) -&gt; f64 {</span>
+<span id="src-graphics-loft-L698">  x = <span class="kw">if</span> x0 &lt; <span class="nm">0.0</span>d { -x0 } <span class="kw">else</span> { x0 };</span>
+<span id="src-graphics-loft-L699">  <span class="kw">if</span> x &lt; <span class="nm">3.0</span>d { <span class="kw">return</span> <span class="fn-call">sinc_at</span>(x) * <span class="fn-call">sinc_at</span>(x / <span class="nm">3.0</span>d) }</span>
 <span id="src-graphics-loft-L700">  <span class="nm">0.0</span>d</span>
 <span id="src-graphics-loft-L701">}</span>
 <span id="src-graphics-loft-L702"></span>
@@ -960,43 +960,43 @@
 <span id="src-graphics-loft-L716"><span class="kw">fn</span> <span class="fn-call">resample_coeffs</span>(in_size: <span class="ty"><a href="stdlib-types.html">integer</a></span>, out_size: <span class="ty"><a href="stdlib-types.html">integer</a></span>, support0: f64,</span>
 <span id="src-graphics-loft-L717">                   filt: <span class="kw">fn</span>(f64) -&gt; f64, starts: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;,</span>
 <span id="src-graphics-loft-L718">                   counts: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, kk: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {</span>
-<span id="src-graphics-loft-L719">  rc_scale = ((in_size <span class="kw">as</span> f64) / (out_size <span class="kw">as</span> f64))?;</span>
+<span id="src-graphics-loft-L719">  scale = ((in_size <span class="kw">as</span> f64) / (out_size <span class="kw">as</span> f64))?;</span>
 <span id="src-graphics-loft-L720">  <span class="cm">// Upscaling does not widen the kernel: the filter scale floors at 1.</span></span>
-<span id="src-graphics-loft-L721">  rc_fscale = <span class="kw">if</span> rc_scale &lt; <span class="nm">1.0</span>d { <span class="nm">1.0</span>d } <span class="kw">else</span> { rc_scale };</span>
-<span id="src-graphics-loft-L722">  rc_support = support0 * rc_fscale;</span>
-<span id="src-graphics-loft-L723">  rc_ss = (<span class="nm">1.0</span>d / rc_fscale)?;</span>
+<span id="src-graphics-loft-L721">  fscale = <span class="kw">if</span> scale &lt; <span class="nm">1.0</span>d { <span class="nm">1.0</span>d } <span class="kw">else</span> { scale };</span>
+<span id="src-graphics-loft-L722">  support = support0 * fscale;</span>
+<span id="src-graphics-loft-L723">  ss = (<span class="nm">1.0</span>d / fscale)?;</span>
 <span id="src-graphics-loft-L724">  <span class="kw">for</span> xx <span class="kw">in</span> <span class="nm">0..</span>out_size {</span>
-<span id="src-graphics-loft-L725">    rc_centre = ((xx <span class="kw">as</span> f64) + <span class="nm">0.5</span>d) * rc_scale;</span>
-<span id="src-graphics-loft-L726">    rc_min = (rc_centre - rc_support + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-graphics-loft-L727">    <span class="kw">if</span> rc_min &lt; <span class="nm">0</span> { rc_min = <span class="nm">0</span>; }</span>
-<span id="src-graphics-loft-L728">    rc_max = (rc_centre + rc_support + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-graphics-loft-L729">    <span class="kw">if</span> rc_max &gt; in_size { rc_max = in_size; }</span>
-<span id="src-graphics-loft-L730">    rc_max -= rc_min;</span>
-<span id="src-graphics-loft-L731">    rc_row: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;f64&gt; = [];</span>
-<span id="src-graphics-loft-L732">    rc_ww = <span class="nm">0.0</span>d;</span>
-<span id="src-graphics-loft-L733">    <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>rc_max {</span>
-<span id="src-graphics-loft-L734">      rc_w = <span class="fn-call">filt</span>((((x + rc_min) <span class="kw">as</span> f64) - rc_centre + <span class="nm">0.5</span>d) * rc_ss);</span>
-<span id="src-graphics-loft-L735">      rc_row += [rc_w];</span>
-<span id="src-graphics-loft-L736">      rc_ww += rc_w;</span>
+<span id="src-graphics-loft-L725">    centre = ((xx <span class="kw">as</span> f64) + <span class="nm">0.5</span>d) * scale;</span>
+<span id="src-graphics-loft-L726">    xmin = (centre - support + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-graphics-loft-L727">    <span class="kw">if</span> xmin &lt; <span class="nm">0</span> { xmin = <span class="nm">0</span>; }</span>
+<span id="src-graphics-loft-L728">    xmax = (centre + support + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-graphics-loft-L729">    <span class="kw">if</span> xmax &gt; in_size { xmax = in_size; }</span>
+<span id="src-graphics-loft-L730">    xmax -= xmin;</span>
+<span id="src-graphics-loft-L731">    row: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;f64&gt; = [];</span>
+<span id="src-graphics-loft-L732">    ww = <span class="nm">0.0</span>d;</span>
+<span id="src-graphics-loft-L733">    <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>xmax {</span>
+<span id="src-graphics-loft-L734">      w = <span class="fn-call">filt</span>((((x + xmin) <span class="kw">as</span> f64) - centre + <span class="nm">0.5</span>d) * ss);</span>
+<span id="src-graphics-loft-L735">      row += [w];</span>
+<span id="src-graphics-loft-L736">      ww += w;</span>
 <span id="src-graphics-loft-L737">    }</span>
-<span id="src-graphics-loft-L738">    <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>rc_max {</span>
-<span id="src-graphics-loft-L739">      rc_k = rc_row[x]?;</span>
-<span id="src-graphics-loft-L740">      <span class="kw">if</span> rc_ww != <span class="nm">0.0</span>d { rc_k = (rc_k / rc_ww)?; }</span>
-<span id="src-graphics-loft-L741">      rc_scaled = rc_k * ((<span class="nm">1</span> &lt;&lt; <span class="en">RESAMPLE_PREC</span>) <span class="kw">as</span> f64);</span>
-<span id="src-graphics-loft-L742">      kk += [<span class="kw">if</span> rc_k &lt; <span class="nm">0.0</span>d { (rc_scaled - <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> }</span>
-<span id="src-graphics-loft-L743">             <span class="kw">else</span> { (rc_scaled + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> }];</span>
+<span id="src-graphics-loft-L738">    <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>xmax {</span>
+<span id="src-graphics-loft-L739">      k = row[x]?;</span>
+<span id="src-graphics-loft-L740">      <span class="kw">if</span> ww != <span class="nm">0.0</span>d { k = (k / ww)?; }</span>
+<span id="src-graphics-loft-L741">      scaled = k * ((<span class="nm">1</span> &lt;&lt; <span class="en">RESAMPLE_PREC</span>) <span class="kw">as</span> f64);</span>
+<span id="src-graphics-loft-L742">      kk += [<span class="kw">if</span> k &lt; <span class="nm">0.0</span>d { (scaled - <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> }</span>
+<span id="src-graphics-loft-L743">             <span class="kw">else</span> { (scaled + <span class="nm">0.5</span>d) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> }];</span>
 <span id="src-graphics-loft-L744">    }</span>
-<span id="src-graphics-loft-L745">    starts += [rc_min];</span>
-<span id="src-graphics-loft-L746">    counts += [rc_max];</span>
+<span id="src-graphics-loft-L745">    starts += [xmin];</span>
+<span id="src-graphics-loft-L746">    counts += [xmax];</span>
 <span id="src-graphics-loft-L747">  }</span>
 <span id="src-graphics-loft-L748">}</span>
 <span id="src-graphics-loft-L749"></span>
 <span id="src-graphics-loft-L750"><span class="cm">/// Fixed-point accumulator to a byte: shift the fraction off and clamp.</span></span>
-<span id="src-graphics-loft-L751"><span class="kw">fn</span> <span class="fn-call">resample_clip</span>(rq_v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-graphics-loft-L752">  rq_s = rq_v &gt;&gt; <span class="en">RESAMPLE_PREC</span>;</span>
-<span id="src-graphics-loft-L753">  <span class="kw">if</span> rq_s &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="nm">0</span> }</span>
-<span id="src-graphics-loft-L754">  <span class="kw">if</span> rq_s &gt; <span class="nm">255</span> { <span class="kw">return</span> <span class="nm">255</span> }</span>
-<span id="src-graphics-loft-L755">  rq_s</span>
+<span id="src-graphics-loft-L751"><span class="kw">fn</span> <span class="fn-call">resample_clip</span>(v: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-graphics-loft-L752">  s = v &gt;&gt; <span class="en">RESAMPLE_PREC</span>;</span>
+<span id="src-graphics-loft-L753">  <span class="kw">if</span> s &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="nm">0</span> }</span>
+<span id="src-graphics-loft-L754">  <span class="kw">if</span> s &gt; <span class="nm">255</span> { <span class="kw">return</span> <span class="nm">255</span> }</span>
+<span id="src-graphics-loft-L755">  s</span>
 <span id="src-graphics-loft-L756">}</span>
 <span id="src-graphics-loft-L757"></span>
 <span id="src-graphics-loft-L758"><span class="cm">/// Resample this canvas to `ow` x `oh` with a Lanczos-3 filter.</span></span>
@@ -1045,70 +1045,70 @@
 <span id="src-graphics-loft-L801">  <span class="kw">if</span> ow &lt; <span class="nm">1</span> || oh &lt; <span class="nm">1</span> || self.width &lt; <span class="nm">1</span> || self.height &lt; <span class="nm">1</span> {</span>
 <span id="src-graphics-loft-L802">    <span class="kw">return</span> <span class="fn-call">canvas</span>(<span class="kw">if</span> ow &lt; <span class="nm">1</span> { <span class="nm">1</span> } <span class="kw">else</span> { ow }, <span class="kw">if</span> oh &lt; <span class="nm">1</span> { <span class="nm">1</span> } <span class="kw">else</span> { oh }, <span class="nm">0</span>);</span>
 <span id="src-graphics-loft-L803">  }</span>
-<span id="src-graphics-loft-L804">  rl_iw = self.width;</span>
-<span id="src-graphics-loft-L805">  rl_ih = self.height;</span>
+<span id="src-graphics-loft-L804">  iw = self.width;</span>
+<span id="src-graphics-loft-L805">  ih = self.height;</span>
 <span id="src-graphics-loft-L806">  <span class="cm">// Premultiplied channel planes, in Pillow's RGBA byte order.</span></span>
-<span id="src-graphics-loft-L807">  rl_pre: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-graphics-loft-L808">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>(rl_iw * rl_ih) {</span>
-<span id="src-graphics-loft-L809">    rl_c = self.data[i]?;</span>
-<span id="src-graphics-loft-L810">    rl_a = (rl_c &gt;&gt; <span class="nm">24</span>) &amp; <span class="nm">255</span>;</span>
-<span id="src-graphics-loft-L811">    rl_pre += [(((rl_c &gt;&gt; <span class="nm">16</span>) &amp; <span class="nm">255</span>) * rl_a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
-<span id="src-graphics-loft-L812">               (((rl_c &gt;&gt; <span class="nm">8</span>) &amp; <span class="nm">255</span>) * rl_a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
-<span id="src-graphics-loft-L813">               ((rl_c &amp; <span class="nm">255</span>) * rl_a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
-<span id="src-graphics-loft-L814">               rl_a];</span>
+<span id="src-graphics-loft-L807">  pre: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-graphics-loft-L808">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>(iw * ih) {</span>
+<span id="src-graphics-loft-L809">    c = self.data[i]?;</span>
+<span id="src-graphics-loft-L810">    a = (c &gt;&gt; <span class="nm">24</span>) &amp; <span class="nm">255</span>;</span>
+<span id="src-graphics-loft-L811">    pre += [(((c &gt;&gt; <span class="nm">16</span>) &amp; <span class="nm">255</span>) * a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
+<span id="src-graphics-loft-L812">            (((c &gt;&gt; <span class="nm">8</span>) &amp; <span class="nm">255</span>) * a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
+<span id="src-graphics-loft-L813">            ((c &amp; <span class="nm">255</span>) * a + <span class="nm">127</span>) / <span class="nm">255</span> ?? <span class="nm">0</span>,</span>
+<span id="src-graphics-loft-L814">            a];</span>
 <span id="src-graphics-loft-L815">  }</span>
 <span id="src-graphics-loft-L816">  hs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = []; hc: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = []; hk: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-graphics-loft-L817">  <span class="fn-call">resample_coeffs</span>(rl_iw, ow, support0, filt, hs, hc, hk);</span>
-<span id="src-graphics-loft-L818">  rl_mid: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-graphics-loft-L819">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>(ow * rl_ih * <span class="nm">4</span>) { rl_mid += [<span class="nm">0</span>]; }</span>
-<span id="src-graphics-loft-L820">  rl_base = <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L817">  <span class="fn-call">resample_coeffs</span>(iw, ow, support0, filt, hs, hc, hk);</span>
+<span id="src-graphics-loft-L818">  mid: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-graphics-loft-L819">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>(ow * ih * <span class="nm">4</span>) { mid += [<span class="nm">0</span>]; }</span>
+<span id="src-graphics-loft-L820">  base = <span class="nm">0</span>;</span>
 <span id="src-graphics-loft-L821">  <span class="kw">for</span> xx <span class="kw">in</span> <span class="nm">0..</span>ow {</span>
-<span id="src-graphics-loft-L822">    rl_xmin = hs[xx]?;</span>
-<span id="src-graphics-loft-L823">    rl_n = hc[xx]?;</span>
-<span id="src-graphics-loft-L824">    <span class="kw">for</span> yy <span class="kw">in</span> <span class="nm">0..</span>rl_ih {</span>
+<span id="src-graphics-loft-L822">    xmin = hs[xx]?;</span>
+<span id="src-graphics-loft-L823">    n = hc[xx]?;</span>
+<span id="src-graphics-loft-L824">    <span class="kw">for</span> yy <span class="kw">in</span> <span class="nm">0..</span>ih {</span>
 <span id="src-graphics-loft-L825">      <span class="kw">for</span> ch <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-graphics-loft-L826">        rl_acc = <span class="nm">1</span> &lt;&lt; (<span class="en">RESAMPLE_PREC</span> - <span class="nm">1</span>);</span>
-<span id="src-graphics-loft-L827">        <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>rl_n {</span>
-<span id="src-graphics-loft-L828">          rl_acc += rl_pre[(yy * rl_iw + rl_xmin + x) * <span class="nm">4</span> + ch]? * hk[rl_base + x]?;</span>
+<span id="src-graphics-loft-L826">        acc = <span class="nm">1</span> &lt;&lt; (<span class="en">RESAMPLE_PREC</span> - <span class="nm">1</span>);</span>
+<span id="src-graphics-loft-L827">        <span class="kw">for</span> x <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-graphics-loft-L828">          acc += pre[(yy * iw + xmin + x) * <span class="nm">4</span> + ch]? * hk[base + x]?;</span>
 <span id="src-graphics-loft-L829">        }</span>
-<span id="src-graphics-loft-L830">        rl_mid[(yy * ow + xx) * <span class="nm">4</span> + ch] = <span class="fn-call">resample_clip</span>(rl_acc);</span>
+<span id="src-graphics-loft-L830">        mid[(yy * ow + xx) * <span class="nm">4</span> + ch] = <span class="fn-call">resample_clip</span>(acc);</span>
 <span id="src-graphics-loft-L831">      }</span>
 <span id="src-graphics-loft-L832">    }</span>
-<span id="src-graphics-loft-L833">    rl_base += rl_n;</span>
+<span id="src-graphics-loft-L833">    base += n;</span>
 <span id="src-graphics-loft-L834">  }</span>
 <span id="src-graphics-loft-L835">  vs: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = []; vc: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = []; vk: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-graphics-loft-L836">  <span class="fn-call">resample_coeffs</span>(rl_ih, oh, support0, filt, vs, vc, vk);</span>
-<span id="src-graphics-loft-L837">  rl_out = <span class="fn-call">canvas</span>(ow, oh, <span class="nm">0</span>);</span>
-<span id="src-graphics-loft-L838">  rl_od = &amp;rl_out.data;</span>
-<span id="src-graphics-loft-L839">  rl_vbase = <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L836">  <span class="fn-call">resample_coeffs</span>(ih, oh, support0, filt, vs, vc, vk);</span>
+<span id="src-graphics-loft-L837">  out = <span class="fn-call">canvas</span>(ow, oh, <span class="nm">0</span>);</span>
+<span id="src-graphics-loft-L838">  od = &amp;out.data;</span>
+<span id="src-graphics-loft-L839">  vbase = <span class="nm">0</span>;</span>
 <span id="src-graphics-loft-L840">  <span class="kw">for</span> yy <span class="kw">in</span> <span class="nm">0..</span>oh {</span>
-<span id="src-graphics-loft-L841">    rl_ymin = vs[yy]?;</span>
-<span id="src-graphics-loft-L842">    rl_n = vc[yy]?;</span>
+<span id="src-graphics-loft-L841">    ymin = vs[yy]?;</span>
+<span id="src-graphics-loft-L842">    n = vc[yy]?;</span>
 <span id="src-graphics-loft-L843">    <span class="kw">for</span> xx <span class="kw">in</span> <span class="nm">0..</span>ow {</span>
-<span id="src-graphics-loft-L844">      rl_ch: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-graphics-loft-L844">      chan: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
 <span id="src-graphics-loft-L845">      <span class="kw">for</span> ch <span class="kw">in</span> <span class="nm">0..4</span> {</span>
-<span id="src-graphics-loft-L846">        rl_acc = <span class="nm">1</span> &lt;&lt; (<span class="en">RESAMPLE_PREC</span> - <span class="nm">1</span>);</span>
-<span id="src-graphics-loft-L847">        <span class="kw">for</span> y <span class="kw">in</span> <span class="nm">0..</span>rl_n {</span>
-<span id="src-graphics-loft-L848">          rl_acc += rl_mid[((rl_ymin + y) * ow + xx) * <span class="nm">4</span> + ch]? * vk[rl_vbase + y]?;</span>
+<span id="src-graphics-loft-L846">        acc = <span class="nm">1</span> &lt;&lt; (<span class="en">RESAMPLE_PREC</span> - <span class="nm">1</span>);</span>
+<span id="src-graphics-loft-L847">        <span class="kw">for</span> y <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-graphics-loft-L848">          acc += mid[((ymin + y) * ow + xx) * <span class="nm">4</span> + ch]? * vk[vbase + y]?;</span>
 <span id="src-graphics-loft-L849">        }</span>
-<span id="src-graphics-loft-L850">        rl_ch += [<span class="fn-call">resample_clip</span>(rl_acc)];</span>
+<span id="src-graphics-loft-L850">        chan += [<span class="fn-call">resample_clip</span>(acc)];</span>
 <span id="src-graphics-loft-L851">      }</span>
 <span id="src-graphics-loft-L852">      <span class="cm">// Undo the premultiply and repack to 0xAARRGGBB.</span></span>
-<span id="src-graphics-loft-L853">      rl_a = rl_ch[<span class="nm">3</span>]?;</span>
-<span id="src-graphics-loft-L854">      rl_rgb: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-graphics-loft-L853">      a = chan[<span class="nm">3</span>]?;</span>
+<span id="src-graphics-loft-L854">      rgb_out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
 <span id="src-graphics-loft-L855">      <span class="kw">for</span> ch <span class="kw">in</span> <span class="nm">0..3</span> {</span>
-<span id="src-graphics-loft-L856">        rl_v = rl_ch[ch]?;</span>
-<span id="src-graphics-loft-L857">        <span class="kw">if</span> rl_a == <span class="nm">0</span> { rl_rgb += [rl_v]; }</span>
+<span id="src-graphics-loft-L856">        v = chan[ch]?;</span>
+<span id="src-graphics-loft-L857">        <span class="kw">if</span> a == <span class="nm">0</span> { rgb_out += [v]; }</span>
 <span id="src-graphics-loft-L858">        <span class="kw">else</span> {</span>
-<span id="src-graphics-loft-L859">          rl_u = (rl_v * <span class="nm">255</span>) / rl_a ?? <span class="nm">0</span>;</span>
-<span id="src-graphics-loft-L860">          rl_rgb += [<span class="kw">if</span> rl_u &gt; <span class="nm">255</span> { <span class="nm">255</span> } <span class="kw">else</span> { rl_u }];</span>
+<span id="src-graphics-loft-L859">          u = (v * <span class="nm">255</span>) / a ?? <span class="nm">0</span>;</span>
+<span id="src-graphics-loft-L860">          rgb_out += [<span class="kw">if</span> u &gt; <span class="nm">255</span> { <span class="nm">255</span> } <span class="kw">else</span> { u }];</span>
 <span id="src-graphics-loft-L861">        }</span>
 <span id="src-graphics-loft-L862">      }</span>
-<span id="src-graphics-loft-L863">      rl_od[yy * ow + xx] = ((rl_a &lt;&lt; <span class="nm">24</span>) | (rl_rgb[<span class="nm">0</span>]? &lt;&lt; <span class="nm">16</span>) | (rl_rgb[<span class="nm">1</span>]? &lt;&lt; <span class="nm">8</span>) | rl_rgb[<span class="nm">2</span>]?) &amp; <span class="nm">4294967295</span>;</span>
+<span id="src-graphics-loft-L863">      od[yy * ow + xx] = ((a &lt;&lt; <span class="nm">24</span>) | (rgb_out[<span class="nm">0</span>]? &lt;&lt; <span class="nm">16</span>) | (rgb_out[<span class="nm">1</span>]? &lt;&lt; <span class="nm">8</span>) | rgb_out[<span class="nm">2</span>]?) &amp; <span class="nm">4294967295</span>;</span>
 <span id="src-graphics-loft-L864">    }</span>
-<span id="src-graphics-loft-L865">    rl_vbase += rl_n;</span>
+<span id="src-graphics-loft-L865">    vbase += n;</span>
 <span id="src-graphics-loft-L866">  }</span>
-<span id="src-graphics-loft-L867">  rl_out</span>
+<span id="src-graphics-loft-L867">  out</span>
 <span id="src-graphics-loft-L868">}</span>
 <span id="src-graphics-loft-L869"></span>
 <span id="src-graphics-loft-L870"><span class="cm">// Save canvas as a PNG file. Automatically uses RGBA if any pixel has alpha &lt; 255,</span></span>

@@ -23,7 +23,7 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>hex_world source</h1>
 <article>
-<p><a href="lib-hex_world.html">← hex_world</a> · <a href="lib-hex_world-api.html">API reference</a> · version 0.2.3</p>
+<p><a href="lib-hex_world.html">← hex_world</a> · <a href="lib-hex_world-api.html">API reference</a> · version 0.2.4</p>
 <p class="lib-legend">4 file(s), 929 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
@@ -161,8 +161,8 @@
 <span id="src-hex-world-loft-L111"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">has_chunk</span>(self: <span class="en">World</span>, q: <span class="ty"><a href="stdlib-types.html">integer</a></span>, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
 <span id="src-hex-world-loft-L112">  cx = <span class="fn-call">chunk_idx_32</span>(q);</span>
 <span id="src-hex-world-loft-L113">  cz = <span class="fn-call">chunk_idx_32</span>(r);</span>
-<span id="src-hex-world-loft-L114">  <span class="kw">for</span> hc_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L115">    <span class="kw">if</span> hc_c.ck_cx == cx &amp;&amp; hc_c.ck_cz == cz { <span class="kw">return</span> <span class="kw">true</span>; }</span>
+<span id="src-hex-world-loft-L114">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L115">    <span class="kw">if</span> c.ck_cx == cx &amp;&amp; c.ck_cz == cz { <span class="kw">return</span> <span class="kw">true</span>; }</span>
 <span id="src-hex-world-loft-L116">  }</span>
 <span id="src-hex-world-loft-L117">  <span class="kw">false</span></span>
 <span id="src-hex-world-loft-L118">}</span>
@@ -174,8 +174,8 @@
 <span id="src-hex-world-loft-L124"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">ensure_chunk</span>(self: &amp;<span class="en">World</span>, q: <span class="ty"><a href="stdlib-types.html">integer</a></span>, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
 <span id="src-hex-world-loft-L125">  cx = <span class="fn-call">chunk_idx_32</span>(q);</span>
 <span id="src-hex-world-loft-L126">  cz = <span class="fn-call">chunk_idx_32</span>(r);</span>
-<span id="src-hex-world-loft-L127">  <span class="kw">for</span> ec_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L128">    <span class="kw">if</span> ec_c.ck_cx == cx &amp;&amp; ec_c.ck_cz == cz { <span class="kw">return</span>; }</span>
+<span id="src-hex-world-loft-L127">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L128">    <span class="kw">if</span> c.ck_cx == cx &amp;&amp; c.ck_cz == cz { <span class="kw">return</span>; }</span>
 <span id="src-hex-world-loft-L129">  }</span>
 <span id="src-hex-world-loft-L130">  self.chunks += [<span class="fn-call">build_chunk</span>(cx, cz)];</span>
 <span id="src-hex-world-loft-L131">}</span>
@@ -191,9 +191,9 @@
 <span id="src-hex-world-loft-L141">  hx = <span class="fn-call">hex_idx_32</span>(q);</span>
 <span id="src-hex-world-loft-L142">  hz = <span class="fn-call">hex_idx_32</span>(r);</span>
 <span id="src-hex-world-loft-L143">  idx = hx * <span class="nm">32</span> + hz;</span>
-<span id="src-hex-world-loft-L144">  <span class="kw">for</span> gc_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L145">    <span class="kw">if</span> gc_c.ck_cx == cx &amp;&amp; gc_c.ck_cz == cz {</span>
-<span id="src-hex-world-loft-L146">      cells = gc_c.ck_cells;</span>
+<span id="src-hex-world-loft-L144">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L145">    <span class="kw">if</span> c.ck_cx == cx &amp;&amp; c.ck_cz == cz {</span>
+<span id="src-hex-world-loft-L146">      cells = c.ck_cells;</span>
 <span id="src-hex-world-loft-L147">      <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(cells) { <span class="kw">return</span> cells[idx]; }</span>
 <span id="src-hex-world-loft-L148">      <span class="kw">return</span> <span class="fn-call">cell_empty</span>();</span>
 <span id="src-hex-world-loft-L149">    }</span>
@@ -212,9 +212,9 @@
 <span id="src-hex-world-loft-L162">  hx = <span class="fn-call">hex_idx_32</span>(q);</span>
 <span id="src-hex-world-loft-L163">  hz = <span class="fn-call">hex_idx_32</span>(r);</span>
 <span id="src-hex-world-loft-L164">  idx = hx * <span class="nm">32</span> + hz;</span>
-<span id="src-hex-world-loft-L165">  <span class="kw">for</span> sc_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L166">    <span class="kw">if</span> sc_c.ck_cx == cx &amp;&amp; sc_c.ck_cz == cz {</span>
-<span id="src-hex-world-loft-L167">      cells = sc_c.ck_cells;</span>
+<span id="src-hex-world-loft-L165">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L166">    <span class="kw">if</span> c.ck_cx == cx &amp;&amp; c.ck_cz == cz {</span>
+<span id="src-hex-world-loft-L167">      cells = c.ck_cells;</span>
 <span id="src-hex-world-loft-L168">      <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(cells) { cells[idx] = value; }</span>
 <span id="src-hex-world-loft-L169">      <span class="kw">return</span>;</span>
 <span id="src-hex-world-loft-L170">    }</span>
@@ -227,13 +227,13 @@
 <span id="src-hex-world-loft-L177"><span class="cm">// `c_color != 0`, so this can answer 0 for a world holding heights and ages.</span></span>
 <span id="src-hex-world-loft-L178"><span class="cm">// Example: @HXW-005</span></span>
 <span id="src-hex-world-loft-L179"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">cell_count</span>(self: <span class="en">World</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-hex-world-loft-L180">  cct_total = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L181">  <span class="kw">for</span> cct_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L182">    <span class="kw">for</span> cct_cell <span class="kw">in</span> cct_c.ck_cells {</span>
-<span id="src-hex-world-loft-L183">      <span class="kw">if</span> cct_cell.c_color != <span class="nm">0</span> { cct_total += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L180">  total = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L181">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L182">    <span class="kw">for</span> cell <span class="kw">in</span> c.ck_cells {</span>
+<span id="src-hex-world-loft-L183">      <span class="kw">if</span> cell.c_color != <span class="nm">0</span> { total += <span class="nm">1</span>; }</span>
 <span id="src-hex-world-loft-L184">    }</span>
 <span id="src-hex-world-loft-L185">  }</span>
-<span id="src-hex-world-loft-L186">  cct_total</span>
+<span id="src-hex-world-loft-L186">  total</span>
 <span id="src-hex-world-loft-L187">}</span>
 <span id="src-hex-world-loft-L188"></span>
 <span id="src-hex-world-loft-L189"><span class="cm">// Count filled axial-hex neighbours of the cell at global (q, r).</span></span>
@@ -243,14 +243,14 @@
 <span id="src-hex-world-loft-L193"><span class="cm">// both are `(integer, integer)` spelled q and r.  "Filled" is `c_color != 0`.</span></span>
 <span id="src-hex-world-loft-L194"><span class="cm">// Example: @HXW-002, @HXW-005</span></span>
 <span id="src-hex-world-loft-L195"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">neighbour_count</span>(self: <span class="en">World</span>, q: <span class="ty"><a href="stdlib-types.html">integer</a></span>, r: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-hex-world-loft-L196">  nc_count = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L197">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q + <span class="nm">1</span>, r    ).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L198">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q - <span class="nm">1</span>, r    ).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L199">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q,     r + <span class="nm">1</span>).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L200">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q,     r - <span class="nm">1</span>).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L201">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q + <span class="nm">1</span>, r - <span class="nm">1</span>).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L202">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q - <span class="nm">1</span>, r + <span class="nm">1</span>).c_color != <span class="nm">0</span> { nc_count += <span class="nm">1</span>; }</span>
-<span id="src-hex-world-loft-L203">  nc_count</span>
+<span id="src-hex-world-loft-L196">  count = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L197">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q + <span class="nm">1</span>, r    ).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L198">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q - <span class="nm">1</span>, r    ).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L199">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q,     r + <span class="nm">1</span>).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L200">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q,     r - <span class="nm">1</span>).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L201">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q + <span class="nm">1</span>, r - <span class="nm">1</span>).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L202">  <span class="kw">if</span> <span class="fn-call">get_cell</span>(self, q - <span class="nm">1</span>, r + <span class="nm">1</span>).c_color != <span class="nm">0</span> { count += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L203">  count</span>
 <span id="src-hex-world-loft-L204">}</span>
 <span id="src-hex-world-loft-L205"></span>
 <span id="src-hex-world-loft-L206"><span class="cm">// ── Tick + decay ───────────────────────────────────────────────────</span></span>
@@ -275,21 +275,21 @@
 <span id="src-hex-world-loft-L225">  <span class="cm">// across some loft compiler shapes.</span></span>
 <span id="src-hex-world-loft-L226">  rm_q: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
 <span id="src-hex-world-loft-L227">  rm_r: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-hex-world-loft-L228">  <span class="kw">for</span> tc <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L229">    <span class="kw">for</span> thx <span class="kw">in</span> <span class="nm">0..32</span> {</span>
-<span id="src-hex-world-loft-L230">      <span class="kw">for</span> thz <span class="kw">in</span> <span class="nm">0..32</span> {</span>
-<span id="src-hex-world-loft-L231">        tidx = thx * <span class="nm">32</span> + thz;</span>
-<span id="src-hex-world-loft-L232">        tcell = tc.ck_cells[tidx];</span>
-<span id="src-hex-world-loft-L233">        <span class="kw">if</span> tcell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L234">        tq = tc.ck_cx * <span class="nm">32</span> + thx;</span>
-<span id="src-hex-world-loft-L235">        tr = tc.ck_cz * <span class="nm">32</span> + thz;</span>
-<span id="src-hex-world-loft-L236">        tnbr = <span class="fn-call">neighbour_count</span>(self, tq, tr);</span>
-<span id="src-hex-world-loft-L237">        teff = base_lifetime + neighbour_lease * tnbr;</span>
-<span id="src-hex-world-loft-L238">        tnew_age = tcell.c_age + <span class="nm">1</span>;</span>
-<span id="src-hex-world-loft-L239">        <span class="kw">if</span> tnew_age &gt; <span class="nm">65535</span> { tnew_age = <span class="nm">65535</span>; }</span>
-<span id="src-hex-world-loft-L240">        <span class="kw">if</span> tnew_age &gt;= teff + decay_window {</span>
-<span id="src-hex-world-loft-L241">          rm_q += [tq];</span>
-<span id="src-hex-world-loft-L242">          rm_r += [tr];</span>
+<span id="src-hex-world-loft-L228">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L229">    <span class="kw">for</span> hx <span class="kw">in</span> <span class="nm">0..32</span> {</span>
+<span id="src-hex-world-loft-L230">      <span class="kw">for</span> hz <span class="kw">in</span> <span class="nm">0..32</span> {</span>
+<span id="src-hex-world-loft-L231">        idx = hx * <span class="nm">32</span> + hz;</span>
+<span id="src-hex-world-loft-L232">        cell = c.ck_cells[idx];</span>
+<span id="src-hex-world-loft-L233">        <span class="kw">if</span> cell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L234">        q = c.ck_cx * <span class="nm">32</span> + hx;</span>
+<span id="src-hex-world-loft-L235">        r = c.ck_cz * <span class="nm">32</span> + hz;</span>
+<span id="src-hex-world-loft-L236">        nbr = <span class="fn-call">neighbour_count</span>(self, q, r);</span>
+<span id="src-hex-world-loft-L237">        eff = base_lifetime + neighbour_lease * nbr;</span>
+<span id="src-hex-world-loft-L238">        new_age = cell.c_age + <span class="nm">1</span>;</span>
+<span id="src-hex-world-loft-L239">        <span class="kw">if</span> new_age &gt; <span class="nm">65535</span> { new_age = <span class="nm">65535</span>; }</span>
+<span id="src-hex-world-loft-L240">        <span class="kw">if</span> new_age &gt;= eff + decay_window {</span>
+<span id="src-hex-world-loft-L241">          rm_q += [q];</span>
+<span id="src-hex-world-loft-L242">          rm_r += [r];</span>
 <span id="src-hex-world-loft-L243">        }</span>
 <span id="src-hex-world-loft-L244">      }</span>
 <span id="src-hex-world-loft-L245">    }</span>
@@ -299,20 +299,20 @@
 <span id="src-hex-world-loft-L249">  <span class="cm">// scheduled for removal still get their age bumped here so a</span></span>
 <span id="src-hex-world-loft-L250">  <span class="cm">// post-mortem peek (debugging hooks) sees a coherent number;</span></span>
 <span id="src-hex-world-loft-L251">  <span class="cm">// the immediate `set_cell(... cell_empty())` below clears them.</span></span>
-<span id="src-hex-world-loft-L252">  <span class="kw">for</span> ic <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L253">    <span class="kw">for</span> ihx <span class="kw">in</span> <span class="nm">0..32</span> {</span>
-<span id="src-hex-world-loft-L254">      icells = ic.ck_cells;</span>
-<span id="src-hex-world-loft-L255">      <span class="kw">for</span> ihz <span class="kw">in</span> <span class="nm">0..32</span> {</span>
-<span id="src-hex-world-loft-L256">        iidx = ihx * <span class="nm">32</span> + ihz;</span>
-<span id="src-hex-world-loft-L257">        <span class="kw">if</span> iidx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(icells) {</span>
-<span id="src-hex-world-loft-L258">          icell = icells[iidx];</span>
-<span id="src-hex-world-loft-L259">          <span class="kw">if</span> icell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L260">          inew_age = icell.c_age + <span class="nm">1</span>;</span>
-<span id="src-hex-world-loft-L261">          <span class="kw">if</span> inew_age &gt; <span class="nm">65535</span> { inew_age = <span class="nm">65535</span>; }</span>
-<span id="src-hex-world-loft-L262">          icells[iidx] = <span class="en">Cell</span> {</span>
-<span id="src-hex-world-loft-L263">            c_color:  icell.c_color,</span>
-<span id="src-hex-world-loft-L264">            c_height: icell.c_height,</span>
-<span id="src-hex-world-loft-L265">            c_age:    (inew_age &amp; <span class="nm">65535</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>,</span>
+<span id="src-hex-world-loft-L252">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L253">    <span class="kw">for</span> hx <span class="kw">in</span> <span class="nm">0..32</span> {</span>
+<span id="src-hex-world-loft-L254">      cells = c.ck_cells;</span>
+<span id="src-hex-world-loft-L255">      <span class="kw">for</span> hz <span class="kw">in</span> <span class="nm">0..32</span> {</span>
+<span id="src-hex-world-loft-L256">        idx = hx * <span class="nm">32</span> + hz;</span>
+<span id="src-hex-world-loft-L257">        <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(cells) {</span>
+<span id="src-hex-world-loft-L258">          cell = cells[idx];</span>
+<span id="src-hex-world-loft-L259">          <span class="kw">if</span> cell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L260">          new_age = cell.c_age + <span class="nm">1</span>;</span>
+<span id="src-hex-world-loft-L261">          <span class="kw">if</span> new_age &gt; <span class="nm">65535</span> { new_age = <span class="nm">65535</span>; }</span>
+<span id="src-hex-world-loft-L262">          cells[idx] = <span class="en">Cell</span> {</span>
+<span id="src-hex-world-loft-L263">            c_color:  cell.c_color,</span>
+<span id="src-hex-world-loft-L264">            c_height: cell.c_height,</span>
+<span id="src-hex-world-loft-L265">            c_age:    (new_age &amp; <span class="nm">65535</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>,</span>
 <span id="src-hex-world-loft-L266">          };</span>
 <span id="src-hex-world-loft-L267">        }</span>
 <span id="src-hex-world-loft-L268">      }</span>
@@ -320,9 +320,9 @@
 <span id="src-hex-world-loft-L270">  }</span>
 <span id="src-hex-world-loft-L271"></span>
 <span id="src-hex-world-loft-L272">  <span class="cm">// Pass 3 — apply removals.</span></span>
-<span id="src-hex-world-loft-L273">  rm_n = <span class="bi"><a href="stdlib-text.html">len</a></span>(rm_q);</span>
-<span id="src-hex-world-loft-L274">  <span class="kw">for</span> rm_i <span class="kw">in</span> <span class="nm">0..</span>rm_n {</span>
-<span id="src-hex-world-loft-L275">    <span class="fn-call">set_cell</span>(self, rm_q[rm_i], rm_r[rm_i], <span class="fn-call">cell_empty</span>());</span>
+<span id="src-hex-world-loft-L273">  n = <span class="bi"><a href="stdlib-text.html">len</a></span>(rm_q);</span>
+<span id="src-hex-world-loft-L274">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-hex-world-loft-L275">    <span class="fn-call">set_cell</span>(self, rm_q[i], rm_r[i], <span class="fn-call">cell_empty</span>());</span>
 <span id="src-hex-world-loft-L276">  }</span>
 <span id="src-hex-world-loft-L277">}</span>
 <span id="src-hex-world-loft-L278"></span>
@@ -357,20 +357,20 @@
 <span id="src-hex-world-loft-L307"></span>
 <span id="src-hex-world-loft-L308"><span class="cm">// Count the filled (c_color != 0) cells in a single chunk.</span></span>
 <span id="src-hex-world-loft-L309"><span class="kw">fn</span> <span class="fn-call">chunk_filled_count</span>(c: <span class="en">Chunk</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-hex-world-loft-L310">  cfc_k = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L311">  <span class="kw">for</span> cfc_cell <span class="kw">in</span> c.ck_cells {</span>
-<span id="src-hex-world-loft-L312">    <span class="kw">if</span> cfc_cell.c_color != <span class="nm">0</span> { cfc_k += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L310">  k = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L311">  <span class="kw">for</span> cell <span class="kw">in</span> c.ck_cells {</span>
+<span id="src-hex-world-loft-L312">    <span class="kw">if</span> cell.c_color != <span class="nm">0</span> { k += <span class="nm">1</span>; }</span>
 <span id="src-hex-world-loft-L313">  }</span>
-<span id="src-hex-world-loft-L314">  cfc_k</span>
+<span id="src-hex-world-loft-L314">  k</span>
 <span id="src-hex-world-loft-L315">}</span>
 <span id="src-hex-world-loft-L316"></span>
 <span id="src-hex-world-loft-L317"><span class="cm">// Save the world to `path`, replacing whatever was there.</span></span>
 <span id="src-hex-world-loft-L318"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">world_save</span>(self: <span class="en">World</span>, path: <span class="ty"><a href="stdlib-types.html">text</a></span>) {</span>
 <span id="src-hex-world-loft-L319">  <span class="cm">// Pre-count non-empty chunks so the header is correct without a</span></span>
 <span id="src-hex-world-loft-L320">  <span class="cm">// second pass over `chunks` after the file is open.</span></span>
-<span id="src-hex-world-loft-L321">  ws_n_chunks = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L322">  <span class="kw">for</span> ws_pc <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L323">    <span class="kw">if</span> <span class="fn-call">chunk_filled_count</span>(ws_pc) &gt; <span class="nm">0</span> { ws_n_chunks += <span class="nm">1</span>; }</span>
+<span id="src-hex-world-loft-L321">  n_chunks = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L322">  <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L323">    <span class="kw">if</span> <span class="fn-call">chunk_filled_count</span>(c) &gt; <span class="nm">0</span> { n_chunks += <span class="nm">1</span>; }</span>
 <span id="src-hex-world-loft-L324">  }</span>
 <span id="src-hex-world-loft-L325">  {</span>
 <span id="src-hex-world-loft-L326">    f = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path);</span>
@@ -388,20 +388,20 @@
 <span id="src-hex-world-loft-L338">    f += (<span class="en">WORLD_FILE_MAGIC</span>   <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
 <span id="src-hex-world-loft-L339">    f += (<span class="en">WORLD_FILE_VERSION</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
 <span id="src-hex-world-loft-L340">    f += (self.tick          <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
-<span id="src-hex-world-loft-L341">    f += (ws_n_chunks        <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
-<span id="src-hex-world-loft-L342">    <span class="kw">for</span> ws_c <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L343">      ws_k = <span class="fn-call">chunk_filled_count</span>(ws_c);</span>
-<span id="src-hex-world-loft-L344">      <span class="kw">if</span> ws_k == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L345">      f += (ws_c.ck_cx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
-<span id="src-hex-world-loft-L346">      f += (ws_c.ck_cz <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
-<span id="src-hex-world-loft-L347">      f += (ws_k       <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
-<span id="src-hex-world-loft-L348">      <span class="kw">for</span> ws_i <span class="kw">in</span> <span class="nm">0..1024</span> {</span>
-<span id="src-hex-world-loft-L349">        ws_cell = ws_c.ck_cells[ws_i] ?? <span class="fn-call">cell_empty</span>();</span>
-<span id="src-hex-world-loft-L350">        <span class="kw">if</span> ws_cell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L351">        f += ((ws_i &amp; <span class="nm">65535</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>);</span>
-<span id="src-hex-world-loft-L352">        f += ws_cell.c_color <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>;</span>
-<span id="src-hex-world-loft-L353">        f += ws_cell.c_height <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>;</span>
-<span id="src-hex-world-loft-L354">        f += ws_cell.c_age <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>;</span>
+<span id="src-hex-world-loft-L341">    f += (n_chunks           <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
+<span id="src-hex-world-loft-L342">    <span class="kw">for</span> c <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L343">      k = <span class="fn-call">chunk_filled_count</span>(c);</span>
+<span id="src-hex-world-loft-L344">      <span class="kw">if</span> k == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L345">      f += (c.ck_cx <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
+<span id="src-hex-world-loft-L346">      f += (c.ck_cz <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
+<span id="src-hex-world-loft-L347">      f += (k       <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>);</span>
+<span id="src-hex-world-loft-L348">      <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..1024</span> {</span>
+<span id="src-hex-world-loft-L349">        cell = c.ck_cells[i] ?? <span class="fn-call">cell_empty</span>();</span>
+<span id="src-hex-world-loft-L350">        <span class="kw">if</span> cell.c_color == <span class="nm">0</span> { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L351">        f += ((i &amp; <span class="nm">65535</span>) <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>);</span>
+<span id="src-hex-world-loft-L352">        f += cell.c_color <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>;</span>
+<span id="src-hex-world-loft-L353">        f += cell.c_height <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u8</a></span>;</span>
+<span id="src-hex-world-loft-L354">        f += cell.c_age <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>;</span>
 <span id="src-hex-world-loft-L355">      }</span>
 <span id="src-hex-world-loft-L356">    }</span>
 <span id="src-hex-world-loft-L357">    f.<span class="fn-call"><a href="stdlib-binary-file-i-o.html">sync</a></span>();</span>
@@ -421,42 +421,42 @@
 <span id="src-hex-world-loft-L371">  <span class="kw">if</span> !<span class="fn-call"><a href="stdlib-files-and-directories.html">exists</a></span>(path) { <span class="kw">return</span> <span class="nm">0</span>; }</span>
 <span id="src-hex-world-loft-L372">  f = <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>(path);</span>
 <span id="src-hex-world-loft-L373">  f#format = <span class="en">LittleEndian</span>;</span>
-<span id="src-hex-world-loft-L374">  wl_magic = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L375">  <span class="kw">if</span> wl_magic != (<span class="en">WORLD_FILE_MAGIC</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>) { <span class="kw">return</span> <span class="nm">0</span>; }</span>
-<span id="src-hex-world-loft-L376">  wl_version = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L377">  <span class="kw">if</span> wl_version != (<span class="en">WORLD_FILE_VERSION</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>) { <span class="kw">return</span> <span class="nm">0</span>; }</span>
+<span id="src-hex-world-loft-L374">  magic = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L375">  <span class="kw">if</span> magic != (<span class="en">WORLD_FILE_MAGIC</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>) { <span class="kw">return</span> <span class="nm">0</span>; }</span>
+<span id="src-hex-world-loft-L376">  version = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L377">  <span class="kw">if</span> version != (<span class="en">WORLD_FILE_VERSION</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>) { <span class="kw">return</span> <span class="nm">0</span>; }</span>
 <span id="src-hex-world-loft-L378">  self.tick = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L379">  wl_n_chunks = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L380">  wl_total = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L381">  wl_i_chunk = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L382">  while wl_i_chunk &lt; wl_n_chunks {</span>
-<span id="src-hex-world-loft-L383">    wl_cx = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L384">    wl_cz = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
-<span id="src-hex-world-loft-L385">    wl_k  = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L379">  n_chunks = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L380">  total = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L381">  i_chunk = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L382">  while i_chunk &lt; n_chunks {</span>
+<span id="src-hex-world-loft-L383">    cx = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L384">    cz = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
+<span id="src-hex-world-loft-L385">    k  = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>;</span>
 <span id="src-hex-world-loft-L386">    <span class="cm">// Ensure the target chunk exists, then locate it for direct</span></span>
 <span id="src-hex-world-loft-L387">    <span class="cm">// index-into-ck_cells writes.  We pass a global (q, r) inside</span></span>
-<span id="src-hex-world-loft-L388">    <span class="cm">// the chunk's footprint so chunk_idx_32 reproduces (wl_cx, wl_cz).</span></span>
-<span id="src-hex-world-loft-L389">    <span class="fn-call">ensure_chunk</span>(self, wl_cx * <span class="nm">32</span>, wl_cz * <span class="nm">32</span>);</span>
-<span id="src-hex-world-loft-L390">    <span class="kw">for</span> wl_target <span class="kw">in</span> self.chunks {</span>
-<span id="src-hex-world-loft-L391">      <span class="kw">if</span> wl_target.ck_cx != wl_cx { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L392">      <span class="kw">if</span> wl_target.ck_cz != wl_cz { <span class="kw">continue</span>; }</span>
-<span id="src-hex-world-loft-L393">      wl_j = <span class="nm">0</span>;</span>
-<span id="src-hex-world-loft-L394">      wl_cells = wl_target.ck_cells;</span>
-<span id="src-hex-world-loft-L395">      while wl_j &lt; wl_k {</span>
-<span id="src-hex-world-loft-L396">        wl_idx = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>;     <span class="cm">// explicit — `wl_idx` is a local with no type hint</span></span>
-<span id="src-hex-world-loft-L397">        wl_cell = <span class="en">Cell</span>{c_color: <span class="nm">0</span>, c_height: <span class="nm">0</span>, c_age: <span class="nm">0</span>};</span>
-<span id="src-hex-world-loft-L398">        wl_cell.c_color  = f#read;   <span class="cm">// LHS-driven: c_color is u8 → 1 byte</span></span>
-<span id="src-hex-world-loft-L399">        wl_cell.c_height = f#read;   <span class="cm">//             c_height is u8 → 1 byte</span></span>
-<span id="src-hex-world-loft-L400">        wl_cell.c_age    = f#read;   <span class="cm">//             c_age is u16 → 2 bytes</span></span>
-<span id="src-hex-world-loft-L401">        <span class="kw">if</span> wl_idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(wl_cells) { wl_cells[wl_idx] = wl_cell; }</span>
-<span id="src-hex-world-loft-L402">        wl_total += <span class="nm">1</span>;</span>
-<span id="src-hex-world-loft-L403">        wl_j += <span class="nm">1</span>;</span>
+<span id="src-hex-world-loft-L388">    <span class="cm">// the chunk's footprint so chunk_idx_32 reproduces (cx, cz).</span></span>
+<span id="src-hex-world-loft-L389">    <span class="fn-call">ensure_chunk</span>(self, cx * <span class="nm">32</span>, cz * <span class="nm">32</span>);</span>
+<span id="src-hex-world-loft-L390">    <span class="kw">for</span> target <span class="kw">in</span> self.chunks {</span>
+<span id="src-hex-world-loft-L391">      <span class="kw">if</span> target.ck_cx != cx { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L392">      <span class="kw">if</span> target.ck_cz != cz { <span class="kw">continue</span>; }</span>
+<span id="src-hex-world-loft-L393">      j = <span class="nm">0</span>;</span>
+<span id="src-hex-world-loft-L394">      cells = target.ck_cells;</span>
+<span id="src-hex-world-loft-L395">      while j &lt; k {</span>
+<span id="src-hex-world-loft-L396">        idx = f#read <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u16</a></span>;     <span class="cm">// explicit — `idx` is a local with no type hint</span></span>
+<span id="src-hex-world-loft-L397">        cell = <span class="en">Cell</span>{c_color: <span class="nm">0</span>, c_height: <span class="nm">0</span>, c_age: <span class="nm">0</span>};</span>
+<span id="src-hex-world-loft-L398">        cell.c_color  = f#read;   <span class="cm">// LHS-driven: c_color is u8 → 1 byte</span></span>
+<span id="src-hex-world-loft-L399">        cell.c_height = f#read;   <span class="cm">//             c_height is u8 → 1 byte</span></span>
+<span id="src-hex-world-loft-L400">        cell.c_age    = f#read;   <span class="cm">//             c_age is u16 → 2 bytes</span></span>
+<span id="src-hex-world-loft-L401">        <span class="kw">if</span> idx &lt; <span class="bi"><a href="stdlib-text.html">len</a></span>(cells) { cells[idx] = cell; }</span>
+<span id="src-hex-world-loft-L402">        total += <span class="nm">1</span>;</span>
+<span id="src-hex-world-loft-L403">        j += <span class="nm">1</span>;</span>
 <span id="src-hex-world-loft-L404">      }</span>
 <span id="src-hex-world-loft-L405">      <span class="kw">break</span>;</span>
 <span id="src-hex-world-loft-L406">    }</span>
-<span id="src-hex-world-loft-L407">    wl_i_chunk += <span class="nm">1</span>;</span>
+<span id="src-hex-world-loft-L407">    i_chunk += <span class="nm">1</span>;</span>
 <span id="src-hex-world-loft-L408">  }</span>
-<span id="src-hex-world-loft-L409">  wl_total</span>
+<span id="src-hex-world-loft-L409">  total</span>
 <span id="src-hex-world-loft-L410">}</span>
 </code></pre>
 <h2 id="tests-02-persist-loft">tests/02-persist.loft</h2>
