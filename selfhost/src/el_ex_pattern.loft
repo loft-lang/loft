@@ -1841,9 +1841,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   l = el_ex_assign::expression(e, vars, lo_n!);
   // (`in_type` is the start's type: one of a declared narrow width (`u8`, `i16`, …) types the
   // walk, and an open range over it stops at that type's maximum (loft#2275).)
-  // (A nullable start keeps its `?` on the counters in Rust — the null is their not-started
-  // state — which this port does not carry: such a start keeps the count type.)
-  narrow_spec = if l.tp is TyOptional { null } else { match el_types::base(l.tp) { TyInteger { spec: nls } => if nls.forced_size > 0 && nls.forced_size < 8 { nls } else { null }, _ => null } };
+  // (A nullable start keeps its `?` on the counters — the null is their not-started state — while
+  // the loop variable itself is non-null, `@FR-I-RangeNull`.)
+  narrow_spec = match el_types::base(l.tp) { TyInteger { spec: nls } => if nls.forced_size > 0 && nls.forced_size < 8 { nls } else { null }, _ => null };
   h = if open && narrow_spec != null { ex(ir::NdLong { n: narrow_spec!.max }, el_types::without_deps(el_types::base(l.tp))) } else if open { ex(ir::NdLong { n: 9223372036854775807 }, ir::TyInteger { spec: wide_spec() }) } else { el_ex_assign::expression(e, vars, hi_n!) };
   if (!el_types::is_unknown(l.tp) && !(el_types::base(l.tp) is TyInteger)) || (!el_types::is_unknown(h.tp) && !(el_types::base(h.tp) is TyInteger)) {
     el::refuse(e, "a range over this type: {type_kind(l.tp)}");
@@ -1857,14 +1857,13 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   // (The counters keep the start's type; the loop variable holds every value the range yields,
   // the union of its bounds' types (`@FR-I-Join`) unless the last value fits the start's type,
   // `end_fits_start`.)
-  in_t = int_t;
-  elem_t = int_t;
+  base_in = if narrow_spec != null { el_types::without_deps(el_types::base(l.tp)) } else { int_t };
+  in_t = if l.tp is TyOptional { ir::TyOptional { inner: base_in } } else { base_in };
+  elem_t = base_in;
   if narrow_spec != null {
-    in_t = el_types::without_deps(el_types::base(l.tp));
-    elem_t = in_t;
     last = if hc == null { null } else if incl { hc } else { hc! - 1 };
     if !open && !(last != null && last! <= narrow_spec!.max && last! >= narrow_spec!.min) {
-      ju = el_ex_null::int_arm_union(e, in_t, h.tp);
+      ju = el_ex_null::int_arm_union(e, base_in, h.tp);
       if ju != null {
         elem_t = match ju! { TyOptional { inner: jui } => jui, _ => ju! };
       }
@@ -1886,7 +1885,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   }
   if hc == null {
     // (Typed as the end bound is, `till_tp`: `0..arg` over a `u8` holds `integer(0, 255)`.)
-    re = el_vars::create_unique(vars, "range_end", if h.tp is TyInteger { el_types::without_deps(h.tp) } else { int_t });
+    re = el_vars::create_unique(vars, "range_end", if el_types::base(h.tp) is TyInteger { el_types::without_deps(h.tp) } else { int_t });
     prelude += [el_ir::v_set(re, h.code)];
     hi_node = ir::NdVar { n: re };
   }

@@ -20,6 +20,57 @@ use el_types;
 use el_vars;
 use opt_length;
 
+struct RefHoist {
+  owner: integer,
+  block: integer,
+  stmt: integer,
+  insert: boolean
+}
+
+struct RefPlaceOwn {
+  home: integer,
+  host: integer,
+  lasts: vector<integer>
+}
+
+struct RefEvac {
+  holder: integer,
+  fld: integer,
+  home: integer,
+  owners: vector<integer>,
+  tp: integer
+}
+
+struct RefHold {
+  home: integer,
+  home_path: vector<integer>,
+  param: integer,
+  root: boolean,
+  at_var: integer,
+  at_off: integer,
+  target: integer,
+  evacuated_from: vector<integer>
+}
+
+struct RefWalk {
+  d_nr: integer,
+  path: vector<integer>,
+  stmt_at: vector<integer>,
+  next_block: integer,
+  loops: vector<integer>,
+  first_set: vector<vector<integer>>,
+  last_set: vector<vector<integer>>,
+  has_first: vector<boolean>,
+  last_order: vector<integer>,
+  assignments: integer,
+  holds_var: vector<integer>,
+  holds_list: vector<RefHold>,
+  hoists: vector<RefHoist>,
+  places: vector<RefPlaceOwn>,
+  evacs: vector<RefEvac>,
+  refused: boolean
+}
+
 pub fn check_stored_reference_homes(e: el::El) {
   // (`stored_reference_homes` moves nothing, so nothing is refused, unless the program
   // declares a `reference<T>` field: `Stores::has_reference_fields`.)
@@ -31,15 +82,6 @@ pub fn check_stored_reference_homes(e: el::El) {
       continue;
     }
     code = d.code[0] ?? ir::NdNull;
-    depths: vector<integer> = [];
-    for _ in d.variables.variables {
-      depths += [-1];
-    }
-    bind_depths(code, 0, depths);
-    if lifted_home(e, d.variables, code, depths) {
-      el::refuse(e, "a stored reference to a record whose local is bound in a deeper block than its holder");
-      return;
-    }
     // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local vector a stored reference
     // was set into is emptied IN PLACE when reassigned (`OpKeepVectorRange`, `OpClearVector`,
     // the value appended), where the elaboration mints a fresh store.  Not carried: a function
@@ -55,13 +97,13 @@ pub fn check_stored_reference_homes(e: el::El) {
       el::refuse(e, "a fresh record stored into a pointer field of a holder the caller handed in (its placement)");
       return;
     }
+    if !reshape_function_homes(e, d#index, code) {
+      el::refuse(e, "a stored reference to a record whose local is bound in a deeper block than its holder");
+      return;
+    }
   }
 }
 
-// `stored_reference_homes`' places: a fresh record — a literal, a loft call's answer — stored
-// into a pointer field (`OpSetDbRef`) of a holder the caller handed in (a parameter, the return
-// buffer) outlives it, so the Rust front end builds it in the holder's store (`apply_places`,
-// `OpPlaceRecord`).  Not carried: such a program is refused by name.
 fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
@@ -84,82 +126,834 @@ fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolea
   false
 }
 
-// The block depth of each variable's first bind.
-fn bind_depths(n: ir::Node, depth: integer, depths: vector<integer>) {
-  match n {
-    NdSet { var, inner } => {
-      if var < len(depths) && depths[var] == -1 {
-        depths[var] = depth;
+fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
+  vc = len(el::def(e, d_nr).variables.variables);
+  w = RefWalk {
+    d_nr: d_nr,
+    path: [],
+    stmt_at: [],
+    next_block: 0,
+    loops: [],
+    first_set: [for _ in 0..vc { [] }],
+    last_set: [for _ in 0..vc { [] }],
+    has_first: [for _ in 0..vc { false }],
+    last_order: [for _ in 0..vc { 0 }],
+    assignments: 0,
+    holds_var: [],
+    holds_list: [],
+    hoists: [],
+    places: [],
+    evacs: [],
+    refused: false
+  };
+  walk_ref_node(e, w, code);
+  if w.refused {
+    return false;
+  }
+  // `one_host_per_own_record`: every `PlaceOwn` of one `home` must share `lasts`, taking the first `host`.
+  kept_places: vector<RefPlaceOwn> = [];
+  for p in w.places {
+    first_idx = -1;
+    for kp in kept_places {
+      if kp.home == p.home {
+        first_idx = kp#index;
       }
-      bind_depths(inner, depth, depths);
-      return;
+    }
+    if first_idx >= 0 {
+      if kept_places[first_idx]!.lasts != p.lasts {
+        return false;
+      }
+    } else {
+      kept_places += [p];
+    }
+  }
+  // `one_holder_per_copied_home`: every `Evac` of one `home` must share `holder`.
+  for ev in w.evacs {
+    for ev2 in w.evacs {
+      if ev2.home == ev.home && ev2.holder != ev.holder {
+        return false;
+      }
+    }
+  }
+  nc = code;
+  if len(kept_places) > 0 {
+    db_op = el::def_nr(e, "OpDatabase");
+    pl_op = el::def_nr(e, "OpPlaceRecord");
+    for p in kept_places {
+      vt = el::def(e, d_nr).variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
+      ds = el_types::deps(vt);
+      if !ds.contains(p.host) {
+        ds += [p.host];
+      }
+      e.b.data.definitions[d_nr].variables.variables[p.home].type_def = [el_types::with_deps(vt, ds)];
+      nc = claim_every_mint(nc, p.home, p.host, db_op, pl_op);
+    }
+  }
+  for ev in w.evacs {
+    for ow in ev.owners {
+      e.b.data.definitions[d_nr].variables.variables[ow].ref_home = true;
+      cur_ev = el::def(e, d_nr).ref_evacuations;
+      dup = false;
+      ei = 0;
+      while ei + 3 < len(cur_ev) {
+        if cur_ev[ei] == ev.holder && cur_ev[ei + 1] == ev.fld && cur_ev[ei + 2] == ow && cur_ev[ei + 3] == ev.tp {
+          dup = true;
+        }
+        ei += 4;
+      }
+      if !dup {
+        e.b.data.definitions[d_nr].ref_evacuations += [ev.holder, ev.fld, ow, ev.tp];
+      }
+    }
+  }
+  if len(w.hoists) > 0 {
+    // Sort by `block` ascending so outermost holder wins per owner (`match_fields.rs:1987`).
+    ordered: vector<RefHoist> = [];
+    for h in w.hoists {
+      pos = len(ordered);
+      for o in ordered {
+        if h.block < o.block && pos == len(ordered) {
+          pos = o#index;
+        }
+      }
+      ordered = ordered[0..pos] + [h] + ordered[pos..];
+    }
+    inserts: vector<RefHoist> = [];
+    for h in ordered {
+      e.b.data.definitions[d_nr].variables.variables[h.owner].ref_home = true;
+      if h.insert && len([for ins in inserts if ins.owner == h.owner { 1 }]) == 0 {
+        inserts += [h];
+      }
+    }
+    if len(inserts) > 0 {
+      blk_cnt = [0];
+      nc = insert_hoists_node(nc, blk_cnt, inserts);
+    }
+  }
+  e.b.data.definitions[d_nr].code = [nc];
+  true
+}
+
+fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdBlock { block } => { bl = block[0]!; bl.operators = kids; ir::NdBlock { block: [bl] } },
+    NdLoop { block } => { bl = block[0]!; bl.operators = kids; ir::NdLoop { block: [bl] } },
+    NdSet { var: v } => ir::NdSet { var: v, inner: kids[0]! },
+    NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
+    NdCallRef { var: v } => ir::NdCallRef { var: v, args: kids },
+    NdIf => ir::NdIf { cond: kids[0]!, t: kids[1]!, f: kids[2]! },
+    NdIter { var: v } => ir::NdIter { var: v, create: kids[0]!, next: kids[1]!, init: kids[2]! },
+    NdReturn => ir::NdReturn { inner: kids[0]! },
+    NdDrop => ir::NdDrop { inner: kids[0]! },
+    NdYield => ir::NdYield { inner: kids[0]! },
+    NdInsert => ir::NdInsert { items: kids },
+    NdTuple => ir::NdTuple { items: kids },
+    NdTuplePut { var: v, idx } => ir::NdTuplePut { var: v, idx: idx, inner: kids[0]! },
+    NdParallel => ir::NdParallel { arms: kids },
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
+    _ => n
+  }
+}
+
+fn claim_every_mint(n: ir::Node, home: integer, host: integer, db_op: integer, pl_op: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => {
+      c = claim_every_mint(inner, home, host, db_op, pl_op);
+      return ir::NdSpan { pos: pos, inner: c };
     },
-    NdIf { cond, t, f } => {
-      bind_depths(cond, depth, depths);
-      bind_depths(t, depth + 1, depths);
-      bind_depths(f, depth + 1, depths);
+    NdCall { def_nr, args } => {
+      if def_nr == db_op && len(args) == 2 && el_ir::unspan(args[0]!) == (ir::NdVar { n: home }) {
+        return el_ir::v_set(home, ir::NdCall { def_nr: pl_op, args: [ir::NdVar { n: host }, args[1]!] });
+      }
+    },
+    _ => {}
+  }
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  with_kids(n, [for ch in kids { claim_every_mint(ch, home, host, db_op, pl_op) }])
+}
+
+fn insert_hoists_node(n: ir::Node, blk_cnt: vector<integer>, hoists: vector<RefHoist>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => {
+      c = insert_hoists_node(inner, blk_cnt, hoists);
+      return ir::NdSpan { pos: pos, inner: c };
+    },
+    NdBlock { block } => {
+      id = blk_cnt[0]!;
+      blk_cnt[0] = id + 1;
+      bl = block[0]!;
+      bl.operators = insert_hoists_ops(bl.operators, id, blk_cnt, hoists);
+      return ir::NdBlock { block: [bl] };
+    },
+    NdLoop { block } => {
+      id = blk_cnt[0]!;
+      blk_cnt[0] = id + 1;
+      bl = block[0]!;
+      bl.operators = insert_hoists_ops(bl.operators, id, blk_cnt, hoists);
+      return ir::NdLoop { block: [bl] };
+    },
+    _ => {}
+  }
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  with_kids(n, [for ch in kids { insert_hoists_node(ch, blk_cnt, hoists) }])
+}
+
+fn insert_hoists_ops(ops: vector<ir::Node>, id: integer, blk_cnt: vector<integer>, hoists: vector<RefHoist>) -> vector<ir::Node> {
+  walked = [for op in ops { insert_hoists_node(op, blk_cnt, hoists) }];
+  here = [for h in hoists if h.block == id { h }];
+  if len(here) == 0 {
+    return walked;
+  }
+  out: vector<ir::Node> = [];
+  for op in walked {
+    for h in here {
+      if h.stmt == op#index {
+        out += [el_ir::v_set(h.owner, ir::NdNull)];
+      }
+    }
+    out += [op];
+  }
+  out
+}
+
+fn walk_assigned(w: RefWalk, v: integer) {
+  if v < 0 || v >= len(w.has_first) {
+    return;
+  }
+  if !w.has_first[v]! {
+    w.has_first[v] = true;
+    w.first_set[v] = w.path;
+  }
+  w.last_set[v] = w.path;
+  w.assignments += 1;
+  w.last_order[v] = w.assignments;
+  kept_v: vector<integer> = [];
+  kept_h: vector<RefHold> = [];
+  for hv in w.holds_var {
+    if hv != v {
+      kept_v += [hv];
+      kept_h += [w.holds_list[hv#index]!];
+    }
+  }
+  w.holds_var = kept_v;
+  w.holds_list = kept_h;
+}
+
+fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
+  u = el_ir::unspan(code);
+  match u {
+    NdBlock { block } => {
+      bid = w.next_block;
+      w.next_block += 1;
+      w.path += [bid];
+      w.stmt_at += [0];
+      for s in block[0]!.operators {
+        w.stmt_at[len(w.stmt_at) - 1] = s#index;
+        walk_ref_node(e, w, s);
+      }
+      w.stmt_at = w.stmt_at[0..len(w.stmt_at) - 1];
+      w.path = w.path[0..len(w.path) - 1];
       return;
     },
     NdLoop { block } => {
-      for x in block[0].operators {
-        bind_depths(x, depth + 1, depths);
+      bid = w.next_block;
+      w.next_block += 1;
+      w.loops += [bid];
+      w.path += [bid];
+      w.stmt_at += [0];
+      for s in block[0]!.operators {
+        w.stmt_at[len(w.stmt_at) - 1] = s#index;
+        walk_ref_node(e, w, s);
+      }
+      w.stmt_at = w.stmt_at[0..len(w.stmt_at) - 1];
+      w.path = w.path[0..len(w.path) - 1];
+      return;
+    },
+    NdInsert { items } => {
+      for s in items {
+        walk_ref_node(e, w, s);
       }
       return;
     },
-    // (A block is a scope of its own, as Rust's homes are judged by scope.)
-    NdBlock { block } => {
-      for x in block[0].operators {
-        bind_depths(x, depth + 1, depths);
+    NdSet { var: sv, inner } => {
+      walk_ref_node(e, w, inner);
+      walk_assigned(w, sv);
+      f = el::def(e, w.d_nr).variables;
+      match el_ir::unspan(inner) {
+        NdVar { n: rw } => {
+          vt = f.variables[sv]!.type_def[0] ?? ir::TyVoid;
+          wt = f.variables[rw]!.type_def[0] ?? ir::TyVoid;
+          if (vt is TyReference) && len(el_types::deps(vt)) == 0 && (wt is TyReference) {
+            walk_copy(e, w, inner, ir::NdVar { n: sv });
+          }
+        },
+        _ => {}
+      }
+      return;
+    },
+    NdCall { def_nr, args } => {
+      for a in args {
+        walk_ref_node(e, w, a);
+      }
+      nm = el::def(e, def_nr).name;
+      if nm == "OpDatabase" && len(args) >= 1 {
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: dv } => walk_assigned(w, dv),
+          _ => {}
+        }
+      } else if nm == "OpSetDbRef" && len(args) == 3 {
+        walk_write(e, w, args[0]!, args[1]!, args[2]!);
+      } else if nm == "OpCopyRecord" && len(args) == 3 {
+        walk_copy(e, w, args[0]!, args[1]!);
+      } else if !starts_with(nm, "Op") {
+        walk_call(e, w, def_nr, args);
+        f = el::def(e, w.d_nr).variables;
+        for a in args {
+          match el_ir::unspan(a) {
+            NdVar { n: bv } => {
+              if bv >= 0 && bv < len(f.variables) && starts_with(f.variables[bv]!.name, "__ref") {
+                walk_assigned(w, bv);
+              }
+            },
+            _ => {}
+          }
+        }
       }
       return;
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    bind_depths(c, depth, depths);
+  for c in el_ir::children(u) {
+    walk_ref_node(e, w, c);
   }
 }
 
-// Does `n` hold a stored-reference write whose value's local was bound deeper than the holder?
-fn lifted_home(e: el::El, vs: ir::Function, n: ir::Node, depths: vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
+fn ref_hidden(f: ir::Function, v: integer) -> boolean {
+  nm = f.variables[v]!.name;
+  starts_with(nm, "__") || starts_with(nm, "_elm")
+}
+
+// `< 0`: `-1 - param` (`Err(param)` in Rust); `>= 0`: no parameter, `chain_vars` filled.
+fn ref_chain(f: ir::Function, v: integer, out: vector<integer>) -> integer {
+  out += [v];
+  i = 0;
+  while i < len(out) {
+    cur = out[i]!;
+    if f.variables[cur]!.argument {
+      return -1 - cur;
+    }
+    for d in el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) {
+      if d >= 0 && d < len(f.variables) && !out.contains(d) {
+        out += [d];
+      }
+    }
+    i += 1;
+  }
+  0
+}
+
+fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>? {
+  vars: vector<integer> = [];
+  if ref_chain(f, h, vars) < 0 {
+    return [];
+  }
+  best: vector<integer>? = null;
+  for v in vars {
+    if w.has_first[v]! {
+      fp = w.first_set[v]!;
+      if best == null || len(fp) < len(best!) {
+        best = fp;
+      }
+    }
+  }
+  best
+}
+
+fn home_life(w: RefWalk, f: ir::Function, home: integer) -> vector<integer>? {
+  if !w.has_first[home]! {
+    return null;
+  }
+  declared = w.first_set[home]!;
+  if !ref_hidden(f, home) {
+    return declared;
+  }
+  assigned = w.last_set[home]!;
+  i = len(assigned) - 1;
+  while i >= len(declared) {
+    if w.loops.contains(assigned[i]!) {
+      return assigned[0..i + 1];
+    }
+    i -= 1;
+  }
+  declared
+}
+
+fn path_starts_with(full: vector<integer>, prefix: vector<integer>) -> boolean {
+  if len(prefix) > len(full) {
+    return false;
+  }
+  for p in prefix {
+    if full[p#index] != p {
+      return false;
+    }
+  }
+  true
+}
+
+fn life_outlives(caller: boolean, p: vector<integer>, home_path: vector<integer>) -> boolean {
+  if caller {
+    return true;
+  }
+  len(p) < len(home_path) && path_starts_with(home_path, p)
+}
+
+fn record_def_kt(e: el::El, tp: ir::TypeT) -> integer {
+  match el_types::base(tp) {
+    TyReference { n: d } => el::def(e, d).known_type,
+    TyEnum { n: d, is_ref } => if is_ref { el::def(e, d).known_type } else { -1 },
+    _ => -1
+  }
+}
+
+fn place_record_kt(e: el::El, f: ir::Function, place: ir::Node) -> integer {
+  u = el_ir::unspan(place);
+  match u {
+    NdVar { n: v } => record_def_kt(e, f.variables[v]!.type_def[0] ?? ir::TyVoid),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 {
+        return -1;
+      }
+      bk = place_record_kt(e, f, ops[-1]!);
+      bk
+    },
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name == "OpSetDbRef" && len(args) == 3 {
-        h = root(e, args[0]);
-        s = root(e, args[2]);
-        // (A closure's record holding a capture: the captured local's store is a work
-        // variable already declared at the function's head, where the move would put it.)
-        clos = h >= 0 && h < len(vs.variables) && vs.variables[h].name.starts_with("___clos_");
-        if !clos && h >= 0 && s >= 0 && h != s && s < len(depths) && h < len(depths) && depths[s] > depths[h] && depths[h] >= 0 {
-          return true;
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" && len(args) >= 3 {
+        return match el_ir::unspan(args[2]!) { NdInt { n: kt } => kt, _ => -1 };
+      }
+      if (nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetVectorNullable") && len(args) >= 1 {
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: vv } => {
+            return match el_types::base(f.variables[vv]!.type_def[0] ?? ir::TyVoid) {
+              TyVector { inner } => record_def_kt(e, inner),
+              _ => -1
+            };
+          },
+          _ => {}
         }
       }
-      // (A callee's link, loft#2597: `f = build(t)` with `build(t: const Tex) -> Shared {
-      // Shared { tex: t } }` — the callee stores its parameter into a reference field of the
-      // result (the callee summary, `ParamPair`, closed over calls), built in the caller's
-      // return buffer: a work variable of the function's head, which outlives a `t` bound in a
-      // deeper block.)
-      fd = el::def(e, def_nr);
-      if fd.def_type == el::DT_FUNCTION && len(args) >= 2 {
-        buf = match el_ir::unspan(args[-1]) { NdVar { n: bv } => bv, _ => -1 };
-        if buf >= 0 && buf < len(depths) && depths[buf] >= 0 && vs.variables[buf].name.starts_with("__ref_") {
-          for a in args[0..len(args) - 1] {
-            sa = match el_ir::unspan(a) { NdVar { n: av } => av, _ => -1 };
-            if sa >= 0 && sa < len(depths) && depths[sa] > depths[buf] && links_param(e, def_nr, a#index, 0) {
-              return true;
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn kt_fields(e: el::El, kt: integer) -> vector<ir::DbField> {
+  if kt < 0 || kt >= len(e.b.types) {
+    return [];
+  }
+  match e.b.types[kt]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields } => fields,
+    PtEnumValue { fields } => fields,
+    _ => []
+  }
+}
+
+// Does field at byte `pos` of `kt` hold a user `reference<T>`?  Returns target known_type (>= 0), or -1.
+fn ref_field_target_kt(e: el::El, kt: integer, pos: integer, written_kt: integer) -> integer {
+  if kt < 0 || kt >= len(e.b.types) || starts_with(e.b.types[kt]!.name, "__") {
+    return -1;
+  }
+  sfs = kt_fields(e, kt);
+  for sf in sfs {
+    if sf.position == pos {
+      if sf.target != 65535 {
+        return sf.target;
+      }
+      for d in e.b.data.definitions {
+        if (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) && d.known_type == kt {
+          for a in d.attributes {
+            if a.name == sf.name && el_types::is_pointer(a.typedef[0] ?? ir::TyVoid) {
+              return if written_kt >= 0 { written_kt } else { 65535 };
             }
           }
         }
       }
+    }
+  }
+  -1
+}
+
+fn tree_no_stored_refs(e: el::El, kt: integer, seen: vector<integer>) -> boolean {
+  if kt < 0 || kt >= len(e.b.types) {
+    return false;
+  }
+  if seen.contains(kt) {
+    return true;
+  }
+  seen += [kt];
+  for d in e.b.data.definitions {
+    if (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) && d.known_type == kt {
+      for a in d.attributes {
+        at = a.typedef[0] ?? ir::TyVoid;
+        if el_types::is_pointer(at) {
+          return false;
+        }
+        ck = match el_types::base(at) {
+          TyReference { n: cd } => el::def(e, cd).known_type,
+          TyVector { inner } => record_def_kt(e, inner),
+          _ => -1
+        };
+        if ck >= 0 && ck != 65535 && !tree_no_stored_refs(e, ck, seen) {
+          return false;
+        }
+      }
+    }
+  }
+  true
+}
+
+fn fixed_place(e: el::El, f: ir::Function, place: ir::Node) -> vector<integer> {
+  u = el_ir::unspan(place);
+  match u {
+    NdVar { n: v } => [v, 0],
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) < 2 {
+        return [];
+      }
+      base = fixed_place(e, f, args[0]!);
+      if len(base) != 2 {
+        return [];
+      }
+      kt = place_record_kt(e, f, place);
+      if kt < 0 || kt >= len(e.b.types) {
+        return [];
+      }
+      off = match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => -1 };
+      if off < 0 {
+        return [];
+      }
+      [base[0]!, base[1]! + off]
+    },
+    _ => []
+  }
+}
+
+fn value_home(e: el::El, f: ir::Function, val: ir::Node) -> integer {
+  u = el_ir::unspan(val);
+  match u {
+    NdCall { def_nr, args } => {
+      if !starts_with(el::def(e, def_nr).name, "Op") {
+        for a in rev(args) {
+          match el_ir::unspan(a) {
+            NdVar { n: bv } => if starts_with(f.variables[bv]!.name, "__ref") { return bv; },
+            _ => {}
+          }
+        }
+      }
+      walk_root(e, val)
+    },
+    _ => walk_root(e, val)
+  }
+}
+
+fn walk_root(e: el::El, place: ir::Node) -> integer {
+  cur = el_ir::unspan(place);
+  while true {
+    match cur {
+      NdVar { n: v } => { return v; },
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) == 0 { return -1; }
+        cur = el_ir::unspan(ops[-1]!);
+      },
+      NdInsert { items } => {
+        if len(items) == 0 { return -1; }
+        cur = el_ir::unspan(items[-1]!);
+      },
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if len(args) == 0 || !(nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpNewRecord" || nm == "OpGetRecord") {
+          return -1;
+        }
+        cur = el_ir::unspan(args[0]!);
+      },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+fn hold_for(w: RefWalk, f: ir::Function, home: integer) -> RefHold? {
+  ch: vector<integer> = [];
+  rc = ref_chain(f, home, ch);
+  if rc < 0 {
+    return RefHold { home: home, home_path: [], param: -1 - rc, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [] };
+  }
+  hl = home_life(w, f, home);
+  if hl == null {
+    return null;
+  }
+  RefHold { home: home, home_path: hl!, param: -1, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [] }
+}
+
+fn holds_of(w: RefWalk, f: ir::Function, v: integer) -> vector<RefHold> {
+  ch: vector<integer> = [];
+  rc = ref_chain(f, v, ch);
+  if rc < 0 {
+    p = -1 - rc;
+    return [RefHold { home: p, home_path: [], param: p, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [] }];
+  }
+  [for hv in w.holds_var if hv == v { w.holds_list[hv#index]! }]
+}
+
+fn remember_holds(w: RefWalk, f: ir::Function, h: integer, kept: vector<RefHold>) {
+  ch: vector<integer> = [];
+  if ref_chain(f, h, ch) < 0 {
+    return;
+  }
+  for v in ch {
+    for kh in kept {
+      w.holds_var += [v];
+      w.holds_list += [kh];
+    }
+  }
+}
+
+fn owned_record_var(f: ir::Function, v: integer) -> boolean {
+  match f.variables[v]!.type_def[0] ?? ir::TyVoid {
+    TyReference { dep } => len(dep) == 0,
+    _ => false
+  }
+}
+
+fn only_literal_mints_in(e: el::El, n: ir::Node, v: integer, counts: vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpDatabase" && len(args) > 0 && el_ir::unspan(args[0]!) == (ir::NdVar { n: v }) {
+        counts[0] = counts[0]! + 1;
+      } else if (nm == "OpCopyRecord" || nm == "OpMoveRecord") && len(args) > 1 && el_ir::unspan(args[1]!) == (ir::NdVar { n: v }) {
+        counts[1] = 1;
+      }
+    },
+    NdSet { var: sv, inner } => {
+      if sv == v && !(el_ir::unspan(inner) is NdNull) {
+        counts[1] = 1;
+      }
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
-    if lifted_home(e, vs, c, depths) {
-      return true;
+  for c in el_ir::children(u) {
+    only_literal_mints_in(e, c, v, counts);
+  }
+}
+
+fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: ir::Node) {
+  f = el::def(e, w.d_nr).variables;
+  pos = match el_ir::unspan(pos_node) { NdInt { n: pn } => pn, _ => -1 };
+  hkt = place_record_kt(e, f, holder);
+  vkt = place_record_kt(e, f, val);
+  tkt = if pos >= 0 { ref_field_target_kt(e, hkt, pos, vkt) } else { -1 };
+  if tkt < 0 {
+    return;
+  }
+  h = walk_root(e, holder);
+  if h < 0 {
+    return;
+  }
+  ch_h: vector<integer> = [];
+  caller = ref_chain(f, h, ch_h) < 0;
+  lp = holder_block_life(w, f, h);
+  if !caller && lp == null {
+    return;
+  }
+  p = lp ?? [];
+  // `h.r = g.r` (`reference_read`)
+  match el_ir::unspan(val) {
+    NdCall { def_nr: gd, args: ga } => {
+      if el::def(e, gd).name == "OpGetDbRef" && len(ga) > 0 {
+        src = walk_root(e, ga[0]!);
+        if src >= 0 {
+          walk_carry(e, w, h, caller, p, holds_of(w, f, src), false);
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  home = value_home(e, f, val);
+  if home < 0 {
+    return;
+  }
+  hd0 = hold_for(w, f, home);
+  if hd0 == null {
+    return;
+  }
+  hd = hd0!;
+  hd.root = el_ir::unspan(val) is NdVar;
+  fp = fixed_place(e, f, holder);
+  if len(fp) == 2 && pos >= 0 {
+    hd.at_var = fp[0]!;
+    hd.at_off = fp[1]! + pos;
+  }
+  hd.target = tkt;
+  walk_carry(e, w, h, caller, p, [hd], true);
+}
+
+fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
+  f = el::def(e, w.d_nr).variables;
+  s = walk_root(e, src);
+  d = walk_root(e, dst);
+  if s < 0 || d < 0 {
+    return;
+  }
+  hs = holds_of(w, f, s);
+  ch_s: vector<integer> = [];
+  if len(hs) == 0 || ref_chain(f, s, ch_s) < 0 {
+    return;
+  }
+  whole = el_ir::unspan(src) is NdVar;
+  dst_fp = fixed_place(e, f, dst);
+  adj: vector<RefHold> = [];
+  for h0 in hs {
+    hm = h0;
+    if len(hm.evacuated_from) > 0 && path_starts_with(w.path, hm.evacuated_from) {
+      hm.home_path = hm.evacuated_from;
+    }
+    hm.evacuated_from = [];
+    if whole && hm.at_var == s && len(dst_fp) == 2 {
+      hm.at_var = dst_fp[0]!;
+      hm.at_off = hm.at_off + dst_fp[1]!;
+    } else {
+      hm.at_var = -1;
+      hm.at_off = 0;
+    }
+    adj += [hm];
+  }
+  ch_d: vector<integer> = [];
+  caller = ref_chain(f, d, ch_d) < 0;
+  lp = holder_block_life(w, f, d);
+  if !caller && lp == null {
+    return;
+  }
+  walk_carry(e, w, d, caller, lp ?? [], adj, false);
+}
+
+fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
+  f = el::def(e, w.d_nr).variables;
+  cd = el::def(e, callee);
+  if cd.def_type != el::DT_FUNCTION || len(args) < 2 {
+    return;
+  }
+  buf = match el_ir::unspan(args[-1]!) { NdVar { n: bv } => bv, _ => -1 };
+  if buf < 0 || buf >= len(f.variables) || !starts_with(f.variables[buf]!.name, "__ref_") {
+    return;
+  }
+  ch_b: vector<integer> = [];
+  caller = ref_chain(f, buf, ch_b) < 0;
+  lp = holder_block_life(w, f, buf);
+  if !caller && lp == null {
+    return;
+  }
+  for a in args[0..len(args) - 1] {
+    if links_param(e, callee, a#index, 0) {
+      home = value_home(e, f, a);
+      if home >= 0 {
+        hd0 = hold_for(w, f, home);
+        if hd0 != null {
+          hd = hd0!;
+          hd.root = el_ir::unspan(a) is NdVar;
+          walk_carry(e, w, buf, caller, lp ?? [], [hd], false);
+          if w.refused {
+            return;
+          }
+        }
+      }
     }
   }
-  false
+}
+
+fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, holds: vector<RefHold>, has_site: boolean) {
+  f = el::def(e, w.d_nr).variables;
+  kept: vector<RefHold> = [];
+  for hold in holds {
+    if hold.param >= 0 {
+      if !caller {
+        kept += [hold];
+      }
+      continue;
+    }
+    if !life_outlives(caller, p, hold.home_path) {
+      kept += [hold];
+      continue;
+    }
+    resolved = resolve_hold(e, w, h, caller, p, hold, has_site);
+    if resolved == 0 {
+      w.refused = true;
+      return;
+    }
+    nh = hold;
+    nh.home_path = if caller { [] } else { p };
+    nh.evacuated_from = if resolved == 3 { hold.home_path } else { [] };
+    kept += [nh];
+  }
+  remember_holds(w, f, h, kept);
+}
+
+// 0 = refuse, 1 = hoist, 2 = place_own, 3 = evacuate.
+fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, hold: RefHold, has_site: boolean) -> integer {
+  f = el::def(e, w.d_nr).variables;
+  refilled = len([for b in hold.home_path if w.loops.contains(b) && !p.contains(b) { 1 }]) > 0;
+  // 1. `hoist`
+  if !caller && !ref_hidden(f, hold.home) && len(p) > 0 && path_starts_with(w.path, p) && !(refilled && hold.root) {
+    ch: vector<integer> = [];
+    if ref_chain(f, hold.home, ch) == 0 {
+      owners = [for cv in ch if len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 { cv }];
+      if len(owners) > 0 {
+        stmt = w.stmt_at[len(p) - 1]!;
+        for ow in owners {
+          ins = w.has_first[ow]! && len(w.first_set[ow]!) > len(p);
+          w.hoists += [RefHoist { owner: ow, block: p[len(p) - 1]!, stmt: stmt, insert: ins }];
+        }
+        return 1;
+      }
+    }
+  }
+  reassigned = w.last_order[h]! > 0 && w.last_order[hold.home]! > 0 && w.last_order[h]! > w.last_order[hold.home]!;
+  // 2. `place_own` (`Place { own: true }` only; `Place { own: false }` stays refused)
+  if has_site && !caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
+    counts = [0, 0];
+    only_literal_mints_in(e, el::def(e, w.d_nr).code[0] ?? ir::NdNull, hold.home, counts);
+    if counts[0]! > 0 && counts[1]! == 0 {
+      w.places += [RefPlaceOwn { home: hold.home, host: h, lasts: p }];
+      return 2;
+    }
+  }
+  // 3. `evacuate`
+  if hold.at_var >= 0 && !ref_hidden(f, hold.home) && hold.target >= 0 && tree_no_stored_refs(e, hold.target, []) {
+    holder = hold.at_var;
+    evac_ok = f.variables[holder]!.argument || (holder == h && !ref_hidden(f, holder) && owned_record_var(f, holder) && reassigned);
+    if evac_ok {
+      ech: vector<integer> = [];
+      if ref_chain(f, hold.home, ech) == 0 {
+        eowners = [for cv in ech if len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 { cv }];
+        if len(eowners) > 0 {
+          w.evacs += [RefEvac { holder: holder, fld: hold.at_off, home: hold.home, owners: eowners, tp: hold.target }];
+          return 3;
+        }
+      }
+    }
+  }
+  0
 }
 
 // `Stores::has_reference_fields`: some struct (or variant) declares a `reference<T>` field —

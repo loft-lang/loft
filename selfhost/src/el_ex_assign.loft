@@ -462,6 +462,12 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       } else if w32 != null {
         l = l[..-1] + [w32!];
         converted = true;
+      } else if !e.first_pass && (result is TyOptional) && el_convert::narrowing_store(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
+        cn = el_convert::convert_store(e, vars, l[-1] ?? ir::NdNull, t, result);
+        if cn != null {
+          l = l[..-1] + [cn!];
+          converted = true;
+        }
       } else if !e.first_pass && el_convert::narrowing_int(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
         // (`convert` asks the narrowing before its equal-types accept: a `u32` result guards a
         // value it may not hold, `@FR-I-Narrow-U32`.)
@@ -2405,7 +2411,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (…so is one bound a call's answer, `out = tag(…)`; and `t = t + …` appends through the
   // link, the self-append below.)
   ref_text = match el_vars::tp(vars, v) { TyRefVar { inner } => inner is TyText, _ => false } && (e.p.nodes[rhs!] is SString || e.p.nodes[rhs!] is SName || e.p.nodes[rhs!] is SCall || len(el_ex_vector::self_concat_parts(e, rhs!, written)) > 0);
-  if !link && !from_vector && !ref_text && vars.vars[v].argument && !el_ex_call::scalar(el_types::base(el_vars::tp(vars, v))) && !(el_types::base(el_vars::tp(vars, v)) is TyText) && !hidden_param(e, vars, v) {
+  keyed_lit_rebind = (e.p.nodes[rhs!] is SVecLit) && (el_vars::tp(vars, v) is TyHash || el_vars::tp(vars, v) is TySorted || el_vars::tp(vars, v) is TyIndex) && !el_vars::is_compiler_generated(vars, v) && !hidden_param(e, vars, v) && !el_ex_closure::mentions_name(e, rhs!, el_vars::name_of(vars, v));
+  if !link && !from_vector && !ref_text && !keyed_lit_rebind && vars.vars[v].argument && !el_ex_call::scalar(el_types::base(el_vars::tp(vars, v))) && !(el_types::base(el_vars::tp(vars, v)) is TyText) && !hidden_param(e, vars, v) {
     el::refuse(e, "a rebound parameter of a heap type: `{el_vars::name_of(vars, v)}` from {syn_kind(e, rhs!)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2415,6 +2422,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     cur = el_vars::tp(vars, v);
     if keyed_kind(cur) && !(cur is TyOptional) {
       el_vars::drop_use(vars, v);
+      if vars.vars[v].argument {
+        if e.first_pass {
+          return ex(el_ir::v_set(v, ir::NdNull), ir::TyVoid);
+        }
+        korig0 = el_vars::rebind_witness(vars, v);
+        return ex(ir::NdInsert { items: [el_ir::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: v }, ir::NdVar { n: korig0 }]), el_ir::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]), el_ir::v_set(v, ir::NdNull)] }, ir::TyVoid);
+      }
       // Rebound, the local names itself among its borrows, as Rust types it — on the second
       // pass, after its declaration has set its type there.
       if !e.first_pass {
@@ -2464,13 +2478,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   kcur = el_vars::tp(vars, v);
   // (A hash, a sorted or an index only: a `vector<T>` in the linked layout is cleared and
   // refilled in its own store, as any vector.)
-  if e.p.nodes[rhs!] is SVecLit && (kcur is TyHash || kcur is TySorted || kcur is TyIndex) && !vars.vars[v].argument && !link {
+  if e.p.nodes[rhs!] is SVecLit && (kcur is TyHash || kcur is TySorted || kcur is TyIndex) && (!vars.vars[v].argument || keyed_lit_rebind) && !link {
+    korig = if vars.vars[v].argument && !e.first_pass { el_vars::rebind_witness(vars, v) } else { -1 };
     kops = el_ex_vector::keyed_items(e, vars, v, rhs!);
     if kops == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
-    klist: vector<ir::Node> = [el_ir::v_set(v, ir::NdNull)];
+    klist: vector<ir::Node> = if korig >= 0 {
+      [el_ir::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: v }, ir::NdVar { n: korig }]), el_ir::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]), el_ir::v_set(v, ir::NdNull)]
+    } else {
+      [el_ir::v_set(v, ir::NdNull)]
+    };
     klist += kops!;
     return ex(ir::NdInsert { items: klist }, ir::TyVoid);
   }

@@ -2004,15 +2004,16 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   // A plain enum's null is `OpConvEnumFromNull` of its store type (`null_of`).
   enum_null = match t.tp { TyEnum { is_ref } => !is_ref, _ => false };
   // An arm already `τ?` of a plain scalar or a plain enum beside a `null` arm: the null is `τ`'s,
-  // the join `τ?`.
+  // the join `τ?` (widened to `integer?` when `τ` is a named-width integer, `arm_expectation`).
   if f.tp is TyNull && t.tp is TyOptional && (el_convert::plain_scalar(el_types::base(t.tp)) || el_convert::plain_enum(el_types::base(t.tp))) {
+    et = if (match el_types::base(t.tp) { TyInteger { spec: nts } => nts.forced_size > 0, _ => false }) { ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } } } else { t.tp };
     if e.first_pass {
-      return ex(ir::NdNull, t.tp);
+      return ex(ir::NdNull, et);
     }
-    nl = el_convert::null_of(e, el_types::base(t.tp));
-    fb = if nl == null { null } else { retail(f.code, nl, t.tp) };
+    nl = el_convert::null_of(e, el_types::base(et));
+    fb = if nl == null { null } else { retail(f.code, nl, et) };
     if fb != null {
-      return ex(el_ir::v_if(c.code, t.code, fb!), t.tp);
+      return ex(el_ir::v_if(c.code, t.code, fb!), et);
     }
   }
   // An arm already a record `τ?` beside a `null` one: the null arm answers the reference

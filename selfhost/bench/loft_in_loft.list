@@ -177,6 +177,7 @@ loft-suite/rules/heap/H-Move/1617-a-lifted-arm-releases-the-record-the-binding-h
 loft-suite/rules/heap/H-Move/1645-a-tuple-rebound-or-moved-in-an-arm-releases-each-member-once.loft
 loft-suite/rules/heap/H-Move/a-file-local-moved-into-a-structure-keeps-its-handle.loft
 loft-suite/rules/heap/H-NewRec/a-recursive-enum-builds-its-vector-children-in-one-literal.loft
+loft-suite/rules/heap/H-RefHome/2621-a-holder-re-minted-in-a-loop-keeps-the-record-its-field-names.loft
 loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
@@ -190,6 +191,7 @@ loft-suite/rules/interfaces/G-Mono/a-generic-record-parameter-reassigns-like-its
 loft-suite/rules/interfaces/G-Mono/a-generic-reserves-at-its-elements-width.loft
 loft-suite/rules/interfaces/G-Mono/a-spec-part-only-some-instances-execute-renders-on-those.loft
 loft-suite/rules/interfaces/G-Sat/1818-a-bound-is-satisfied-only-by-a-member-that-takes-its-parameters.loft
+loft-suite/rules/iteration/I-Comp/two-discard-comprehensions-each-bind-their-own-variable.loft
 loft-suite/rules/iteration/I-For/2573-a-for-evaluates-its-sorted-or-index-source-once.loft
 loft-suite/rules/iteration/I-For/2579-a-comprehension-and-a-format-loop-evaluate-their-source-once.loft
 loft-suite/rules/iteration/I-For/a-filtered-destructure-reads-the-current-element.loft
@@ -384,6 +386,7 @@ loft-suite/rules/rewrites/R-Header/a-parameter-header-is-held-only-where-the-pla
 loft-suite/rules/rewrites/R-Header/a-work-buffer-keeps-its-header-beside-a-writing-call.loft
 loft-suite/rules/rewrites/R-HostStore/a-recursion-builds-its-result-in-the-field-it-is-written-to.loft
 loft-suite/rules/rewrites/R-InPlace/a-vector-field-rebuilt-in-place-in-a-loop-keeps-its-pushes.loft
+loft-suite/rules/rewrites/R-InPlaceLiteral/1834-a-user-name-starting-with-an-underscore-is-the-users.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-keyed-literal-is-written-into-its-slot.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-assigned-to-a-reference-field-repoints-it.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-local-that-views-another-store-on-one-path-is-not-rebuilt-in-place.loft
@@ -621,6 +624,7 @@ tests/scripts/129-lazy-sql-owner.loft
 tests/scripts/129-lazy-sql-query.loft
 tests/scripts/129-lazy-sql-range.loft
 tests/scripts/129-lazy-sql-schema.loft
+tests/scripts/13-map-filter-reduce.loft
 tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft
 tests/scripts/134-persist-copy-key-order.loft
 tests/scripts/134-persist-copy-query.loft

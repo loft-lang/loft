@@ -2676,7 +2676,14 @@ pub fn set_targets(n: ir::Node) -> vector<integer> {
 // A loop's variable (`loop_variable`), or a fresh `___N` for a `_` binding, defined.
 pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> integer {
   if id == "_" {
+    prior = el_vars::var(vars, "_");
     u = el_vars::create_unique(vars, "_", t);
+    if src_id == "_" {
+      if prior >= 0 {
+        vars.loop_spellings += [el_vars::LoopSpelling { lv: u, name: "_", prior: prior }];
+      }
+      el_vars::set_name(vars, "_", u);
+    }
     el_vars::set_defined(vars, u);
     vars.loop_vars += [u];
     return u;

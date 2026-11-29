@@ -3087,6 +3087,18 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
       // (A record or a vector answer takes the lambda's late return buffer, reserved between the
       // passes as any lambda's is; a tuple, a keyed collection or a function is not carried.)
       ib = el_types::base(it);
+      // (A short lambda answering a record parameter merges that parameter's attribute index into
+      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control.rs`.)
+      if ib is TyReference {
+        ds: vector<integer> = [];
+        for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
+          pa = if tv >= 0 && tv < len(vars.vars) && vars.vars[tv]!.argument { el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
+          if pa >= 0 && !ds.contains(pa) {
+            ds += [pa];
+          }
+        }
+        it = el_types::with_deps(it, ds);
+      }
       if !(ib is TyText) && !el_ex_object::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
