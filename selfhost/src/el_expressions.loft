@@ -3221,26 +3221,12 @@ fn join_arms(n: ir::Node) -> vector<ir::Node> {
 // The value an arm ends in, through its blocks — stopping at a record literal, whose own block
 // ends in its work ref.
 fn join_leaf(n: ir::Node) -> ir::Node {
-  cur = n;
-  while true {
-    match cur {
-      NdSpan { inner } => { cur = inner; },
-      NdBlock { block } => {
-        if block[0].name == "Object" || block[0].name == "EnumUnitLit" || block[0].name == "join-arm-owner" || len(block[0].operators) == 0 {
-          break;
-        }
-        cur = block[0].operators[-1]!;
-      },
-      NdInsert { items } => {
-        if len(items) == 0 {
-          break;
-        }
-        cur = items[-1]!;
-      },
-      _ => { break; }
-    }
+  match n {
+    NdSpan { inner } => join_leaf(inner),
+    NdBlock { block } => if block[0].name == "Object" || block[0].name == "EnumUnitLit" || block[0].name == "join-arm-owner" || len(block[0].operators) == 0 { n } else { join_leaf(block[0].operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { n } else { join_leaf(items[-1]!) },
+    _ => n
   }
-  cur
 }
 
 // `ref_return`'s copy leg for a BRANCH tail (`classify_ret_promotion` refuses to rename a

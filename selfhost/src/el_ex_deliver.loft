@@ -301,7 +301,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     abl = match code { NdBlock { block } => block[0], _ => return code };
     atail = if len(abl.operators) > 0 { el_ir::unspan(abl.operators[-1]) } else { ir::NdNull };
     arec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-    afresh = al >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al)) || el_retpromo::bound_from_fresh_call(e, vars, code, al));
+    afresh = al >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al)) || el_retpromo::bound_from_fresh_call(e, vars, code, al) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, al), false) || el_retpromo::call_rebound_nested(e, vars, code, al, false));
     if al >= 0 && vars.vars[al]!.argument && hidden_param(e, vars, al) && atail is NdIf && arec >= 0 && !afresh {
       all_self = all_arms_var(atail, al);
       if bound_from_call(code, al) {
@@ -406,7 +406,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   // The first pass of that tail: the local takes the buffer (`Rename`) where it is built once.
   if e.first_pass && !(result is TyOptional) {
     al1 = tail_arm_local(e, vars, tail_syntax(e, vars.body));
-    al1_fresh = al1 >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al1)) || el_retpromo::bound_from_fresh_call(e, vars, code, al1));
+    al1_fresh = al1 >= 0 && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, al1)) || el_retpromo::bound_from_fresh_call(e, vars, code, al1) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, al1), false) || el_retpromo::call_rebound_nested(e, vars, code, al1, false));
     if al1 >= 0 && !vars.vars[al1]!.argument && el_ex_copy::child_allocs(e, vars, code, al1) < 2 && !bound_to_branch(code, al1) && !al1_fresh && !el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, al1), false) {
       rename_onto(e, vars, rb, al1);
       // (The other arm's local, met next, keeps its store: `Bind`.)
@@ -1439,7 +1439,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       // (A named local rebuilt into a second store — `x += [k]` — or bound from a fresh call keeps
       // its own store, `Bind`, as the plain tail's rename rungs decline it; loft#2672 allows a
       // buffer-filling call, whose defining call collapses onto the buffer.)
-      lf_fresh = el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, lf)) || el_retpromo::bound_from_fresh_call(e, vars, code, lf);
+      lf_fresh = el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, lf)) || el_retpromo::bound_from_fresh_call(e, vars, code, lf) || el_retpromo::syn_call_set_nested(e, vars.body, el_vars::name_of(vars, lf), false) || el_retpromo::call_rebound_nested(e, vars, code, lf, false);
       if shaped && !starts_with(el_vars::name_of(vars, lf), "__ref_") && !starts_with(el_vars::name_of(vars, lf), "__vdb_") && (el_ex_copy::child_allocs(e, vars, code, lf) >= 2 || lf_fresh) {
         shaped = false;
       }
@@ -1809,23 +1809,13 @@ fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: inte
 // port: control.rs tail_call_borrows_temp_subject
 // Peel spans, blocks, inserts and returns to the tail expression, as `control.rs` loops.
 fn peel_tail_call(n0: ir::Node) -> ir::Node {
-  cur = n0;
-  for _step in 0..64 {
-    match cur {
-      NdSpan { inner } => { cur = inner; },
-      NdBlock { block } => {
-        if len(block[0].operators) == 0 { return ir::NdNull; }
-        cur = block[0].operators[-1]!;
-      },
-      NdInsert { items } => {
-        if len(items) == 0 { return ir::NdNull; }
-        cur = items[-1]!;
-      },
-      NdReturn { inner } => { cur = inner; },
-      _ => return cur
-    }
+  match n0 {
+    NdSpan { inner } => peel_tail_call(inner),
+    NdBlock { block } => if len(block[0].operators) == 0 { ir::NdNull } else { peel_tail_call(block[0].operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { ir::NdNull } else { peel_tail_call(items[-1]!) },
+    NdReturn { inner } => peel_tail_call(inner),
+    _ => n0
   }
-  cur
 }
 
 // The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of

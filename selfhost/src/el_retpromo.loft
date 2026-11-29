@@ -703,7 +703,7 @@ fn rhs_is_branch(n: ir::Node) -> boolean {
 
 // `var_call_rebound_nested`: inside a loop or a branch, `v` is set from a call that is handed a
 // vector work ref of its own (`__ref_N`).
-fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer, nested: boolean) -> boolean {
+pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer, nested: boolean) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
       if var != v || !nested {
@@ -878,6 +878,26 @@ fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolean) -
     SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_call_rebound_nested(e, ab!, name, true) { return true; } }, _ => {} } } false },
     SAssign { e: _ } => {
       av = assigns(e, n, name, ["=", "+="]);
+      nested && av >= 0 && vector_callee(e, av) >= 0
+    },
+    _ => false
+  }
+}
+
+// `var_call_rebound_nested` (`Set` only, matching `control.rs:10234`) over the syntax.
+pub fn syn_call_set_nested(e: el::El, n: integer, name: text, nested: boolean) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SBlock { stmts } => { for st in stmts { if syn_call_set_nested(e, st, name, nested) { return true; } } false },
+    SStmt { e: se } => se != null && syn_call_set_nested(e, se!, name, nested),
+    SFor { body: fb } => fb != null && syn_call_set_nested(e, fb!, name, true),
+    SWhile { body: wb } => wb != null && syn_call_set_nested(e, wb!, name, true),
+    SIf { then: it, other: io } => syn_call_set_nested(e, it, name, true) || (io != null && syn_call_set_nested(e, io!, name, true)),
+    SMatch { arms } => { for ar in arms { match e.p.nodes[ar] { SArm { body: ab } => { if ab != null && syn_call_set_nested(e, ab!, name, true) { return true; } }, _ => {} } } false },
+    SAssign { e: _ } => {
+      av = assigns(e, n, name, ["="]);
       nested && av >= 0 && vector_callee(e, av) >= 0
     },
     _ => false

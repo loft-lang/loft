@@ -4033,23 +4033,11 @@ pub fn plain_op(nm: text) -> text {
 
 // `unwrap_cond`: a condition without its spans and boolean conversions.
 pub fn cond_core(e: el::El, n: ir::Node) -> ir::Node {
-  u = el_ir::unspan(n);
-  while true {
-    inner: ir::Node? = null;
-    match u {
-      NdCall { def_nr, args } => {
-        if len(args) == 1 && el::def(e, def_nr).name.starts_with("OpConv") {
-          inner = el_ir::unspan(args[0]);
-        }
-      },
-      _ => {}
-    }
-    if inner == null {
-      return u;
-    }
-    u = inner!;
+  match n {
+    NdSpan { inner } => cond_core(e, inner),
+    NdCall { def_nr, args } => if len(args) == 1 && el::def(e, def_nr).name.starts_with("OpConv") { cond_core(e, args[0]!) } else { n },
+    _ => n
   }
-  u
 }
 
 // `guard_pair_with_ctx` / `len_arg_vec_key`: the pair `idx` against `len(vec)`, where `idx` is a
