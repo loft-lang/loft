@@ -298,9 +298,7 @@ impl Parser {
         if let Value::Block(bl) = &mut code {
             let expected = self.data.def(d_nr).returned().clone();
             for op in &mut bl.operators {
-                if let Value::Return(inner) = op.unspan_mut() {
-                    let _ = self.prepare_place_return_expr(inner, &Type::Unknown(0), &expected);
-                }
+                self.prepare_place_returns_in_tree(op, &expected);
             }
             let mut tail_tp = bl.result.clone();
             if let Some(last) = bl
@@ -322,6 +320,35 @@ impl Parser {
         );
         self.context = outer_ctx;
         self.data.definitions[d_nr as usize].code = code;
+    }
+
+    fn prepare_place_returns_in_tree(&mut self, node: &mut Value, expected: &Type) {
+        match node {
+            Value::Return(inner) => {
+                let _ = self.prepare_place_return_expr(inner, &Type::Unknown(0), expected);
+            }
+            Value::Span(b) => self.prepare_place_returns_in_tree(&mut b.1, expected),
+            Value::If(_, t, e) => {
+                self.prepare_place_returns_in_tree(t, expected);
+                self.prepare_place_returns_in_tree(e, expected);
+            }
+            Value::Loop(lp) => {
+                for op in &mut lp.operators {
+                    self.prepare_place_returns_in_tree(op, expected);
+                }
+            }
+            Value::Block(bl) => {
+                for op in &mut bl.operators {
+                    self.prepare_place_returns_in_tree(op, expected);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.prepare_place_returns_in_tree(op, expected);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `@FR-F-Ret` / loft#2190 — a function TYPE whose return a substitution made a

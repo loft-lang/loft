@@ -6214,8 +6214,9 @@ impl<'a> FnWriter<'a> {
                 .function_consts()
                 .is_some_and(crate::data::ConstParams::ret_ref)
         {
-            // @FR-O-Proxy asks copy — a view (`!depend().is_empty()`) binds the place directly.
-            if first && !self.vars.tp(v).depend().is_empty() {
+            // @FR-O-Proxy asks copy — a view (`!depend().is_empty()`) or synthetic `skip_free`
+            // slot carrier (`_pslot_N`, `@FR-B-RefType-Return`) binds the place directly.
+            if (first && !self.vars.tp(v).depend().is_empty()) || self.vars.is_skip_free(v) {
                 return None;
             }
             return Some((data.def(d).known_type(), false));
@@ -6225,17 +6226,19 @@ impl<'a> FnWriter<'a> {
             return None;
         }
         if data.def(f).returned_ref {
-            // @FR-B-RefType-Return — a first bind keeping its deps views the place directly;
-            // stripped deps (materialised view or temporary arg) copy into `v`'s own store —
-            // through `element_copy` when `first_arm` classifies the call as a container
-            // projection (`F4`), and `call_copy` otherwise.
+            // @FR-B-RefType-Return — a first bind keeping its deps (or synthetic `skip_free`
+            // `_pslot_N` slot carrier) views/stores the 12B `DbRef` directly; stripped deps
+            // (materialised view or temporary arg) copy into `v`'s own store — through
+            // `element_copy` when `first_arm` classifies the call as a container projection
+            // (`F4`), and `call_copy` otherwise.
             // @FR-O-Proxy asks copy — chooses direct place view vs copy into `v`'s store.
-            if first
-                && (!self.vars.tp(v).depend().is_empty()
-                    || matches!(
-                        crate::bind_lowering::first_arm(data, self.d, self.vars, v, x),
-                        crate::bind_lowering::FirstArm::ElementCopy { .. }
-                    ))
+            if self.vars.is_skip_free(v)
+                || (first
+                    && (!self.vars.tp(v).depend().is_empty()
+                        || matches!(
+                            crate::bind_lowering::first_arm(data, self.d, self.vars, v, x),
+                            crate::bind_lowering::FirstArm::ElementCopy { .. }
+                        )))
             {
                 return None;
             }
@@ -12477,6 +12480,7 @@ const OP_REF: &[&str] = &[
     "OpInsertVector",
     "OpRefFromChildRec",
     "OpSlotTag",
+    "OpGetStackRef",
     "OpStoreBuf",
     "OpStoreBufOnly",
     "OpChildRecInPlace",

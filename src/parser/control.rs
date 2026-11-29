@@ -3558,7 +3558,21 @@ impl Parser {
             self.data.definitions[self.context as usize].returned = updated_ret;
         }
 
-        if has_ool_leaf && !has_non_ool_leaf && !had_error {
+        if self.data.is_slot_place_return(self.context) && !had_error {
+            let expected = self.data.def(self.context).returned().clone();
+            for op in l.iter_mut() {
+                self.lower_slot_in_returns(op, &expected);
+            }
+            if !matches!(tail_tp.base(), Type::Void | Type::Never)
+                && let Some(last) = l
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                && !matches!(last.unspan(), Value::Return(_))
+            {
+                self.lower_slot_return_leaf(last, &expected);
+            }
+        } else if has_ool_leaf && !has_non_ool_leaf && !had_error {
             self.data.definitions[self.context as usize].returned_ref_ool = true;
             let null_sentinel = self.cl("OpNullRefSentinel", &[]);
             for op in l.iter_mut() {
@@ -3653,7 +3667,18 @@ impl Parser {
                         inner_env.push((*v, (**rhs).clone()));
                     }
                 }
-                if let Some(tail) = bl
+                if let Some(inner) = Value::place_ref_call_inner(val) {
+                    self.check_place_return_value(
+                        inner,
+                        &inner_env,
+                        at,
+                        depth + 1,
+                        param_roots,
+                        has_ool_leaf,
+                        has_non_ool_leaf,
+                        had_error,
+                    );
+                } else if let Some(tail) = bl
                     .operators
                     .iter()
                     .rev()
@@ -3720,6 +3745,11 @@ impl Parser {
                     // Local view/link returned: mark it `set_amp_link` so reshape refusals guard
                     // it, and trace its bound RHS to verify it aliases a parameter place.
                     self.vars.set_amp_link(*v);
+                    if self.first_pass {
+                        self.slot_links
+                            .note(self.context, *v, self.vars.name(*v))
+                            .passed = true;
+                    }
                     self.check_place_return_value(
                         rhs,
                         env,
@@ -3863,6 +3893,10 @@ impl Parser {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "traces place roots across vars, calls, fn-refs, and blocks"
+    )]
     fn resolve_place_leaf_root(
         &mut self,
         leaf: &Value,
@@ -3922,6 +3956,7 @@ impl Parser {
                         "OpVectorRef"
                             | "OpVectorRefNullable"
                             | "OpRefFromChildRec"
+                            | "OpSlotTag"
                             | "OpVarRef"
                             | "OpCreateStack"
                     );
@@ -3952,21 +3987,127 @@ impl Parser {
                     PlaceRoot::NotAPlace
                 }
             }
-            Value::Block(bl) => bl
-                .operators
-                .iter()
-                .rev()
-                .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                .map_or(PlaceRoot::NotAPlace, |tail| {
-                    let mut inner_env = env.to_vec();
-                    for op in &bl.operators {
-                        if let Value::Set(v, rhs) = op.unspan() {
-                            inner_env.push((*v, (**rhs).clone()));
-                        }
+            Value::Block(bl) => {
+                let mut inner_env = env.to_vec();
+                for op in &bl.operators {
+                    if let Value::Set(v, rhs) = op.unspan() {
+                        inner_env.push((*v, (**rhs).clone()));
                     }
-                    self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
-                }),
+                }
+                if let Some(inner) = Value::place_ref_call_inner(leaf) {
+                    self.resolve_place_leaf_root(inner, &inner_env, depth + 1)
+                } else {
+                    bl.operators
+                        .iter()
+                        .rev()
+                        .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                        .map_or(PlaceRoot::NotAPlace, |tail| {
+                            self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
+                        })
+                }
+            }
             _ => PlaceRoot::NotAPlace,
+        }
+    }
+
+    pub(super) fn lower_slot_in_returns(&mut self, node: &mut Value, expected: &Type) {
+        match node {
+            Value::Return(inner) => self.lower_slot_return_leaf(inner, expected),
+            Value::Span(b) => self.lower_slot_in_returns(&mut b.1, expected),
+            Value::If(_, t, e) => {
+                self.lower_slot_in_returns(t, expected);
+                self.lower_slot_in_returns(e, expected);
+            }
+            Value::Loop(lp) => {
+                for op in &mut lp.operators {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            Value::Block(bl) => {
+                for op in &mut bl.operators {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.lower_slot_in_returns(op, expected);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — lower an exit expression of an
+    /// `is_slot_place_return` function to the raw 12-byte slot `DbRef`: `*slot` via
+    /// `OpGetStackRef(OpVarRef(slot), 0)` for a `&S?` slot link, `OpSlotTag(field)` for a direct
+    /// or `slot_vars` out-of-line field, and `OpSlotTag(OpNullRefSentinel())` for `null`.
+    pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
+        match node {
+            Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),
+            Value::If(_, t, e) => {
+                self.lower_slot_return_leaf(t, expected);
+                self.lower_slot_return_leaf(e, expected);
+            }
+            Value::Block(bl) if bl.name == "place_ref_call" => {
+                if let Some(Value::Var(tmp)) = bl.operators.last().map(Value::unspan).cloned() {
+                    let vref = self.cl("OpVarRef", &[Value::Var(tmp)]);
+                    let raw = self.cl("OpGetStackRef", &[vref, Value::Int(0)]);
+                    if let Some(last) = bl.operators.last_mut() {
+                        *last = raw;
+                    }
+                    bl.result = expected.clone();
+                    bl.name = "place_ref_ret";
+                }
+            }
+            Value::Block(bl) if bl.name != "ncr" => {
+                if let Some(last) = bl
+                    .operators
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.lower_slot_return_leaf(last, expected);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.lower_slot_return_leaf(last, expected);
+                }
+            }
+            Value::Null => {
+                let null_ref = self.cl("OpNullRefSentinel", &[]);
+                *node = self.cl("OpSlotTag", &[null_ref]);
+            }
+            Value::Call(d, args)
+                if args.is_empty()
+                    && matches!(
+                        self.data.def(*d).name(),
+                        "OpNullRefSentinel" | "OpConvRefFromNull"
+                    ) =>
+            {
+                let null_ref = self.cl("OpNullRefSentinel", &[]);
+                *node = self.cl("OpSlotTag", &[null_ref]);
+            }
+            Value::Var(v) if self.data.slot_link_def(self.vars.tp(*v)).is_some() => {
+                let v_nr = *v;
+                let vref = self.cl("OpVarRef", &[Value::Var(v_nr)]);
+                *node = self.cl("OpGetStackRef", &[vref, Value::Int(0)]);
+            }
+            Value::Var(v) => {
+                let v_nr = *v;
+                if let Some(&(slot_v, _)) = self.slot_vars.get(&(self.context, v_nr)) {
+                    *node = self.cl("OpSlotTag", &[Value::Var(slot_v)]);
+                }
+            }
+            leaf => {
+                if let Some((field, _)) = self.out_of_line_place(leaf) {
+                    *leaf = self.cl("OpSlotTag", &[field]);
+                }
+            }
         }
     }
 
@@ -17376,6 +17517,21 @@ impl Parser {
                         || list.get(p).is_some_and(|a| self.is_text_place(a))
                 }
             };
+        let slot_ret_param = if param_consts.ret_ref()
+            && let Some(d) = self.data.out_of_line_def(ret_type.as_ref())
+        {
+            let cands = slot_tp
+                .base()
+                .fn_return_deps_attrs()
+                .unwrap_or_else(|| vec![0]);
+            (cands.len() == 1
+                && param_types
+                    .get(cands[0])
+                    .is_some_and(|pt| self.data.slot_link_def(pt) == Some(d)))
+            .then(|| cands[0])
+        } else {
+            None
+        };
         let work_vars = self.fnref_text_buffer_vars(param_types.len(), ret_type.as_ref());
         if self.first_pass {
             // Pass 1 answers the call's shape, as the zero-argument twin above does.
@@ -17389,6 +17545,9 @@ impl Parser {
                 }
             }
             *val = Value::CallRef(v_nr, list.to_vec());
+            if let Some(p) = slot_ret_param {
+                return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
+            }
             if param_consts.ret_ref() && matches!(ret_type.base(), Type::RefVar(_)) {
                 return Some(self.wrap_refvar_place_call(
                     val,
@@ -17515,6 +17674,9 @@ impl Parser {
                 }
             }
             *val = call_ir;
+            if let Some(p) = slot_ret_param {
+                return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
+            }
             if param_consts.ret_ref() && matches!(ret_type.base(), Type::RefVar(_)) {
                 return Some(self.wrap_refvar_place_call(
                     val,

@@ -4419,6 +4419,7 @@ use a separate collection or add after the loop"
             || matches!(rhs.unspan(), Value::Call(d, _)
             if (*d as usize) < self.data.definitions.len()
                 && self.data.def(*d).returned_ref
+                && !self.data.def(*d).attributes.iter().any(|a| !a.hidden && matches!(a.typedef.base(), Type::RefVar(_)))
                 && self.data.def(*d).returned().is_optional()
                 && matches!(
                     self.data.def(*d).returned().base(),
@@ -13232,7 +13233,7 @@ use a separate collection or add after the loop"
     }
 
     /// `@FR-B-RefType-Return` — extract `(setup_ops, last_call, tail)` from a `place_ref_call`
-    /// block synthesized for a `-> &scalar` / `-> &text` call.
+    /// block synthesized for a `-> &scalar`, `-> &text`, or `-> &S?` out-of-line slot call.
     pub(crate) fn peel_place_ref_call(val: &Value) -> Option<(Vec<Value>, Value, Value)> {
         let Value::Block(bl) = val.unspan() else {
             return None;
@@ -13241,12 +13242,18 @@ use a separate collection or add after the loop"
             return None;
         }
         let n = bl.operators.len();
-        let Value::Set(_, call) = &bl.operators[n - 2] else {
-            return None;
-        };
+        let call = bl.operators[..n - 1]
+            .iter()
+            .rev()
+            .find_map(|op| match op.unspan() {
+                Value::Set(_, c) if matches!(c.unspan(), Value::Call(..) | Value::CallRef(..)) => {
+                    Some((**c).clone())
+                }
+                _ => None,
+            })?;
         Some((
             bl.operators[..n - 1].to_vec(),
-            (**call).clone(),
+            call,
             bl.operators[n - 1].clone(),
         ))
     }

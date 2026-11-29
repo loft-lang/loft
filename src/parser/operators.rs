@@ -7231,6 +7231,9 @@ impl Parser {
             if var == u16::MAX
                 || self.vars.uses(var) == 0
                 || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || (self.data.def(self.context).returned_ref
+                    && (self.data.def(self.context).returned_ref_param == var
+                        || self.data.def_type(self.context) == crate::data::DefType::Generic))
             {
                 continue;
             }

@@ -924,14 +924,31 @@ impl Value {
                 false
             }
             Value::Block(bl) if bl.name == "place_ref_call" || bl.name == "place_ref_ret" => {
-                bl.operators.len() >= 2
-                    && matches!(
-                        bl.operators[bl.operators.len() - 2].unspan(),
-                        Value::Set(_, c) if c.is_place_read(data)
-                    )
+                Self::place_ref_call_inner(self).is_some_and(|c| c.is_place_read(data))
             }
             _ => false,
         }
+    }
+
+    /// `@FR-B-RefType-Return` — the underlying `Call` or `CallRef` inside a `place_ref_call` or
+    /// `place_ref_ret` block, scanning setup statements in reverse past any `slot_tag_repoint`.
+    #[must_use]
+    pub fn place_ref_call_inner(&self) -> Option<&Value> {
+        let Value::Block(bl) = self.unspan() else {
+            return None;
+        };
+        if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || bl.operators.len() < 2 {
+            return None;
+        }
+        bl.operators[..bl.operators.len() - 1]
+            .iter()
+            .rev()
+            .find_map(|op| match op.unspan() {
+                Value::Set(_, c) if matches!(c.unspan(), Value::Call(..) | Value::CallRef(..)) => {
+                    Some(c.unspan())
+                }
+                _ => None,
+            })
     }
 
     /// @PLN87 P2.2 — the terminal/result variable of a value expression: a bare
@@ -8695,12 +8712,77 @@ impl Data {
         let Type::RefVar(inner) = tp.base() else {
             return None;
         };
-        let d = match inner.base() {
+        self.out_of_line_def(inner)
+    }
+
+    /// `@FR-B-OutOfLine`, `@FR-B-RefType-Return` — the definition `d` of an out-of-line struct or
+    /// struct-enum named by `tp` (peeling `&` and `?`), or `None` for any other type.
+    #[must_use]
+    pub fn out_of_line_def(&self, tp: &Type) -> Option<u32> {
+        let d = match tp.peel_link().base() {
             Type::Reference(d, deps) if !deps.is_pointer_marker() => *d,
             Type::Enum(d, true, _) => *d,
             _ => return None,
         };
         self.held_out_of_line(d).then_some(d)
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — borrowed parameter index `p` when `d_nr` is a
+    /// `-> &S` / `-> &S?` function whose out-of-line return borrows a `&S` / `&S?` slot parameter
+    /// (`slot_link_def == Some(d)`).  Returns `None` when `d_nr` borrows a by-value record (`t.left`,
+    /// handled by `returned_ref_ool`) or a collection (`v[0]`).
+    #[must_use]
+    pub fn slot_place_return_param(&self, d_nr: u32) -> Option<usize> {
+        if (d_nr as usize) >= self.definitions.len() {
+            return None;
+        }
+        let def = self.def(d_nr);
+        if !def.returned_ref {
+            return None;
+        }
+        let d = self.out_of_line_def(def.returned())?;
+        if def.returned_ref_param != u16::MAX {
+            let p = def.returned_ref_param as usize;
+            return def
+                .attributes
+                .get(p)
+                .filter(|a| self.slot_link_def(&a.typedef) == Some(d))
+                .map(|_| p);
+        }
+        let place_params: Vec<(usize, &Attribute)> = def
+            .attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                !a.hidden
+                    && !a.name.starts_with("__")
+                    && matches!(
+                        a.typedef.base(),
+                        Type::RefVar(_)
+                            | Type::Reference(_, _)
+                            | Type::Enum(_, true, _)
+                            | Type::Vector(_, _)
+                            | Type::Sorted(_, _, _)
+                            | Type::Hash(_, _, _)
+                            | Type::Index(_, _, _)
+                            | Type::Radix(_, _, _)
+                            | Type::Trie(_, _, _)
+                    )
+            })
+            .collect();
+        (!place_params.is_empty()
+            && place_params
+                .iter()
+                .all(|(_, a)| self.slot_link_def(&a.typedef) == Some(d)))
+        .then(|| place_params[0].0)
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — true when `d_nr` returns an out-of-line slot
+    /// cell value (`DbRef` carrying `SLOT_FIELD_BIT` for fields / absent exits, raw `*slot` for a
+    /// depth-0 caller variable).
+    #[must_use]
+    pub fn is_slot_place_return(&self, d_nr: u32) -> bool {
+        self.slot_place_return_param(d_nr).is_some()
     }
 
     /// Does a type reachable from `from` through inline edges (embedded fields, tuple members,

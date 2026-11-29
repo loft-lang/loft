@@ -1414,10 +1414,13 @@ pub fn is_store_buf(r: &DbRef) -> bool {
 }
 
 /// Does the cell content `r` name an out-of-line field ([`SLOT_FIELD_BIT`])?
+/// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — includes absent-host field tags (`store_nr ==
+/// u16::MAX`), so a `-> &T?` slot return distinguishes an absent field / `null` exit from a
+/// depth-0 caller variable holding `null`.
 #[inline]
 #[must_use]
 pub fn slot_is_field(r: &DbRef) -> bool {
-    r.store_nr != u16::MAX && r.pos & SLOT_FIELD_BIT != 0
+    r.pos & SLOT_FIELD_BIT != 0
 }
 
 /// The field address a tagged cell content names.
@@ -1432,12 +1435,19 @@ pub fn slot_field(r: &DbRef) -> DbRef {
 }
 
 /// `OpSlotTag` — the cell content naming the out-of-line field at `field`.  An absent field (a
-/// null host) stays null: a write through it lands nowhere, as a write to an absent place does.
+/// null host or explicit `null` exit in a `-> &T?` slot return, `@FR-B-RefType-Return`) carries
+/// [`SLOT_FIELD_BIT`] with `store_nr = u16::MAX, rec = u32::MAX`: `slot_read` still answers null
+/// and `set_child_rec` drops writes (freeing any owned RHS store), while `OpEqRef(r, OpSlotTag(r))`
+/// distinguishes it from `DbRef::NULL` (`rec == 0`).
 #[inline]
 #[must_use]
 pub fn slot_tag(field: &DbRef) -> DbRef {
     if field.store_nr == u16::MAX || field.rec == 0 {
-        return DbRef::NULL;
+        return DbRef {
+            store_nr: u16::MAX,
+            rec: u32::MAX,
+            pos: REPORTED_BIT | SLOT_FIELD_BIT,
+        };
     }
     DbRef {
         store_nr: field.store_nr,

@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2709)
+// @PLN231 probe — PASSES on both backends (@GH2709 fixed)
 // Probe 64 — Iterative BST slot walker (`fn find_slot(slot: &Tree?, k: integer) -> &Tree?`)
 // crossing `00-vs-rust.html` § 15 (`&Tree?`) with `@FR-B-RefType-Return`.
 struct Tree { k: integer, v: text, left: Tree?, right: Tree? }

@@ -1472,6 +1472,13 @@ impl Parser {
         if self.data.def(d_nr).returned_ref && self.data.def(d_nr).returned_ref_ool {
             let inner = std::mem::replace(code, Value::Null);
             *code = self.cl("OpRefFromChildRec", &[inner]);
+        } else if let Some(p) = self.data.slot_place_return_param(d_nr) {
+            let pre_ops = if posts.is_empty() {
+                std::mem::take(&mut pres)
+            } else {
+                Vec::new()
+            };
+            tp = self.wrap_slot_place_call(code, p, &tp, pre_ops);
         } else if self.data.def(d_nr).returned_ref && matches!(tp.base(), Type::RefVar(_)) {
             let pre_ops = if posts.is_empty() {
                 std::mem::take(&mut pres)
@@ -1635,5 +1642,131 @@ impl Parser {
             *code = crate::data::v_block(pre_ops, out_tp.clone(), "place_ref_call");
         }
         out_tp
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` / `-> &S?` out-of-line slot-place
+    /// call (`is_slot_place_return`) into a caller-frame slot pair: `_plink_N: &S?` (defaulting to
+    /// the caller's `arg_p` slot for depth-0 returns) and `_pslot_N: S` (`skip_free`, holding the
+    /// returned 12-byte `DbRef`).  When `_pslot_N` carries `SLOT_FIELD_BIT` (`OpEqRef(_pslot_N,
+    /// OpSlotTag(_pslot_N))`), `_plink_N` repoints to `OpCreateStack(_pslot_N)` so reads, whole
+    /// `=` / `= null` writes, `&` links, and `&S?` arguments address the returned child slot or
+    /// absent-field sentinel without dangling into the callee's frame.
+    pub(crate) fn wrap_slot_place_call(
+        &mut self,
+        code: &mut Value,
+        param_idx: usize,
+        ret_tp: &Type,
+        mut pre_ops: Vec<Value>,
+    ) -> Type {
+        let out_tp = ret_tp.clone();
+        let Some(d) = self.data.out_of_line_def(&out_tp) else {
+            return out_tp;
+        };
+        let link_tp = Type::RefVar(Box::new(out_tp.clone()));
+        let plink = self.create_unique("plink", &link_tp);
+        let pslot_tp = Type::Reference(
+            d,
+            if plink == u16::MAX {
+                Deps::none()
+            } else {
+                Deps::frame1(plink)
+            },
+        );
+        let pslot = self.create_unique("pslot", &pslot_tp);
+        if pslot != u16::MAX {
+            self.vars.set_skip_free(pslot);
+        }
+        if plink == u16::MAX || pslot == u16::MAX {
+            return out_tp;
+        }
+        self.vars.defined(plink);
+        self.vars.defined(pslot);
+        self.vars.record_amp_link(plink, pslot);
+
+        let args_mut = match code.unspan_mut() {
+            Value::Call(_, args) | Value::CallRef(_, args) => Some(args),
+            _ => None,
+        };
+        let (install, target_v) = if let Some(args) = args_mut
+            && let Some(arg_slot) = args.get_mut(param_idx)
+        {
+            self.extract_slot_arg_install(arg_slot, d, &mut pre_ops)
+        } else {
+            (self.cl("OpCreateStack", &[Value::Var(pslot)]), None)
+        };
+        if let Some(tv) = target_v {
+            self.vars.record_amp_link(plink, tv);
+        }
+
+        let call = std::mem::replace(code, Value::Null);
+        let tagged = self.cl("OpSlotTag", &[Value::Var(pslot)]);
+        let is_field = self.cl("OpEqRef", &[Value::Var(pslot), tagged]);
+        let repoint = crate::data::v_block(
+            vec![crate::data::v_set(
+                plink,
+                self.cl("OpCreateStack", &[Value::Var(pslot)]),
+            )],
+            Type::Void,
+            "slot_tag_repoint",
+        );
+        pre_ops.push(crate::data::v_set(plink, install));
+        pre_ops.push(crate::data::v_set(pslot, call));
+        pre_ops.push(crate::data::v_if(is_field, repoint, Value::Null));
+        pre_ops.push(Value::Var(plink));
+        *code = crate::data::v_block(pre_ops, out_tp.clone(), "place_ref_call");
+        out_tp
+    }
+
+    fn extract_slot_arg_install(
+        &mut self,
+        arg_slot: &mut Value,
+        d: u32,
+        pre_ops: &mut Vec<Value>,
+    ) -> (Value, Option<u16>) {
+        let create_stack_var = |val: &Value, data: &crate::data::Data| -> Option<u16> {
+            if let Value::Call(cs, cargs) = val.unspan()
+                && data.def(*cs).name() == "OpCreateStack"
+                && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
+            {
+                Some(*v)
+            } else {
+                None
+            }
+        };
+        let orig_arg = std::mem::replace(arg_slot, Value::Null);
+        match orig_arg {
+            Value::Insert(mut items) if !items.is_empty() => {
+                let last = items.pop().unwrap();
+                pre_ops.extend(items);
+                let tv = create_stack_var(&last, &self.data);
+                *arg_slot = last.clone();
+                (last, tv)
+            }
+            Value::Block(mut bl) if !bl.operators.is_empty() => {
+                let last = bl.operators.pop().unwrap();
+                pre_ops.extend(bl.operators);
+                let tv = create_stack_var(&last, &self.data);
+                *arg_slot = last.clone();
+                (last, tv)
+            }
+            Value::Var(link_v) => {
+                *arg_slot = Value::Var(link_v);
+                (self.cl("OpVarRef", &[Value::Var(link_v)]), Some(link_v))
+            }
+            other => {
+                if let Some(v) = create_stack_var(&other, &self.data) {
+                    *arg_slot = other.clone();
+                    (other, Some(v))
+                } else {
+                    let w_tp = Type::Reference(d, Deps::none());
+                    let w = self.vars.work_refs(&w_tp, &mut self.lexer);
+                    self.vars.set_skip_free(w);
+                    pre_ops.push(crate::data::v_set(w, other));
+                    let cs = self.cl("OpCreateStack", &[Value::Var(w)]);
+                    *arg_slot = cs.clone();
+                    (cs, Some(w))
+                }
+            }
+        }
     }
 }

@@ -971,7 +971,7 @@ impl ViewWalk<'_> {
         // own depth through the keyed-literal filter, a container inside an element through the
         // literal-index one (loft#2161).
         let mut whole: HashSet<(u16, u32)> = HashSet::default();
-        let released = released_children(stmt, self.data);
+        let released = released_children(stmt, self.data, self.function);
         // Walked by reference: the map's by-value iterator, dropped half-built for an empty map,
         // is a branch memcheck cannot follow through optimised code (the release Valgrind sweep).
         let reshaped = reshaped_containers(stmt, self.data, self.function);

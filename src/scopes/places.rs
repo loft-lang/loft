@@ -159,6 +159,16 @@ fn view_place_in<'a>(
             view_place_in(t, data, function, env, depth + 1, out);
             view_place_in(e, data, function, env, depth + 1, out);
         }
+        Value::Block(_) if Value::place_ref_call_inner(value).is_some() => {
+            view_place_in(
+                Value::place_ref_call_inner(value).unwrap(),
+                data,
+                function,
+                env,
+                depth + 1,
+                out,
+            );
+        }
         Value::Block(b) => block_tail_place(&b.operators, data, function, env, depth, out),
         Value::Insert(ops) => block_tail_place(ops, data, function, env, depth, out),
         Value::Var(x) => {
@@ -226,13 +236,19 @@ fn view_place_in<'a>(
                         None => out.push((base_place, d_el)),
                     }
                 } else {
+                    let slot_place = data.is_slot_place_return(*d_nr);
                     for (cf, cel, cidx, _) in callee_places {
+                        let eff_depth = if slot_place && cf == ANY_FIELD {
+                            cel.max(1)
+                        } else {
+                            cel
+                        };
                         let (composed, cat) = compose_param_at(
                             base_place,
                             base_at,
                             cf,
                             ContainerAt {
-                                depth: cel,
+                                depth: eff_depth,
                                 index: cidx,
                             },
                         );

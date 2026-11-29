@@ -167,7 +167,7 @@ pub(super) fn reshaped_containers(
         "OpRemoveVector" | "OpKeepVectorRange" | "OpPrependVector" => Some(0),
         _ => None,
     });
-    for (place, at) in released_children(code, data) {
+    for (place, at) in released_children(code, data, function) {
         let e = out.entry(place).or_insert(at);
         e.depth = e.depth.min(at.depth);
         e.index = None;
@@ -230,9 +230,62 @@ pub(super) fn reshaped_containers(
 /// write releases the child, which ends every view of it.  A record literal is present, and a
 /// present value overwrites the child in place, where a view keeps reading it.  Part of
 /// [`reshaped_containers`]; asked apart only for the advice, which names the null write.
-pub(super) fn released_children(code: &Value, data: &Data) -> HashMap<(u16, u32), ContainerAt> {
+pub(super) fn released_children(
+    code: &Value,
+    data: &Data,
+    function: &Function,
+) -> HashMap<(u16, u32), ContainerAt> {
     let mut out: HashMap<(u16, u32), ContainerAt> = HashMap::default();
     code.walk(&mut |v| {
+        // `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — a may-be-null whole write through a `&S?`
+        // slot link (`find_slot(root, k) = null`, `lk = null`), or handing that slot link to a
+        // `&S?` parameter (`take_min(find_slot(root, 70))`), may release an out-of-line child in
+        // the container the link borrows.
+        if let Value::Set(lv, rhs) = v
+            && data.slot_link_def(function.tp(*lv)).is_some()
+            && !matches!(rhs.unspan(), Value::Block(_) | Value::Insert(_))
+            && !matches!(
+                rhs.unspan(),
+                Value::Call(cd, _)
+                    if (*cd as usize) < data.definitions.len()
+                        && matches!(data.def(*cd).name(), "OpCreateStack" | "OpVarRef")
+            )
+        {
+            for c in function.tp(*lv).depend() {
+                if !function.is_compiler_generated(c) {
+                    let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
+                        depth: 0,
+                        index: None,
+                    });
+                    at.depth = 0;
+                }
+            }
+        }
+        if let Value::Call(cd, cargs) = v
+            && (*cd as usize) < data.definitions.len()
+        {
+            for (i, arg) in cargs.iter().enumerate() {
+                if data
+                    .def(*cd)
+                    .attributes
+                    .get(i)
+                    .is_some_and(|a| data.slot_link_def(&a.typedef).is_some())
+                    && let Value::Var(lv) = arg.unspan()
+                    && !function.is_argument(*lv)
+                    && data.slot_link_def(function.tp(*lv)).is_some()
+                {
+                    for c in function.tp(*lv).depend() {
+                        if !function.is_compiler_generated(c) {
+                            let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
+                                depth: 0,
+                                index: None,
+                            });
+                            at.depth = 0;
+                        }
+                    }
+                }
+            }
+        }
         // @PLN219 — an out-of-line field handed to a `&` parameter as a slot cell
         // (`Parser::slot_cell_argument`): the callee may write it null, as `h.f = v` may.
         let slot_arg = if let Value::Insert(ops) = v

@@ -1407,7 +1407,12 @@ impl Parser {
                 // `Value::Null` pushes nothing, which the interpreter returned as stale stack
                 // bytes and native as `0` (loft#1778).
                 let null = if ret_ref {
-                    self.cl("OpNullRefSentinel", &[])
+                    let sentinel = self.cl("OpNullRefSentinel", &[]);
+                    if self.data.is_slot_place_return(self.context) {
+                        self.cl("OpSlotTag", &[sentinel])
+                    } else {
+                        sentinel
+                    }
                 } else {
                     self.null_value(&ret)
                 };
@@ -1473,7 +1478,9 @@ impl Parser {
         if self.data.def(self.context).returned_ref {
             let expected = self.data.def(self.context).returned().clone();
             let _ = self.prepare_place_return_expr(&mut code, &call_tp, &expected);
-            if self.data.def(self.context).returned_ref_ool {
+            if self.data.is_slot_place_return(self.context) {
+                self.lower_slot_return_leaf(&mut code, &expected);
+            } else if self.data.def(self.context).returned_ref_ool {
                 let null_sentinel = self.cl("OpNullRefSentinel", &[]);
                 Self::strip_ool_leaf(&mut code, &self.data, &null_sentinel);
             }
