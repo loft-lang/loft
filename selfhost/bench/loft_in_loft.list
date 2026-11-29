@@ -112,6 +112,7 @@ loft-suite/rules/coroutines/G-Next/a-delegations-prefix-runs-once-per-activation
 loft-suite/rules/coroutines/G-Yield/a-generator-keeps-its-links-tuples-and-text-copies-across-a-yield.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-parameter-keeps-its-writes-across-a-yield.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-tuple-that-is-not-a-literal.loft
+loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft
 loft-suite/rules/dispatch/D-Rank/a-bounded-template-takes-the-call-its-bound-admits.loft
 loft-suite/rules/dispatch/D-Rank/a-generic-member-ranks-below-every-non-converting-match.loft
 loft-suite/rules/dispatch/D-Rank/a-nullability-step-on-a-widening-is-no-conversion.loft
@@ -591,6 +592,8 @@ loft-suite/rules/types/N-Store/153-n-store-admitting-faces-hold.loft
 loft-suite/rules/types/N-Store/a-null-variant-handle-written-into-a-nullable-slot-clears-it.loft
 loft-suite/rules/types/P-Cap-Ty/a-pattern-capture-takes-the-type-its-pattern-matched.loft
 loft-suite/rules/types/P-Opt-Ty/a-full-width-narrow-capture-keeps-its-top-value.loft
+loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft
+loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft
 loft-suite/rules/types/T-Chk/2337-an-empty-literal-arm-builds-its-fields-collection.loft
 loft-suite/rules/types/T-Sub/1932-a-declared-integer-local-takes-an-enum-tag.loft
 loft-suite/rules/types/T-Syn/a-struct-literal-inside-sizeof-or-type-name-synthesises-its-type.loft
@@ -619,6 +622,7 @@ tests/scripts/115-snapshot-roundtrip.loft
 tests/scripts/116-file-append-log.loft
 tests/scripts/117-deep-stack.loft
 tests/scripts/119-keyed-local-reassign.loft
+tests/scripts/12-collections.loft
 tests/scripts/1200-a-nullable-record-local-frees-what-it-displaces.loft
 tests/scripts/1235-a-returned-text-outlives-its-store.loft
 tests/scripts/124-vector-amortised-growth.loft
@@ -664,6 +668,7 @@ tests/scripts/158-apart-records.loft
 tests/scripts/158-bounded-sum.loft
 tests/scripts/158-copy-in-place.loft
 tests/scripts/158-enum-record.loft
+tests/scripts/158-field-mint.loft
 tests/scripts/158-heap-discharge-buffer.loft
 tests/scripts/158-iteration-base.loft
 tests/scripts/158-join-read.loft
@@ -720,6 +725,7 @@ tests/scripts/2217-a-c-call-reads-a-scalar-argument-at-its-own-width.loft
 tests/scripts/2225-a-text-if-is-one-value-wherever-it-goes.loft
 tests/scripts/2237-a-key-order-image-converts-on-every-backend.loft
 tests/scripts/2241-a-token-1-trie-image-reads-as-written-by-page-and-converted-whole.loft
+tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft
 tests/scripts/22c-par-sources.loft
 tests/scripts/22d-par-narrow.loft
 tests/scripts/23-field-overlap-structs.loft
@@ -815,6 +821,7 @@ tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft
 tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
+tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
 tests/scripts/a-hash-of-plain-entries-copies-whole.loft
 tests/scripts/a-hash-table-has-a-power-of-two-bucket-count.loft
 tests/scripts/a-hash-walk-is-in-key-order-across-widths-and-removals.loft

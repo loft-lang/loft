@@ -420,12 +420,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     fplace = el_ir::unspan(p.code);
     froot = match fplace { NdCall { def_nr: fd, args: fa } => if el::def(e, fd).name == "OpGetField" && len(fa) == 3 { match el_ir::unspan(fa[0]!) { NdVar { n: frv } => frv, _ => -1 } } else { -1 }, _ => -1 };
     frd = if froot >= 0 { heap_def(match el_vars::tp(vars, froot) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, froot) }) } else { -1 };
-    if froot >= 0 && frd >= 0 && el::def(e, frd).def_type == el::DT_STRUCT && !has_keyed_field(e, frd) && !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) {
+    if froot >= 0 && frd >= 0 && el::def(e, frd).def_type == el::DT_STRUCT && !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) {
       fa2 = el_ex_append::field_append(e, vars, p, rhs);
       if e.first_pass {
         return fa2;
       }
-      return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [fplace]), fa2.code] }, ir::TyVoid);
+      vclears = el_ex_into::keyed_group_clear(e, vars, fplace) ?? [el_ir::cl(e, "OpClearVector", [fplace])];
+      return ex(ir::NdInsert { items: vclears + [fa2.code] }, ir::TyVoid);
     }
   }
   // A NULLABLE keyed field (`o.h = …`, `h: hash<…>?`) is written as its dense twin; a `null`
@@ -965,6 +966,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     return ex(w1!, ir::TyVoid);
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
+    if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && calls(e, el_ir::unspan(p.code), "OpGetField") {
+      fxd = el_ex_null::coalesce_with(e, vars, x, el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null));
+      if el_types::is_unknown(fxd.tp) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), fxd);
+    }
     return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), x);
   }
   // `copy_ref` for a struct-enum FIELD written whole (`h.e = c`, `h.e = g.e`, `h.e = mk(5)`):

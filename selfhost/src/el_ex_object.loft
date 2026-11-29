@@ -105,6 +105,23 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     el_ex_pattern::vector_of(e, el_types::adopted(e, inner));
   }
   ird = struct_ref(e, el_types::adopted(e, inner));
+  rep_n = -1;
+  if len(items) > 0 {
+    match e.p.nodes[items[-1]!] {
+      SRepeat { e: re, n: rn } => {
+        if re == null {
+          el::refuse(e, "a repeated vector item");
+          return null;
+        }
+        if el_trace::on() {
+          el_trace::route(e, "parse_multiply");
+        }
+        items[len(items) - 1] = re!;
+        rep_n = rn;
+      },
+      _ => {}
+    }
+  }
   // `parse_vector`'s items, each read in order (a literal item built into the element temp).
   xs: vector<Ex> = [];
   built: vector<boolean> = [];
@@ -249,6 +266,19 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     xs += [x];
     built += [false];
   }
+  rep_code: ir::Node? = null;
+  if rep_n >= 0 {
+    rcx = el_ex_assign::expression(e, vars, rep_n);
+    if !(el_types::base(rcx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(rcx.tp)) {
+      el::refuse(e, "a repeat count of this type: {type_kind(rcx.tp)}");
+      return null;
+    }
+    if inner is TyVector {
+      el::refuse(e, "a repeated vector item of vectors");
+      return null;
+    }
+    rep_code = rcx.code;
+  }
   // `build_vector_list`: each element made once every item is read — a record item's copy minted
   // here, after the items' own buffers (a call's), as Rust numbers them.
   if e.first_pass {
@@ -334,6 +364,19 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
       return null;
     }
+  }
+  if rep_code != null && !e.first_pass && !keyed {
+    rk = vk;
+    match inner {
+      TyInteger { spec } => if el_types::int4(spec) || el_types::uint4(spec) || el_types::narrow_width(spec) > 0 {
+        ct = el_schema::content_type(e, inner);
+        if ct >= 0 {
+          rk = el_schema::vector_type(e, ct);
+        }
+      },
+      _ => {}
+    }
+    out += [el_ir::cl(e, "OpAppendCopy", [el_ir::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), rep_code!, ir::NdInt { n: rk }])];
   }
   // A keyed field's items are made with the element's vector type as their known type
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
@@ -3717,6 +3760,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       TyFloat => "OpConvBoolFromFloat",
       TySingle => "OpConvBoolFromSingle",
       TyCharacter => "OpConvBoolFromCharacter",
+      TyReference { n: _ } => "OpConvBoolFromRef",
       _ => if el_convert::plain_enum(cb) { "OpConvBoolFromEnum" } else { "" }
     };
     if len(list) == 0 || (!(cb is TyBoolean) && conv == "") {

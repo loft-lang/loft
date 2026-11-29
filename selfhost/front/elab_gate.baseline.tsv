@@ -5,7 +5,7 @@
 # moves it, with the reason.
 suite	5df7f8f791c0c32fe92a9cefb9a46bee4a25fcde
 
-layer	elab	agree	1949	of	2328
+layer	elab	agree	1959	of	2328
 elab	refused	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft
 elab	refused	loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft
 elab	refused	loft-suite/rules/binding/B-Copy/a-record-update-copies-its-base-then-writes-the-named-fields.loft
@@ -94,8 +94,6 @@ elab	refused	loft-suite/rules/coroutines/G-Next/a-record-yielded-from-a-loop-is-
 elab	refused	loft-suite/rules/coroutines/G-Own/a-link-in-a-generator-is-a-link-and-yielding-it-yields-its-value.loft
 elab	refused	loft-suite/rules/coroutines/G-Own/what-an-advance-produces-is-the-consumers.loft
 elab	refused	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-calls-tuple-result.loft
-elab	refused	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft
-elab	refused	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft
 elab	refused	loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft
 elab	refused	loft-suite/rules/formatting/F-Render/1921-a-null-float-element-renders-as-null.loft
 elab	refused	loft-suite/rules/formatting/F-Target-Pos/every-position-with-an-expected-type-builds-the-target.loft
@@ -300,10 +298,7 @@ elab	refused	loft-suite/rules/types/N-Shape/a-generic-builds-a-vector-of-a-nulla
 elab	refused	loft-suite/rules/types/N-Shape/a-tuple-member-releases-once-whatever-it-is-declared-and-beside.loft
 elab	refused	loft-suite/rules/types/N-Shape/an-append-after-a-fn-ref-call-releases-its-backing.loft
 elab	refused	loft-suite/rules/types/N-Store/153-n-store-a-bare-null-into-a-declared-local-warns.loft
-elab	refused	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft
 elab	refused	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft
-elab	refused	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft
-elab	refused	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft
 elab	refused	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft
 elab	refused	loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft
 elab	refused	loft-suite/rules/types/T-Chk-Lam/a-lambda-body-converts-into-its-expected-return.loft
@@ -313,12 +308,10 @@ elab	refused	loft-suite/rules/types/T-Chk/1682-a-null-member-in-the-first-tuple-
 elab	refused	loft-suite/rules/types/T-Syn/type-name-of-a-generic-instance-names-its-arguments-as-written.loft
 elab	refused	tests/docs/06-function.loft
 elab	refused	tests/docs/11-index.loft
-elab	refused	tests/docs/12-hash.loft
 elab	refused	tests/docs/25-generics.loft
 elab	refused	tests/scripts/05-enums.loft
 elab	refused	tests/scripts/100-enhancements.loft
 elab	refused	tests/scripts/1132-a-generator-yield-rides-a-channel-that-carries-it.loft
-elab	refused	tests/scripts/12-collections.loft
 elab	refused	tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft
 elab	refused	tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft
 elab	refused	tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft
@@ -327,7 +320,6 @@ elab	refused	tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.lo
 elab	refused	tests/scripts/1512-a-tuple-argument-call-member-releases-once.loft
 elab	refused	tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
 elab	refused	tests/scripts/157-loop-record.loft
-elab	refused	tests/scripts/158-field-mint.loft
 elab	refused	tests/scripts/158-guard-free.loft
 elab	refused	tests/scripts/158-push-window.loft
 elab	refused	tests/scripts/164-buffer-is-the-place.loft
@@ -338,7 +330,6 @@ elab	refused	tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-return
 elab	refused	tests/scripts/2097-a-qualified-variant-is-its-own-enums-variant.loft
 elab	refused	tests/scripts/2209-a-default-of-a-record-from-another-module-is-that-records.loft
 elab	refused	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft
-elab	refused	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft
 elab	refused	tests/scripts/22b-par-fold.loft
 elab	refused	tests/scripts/24-field-overlap-enum-struct.loft
 elab	refused	tests/scripts/2484-a-walk-over-a-fresh-keyed-collection-views-its-records.loft
@@ -370,7 +361,6 @@ elab	refused	tests/scripts/a-call-two-wrappers-share-is-made-once.loft
 elab	refused	tests/scripts/a-function-value-fills-its-callers-record.loft
 elab	refused	tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft
 elab	refused	tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft
-elab	refused	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
 elab	refused	tests/scripts/a-library-carries-generic-types-across-the-boundary.loft
 elab	refused	tests/scripts/a-library-carries-generics-across-the-boundary.loft
 elab	refused	tests/scripts/a-library-type-answers-its-operators-through-a-bare-use.loft
@@ -386,7 +376,7 @@ elab	refused	tests/scripts/pln125-a2c-companion.loft
 elab	refused	tests/scripts/pln133-optional-unify.loft
 elab	refused	tests/scripts/store_compact_b2.loft
 
-layer	elab-functions	agree	9490	of	12624
+layer	elab-functions	agree	9293	of	12403
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::(schema)
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::A
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-binding-from-a-value-branch-copies-the-arm-it-takes.loft::BhP
@@ -595,6 +585,7 @@ elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_parameter_source_is_copied
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_rebind_is_independent
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_variant_typed_source_widens_into_an_enum_binding_by_copy
+elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_deep_copies_a_heap_payload
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_a_field_store_copies
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_a_literal_field_copies
 elab-functions	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_an_element_copies
@@ -3310,24 +3301,6 @@ elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-ca
 elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-calls-tuple-result.loft::n_mk
 elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-calls-tuple-result.loft::n_mki
 elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-calls-tuple-result.loft::n_mkp
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::(schema)
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::P
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::main_vector<integer(-128, 127)>
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::n_test_a_narrow_integer_widens_into_the_element
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::n_test_the_sum_of_widened_negatives
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::n_widen
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::vector<integer(-128, 127)>
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_bool_cell
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_bool_ret
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_bools
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_float_cell
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_float_from_u8_cell
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_float_ret
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_floats
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_floats_from_u8
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_int_from_u8_cell
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_ints_from_u8
-elab-functions	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-value-converts-into-its-element-type.loft::n_main
 elab-functions	agree	loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft::(schema)
 elab-functions	agree	loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft::Bag
 elab-functions	agree	loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft::Leaf
@@ -3490,6 +3463,7 @@ elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-f
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::main_vector<integer(0, 255)>
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_drain
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_note
+elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_pick_if
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_size
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_test_a_record_built_for_an_element_of_a_field_literal_is_released_once
 elab-functions	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_test_an_if_with_a_null_arm
@@ -5202,6 +5176,7 @@ elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projecti
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_e2
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_f1
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_fresh
+elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q1
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q2
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q3
 elab-functions	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q4
@@ -7041,6 +7016,7 @@ elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::main_vector<(integer, text)>
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_a1
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_a3_first
+elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c1
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c4
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c5
 elab-functions	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c7_pick
@@ -7993,40 +7969,6 @@ elab-functions	agree	loft-suite/rules/types/N-Store/153-n-store-a-bare-null-into
 elab-functions	agree	loft-suite/rules/types/N-Store/153-n-store-a-bare-null-into-a-declared-local-warns.loft::n_e_ret
 elab-functions	agree	loft-suite/rules/types/N-Store/153-n-store-a-bare-null-into-a-declared-local-warns.loft::n_main
 elab-functions	agree	loft-suite/rules/types/N-Store/153-n-store-a-bare-null-into-a-declared-local-warns.loft::n_takes
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::(schema)
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Circle
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Col
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Green
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::H
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Nd
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Null
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::P
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Q
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Red
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Shape
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Some
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::Square
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::__nullable<P>
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_fresh
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_m
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mc
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mcol
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mn
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mp
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mt
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_radius
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_coalesce_same_variant
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_enum
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_nullable_control
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_plain_enum
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_pointer
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_text
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_variant
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_enum
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_join
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_variant
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_variant_present
-elab-functions	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_variant_rewrite
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::(schema)
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::AtP
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::AtQ
@@ -8034,40 +7976,6 @@ elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-o
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::__tuple<integer,(integer, text)>
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::__tuple<integer,text>
 elab-functions	agree	loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft::n_main
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::(schema)
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::Green
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoB
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoC
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoCol
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoEnd
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoF
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoI
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoIn
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoNum
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoS
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoT
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoTok
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::PoV
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::Red
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::main_vector<PoTok>
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_main
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_b
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_c
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_f
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_i
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_s
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_t
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_v
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::vector<PoTok>
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::(schema)
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::PtEnd
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::PtNum
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::PtP
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::PtTok
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::__tuple<integer,text>
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::main_vector<PtTok>
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::n_main
-elab-functions	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::vector<PtTok>
 elab-functions	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::(schema)
 elab-functions	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::PtNum
 elab-functions	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::PtPunct
@@ -8235,13 +8143,6 @@ elab-functions	agree	tests/docs/06-function.loft::n_shout
 elab-functions	agree	tests/docs/11-index.loft::(schema)
 elab-functions	agree	tests/docs/11-index.loft::Db
 elab-functions	agree	tests/docs/11-index.loft::Elm
-elab-functions	agree	tests/docs/12-hash.loft::(schema)
-elab-functions	agree	tests/docs/12-hash.loft::Count
-elab-functions	agree	tests/docs/12-hash.loft::Counting
-elab-functions	agree	tests/docs/12-hash.loft::Data
-elab-functions	agree	tests/docs/12-hash.loft::Keyword
-elab-functions	agree	tests/docs/12-hash.loft::main_vector<Count>
-elab-functions	agree	tests/docs/12-hash.loft::vector<Count>
 elab-functions	agree	tests/docs/25-generics.loft::Box
 elab-functions	agree	tests/docs/25-generics.loft::Box<integer>
 elab-functions	agree	tests/docs/25-generics.loft::Box<text>
@@ -8446,17 +8347,6 @@ elab-functions	agree	tests/scripts/1132-a-generator-yield-rides-a-channel-that-c
 elab-functions	agree	tests/scripts/1132-a-generator-yield-rides-a-channel-that-carries-it.loft::n_test_a_boolean_tuple_member_reads_back
 elab-functions	agree	tests/scripts/1132-a-generator-yield-rides-a-channel-that-carries-it.loft::n_test_a_by_value_tuple_from_a_loop_body
 elab-functions	agree	tests/scripts/1132-a-generator-yield-rides-a-channel-that-carries-it.loft::n_tuple_gen
-elab-functions	agree	tests/scripts/12-collections.loft::(schema)
-elab-functions	agree	tests/scripts/12-collections.loft::Count
-elab-functions	agree	tests/scripts/12-collections.loft::Counting
-elab-functions	agree	tests/scripts/12-collections.loft::HData
-elab-functions	agree	tests/scripts/12-collections.loft::IdxDb
-elab-functions	agree	tests/scripts/12-collections.loft::IdxElm
-elab-functions	agree	tests/scripts/12-collections.loft::Keyword
-elab-functions	agree	tests/scripts/12-collections.loft::SortDb
-elab-functions	agree	tests/scripts/12-collections.loft::SortElm
-elab-functions	agree	tests/scripts/12-collections.loft::main_vector<Count>
-elab-functions	agree	tests/scripts/12-collections.loft::vector<Count>
 elab-functions	agree	tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft::(schema)
 elab-functions	agree	tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft::Hd1326
 elab-functions	agree	tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft::Rw1326
@@ -8620,87 +8510,6 @@ elab-functions	agree	tests/scripts/157-loop-record.loft::n_lr_same
 elab-functions	agree	tests/scripts/157-loop-record.loft::n_lr_use
 elab-functions	agree	tests/scripts/157-loop-record.loft::n_lr_write
 elab-functions	agree	tests/scripts/157-loop-record.loft::vector<Lr>
-elab-functions	agree	tests/scripts/158-field-mint.loft::(schema)
-elab-functions	agree	tests/scripts/158-field-mint.loft::Chunk
-elab-functions	agree	tests/scripts/158-field-mint.loft::Circle
-elab-functions	agree	tests/scripts/158-field-mint.loft::Dot
-elab-functions	agree	tests/scripts/158-field-mint.loft::E
-elab-functions	agree	tests/scripts/158-field-mint.loft::Fr
-elab-functions	agree	tests/scripts/158-field-mint.loft::G
-elab-functions	agree	tests/scripts/158-field-mint.loft::Geo
-elab-functions	agree	tests/scripts/158-field-mint.loft::Hex
-elab-functions	agree	tests/scripts/158-field-mint.loft::Hold
-elab-functions	agree	tests/scripts/158-field-mint.loft::M
-elab-functions	agree	tests/scripts/158-field-mint.loft::Map
-elab-functions	agree	tests/scripts/158-field-mint.loft::Mesh2
-elab-functions	agree	tests/scripts/158-field-mint.loft::Named
-elab-functions	agree	tests/scripts/158-field-mint.loft::P
-elab-functions	agree	tests/scripts/158-field-mint.loft::Reg
-elab-functions	agree	tests/scripts/158-field-mint.loft::Reg2
-elab-functions	agree	tests/scripts/158-field-mint.loft::S9
-elab-functions	agree	tests/scripts/158-field-mint.loft::Shape
-elab-functions	agree	tests/scripts/158-field-mint.loft::T
-elab-functions	agree	tests/scripts/158-field-mint.loft::V
-elab-functions	agree	tests/scripts/158-field-mint.loft::V2
-elab-functions	agree	tests/scripts/158-field-mint.loft::V3
-elab-functions	agree	tests/scripts/158-field-mint.loft::Vertex
-elab-functions	agree	tests/scripts/158-field-mint.loft::W
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<Chunk>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<E>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<Fr>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<Hex>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<M>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<Named>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<P>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<T>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<V>
-elab-functions	agree	tests/scripts/158-field-mint.loft::main_vector<Vertex>
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_count
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f1
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f10
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f11
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f12
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f13
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f14
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f17
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f18
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f2
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f20
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f21
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f22
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f26
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f26_fill
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f27
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f27_build
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f28
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f28_build
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f29
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f29_build
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f2_build
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f4
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f4_copy
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f4_fill
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f5
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f5_build
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f6
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f7
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f8
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_f9
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_main
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_mkp
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_mkpts
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_sum_x
-elab-functions	agree	tests/scripts/158-field-mint.loft::n_sum_y
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<Chunk>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<E>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<Fr>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<Hex>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<M>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<Named>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<P>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<T>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<V>
-elab-functions	agree	tests/scripts/158-field-mint.loft::vector<Vertex>
 elab-functions	agree	tests/scripts/158-guard-free.loft::(schema)
 elab-functions	agree	tests/scripts/158-guard-free.loft::Big
 elab-functions	agree	tests/scripts/158-guard-free.loft::__closure_g6_0
@@ -8967,12 +8776,6 @@ elab-functions	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-comp
 elab-functions	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft::n_other
 elab-functions	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft::vector<Sh>
 elab-functions	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft::vector<T>
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::(schema)
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::A
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::B
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::C
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::Sh
-elab-functions	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::n_main
 elab-functions	agree	tests/scripts/22b-par-fold.loft::n_add_two
 elab-functions	agree	tests/scripts/22b-par-fold.loft::n_max_pair
 elab-functions	agree	tests/scripts/24-field-overlap-enum-struct.loft::Entry
@@ -9572,16 +9375,6 @@ elab-functions	agree	tests/scripts/a-generic-body-writes-a-narrow-element-as-its
 elab-functions	agree	tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft::vector<integer(0, 255)>
 elab-functions	agree	tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft::vector<integer(0, 255)?>
 elab-functions	agree	tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft::vector<integer(0, 65535)?>
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::(schema)
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::Cf
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::Cv
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::main_vector<float>
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::n_weigh
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cf_hlf
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cv_hl
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cv_hlim
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cv_hlinc
-elab-functions	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::vector<float>
 elab-functions	agree	tests/scripts/a-library-carries-generic-types-across-the-boundary.loft::Full
 elab-functions	agree	tests/scripts/a-library-carries-generic-types-across-the-boundary.loft::Full#2
 elab-functions	agree	tests/scripts/a-library-carries-generic-types-across-the-boundary.loft::Grid
@@ -9878,7 +9671,7 @@ elab-functions	agree	tests/scripts/store_compact_b2.loft::n_report
 elab-functions	agree	tests/scripts/store_compact_b2.loft::vector<Leaf>
 elab-functions	agree	tests/scripts/store_compact_b2.loft::vector<Tag>
 
-layer	elab-pass1	agree	20576	of	23344
+layer	elab-pass1	agree	20596	of	23368
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_all_inputs
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_assign_cells
 elab-pass1	agree	lib/audience_crystal/src/audience_crystal.loft::n_axial_dq
@@ -10856,6 +10649,7 @@ elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_parameter_source_is_copied
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_rebind_is_independent
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_variant_typed_source_widens_into_an_enum_binding_by_copy
+elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_deep_copies_a_heap_payload
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_a_field_store_copies
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_a_literal_field_copies
 elab-pass1	agree	loft-suite/rules/binding/B-Copy/a-struct-enum-value-copies-like-a-struct-at-every-bind-and-widening.loft::n_test_a_widening_into_an_element_copies
@@ -14706,6 +14500,7 @@ elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-tuple-
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-tuple-that-is-not-a-literal.loft::n_mk10
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-generator-yields-a-tuple-that-is-not-a-literal.loft::n_variable
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-nullable-yielded-into-a-dense-iterator-is-a-store.loft::n_raw
+elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::n_into_u16
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-yield-widens-like-a-return.loft::n_widen
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-field-of-a-call-hands-over-the-field.loft::n_box
 elab-pass1	agree	loft-suite/rules/coroutines/G-Yield/a-yielded-field-of-a-call-hands-over-the-field.loft::n_gb
@@ -15800,6 +15595,7 @@ elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-hook-runs-once-on-every-path-out
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-hook-runs-once-on-every-path-out-of-a-scope.loft::t_3DpR_OpDrop
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_drain
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_note
+elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_pick_if
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_size
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_test_a_record_built_for_an_element_of_a_field_literal_is_released_once
 elab-pass1	agree	loft-suite/rules/heap/H-Drop/a-record-a-value-branch-or-a-field-literal-builds-is-released-once.loft::n_test_an_if_with_a_null_arm
@@ -17597,6 +17393,7 @@ elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-b
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_e1
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_e2
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_f1
+elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q1
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q2
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q3
 elab-pass1	agree	loft-suite/rules/layout/L-Null-Which/1367-a-tagged-projection-bound-to-a-local-is-the-pointer.loft::n_q4
@@ -23293,6 +23090,7 @@ elab-pass1	agree	loft-suite/rules/structures/S-Vector/a-sorted-of-narrow-records
 elab-pass1	agree	loft-suite/rules/structures/S-Vector/a-sorted-of-narrow-records-is-inline-at-its-declared-stride.loft::n_test_inserts_and_lookups
 elab-pass1	agree	loft-suite/rules/structures/S-Vector/a-sorted-of-narrow-records-is-inline-at-its-declared-stride.loft::n_walk
 elab-pass1	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_a3_first
+elab-pass1	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c1
 elab-pass1	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c4
 elab-pass1	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c5
 elab-pass1	agree	loft-suite/rules/tuples/T-Absent/an-absent-tuple-meets-the-type-its-author-declares.loft::n_c7_pick
@@ -24247,11 +24045,15 @@ elab-pass1	agree	loft-suite/rules/types/N-Store/153-n-store-warns-into-an-elemen
 elab-pass1	agree	loft-suite/rules/types/N-Store/1660-a-nullable-into-a-wide-element-warns-at-any-index.loft::n_main
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_mt
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_radius
+elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_coalesce_chain
+elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_coalesce_inferred
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_coalesce_same_variant
+elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_coalesce_sibling
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_enum
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_nullable_control
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_plain_enum
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_pointer
+elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_record
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_text
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_field_variant
 elab-pass1	agree	loft-suite/rules/types/N-Store/1720-a-nullable-written-to-an-enum-text-or-record-slot-is-reported.loft::n_test_local_enum
@@ -24421,7 +24223,10 @@ elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-null
 elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_s
 elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_t
 elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_po_v
+elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_test_heap_and_enum_captures
+elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft::n_test_scalar_and_text_captures
 elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::n_main
+elab-pass1	agree	loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft::n_pt_pp
 elab-pass1	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::n_main
 elab-pass1	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::n_pt_total
 elab-pass1	agree	loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft::n_test_a_null_into_a_capture_is_a_dense_elements_warning
@@ -25078,6 +24883,8 @@ elab-pass1	agree	tests/docs/09-enum.loft::t_6Circle_area
 elab-pass1	agree	tests/docs/09-enum.loft::t_6Circle_describe
 elab-pass1	agree	tests/docs/09-enum.loft::t_9Direction_opposite
 elab-pass1	agree	tests/docs/10-sorted.loft::n_main
+elab-pass1	agree	tests/docs/12-hash.loft::n_fill
+elab-pass1	agree	tests/docs/12-hash.loft::n_main
 elab-pass1	agree	tests/docs/13-file.loft::n_cleanup
 elab-pass1	agree	tests/docs/13-file.loft::n_main
 elab-pass1	agree	tests/docs/15-lexer.loft::n_hex_digit
@@ -25686,6 +25493,8 @@ elab-pass1	agree	tests/scripts/1190-an-inline-value-copy-has-no-advice.loft::n_t
 elab-pass1	agree	tests/scripts/1190-an-inline-value-copy-has-no-advice.loft::n_test_an_inline_value_in_a_vector_is_not_advised
 elab-pass1	agree	tests/scripts/1190-an-inline-value-copy-has-no-advice.loft::n_test_an_inline_value_nested_two_deep_is_not_advised
 elab-pass1	agree	tests/scripts/1190-an-inline-value-copy-has-no-advice.loft::n_test_the_copy_is_still_a_copy
+elab-pass1	agree	tests/scripts/12-collections.loft::n_fill_counting
+elab-pass1	agree	tests/scripts/12-collections.loft::n_main
 elab-pass1	agree	tests/scripts/1200-a-nullable-record-local-frees-what-it-displaces.loft::n_build_an_enum_from_a_literal_only
 elab-pass1	agree	tests/scripts/1200-a-nullable-record-local-frees-what-it-displaces.loft::n_build_and_return
 elab-pass1	agree	tests/scripts/1200-a-nullable-record-local-frees-what-it-displaces.loft::n_build_from_a_literal_only
@@ -26535,6 +26344,7 @@ elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f2
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f20
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f21
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f22
+elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f24
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f26
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f26_fill
 elab-pass1	agree	tests/scripts/158-field-mint.loft::n_f27
@@ -27520,6 +27330,8 @@ elab-pass1	agree	tests/scripts/2245-a-captured-element-view-is-copied-when-its-c
 elab-pass1	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft::n_main
 elab-pass1	agree	tests/scripts/2252-a-text-match-on-a-projected-subject-compiles-natively.loft::n_other
 elab-pass1	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::n_main
+elab-pass1	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::n_scalar
+elab-pass1	agree	tests/scripts/2255-a-text-tail-arm-that-ends-the-program-stays-a-statement.loft::n_variant
 elab-pass1	agree	tests/scripts/22b-par-fold.loft::n_add_two
 elab-pass1	agree	tests/scripts/22b-par-fold.loft::n_max_pair
 elab-pass1	agree	tests/scripts/22c-par-sources.loft::n_add5
@@ -28822,6 +28634,7 @@ elab-pass1	agree	tests/scripts/a-guard-on-a-multi-pattern-arm-holds-for-the-patt
 elab-pass1	agree	tests/scripts/a-guard-on-a-multi-pattern-arm-holds-for-the-pattern-that-matched.loft::n_g
 elab-pass1	agree	tests/scripts/a-guard-on-a-multi-pattern-arm-holds-for-the-pattern-that-matched.loft::n_test_a_text_capture_is_the_matched_variants_own
 elab-pass1	agree	tests/scripts/a-guard-on-a-multi-pattern-arm-holds-for-the-pattern-that-matched.loft::n_test_the_guard_holds_for_either_pattern_and_falls_through_when_false
+elab-pass1	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::n_main
 elab-pass1	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::n_weigh
 elab-pass1	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cf_hlf
 elab-pass1	agree	tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft::t_2Cv_hl

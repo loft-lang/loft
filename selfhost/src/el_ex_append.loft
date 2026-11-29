@@ -206,7 +206,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     rec = e.closure_var;
     pd = cpd;
   }
-  if !e.first_pass && (rec < 0 || pd < 0 || el::def(e, pd).def_type != el::DT_STRUCT) {
+  if !e.first_pass && (rec < 0 || pd < 0 || (el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE)) {
     hk = match el_ir::unspan(holder) { NdCall { def_nr } => el::def(e, def_nr).name, NdVar { n: _ } => "a local", NdNull => "no holder", _ => "a value" };
     el::refuse(e, "an append to a collection that is not a field of a record: {hk} of {type_kind(el_ex_place::place_type(e, vars, holder))}");
     return ex(ir::NdNull, ir::TyVoid);

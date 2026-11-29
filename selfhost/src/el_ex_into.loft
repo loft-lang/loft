@@ -1554,8 +1554,15 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
       me = f#index;
     }
   }
-  if me < 0 || len(fields[me]!.other_indexes) == 0 {
+  if me < 0 {
     return single;
+  }
+  if len(fields[me]!.other_indexes) == 0 {
+    return match e.b.types[fields[me]!.content]!.parts[0] ?? ir::PtBase {
+      PtArray { content: uac } => [el_ir::cl(e, "OpKeepVectorRange", [place, ir::NdInt { n: uac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpClearVector", [place])],
+      PtVector { content: _ } => [el_ir::cl(e, "OpClearVector", [place])],
+      _ => single
+    };
   }
   nrs: vector<integer> = [me];
   for o in fields[me]!.other_indexes {
@@ -1577,14 +1584,16 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
   }
   if primary >= 0 {
     pf = fields[primary]!;
-    pparts = e.b.types[pf.content]!.parts[0] ?? ir::PtBase;
-    if pparts is PtArray {
-      return null;
-    }
-    if pparts is PtVector {
-      ops += [el_ir::cl(e, "OpClearVector", [field_at_offset(place, pf.position)])];
-    } else {
-      ops += [el_ir::cl(e, "OpClearKeyed", [field_at_offset(place, pf.position), ir::NdInt { n: pf.content }])];
+    match e.b.types[pf.content]!.parts[0] ?? ir::PtBase {
+      PtArray { content: ac } => {
+        ops += [el_ir::cl(e, "OpKeepVectorRange", [field_at_offset(place, pf.position), ir::NdInt { n: ac }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpClearVector", [field_at_offset(place, pf.position)])];
+      },
+      PtVector { content: _ } => {
+        ops += [el_ir::cl(e, "OpClearVector", [field_at_offset(place, pf.position)])];
+      },
+      _ => {
+        ops += [el_ir::cl(e, "OpClearKeyed", [field_at_offset(place, pf.position), ir::NdInt { n: pf.content }])];
+      }
     }
   }
   ops

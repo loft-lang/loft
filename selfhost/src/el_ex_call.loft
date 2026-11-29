@@ -4577,20 +4577,22 @@ fn holder_free(e: el::El, vars: el_vars::Vars, held: integer, subject: ir::Node)
 
 pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   lhs = el_types::base(x.tp);
+  dtp = el_types::unrewritten(d.tp);
   rd = match lhs { TyReference { n } => n, _ => -1 };
-  dd = match el_types::base(d.tp) { TyReference { n } => n, _ => -2 };
+  dd = match el_types::base(dtp) { TyReference { n } => n, _ => -2 };
   // (A struct-enum VARIANT subject — a checked cast's `n as Bin?` — takes a default of its own
   // variant or a value of its enum: `(n as Bin?)?`'s `EnumUnitLit`.)
   variant = rd > 0 && el::def(e, rd).def_type == el::DT_ENUM_VALUE;
-  variant_fits = variant && (dd == rd || el_types::struct_enum_def(el_types::base(d.tp)) == el::def(e, rd).parent);
+  variant_fits = variant && (dd == rd || (dd > 0 && el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == el::def(e, rd).parent) || el_types::struct_enum_def(el_types::base(dtp)) == el::def(e, rd).parent);
+  res_base = if variant && variant_fits && dd != rd { ir::TyEnum { n: el::def(e, rd).parent, is_ref: true, dep: el_types::deps(lhs) } } else { lhs };
   // (A default that never finishes — a labelled `i#break` / `k#continue` — fits any subject: the
   // `??` answers the subject where it is present.)
-  never_d = d.tp is TyNever;
+  never_d = dtp is TyNever;
   if never_d && rd > 0 && el::def(e, rd).def_type == el::DT_STRUCT {
     dd = rd;
   }
   if rd <= 0 || (!variant_fits && (el::def(e, rd).def_type != el::DT_STRUCT || dd != rd)) {
-    refuse_known(e, d.tp, "a `??` on a record with a default of another type: {type_kind(d.tp)}");
+    refuse_known(e, dtp, "a `??` on a record with a default of another type: {type_kind(dtp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A record a loft function answers is a fresh one the holder owns: the result views the
@@ -4625,23 +4627,23 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // (A local's read borrows it — the join a view of it — unless it is read straight into a
     // bind's destination: then no call arm is homed.)
     rxv = match el_ir::unspan(x.code) { NdVar { n: rx } => rx, _ => -1 };
-    rjt = el_types::with_deps(lhs, [rxv]);
+    rjt = el_types::with_deps(res_base, [rxv]);
     rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_ex_null::own_join_arm(e, vars, d.code, rjt) } else { d.code };
-    return ex(el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [x.code]), x.code, rdc), if d.tp is TyOptional { ir::TyOptional { inner: lhs } } else { lhs });
+    return ex(el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [x.code]), x.code, rdc), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
   }
   // (A variant subject's holder is the second pass's alone: Rust's first pass mints none — for
   // a VARIABLE's cast, `(n as Bin?)?`; a field's or an element's, `(v[0] as Circle?)?`, holds the
   // read from the first pass on.)
   var_cast = match el_ir::unspan(x.code) { NdIf { t: vct } => el_ir::unspan(vct) is NdVar, NdNull => true, _ => false };
   if variant && e.first_pass && var_cast {
-    return ex(ir::NdNull, lhs);
+    return ex(ir::NdNull, res_base);
   }
   // (In a RECORD-answering lambda, whose `??` tail is materialised into its late buffer, the
   // holder is the second pass's alone: it numbers after the default's buffers, as Rust's
   // `__ncc_1` follows the literal's `__ref_p2_1`.  A lambda answering a scalar, a `??` nested
   // in its expression, mints it on the first pass as any function does.)
   if e.first_pass && !owned && starts_with(el::def(e, e.context).name, "n___lambda_") && el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyReference {
-    return ex(el_ir::v_block([ir::NdNull], lhs, "ncc"), lhs);
+    return ex(el_ir::v_block([ir::NdNull], res_base, "ncc"), res_base);
   }
   // Minted on both passes, as the Rust mints it, so it numbers before the second pass's buffers.
   held = el_vars::create_unique(vars, "_ncc", lhs);
@@ -4656,11 +4658,12 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
       // tail then reads a record no argument owns, `reads_a_stored_reference`, and is copied
       // into the buffer rather than merged.)
       if match el_ir::unspan(x.code) { NdCall { def_nr: sdr } => el::def(e, sdr).name == "OpGetDbRef", _ => false } {
-        return ex(el_ir::v_block([el_ir::v_set(held, x.code), ir::NdVar { n: held }], lhs, "ncc"), lhs);
+        return ex(el_ir::v_block([el_ir::v_set(held, x.code), ir::NdVar { n: held }], res_base, "ncc"), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
       }
-      return ex(el_ir::v_block([ir::NdNull], lhs, "ncc"), lhs);
+      return ex(el_ir::v_block([ir::NdNull], res_base, "ncc"), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
     }
-    return ex(ir::NdNull, el_types::with_deps(el_types::without_deps(lhs), [held]));
+    p1t = el_types::with_deps(el_types::without_deps(res_base), [held]);
+    return ex(ir::NdNull, if dtp is TyOptional { ir::TyOptional { inner: p1t } } else { p1t });
   }
   // It borrows what the subject borrows — on this pass, which mints an inline container the
   // first did not; a call's record borrows what its arguments lend it, not its own buffer.
@@ -4671,11 +4674,11 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   subject = ir::NdVar { n: held };
   // The arm is typed as the join (`materialise_owned_call(rhs, result_type)`): a held subject's
   // borrows — a call subject's own buffer is no borrow of the join.
-  arm_tp = if owned { el_types::without_deps(lhs) } else { lhs };
+  arm_tp = if owned { el_types::without_deps(res_base) } else { res_base };
   dflt = if dbuf >= 0 { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
   test = el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);
-  rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };
-  ex(el_ir::v_block([el_ir::v_set(held, x.code), test], rt, "ncc"), rt)
+  rt = if owned { el_types::with_deps(el_types::without_deps(res_base), [held]) } else { res_base };
+  ex(el_ir::v_block([el_ir::v_set(held, x.code), test], rt, "ncc"), if dtp is TyOptional { ir::TyOptional { inner: rt } } else { rt })
 }
 
 // `build_null_coalesce` for a struct enum: a local is tested where it stands; a call is held in
@@ -4685,10 +4688,11 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
 pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   lhs = el_types::base(x.tp);
   en = match lhs { TyEnum { n } => n, _ => -1 };
-  db = el_types::base(d.tp);
+  edtp = el_types::unrewritten(d.tp);
+  db = el_types::base(edtp);
   fits = match db { TyEnum { n } => n == en, TyReference { n } => el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent == en, _ => false };
   if !fits {
-    refuse_known(e, d.tp, "a `??` on a struct enum with a default of another type: {type_kind(d.tp)}");
+    refuse_known(e, edtp, "a `??` on a struct enum with a default of another type: {type_kind(edtp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if x.code is NdVar {

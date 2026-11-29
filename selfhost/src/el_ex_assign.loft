@@ -1118,7 +1118,8 @@ fn append_place(e: el::El, vars: el_vars::Vars, n: integer) -> AppendPlace {
       }
       b = append_place(e, vars, inner!);
       bt = match b.tp { TyRefVar { inner: bi } => bi, _ => b.tp };
-      sd = struct_ref(e, el_types::base(bt));
+      hd = heap_def(el_types::base(bt));
+      sd = if hd > 0 && (el::def(e, hd).def_type == el::DT_STRUCT || el::def(e, hd).def_type == el::DT_ENUM_VALUE) { hd } else { -1 };
       fa = if sd >= 0 { attr_nr(el::def(e, sd), name) } else { -1 };
       AppendPlace { root: if fa >= 0 { b.root } else { -1 }, tp: if fa >= 0 { el::def(e, sd).attributes[fa].typedef[0] ?? ir::TyVoid } else { ir::TyVoid } }
     },

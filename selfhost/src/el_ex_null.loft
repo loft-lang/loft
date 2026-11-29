@@ -865,7 +865,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
         // A struct-enum VARIANT (`(n as Bin?)?`) defaults to that variant, its fields at their
         // defaults (`build_default`'s enum arm at the variant), held as a record `??` holds it.
         if rd > 0 && el::def(e, rd).def_type == el::DT_ENUM_VALUE {
-          return coalesce_with(e, vars, x, el_ex_name::unit_variant(e, vars, el::def(e, rd).parent, rd));
+          uv = el_ex_name::unit_variant(e, vars, el::def(e, rd).parent, rd);
+          return coalesce_with(e, vars, x, ex(uv.code, b));
         }
       },
       _ => {}
@@ -1366,6 +1367,8 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
           m = if ent == null { null } else { el_ir::cl(e, "OpNot", [ent!]) };
         } else if et is TyBoolean {
           m = el_ir::cl(e, "OpNeBool", [get, el_ir::cl(e, "OpConvBoolFromNull", [])]);
+        } else if et is TyText {
+          m = el_ir::cl(e, "OpConvBoolFromText", [get]);
         } else {
           m = el_convert::convert_admitting(e, vars, get, et, ir::TyBoolean);
         }

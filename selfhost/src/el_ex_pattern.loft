@@ -3542,7 +3542,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
             continue;
           }
-          if !mxn && (el_types::struct_enum_def(mx.tp) != mixed_enum || mx.tp is TyOptional) {
+          mx_enum = match el_types::base(mx.tp) {
+            TyReference { n: mvd } => if mvd > 0 && el::def(e, mvd).def_type == el::DT_ENUM_VALUE { el::def(e, mvd).parent } else { -1 },
+            _ => el_types::struct_enum_def(mx.tp)
+          };
+          if !mxn && (mx_enum != mixed_enum || mx.tp is TyOptional) {
             el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {type_kind(mx.tp)}");
             return refused_build();
           }
