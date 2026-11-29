@@ -3062,19 +3062,19 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A promoted `&text` result buffer stages it in a second-pass work text.
   if promoted_text && !e.first_pass && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text_p2(vars);
-    return ex(ir::NdInsert { items: [
+    return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
       el_ir::cl(e, "OpClearText", [ir::NdVar { n: w }]),
       el_ir::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]),
       el_ir::v_set(v, ir::NdVar { n: w })
-    ] }, ir::TyVoid);
+    ] }), ir::TyVoid);
   }
   if el_types::base(el_vars::tp(vars, v)) is TyText && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text(vars);
-    return ex(ir::NdInsert { items: [
+    return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
       el_ir::cl(e, "OpClearText", [ir::NdVar { n: w }]),
       el_ir::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]),
       el_ir::v_set(v, ir::NdVar { n: w })
-    ] }, ir::TyVoid);
+    ] }), ir::TyVoid);
   }
   // A local bound by `&` of a vector is that vector's link (`vec_links`).
   if match e.p.nodes[rhs!] { SUnary { op: vo } => vo == "&", _ => false } && el_types::base(x.tp) is TyVector && !(x.tp is TyRefVar) && !vars.vec_links.contains(v) {
@@ -3167,7 +3167,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(tsnap!, ir::TyVoid);
     }
   }
-  ex(el_ir::v_set(v, x.code), ir::TyVoid)
+  set_node = el_ir::v_set(v, x.code);
+  ex(if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node }, ir::TyVoid)
 }
 
 // `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own

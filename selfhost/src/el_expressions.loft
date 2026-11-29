@@ -322,7 +322,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           NdVar { n: tv } => {
             tvt = el_vars::tp(vars, tv);
             promoted = tvt == ir::TyRefVar { inner: ir::TyText { dep: [] } } && hidden_param(e, vars, tv);
-            if (el_types::base(tvt) is TyText && !vars.vars[tv].argument) || promoted {
+            ref_text_arg = match tvt { TyRefVar { inner: rti } => el_types::base(rti) is TyText && vars.vars[tv].argument, _ => false };
+            if (el_types::base(tvt) is TyText && !vars.vars[tv].argument) || promoted || ref_text_arg {
               tt = ir::TyText { dep: [tv] };
             }
           },
@@ -3094,12 +3095,14 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     if arms == null {
       return null;
     }
-    bl.operators[-1] = el_ir::respan(bl.operators[-1], arms!);
+    alast = len(bl.operators) - 1;
+    atail = el_ir::respan(bl.operators[alast]!, arms!);
+    anops = bl.operators[0..alast] + [atail];
     // (`Bind` pushes the buffer's own attribute: `-> N["__retbuf"]`, which the image spells
     // `["??"]` — a hidden buffer, neither a borrowed view nor an adopted store.)
     rba = attr_nr(el::def(e, d), "__retbuf");
     e.b.data.definitions[d].returned = [el_types::with_deps(el_types::without_deps(bret), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
-    return ir::NdBlock { block: [bl] };
+    return ir::NdBlock { block: [ir::Block { name: bl.name, operators: anops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
   }
   ret = el::def(e, d).returned[0];
   dep = el_types::deps(ret);
@@ -3110,26 +3113,30 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     }
   }
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
-  if !e.first_pass {
-    rres = [el_types::with_deps(el_types::without_deps(ret), ps)];
-    // (An arm ending in a VARIANT literal is typed as the result's enum, as the join types it —
-    // the literal's own block keeps its variant.)
-    // (An `if` tail's arms as its join reads them, `if_enum_arms`.)
-    if el_types::struct_enum_def(ret) >= 0 {
-      pet = el_types::without_deps(el_types::base(ret));
-      nops = [for op in bl.operators {
-        if op#index == len(bl.operators) - 1 {
-          el_ir::respan(op, match el_ir::unspan(op) { NdIf { cond: _ } => if_enum_arms(e, el_ir::unspan(op), pet), _ => enum_arms(e, el_ir::unspan(op), pet) })
-        } else {
-          op
-        }
-      }];
-      bl = ir::Block { name: bl.name, operators: nops, result: rres, scope: bl.scope, var_size: bl.var_size };
-    } else {
-      bl.result = rres;
-    }
+  if e.first_pass {
+    return ir::NdBlock { block: [bl] };
   }
-  ir::NdBlock { block: [bl] }
+  rres = [el_types::with_deps(el_types::without_deps(ret), ps)];
+  // (An arm ending in a VARIANT literal is typed as the result's enum, as the join types it —
+  // the literal's own block keeps its variant.)
+  // (An `if` tail's arms as its join reads them, `if_enum_arms`.)
+  if el_types::struct_enum_def(ret) >= 0 {
+    pet = el_types::without_deps(el_types::base(ret));
+    last_idx = len(bl.operators) - 1;
+    new_tail = retype_join_tail(e, bl.operators[last_idx]!, pet);
+    nops = bl.operators[0..last_idx] + [new_tail];
+    return ir::NdBlock { block: [ir::Block { name: bl.name, operators: nops, result: rres, scope: bl.scope, var_size: bl.var_size }] };
+  }
+  ir::NdBlock { block: [ir::Block { name: bl.name, operators: bl.operators, result: rres, scope: bl.scope, var_size: bl.var_size }] }
+}
+
+fn retype_join_tail(e: el::El, op: ir::Node, pet: ir::TypeT) -> ir::Node {
+  is_if = el_ir::unspan(op) is NdIf;
+  if is_if {
+    if_enum_arms(e, op, pet)
+  } else {
+    enum_arms(e, op, pet)
+  }
 }
 
 // An `if` chain's arms as each `if`'s join reads them: the then arm keeps its own type, and the
@@ -3147,13 +3154,9 @@ fn if_enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
         NdBlock { block: fb } => {
           fbl = fb[0];
           if fbl.name == "block" && len(fbl.operators) > 0 && el_ir::unspan(fbl.operators[-1]!) is NdIf {
-            fnops = [for fop in fbl.operators {
-              if fop#index == len(fbl.operators) - 1 {
-                el_ir::respan(fop, if_enum_arms(e, el_ir::unspan(fop), et))
-              } else {
-                fop
-              }
-            }];
+            flast = len(fbl.operators) - 1;
+            ftail = if_enum_arms(e, fbl.operators[flast]!, et);
+            fnops = fbl.operators[0..flast] + [ftail];
             ir::NdBlock { block: [ir::Block { name: fbl.name, operators: fnops, result: fbl.result, scope: fbl.scope, var_size: fbl.var_size }] }
           } else { f }
         },
@@ -3184,13 +3187,9 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
       if !recurse {
         n
       } else {
-        nops = [for op in b.operators {
-          if op#index == len(b.operators) - 1 {
-            enum_arms(e, op, et)
-          } else {
-            op
-          }
-        }];
+        blast = len(b.operators) - 1;
+        btail = enum_arms(e, b.operators[blast]!, et);
+        nops = b.operators[0..blast] + [btail];
         nres = if retype { [et] } else { b.result };
         ir::NdBlock { block: [ir::Block { name: b.name, operators: nops, result: nres, scope: b.scope, var_size: b.var_size }] }
       }

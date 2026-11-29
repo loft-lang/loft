@@ -2207,12 +2207,6 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   el_vars::in_use(vars, v, true);
   vt = el_vars::tp(vars, v);
   bin = op[..-1];
-  // A text payload a `match` bound is mirrored back into its subject on a write
-  // (`text_mirror`) — not carried: refused by name.
-  if !e.first_pass && vt is TyText && starts_with(el_vars::name_of(vars, v), "_mv_") {
-    el::refuse(e, "a write to a text payload a match bound");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   // A link to a vector (`v: &vector<T>`) appends through the link as the vector would
   // (`@FR-B-Ref-Uniform`).
   // (A link to a `vector<T>?` too: the referent's `?` changes nothing an append writes.)
@@ -2416,13 +2410,13 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       }
       fa = el_expressions::format_append(e, v, x.code, stack);
       if fa != null {
-        return ex(fa!, ir::TyVoid);
+        return ex(text_payload_mirror(e, vars, v, fa!), ir::TyVoid);
       }
-      return ex(el_ir::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: v }, x.code]), ir::TyVoid);
+      return ex(text_payload_mirror(e, vars, v, el_ir::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: v }, x.code])), ir::TyVoid);
     }
     parts: vector<ir::Node> = [];
     el_ex_vector::concat_operand(e, vars, parts, v, x);
-    return ex(ir::NdInsert { items: parts }, ir::TyVoid);
+    return ex(text_payload_mirror(e, vars, v, ir::NdInsert { items: parts }), ir::TyVoid);
   }
   if el_types::is_unknown(vt) {
     // Already refused where its type was lost.
@@ -2602,9 +2596,11 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   }
   // (`place_view`: pass 1 made a link to a heap place the place's record view; the annotation
   // names that record, so the view stands.)
+  amp_coll = el_types::is_collection(el_types::base(declared!));
   have = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: hn } => hn, TyEnum { n: en, is_ref: er } => if er { en } else { -1 }, _ => -1 };
   want = match el_types::base(declared!) { TyReference { n: wn } => wn, TyEnum { n: wen, is_ref: wr } => if wr { wen } else { -2 }, _ => -2 };
-  if have != want && !el_vars::change_var_type(e, vars, v, ir::TyRefVar { inner: declared! }) {
+  decl_tp = if amp_coll { declared! } else { ir::TyRefVar { inner: declared! } };
+  if have != want && !el_vars::change_var_type(e, vars, v, decl_tp) {
     el::refuse(e, "a declaration that changes a local's type");
   }
   if !vars.annotated.contains(v) {
@@ -2614,16 +2610,82 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   // `@FR-B-Ref-Lvalue` — a link to a heap PLACE is the place's record view (`b: &P = v[1]` IS
   // `b = &v[1]`), and a link to a record local borrows that local: the local takes the link's
   // own type, not the annotation's bare `RefVar`.
-  match x.tp {
-    TyRefVar { inner: xi } => if len(el_types::deps(xi)) > 0 {
+  if amp_coll {
+    if !el_types::is_unknown(x.tp) {
       el_vars::set_type(vars, v, x.tp);
-    },
-    _ => if !(x.code is NdVar) && !(x.code is NdNull) {
-      el_vars::set_type(vars, v, x.tp);
+    }
+    el_ex_vector::link_origin(e, vars, v, x.code);
+    if el_types::base(declared!) is TyVector && !vars.vec_links.contains(v) {
+      vars.vec_links += [v];
+    }
+    if !e.first_pass {
+      el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
+    }
+  } else {
+    match x.tp {
+      TyRefVar { inner: xi } => if len(el_types::deps(xi)) > 0 {
+        el_vars::set_type(vars, v, x.tp);
+      },
+      _ => if !(x.code is NdVar) && !(x.code is NdNull) {
+        el_vars::set_type(vars, v, x.tp);
+      }
+    }
+  }
+  if x.tp is TyRefVar && !vars.vars[v].argument && match x.tp { TyRefVar { inner: txi } => el_types::base(txi) is TyText, _ => false } {
+    store_tl = match el_ir::unspan(x.code) {
+      NdCall { def_nr: tld, args: tla } => {
+        tln = el::def(e, tld).name;
+        (tln == "OpGetField" && len(tla) == 2) || tln == "OpGetVector" || (tln == "OpVarRef" && len(tla) == 1 && match el_ir::unspan(tla[0]!) { NdVar { n: tls } => el_ex_vector::store_text_link(vars, tls), _ => false })
+      },
+      _ => false
+    };
+    if !vars.text_links.contains(v) {
+      vars.text_links += [v];
+    }
+    if store_tl && !vars.store_links.contains(v) {
+      vars.store_links += [v];
+    }
+    if store_tl {
+      vars.vars[v].store_text_link = true;
+    }
+    tcopied = match el_ir::unspan(x.code) {
+      NdCall { def_nr: tcd, args: tca } => (el::def(e, tcd).name == "OpCreateStack" && len(tca) == 1 && el_ex_assign::copied_place(e, tca[0]!)) || ((el::def(e, tcd).name == "OpGetField" || el::def(e, tcd).name == "OpGetVector") && len(tca) >= 2 && el_ex_assign::copied_place(e, tca[0]!)),
+      _ => false
+    };
+    if tcopied {
+      el_vars::mark_copy_bound(vars, v, "parse_assign_op_inner");
     }
   }
   el_vars::set_defined(vars, v);
   ex(el_ir::v_set(v, x.code), ir::TyVoid)
+}
+
+// `Parser::parse_assign` (`text_mirror`, `@FR-B-View`, loft#1665): a write to a struct-enum `text`
+// payload binding mirrors the binding's text back into the subject's field where the subject is
+// re-evaluable (`OpGetText(subj, off)` with no user call).
+pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_code: ir::Node) -> ir::Node {
+  out = assign_code;
+  if !e.first_pass && v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyText && starts_with(el_vars::name_of(vars, v), "_mv_") {
+    for mvo in vars.mv_origins {
+      if mvo == v {
+        mread = el_ir::unspan(vars.mv_origin_reads[mvo#index] ?? ir::NdNull);
+        match mread {
+          NdCall { def_nr: md, args: ma } => {
+            if el::def(e, md).name == "OpGetText" && len(ma) == 2 && !el_ex_into::any_user_call(e, [ma[0]!]) {
+              mirror = el_ir::v_block([el_ir::cl(e, "OpSetText", [ma[0]!, ma[1]!, ir::NdVar { n: v }])], ir::TyVoid, "text_mirror");
+              out = match assign_code {
+                NdInsert { items } => ir::NdInsert { items: items + [mirror] },
+                _ => ir::NdInsert { items: [assign_code, mirror] }
+              };
+              break;
+            }
+          },
+          _ => {}
+        }
+      }
+    }
+  }
+  out
 }
 
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {

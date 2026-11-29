@@ -1698,6 +1698,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       // (`OpVarRef`), typed as it: a link to it would point at this frame's slot
       // (`formal/binding.md` D-bind-41).
       if vt is TyRefVar {
+        vinner = match vt { TyRefVar { inner: vi } => vi, _ => ir::TyVoid };
+        if el_types::base(vinner) is TyVector || keyed_kind(el_types::base(vinner)) {
+          if el_types::base(vinner) is TyVector && !vars.amp_vectors.contains(lv) {
+            vars.amp_vectors += [lv];
+          }
+          link_origin(e, vars, lv, a.code);
+          return ex(a.code, el_types::with_deps(el_types::without_deps(vinner), [lv]));
+        }
         return ex(el_ir::cl(e, "OpVarRef", [a.code]), vt);
       }
       // A scalar local, nullable or narrow, is linked by its slot, typed by its declaration.
