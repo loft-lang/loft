@@ -1,7 +1,8 @@
 diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
+index a3fe45d973..e66e050f0a 100644
 --- a/src/scopes/par_writes.rs
 +++ b/src/scopes/par_writes.rs
-@@ -262,7 +262,11 @@
+@@ -449,7 +449,11 @@ fn captured_param_viewed_by(
              }
              continue;
          }
@@ -11,6 +12,6 @@ diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
 +            return Some(def.variables.name(v).to_string());
 +        }
 +        stack.extend(deps);
-     }
-     None
- }
+         if let Some(linked) = links.get(&v) {
+             stack.extend(linked.iter().copied());
+         }

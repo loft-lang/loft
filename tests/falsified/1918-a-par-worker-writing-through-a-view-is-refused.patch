@@ -1,24 +1,29 @@
 diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
-index e2e81db3ec..859cf98cb3 100644
+index a3fe45d973..33429e4628 100644
 --- a/src/scopes/par_writes.rs
 +++ b/src/scopes/par_writes.rs
-@@ -319,7 +319,6 @@ fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) ->
+@@ -449,10 +449,6 @@ fn captured_param_viewed_by(
              }
              continue;
          }
 -        stack.extend(def.variables.tp(v).depend());
+-        if let Some(linked) = links.get(&v) {
+-            stack.extend(linked.iter().copied());
+-        }
      }
      None
  }
-@@ -348,12 +347,6 @@ fn call_deep_parent_write(
+@@ -482,14 +478,6 @@ fn call_deep_parent_write(
          Purity::Impure(ImpureCategory::ParentWrite) => {
-             if first_arg_is_untainted(args, current_fn, data, write_taint) {
+             if first_arg_is_untainted(args, current_fn, links, data, write_taint) {
                  None
 -            } else if callee_def.name.starts_with("Op")
 -                && current_fn != u32::MAX
 -                && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
 -            {
--                let name = data.definitions[current_fn as usize].variables.name(root);
+-                let def = &data.definitions[current_fn as usize];
+-                let name = captured_param_viewed_by(def, links, root, write_taint)
+-                    .unwrap_or_else(|| def.variables.name(root).to_string());
 -                Some(format!(" writes captured `{name}`"))
              } else {
                  Some(format!(
