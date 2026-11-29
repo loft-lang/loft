@@ -901,6 +901,13 @@ script_test!(
     "tests/scripts/2701-a-self-amp-method-works-on-every-type.loft"
 );
 
+// loft#2705 — `@FR-N-Join`, `@FR-N-Opt`, `@FR-Col-Insert-Absent`: enum and plain-struct `match`
+// joining a `null` arm with a collection, record, or enum arm widens to `T?`.
+script_test!(
+    enum_match_null_arm_widens,
+    "tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft"
+);
+
 /// P89 regression: every field name `n_stack_trace` looks up at runtime
 /// must exist in the loaded schema.  If `default/04_stacktrace.loft` is
 /// edited to rename or remove a field, this test fails immediately

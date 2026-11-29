@@ -6352,3 +6352,91 @@ fn call_it() { f = 1.5; do_reset(f); }"
          interface_satisfaction_distinguishes_amp_self_from_plain_self:4:36",
     );
 }
+
+// loft#2705 — `@FR-N-Join`, `@FR-N-Opt`, `@FR-N-Store`: an enum or struct-enum `match` joining a
+// `null` arm with a record, collection, or enum arm widens to `T?`, so storing or returning it
+// into a non-null `T` slot emits the `(N-Store)` warning, while a nested enum `match` with a
+// `null` arm does not leak `null_literal_arms` into an enclosing non-null `match`.
+#[test]
+fn an_enum_match_with_a_null_arm_warns_into_a_non_null_slot() {
+    code!(
+        "enum Col { Red, Green }
+enum Subj { SA { k: integer }, SB { k: integer } }
+struct Rec { v: integer, s: text }
+fn make_rec(c: Col) -> Rec {
+  match c { Red => Rec { v: 7, s: \"ok\" }, Green => null }
+}
+fn make_vec(s: Subj) -> vector<integer> {
+  match s { SA { k } => [k], SB { k: _ } => null }
+}
+fn make_col(c: Col) -> Col {
+  match c { Red => Col.Red, Green => null }
+}
+fn test() {
+  r: Rec = match (SB { k: 2 }) { SA { k } => Rec { v: k, s: \"ok\" }, SB { k: _ } => null };
+  assert(make_rec(Col.Green) == null && len(make_vec(SB { k: 1 })) == 0 && make_col(Col.Green) == null && r == null, \"\");
+}"
+    )
+    .warning(
+        "a nullable `Rec?` is stored into the return value of the non-null type `Rec` — it \
+         becomes null there; write `!` when it cannot be null here; handle null with a guard or \
+         `match`, or give `?? <value>`; or declare the return value `Rec?` (`?` takes the type's \
+         default — only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:5:3",
+    )
+    .warning(
+        "a nullable `vector<integer>?` is stored into the return value of the non-null type \
+         `vector<integer>` — it becomes null there; write `!` when it cannot be null here; handle \
+         null with a guard or `match`, or give `?? <value>`; or declare the return value \
+         `vector<integer>?` (`?` takes the type's default — only when that default is the answer) \
+         at an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:8:3",
+    )
+    .warning(
+        "a nullable `Col?` is stored into the return value of the non-null type `Col` — it \
+         becomes null there; write `!` when it cannot be null here; handle null with a guard or \
+         `match`, or give `?? <value>`; or declare the return value `Col?` (`?` takes the type's \
+         default — only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:11:3",
+    )
+    .warning(
+        "a nullable `Rec?` is stored into the local `r` of the non-null type `Rec` — it becomes \
+         null there; write `!` when it cannot be null here; handle null with a guard or `match`, \
+         or give `?? <value>`; or declare the local `r` `Rec?` (`?` takes the type's default — \
+         only when that default is the answer) at \
+         an_enum_match_with_a_null_arm_warns_into_a_non_null_slot:14:12",
+    );
+}
+
+#[test]
+fn a_nested_enum_match_null_arm_does_not_widen_an_outer_match() {
+    code!(
+        "enum Col { Red, Green }
+fn nested_scalar(k: integer, c: Col) -> integer {
+  v = match k {
+    0 => {
+      m = match c { Red => [1], Green => null };
+      m ?? [9]
+    }
+    _ => [2, 3]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn nested_tuple(t: (integer, integer), c: Col) -> integer {
+  v = match t {
+    (0, _) => {
+      m = match c { Red => [10], Green => null };
+      m ?? [20]
+    }
+    _ => [30]
+  };
+  sum = 0;
+  for x in v { sum += x; }
+  sum
+}
+fn test() {
+  assert(nested_scalar(0, Col.Green) == 9 && nested_tuple((0, 1), Col.Green) == 20, \"\");
+}"
+    );
+}

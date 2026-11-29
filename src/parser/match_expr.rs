@@ -389,6 +389,7 @@ impl Parser {
         };
 
         self.lexer.token("{");
+        let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
         let mut arms: Vec<EnumArm> = Vec::new();
         let mut covered: HashSet<u32> = HashSet::new();
@@ -1248,6 +1249,12 @@ impl Parser {
         }
 
         self.lexer.token("}");
+        // `@FR-N-Join`, `@FR-N-Opt` — record whether any arm of THIS match answered `null`
+        // before `type_null_arms` rewrites `a.tp` and `a.code` to the sibling type's null
+        // sentinel (`OpNullRefSentinel`, typed collection null, or `Enum(0, _)`), and restore the
+        // outer match's counter so a nested enum/struct match does not widen its parent.
+        let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0
+            || arms.iter().any(|a| matches!(a.tp, Type::Null));
 
         // @FR-M-Exhaust — a match on an enum covers EVERY variant, or carries a `_`; a match
         // that forgets one is a STATIC error naming what is missing, never a runtime fault.
@@ -1393,9 +1400,10 @@ impl Parser {
         // falsely widens (p54: `Wrap { inner } => match inner { Leaf { v } => v }` typed `τ?`).
         if crate::keys::pln25_dn1_enabled()
             && Self::null_arm_widens(&result_type)
-            && arms
-                .iter()
-                .any(|a| matches!(a.tp, Type::Null) || self.arm_yields_direct_null(&a.code))
+            && (has_null_arm
+                || arms
+                    .iter()
+                    .any(|a| matches!(a.tp, Type::Null) || self.arm_yields_direct_null(&a.code)))
         {
             result_type = Type::optional(result_type);
         }
