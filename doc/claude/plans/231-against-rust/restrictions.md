@@ -225,17 +225,21 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   in a comprehension, and the code produced stays what it is today, rewrites included.
   Laziness is not part of it: the rules give a vector result, which is also what a Rust user's
   `.collect()` gives.
-- **And an optimisation, not a restriction:** fusing `map(filter(…))` into one loop is a
-  rewrite the layer could admit wherever the difference cannot be observed — where both lambdas
-  are pure — as the other `R-` rules carry their admission conditions.  It is not part of the
-  lift, and it is DEFERRED: the chain is 4–5× the fused comprehension on C (README § The
-  natural form owes its speed, probes 59–60), but goal F owes speed only to a natural spelling,
-  and in loft the natural one is the comprehension — written about 56 times across the
-  libraries and consumers, `map`/`filter` never (the owner's ruling).
-- **Verdict.**  Liftable, and the rules already say how.  **Shipped** via
-  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18**) and
-  [`@GH2712`](https://github.com/loft-lang/loft/issues/2712) (closing **D-iter-19** for
-  collection/record accumulators over non-vector sources; `formal/iteration.md` is now `OPEN: 0`).
+- **Lazy `map`/`filter` and friends vs a bespoke fusion pass (`W3e`):** fusing eager
+  `map(filter(…))` into one loop via a dedicated `R-` rewrite pass (gated on pure lambdas) was
+  deferred because `map(filter(…))` is 4–5× the fused comprehension on C (README § The natural form
+  owes its speed, probes 59–60) and comprehensions are the corpus's natural spelling.  However,
+  making `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`) **lazy**
+  would eliminate intermediate vector allocations and give single-pass `filter` → `map` →
+  `reduce` / `for` / collect execution automatically, without a special-case fusion pass.  `W3e`
+  inspects whether a lazy carrier (`iterator<T>` coroutine vs compile-time pull pipeline) meets the
+  `8–12 ms` comprehension baseline on C and `--interpret` while respecting `@C116` / `(L-Escape)`
+  closure lifetimes, source borrow `deps`, and `(I-Map)` / `(I-Filter)` destination semantics.
+- **Verdict.**  Source restriction lifted (**shipped** via
+  [loft#2658](https://github.com/loft-lang/loft/issues/2658) / #2666 closing **D-iter-18**, and
+  [`@GH2712`](https://github.com/loft-lang/loft/issues/2712) closing **D-iter-19**;
+  `formal/iteration.md` is `OPEN: 0`); lazy `map`/`filter` and friends open for inspection under
+  `W3e`.
 
 ### R6 — closure limits
 

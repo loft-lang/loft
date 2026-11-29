@@ -114,7 +114,7 @@ runtime's representation.  A restriction is lifted differently depending on wher
 | ID | Where it lives | What that means for the lift |
 |---|---|---|
 | R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
-| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | **shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); fusion stays deferred |
+| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the chaining speed half is representation / cost | **sources shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); **lazy `map`/`filter` and friends** queued for inspection (`W3e`) so single-pass chaining falls out automatically |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` refuses both a capturing closure and a struct carrying one, `#318`) for a REPRESENTATION reason — one element layout per collection | open-set dispatch uses data fields beside a non-capturing `fn` field (`probes/09-vtable.loft`); lifting capturing closures in collections would reopen @C116/@C75, so the owner's call |
 | R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
@@ -145,21 +145,21 @@ the program with `ticks()` (probes 55–60; the answers checked by hand):
 |---|---|---|---|---|
 | bind a field to a local (`fl = w.f; fl.d[i]`) — dryopea: *"NEVER bind a FlowField to a local … 2250×"* | index inline | 18–34 ms against 26–30 ms | 261–300 ms against 236–313 ms | no gap: the note is stale |
 | `for r in v` over records with three text fields — routing: walk by index | `while i < len(v) { v[i] … }` | 5.8–5.9 ms against 7.9–8.0 ms | 244–249 ms against 229–234 ms | no gap; the natural form is faster on C |
-| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 37–53 ms against 8–12 ms | 323–372 ms against 224–260 ms | a 4–5× gap on C, **deferred: not a natural loft form** |
+| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 37–53 ms against 8–12 ms | 323–372 ms against 224–260 ms | a 4–5× gap on C when eager; inspect lazy `map`/`filter` & friends (`W3e`) |
 
 Goal F owes speed only to a NATURAL spelling — *"is this natural to write, the form a programmer
 reaches for?"* — and a spelling that is not *"keeps today's correct, slower code and is DEFERRED
-with its case written down … never a defect"*.  The owner rules `map(filter(…))` not natural in
-loft, and the corpus says the same: across the published libraries and the consumers (crawler,
-routing, dryopea, moros, hexbody) the comprehension is written about 56 times and the filtered
-`for` 7 times, and `map`/`filter`/`reduce` not once — nor by this project's own agents in a year
-of writing loft.  So the 4–5× is this deferral's written-down case: the fusion is not built,
-and the natural forms it would imitate are already the fast ones.
+with its case written down … never a defect"*.  Across the published libraries and the consumers
+(crawler, routing, dryopea, moros, hexbody) the comprehension is written about 56 times and the
+filtered `for` 7 times, and `map`/`filter`/`reduce` not once — nor by this project's own agents in
+a year of writing loft.  That ruled out building a dedicated `R-` loop-fusion pass over eager
+intermediate vectors just to imitate the comprehension.
 
-How this shapes the lifts: loft#2658 still makes the three accept every source the rules
-promise — a habit user's first `map` should work — but it owes them correctness, not the speed
-of the comprehension.  The same test applies to every cost question in this plan: measure the
-form the corpus actually writes before calling a gap owed.
+However, **if `map`, `filter`, and friends are themselves lazy** (`W3e`), single-pass execution
+(`filter` → `map` → `reduce` / `for` / collect, plus early-exit adapters like `take`) falls out of
+the representation automatically without a special-case fusion rewrite.  loft#2658 and `#2712`
+first made all three accept every iterable source correctly; `W3e` inspects whether lazy
+combinators can replace eager intermediate allocation cleanly on both backends.
 
 **A correction to every earlier measurement in this plan:** a bare `loft prog.loft` runs the C
 backend — native is the default (`loft --help`) — so the runs first recorded as "interpreter
@@ -206,7 +206,7 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 - [ ] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) against shipped work:**
   - Row 3 ("What loft lacks"): drop the stale *"an interface method cannot have a default body"* claim (shipped in `@PLN235`, `@FR-G-Default`).
-  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
+  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658 / `#2712`); align the laziness / intermediate-allocation wording with the `W3e` outcome.
   - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
   - Row 1 ("What loft lacks"): repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
 - [x] **W1b — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
@@ -229,6 +229,25 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 - [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
 - [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
 - [ ] **W3d (`XS`) — R3 (Interfaces — interface values decision):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Remaining for R3: record a `@C` entry keeping interfaces compile-time-only ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
+- [ ] **W3e (`S`–`M`) — R5 (Inspect making `map`, `filter`, and friends lazy for automatic `map`/`filter` optimisation):**
+  Investigate whether `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`,
+  consumed by `for`, `reduce`, comprehensions, or `.to_vector()` / `vector<T>` sinks) can evaluate
+  lazily instead of allocating an eager `vector<T>` per stage, giving single-pass `map`/`filter`
+  fusion by construction without a bespoke `R-` loop-fusion pass.  Probes must falsify four axes:
+  1. **Carrier & speed (`probes/59–60` baseline: `8–12 ms` comprehension vs `37–53 ms` eager chain on C):**
+     compare generator/`iterator<T>` coroutine lowering against compile-time pull-pipeline / cursor
+     lowering on both `--interpret` and `--native-c` (coroutine resume + indirect-call cost could
+     otherwise eat the saved allocation).
+  2. **Closure & source lifetimes (`@C116`, `@FR-L-Escape`, `@FR-O-Deps`):** a lazy adapter outliving
+     its call expression holds its source `deps` and a potentially capturing closure; check whether
+     expression-scoped pipelines stay stack-confined while escaping adapters hit `#318` cleanly.
+  3. **Semantics & compatibility (`formal/iteration.md` `(I-Map)` / `(I-Filter)` / `(I-Comp)`):**
+     decide how `ys = xs.map(f)` behaves when `ys` expects `vector<U>` (explicit `.collect()` /
+     `.to_vector()`, contextual materialisation at `vector<U>` bindings, or keeping lazy views as
+     `iterator<U>`) and how self-referential destinations (`a = a.map(...)`) preserve `(I-Comp)`
+     snapshot semantics.
+  4. **Which friends pay their weight:** scope the minimal adapter + terminal set (`map`, `filter`,
+     `take`, `skip`, `any`, `all`, `count`, `find`, `reduce`) so every member shares one lowering.
 
 ### W4 — R11 closed-loop consumer & library follow-through (`XS`–`S`)
 
@@ -257,7 +276,7 @@ consumer repos.  Still required so future release cycles enforce the same closed
 - [ ] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`), § 12 (associated types shipped, `@PLN125`), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
 - [ ] [SUBJECTS.md](../../SUBJECTS.md) — `metaprogramming` row added once R4 has its `@C` decision (W3a), and `ecosystem` row brought in line with `@C170` (W1c).
 - [ ] [INTERFACES.md](../../INTERFACES.md) — default method bodies shipped and documented (`@PLN235`); `86-interfaces.loft` note resolved (W1c).
-- [ ] [STDLIB.md](../../STDLIB.md) — N/A unless lazy iterator adapters are added (R5 settled on eager comprehensions/combinators).
+- [ ] [STDLIB.md](../../STDLIB.md) — update combinator / iterator adapter signatures and lazy vs eager semantics once `W3e` settles.
 - [ ] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) — `@C` entries recorded for restrictions kept on purpose (R4 in W3a; R3 if declined in W3d).
 
 ## See also
