@@ -462,17 +462,14 @@ const KEEP_ARTIFACTS: usize = 8;
 /// that just finished.
 ///
 /// `family` is the artifact-name prefix this sweep OWNS
-/// ([`auto_cdylib_stem`]) — and passing it is load-bearing, not tidiness.  The
-/// sweep used to take every `.so` in the directory, and `native-auto/` is not
-/// exclusively ours: a package with a `[c] shim` builds its shim cdylib
-/// (`<pkg>_shim_<key>.so`) right there.  That library is content-keyed and built
-/// ONCE, so it is always the OLDEST file in the directory — the first thing an
-/// age-ordered sweep deletes the moment the directory saturates.  Deleting it
-/// does not cost a rebuild, it removes the only definition of the package's `#c`
-/// symbols, and the next run dies with *"`#c` symbol 'x' not found — check the
-/// spelling"*, naming neither the library nor the sweep that ate it.  That is the
-/// residual half of loft#831: parallel runs are what saturate the directory,
-/// because each distinct type-layout context adds an artifact of its own.
+/// ([`auto_cdylib_stem`]) — and passing it is load-bearing, not tidiness.
+/// `native-auto/` is shared rather than exclusively ours: a package with a `[c] shim`
+/// builds its shim cdylib (`<pkg>_shim_<key>.so`) right there.  That library is
+/// content-keyed and built ONCE, so it is always the OLDEST file in the directory —
+/// the first thing an unscoped age-ordered sweep would delete once parallel runs
+/// (each with its own type-layout context) saturate the directory (loft#831).
+/// Deleting that shim removes the only definition of the package's `#c` symbols, so
+/// the next run fails with *"`#c` symbol 'x' not found — check the spelling"*.
 ///
 /// A concurrent process can be adopting one of these without holding the lock (the
 /// fresh fast path takes none).  That is why [`artifact_layout_probe`] refuses to

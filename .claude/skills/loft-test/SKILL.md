@@ -453,5 +453,4 @@ for runtime panics that have no diagnostic-printing path.
   side of test bodies (types, syntax, error→fix table).
 - `tests/testing.rs` — `code!` + `expr!` macro source.
 - `tests/common/cross_mode.rs` — `cross_mode!` harness source.
-- `tests/native.rs` — donor of `find_loft_rlib`,
-  `compile_native_job`, `run_native_job` helpers.
+- `tests/native.rs` — the C-backend script and doc runner (`run_on_c`, `run_all_on_c`).

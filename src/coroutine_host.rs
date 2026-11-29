@@ -57,12 +57,12 @@ pub trait LoftCoroutine {
     /// Advance a Reference-yielding generator one step.  Returns the yielded
     /// `DbRef`, or the null-DbRef sentinel (`store_nr == u16::MAX`, `rec == 0`)
     /// when the generator is exhausted.  Used by `iterator<Struct>` /
-    /// `iterator<vector<T>>` / any DbRef-shaped yield (@P326).
+    /// `iterator<vector<T>>` / any DbRef-shaped yield.
     fn next_dbref(&mut self, _stores: &mut Stores) -> DbRef {
         DbRef::NULL
     }
 
-    /// Unified store-backed yield channel (@P327 native; designed to absorb
+    /// Unified store-backed yield channel (designed to absorb
     /// future yield shapes without adding one trait method per shape — see
     /// `plans/16-coroutine-validation/01-unified-channel.md`).  Advance the
     /// generator one step and write the yielded value's bytes into `dest`
@@ -367,8 +367,8 @@ pub fn coroutine_next_i64(gen_ref: DbRef, stores: &mut Stores) -> i64 {
     })
 }
 
-/// Advance a generator through the unified store-backed yield channel
-/// (@P327 native).  Writes the yielded value's bytes into `dest` and
+/// Advance a generator through the unified store-backed yield channel.
+/// Writes the yielded value's bytes into `dest` and
 /// returns true; returns false and frees the slot on exhaustion.
 pub fn coroutine_next_into(gen_ref: DbRef, stores: &mut Stores, dest: &mut [i64]) -> bool {
     advance_native(gen_ref, stores, false, |coro, stores| {
@@ -380,7 +380,7 @@ pub fn coroutine_next_into(gen_ref: DbRef, stores: &mut Stores, dest: &mut [i64]
 /// Advance a Reference-yielding native coroutine.  Returns the yielded
 /// `DbRef`, or the null-DbRef sentinel (store_nr=u16::MAX, rec=0) when
 /// exhausted.  Frees the coroutine slot automatically on exhaustion,
-/// mirroring `coroutine_next_i64` (@P326).
+/// mirroring `coroutine_next_i64`.
 pub fn coroutine_next_dbref(gen_ref: DbRef, stores: &mut Stores) -> DbRef {
     // Null sentinel matches `vector::null_ref` and `OpNullRefSentinel`: store_nr == u16::MAX
     // is the universal "no record" indicator.  The for-loop's `OpCoroutineExhausted(gen)`

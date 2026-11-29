@@ -5636,7 +5636,7 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
         return None;
     }
     // An argument REBOUND in the body to a value of this frame (`v = o` copies `o` into a store
-    // the frame owns and frees: `v: vector<text>["__vdb_1"]`) no longer holds the caller's
+    // the frame owns and frees: `v: vector<text>["__vdb_1"]`) does not hold only the caller's
     // store, so a text read out of it is frame-local text, not a borrow of the argument
     // (loft#2645).  `LOFT_NO_REBOUND_ARG_TEXT_COPY=1` reads it as the argument again.
     let rebound_to_frame = |base: u16| {

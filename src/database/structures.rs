@@ -3520,9 +3520,8 @@ impl Stores {
     }
 
     /// `@FR-F-Read-Ref` — the record read at the current path is the one its pointer names.
-    /// The first record read at a path keeps it, unless that record has been removed since —
-    /// a member or a key the document states twice replaces what the first one built — and
-    /// then the path names the record that took its place.
+    /// The first record read at a path keeps it, unless a duplicate member or key in the
+    /// document removes that record — in which case the path names the replacement record.
     ///
     /// `@FR-H-Removed` — a pointer may name this record before the read ends, so it is marked
     /// as named now: a removal during the read then keeps its position, no later record takes

@@ -19181,7 +19181,7 @@ impl<'a> ViewWalk<'a> {
     }
 
     /// Variables passed via `OpCreateStack(Var(v))` to a `&` callee that rebinds that parameter
-    /// to an owned store (`@FR-F-ParamRebind`): such a parameter no longer views its entry store
+    /// to an owned store (`@FR-F-ParamRebind`): such a parameter does not view its entry store
     /// on every path.
     fn amp_rebound_vars(ops: &[Value], data: &crate::data::Data) -> Vec<u16> {
         fn walk(
