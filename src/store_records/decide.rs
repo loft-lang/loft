@@ -125,13 +125,22 @@ impl Run<'_> {
                         })
                         .map(|(v, _)| *v)
                         .collect();
-                    for k in Self::stores_of(&Self::pts(s, x)) {
-                        if let Some(info) = s.stores.get_mut(&k)
-                            && info.has(LIVE)
-                        {
+                    let x_stores = Self::stores_of(&Self::pts(s, x));
+                    let x_is_clos = self.is_closure_record(x);
+                    for (&k, info) in &mut s.stores {
+                        if !info.has(LIVE) {
+                            continue;
+                        }
+                        if x_stores.contains(&k) || (x_is_clos && info.live.contains(&x)) {
                             info.live.extend(names.iter().copied());
                             for alt in &mut info.alts {
                                 alt.extend(names.iter().copied());
+                            }
+                        } else if x_is_clos {
+                            for alt in &mut info.alts {
+                                if alt.contains(&x) {
+                                    alt.extend(names.iter().copied());
+                                }
                             }
                         }
                     }

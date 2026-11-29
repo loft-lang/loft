@@ -225,21 +225,21 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   in a comprehension, and the code produced stays what it is today, rewrites included.
   Laziness is not part of it: the rules give a vector result, which is also what a Rust user's
   `.collect()` gives.
-- **Lazy `map`/`filter` and friends vs a bespoke fusion pass (`W3e`):** fusing eager
-  `map(filter(…))` into one loop via a dedicated `R-` rewrite pass (gated on pure lambdas) was
-  deferred because `map(filter(…))` is 4–5× the fused comprehension on C (README § The natural form
-  owes its speed, probes 59–60) and comprehensions are the corpus's natural spelling.  However,
-  making `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`) **lazy**
-  would eliminate intermediate vector allocations and give single-pass `filter` → `map` →
-  `reduce` / `for` / collect execution automatically, without a special-case fusion pass.  `W3e`
-  inspects whether a lazy carrier (`iterator<T>` coroutine vs compile-time pull pipeline) meets the
-  `8–12 ms` comprehension baseline on C and `--interpret` while respecting `@C116` / `(L-Escape)`
-  closure lifetimes, source borrow `deps`, and `(I-Map)` / `(I-Filter)` destination semantics.
-- **Verdict.**  Source restriction lifted (**shipped** via
+- **Lazy `map`/`filter` via generators inspected and declined (`W3e`, [`probes/90`](probes/90-gen-chain-bench.loft)):**
+  lowering `map`/`filter` into `iterator<T>` coroutine generators was measured on `--native --ship`
+  (`-O3`), `--native`, and `--interpret` (2,000 elements × 2,000 iterations): the generator chain
+  took `17.3–20.1 ms` on `--ship` and `375 ms` on `--interpret`, **2.5–3.4× slower** than eager
+  `map(filter(v, p), f)` (`5.1–8.0 ms` / `154 ms`) and **7× slower** than `[for x in v if p { f }]`
+  (`2.4 ms` / `106 ms`), because `OpCoroutineNext` crosses a stackful coroutine resume boundary per
+  element and blocks `-O3` inlining and vectorisation.  Changing `map`/`filter` to return
+  `iterator<U>` would also break `vector<U>` callers and `(I-Comp)` destination snapshots; the probe
+  pass also exposed and fixed a both-backend double-free on unbound and 3+-level chained closures
+  capturing closures (`Scopes::scan` + `captured_record_stand_down`).
+- **Verdict.**  Source and accumulator restrictions lifted (**shipped** via
   [loft#2658](https://github.com/loft-lang/loft/issues/2658) / #2666 closing **D-iter-18**, and
   [`@GH2712`](https://github.com/loft-lang/loft/issues/2712) closing **D-iter-19**;
-  `formal/iteration.md` is `OPEN: 0`); lazy `map`/`filter` and friends open for inspection under
-  `W3e`.
+  `formal/iteration.md` is `OPEN: 0`); `map` and `filter` stay eager `vector<U>` (`W3e` closed,
+  owner).
 
 ### R6 — closure limits
 

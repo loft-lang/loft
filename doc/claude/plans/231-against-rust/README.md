@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`), Pass 2 (`W0b`, `probes 72–77`) cleared, and `@C175` recorded (`W3d`); R4 `@C174` recorded (`W3a`); R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 sources & accumulators shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — `W0`, `W1`, `W2`, `W3a`–`W3d`, and `W4` complete; `W3e` + `W5` remain |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`), Pass 2 (`W0b`, `probes 72–77`) cleared, and `@C175` recorded (`W3d`); R4 `@C174` recorded (`W3a`); R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 sources & accumulators shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712)), Pass 4 (`W0d`, `probes 84–89`) cleared, and lazy generator lowering inspected & declined (`W3e`, `probes/90`, plus unbound/multi-level closure-capture double-free fixed) — `W0`–`W4` all complete; only `W5` remains |
 
 ## Goal
 
@@ -114,7 +114,7 @@ runtime's representation.  A restriction is lifted differently depending on wher
 | ID | Where it lives | What that means for the lift |
 |---|---|---|
 | R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
-| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the chaining speed half is representation / cost | **sources shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); **lazy `map`/`filter` and friends** queued for inspection (`W3e`) so single-pass chaining falls out automatically |
+| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the chaining speed half is representation / cost | **sources & accumulators shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); **generator lowering inspected & declined (`W3e`, [`probes/90`](probes/90-gen-chain-bench.loft))**: `iterator<T>` coroutines are 2.5–3.4× slower than eager vectors on `--ship` (`17.3 ms` vs `5.1 ms`; comprehension is `2.4 ms`), so `map`/`filter` keep eager `vector<U>` (owner) |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` refuses both a capturing closure and a struct carrying one, `#318`) for a REPRESENTATION reason — one element layout per collection | open-set dispatch uses data fields beside a non-capturing `fn` field (`probes/09-vtable.loft`); lifting capturing closures in collections would reopen @C116/@C75, so the owner's call |
 | R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | **shipped** (`@PLN234`, `@FR-C-Det` / `@FR-C-Shared`), and Pass 3 crossing probes `78`–`83` (`W0c`) verified `-> const &T` views, nested keyed stores, `Parts::Array` vectors, tuples, `fn` refs, `#width 32`, and `wasm32` `--html` COI Web Workers |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
@@ -145,7 +145,7 @@ the program with `ticks()` (probes 55–60; the answers checked by hand):
 |---|---|---|---|---|
 | bind a field to a local (`fl = w.f; fl.d[i]`) — dryopea: *"NEVER bind a FlowField to a local … 2250×"* | index inline | 18–34 ms against 26–30 ms | 261–300 ms against 236–313 ms | no gap: the note is stale |
 | `for r in v` over records with three text fields — routing: walk by index | `while i < len(v) { v[i] … }` | 5.8–5.9 ms against 7.9–8.0 ms | 244–249 ms against 229–234 ms | no gap; the natural form is faster on C |
-| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 37–53 ms against 8–12 ms | 323–372 ms against 224–260 ms | a 4–5× gap on C when eager; inspect lazy `map`/`filter` & friends (`W3e`) |
+| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 5.1–8.0 ms (`--ship`) / 30–35 ms against 2.4–5.3 ms (`--ship`) / 4.0 ms | 154 ms against 106 ms | ~2× on `--ship` (comprehension is the corpus's natural spelling; `iterator<T>` generator chain is 17.3–20.1 ms on `--ship` / 375 ms on `--interpret`, [`probes/90`](probes/90-gen-chain-bench.loft)) |
 
 Goal F owes speed only to a NATURAL spelling — *"is this natural to write, the form a programmer
 reaches for?"* — and a spelling that is not *"keeps today's correct, slower code and is DEFERRED
@@ -256,25 +256,26 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 - [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
 - [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
 - [x] **W3d (`XS`) — R3 (`@C175`, no runtime vtable/type-erased interface values; compile-time generics open to grow):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Recorded `C175` in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) keeping runtime vtable/FFI-like interface structures out (`@FR-G-Scope`) while leaving compile-time generic/interface generalisations (e.g. specialising `type_of`/`field_value`/`#fields`/`:j` in `monomorph.rs`) open onto existing store and value layouts.
-- [ ] **W3e (`S`–`M`) — R5 (Inspect making `map`, `filter`, and friends lazy for automatic `map`/`filter` optimisation):**
-  Investigate whether `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`,
-  consumed by `for`, `reduce`, comprehensions, or `.to_vector()` / `vector<T>` sinks) can evaluate
-  lazily instead of allocating an eager `vector<T>` per stage, giving single-pass `map`/`filter`
-  fusion by construction without a bespoke `R-` loop-fusion pass.  Probes must falsify four axes:
-  1. **Carrier & speed (`probes/59–60` baseline: `8–12 ms` comprehension vs `37–53 ms` eager chain on C):**
-     compare generator/`iterator<T>` coroutine lowering against compile-time pull-pipeline / cursor
-     lowering on both `--interpret` and `--native-c` (coroutine resume + indirect-call cost could
-     otherwise eat the saved allocation).
-  2. **Closure & source lifetimes (`@C116`, `@FR-L-Escape`, `@FR-O-Deps`):** a lazy adapter outliving
-     its call expression holds its source `deps` and a potentially capturing closure; check whether
-     expression-scoped pipelines stay stack-confined while escaping adapters hit `#318` cleanly.
-  3. **Semantics & compatibility (`formal/iteration.md` `(I-Map)` / `(I-Filter)` / `(I-Comp)`):**
-     decide how `ys = xs.map(f)` behaves when `ys` expects `vector<U>` (explicit `.collect()` /
-     `.to_vector()`, contextual materialisation at `vector<U>` bindings, or keeping lazy views as
-     `iterator<U>`) and how self-referential destinations (`a = a.map(...)`) preserve `(I-Comp)`
-     snapshot semantics.
-  4. **Which friends pay their weight:** scope the minimal adapter + terminal set (`map`, `filter`,
-     `take`, `skip`, `any`, `all`, `count`, `find`, `reduce`) so every member shares one lowering.
+- [x] **W3e (`S`–`M`) — R5 (Inspected making `map`, `filter`, and friends lazy via generators — declined in favour of eager `vector<U>` + bug fix, [`probes/90`](probes/90-gen-chain-bench.loft)):**
+  Probed lowering `map`/`filter` into `iterator<T>` coroutine generators across `--interpret`,
+  `--native`, and `--native --ship` (2,000 elements × 2,000 iterations = 4M input / 2M output):
+  1. **Carrier & speed:** On `--native --ship` (`-O3`), the generator chain ran in `17.3–20.1 ms`
+     (collect) / `17.0 ms` (sum) — **2.5–3.4× slower** than today's eager `map(filter(v, p), f)`
+     (`5.1–8.0 ms` / `5.0 ms`) and **7–9× slower** than `[for x in v if p { f }]` (`2.4 ms`) /
+     `for x in v if p` (`1.8 ms`); on `--interpret` it ran in `375 ms` vs `154 ms` eager and
+     `106 ms` comprehension (`OpCoroutineNext` suspends/resumes a stackful heap coroutine frame on
+     every yielded element, blocking `-O3` inlining and vectorisation).  Generators only win on
+     early-exit loops (`break` at 5 of 20,000 elements: `0.10 ms` vs `24.3 ms` eager).
+  2. **Contract & ergonomics:** Changing `map`/`filter` to return `iterator<U>` would break
+     `w = v.map(f); w[0]` / `len(w)` / `"{w}"`, `(I-Comp)` self-referential destination snapshots,
+     and non-generator `-> iterator<T>` return helpers (`@FR-G-Return`).  Owner decision: keep
+     `map`/`filter` returning eager `vector<U>` (0 consumer/library calls vs 56 comprehensions).
+  3. **Compiler bug exposed & fixed:** Probing generator lambdas capturing closures exposed a
+     both-backend double-free whenever an unbound closure literal (IIFE, generator-lambda IIFE, or
+     HOF argument) captured another closure (`Scopes::scan` left `___clos_N` at its prologue slot
+     ahead of earlier locals) and whenever 3+-level closure chains stood down outer-before-inner
+     (`captured_record_stand_down`).  Fixed in `src/scopes/scan.rs` and `src/scopes/get_free_vars.rs`
+     (`@catches: LOFT_NO_CLOSURE_MINT_ORDER`), guarded in `loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft`.
 
 ### W4 — R11 closed-loop consumer & library follow-through (`XS`–`S`)
 
@@ -307,7 +308,7 @@ consumer repos.  Still required so future release cycles enforce the same closed
 - [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`, C-runtime + store-record checks), § 6 (`x#remove`), § 12 (default `fn` bodies + `Self.Item` associated types), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
 - [x] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` (`@C175`) and `parallel` updated (W1c, W3d), and `metaprogramming` (`@C174`) added (W3a).
 - [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`), `@C175` cited, `86-interfaces.loft` note resolved, and dated `P136` history moved to companion (W1c, W3d).
-- [ ] [STDLIB.md](../../STDLIB.md) — update combinator / iterator adapter signatures and lazy vs eager semantics once `W3e` settles.
+- [x] [STDLIB.md](../../STDLIB.md) — updated combinator source kinds (`vector`, keyed collections, `iterator<T>`), eager `vector` returns, and general `reduce` accumulators (`#2658`, `#2712`, `W3e`).
 - [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (R4, no syntax/AST macros; metaprogramming via types, reflection and generics) and `C175` (R3, no runtime vtable interface structures; compile-time generics open to grow) recorded and guarded (W3a, W3d).
 
 ## See also

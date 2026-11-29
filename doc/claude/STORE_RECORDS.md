@@ -496,7 +496,8 @@ release and a second name's release of the same store meet.  At a
 scope's end the sweep releases one store once where two names hold it
 (`scopes::get_free_vars`): a fn-ref and the local closure record it was built over
 (`LOFT_NO_FNREF_STAND_DOWN=1` frees both), a record a capturing record's cascade adopts
-(`LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1`), and a captured vector local beside its `__vdb_N`
+(`LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1`, ordered innermost-first ahead of the earliest
+participating release unless `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`), and a captured vector local beside its `__vdb_N`
 backing (`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`).  A
 **guarded** free (one that asks first whether the store is live, as `OpStoreLive` does) is
 not a re-free.

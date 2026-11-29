@@ -1,0 +1,65 @@
+// @PLN231 W3e probe — Eager map/filter vs fused comprehension vs generator-lowered map/filter
+// Measured on --interpret, --native, and --native --ship (2000 elements x 2000 outer iterations).
+fn gen_filter_even(src: const vector<integer>) -> iterator<integer> {
+  for x in src { if x % 2 == 0 { yield x; } }
+}
+fn gen_map_ten(src: iterator<integer>) -> iterator<integer> {
+  for x in src { yield x * 10; }
+}
+
+fn main() {
+  v = [for i in 0..2000 { i }];
+  _warm = [for x in v if x % 2 == 0 { x * 10 }];
+
+  t0 = ticks();
+  s1 = 0;
+  for _k in 0..2000 {
+    w = map(filter(v, |x| { x % 2 == 0 }), |x| { x * 10 });
+    s1 += len(w);
+  }
+  d_eager = ticks() - t0;
+
+  t0 = ticks();
+  s2 = 0;
+  for _k in 0..2000 {
+    w = [for x in v if x % 2 == 0 { x * 10 }];
+    s2 += len(w);
+  }
+  d_comp = ticks() - t0;
+
+  t0 = ticks();
+  s3 = 0;
+  for _k in 0..2000 {
+    w = [for y in gen_map_ten(gen_filter_even(v)) { y }];
+    s3 += len(w);
+  }
+  d_gen = ticks() - t0;
+
+  t0 = ticks();
+  r1 = 0;
+  for _k in 0..2000 {
+    for y in map(filter(v, |x| { x % 2 == 0 }), |x| { x * 10 }) { r1 += y; }
+  }
+  d_eager_sum = ticks() - t0;
+
+  t0 = ticks();
+  r2 = 0;
+  for _k in 0..2000 {
+    for x in v if x % 2 == 0 { r2 += x * 10; }
+  }
+  d_loop_sum = ticks() - t0;
+
+  t0 = ticks();
+  r3 = 0;
+  for _k in 0..2000 {
+    for y in gen_map_ten(gen_filter_even(v)) { r3 += y; }
+  }
+  d_gen_sum = ticks() - t0;
+
+  assert_eq(s1, s2, "vec count");
+  assert_eq(s2, s3, "gen count");
+  assert_eq(r1, r2, "sum eager==loop");
+  assert_eq(r2, r3, "sum loop==gen");
+  println("vec: eager={d_eager}us  comp={d_comp}us  gen={d_gen}us");
+  println("sum: eager={d_eager_sum}us  loop={d_loop_sum}us  gen={d_gen_sum}us");
+}

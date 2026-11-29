@@ -1751,31 +1751,80 @@ fn captured_record_stand_down(
     // A record confined to one loop pass BORROWS what it captured (`@FR-L-CapOwn`): its cascade
     // releases nothing, so nothing is handed to it.
     let confined = super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code);
-    for (big, off, r) in adopted {
-        if matches!(function.tp(big).base(), Type::Reference(rec, _) if confined.contains(rec)) {
-            continue;
-        }
-        let (Some(big_at), Some(_)) = (plain_free(ls, big), plain_free(ls, r)) else {
-            continue;
-        };
-        // Only where `R`'s release runs its cascade: a record built in a loop pass borrows
-        // what it captured, its hook is empty, and handing it the store would leak it.
-        if big_at == 0 || !hook_of(&ls[big_at - 1], big) {
-            continue;
-        }
-        let at = big_at - 1;
-        let slot = Value::Call(
-            data.def_nr("OpGetDbRef"),
-            vec![Value::Var(big), Value::Int(off)],
-        );
-        let hand_over = v_if(
-            Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), slot]),
-            Value::Null,
-            v_set(r, Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new())),
-        );
-        let live = Value::Call(data.def_nr("OpStoreLive"), vec![Value::Var(big)]);
-        ls.insert(at, v_if(live, hand_over, Value::Null));
+    let mut valid: Vec<(u16, i32, u16)> = adopted
+        .into_iter()
+        .filter(|&(big, _, r)| {
+            if matches!(function.tp(big).base(), Type::Reference(rec, _) if confined.contains(rec))
+            {
+                return false;
+            }
+            let (Some(big_at), Some(_)) = (plain_free(ls, big), plain_free(ls, r)) else {
+                return false;
+            };
+            // Only where `R`'s release runs its cascade: a record built in a loop pass borrows
+            // what it captured, its hook is empty, and handing it the store would leak it.
+            big_at > 0 && hook_of(&ls[big_at - 1], big)
+        })
+        .collect();
+    if valid.is_empty() {
+        return;
     }
+    // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — order innermost-first (read-before-null): an entry
+    // `(big, _, r)` writes `r = null`, so any inner entry `(r, _, inner)` that still reads `r`
+    // must run before `r` is nulled; and every stand-down must run ahead of the earliest cascade
+    // or free of any participating record (an unbound outer closure record sits at the head of
+    // `var_order` and releases after the inner record it captured).
+    // `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1` keeps each stand-down at `big`'s own hook.
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_CAPTURED_STAND_DOWN_ORDER")) {
+        for (big, off, r) in valid {
+            if let Some(big_at) = plain_free(ls, big)
+                && big_at > 0
+                && hook_of(&ls[big_at - 1], big)
+            {
+                ls.insert(big_at - 1, record_stand_down_stmt(data, big, off, r));
+            }
+        }
+        return;
+    }
+    let mut ordered: Vec<(u16, i32, u16)> = Vec::with_capacity(valid.len());
+    while !valid.is_empty() {
+        let pos = valid
+            .iter()
+            .position(|&(_, _, r)| !valid.iter().any(|&(b, _, _)| b == r))
+            .unwrap_or(0);
+        ordered.push(valid.remove(pos));
+    }
+    let entry_at = |x: u16| {
+        plain_free(ls, x).map(|p| {
+            if p > 0 && hook_of(&ls[p - 1], x) {
+                p - 1
+            } else {
+                p
+            }
+        })
+    };
+    let first_at = ordered
+        .iter()
+        .filter_map(|&(big, _, r)| entry_at(big).into_iter().chain(entry_at(r)).min())
+        .min()
+        .unwrap_or(0);
+    for (idx, (big, off, r)) in ordered.into_iter().enumerate() {
+        ls.insert(first_at + idx, record_stand_down_stmt(data, big, off, r));
+    }
+}
+
+fn record_stand_down_stmt(data: &Data, big: u16, off: i32, r: u16) -> Value {
+    let slot = Value::Call(
+        data.def_nr("OpGetDbRef"),
+        vec![Value::Var(big), Value::Int(off)],
+    );
+    let hand_over = v_if(
+        Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), slot]),
+        Value::Null,
+        v_set(r, Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new())),
+    );
+    let live = Value::Call(data.def_nr("OpStoreLive"), vec![Value::Var(big)]);
+    v_if(live, hand_over, Value::Null)
 }
 
 /// `@FR-H-FreeTwice` — a captured vector local viewing its backing (`v` over a literal's
