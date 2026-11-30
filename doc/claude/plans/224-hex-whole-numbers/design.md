@@ -125,7 +125,15 @@ ends to sub-steps, its direction to the `d24` whose step has the greatest dot wi
 through the two rounded ends.
 
 The hot loop is 32-bit adds and at most six 32×32→64 multiplies per lattice step, with no
-64-bit divide.  Everything else that needs i64 runs at layout or in an editor.
+64-bit divide.
+
+### The walk's arithmetic (as built)
+
+Every neighbour is the same lattice step `(dk, dm)` from any cell, and `3·dk² + dm² = 12`
+for all six.  With `(a, b)` three times the cell centre relative to the start and `(h, w)`
+three times the segment, `den = lin6(d, h, w)` and `num = lin6(d, a, b) + 4608`, where
+`lin6` is one of `2x, −2x, x−y, −x−y, x+y, y−x` in hex_field's direction order.  `den` is
+the same in every cell; a step adds a constant to `(a, b)`; one neighbour lookup per step.  Everything else that needs i64 runs at layout or in an editor.
 
 ## The boundary rule: closed, first, away, crossed
 
@@ -141,8 +149,10 @@ going away from zero; if the three no longer sum to zero, recompute x if its res
 strictly the largest, else y if strictly larger than z's, else z.  That is `hex_at`
 (`hex_field.loft:259-271`) in integers.  Worked by hand for the six edge midpoints of cell
 (0,0): all six go to the neighbour, so the test's "far cell in all six directions" holds,
-at 32 bits too.  It is not translation-invariant: for a general edge it is the cell further
-from the lattice origin.
+at 32 bits too.  It is not translation-invariant, and "further from the origin" is the cube
+coordinates' sense, not the distance's: at cell (300, 300) two of the six edge midpoints go
+to the neighbour nearer the origin (`hex_field/tests/09-sub-lattice.loft` pins all twelve
+boundary points of (0, 0) and (300, 300)).
 
 **The cell a sweep was handed is authoritative**: a start on or beyond one of its bisectors,
 moving toward it, crosses at `t = 0`.  That replaces both `1e-9` tolerances with no number.
