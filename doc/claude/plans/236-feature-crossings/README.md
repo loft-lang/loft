@@ -34,6 +34,11 @@ defects, many of them store-lifetime faults the features' own tests had not reac
 plan runs the same pass over the additions that shipped before the pass became a closing
 condition (`_LIFECYCLE.md § Before closing a plan that ships surface`).
 
+**Thoroughness over pace (owner).**  This plan is a thorough examination of what loft has
+built, not a walk to hurry along: each claim is run, each finding is followed to its cause, and
+a pass ends when its family is understood, not when a checklist is ticked.  It is not a plan to
+close soon.
+
 The plan stays open while its passes keep finding defects.  It closes when every family has
 had its pass with nothing left open and P13's ratchet stands at zero, or when the owner ends
 it.
