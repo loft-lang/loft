@@ -353,6 +353,12 @@ impl Parser {
                 def.attr_names = start.attr_names.clone();
                 def.variables = start.variables.clone();
             }
+            // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
+            // pass 2 began the body knowing none of them.  A read before its binding is recorded
+            // — a comprehension's filter, `[for b in v if b.x != 0 { … }]` — found the last
+            // run's ended block and was refused as `local-out-of-scope`.
+            self.bound_in_block
+                .retain(|&(first, ctx, _), _| first || ctx != d_nr);
         } else if pass2_may_repeat() {
             self.pass2_start.entry(d_nr).or_insert_with(|| BodyStart {
                 returned: def.returned.clone(),
