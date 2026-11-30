@@ -3693,7 +3693,10 @@ use #count instead"
                 // already created by `parse_function`'s I7/I8.1
                 // path; `re_resolve_call` substitutes it with the
                 // concrete type's impl at instantiation time.
-                if let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec) {
+                // `@C177`, `(F-Mode)` — the JSON radix is the DATA form: never the override.
+                if state.radix >= 0
+                    && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec)
+                {
                     self.append_user_text_unless_null(list, start, var, format, text_call, state);
                 } else if self.data.is_type_var_placeholder(d_nr) {
                     // loft#845 — the same fault P242 fixed for a BOUND type variable, for

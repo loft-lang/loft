@@ -260,6 +260,10 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
     }
     clock.add("fnref_scan");
     arms.extend(targets.iter().filter(|t| !grouped.contains(t)));
+    // `@C177` — a type's own `operator to_text` is called by the DISPLAY render with the
+    // record's reference (`(F-Mode)`, `c::show`), as an arm is called by its dispatcher: it keeps
+    // the one signature that call makes.
+    arms.extend(data.render_overrides().into_iter().map(|(_, o)| o));
     cand.retain(|d_nr, _| {
         let keep = !arms.contains(d_nr);
         if !keep && trace {

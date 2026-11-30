@@ -3783,6 +3783,9 @@ impl Parser {
                 false
             };
             let had_spec = self.lexer.has_token(":");
+            // `@C177`, `(F-Mode)` — `:j` is the DATA form: the built-in JSON at every depth,
+            // never the type's own `operator to_text`, whose text is for a reader.
+            let custom_fmt = custom_fmt && !(had_spec && self.spec_is_data());
             if had_spec {
                 if custom_fmt {
                     let spec = match &self.lexer.peek().has {

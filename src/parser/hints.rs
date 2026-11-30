@@ -450,6 +450,17 @@ impl Parser {
         self.data.source_nr(def.source, &mangled)
     }
 
+    /// `@C177`, `(F-Mode)` — the format spec at the lexer is the DATA form, `j` or `#j`
+    /// (JSON, `json` too): looked at, not consumed.
+    pub(crate) fn spec_is_data(&mut self) -> bool {
+        let link = self.lexer.link();
+        self.lexer.has_token("#");
+        let data = matches!(&self.lexer.peek().has,
+            crate::lexer::LexItem::Identifier(t) if crate::parser::radix_for(t) == Some(-1));
+        self.lexer.revert(link);
+        data
+    }
+
     pub(crate) fn interpolation_target(&self, tp: &Type) -> u32 {
         let Type::Reference(d_nr, _) = tp else {
             return u32::MAX;
