@@ -680,6 +680,20 @@ impl Parser {
                     &filter_hidden(d.as_attr_indices()),
                 )),
             ))
+        } else if let Type::Function(args, ret, d, consts) = &tp
+            && !d.is_empty()
+            && d.entries()
+                .all(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)))
+        {
+            // `@FR-O-Borrow-Final` — a returned fn-ref's callee-frame note says only that the
+            // result owns a closure record the callee minted (`owns_closure`); its number is a
+            // callee frame variable.  The caller reads it in one form, the same on both passes.
+            reopt(Type::Function(
+                args.clone(),
+                ret.clone(),
+                Deps::callee_frame_seen(),
+                *consts,
+            ))
         } else {
             reopt(tp)
         }
