@@ -105,6 +105,8 @@ loft-suite/rules/closures/L-CapWrite/two-closures-share-a-struct-field-in-both-d
 loft-suite/rules/closures/L-Escape/1877-a-closure-carrying-struct-placed-in-a-field-releases-what-it-displaces.loft
 loft-suite/rules/closures/L-Escape/a-function-type-can-name-a-link-parameter.loft
 loft-suite/rules/closures/L-Escape/open-set-dispatch-via-fn-field-structs.loft
+loft-suite/rules/closures/L-Fn/1869-a-closure-captures-a-fn-ref-holding-a-closure.loft
+loft-suite/rules/closures/L-Fn/a-closure-captures-what-its-body-names.loft
 loft-suite/rules/closures/L-Fn/a-closure-is-judged-by-its-own-function.loft
 loft-suite/rules/closures/L-FnRef/2190-a-function-of-exactly-a-fn-type-converts-to-it.loft
 loft-suite/rules/closures/L-FnRef/a-keyed-collection-of-fn-refs-dispatches-by-name.loft
@@ -231,7 +233,9 @@ loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-r
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
 loft-suite/rules/heap/H-Stride/a-narrow-vector-element-keeps-its-width-in-every-operation.loft
+loft-suite/rules/heap/H-Write-Else/178-store-else.loft
 loft-suite/rules/interfaces/G-Key/1622-a-drop-cascade-key-names-the-variants-enum.loft
+loft-suite/rules/interfaces/G-Mono/1872-a-generic-instance-answers-as-its-twin-when-read-inline.loft
 loft-suite/rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft
 loft-suite/rules/interfaces/G-Mono/1881-a-recursive-generic-hands-back-what-its-sites-do.loft
 loft-suite/rules/interfaces/G-Mono/2156-a-generic-vector-local-is-built-at-its-instance-element.loft
@@ -319,6 +323,7 @@ loft-suite/rules/operators/Op-Eq/equality-is-structural-at-every-depth-and-no-ty
 loft-suite/rules/operators/Op-Fold/operator-next-to-text-and-to-type-drive-for-format-and-as.loft
 loft-suite/rules/operators/Op-Left/an-operator-picks-the-left-types-member-by-the-right-operand-as-a-call-does.loft
 loft-suite/rules/operators/Op-Name/an-operator-definition-is-also-an-ordinary-method.loft
+loft-suite/rules/operators/Op-Order/1151-a-generic-le-derives-from-the-bound-s-lt.loft
 loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
 loft-suite/rules/ownership/O-Borrow-Scalar/a-link-to-a-link-keeps-the-place-alive.loft
@@ -667,6 +672,7 @@ loft-suite/rules/types/N-Shape/1948-a-par-worker-may-answer-null.loft
 loft-suite/rules/types/N-Shape/2316-a-condition-that-is-an-if-answering-a-nullable-boolean-is-tested-as-one.loft
 loft-suite/rules/types/N-Shape/2317-a-destination-passed-text-native-fills-a-nullable-text-local.loft
 loft-suite/rules/types/N-Shape/a-borrowing-returns-result-is-copied-so-the-local-owns-it.loft
+loft-suite/rules/types/N-Shape/an-append-after-a-fn-ref-call-releases-its-backing.loft
 loft-suite/rules/types/N-Shape/an-operator-reads-the-type-under-a-literal-operand.loft
 loft-suite/rules/types/N-Store/1413-a-nullable-argument-into-a-nullable-reference-parameter-is-silent.loft
 loft-suite/rules/types/N-Store/153-n-store-admitting-faces-hold.loft
@@ -729,6 +735,8 @@ tests/scripts/146-keyed-rekey-through-view.loft
 tests/scripts/1468-a-nullable-call-result-binds-without-an-ownerless-copy.loft
 tests/scripts/148-view-liveness-across-reshape.loft
 tests/scripts/1506-a-call-result-projection-releases-once.loft
+tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft
+tests/scripts/1512-a-tuple-argument-call-member-releases-once.loft
 tests/scripts/1513-a-rebound-adoption-hooks-live-memory.loft
 tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
 tests/scripts/1549-a-pooled-buffer-releases-its-previous-occupant.loft
@@ -754,6 +762,7 @@ tests/scripts/158-bounded-sum.loft
 tests/scripts/158-copy-in-place.loft
 tests/scripts/158-enum-record.loft
 tests/scripts/158-field-mint.loft
+tests/scripts/158-guard-free.loft
 tests/scripts/158-heap-discharge-buffer.loft
 tests/scripts/158-iteration-base.loft
 tests/scripts/158-join-read.loft
@@ -826,6 +835,7 @@ tests/scripts/25-nullable-character.loft
 tests/scripts/25-nullable-narrow-field-vector.loft
 tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft
 tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft
+tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft
 tests/scripts/292-pln17-three-state-boolean.loft
 tests/scripts/296-file-error-paths.loft
 tests/scripts/35b-sequence-capture.loft
@@ -914,6 +924,7 @@ tests/scripts/a-decoded-text-is-read-where-it-lies.loft
 tests/scripts/a-decoded-value-is-read-at-its-position.loft
 tests/scripts/a-field-path-handed-to-a-tuple-parameter-is-read-at-the-call.loft
 tests/scripts/a-file-lines-keeps-its-line-rules.loft
+tests/scripts/a-file-read-loop-holds-its-cursor.loft
 tests/scripts/a-file-read-whole-reserves-exactly-its-length.loft
 tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
 tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft
@@ -921,6 +932,7 @@ tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft
 tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft
 tests/scripts/a-function-value-answering-a-vector-is-carried-by-every-backend.loft
+tests/scripts/a-function-value-fills-its-callers-record.loft
 tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
 tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
@@ -937,6 +949,7 @@ tests/scripts/a-keyed-entry-agrees-across-key-widths-and-removals.loft
 tests/scripts/a-keyed-insert-stages-its-values-before-the-entry-is-found.loft
 tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft
 tests/scripts/a-leaf-bounds-test-is-taken-once-per-loop.loft
+tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
 tests/scripts/a-leaf-early-exit-is-decided-toward-its-access.loft
 tests/scripts/a-leaf-reads-and-writes-float-and-boolean-elements-at-its-proven-index.loft
 tests/scripts/a-leaf-that-calls-an-index-helper-takes-its-tests-once-per-loop.loft

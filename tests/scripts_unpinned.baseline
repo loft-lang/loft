@@ -26,7 +26,6 @@ tests/scripts/432-untyped-vector-literal-arg.loft
 tests/scripts/75-native-stub.loft
 tests/scripts/923-nullable-vector-element-schema.loft
 tests/scripts/a-format-bound-text-is-a-view-of-its-work-text-on-c.loft
-tests/scripts/a-function-value-fills-its-callers-record.loft
 tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft
 tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
 tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft

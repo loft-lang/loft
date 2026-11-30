@@ -73,6 +73,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free);
+  while len(free) < len(b.data.definitions) {
+    free += [true];
+  }
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
   scope_bound_append::rewrite_program(b, from);
   // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`), each

@@ -274,6 +274,24 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     s.var_order += [w];
     scope_scan::put(s.view_rebind, v, w);
   }
+  // loft#2702 — plain heap parameters handed to a `&` callee that rebinds them to an owned store.
+  late_prb_p: vector<integer> = [];
+  late_prb_w: vector<integer> = [];
+  if (env_variable("LOFT_NO_AMP_PARAM_WITNESS") ?? "0") == "0" {
+    for p in scope_buffers::amp_rebind_params(b, s.ops.create_stack, orig_code, function, d_nr) {
+      w = scope_fn::add_temp_var(function, "__prb_{scope_fn::name(function, p)}", scope_fn::without_deps(scope_fn::tp(function, p)));
+      function.variables[w].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, w), [w])];
+      function.variables[w].skip_free = true;
+      if !scope_fn::has(function.inline_refs, w) {
+        function.inline_refs += [w];
+      }
+      function.variables[p].rebind_orig = w;
+      scope_scan::set_scope_of(s, w, 0);
+      s.var_order += [w];
+      late_prb_p += [p];
+      late_prb_w += [w];
+    }
+  }
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
@@ -366,6 +384,16 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // loft#1515 — and every hand-off flag: before the branch runs no copy has taken the source's
   // release.
   head = prepend_ops([for fl in scope_handoff::handoff_flags(s) { scope_fn::v_set(fl, ir::NdBoolean { b: false }) }], head);
+  if len(late_prb_w) > 0 {
+    prb_ops: vector<ir::Node> = [];
+    for k in 0..len(late_prb_w) {
+      p = late_prb_p[k]!;
+      w = late_prb_w[k]!;
+      prb_ops += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      prb_ops += [ir::NdCall { def_nr: s.ops.put_ref, args: [ir::NdVar { n: w }, ir::NdVar { n: p }] }];
+    }
+    head = prepend_ops(prb_ops, head);
+  }
   if len(s.view_rebind) > 0 {
     put_ref = scope_fn::def_nr(b, "OpPutRef");
     vrb_ws: vector<integer> = [];
@@ -549,11 +577,6 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
   // (`text_mirror`); a record or collection view refuses where it is bound.
   if has_block(code, "text_mirror") {
     scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a text payload view");
-  }
-  // `captured_record_stand_down` (get_free_vars) — a closure record that captures a fn-ref
-  // holding another of this frame's records: not transcribed.
-  if captures_record_fnref(b, code, f) {
-    scope_scan::refuse(s, "get_free_vars::captured_record_stand_down: a closure record capturing a fn-ref over another record");
   }
   // `mixed_handle_views` — a handle local given a member's handle and one of its own: its
   // per-path flag (`mint_handoff_flag`) and the tagged leaves are not transcribed.

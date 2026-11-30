@@ -1249,22 +1249,43 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
   ir::NdIf { cond: cond, t: then, f: lifted }
 }
 
-// A tuple-literal argument `lift_tuple_call_members` would change: a member an inline lift types,
-// one built inline at a borrowing call, or a nested tuple holding such a member.
-fn tuple_lifts(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, outer_call: integer, borrows: boolean, f: ir::Function) -> boolean {
+// port: args.rs fn lift_tuple_call_members — lift inline struct/collection returns and inline-built
+// borrow sources inside a tuple literal argument; null when no member changed.
+fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, f: ir::Function, outer_call: integer, borrows: boolean) -> vector<ir::Node>? {
+  lifted = false;
+  out: vector<ir::Node> = [];
+  no_tuple_name = env_variable("LOFT_NO_TUPLE_ARG_NAME") != null;
   for m in members {
-    if scope_inline_returns::inline_struct_return(s, b, m, outer_call, f) != null {
-      return true;
+    tp = scope_inline_returns::inline_struct_return(s, b, m, outer_call, f);
+    if tp != null {
+      tmp = scope_scan::new_lift_var(s, f, tp!);
+      mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+      preamble += [scope_scan::lift_set(s, b, tmp, m, f)];
+      out += [ir::NdVar { n: tmp }];
+      lifted = true;
+      continue;
     }
-    if borrows && scope_fn::unspan(m) is NdBlock {
-      return true;
+    built = if no_tuple_name { null } else { inline_built_borrow_source(s, m, borrows) };
+    if built != null {
+      hoist_built_block(s, m, built!.absorb, preamble);
+      out += [ir::NdVar { n: built!.w }];
+      lifted = true;
+      continue;
     }
     match scope_fn::unspan(m) {
-      NdTuple { items } => if tuple_lifts(s, b, items, outer_call, borrows, f) { return true; },
+      NdTuple { items } => {
+        sub = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        if sub != null {
+          out += [ir::NdTuple { items: sub! }];
+          lifted = true;
+          continue;
+        }
+      },
       _ => {}
     }
+    out += [m];
   }
-  false
+  if lifted { out } else { null }
 }
 
 // `Value::any_node` asking for a call or a fn-ref call.
@@ -1668,8 +1689,12 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       continue;
     }
     match scope_fn::unspan(scanned) {
-      NdTuple { items } => if tuple_lifts(s, b, items, outer_call, borrows, f) {
-        scope_scan::refuse(s, "args::lift_tuple_call_members: a tuple literal's member lifted");
+      NdTuple { items } => {
+        tl = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        if tl != null {
+          ls += [ir::NdTuple { items: tl! }];
+          continue;
+        }
       },
       _ => {
         // loft#1029 — an argument built inline that the callee's return may borrow: its

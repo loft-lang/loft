@@ -964,9 +964,14 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
       nargs = rca;
       nargs[-1] = ir::NdVar { n: rb };
       el_vars::unregister_work_ref(vars, rw);
-      bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_null::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
-      bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
-      bl.result = [el_types::without_deps(el_types::base(result))];
+      if result is TyOptional {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], ir::NdCall { def_nr: rcd, args: nargs });
+        bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+      } else {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_null::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
+        bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
+        bl.result = [el_types::without_deps(el_types::base(result))];
+      }
       d = e.context;
       ba = attr_nr(el::def(e, d), "__retbuf");
       ret = el::def(e, d).returned[0];

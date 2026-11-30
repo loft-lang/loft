@@ -472,7 +472,7 @@ pub fn copy_function(f: ir::Function) -> ir::Function {
   }
 }
 
-fn copy_var(v: ir::Variable) -> ir::Variable {
+pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n = temp_variable(v.name, v.type_def[0] ?? ir::TyUnknown { n: 0 });
   n.type_def = [for t in v.type_def { t }];
   n.stack_pos = v.stack_pos;
