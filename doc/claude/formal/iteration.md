@@ -51,6 +51,12 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
                so v[x#index] reads x whichever part of v is walked.  (A text's c#index is
                its byte offset, (I-Text).)
+  (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
+               x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
+               a keyed collection, a generator, a type's `operator next`, a filtered loop (its
+               passes count the elements that matched), and the unrolled `for f in x#fields`
+               (the fields it walks).  It counts the loop's passes, not a cursor's items: one
+               a handler takes from the same cursor inside the body is not a pass.
 ```
 
 **In words.** `for x in src { … }` runs the body once per element, **in index order 0, 1, 2, …**,

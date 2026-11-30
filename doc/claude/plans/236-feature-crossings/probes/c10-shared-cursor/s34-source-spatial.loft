@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Every iterable source.
+// MEASURED (debug build, after the #fields fix): 1:0 5:1
+struct Pt { x: integer, y: integer }
+fn main() { h: spatial<Pt[x, y]> = [Pt { x: 1, y: 2 }, Pt { x: 5, y: 5 }]; s = ""; for p in h { s += " {p.x}:{p#count}"; } println(s.trim()); }

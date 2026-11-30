@@ -1758,6 +1758,22 @@ impl Function {
         self.loops[self.current_loop as usize].counter
     }
 
+    /// The current loop's counter, or `None` outside every loop — saved around a body that is
+    /// not a runtime loop (the unrolled `#fields` walk), whose `#count` registers here.
+    #[must_use]
+    pub fn current_loop_counter(&self) -> Option<u16> {
+        (self.current_loop != u16::MAX).then(|| self.loops[self.current_loop as usize].counter)
+    }
+
+    /// Put back what [`Self::current_loop_counter`] saved.
+    pub fn restore_current_loop_counter(&mut self, saved: Option<u16>) {
+        if let Some(counter) = saved
+            && self.current_loop != u16::MAX
+        {
+            self.loops[self.current_loop as usize].counter = counter;
+        }
+    }
+
     /// How many loops out `variable` names, counting from the innermost — the depth
     /// `#break` / `#continue` jump — or `None` when it names no enclosing loop.
     ///

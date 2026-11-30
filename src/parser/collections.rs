@@ -2425,6 +2425,8 @@ impl Parser {
         Value::Null
     }
 
+    /// `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, and
+    /// `x#first`, that count against 0.
     pub(crate) fn iter_op_count_or_first(
         &mut self,
         code: &mut Value,
@@ -7582,7 +7584,12 @@ use #count instead"
         self.vars.defined(loop_var);
 
         let mut body = Value::Null;
+        // `@FR-I-Count` — the walk is unrolled, not a runtime loop, so a `f#count` / `f#first` in the body
+        // registers its counter on whatever loop encloses this one: kept for that loop, and
+        // the walk sets `f#count` itself, once per field block (below).
+        let enclosing_counter = self.vars.current_loop_counter();
         self.parse_block("fields", &mut body, &Type::Void);
+        self.vars.restore_current_loop_counter(enclosing_counter);
 
         // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
         // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete
@@ -7667,6 +7674,13 @@ use #count instead"
 
         let num_attrs = self.data.attributes(struct_def_nr);
         let mut blocks: Vec<Value> = Vec::new();
+        // `@FR-I-Count` — `f#count` / `f#first`: the walk numbers the fields it WALKS (a field
+        // with no scalar payload is skipped below and not counted), one set per block.
+        let count_var = {
+            let name = format!("{}#count", self.vars.name(loop_var));
+            self.vars.name_exists(&name).then(|| self.vars.var(&name))
+        };
+        let mut ordinal = 0;
 
         // work_checkpoint + clean_work_refs removed — see comment at the
         // end of this loop explaining why skip_free must NOT be set here.
@@ -7735,6 +7749,10 @@ use #count instead"
             blocks.push(fv_insert);
             blocks.push(sf_insert);
             blocks.push(v_set(loop_var, Value::Var(sf_work)));
+            if let Some(count) = count_var {
+                blocks.push(v_set(count, Value::Int(ordinal)));
+            }
+            ordinal += 1;
             // Fresh per-field copies of the owned-text bindings so each field-block
             // frees its own (see `owned_text_locals` above).
             let mut this_body = body.clone();

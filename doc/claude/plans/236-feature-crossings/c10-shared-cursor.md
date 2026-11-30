@@ -90,9 +90,9 @@ The lifts, in order, each able to fail on its own:
    type with `operator next`, and inside a generic through a bound that declares one
    (`interface Steps { operator next(self: Self) -> Self.Item? }`).  `x.next()` stays refused
    (@C176); `next` stays free for a program's functions of other argument types (`s4`).
-3. **L4 — sources hand out cursors**, as `x as iterator<T>` (§ Loop attributes).  One
-   conversion over every `for` source (vector, text, keyed collection, range) answering an
-   `iterator<T>`; text cursors for characters, lines
+3. **L4 — every iterable source hands out a cursor**, as `x as iterator<T>` (§ Every
+   iterable source, text included).  One conversion over every `for` source answering an
+   `iterator<T>`, lazy `filter` / `map` over a cursor; text cursors for characters, lines
    and words; `File.lines` streaming beside the vector it answers now.  The smallest first
    step is a stdlib generic over a vector — `s7` is its whole body.
 4. **L3 — lookahead**, `peek(x)`: a one-item slot in the coroutine's frame, or a stdlib
@@ -229,6 +229,40 @@ The lifts this adds: **L6a** `#last` on the sources with a known end (alone, now
 `#last` on a cursor, with L3's peek slot; **L6c** the cursor attributes in the type,
 `iterator<T[#count, #last]>`, after L1; **L6d** cursors over keyed collections in a store:
 the conversion, the view's dependency, resume-by-key.
+
+## Every iterable source, text included (owner)
+
+The cursor is not a vector feature: **every structure `for` can walk converts to a cursor**,
+`x as iterator<T>` (with its kept attributes, `iterator<T[#count, #last]>`), and the cursor
+steps the same items in the same order as the loop.  Measured over each source today
+(`s26`–`s39`, both backends: what a loop yields, its `#count`, and `#index` where it has one):
+
+| Source | Its items, in this order | Position (`it#count`; `#index` where it has one) | `it#last` | Gap |
+|---|---|---|---|---|
+| `vector<T>`, a slice `v[a..b]` | the elements | `#index` is the position in `v`, a slice's included (`8:0:1 9:1:2`) | free: the end | none |
+| a range `a..b`, `a..=b` | the integers | `#count` | free | none |
+| an open range `a..` | the integers, endless | `#count` | always false | a cursor over it never ends: `next` never answers null |
+| `text` | characters (codepoints) | `#count` counts characters, `#index` is the BYTE offset (`a:0:0 é:1:1 €:2:3 b:3:6`) | free: the byte end | a text cursor must answer both — the characters taken, and the byte position a scanner slices with (`t[start..it#index]`); a cursor over other units (lines, words, `split` pieces) streams where `split` and `File.lines()` build a whole vector today |
+| `hash`, `sorted`, `index`, `trie` | records in key order (@C151) | `#count`; `#index` refused (a record number) | free: the tree's end | resume-by-key under writes (§ A cursor over a keyed collection); a key range `idx[a..b]` |
+| `spatial` | records in Morton order | `#count` | free | the same as the keyed collections |
+| a filtered loop `for x in v if c` | the elements that match | `#count` counts matches, `#index` their position in `v` (`2:0:1 3:1:2 4:2:3`) | a scan ahead (the `#last` table) | a filter has no cursor form: lazy adapters over a cursor — `filter`, `map` — answering a cursor, where `map` / `filter` build a vector today |
+| a generator `iterator<T>` | what it yields | `#count` | a peek (L3) | already a cursor |
+| a type with `operator next` | what `next` answers | `#count` | a peek (L3) | L1: `for` copies it |
+| a file's lines, a process's lines | lines | `#count` (a line number) | a peek | `File.lines()` reads the whole file; `process`'s `Lines` streams |
+| a nullable source `vector<T>?` | — | — | — | refused, as the loop is (no implicit unwrap); discharge first |
+| `for f in x#fields` | the fields, unrolled at compile time | `#count`, `#first` | — | NOT a cursor source: each field is a block of its own type, nothing steps at run time |
+
+Text decides two things for every source: **the unit is chosen by the element type** where a
+source has more than one (`t as iterator<character>`; the lines of a file as
+`f as iterator<text>`), and **the position a cursor keeps is the one its source can be
+indexed with** — a vector's position, a text's byte offset — besides `it#count`, which counts
+items for every source.
+
+Found and fixed while measuring this: `f#count` / `f#first` in a `for f in x#fields` walk was an
+internal compiler error on both backends ("Incorrect var f#count[65535]"), and inside an outer
+loop it registered as THAT loop's counter.  The walk now numbers the fields it walks; no
+formal rule stated `#count` / `#first`, so `(I-Count)` does
+(`loft-suite/rules/iteration/I-Count/a-fields-walk-numbers-the-fields-it-walks.loft`).
 
 ## What it touches
 
