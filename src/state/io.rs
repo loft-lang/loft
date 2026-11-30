@@ -914,9 +914,16 @@ impl State {
             return;
         }
         if crate::keys::trace_db() {
+            // `pc` is the allocating op's position (the `@abs` column of `loft introspect`) and
+            // `name` the record's type: with the free line's `pc`, a store that is never freed
+            // names the site that made it and what it holds.
             eprintln!(
-                "[db] OpDatabase var={var} db_tp={db_tp} db=#{}@{},{} size={size}",
-                db.store_nr, db.rec, db.pos,
+                "[db] OpDatabase var={var} db_tp={db_tp} name={} pc={code_pos} db=#{}@{},{} \
+                 size={size}",
+                self.database.type_name(db_tp),
+                db.store_nr,
+                db.rec,
+                db.pos,
             );
         }
         // Handle u16::MAX sentinel inputs,
