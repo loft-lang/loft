@@ -574,3 +574,67 @@ cross_mode!(
     }
     "#
 );
+
+// ── loft#2719, `@FR-L-CapKeep` — a captured local rebound on ONE ARM of a loop pass ───────────
+//
+// A closure built in a loop over `w`, which the loop reassigns from a call on one arm only
+// (moros's editor shape: `if flag { w = mk(); }`).  The build hands `w`'s store to the record's
+// owner slot, and the record's release at the end of the pass freed it while `w` still named it:
+// the interpreter answered `65536 65540` for `5 9` with no diagnostic, C read freed memory.  The
+// suite cell `rules/closures/L-CapKeep/2719-…` guards the unconditional shape; this one lives
+// here because the store records cannot yet follow a local rebound on one arm of a pass
+// (STORE_RECORDS.md § Open), and the suite is read by them.  Values by hand: `mk()` is
+// `[1, 2, 3]`, each pass adds `1 + len` to `t` and appends a `9`.
+
+cross_mode!(
+    rebind_on_one_arm_not_taken,
+    r#"
+    struct World { w_v: vector<integer> }
+    fn mk() -> World { World { w_v: [1, 2, 3] } }
+    fn apply(f: fn(integer) -> integer) -> integer { f(1) }
+    fn run(flag: boolean) -> text {
+        w = mk();
+        t = 0;
+        for _ in 0..2 {
+            if flag { w = mk(); }
+            t = t + apply(fn(x: integer) -> integer { x + len(w.w_v) });
+            w.w_v += [9];
+        }
+        "{len(w.w_v)} {t}"
+    }
+    fn test() {
+        a = run(false);
+        print("{a}\n");
+        assert(a == "5 9", "not taken: {a}, want 5 9");
+        b = run(true);
+        print("{b}\n");
+        assert(b == "4 8", "taken: {b}, want 4 8");
+    }
+    "#
+);
+
+cross_mode!(
+    rebind_on_a_sibling_arm,
+    r#"
+    struct World { w_v: vector<integer> }
+    fn mk() -> World { World { w_v: [1, 2, 3] } }
+    fn apply(f: fn(integer) -> integer) -> integer { f(1) }
+    fn run(flag: boolean) -> text {
+        w = mk();
+        t = 0;
+        for _ in 0..2 {
+            if flag { w = mk(); } else { t = t + apply(fn(x: integer) -> integer { x + len(w.w_v) }); }
+            w.w_v += [9];
+        }
+        "{len(w.w_v)} {t}"
+    }
+    fn test() {
+        a = run(false);
+        print("{a}\n");
+        assert(a == "5 9", "the build's arm: {a}, want 5 9");
+        b = run(true);
+        print("{b}\n");
+        assert(b == "4 0", "the rebind's arm: {b}, want 4 0");
+    }
+    "#
+);

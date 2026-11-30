@@ -652,6 +652,21 @@ A new arm on either side is added to the table it belongs in, with the rule that
 The nightly `Lowering census` job runs the whole suite; `tests/bind_census.rs` holds one
 program on every PR and proves the check can fail.
 
+## Open: shapes the records misread
+
+Each reads STATIC (a finding the runtime does not have) on a correct program, so its guard
+lives outside the suite, which the required scan reads, until the records follow it.
+
+- **A captured local rebound on one arm of a loop pass.**  `w = mk(); for … { if c { w = mk(); }
+  … fn(…) { … w … } … }`: on the arm that rebinds, the closure record's owner slot holds the older
+  store and `w` the new one; on the other arm they are one store.  The join of the two keeps
+  one state, so the identity tests that decide the give-back (`owner_slot_give_back`) and the
+  witness's release read as unsafe, and the records report a use after end and a double end.
+  The fix is a relation the join keeps — the slot and `w` name one store on every arm, or not —
+  or the two arms' states kept apart.  Probe: that program with a bound or an inline closure;
+  its runtime guards are `rebind_on_one_arm_not_taken` and `rebind_on_a_sibling_arm` in
+  `tests/closure_matrix.rs`.
+
 ## Phases
 
 1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
