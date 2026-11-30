@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F4 probe — the order of an enum.
+// MEASURED (both backends): false Greater
+enum C { Red, Green, Blue }
+operator compare(self: C, other: C) -> Ordering { (other as integer) <=> (self as integer) }
+fn main() { println("{Red < Blue} {Red <=> Blue}"); }

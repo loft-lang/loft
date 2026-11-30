@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F4 probe — the order of an enum.
+// MEASURED (both backends): error: 'C' does not satisfy interface 'Ordered': missing `operator compare(self: C, other: C) -> Ordering`
+enum C { Red, Green, Blue }
+fn main() { v = [Blue, Red, Green]; v.sort(); println("{v}"); }
