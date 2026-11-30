@@ -147,7 +147,7 @@ def main():
     if o.discover and cand_args:
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
-    suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(ROOT), "loft-suite")))
+    suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     env = {**os.environ, "LOFT_NO_WARNINGS": "1"}
     if o.build_tool:
         out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))

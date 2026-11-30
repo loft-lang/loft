@@ -137,7 +137,11 @@ def rerun_one(kind, name, loft):
     if kind == "suite":
         import importlib.machinery
         import os
-        suite = os.environ.get("LOFT_SUITE_DIR") or str(ROOT.parent / "loft-suite")
+        # The suite this tree PINS: a sibling checkout on another commit lacks the cells the
+        # branch added or names them differently (`suite_pin.ensure` keeps a LOFT_SUITE_DIR).
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import suite_pin
+        suite = suite_pin.ensure(quiet=True)
         runner = importlib.machinery.SourceFileLoader(
             "loft_suite_runner", str(Path(suite) / "loft-suite")).load_module()
         mode, cell = name.split(" ", 1)
