@@ -580,7 +580,7 @@ fn borrowed_texts(
     // The tested clause: a local whose scope also writes the return buffer borrows while each
     // root parameter's store is not the buffer's, tested at its bind, and copies into a text
     // of its own (`loft_own<v>`) otherwise.  `LOFT_NO_C_TESTED_BORROW=1` keeps the copy.
-    let tested: std::collections::HashMap<u16, Vec<u16>> =
+    let mut tested: std::collections::HashMap<u16, Vec<u16>> =
         if crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
             || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
         {
@@ -593,6 +593,7 @@ fn borrowed_texts(
                 .map(|(v, r)| (*v, r.clone()))
                 .collect()
         };
+    versioned_walk_tests(cx, d, &sliced, &tables, &mut tested);
     for v in walks
         .keys()
         .copied()
@@ -637,6 +638,30 @@ fn borrowed_texts(
                 .collect();
             return (b, tested, store.slices);
         }
+    }
+}
+
+/// `@FR-R-TextBorrow`'s versioned clause for the C: a walk declined only for writing the return
+/// buffer or stores the frame minted borrows its element on the tested clause's run-time test —
+/// its parameter's store is not the buffer's — and copies into `loft_own<v>` when it is
+/// (`opt::text_borrow::versioned_text_walks`).  The test is `@FR-R-Alias`'s versioned copy's,
+/// made at each bind, so `LOFT_NO_DISTINCT_VERSION=1` keeps the copy, as
+/// `LOFT_NO_C_TESTED_BORROW=1` does for every tested bind.
+fn versioned_walk_tests(
+    cx: &Cx,
+    d: u32,
+    sliced: &std::collections::BTreeSet<u16>,
+    tables: &std::collections::BTreeMap<u16, crate::opt::text_borrow::SplitTable>,
+    tested: &mut std::collections::HashMap<u16, Vec<u16>>,
+) {
+    if cx.switches.distinct_version_disabled
+        || crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
+        || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
+    {
+        return;
+    }
+    for (p, r) in crate::opt::text_borrow::versioned_text_walks(cx.data, d, sliced, tables) {
+        tested.entry(p).or_insert_with(|| vec![r]);
     }
 }
 

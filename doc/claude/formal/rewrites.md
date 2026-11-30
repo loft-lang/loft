@@ -295,7 +295,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
 | `(R-TailSelf)` | `R-TailSelf` parse |
-| `(R-TextBorrow)` | `R-TextBorrow` interp, c · `/tested` c |
+| `(R-TextBorrow)` | `R-TextBorrow` interp, c · `/tested` c · `/versioned` c |
 | `(R-TextLen)` | `R-TextLen` parse |
 | `(R-TextRun)` | counted; admitted on no bench program |
 | `(R-Transient)` | `R-Transient` c |
@@ -2807,7 +2807,10 @@ Cells `tests/scripts/158-split-table.loft`; pins `tests/split_table.rs`.  Sites:
                  (`OpCreateStack`, the slot a callee formats into) no writer.  The
                  copy runs only when the parameter's store is not the buffer's, so
                  no step of the loop can grow, free or rewrite the element's
-                 bytes; the plain copy keeps the copy of `p`.
+                 bytes; the plain copy keeps the copy of `p`.  The C makes that
+                 test at each bind of `p` instead, as the TESTED CLAUSE does: `p`
+                 views the element while the stores differ and copies it into a
+                 text of its own when they do not.
                  TESTED CLAUSE: a statement-bound text LOCAL the store-read clause
                  declines only because its scope also writes the function's RETURN
                  BUFFER is admitted when, over the innermost block holding its

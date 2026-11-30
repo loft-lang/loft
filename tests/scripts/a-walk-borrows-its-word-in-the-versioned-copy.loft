@@ -2,7 +2,8 @@
 // function's result borrows each word, and holds the parameter's header and element base, in
 // `@FR-R-Alias`'s versioned copy: the copy runs only when the parameter's store is not the
 // return buffer's, so the appends cannot move the words' bytes.  The plain copy, which runs
-// otherwise, copies each word as before.  A walk that ALSO writes the parameter's own store
+// otherwise, copies each word as before.  The C makes the same test at each bind of the word
+// (the tested clause's form): it views the element while the stores differ, copies otherwise.  A walk that ALSO writes the parameter's own store
 // keeps the copy in both.  Native only (an emitter rewrite); every cell asserts the VALUES a
 // hand computation gives, and `tests/versioned_text_walk.rs` runs them under
 // `LOFT_HOIST_VERIFY=1` and `LOFT_POISON=1` (every growth moves the store and scribbles the old

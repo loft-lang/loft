@@ -163,6 +163,7 @@ R-Tabulate	c	2	0	0	0	4
 R-TailSelf	parse	2	2	0	0	0
 R-TextBorrow	interp,c	61	0	0	902	277
 R-TextBorrow/tested	c	3	0	0	0	5
+R-TextBorrow/versioned	c	1	0	0	0	1
 R-TextLen	parse	4	5	0	0	0
 R-Transient	c	7	0	0	0	10
 R-TypedKeyed	c	3	0	0	0	36

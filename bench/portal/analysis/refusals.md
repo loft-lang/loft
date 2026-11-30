@@ -348,11 +348,12 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 | `loft_vector_sum_int`: gcc two pairs of two-lane vector accumulators, clang the plain loop unrolled four times, the bound test shifted once per block | `sum` timed with `ab.py`: gcc 3 989 → 2 265 ns (**−43 %**), clang 3 856 → 2 193 ns (**−43 %**) | `tests/c_emit.rs` `the_sum_kernel_sums_in_blocks_with_integer_rules`, the `R-BoundedNest` cells |
 | `(R-RecPtr)`'s held-element clause reads the `!` discharge (`FnWriter::halts_on_null`) | `parts_fill` timed with `ab.py`: gcc 469 → 434 µs (**−7.4 %**), clang 745 → 668 µs (**−10.3 %**); the −20 % instruction price weighed the cache-hot store lookups at full cost | `loft-suite` `rules/rewrites/R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft` |
 | `(R-RecPtr)` binds the put-ref `(R-ValueRecord)` writes after a null `Set` (`hoist::view_bind`) | `slope_path_with_undo` timed with `ab.py`: gcc 87.4 → 80.6 µs (**−7.8 %**), clang 67.0 → 56.7 µs (**−15.4 %**); the `(R-CompleteWrite)` field arm (−1.6 %) not built | `loft-suite` `rules/rewrites/R-RecPtr/a-value-record-copied-into-an-element-is-written-through-one-address.loft` |
+| `(R-TextBorrow)`'s versioned clause on the C: `opt::text_borrow::versioned_text_walks` (the rustc writer's decision, restored) feeds the tested clause's per-bind store test | `parse` timed with `ab.py` against the same build with the clause off (`LOFT_NO_C_TESTED_BORROW=1`): gcc 7.60 → 6.86 ms (**−9.7 %**), clang 7.61 → 7.35 ms (**−3.5 %**); hashes equal, also under `LOFT_POISON=1` | `tests/versioned_text_walk.rs` (the cells under `LOFT_HOIST_VERIFY` and `LOFT_POISON`, and the trace pin restored) |
 
 ## Order
 
 1. `(R-CompleteWrite)`'s field arm (`undo_push`'s prefill, −1.6 % by instructions).
-2. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
+2. `(R-SliceBorrow)` on a walk-borrowed word (`classify`'s `body`, `cluster`, `lname`, `lval`, `rest`: −6.7 % more by instructions).
 3. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
 4. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
