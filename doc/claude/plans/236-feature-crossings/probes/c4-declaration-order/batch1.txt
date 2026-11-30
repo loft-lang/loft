@@ -1,0 +1,405 @@
+=== c01-struct-field-type
+// @EXPECT: 744
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Holder { p: Pt, tag: integer }
+fn main() {
+  h = Holder { p: Pt { x: 3, y: 4 }, tag: 7 };
+  h.p.x += 1;
+  println("{h.p.x + h.p.y * 10 + h.tag * 100}");
+}
+=== c02-vector-field-of-struct
+// @EXPECT: 74 3
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Bag { items: vector<Pt> }
+fn main() {
+  b = Bag { items: [] };
+  for i in 1..4 { b.items += [Pt { x: i, y: i * i }]; }
+  s = 0;
+  for p in b.items { s += p.x * 10 + p.y; }
+  println("{s} {len(b.items)}");
+}
+=== c03-param-and-return-type
+// @EXPECT: 510 714
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn mk(a: integer) -> Pt { Pt { x: a, y: a * 2 } }
+fn score(p: Pt) -> integer { p.x * 100 + p.y }
+fn main() {
+  println("{score(mk(5))} {score(mk(7))}");
+}
+=== c04-nullable-return-type
+// @EXPECT: 22 -1
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn find(v: vector<Pt>, k: integer) -> Pt? {
+  for p in v { if p.x == k { return p; } }
+  null
+}
+fn main() {
+  v = [Pt { x: 1, y: 11 }, Pt { x: 2, y: 22 }];
+  r1 = find(v, 2);
+  r2 = find(v, 5);
+  y1 = if r1 == null { -1 } else { r1!.y };
+  y2 = if r2 == null { -1 } else { r2!.y };
+  println("{y1} {y2}");
+}
+=== c05-plain-enum
+// @EXPECT: 35 true true
+--- ITEM
+enum Color { Red, Green, Blue }
+--- USE
+struct Lamp { c: Color, w: integer }
+fn rank(c: Color) -> integer { match c { Red => 1, Green => 2, Blue => 3 } }
+fn main() {
+  l = Lamp { c: Blue, w: 5 };
+  println("{rank(l.c) * 10 + l.w} {Red < Blue} {l.c == Color.Blue}");
+}
+=== c06-variant-is-test
+// @EXPECT: 12 1 15
+--- ITEM
+enum Shape { Circle { r: integer }, Dot, Rect { w: integer, h: integer } }
+--- USE
+fn area(s: Shape) -> integer {
+  if s is Circle { r } { return 3 * r * r; }
+  d = 0;
+  if s is Dot { d = 1; }
+  if s is Rect { w, h } { return w * h; }
+  d
+}
+fn main() {
+  println("{area(Circle { r: 2 })} {area(Dot)} {area(Rect { w: 3, h: 5 })}");
+}
+=== c07-variant-match
+// @EXPECT: c4;d;r2x9;
+--- ITEM
+enum Shape { Circle { r: integer }, Dot, Rect { w: integer, h: integer } }
+--- USE
+fn describe(s: Shape) -> text {
+  match s { Circle { r } => "c{r}", Dot => "d", Rect { w, h } => "r{w}x{h}" }
+}
+fn main() {
+  v = [Circle { r: 4 }, Dot, Rect { w: 2, h: 9 }];
+  out = "";
+  for s in v { out += describe(s); out += ";"; }
+  println(out);
+}
+=== c08-callee-vector-returned
+// @EXPECT: 5 118
+--- ITEM
+fn build(n: integer) -> vector<integer> { [for i in 0..n { i * 3 }] }
+--- USE
+fn grow(n: integer) -> vector<integer> {
+  v = build(n);
+  v += [100];
+  return v;
+}
+fn main() {
+  g = grow(4);
+  println("{len(g)} {g[0] + g[1] + g[2] + g[3] + g[4]}");
+}
+=== c09-callee-record-rebound-in-loop
+// @EXPECT: 56 31
+--- ITEM
+struct Pt { x: integer, y: integer }
+fn mkp(a: integer) -> Pt { Pt { x: a, y: a + 1 } }
+--- USE
+fn walk(stop: integer) -> integer {
+  r = mkp(1);
+  for i in 0..4 {
+    if i == stop { return r.x * 10 + r.y; }
+    r = mkp(i * 5);
+  }
+  r.x + r.y
+}
+fn main() {
+  println("{walk(2)} {walk(9)}");
+}
+=== c10-compound-assign-from-callee
+// @EXPECT: 126 ab!
+--- ITEM
+fn base() -> integer { 40 }
+fn name() -> text { "ab" }
+--- USE
+fn main() {
+  x = base();
+  x += 2;
+  x *= 3;
+  t = name();
+  t += "!";
+  println("{x} {t}");
+}
+=== c11-repeat-literal-count
+// @EXPECT: 4 7
+--- ITEM
+fn count() -> integer { 4 }
+--- USE
+fn main() {
+  v = [7; count()];
+  println("{len(v)} {v[3]}");
+}
+=== c12-generic-fn
+// @EXPECT: 9 x
+--- ITEM
+fn pick<T>(a: T, b: T, first: boolean) -> T { if first { a } else { b } }
+--- USE
+fn main() {
+  println("{pick(3, 9, false)} {pick("x", "y", true)}");
+}
+=== c13-generic-struct
+// @EXPECT: tag:12
+--- ITEM
+struct Bag<T> { name: text, item: T }
+--- USE
+fn label(b: Bag<integer>) -> text { "{b.name}:{b.item * 2}" }
+fn main() {
+  b = Bag { name: "tag", item: 6 };
+  println(label(b));
+}
+=== c14-interface-bound
+// @EXPECT: 13
+--- ITEM
+interface Sized {
+  fn size_of(self: Self) -> integer
+}
+struct Sq { s: integer }
+fn size_of(self: Sq) -> integer { self.s * self.s }
+--- USE
+fn total<T: Sized>(v: vector<T>) -> integer {
+  t = 0;
+  for e in v { t += e.size_of(); }
+  t
+}
+fn main() {
+  println("{total([Sq { s: 2 }, Sq { s: 3 }])}");
+}
+=== c15-user-operator
+// @EXPECT: 11 22
+--- ITEM
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+--- USE
+fn main() {
+  a = V2 { x: 1, y: 2 };
+  b = V2 { x: 10, y: 20 };
+  c = a + b;
+  println("{c.x} {c.y}");
+}
+=== c16-method-call
+// @EXPECT: 11 11
+--- ITEM
+struct Pt { x: integer, y: integer }
+fn norm1(self: Pt) -> integer { self.x + self.y }
+--- USE
+fn main() {
+  p = Pt { x: 3, y: 8 };
+  println("{p.norm1()} {norm1(p)}");
+}
+=== c17-field-default-calls-function
+// @EXPECT: 13
+--- ITEM
+fn start_n() -> integer { 12 }
+--- USE
+struct Cfg { n: integer = start_n(), m: integer }
+fn main() {
+  c = Cfg { m: 1 };
+  println("{c.n + c.m}");
+}
+=== c18-hash-of-struct
+// @EXPECT: 7 2
+--- ITEM
+struct Ent { k: text, v: integer }
+--- USE
+struct Reg { data: hash<Ent[k]> }
+fn main() {
+  r = Reg { data: [] };
+  r.data += [Ent { k: "a", v: 5 }, Ent { k: "b", v: 7 }];
+  n = 0;
+  for _ in r.data { n += 1; }
+  println("{r.data["b"].v ?? -1} {n}");
+}
+=== c19-constant
+// @EXPECT: 15 30
+--- ITEM
+LIMIT = 6;
+const STEP: integer = LIMIT * 5;
+--- USE
+fn main() {
+  s = 0;
+  for i in 0..LIMIT { s += i; }
+  println("{s} {STEP}");
+}
+=== c20-recursive-struct
+// @EXPECT: 4 23
+--- ITEM
+struct Tree { key: integer, left: Tree?, right: Tree? }
+--- USE
+fn count(t: Tree?) -> integer {
+  if t == null { return 0; }
+  1 + count(t!.left) + count(t!.right)
+}
+fn keysum(t: Tree?) -> integer {
+  if t == null { return 0; }
+  t!.key + keysum(t!.left) + keysum(t!.right)
+}
+fn main() {
+  t = Tree { key: 5, left: Tree { key: 3, left: null, right: null }, right: Tree { key: 8, left: Tree { key: 7, left: null, right: null }, right: null } };
+  println("{count(t)} {keysum(t)}");
+}
+=== c21-tuple-return-with-struct
+// @EXPECT: 48
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn pair(a: integer) -> (Pt, integer) { (Pt { x: a, y: a }, a * 10) }
+fn main() {
+  (p, n) = pair(4);
+  println("{p.x + p.y + n}");
+}
+=== c22-closure-captures-struct
+// @EXPECT: 25
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn main() {
+  base = Pt { x: 2, y: 5 };
+  f = fn(k: integer) -> integer { base.x * k + base.y };
+  println("{f(10)}");
+}
+=== c23-place-return
+// @EXPECT: 41 3
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Bag { items: vector<Pt> }
+fn first(b: Bag) -> &Pt { b.items[0] }
+fn main() {
+  b = Bag { items: [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }] };
+  first(b).x += 40;
+  println("{b.items[0].x} {b.items[1].x}");
+}
+=== c24-discharge-element
+// @EXPECT: 6 1 1
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Bag { items: vector<Pt> }
+fn main() {
+  b = Bag { items: [Pt { x: 6, y: 1 }] };
+  e = b.items[0]!;
+  println("{e.x} {b.items[0]!.y} {len(b.items)}");
+}
+=== c25-nested-struct-pattern
+// @EXPECT: 321
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Holder { p: Pt, tag: integer }
+fn f(h: Holder) -> integer {
+  match h { Holder { p: Pt { x, y }, tag } => x + y * 10 + tag * 100 }
+}
+fn main() {
+  println("{f(Holder { p: Pt { x: 1, y: 2 }, tag: 3 })}");
+}
+=== c26-nullable-join-from-callee
+// @EXPECT: 8 -1 5
+--- ITEM
+fn maybe(k: integer) -> integer? { if k > 0 { k * 2 } else { null } }
+--- USE
+fn g(c: boolean, k: integer) -> integer {
+  x = if c { maybe(k) } else { 5 };
+  x ?? -1
+}
+fn main() {
+  println("{g(true, 4)} {g(true, -1)} {g(false, 0)}");
+}
+=== c27-enum-field-default
+// @EXPECT: 1 9 3
+--- ITEM
+enum Mode { Idle, Run { speed: integer } }
+--- USE
+struct Unit { m: Mode = Idle, hp: integer }
+fn main() {
+  u = Unit { hp: 3 };
+  d = 0;
+  if u.m is Idle { d = 1; }
+  u2 = Unit { m: Run { speed: 9 }, hp: 1 };
+  s = match u2.m { Run { speed } => speed, _ => 0 };
+  println("{d} {s} {u.hp}");
+}
+=== c28-par-worker
+// @EXPECT: 34
+--- ITEM
+fn work(x: integer) -> integer { x * x + 1 }
+--- USE
+fn main() {
+  v = [1, 2, 3, 4];
+  s = 0;
+  for x in v par(r = work(x), 2) { s += r; }
+  println("{s}");
+}
+=== c29-comprehension-of-struct
+// @EXPECT: 66 4
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn main() {
+  ps = [for i in 0..4 { Pt { x: i, y: i * 10 } }];
+  s = 0;
+  for p in ps { s += p.x + p.y; }
+  println("{s} {len(ps)}");
+}
+=== c30-mutually-recursive-types
+// @EXPECT: 3
+--- ITEM
+struct Entry { name: text, sub: Dir? }
+--- USE
+struct Dir { entries: vector<Entry> }
+fn count(d: Dir) -> integer {
+  n = 0;
+  for e in d.entries {
+    n += 1;
+    if e.sub != null { n += count(e.sub!); }
+  }
+  n
+}
+fn main() {
+  d = Dir { entries: [Entry { name: "a", sub: null }, Entry { name: "b", sub: Dir { entries: [Entry { name: "c", sub: null }] } }] };
+  println("{count(d)}");
+}
+=== c31-default-interface-body
+// @EXPECT: [sq9]
+--- ITEM
+interface Named {
+  fn short(self: Self) -> text
+  fn long(self: Self) -> text { "[{self.short()}]" }
+}
+struct Sq { s: integer }
+fn short(self: Sq) -> text { "sq{self.s * self.s}" }
+--- USE
+fn show<T: Named>(x: T) -> text { x.long() }
+fn main() {
+  println(show(Sq { s: 3 }));
+}
+=== c32-conversion-operator
+// @EXPECT: 7 2
+--- ITEM
+struct Pt { x: integer, y: integer }
+operator to_pt(self: text) -> Pt { Pt { x: len(self), y: 2 } }
+--- USE
+fn main() {
+  p = "abcdefg" as Pt;
+  println("{p.x} {p.y}");
+}
+=== z99-control
+// @CONTROL
+// @EXPECT: 1
+--- ITEM
+fn one() -> integer { 2 }
+--- USE
+fn main() { println("{one()}"); }

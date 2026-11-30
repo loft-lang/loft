@@ -1,0 +1,153 @@
+=== d01-tuple-link-param
+// @EXPECT: 5 21
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn bump(t: &(Pt, integer)) { t.1 += 1; t.0.x += 3; }
+fn main() {
+  v = [(Pt { x: 2, y: 9 }, 20)];
+  bump(v[0]);
+  println("{v[0].0.x} {v[0].1}");
+}
+=== d02-closure-returns-struct
+// @EXPECT: 7 14
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+fn main() {
+  f = fn(a: integer) -> Pt { Pt { x: a, y: a * 2 } };
+  p = f(7);
+  println("{p.x} {p.y}");
+}
+=== d03-par-context-struct
+// @EXPECT: 39
+--- ITEM
+struct Cfg { k: integer, add: integer }
+--- USE
+fn scale(x: integer, c: Cfg) -> integer { x * c.k + c.add }
+fn main() {
+  cfg = Cfg { k: 5, add: 3 };
+  v = [1, 2, 3];
+  s = 0;
+  for x in v par(r = scale(x, cfg), 2) { s += r; }
+  println("{s}");
+}
+=== d04-callee-struct-through-match
+// @EXPECT: 3 5 3
+--- ITEM
+struct Pt { x: integer, y: integer }
+fn mkp(a: integer) -> Pt { Pt { x: a, y: a + 2 } }
+--- USE
+fn pick(k: integer) -> Pt { match k { 0 => mkp(1), _ => mkp(3) } }
+fn main() {
+  a = pick(0);
+  b = pick(4);
+  println("{a.y} {b.y} {b.x}");
+}
+=== d05-recursive-enum-built-by-recursion
+// @EXPECT: 8 15
+--- ITEM
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr } }
+--- USE
+fn gen(d: integer) -> Expr {
+  if d == 0 { return Num { v: 1 }; }
+  Add { l: gen(d - 1), r: gen(d - 1) }
+}
+fn eval(e: Expr) -> integer { match e { Num { v } => v, Add { l, r } => eval(l) + eval(r) } }
+fn nodes(e: Expr) -> integer { match e { Num { v } => 1, Add { l, r } => 1 + nodes(l) + nodes(r) } }
+fn main() {
+  e = gen(3);
+  println("{eval(e)} {nodes(e)}");
+}
+=== d06-default-parameter-variant
+// @EXPECT: 3 1
+--- ITEM
+enum Color { Red, Green, Blue }
+--- USE
+fn code(c: Color = Blue) -> integer { match c { Red => 1, Green => 2, Blue => 3 } }
+fn main() {
+  println("{code()} {code(Red)}");
+}
+=== d07-slot-walker-field-link
+// @EXPECT: 30 3 160
+--- ITEM
+struct Tree { k: integer, left: Tree?, right: Tree? }
+--- USE
+fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }
+fn keys(t: Tree?) -> integer { if t == null { return 0; } t.k + keys(t.left) + keys(t.right) }
+fn take_min(slot: &Tree?) -> integer {
+  while slot.left != null { slot = &slot.left; }
+  k = slot.k!;
+  slot = slot.right;
+  k
+}
+fn main() {
+  t = Tree { k: 50, left: Tree { k: 30, right: Tree { k: 40 } }, right: Tree { k: 70 } };
+  m = take_min(t);
+  println("{m} {size(t)} {keys(t)}");
+}
+=== d08-place-return-vector-field
+// @EXPECT: 3 9
+--- ITEM
+struct Pt { x: integer, y: integer }
+--- USE
+struct Bag { items: vector<Pt> }
+fn all(b: Bag) -> &vector<Pt> { b.items }
+fn main() {
+  b = Bag { items: [Pt { x: 1, y: 1 }] };
+  all(b) += [Pt { x: 9, y: 9 }, Pt { x: 4, y: 4 }];
+  println("{len(b.items)} {b.items[1].x}");
+}
+=== d09-generic-enum
+// @EXPECT: 2 0
+--- ITEM
+enum Tree<T> {
+  Leaf,
+  Node { left: reference<Tree<T>>, value: T, right: reference<Tree<T> > },
+}
+--- USE
+fn size<T>(t: Tree<T>) -> integer {
+  match t { Leaf => 0, Node { left, value, right } => 1 + size(left) + size(right) }
+}
+fn main() {
+  l: Tree<integer> = Leaf;
+  n1: Tree<integer> = Node { left: &l, value: 1, right: &l };
+  t: Tree<integer> = Node { left: &n1, value: 2, right: &l };
+  println("{size(t)} {size(l)}");
+}
+=== d10-struct-enum-in-vector-field-default
+// @EXPECT: 2 1
+--- ITEM
+enum Ev { Tick, Hit { dmg: integer } }
+--- USE
+struct Log { evs: vector<Ev> }
+fn hits(l: Log) -> integer { n = 0; for e in l.evs { if e is Hit { dmg } { n += dmg; } } n }
+fn main() {
+  l = Log { evs: [] };
+  l.evs += [Tick, Hit { dmg: 2 }];
+  println("{hits(l)} {len(l.evs) - 1}");
+}
+=== d11-interface-on-late-enum
+// @EXPECT: 4 1
+--- ITEM
+enum Sh { Sq { s: integer }, Pt }
+fn weight(self: Sh) -> integer { match self { Sq { s } => s * s, Pt => 1 } }
+interface Heavy {
+  fn weight(self: Self) -> integer
+}
+--- USE
+fn heavy<T: Heavy>(x: T) -> integer { x.weight() }
+fn main() {
+  println("{heavy(Sq { s: 2 })} {heavy(Pt)}");
+}
+=== d12-record-update-late-struct
+// @EXPECT: 1 99 3
+--- ITEM
+struct Unit { a: integer, hp: integer, c: integer }
+--- USE
+fn heal(u: Unit) -> Unit { Unit { hp: 99, ..u } }
+fn main() {
+  u = Unit { a: 1, hp: 5, c: 3 };
+  w = heal(u);
+  println("{w.a} {w.hp} {w.c}");
+}
