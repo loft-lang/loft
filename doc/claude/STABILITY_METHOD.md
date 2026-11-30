@@ -678,7 +678,10 @@ lives in, which decides who acts:
 the next pass starts, and before the next feature ships.  The pass ends with its probes
 graduated to suite cells under their rules, and one row in
 [RULE_CROSSINGS.md](RULE_CROSSINGS.md) per rule pair it exercised, so the next walker sees
-which axes were crossed.
+which axes were crossed.  It also states each composition it verified in the formal text,
+under the rule that governs (`rule_tags.py pairs --unstated` says how).  The walk queues only
+pairs the formal text relates, and a new rule's entry names few neighbours, so until the pass
+writes those sentences the walk cannot see the new rule's crossings at all.
 
 **A gap counts as wanted only with evidence.**  The consumers are written against loft as it
 is, so a form loft refuses or punishes never appears in their code.  The absence of a form
