@@ -269,13 +269,26 @@ o = a <=> b;                                           // the Ordering, as a for
 
 Steps, each able to fail on its own:
 
-1. **Probe (XS)** — key ONE form (`plus`) as `#plus` and run the operator, interface and generic
-   chapters on both backends: does a bound's member, a monomorph's `a + b` and the stdlib's
-   `integer` operator still resolve?  Stops the design if they cannot.
+1. **Probe (XS)** — ✅ **the premise holds** (2026-11-30, [probes/c9-step1/](probes/c9-step1/)).
+   With `plus` keyed `#plus`, on both backends: `a + b`, `+=`, the stdlib's `sum` over `integer`
+   and over a user type, a generic `<T: Addable>` at both, and a user interface's `operator plus`
+   member all resolve (`p1.loft`: `V9 V12 6 V12 9 V5 7`); a program's own `fn plus(a: integer,
+   b: integer)` and a plain `plus` method compile and run (`p2.loft`: `5 7`); `a.plus(a)` reaches
+   no operator (`p3.loft`).  The lookups that had to move to the key: registration
+   (`parse_function`, an interface's `operator` member), `Data::find_op_method`, the overload-set
+   name in `operator_member`, and `Data::operator_member_with` (bound satisfaction); `bounds.rs`
+   compares form names without the `#`.  The parser test subject: 1048 of 1054, the six failures
+   all `x.to_text()` calls (step 4) or the `(Op-Mark)` message below; the operator and interface
+   chapters: every failure a call by name (step 4) or the leak below.  The probe is
+   `op-key-probe.patch` there (with the call-by-name refusal), reversed out of the tree.
 2. **The key for every form** (`Data::op_key`), every lookup through it (`operators.rs`,
    `bounds.rs`, `collections.rs` / `control.rs` for `next`, `objects.rs` / `generics.rs` for
    `to_text`), and the "write `a + b`" message where a written call finds no method.  Gate: the
-   pinned suite, and byte-identical IR for programs that use only the forms.
+   pinned suite, and byte-identical IR for programs that use only the forms.  From step 1:
+   every diagnostic names the FORM, never the key (`1826b` printed "`'#plus'` is a template"
+   and the refusal twice); `(Op-Mark)`'s hint ("`Du` has a method `plus`, but `+` reaches only
+   one written with `operator`") asks for the PLAIN name in a second lookup, since the shared
+   key that found it is gone (`a_plain_plus_does_not_make_plus_work`).
 3. **`a <=> b`** — a lexer token at comparison precedence, one call of `#compare`; suite cells
    under `(Op-Order)`.
 4. **Users** — the stdlib (`Release`, `assert_eq` / `assert_ne`), `time`'s tests and `server`'s

@@ -1,0 +1,16 @@
+// @EXPECT: V9 V12 6 V12 9 V5 7
+struct V { x: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x } }
+interface Joins {
+  operator plus(self: Self, o: Self) -> Self
+}
+fn add<T: Addable>(a: T, b: T) -> T { a + b }
+fn join<T: Joins>(a: T, b: T) -> T { a + b }
+fn main() {
+  a = V { x: 7 }; b = V { x: 2 };
+  s = a + b;
+  c = V { x: 9 }; c += V { x: 3 };
+  t = sum([1, 2, 3]);
+  u = sum([V { x: 5 }, V { x: 7 }]);
+  println("V{s.x} V{c.x} {t} V{u.x} {add(4, 5)} V{join(V { x: 2 }, V { x: 3 }).x} {add(3, 4)}");
+}
