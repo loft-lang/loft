@@ -15,6 +15,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
+| Rules and features — evaluated in every pass from P2 on | 🟡 seeded from P0 and P1: five rule candidates, two features to classify ([§ Candidates](#candidates)) |
 
 ## Goal
 
@@ -109,7 +110,58 @@ Store-lifetime surface first: that is where @PLN231's passes found most of their
 Each pass crosses its family with the three sets of the method: outside idioms, the other
 families and the @PLN231 features (`-> &T`, `par`, generics, closures, combinators), and the
 configurations (interpreter with store-safety on, `--native`, `--native --ship`, `#width 32`,
-`--html` where it applies, through a library).
+`--html` where it applies, through a library).  **Declaration order** is crossed in every
+pass: each probe whose program declares a type, a variant, an interface or a function used
+above its declaration also runs with that item moved above its first use, and both orders
+must answer the same (candidate C4 below).
+
+## Rules and features — evaluated in every pass
+
+Every pass from P2 on ends with two questions, and its row in § Passes records both answers.
+
+**Does the family need more formal rules?**  A rule is owed when the pass meets one of these:
+
+1. **A probe's answer has no rule to hold it against** — nothing in `doc/claude/formal/`
+   says what the program means.  The pass writes the rule before it calls the answer right or
+   wrong (`design-protocol`: tabulate the candidate meanings over real uses).
+2. **A fix had to choose** — its `Contract:` trailer reads `strained`.  The choice becomes a
+   rule, or an extension of the rule that almost covered it.
+3. **A verified composition is not written down** — the pass found how two rules combine and
+   neither rule's text names the other.  It writes the sentence under the rule that governs
+   (`rule_tags.py pairs --unstated`), which also puts the pair in the walk's queue.
+4. **Two rules answer differently** for one program.  That is a conflict for the owner, filed
+   with both readings.
+
+A rule that only describes what the code already does, with no program that could tell it from
+another reading, is not owed.  A new rule follows DESIGN_DECISIONS_RULES.md when it settles a
+choice, and it is the owner's call when it changes a decision.
+
+**Does the family need more features?**  A feature is a candidate when an outside idiom, or a
+neighbour's form, has no natural loft spelling and the evidence says it is wanted: a workaround
+in a consumer's or library's code, a gotcha in their loft notes, an issue, or an absence that
+passes the three conditions of STABILITY_METHOD.md § The feature crossing pass.  Each candidate
+is recorded with its layer (semantic, representation or cost), what it would cost, what it would
+break, and the evidence.  **This plan builds no feature.**  It records the candidate and the
+owner decides: a feature the owner takes becomes its own plan, which runs its own crossing pass
+before it closes.  A candidate the evidence does not support is recorded as such, so the next
+pass does not raise it again.
+
+The reverse is recorded too: a refusal or a rule that a pass shows nothing needs, or a bar row
+whose FAIL is stale.
+
+## Candidates
+
+Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` a feature candidate.
+
+| ID | Pass | Candidate | Evidence | Status |
+|---|---|---|---|---|
+| C1 | P6 | Rule: what `exit(n)` and `?? exit(n)` mean — the exit code, the releases that run, the order against output | no rule names `exit` (P1) | to write in P6 |
+| C2 | P10 | Rule: what `v.contains(x)` answers — the equality it uses, a nullable element, a `null` argument | no rule (P1) | to write in P10 |
+| C3 | P11 | Rule: when naming a library's type, or calling its bare-name function, loads the library | no rule found (P1) | to write in P11 |
+| C4 | all | Rule: **a program means the same whatever order its items are declared in** — types, variants, interfaces and functions alike.  `@C168` promises it for functions only, and the formal text cites it only in `(H-Drop)` | 11 lines of `slot_reach.tsv`; two of P0's 30 defects; 17 closed issues where an item declared below its user changed the answer, all fixed as defects (14 `contract:settled`, 3 `silent-wrong`): #1764, #1811, #2278, #2312, #2404, #2450, #2463, #2478, #2497, #2544, #2546, #2547, #2564, #2607, #2679, #2692, #2693 | the owner's call (extends `@C168`); declaration order is crossed in every pass meanwhile |
+| C5 | all | Rules: the compositions of the 16 family rules that name no neighbour | P1 | each pass, for the rules of its family |
+| F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
+| F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | P7 measures it |
 
 ## P13 — "cannot" claims expire (XS–S)
 
@@ -120,12 +172,16 @@ that turns red when the restriction is lifted.  The count of uncited claims beco
 that only goes down (`doc_lint.py` or `rule_tags.py fences` hosts it; P13 picks the one with
 the closer shape).
 
+Each uncited claim is evaluated as the passes evaluate a probe (§ Rules and features): a claim
+that a rule states becomes a refusal cell; a claim no rule states needs the rule first; a
+claim that is stale goes, and the feature it denied is recorded as shipped.
+
 ## Passes
 
 One row per finished pass.  A pass is finished when nothing it found is left open.
 
-| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows |
-|---|---|---|---|---|---|
+| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows | Rules written | Features recorded |
+|---|---|---|---|---|---|---|---|
 
 ## Documentation
 
@@ -134,6 +190,10 @@ One row per finished pass.  A pass is finished when nothing it found is left ope
 - [ ] The user docs (`LOFT_*.md`, `STDLIB.md`, `CAVEATS.md`) — each limitation a pass finds lifted or stale is corrected; each remaining one cites its cell (P13).
 - [ ] The `loft-write` skill — a known bug or workaround a pass fixes is struck.
 - [ ] CHANGELOG.md — the user-visible fixes, under Bug fixes.
+- [ ] `doc/claude/formal/` — every rule a pass writes or extends (§ Candidates), with its `OPEN:` line, and the composition sentences.
+- [ ] DESIGN_DECISIONS_SYNTAX.md `@C168` — extended to every item if the owner takes C4.
+- [ ] The bars (OCAML_BAR.md, LUA_BAR.md) — a row a pass shows stale is re-measured.
+- [ ] Each feature candidate the owner takes — its own plan issue, linked from § Candidates.
 
 ## See also
 

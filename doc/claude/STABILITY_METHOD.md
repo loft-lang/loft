@@ -646,7 +646,9 @@ rule the code does not follow, and a form nothing states at all.
 2. **The neighbouring features and their rules.**  Every other recent addition and every
    rule whose sites the feature's code touches (`rule_tags.py sites @FR-<rule>`).  The
    feature's return value as an argument, its result in a loop, inside a closure, a
-   generic, a `par` worker, a struct field, a nullable, a tuple, a match arm.
+   generic, a `par` worker, a struct field, a nullable, a tuple, a match arm.  And the same
+   program with its items declared in the other order: an item used above its declaration
+   has changed the answer in many closed defects, and `@C168` says it must not.
 3. **Every configuration a program runs in.**  Each probe runs on all of these, and a
    probe that answers differently in any of them is a finding:
 
