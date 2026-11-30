@@ -113,6 +113,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                renders `null`); a text casts as itself.  A plain `fn to_<t>` is an ordinary method; an `as` it
                would have answered is refused naming it.
 
+  (Op-EnumNum) between a plain enum E (no variant carries fields) and an integer: `e as integer`
+               is e's variant number — declaration order, from 1 — and `i as E` is the variant
+               numbered i when 1 ≤ i ≤ n (E's n variants), `null` otherwise (0, a negative,
+               past the last, a null integer).  Both backends; the order the order forms and a
+               walk over E use ((I-Enum)).
+
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.
 
