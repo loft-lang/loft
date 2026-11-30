@@ -356,6 +356,41 @@ two suite cells (`iteration/I-Break/`), each failing on 5e6c8404b0:
   form a `pub` function, a lambda and a function value need.  Until then every cursor may be
   broken inside its package.
 
+## L6 — the attributes in the type: the design being built (2026-11-30)
+
+The owner's go: "continue with L6, the attributes and `#break` in the type".  Defaults taken,
+each a line the owner can redirect:
+
+1. **The attributes are part of the cursor's TYPE**: `iterator<T[#count, #last, #break]>`, a
+   third field of `Type::Iterator`.  They are a compile-time fact — every run-time behaviour
+   they select is an op the parser emits — so the IR image does not carry them.
+2. **`#count` and `#last` are kept by the cursor**: a holder reads them only through a type that
+   keeps them.  More passes where less is asked (`[#count, #last]` into `[#count]` into none),
+   never the reverse: the refusal names the declaration to add where the cursor is made.
+3. **A generator keeps its count in its frame**, always: one increment per step beside a resume
+   that copies the frame, so the price is nothing next to the step.  `it#count` is the items
+   taken from it by any holder since it was made.  Where a generator is made — its function's
+   return type, a binding's declared type, `gen() as iterator<T[#count]>` — the type may say
+   it keeps the count.
+4. **`#break` is the PARAMETER's declaration**, not something a cursor keeps: `p:
+   iterator<T[#break]>` says the function may end the loop walking `p`.  It gives the function
+   its hidden flag from the signature, so a `pub` function, a lambda and a function value can
+   break once they write it.  Inside a package it stays inferred.  A caller's cursor need not
+   say `#break`: the loop around the call is what receives it, and nothing is kept.  So
+   `#break` takes no part in rule 2.
+5. **A struct cursor** (a type with `operator next`) has no place for a count or a written
+   `#break`: it reaches them through L4's `c as iterator<T[…]>`.  Until then a `pub` function
+   that breaks one stays refused.
+6. **`x#last` on a loop with a known end** (L6a) — a vector, a slice, a range, a text, a keyed
+   collection — is computed when read.  On a cursor it is `it#last`, a peek (L3).
+
+Cells to write first (answers before the build): the notation in a binding, a parameter, a
+return type, a function type and `as`; rendering in a message; each subsumption direction,
+`#break` ignored by it; `it#count` read inside and after the loop, with a handler taking parts,
+across a call, and refused without the attribute; `g#count` on a plain generator outside a
+loop (today an internal compiler error); `#break` written on a `pub` function, a lambda and a
+function value; `x#last` on each known-end source, in an empty loop, after a `break`.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no
