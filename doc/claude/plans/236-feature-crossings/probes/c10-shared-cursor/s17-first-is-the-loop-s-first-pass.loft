@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Loop attributes.
+// the cursor is stepped before the loop: #first on the loop's first item, or on the cursor's first?
+// MEASURED: a | b:0:T c:1:F — `b`, the loop's first pass, not the stream's first item
+fn each(v: vector<text>) -> iterator<text> { for x in v { yield x; } }
+fn main() { it = each(["a", "b", "c"]); h = next(it) ?? ""; s = "{h} |"; for x in it { s += " {x}:{x#count}:{if x#first {"T"} else {"F"}}"; } println(s); }
