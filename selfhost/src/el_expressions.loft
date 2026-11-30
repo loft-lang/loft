@@ -2080,6 +2080,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       e.b.data.definitions[d].attributes += [na];
       el_vars::become_argument(vars, v);
       dep += [len(el::def(e, d).attributes) - 1];
+      if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
+        e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
       el_vars::set_var_type(vars, v, stack);
     }
   }

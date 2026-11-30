@@ -2621,8 +2621,16 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.expect_node = fe!;
             vars.expect = at;
           }
+          if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
+            vars.lambda_node = fe!;
+            vars.lambda_hint = el_types::base(at);
+          }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
           el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          if vars.lambda_node == fe! {
+            vars.lambda_node = -1;
+            vars.lambda_hint = ir::TyVoid;
+          }
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
             vars.expect_node = -1;
             vars.expect = ir::TyVoid;

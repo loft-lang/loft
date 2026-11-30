@@ -239,14 +239,14 @@ pub fn push_text_arms(e: el::El, n: ir::Node, av: integer) -> ir::Node {
         bl.operators[k - 1] = push_text_arms(e, bl.operators[-1]!, av);
       }
       bl.result = [ir::TyVoid];
-      ir::NdBlock { block: [bl] }
+      n
     },
     NdInsert { items } => {
       k = len(items);
       if k > 0 {
         items[k - 1] = push_text_arms(e, items[-1]!, av);
       }
-      ir::NdInsert { items: items }
+      n
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);

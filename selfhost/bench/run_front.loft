@@ -139,6 +139,7 @@ fn main() {
     exit(3);
   }
   bgen_image::tables(b, img!);
+  bgen_image::set_const_texts(img!, st.const_texts);
   img!.gens = bgen_image::gens(b);
   img!.fnrefs = bgen_image::fnrefs(b);
   img!.code = st.code;

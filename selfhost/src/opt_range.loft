@@ -122,10 +122,14 @@ pub fn var_range(rv: Ranges, v: integer) -> Range? {
 }
 
 pub fn set_var(rv: Ranges, v: integer, r: Range) {
+  set_var_bounds(rv, v, r.lo, r.hi);
+}
+
+pub fn set_var_bounds(rv: Ranges, v: integer, lo: integer, hi: integer) {
   if v >= 0 && v < len(rv.vars) {
     rv.vars[v]!.has = true;
-    rv.vars[v]!.lo = r.lo;
-    rv.vars[v]!.hi = r.hi;
+    rv.vars[v]!.lo = lo;
+    rv.vars[v]!.hi = hi;
   }
 }
 
@@ -293,7 +297,11 @@ fn masked(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolea
   if k < 0 {
     return null;
   }
-  if opt_non_sentinel::non_sentinel(b, p, nn, other) || range(b, p, c, nn, rv, other, depth) != null {
+  if opt_non_sentinel::non_sentinel(b, p, nn, other) {
+    return Range { lo: 0, hi: k };
+  }
+  org = range(b, p, c, nn, rv, other, depth);
+  if org != null {
     return Range { lo: 0, hi: k };
   }
   null
@@ -523,7 +531,7 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
     r = range(b, p, c, nn, rv, arg, depth);
     if r != null {
       key += "{r.lo}..{r.hi},";
-      set_var(rv2, param, r);
+      set_var_bounds(rv2, param, r!.lo, r!.hi);
       nn2[param] = true;
       seeded = true;
     } else {
@@ -566,7 +574,10 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   callee_nn = opt_non_sentinel::non_sentinel_vars(b, p, d);
   callee_rv = range_vars_seeded(b, p, c, d, callee_nn, [], rv2);
   ok = [true];
-  out = returns_of(b, p, c, callee_nn, callee_rv, def.code[0]!, elem, depth + 1, ok);
+  out0 = returns_of(b, p, c, callee_nn, callee_rv, def.code[0]!, elem, depth + 1, ok);
+  out_has = out0 != null;
+  out_lo = if out0 != null { out0!.lo } else { 0 };
+  out_hi = if out0 != null { out0!.hi } else { 0 };
   if ok[0]! {
     tail = last_statement(body);
     falls = if tail == null { false } else { match loop_shape::unspan(tail) { NdReturn { inner: _ } => false, _ => true } };
@@ -574,19 +585,22 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
       r = answer_of(b, p, c, callee_nn, callee_rv, tail!, elem, depth + 1);
       if r == null {
         ok[0] = false;
-      } else if out == null {
-        out = r;
+      } else if !out_has {
+        out_has = true;
+        out_lo = r!.lo;
+        out_hi = r!.hi;
       } else {
-        out = union(out, r);
+        out_lo = least(out_lo, r!.lo);
+        out_hi = most(out_hi, r!.hi);
       }
     }
   }
   c.depth -= 1;
-  if ok[0]! && out != null {
+  if ok[0]! && out_has {
     c.answers[slot]!.has = true;
-    c.answers[slot]!.lo = out.lo;
-    c.answers[slot]!.hi = out.hi;
-    return out;
+    c.answers[slot]!.lo = out_lo;
+    c.answers[slot]!.hi = out_hi;
+    return Range { lo: out_lo, hi: out_hi };
   }
   null
 }
@@ -722,10 +736,13 @@ fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, s
       continue;
     }
     for i in 0..arity {
-      if elem_of(rv, t, i) != null {
+      cur_el = elem_of(rv, t, i);
+      if cur_el != null {
         continue;
       }
-      acc: Range? = null;
+      acc_has = false;
+      acc_lo = 0;
+      acc_hi = 0;
       ok = true;
       any = false;
       for s in sets {
@@ -736,14 +753,17 @@ fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, s
         r = elem_range(b, p, c, nn, rv, s.value, i, 0);
         if r == null {
           ok = false;
-        } else if acc == null {
-          acc = r;
+        } else if !acc_has {
+          acc_has = true;
+          acc_lo = r.lo;
+          acc_hi = r.hi;
         } else {
-          acc = union(acc, r);
+          acc_lo = least(acc_lo, r.lo);
+          acc_hi = most(acc_hi, r.hi);
         }
       }
-      if ok && any && acc != null {
-        rv.elems += [ElemRange { tuple: t, at: i, lo: acc.lo, hi: acc.hi }];
+      if ok && any && acc_has {
+        rv.elems += [ElemRange { tuple: t, at: i, lo: acc_lo, hi: acc_hi }];
       }
     }
   }
@@ -838,7 +858,7 @@ fn seed_while_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loop
     }
     // Each self-step is one shaped loop's step: a step anywhere else is a second write.
     if ok && steps == n && lo != null {
-      set_var(rv, i, Range { lo: lo, hi: I64_MAX });
+      set_var_bounds(rv, i, lo, I64_MAX);
       counters[i] = true;
     }
   }
@@ -870,7 +890,9 @@ fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vec
     }
     stepped = if rc.next >= 0 { rc.next } else { rc.index };
     // The seed: the one `Set` to the stepped counter that is not its own step.
-    seed: Range? = null;
+    seed_has = false;
+    seed_lo = 0;
+    seed_hi = 0;
     seeds = 0;
     for s in sets {
       if s.var != stepped {
@@ -881,31 +903,38 @@ fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vec
         continue;
       }
       seeds += 1;
-      seed = range(b, p, c, nn, rv, s.value, 0);
+      sr = range(b, p, c, nn, rv, s.value, 0);
+      if sr == null {
+        seed_has = false;
+      } else {
+        seed_has = true;
+        seed_lo = sr!.lo;
+        seed_hi = sr!.hi;
+      }
     }
     end = range(b, p, c, nn, rv, rc.hi, 0);
     // An exclusive loop over an unranged end steps only after the test saw the counter below
     // the end, so the step cannot overflow: the open-end clause.
     open_end = !rc.inclusive && open_ends && end == null;
     lo_var = 0;
-    if seed != null {
-      lo_var = if rc.next >= 0 || seed.lo == I64_MAX { seed.lo } else { seed.lo + 1 };
+    if seed_has {
+      lo_var = if rc.next >= 0 || seed_lo == I64_MAX { seed_lo } else { seed_lo + 1 };
     }
-    if seeds == 1 && open_end && (rc.next >= 0 || (seed != null && seed.hi < I64_MAX)) {
+    if seeds == 1 && open_end && (rc.next >= 0 || (seed_has && seed_hi < I64_MAX)) {
       rv.steps[stepped] = true;
-    } else if seeds == 1 && seed != null && end != null {
+    } else if seeds == 1 && seed_has && end != null {
       top = end.hi;
       hi_var = if rc.inclusive || top == -I64_MAX { top } else { top - 1 };
-      set_var(rv, stepped, Range { lo: seed.lo, hi: most(top, seed.lo) });
+      set_var_bounds(rv, stepped, seed_lo, most(top, seed_lo));
       if rc.next >= 0 {
-        set_var(rv, rc.index, Range { lo: lo_var, hi: most(hi_var, lo_var) });
+        set_var_bounds(rv, rc.index, lo_var, most(hi_var, lo_var));
       }
-      set_var(rv, rc.loop_var, Range { lo: lo_var, hi: most(hi_var, lo_var) });
+      set_var_bounds(rv, rc.loop_var, lo_var, most(hi_var, lo_var));
     }
     // The END clause: an end copied from a variable `x` the loop never writes is above the
     // loop variable's lowest value throughout the body.
     end_var = loop_shape::var_of(rc.hi);
-    if seeds == 1 && !rc.inclusive && seed != null && end_var >= 0 {
+    if seeds == 1 && !rc.inclusive && seed_has && end_var >= 0 {
       x = end_source(sets, end_var);
       held = var_range(rv, x);
       if x >= 0 && held != null {
@@ -1343,7 +1372,7 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
       }
       down = step_down_by_trips(b, rv, bl.operators, k, n, e);
       if down != null && steps[0]! == 1 {
-        set_var(rv, n, Range { lo: least(seed.lo, 0), hi: seed.hi });
+        set_var_bounds(rv, n, least(seed.lo, 0), seed.hi);
         rv.bodies += [BodyRange { scope: down.lo, var: n, lo: 1, hi: down.hi }];
         counters[n] = true;
         continue;
@@ -1352,7 +1381,7 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
       hi: integer? = seed.hi + bound;
       r = fits(lo, hi);
       if r != null {
-        set_var(rv, n, r);
+        set_var_bounds(rv, n, r!.lo, r!.hi);
         counters[n] = true;
       }
     }
@@ -1425,14 +1454,14 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
   for s in seeds.vars {
     v = s#index;
     if s.has && writes_of(code, v, true) == 0 && !escaped[v]! {
-      set_var(rv, v, Range { lo: s.lo, hi: s.hi });
+      set_var_bounds(rv, v, s.lo, s.hi);
     }
   }
   // The type clause: every variable whose static type is a fact carries that range.
   for v in vars {
     typed = type_range(v.type_def[0]!);
     if typed != null && !rv.vars[v#index]!.has {
-      set_var(rv, v#index, typed);
+      set_var_bounds(rv, v#index, typed!.lo, typed!.hi);
     }
   }
   sets = assignments(code);
@@ -1454,7 +1483,7 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
       nr = s#index;
       // A parameter is never ranged by its assignments.
       if s == 1 && !escaped[nr]! && !counters[nr]! && !vars[nr]!.argument && !rv.vars[nr]!.has {
-        set_var(rv, nr, Range { lo: acc[nr]!.lo, hi: acc[nr]!.hi });
+        set_var_bounds(rv, nr, acc[nr]!.lo, acc[nr]!.hi);
         changed = true;
       }
     }
@@ -1491,7 +1520,7 @@ pub fn body_facts(rv: Ranges, scope: integer) -> Ranges? {
   over = Ranges { vars: rv.vars, fields: rv.fields, elems: rv.elems, bodies: rv.bodies, steps: rv.steps };
   for br in rv.bodies {
     if br.scope == scope {
-      set_var(over, br.var, Range { lo: br.lo, hi: br.hi });
+      set_var_bounds(over, br.var, br.lo, br.hi);
     }
   }
   over
@@ -1509,9 +1538,9 @@ pub fn merge_guarded(known: Ranges, copy: Ranges, keep: vector<boolean>, leaves:
     if merged.vars[v]!.has {
       lo = if merged.vars[v]!.lo > h.lo { merged.vars[v]!.lo } else { h.lo };
       hi = if merged.vars[v]!.hi < h.hi { merged.vars[v]!.hi } else { h.hi };
-      set_var(merged, v, Range { lo: lo, hi: hi });
+      set_var_bounds(merged, v, lo, hi);
     } else {
-      set_var(merged, v, Range { lo: h.lo, hi: h.hi });
+      set_var_bounds(merged, v, h.lo, h.hi);
     }
   }
   for e in copy.elems {

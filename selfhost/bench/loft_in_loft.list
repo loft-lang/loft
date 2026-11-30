@@ -27,6 +27,7 @@ loft-suite/rules/binding/B-Ref-StoredRef/2166-a-reference-field-takes-a-link-by-
 loft-suite/rules/binding/B-Ref-StoredRef/2369-a-field-read-through-a-temporarys-reference-field.loft
 loft-suite/rules/binding/B-Ref-Uniform/1463-a-closure-written-through-a-link-lands-on-a-capturing-slot.loft
 loft-suite/rules/binding/B-Ref-Uniform/a-default-fallback-through-a-link-discharges-its-referent.loft
+loft-suite/rules/binding/B-Ref-Write/1836b-a-keyed-literal-through-a-link-parameter-is-the-callers.loft
 loft-suite/rules/binding/B-Ref-Write/2455-a-call-result-written-through-a-link-to-a-field-replaces-the-field.loft
 loft-suite/rules/binding/B-Ref-Write/2528-a-place-written-through-an-amp-parameter-is-copied.loft
 loft-suite/rules/binding/B-Ref-Write/a-formatted-append-through-a-text-link.loft
@@ -96,11 +97,14 @@ loft-suite/rules/closures/L-CapOwn/1474-sibling-arms-each-deliver-their-own-capt
 loft-suite/rules/closures/L-CapOwn/1476-a-record-delivered-on-some-paths-is-freed-on-the-others.loft
 loft-suite/rules/closures/L-CapOwn/1606-a-closure-releases-what-it-captured-once-hooks-first.loft
 loft-suite/rules/closures/L-CapOwn/1609-a-closure-that-leaves-its-frame-runs-its-captures-hooks.loft
+loft-suite/rules/closures/L-CapOwn/1610-a-closure-confined-to-a-loop-pass-borrows-what-it-captured.loft
 loft-suite/rules/closures/L-CapOwn/2354-a-displaced-fn-field-record-pre-init-runs-no-cascade.loft
 loft-suite/rules/closures/L-CapOwn/2487-a-lambda-argument-in-a-loop-borrows-what-it-captured.loft
+loft-suite/rules/closures/L-CapScalar/a-captured-scalar-keeps-its-type-and-its-moment.loft
 loft-suite/rules/closures/L-CapWrite/two-closures-share-a-struct-field-in-both-directions.loft
 loft-suite/rules/closures/L-Escape/1877-a-closure-carrying-struct-placed-in-a-field-releases-what-it-displaces.loft
 loft-suite/rules/closures/L-Escape/a-function-type-can-name-a-link-parameter.loft
+loft-suite/rules/closures/L-Escape/open-set-dispatch-via-fn-field-structs.loft
 loft-suite/rules/closures/L-Fn/a-closure-is-judged-by-its-own-function.loft
 loft-suite/rules/closures/L-FnRef/2190-a-function-of-exactly-a-fn-type-converts-to-it.loft
 loft-suite/rules/closures/L-FnRef/a-keyed-collection-of-fn-refs-dispatches-by-name.loft
@@ -130,6 +134,7 @@ loft-suite/rules/concurrency/C-Det/a-function-returning-par-worker-gets-its-row-
 loft-suite/rules/concurrency/C-Impure/1918b-a-par-worker-may-write-a-copy-of-its-input.loft
 loft-suite/rules/coroutines/G-Call/928-generator-duplicate-local-name.loft
 loft-suite/rules/coroutines/G-Delegate/a-delegation-beside-a-loop-compiles.loft
+loft-suite/rules/coroutines/G-For/a-generator-drives-a-for-loop-with-owned-heap-values.loft
 loft-suite/rules/coroutines/G-Next/a-delegations-prefix-runs-once-per-activation.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-keeps-its-links-tuples-and-text-copies-across-a-yield.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-parameter-keeps-its-writes-across-a-yield.loft
@@ -314,6 +319,7 @@ loft-suite/rules/operators/Op-Eq/equality-is-structural-at-every-depth-and-no-ty
 loft-suite/rules/operators/Op-Fold/operator-next-to-text-and-to-type-drive-for-format-and-as.loft
 loft-suite/rules/operators/Op-Left/an-operator-picks-the-left-types-member-by-the-right-operand-as-a-call-does.loft
 loft-suite/rules/operators/Op-Name/an-operator-definition-is-also-an-ordinary-method.loft
+loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
 loft-suite/rules/ownership/O-Borrow-Scalar/a-link-to-a-link-keeps-the-place-alive.loft
 loft-suite/rules/ownership/O-Borrow/2338-a-view-through-a-match-capture-outlives-the-match.loft
@@ -483,6 +489,7 @@ loft-suite/rules/rewrites/R-MoveAppend/157-move-append.loft
 loft-suite/rules/rewrites/R-MoveChild/a-link-set-to-its-own-childs-child-leaves-the-rest-of-the-chain.loft
 loft-suite/rules/rewrites/R-MoveLast/2192-a-local-copied-into-two-literals-is-moved-only-at-its-last.loft
 loft-suite/rules/rewrites/R-MoveLast/2445-a-field-built-from-a-view-of-itself-keeps-the-copy.loft
+loft-suite/rules/rewrites/R-MoveLast/a-literal-host-keeps-the-copy-where-a-reference-names-into-the-vector.loft
 loft-suite/rules/rewrites/R-MoveLast/a-vector-given-up-to-another-local-is-exchanged-only-where-exact.loft
 loft-suite/rules/rewrites/R-Place/164-place-result.loft
 loft-suite/rules/rewrites/R-Place/a-place-in-a-store-a-parameter-names-into-is-filled-as-written.loft
@@ -610,6 +617,7 @@ loft-suite/rules/rewrites/R-Wrapper/a-stdlib-one-op-wrapper-answers-what-its-op-
 loft-suite/rules/rewrites/R-ZeroCount/a-zero-count-test-reads-the-byte-count-in-a-loop-over-a-computed-text.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
+loft-suite/rules/tuples/T-Cons/2256-a-text-member-branch-is-copied-per-arm.loft
 loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are-written-in-place.loft
 loft-suite/rules/tuples/T-Record/a-text-member-write-copies-its-source.loft
 loft-suite/rules/types/C-Never/2388-a-local-bound-to-a-value-that-never-arrives-ends-the-block.loft
@@ -650,9 +658,11 @@ loft-suite/rules/types/N-Reserve/152-a-store-that-does-not-fit-is-testable-where
 loft-suite/rules/types/N-Reserve/25-nullable-narrow-cast-return.loft
 loft-suite/rules/types/N-Reserve/25-nullable-narrow-return.loft
 loft-suite/rules/types/N-Reserve/a-spare-code-is-the-null-of-a-nullable-and-nothing-of-a-dense-type.loft
+loft-suite/rules/types/N-Road/1989-a-literal-bound-to-a-nullable-local-is-built-in-the-local.loft
 loft-suite/rules/types/N-Road/1993-a-nullable-record-parameter-crosses-as-its-fields.loft
 loft-suite/rules/types/N-Road/every-shape-takes-the-same-road-in-both-spellings.loft
 loft-suite/rules/types/N-Shape/1493-a-branch-arm-yielding-a-locals-field-delivers-a-copy.loft
+loft-suite/rules/types/N-Shape/1616-a-text-local-promoted-to-the-return-buffer-keeps-its-question-mark.loft
 loft-suite/rules/types/N-Shape/1948-a-par-worker-may-answer-null.loft
 loft-suite/rules/types/N-Shape/2316-a-condition-that-is-an-if-answering-a-nullable-boolean-is-tested-as-one.loft
 loft-suite/rules/types/N-Shape/2317-a-destination-passed-text-native-fills-a-nullable-text-local.loft
@@ -733,6 +743,7 @@ tests/scripts/157-bounded-nest.loft
 tests/scripts/157-group-push.loft
 tests/scripts/157-guarded-chain.loft
 tests/scripts/157-lazy-split.loft
+tests/scripts/157-loop-record.loft
 tests/scripts/157-null-buffer-hoist.loft
 tests/scripts/157-range-arith.loft
 tests/scripts/157-record-ptr.loft
@@ -768,6 +779,7 @@ tests/scripts/164-plan53-fn-ref-slot-uninit.loft
 tests/scripts/164-view-field.loft
 tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft
 tests/scripts/17-min-max-clamp.loft
+tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
 tests/scripts/174-foreign-file.loft
 tests/scripts/174-slice-copy.loft
 tests/scripts/177-reclaim-early-return.loft
@@ -821,6 +833,7 @@ tests/scripts/35f-alternation.loft
 tests/scripts/35h-optional.loft
 tests/scripts/35i-repetition.loft
 tests/scripts/35j-repetition-separator.loft
+tests/scripts/37-stress.loft
 tests/scripts/371-p375-forward-ref-positions.loft
 tests/scripts/388-p384-negative-slice-from-end.loft
 tests/scripts/389-h6-nullable-full-range-narrow.loft
@@ -845,10 +858,12 @@ tests/scripts/53-logging.loft
 tests/scripts/54-auto-convert.loft
 tests/scripts/55-stack-trace.loft
 tests/scripts/60-sequential-file-lines.loft
+tests/scripts/624-nested-narrow-width.loft
 tests/scripts/683-declaration-order-index-key.loft
 tests/scripts/686-forward-declared-capture.loft
 tests/scripts/687-mutated-text-param-capture.loft
 tests/scripts/688-abandoned-return-candidate-leak.loft
+tests/scripts/689-keyed-range-slice.loft
 tests/scripts/723-ncc-loop-element-bind.loft
 tests/scripts/753-amp-file-parameter.loft
 tests/scripts/759-ref-param-publish.loft
@@ -904,7 +919,9 @@ tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
 tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft
 tests/scripts/a-frame-never-pushes-past-the-room-its-entry-made.loft
 tests/scripts/a-fresh-copy-into-a-minted-slot-needs-no-prefill.loft
+tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft
 tests/scripts/a-function-value-answering-a-vector-is-carried-by-every-backend.loft
+tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
 tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
 tests/scripts/a-hash-of-plain-entries-copies-whole.loft
@@ -1020,11 +1037,13 @@ tests/scripts/link-widen-baseline.loft
 tests/scripts/one-file-handle-reads-and-writes-and-a-short-read-is-null.loft
 tests/scripts/pln105-expose-iterate.loft
 tests/scripts/pln125-c-index.loft
+tests/scripts/pln133-optional-unify.loft
 tests/scripts/repro_p343.loft
 tests/scripts/store_compact_b2.loft
 tests/scripts/store_compact_kinds.loft
 tests/scripts/store_compact_slack_730.loft
 tests/scripts/store_digest_b0.loft
+tests/scripts/store_handoff_residency.loft
 tests/scripts/store_load_compaction_scratch_header.loft
 tests/scripts/store_load_field_refusal.loft
 tests/scripts/store_load_layout_gate.loft

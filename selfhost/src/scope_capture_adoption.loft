@@ -387,7 +387,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
 
 // port: backings.rs fn rotated_through_buffers — does the frame rotate `c` through its call
 // buffers (`OpPutRef(__ref_N, c)`)?
-fn rotated_through_buffers(code: ir::Node, ops: scope_scan::Ops, c: integer) -> boolean {
+pub fn rotated_through_buffers(code: ir::Node, ops: scope_scan::Ops, c: integer) -> boolean {
   u = scope_fn::unspan(code);
   match u {
     NdCall { def_nr: d, args } => if d == ops.put_ref && len(args) > 1 {

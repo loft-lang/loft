@@ -376,6 +376,7 @@ pub fn yield_slot(t: ir::TypeT) -> integer {
     TySingle => 4,
     TyText { dep: _ } => 7,
     TyReference { n: _ } => 6,
+    TyEnum { is_ref } => if is_ref { 6 } else { 0 },
     _ => 0
   }
 }
@@ -667,14 +668,88 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
     refuse_known(e, x.tp, "a yielded value its element type converts: {type_kind(x.tp)} to {type_kind(step)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if step is TyReference || el_types::struct_enum_def(step) >= 0 {
-    owned = yield_owned_record(e, vars, v!, x.tp, step);
+  if step is TyReference || el_types::struct_enum_def(step) >= 0 || step is TyVector || step is TyTuple {
+    owned = yield_owned_item(e, vars, v!, x.tp, step);
     if owned == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
     return ex(ir::NdYield { inner: owned! }, ir::TyVoid);
   }
   ex(ir::NdYield { inner: v! }, ir::TyVoid)
+}
+
+pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT) -> ir::Node? {
+  if step is TyReference || el_types::struct_enum_def(step) >= 0 {
+    return yield_owned_record(e, vars, v, tp, step);
+  }
+  if step is TyVector {
+    if yield_is_fresh(e, vars, v, tp) {
+      return v;
+    }
+    elm = match el_types::base(step) { TyVector { inner: ve } => ve, _ => ir::TyVoid };
+    rows = vector_rows(e, elm, 0, true);
+    rec = el_ex_vector::append_row(e, elm);
+    if rows == null || rec < 0 {
+      el::refuse(e, "a yield of an existing vector of this element type");
+      return null;
+    }
+    o = el_vars::create_unique(vars, "yieldcopy", el_types::without_deps(step));
+    el_vars::set_defined(vars, o);
+    ops = el_ex_pattern::literal_store(e, vars, o, rows!);
+    ops += [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: o }]), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: o }, v, ir::NdInt { n: rec }]), ir::NdVar { n: o }];
+    return el_ir::v_block(ops, ir::TyVector { inner: elm, dep: [o] }, "yield_copy");
+  }
+  if step is TyTuple {
+    elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };
+    cur = el_ir::unspan(v);
+    match cur {
+      NdVar { n: tv } => {
+        if tv >= 0 && tv < len(vars.vars) && (vars.vars[tv].argument || !el_vars::is_compiler_generated(vars, tv)) {
+          cur = ir::NdTuple { items: [for tm in elems { ir::NdTupleGet { var: tv, idx: tm#index } }] };
+        }
+      },
+      _ => {}
+    }
+    match cur {
+      NdTuple { items } => {
+        out: vector<ir::Node> = [];
+        for it in items {
+          mstep = elems[it#index] ?? ir::TyVoid;
+          mtp = match el_types::base(tp) { TyTuple { elems: tpe } => tpe[it#index] ?? mstep, _ => mstep };
+          mo = yield_owned_item(e, vars, it, mtp, mstep);
+          if mo == null {
+            return null;
+          }
+          out += [mo!];
+        }
+        return ir::NdTuple { items: out };
+      },
+      NdBlock { block } => {
+        if block[0].name == "tuple_unbox" && len(block[0].operators) > 0 && match el_ir::unspan(block[0].operators[0]!) { NdSet { inner: rhi } => !(el_ir::unspan(rhi) is NdCall), _ => false } {
+          match el_ir::unspan(block[0].operators[-1]!) {
+            NdTuple { items: uitems } => {
+              uout: vector<ir::Node> = [];
+              for uit in uitems {
+                umstep = elems[uit#index] ?? ir::TyVoid;
+                uo = yield_owned_item(e, vars, uit, umstep, umstep);
+                if uo == null {
+                  return null;
+                }
+                uout += [uo!];
+              }
+              b0 = block[0];
+              b0.operators[-1] = ir::NdTuple { items: uout };
+              return ir::NdBlock { block: [b0] };
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+    return v;
+  }
+  v
 }
 
 // `yield from sub` (`@FR-G-Delegate`, CO1.4): the sub-generator held in `___yf_sub_N`, each of
@@ -1092,8 +1167,9 @@ pub struct KeyRange {
   pub partial: boolean = false,
   // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
   pub pre: vector<ir::Node> = [],
-  // The store type `OpRemove` takes inside a key range walk (`1272`).
-  pub rm_tp: integer = 0
+  // The store type `OpRemove` takes inside a key range walk (`1272`), and the field syntax node.
+  pub rm_tp: integer = 0,
+  pub fie: integer = -1
 }
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
@@ -1260,6 +1336,17 @@ fn key_range_field_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   }
 }
 
+fn key_range_coll(e: el::El, vars: el_vars::Vars, cv: integer, froot: integer, fie: integer) -> Ex {
+  if froot >= 0 {
+    fx = el_ex_assign::expression(e, vars, fie);
+    return ex(fx.code, el_types::base(fx.tp));
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, el_types::base(el_vars::tp(vars, cv)));
+  }
+  ex(ir::NdVar { n: cv }, el_types::base(el_vars::tp(vars, cv)))
+}
+
 pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = false) -> KeyRange? {
   cv = key_range_local(e, vars, n);
   // A field of a local (`d.m[15..35]`): the field's place is read at `OpIterate` and again at
@@ -1268,16 +1355,10 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   if cv < 0 && froot < 0 {
     return null;
   }
-  coll: ir::Node = ir::NdVar { n: cv };
-  ct = ir::TyVoid;
-  if froot >= 0 {
-    fie = match e.p.nodes[n] { SIndex { e: fie0 } => fie0 ?? -1, _ => -1 };
-    fx = el_ex_assign::expression(e, vars, fie);
-    coll = fx.code;
-    ct = el_types::base(fx.tp);
-  } else {
-    ct = el_types::base(el_vars::tp(vars, cv));
-  }
+  fie = if froot >= 0 { match e.p.nodes[n] { SIndex { e: fie0 } => fie0 ?? -1, _ => -1 } } else { -1 };
+  cx = key_range_coll(e, vars, cv, froot, fie);
+  coll = cx.code;
+  ct = cx.tp;
   lo: vector<integer> = [];
   hi: vector<integer> = [];
   inclusive = false;
@@ -1321,7 +1402,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
     to += [kx.code];
   }
   if e.first_pass {
-    return KeyRange { iter: it, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, partial: partial };
+    return KeyRange { iter: it, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, partial: partial, fie: fie };
   }
   known = el_schema::keyed_type(e, ct);
   on = 2;
@@ -1347,7 +1428,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   args += [ir::NdInt { n: len(to) }];
   args += to;
   rm_tp = if (ct is TyIndex) { known } else { el::def(e, el_d).known_type };
-  KeyRange { iter: it, start: el_ir::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp }
+  KeyRange { iter: it, start: el_ir::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp, fie: fie }
 }
 
 pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
@@ -1365,12 +1446,13 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
-  vars.key_loops += [el_vars::KeyLoop { lv: lv, iter: kr.iter, coll: kr.coll, on: kr.on, rm_tp: kr.rm_tp }];
+  kl_cv = match kr.coll { NdVar { n: kcv } => kcv, _ => -1 };
+  vars.key_loops += [el_vars::KeyLoop { lv: lv, iter: kr.iter, cv: kl_cv, fie: kr.fie, on: kr.on, rm_tp: kr.rm_tp }];
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
-  vars.key_loops = vars.key_loops[..-1];
+  vars.key_loops.remove(len(vars.key_loops) - 1);
   if cnt >= 0 {
     el::refuse(e, "a key range walk whose body asks its loop's `#count` or `#first`");
     return ex(ir::NdNull, ir::TyVoid);

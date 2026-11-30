@@ -322,7 +322,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // A function-valued field given a named function (`o.f = inc`, `fn_number_write`).
   fr = match el_ir::unspan(p.code) { NdBlock { block: fb } => if fb[0].name == "fn_ref_field_read" { fb[0].operators[0] ?? ir::NdNull } else { ir::NdNull }, _ => ir::NdNull };
   if !(fr is NdNull) {
+    if el_types::base(p.tp) is TyFunction && e.p.nodes[rhs] is SLambda {
+      vars.lambda_node = rhs;
+      vars.lambda_hint = el_types::base(p.tp);
+    }
     fx = el_ex_assign::expression(e, vars, rhs);
+    if vars.lambda_node == rhs {
+      vars.lambda_node = -1;
+      vars.lambda_hint = ir::TyVoid;
+    }
     fargs = match el_ir::unspan(fr) { NdCall { args: ga } => ga, _ => [] };
     if op != "=" || len(fargs) != 2 {
       el::refuse(e, "a compound write to a function-valued field");

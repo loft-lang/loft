@@ -111,7 +111,8 @@ pub struct LoopSpelling {
 pub struct KeyLoop {
   pub lv: integer,
   pub iter: integer,
-  pub coll: ir::Node,
+  pub cv: integer = -1,
+  pub fie: integer = -1,
   pub on: integer,
   pub rm_tp: integer
 }
