@@ -3894,10 +3894,15 @@ impl<'a> FnWriter<'a> {
         {
             return;
         }
-        let Some(Value::Set(r, _)) = ops.get(at).map(Value::unspan) else {
+        // The bind is `hoist::view_bind`'s; a null `Set` a put-ref completes binds nothing.
+        let data = self.cx.data;
+        let Some((r, _)) = ops
+            .get(at)
+            .and_then(|s| crate::opt::hoist::view_bind(s, data))
+            .filter(|_| !crate::opt::hoist::put_ref_follows(ops, at, data))
+        else {
             return;
         };
-        let r = *r;
         if self.vr_local(r).is_some()
             || self.apr_holds(r)
             || self.rec_ptrs.iter().any(|(v, _, _)| *v == r)
@@ -3908,7 +3913,6 @@ impl<'a> FnWriter<'a> {
         // The address serves the view's field reads and writes alone (`rec_ptr_access`), so
         // only the statements up to the last of them are judged: what follows — an append's
         // finish, which may grow the store the element lives in — takes the reference.
-        let data = self.cx.data;
         let field_use = |op: &Value| {
             op.any_node(&mut |n| {
                 matches!(n, Value::Call(d, a) if (*d as usize) < data.definitions.len()

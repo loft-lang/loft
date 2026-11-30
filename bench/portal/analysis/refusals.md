@@ -335,10 +335,11 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 | `(R-Header)` admits a `&vector` parameter: `indexed_vectors` tests `peel_link()` | `field_digest` 116.7 M → 33.5 M instructions per op (−71.3 %); timed with `ab.py`: gcc 3.90 → 1.28 ms (**−67 %**), clang 2.92 → 1.47 ms (**−50 %**); hash `4fba3baf` unchanged | `loft-suite` `rules/rewrites/R-Header/a-link-parameter-is-read-through-one-header.loft` |
 | `loft_vector_sum_int`: gcc two pairs of two-lane vector accumulators, clang the plain loop unrolled four times, the bound test shifted once per block | `sum` timed with `ab.py`: gcc 3 989 → 2 265 ns (**−43 %**), clang 3 856 → 2 193 ns (**−43 %**) | `tests/c_emit.rs` `the_sum_kernel_sums_in_blocks_with_integer_rules`, the `R-BoundedNest` cells |
 | `(R-RecPtr)`'s held-element clause reads the `!` discharge (`FnWriter::halts_on_null`) | `parts_fill` timed with `ab.py`: gcc 469 → 434 µs (**−7.4 %**), clang 745 → 668 µs (**−10.3 %**); the −20 % instruction price weighed the cache-hot store lookups at full cost | `loft-suite` `rules/rewrites/R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft` |
+| `(R-RecPtr)` binds the put-ref `(R-ValueRecord)` writes after a null `Set` (`hoist::view_bind`) | `slope_path_with_undo` timed with `ab.py`: gcc 87.4 → 80.6 µs (**−7.8 %**), clang 67.0 → 56.7 µs (**−15.4 %**); the `(R-CompleteWrite)` field arm (−1.6 %) not built | `loft-suite` `rules/rewrites/R-RecPtr/a-value-record-copied-into-an-element-is-written-through-one-address.loft` |
 
 ## Order
 
-1. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
+1. `(R-CompleteWrite)`'s field arm (`undo_push`'s prefill, −1.6 % by instructions).
 2. The span fill vectorised on gcc (`fill_circle`), after a timed A/B.
 3. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
 4. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.

@@ -1638,7 +1638,9 @@ is cheaper through the runtime).  Switch `LOFT_NO_VIEW_HOIST`; falsifier
 
 ```
   (R-RecPtr)     a plain-record local r bound by a statement — `e = tbl[i]?`,
-                 `s = o.inner`, a copy of another view — has its DbRef FIXED at
+                 `s = o.inner`, a copy of another view, or the put-ref
+                 (R-ValueRecord) writes after declaring r null to name an
+                 existing element or field without copying it — has its DbRef FIXED at
                  the bind (B-View), so the address of r's first byte is one
                  address for as long as the place lives.  It may be derived once,
                  right after the binding, and serve every fusable scalar field
