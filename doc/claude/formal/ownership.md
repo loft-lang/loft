@@ -87,6 +87,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 (`viewed_in_pass_one`), asked where a bind needs it and never read as a borrow.
                 A temp pass 2 re-mints at pass 1's site takes pass 2's list; one pass 2 never
                 names is no variable of the body.
+                The same holds for a call: it reads its callee's FINAL return protocol.  A
+                caller the parse reaches before its callee (the callee declared below) read
+                the protocol the pass before left, so while a caller read a return its callee
+                then changed, pass 2 runs again; each run starts every body as pass 2 began it
+                (return, attributes, variable table), so only such a caller lowers anew.  A
+                body's own recursive call reads the protocol it read on pass 2: read from the
+                run before, a recursive body lowers against another assumption and its
+                protocol need not settle.
   (O-Derived)   FREE PLACEMENT IS DERIVED, NOT DECIDED.  Free a local iff it owns its store
                 and does not transfer it out — once, at scope exit.  No per-site heuristic.
                 A VIEW owns nothing, so the derivation never frees one: a field hoisted out of a
