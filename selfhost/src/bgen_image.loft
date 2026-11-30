@@ -21,6 +21,7 @@ use bgen;
 pub struct Stream {
   pub code: vector<u8>,
   pub starts: vector<u32>,
+  pub const_texts: vector<u8>,
   pub why: text,
 }
 
@@ -115,7 +116,7 @@ fn coded(b: ir::Bundle, d: integer) -> boolean {
 pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
-  out = Stream { code: [], starts: [], why: "" };
+  out = Stream { code: [], starts: [], const_texts: [], why: "" };
   why: vector<text> = [""];
   // First the lengths, every call aimed at position zero.
   blank: vector<u32> = [];
@@ -124,10 +125,11 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts: vector<u32> = [];
   at = 0;
+  t1 = bgen::ConstTexts { mode: 1, next_rec: 101, bytes: [] };
   for d in 0..n {
     starts += [at & 4294967295];
     if coded(b, d) {
-      bytes = bgen::function(b, ops, d, blank, natives, why);
+      bytes = bgen::function_texts(b, ops, d, blank, natives, why, t1);
       if bytes == null {
         out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
         return out;
@@ -137,9 +139,10 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   }
   starts += [at & 4294967295];
   // Then the stream, every call aimed at its callee.
+  t2 = bgen::ConstTexts { mode: 2, next_rec: 101, bytes: [] };
   for d in 0..n {
     if coded(b, d) {
-      bytes = bgen::function(b, ops, d, starts, natives, why);
+      bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
       if bytes == null {
         out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
         return out;
@@ -148,7 +151,22 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
     }
   }
   out.starts = starts;
+  out.const_texts = t2.bytes;
   out
+}
+
+// Replace the run image's constant-store long-texts entry (`c.def < 0`) with `const_texts`.
+pub fn set_const_texts(img: ir::RunImage, const_texts: vector<u8>) {
+  kept: vector<ir::RunConst> = [];
+  for c in img.consts {
+    if c.def >= 0 {
+      kept += [c];
+    }
+  }
+  if len(const_texts) > 0 {
+    kept += [ir::RunConst { def: -1, rec: 0, pos: 0, bytes: const_texts }];
+  }
+  img.consts = kept;
 }
 
 // `ir_store::operand_layout`: the letter of one constant operand's bytes.

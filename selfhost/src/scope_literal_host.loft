@@ -61,7 +61,7 @@ fn disabled() -> boolean {
 }
 
 // port: literal_host.rs fn rewrite — every admitted literal of `d`.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function) -> ir::Node {
   if disabled() || !binds::is_loft_defined(d) {
     return code;
   }
@@ -69,25 +69,13 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   if o == null {
     return code;
   }
-  plans = admitted(b, code, f, o!);
+  named = if has_reference_fields(b) { ref_named_locals(b, orig_code, orig_vars) } else { [] };
+  plans = admitted(b, code, f, o!, named);
   out = code;
   for p in plans {
     out = apply(out, p, o!);
   }
   out
-}
-
-// The refusal of a body with an admitted literal where a stored reference may name its stores,
-// "" for none.
-pub fn refusal(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> text {
-  if disabled() || !binds::is_loft_defined(d) || !has_reference_fields(b) {
-    return "";
-  }
-  o = ops_of(b);
-  if o == null || len(admitted(b, code, f, o!)) == 0 {
-    return "";
-  }
-  "literal_host::rewrite: a literal built in a vector's store where a stored reference may name it (Function::is_ref_named, not in the image)"
 }
 
 // port: database/structures.rs fn has_reference_fields — some struct or variant declares a
@@ -168,7 +156,7 @@ fn top_list(code: ir::Node) -> vector<ir::Node>? {
 }
 
 // port: literal_host.rs fn admitted
-fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops) -> vector<Plan> {
+fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops, named: vector<integer>) -> vector<Plan> {
   plans: vector<Plan> = [];
   list = top_list(code);
   if list == null {
@@ -179,7 +167,7 @@ fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops) -> vector<Pl
     if c == null {
       continue;
     }
-    if check(b, f, code, list!, c!, o) != "" {
+    if check(b, f, code, list!, c!, o, named) != "" {
       continue;
     }
     dup = false;
@@ -321,9 +309,11 @@ fn count_frees(n: ir::Node, w: integer, o: Ops) -> integer {
   k
 }
 
-// port: literal_host.rs fn check — "" when admitted, else why not.  (`is_ref_named` is not in
-// the image: `refusal` covers it.)
-fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops) -> text {
+// port: literal_host.rs fn check — "" when admitted, else why not.
+fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops, ref_named: vector<integer>) -> text {
+  if scope_fn::has(ref_named, p.cur) || scope_fn::has(ref_named, p.src) || scope_fn::has(ref_named, p.owner) {
+    return "a stored reference is homed in the literal's or the vector's store";
+  }
   views = views_of(f, [p.src, p.owner]);
   for i in p.mv + 1..len(list) {
     for w in views {
@@ -562,4 +552,228 @@ fn distinct_frees(n: ir::Node, p: Plan, o: Ops) -> ir::Node {
     return m;
   }
   ir_pass_tree::with_children(m, [for c in kids { distinct_frees(c, p, o) }])
+}
+
+// port: stored_refs.rs `Walk::carry` (`Function::is_ref_named`): the non-argument locals whose
+// pre-scope dependency chain backs a record written into a user `reference<T>` field.
+fn ref_named_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  ref_named_walk(b, code, f, out);
+  out
+}
+
+fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  for c in scope_fn::children(u) {
+    ref_named_walk(b, c, f, out);
+  }
+  match u {
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpSetDbRef" && len(args) == 3 {
+        pos = ir_pass_tree::int_of(args[1]!);
+        if pos != null && is_user_ref_field(b, f, args[0]!, pos!) && ref_walk_root(b, args[0]!) >= 0 {
+          is_read = match scope_fn::unspan(args[2]!) {
+            NdCall { def_nr: gd } => b.data.definitions[gd]!.name == "OpGetDbRef",
+            _ => false
+          };
+          if !is_read {
+            add_home_chain(f, ref_value_home(b, f, args[2]!), out);
+          }
+        }
+      } else if !nm.starts_with("Op") && b.data.definitions[def_nr]!.def_type == 1 && len(args) >= 2 {
+        buf = ir_pass_tree::var_of(args[-1]!);
+        if buf != null && buf! < scope_fn::count(f) && scope_fn::name(f, buf!).starts_with("__ref_") {
+          for i in 0..len(args) - 1 {
+            if ref_links_param(b, def_nr, i, 0) {
+              add_home_chain(f, ref_value_home(b, f, args[i]!), out);
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn add_home_chain(f: ir::Function, home: integer, out: vector<integer>) {
+  if home < 0 || home >= scope_fn::count(f) {
+    return;
+  }
+  seen = [home];
+  i = 0;
+  while i < len(seen) {
+    cur = seen[i]!;
+    if scope_fn::is_argument(f, cur) {
+      return;
+    }
+    for d in scope_fn::deps(f, cur) {
+      if d >= 0 && d < scope_fn::count(f) && !scope_fn::has(seen, d) {
+        seen += [d];
+      }
+    }
+    i += 1;
+  }
+  for v in seen {
+    if !scope_fn::has(out, v) {
+      out += [v];
+    }
+  }
+}
+
+fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
+  u = scope_fn::unspan(val);
+  match u {
+    NdCall { def_nr, args } => if !b.data.definitions[def_nr]!.name.starts_with("Op") {
+      k = len(args) - 1;
+      while k >= 0 {
+        w = ir_pass_tree::var_of(args[k]!);
+        if w != null && w! < scope_fn::count(f) && scope_fn::name(f, w!).starts_with("__ref") {
+          return w!;
+        }
+        k -= 1;
+      }
+      return -1;
+    },
+    _ => {}
+  }
+  ref_walk_root(b, val)
+}
+
+fn ref_walk_root(b: ir::Bundle, place: ir::Node) -> integer {
+  cur = scope_fn::unspan(place);
+  while true {
+    match cur {
+      NdVar { n: v } => { return v; },
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) == 0 { return -1; }
+        cur = scope_fn::unspan(ops[-1]!);
+      },
+      NdInsert { items } => {
+        if len(items) == 0 { return -1; }
+        cur = scope_fn::unspan(items[-1]!);
+      },
+      NdCall { def_nr, args } => {
+        nm = b.data.definitions[def_nr]!.name;
+        if len(args) == 0 || !(nm == "OpGetField" || nm == "OpVectorRef" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpNewRecord" || nm == "OpGetRecord") {
+          return -1;
+        }
+        cur = scope_fn::unspan(args[0]!);
+      },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+fn ref_record_def(b: ir::Bundle, t: ir::TypeT) -> integer {
+  match scope_fn::base(t) {
+    TyReference { n: d } => b.data.definitions[d]!.known_type,
+    TyEnum { n: d, is_ref } => if is_ref { b.data.definitions[d]!.known_type } else { -1 },
+    _ => -1
+  }
+}
+
+fn ref_collection_content(b: ir::Bundle, kt: integer) -> integer {
+  if kt < 0 || kt >= len(b.types) {
+    return -1;
+  }
+  match b.types[kt]!.parts[0] ?? ir::PtBase {
+    PtVector { content } => content,
+    PtArray { content } => content,
+    PtSorted { content } => content,
+    PtOrdered { content } => content,
+    PtHash { content } => content,
+    PtIndex { content } => content,
+    PtRadix { content } => content,
+    _ => -1
+  }
+}
+
+fn ref_record_type(b: ir::Bundle, f: ir::Function, place: ir::Node) -> integer {
+  u = scope_fn::unspan(place);
+  match u {
+    NdVar { n: v } => ref_record_def(b, scope_fn::tp(f, v)),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { -1 } else { ref_record_type(b, f, ops[-1]!) }
+    },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpGetField" && len(args) > 2 {
+        return ir_pass_tree::int_of(args[2]!) ?? -1;
+      }
+      if (nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetVectorNullable") && len(args) > 0 {
+        v = ir_pass_tree::var_of(args[0]!);
+        if v != null {
+          return match scope_fn::base(scope_fn::tp(f, v!)) {
+            TyVector { inner } => ref_record_def(b, inner),
+            _ => -1
+          };
+        }
+        return ref_collection_content(b, ref_record_type(b, f, args[0]!));
+      }
+      if nm == "OpGetRecord" && len(args) > 1 {
+        return ref_collection_content(b, ir_pass_tree::int_of(args[1]!) ?? -1);
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn is_user_ref_field(b: ir::Bundle, f: ir::Function, holder: ir::Node, pos: integer) -> boolean {
+  kt = ref_record_type(b, f, holder);
+  if kt < 0 || kt >= len(b.types) || b.types[kt]!.name.starts_with("__") {
+    return false;
+  }
+  fields: vector<ir::DbField> = [];
+  match b.types[kt]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields: fs } => { fields = fs; },
+    PtEnumValue { fields: fs } => { fields = fs; },
+    _ => {}
+  }
+  for fl in fields {
+    if fl.position == pos && fl.target != 65535 {
+      c = b.types[fl.content];
+      if c != null && (c!.parts[0] ?? ir::PtBase) is PtDbRef {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer) -> boolean {
+  if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
+    return false;
+  }
+  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth)
+}
+
+fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpSetDbRef" && len(args) == 3 && ref_walk_root(b, args[2]!) == p {
+        return true;
+      }
+      if b.data.definitions[def_nr]!.def_type == 1 {
+        for i in 0..len(args) {
+          if is_var(args[i]!, p) && ref_links_param(b, def_nr, i, depth + 1) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if ref_stores_param(b, c, p, depth) {
+      return true;
+    }
+  }
+  false
 }

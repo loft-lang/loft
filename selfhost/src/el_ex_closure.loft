@@ -421,9 +421,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // A nullable record or vector is shared the same way: the pointer may be the null one.
         // (A keyed collection the same way: its store's pointer.)
         heap = record_type(e, ct) || el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
-        // A nullable plain scalar and a plain enum are captured as the value itself, as a dense
-        // scalar is (`closure_attr_type`).
-        scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || (el_types::base(ct) is TyText && !(ct is TyOptional));
+        // A nullable plain scalar, a plain enum, and a text (dense or nullable) are captured as
+        // the value itself (`closure_attr_type`).
+        scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText;
         // (loft#1869: a function-valued PARAMETER is captured as its definition number beside
         // its closure record, `<name>__clos` — whose lambda is a run-time fact, `__fn_record`.
         // A local's, whose lambda the bind may know, is not carried yet.)
@@ -653,11 +653,10 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   for c in caps {
     ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { closure_attr_type(e, c.tp) };
-    // A text capture's field keeps the borrows of the local it was captured from.
+    // A text capture's field keeps the borrows (and nullability) of the local it was captured from.
     if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::var(vars, c.name) >= 0 {
-      ft = el_types::base(el_vars::tp(vars, el_vars::var(vars, c.name)));
-      // (A `&text` capture's field is the text, copied: `s: text`.)
-      ft = match ft { TyRefVar { inner: fri } => el_types::base(fri), _ => ft };
+      raw_ft = el_vars::tp(vars, el_vars::var(vars, c.name));
+      ft = match raw_ft { TyRefVar { inner: fri } => fri, _ => raw_ft };
     }
     e.b.data.definitions[rd].attributes += [el::attribute(c.name, ft)];
     note_shared_vector(e, rd, c.name, c.tp);
@@ -824,7 +823,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });
     // A text field of the fresh record is set, not replaced (`OpSetText`).
-    wr = if rd_node == null { null } else if c.tp is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdVar { n: cv }]) } else { el_ex_place::place_write(e, rd_node!, ir::NdVar { n: cv }) };
+    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdVar { n: cv }]) } else { el_ex_place::place_write(e, rd_node!, ir::NdVar { n: cv }) };
     if wr == null || cv < 0 {
       el::refuse(e, "a lambda capture written into its closure record");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

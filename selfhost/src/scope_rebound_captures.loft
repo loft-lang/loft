@@ -1,0 +1,1055 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/scopes/rebound_captures.rs` transcribed (`@FR-L-CapKeep`, `@FR-L-CapOwn`,
+// `@FR-L-CapRebind`, loft#2357 / loft#2459): a closure built in a loop over a local the loop
+// re-assigns lets go of its captured store by store identity (`OpDistinctStore`) at each let-go
+// point (`release_rebound_captures` before `mark_borrowed_captures`, and
+// `detach_staying_record_backings` once borrow verdicts settle in the cascades).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_backings;
+use scope_capture_builds;
+use scope_capture_adoption;
+use scope_closure_keep;
+use ir_pass_tree;
+
+struct Slot {
+  record: integer,
+  off: integer
+}
+
+struct CapSlots {
+  c: integer,
+  ss: vector<Slot>
+}
+
+struct CapBackings {
+  c: integer,
+  bs: vector<integer>
+}
+
+struct OwnerSlot {
+  record: integer,
+  c: integer,
+  off: integer
+}
+
+struct SlotLocal {
+  s: Slot,
+  c: integer
+}
+
+struct HeldBacking {
+  bk: integer,
+  pairs: vector<SlotLocal>
+}
+
+struct BackingSlotLocal {
+  bk: integer,
+  s: Slot,
+  c: integer
+}
+
+struct KeptSlots {
+  x: integer,
+  ss: vector<Slot>
+}
+
+struct HolderPair {
+  w: integer,
+  h: integer
+}
+
+struct Rebound {
+  slots: vector<CapSlots>,
+  backings: vector<CapBackings>,
+  owners: vector<OwnerSlot>,
+  confined: vector<Slot>,
+  unbacked: vector<integer>,
+  op_database: integer,
+  op_get_field: integer,
+  op_set_dbref: integer,
+  op_get_dbref: integer,
+  op_is_null: integer,
+  op_store_live: integer,
+  op_distinct: integer,
+  op_null_sentinel: integer,
+  op_conv_bool_ref: integer,
+  op_free_ref: integer,
+  op_free_distinct: integer,
+  op_child_rec: integer
+}
+
+fn same_slot(a: Slot, b: Slot) -> boolean {
+  a.record == b.record && a.off == b.off
+}
+
+fn has_slot(ss: vector<Slot>, s: Slot) -> boolean {
+  for x in ss {
+    if same_slot(x, s) {
+      return true;
+    }
+  }
+  false
+}
+
+fn slots_for(list: vector<CapSlots>, c: integer) -> vector<Slot> {
+  for e in list {
+    if e.c == c {
+      return e.ss;
+    }
+  }
+  []
+}
+
+fn has_slot_key(list: vector<CapSlots>, c: integer) -> boolean {
+  for e in list {
+    if e.c == c {
+      return true;
+    }
+  }
+  false
+}
+
+fn add_cap_slot(list: vector<CapSlots>, c: integer, s: Slot) {
+  for i in 0..len(list) {
+    if list[i]!.c == c {
+      if !has_slot(list[i]!.ss, s) {
+        cur = list[i]!.ss;
+        cur += [s];
+        list[i] = CapSlots { c: c, ss: cur };
+      }
+      return;
+    }
+  }
+  list += [CapSlots { c: c, ss: [s] }];
+}
+
+fn backings_for(list: vector<CapBackings>, c: integer) -> vector<integer> {
+  for e in list {
+    if e.c == c {
+      return e.bs;
+    }
+  }
+  []
+}
+
+fn has_backing_key(list: vector<CapBackings>, c: integer) -> boolean {
+  for e in list {
+    if e.c == c && len(e.bs) > 0 {
+      return true;
+    }
+  }
+  false
+}
+
+fn add_cap_backing(list: vector<CapBackings>, c: integer, bk: integer) {
+  for i in 0..len(list) {
+    if list[i]!.c == c {
+      if !scope_fn::has(list[i]!.bs, bk) {
+        cur = list[i]!.bs;
+        cur += [bk];
+        list[i] = CapBackings { c: c, bs: cur };
+      }
+      return;
+    }
+  }
+  list += [CapBackings { c: c, bs: [bk] }];
+}
+
+fn put_owner(list: vector<OwnerSlot>, record: integer, c: integer, off: integer) {
+  for i in 0..len(list) {
+    if list[i]!.record == record && list[i]!.c == c {
+      list[i] = OwnerSlot { record: record, c: c, off: off };
+      return;
+    }
+  }
+  list += [OwnerSlot { record: record, c: c, off: off }];
+}
+
+fn owner_of(list: vector<OwnerSlot>, record: integer, c: integer) -> integer? {
+  for e in list {
+    if e.record == record && e.c == c {
+      return e.off;
+    }
+  }
+  null
+}
+
+// port: rebound_captures.rs fn assigned_outside_loops
+pub fn assigned_outside_loops(code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  assigned_outside_loops_walk(code, out);
+  out
+}
+
+fn assigned_outside_loops_walk(n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdLoop => { return; },
+    NdSet { var: v, inner } => {
+      if !scope_fn::has(out, v) {
+        out += [v];
+      }
+      assigned_outside_loops_walk(inner, out);
+      return;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    assigned_outside_loops_walk(ch, out);
+  }
+}
+
+// port: rebound_captures.rs fn built_backing
+fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> integer {
+  u = scope_fn::unspan(rhs);
+  match u {
+    NdCall { def_nr: d, args } => if d == get_field && len(args) > 0 {
+      return ir_pass_tree::var_of(args[0]!) ?? -1;
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        bk = ir_pass_tree::var_of(ops[-1]!);
+        if bk != null {
+          for op in ops {
+            match scope_fn::unspan(op) {
+              NdCall { def_nr: d, args } => if d == database && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == bk! {
+                return bk!;
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// port: rebound_captures.rs fn rebound_facts
+fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
+  rebound: vector<integer> = [];
+  scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, rebound);
+  if len(rebound) == 0 {
+    return null;
+  }
+  rb = Rebound {
+    slots: [],
+    backings: [],
+    owners: [],
+    confined: [],
+    unbacked: [],
+    op_database: ops.database,
+    op_get_field: ops.get_field,
+    op_set_dbref: ops.set_dbref,
+    op_get_dbref: ops.get_dbref,
+    op_is_null: ops.ref_is_null,
+    op_store_live: scope_fn::def_nr(b, "OpStoreLive"),
+    op_distinct: ops.distinct_store,
+    op_null_sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"),
+    op_conv_bool_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+    op_free_ref: ops.free_ref,
+    op_free_distinct: ops.free_if_distinct,
+    op_child_rec: scope_fn::def_nr(b, "OpChildRec")
+  };
+  rebound_walk(code, code, f, ops, rebound, rb);
+  confined_types = scope_closure_keep::pass_confined_records(b, f, code);
+  frame_locals = assigned_outside_loops(code);
+  rotate_filter = env_variable("LOFT_NO_ROTATED_CAPTURE_LEFT_TO_BUFFERS") == null;
+  caprebind_on = env_variable("LOFT_NO_CAPREBIND_MINT") == null;
+  kept_slots: vector<CapSlots> = [];
+  for entry in rb.slots {
+    c = entry.c;
+    keep = caprebind_on && scope_fn::has(frame_locals, c);
+    ss: vector<Slot> = [];
+    for s in entry.ss {
+      is_conf = match scope_fn::base(scope_fn::tp(f, s.record)) {
+        TyReference { n: rec } => scope_fn::has(confined_types, rec),
+        _ => false
+      };
+      if is_conf && keep && !has_slot(rb.confined, s) {
+        rb.confined += [s];
+      }
+      if !is_conf || keep {
+        ss += [s];
+      }
+    }
+    if rotate_filter && scope_capture_adoption::rotated_through_buffers(code, ops, c) {
+      continue;
+    }
+    if len(ss) > 0 && has_backing_key(rb.backings, c) {
+      kept_slots += [CapSlots { c: c, ss: ss }];
+    }
+  }
+  if len(kept_slots) == 0 {
+    return null;
+  }
+  rb.slots = kept_slots;
+  rb
+}
+
+fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, rebound: vector<integer>, rb: Rebound) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d == ops.set_dbref && len(args) > 2 {
+        w = ir_pass_tree::var_of(args[0]!);
+        off = ir_pass_tree::int_of(args[1]!);
+        x = ir_pass_tree::var_of(args[2]!);
+        if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
+          xname = scope_fn::name(f, x!);
+          if xname.starts_with("__own_") {
+            cap = xname[6..len(xname)];
+            for c in rebound {
+              if scope_fn::name(f, c) == cap {
+                put_owner(rb.owners, w!, c, off!);
+                break;
+              }
+            }
+          }
+          if scope_fn::has(rebound, x!) {
+            add_cap_slot(rb.slots, x!, Slot { record: w!, off: off! });
+          }
+        }
+      } else if d == ops.database && len(args) > 0 {
+        c = ir_pass_tree::var_of(args[0]!);
+        if c != null && scope_fn::has(rebound, c!) {
+          add_cap_backing(rb.backings, c!, c!);
+        }
+      }
+    },
+    NdSet { var: c, inner: rhs } => if scope_fn::has(rebound, c) {
+      bb = built_backing(rhs, ops.database, ops.get_field);
+      bk = bb;
+      backed = bb >= 0;
+      if !backed {
+        bk = if env_variable("LOFT_NO_CALL_BUFFER_REBIND_DETACH") == null && !scope_capture_adoption::rotated_through_buffers(root_code, ops, c) {
+          scope_backings::call_buffer_of(rhs, f)
+        } else {
+          -1
+        };
+      }
+      if bk >= 0 {
+        add_cap_backing(rb.backings, c, bk);
+      }
+      if !backed && !scope_fn::has(rb.unbacked, c) {
+        rb.unbacked += [c];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    rebound_walk(root_code, ch, f, ops, rebound, rb);
+  }
+}
+
+fn v_if(cond: ir::Node, t: ir::Node, f: ir::Node) -> ir::Node {
+  ir::NdIf { cond: cond, t: t, f: f }
+}
+
+fn record_live(record: integer, rb: Rebound) -> ir::Node {
+  v_if(
+    ir::NdCall { def_nr: rb.op_is_null, args: [ir::NdVar { n: record }] },
+    ir::NdBoolean { b: false },
+    ir::NdCall { def_nr: rb.op_store_live, args: [ir::NdVar { n: record }] }
+  )
+}
+
+fn slot_read(s: Slot, rb: Rebound) -> ir::Node {
+  ir::NdCall { def_nr: rb.op_get_dbref, args: [ir::NdVar { n: s.record }, ir::NdInt { n: s.off }] }
+}
+
+// port: rebound_captures.rs fn remint_of
+fn remint_of(op: ir::Node, database: integer, is_null: integer) -> integer {
+  u = scope_fn::unspan(op);
+  match u {
+    NdCall { def_nr: d, args } => if d == database && len(args) > 0 {
+      return ir_pass_tree::var_of(args[0]!) ?? -1;
+    },
+    NdIf { cond } => match scope_fn::unspan(cond) {
+      NdCall { def_nr: d, args } => if is_null >= 0 && d == is_null && len(args) > 0 {
+        return ir_pass_tree::var_of(args[0]!) ?? -1;
+      },
+      _ => {}
+    },
+    NdInsert { items } => if len(items) > 0 {
+      return remint_of(items[0]!, database, -1);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        return remint_of(ops[0]!, database, -1);
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// port: rebound_captures.rs fn detach_if_held
+fn detach_if_held(bk: integer, s: Slot, c: integer, rb: Rebound) -> ir::Node {
+  same = ir::NdCall { def_nr: rb.op_distinct, args: [ir::NdVar { n: bk }, slot_read(s, rb)] };
+  detach: ir::Node = ir::NdSet { var: bk, inner: ir::NdCall { def_nr: rb.op_null_sentinel, args: [] } };
+  own = owner_of(rb.owners, s.record, c);
+  if own != null {
+    take = ir::NdCall { def_nr: rb.op_set_dbref, args: [ir::NdVar { n: s.record }, ir::NdInt { n: own! }, slot_read(s, rb)] };
+    detach = ir::NdInsert { items: [take, detach] };
+  }
+  v_if(record_live(s.record, rb), v_if(same, ir::NdNull, detach), ir::NdNull)
+}
+
+// port: rebound_captures.rs fn detach_held_backing (let-go point 1)
+fn detach_held_backing(code: ir::Node, rb: Rebound) -> ir::Node {
+  held_by: vector<HeldBacking> = [];
+  for cb in rb.backings {
+    ss = slots_for(rb.slots, cb.c);
+    if len(ss) == 0 {
+      continue;
+    }
+    for bk in cb.bs {
+      idx = -1;
+      for h in held_by {
+        if h.bk == bk {
+          idx = h#index;
+          break;
+        }
+      }
+      if idx < 0 {
+        idx = len(held_by);
+        held_by += [HeldBacking { bk: bk, pairs: [] }];
+      }
+      pairs = held_by[idx]!.pairs;
+      for s in ss {
+        dup = false;
+        for p in pairs {
+          if same_slot(p.s, s) && p.c == cb.c {
+            dup = true;
+            break;
+          }
+        }
+        if !dup {
+          pairs += [SlotLocal { s: s, c: cb.c }];
+        }
+      }
+      held_by[idx] = HeldBacking { bk: bk, pairs: pairs };
+    }
+  }
+  if len(held_by) == 0 {
+    return code;
+  }
+  insert_in_loops_detach(code, false, rb, held_by)
+}
+
+fn insert_in_loops_detach(n: ir::Node, in_loop: boolean, rb: Rebound, held_by: vector<HeldBacking>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: insert_in_loops_detach(inner, in_loop, rb, held_by) },
+    _ => {}
+  }
+  inner = in_loop || (n is NdLoop);
+  m = n;
+  if inner {
+    match m {
+      NdBlock { block } => {
+        bl = block[0]!;
+        m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, expand_detach_ops(bl.operators, rb, held_by))] };
+      },
+      NdLoop { block } => {
+        bl = block[0]!;
+        m = ir::NdLoop { block: [ir_pass_tree::with_operators(bl, expand_detach_ops(bl.operators, rb, held_by))] };
+      },
+      _ => {}
+    }
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for ch in kids { insert_in_loops_detach(ch, inner, rb, held_by) }])
+}
+
+fn expand_detach_ops(ops: vector<ir::Node>, rb: Rebound, held_by: vector<HeldBacking>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    bk = remint_of(op, rb.op_database, rb.op_is_null);
+    if bk >= 0 {
+      for h in held_by {
+        if h.bk == bk {
+          for p in h.pairs {
+            out += [detach_if_held(bk, p.s, p.c, rb)];
+          }
+          break;
+        }
+      }
+    }
+    out += [op];
+  }
+  out
+}
+
+// port: rebound_captures.rs fn slots_written_by
+fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
+  u = scope_fn::unspan(op);
+  build: ir::Node? = null;
+  match u {
+    NdSet { inner: rhs } => match scope_fn::unspan(rhs) {
+      NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+        build = scope_fn::unspan(rhs);
+      },
+      _ => {}
+    },
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" {
+      build = u;
+    },
+    _ => {}
+  }
+  if build == null {
+    return [];
+  }
+  released: vector<integer> = [];
+  collect_released_offs(build!, rb, released);
+  out: vector<SlotLocal> = [];
+  collect_written_slots(build!, rb, released, out);
+  out
+}
+
+fn collect_released_offs(n: ir::Node, rb: Rebound, released: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == rb.op_free_distinct && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdCall { def_nr: g, args: gargs } => if g == rb.op_get_dbref && len(gargs) > 1 {
+          off = ir_pass_tree::int_of(gargs[1]!);
+          if off != null && !scope_fn::has(released, off!) {
+            released += [off!];
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_released_offs(ch, rb, released);
+  }
+}
+
+fn collect_written_slots(n: ir::Node, rb: Rebound, released: vector<integer>, out: vector<SlotLocal>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == rb.op_set_dbref && len(args) > 2 {
+      w = ir_pass_tree::var_of(args[0]!);
+      off = ir_pass_tree::int_of(args[1]!);
+      c = ir_pass_tree::var_of(args[2]!);
+      if w != null && off != null && c != null {
+        s = Slot { record: w!, off: off! };
+        if has_slot(slots_for(rb.slots, c!), s) && !scope_fn::has(released, off!) {
+          dup = false;
+          for p in out {
+            if same_slot(p.s, s) && p.c == c! {
+              dup = true;
+              break;
+            }
+          }
+          if !dup {
+            out += [SlotLocal { s: s, c: c! }];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_written_slots(ch, rb, released, out);
+  }
+}
+
+// port: rebound_captures.rs fn release_unless_named
+fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
+  old = slot_read(s, rb);
+  others: vector<ir::Node> = [ir::NdVar { n: c }];
+  for bk in backings_for(rb.backings, c) {
+    if bk != c {
+      others += [ir::NdVar { n: bk }];
+    }
+  }
+  test: ir::Node = ir::NdCall { def_nr: rb.op_free_ref, args: [old] };
+  k = len(others) - 1;
+  while k >= 0 {
+    test = v_if(ir::NdCall { def_nr: rb.op_distinct, args: [old, others[k]!] }, test, ir::NdNull);
+    k -= 1;
+  }
+  ss = slots_for(rb.slots, c);
+  j = len(ss) - 1;
+  while j >= 0 {
+    o = ss[j]!;
+    if !same_slot(o, s) {
+      same = v_if(
+        ir::NdCall { def_nr: rb.op_distinct, args: [old, slot_read(o, rb)] },
+        ir::NdBoolean { b: false },
+        ir::NdBoolean { b: true }
+      );
+      test = v_if(v_if(record_live(o.record, rb), same, ir::NdBoolean { b: false }), ir::NdNull, test);
+    }
+    j -= 1;
+  }
+  present = v_if(
+    ir::NdCall { def_nr: rb.op_conv_bool_ref, args: [old] },
+    ir::NdCall { def_nr: rb.op_store_live, args: [old] },
+    ir::NdBoolean { b: false }
+  );
+  v_if(record_live(s.record, rb), v_if(present, test, ir::NdNull), ir::NdNull)
+}
+
+// port: rebound_captures.rs fn release_on_rebuild (let-go point 2)
+fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: release_on_rebuild(inner, in_loop, rb) },
+    _ => {}
+  }
+  inner = in_loop || (n is NdLoop);
+  m = n;
+  if inner {
+    match m {
+      NdBlock { block } => {
+        bl = block[0]!;
+        m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(bl.operators, rb))] };
+      },
+      NdLoop { block } => {
+        bl = block[0]!;
+        m = ir::NdLoop { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(bl.operators, rb))] };
+      },
+      _ => {}
+    }
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for ch in kids { release_on_rebuild(ch, inner, rb) }])
+}
+
+fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    for p in slots_written_by(op, rb) {
+      out += [release_unless_named(p.s, p.c, rb)];
+    }
+    out += [op];
+  }
+  out
+}
+
+// port: rebound_captures.rs fn release_confined_at_end (let-go point 4)
+fn release_confined_at_end(code: ir::Node, rb: Rebound) -> ir::Node {
+  if len(rb.confined) == 0 {
+    return code;
+  }
+  wrap_outside_confined(code, rb)
+}
+
+fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb) },
+    NdLoop => return n,
+    _ => {}
+  }
+  m = n;
+  match m {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        wrapped: ir::Node? = null;
+        match scope_fn::unspan(op) {
+          NdCall { def_nr: d, args } => if d == rb.op_free_ref && len(args) > 0 {
+            w = ir_pass_tree::var_of(args[0]!);
+            if w != null {
+              extra: vector<ir::Node> = [];
+              for entry in rb.slots {
+                for s in entry.ss {
+                  if s.record == w! && has_slot(rb.confined, s) {
+                    extra += [release_unless_named(s, entry.c, rb)];
+                  }
+                }
+              }
+              if len(extra) > 0 {
+                extra += [op];
+                wrapped = ir::NdInsert { items: extra };
+              }
+            }
+          },
+          _ => {}
+        }
+        ops += [wrapped ?? op];
+      }
+      m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb) }])
+}
+
+// port: rebound_captures.rs fn leaving_records
+fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {
+  holders: vector<HolderPair> = [];
+  returned: vector<integer> = [];
+  leaving_walk(code, f, rb, holders, returned);
+  out: vector<integer> = [];
+  for p in holders {
+    if scope_fn::has(returned, p.h) && !scope_fn::has(out, p.w) {
+      out += [p.w];
+    }
+  }
+  out
+}
+
+fn put_holder(holders: vector<HolderPair>, w: integer, h: integer) {
+  for i in 0..len(holders) {
+    if holders[i]!.w == w {
+      holders[i] = HolderPair { w: w, h: h };
+      return;
+    }
+  }
+  holders += [HolderPair { w: w, h: h }];
+}
+
+fn leaving_walk(n: ir::Node, f: ir::Function, rb: Rebound, holders: vector<HolderPair>, returned: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: w, inner: rhs } => if scope_fn::name(f, w).starts_with("___clos_") {
+      match scope_fn::unspan(rhs) {
+        NdCall { def_nr: d, args } => if d == rb.op_child_rec && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: g, args: gargs } => if g == rb.op_get_field && len(gargs) > 0 {
+              h = ir_pass_tree::var_of(gargs[0]!);
+              if h != null {
+                put_holder(holders, w, h!);
+              }
+            },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    } else {
+      leaving_fnref_walk(rhs, f, w, holders);
+    },
+    NdReturn { inner } => {
+      x = ir_pass_tree::var_of(inner);
+      if x != null && !scope_fn::has(returned, x!) {
+        returned += [x!];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    leaving_walk(ch, f, rb, holders, returned);
+  }
+}
+
+fn leaving_fnref_walk(n: ir::Node, f: ir::Function, g: integer, holders: vector<HolderPair>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdFnRef { var: w } => if w >= 0 && w != 65535 && w < scope_fn::count(f) && scope_fn::name(f, w).starts_with("___clos_") {
+      put_holder(holders, w, g);
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    leaving_fnref_walk(ch, f, g, holders);
+  }
+}
+
+// port: rebound_captures.rs fn released_local
+fn released_local(op: ir::Node, rb: Rebound) -> integer {
+  u = scope_fn::unspan(op);
+  match u {
+    NdCall { def_nr: d, args } => if (d == rb.op_free_ref || d == rb.op_free_distinct) && len(args) > 0 {
+      return ir_pass_tree::var_of(args[0]!) ?? -1;
+    },
+    NdIf { t, f: e } => if scope_fn::unspan(t) is NdNull {
+      return released_local(e, rb);
+    },
+    _ => {}
+  }
+  -1
+}
+
+// port: rebound_captures.rs fn keep_leaving_captures (let-go point 3)
+fn keep_leaving_captures(code: ir::Node, rb: Rebound, leaving: vector<integer>) -> ir::Node {
+  kept_by: vector<KeptSlots> = [];
+  for entry in rb.slots {
+    leave = [for s in entry.ss if scope_fn::has(leaving, s.record) { s }];
+    if len(leave) == 0 {
+      continue;
+    }
+    names: vector<integer> = [entry.c];
+    for bk in backings_for(rb.backings, entry.c) {
+      names += [bk];
+    }
+    for x in names {
+      idx = -1;
+      for k in kept_by {
+        if k.x == x {
+          idx = k#index;
+          break;
+        }
+      }
+      if idx < 0 {
+        idx = len(kept_by);
+        kept_by += [KeptSlots { x: x, ss: [] }];
+      }
+      cur = kept_by[idx]!.ss;
+      for s in leave {
+        if !has_slot(cur, s) {
+          cur += [s];
+        }
+      }
+      kept_by[idx] = KeptSlots { x: x, ss: cur };
+    }
+  }
+  if len(kept_by) == 0 {
+    return code;
+  }
+  stand_down = env_variable("LOFT_NO_BACKED_CAPTURE_STAND_DOWN") == null;
+  wrap_outside_leaving(code, rb, kept_by, stand_down)
+}
+
+fn wrap_outside_leaving(n: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_down: boolean) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_leaving(inner, rb, kept_by, stand_down) },
+    NdLoop => return n,
+    _ => {}
+  }
+  m = n;
+  match m {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        ops += [wrap_leaving_op(op, rb, kept_by, stand_down) ?? op];
+      }
+      m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_leaving(ch, rb, kept_by, stand_down) }])
+}
+
+fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_down: boolean) -> ir::Node? {
+  x = released_local(op, rb);
+  if x < 0 {
+    return null;
+  }
+  ss: vector<Slot>? = null;
+  for k in kept_by {
+    if k.x == x {
+      ss = k.ss;
+      break;
+    }
+  }
+  if ss == null {
+    return null;
+  }
+  bs = backings_for(rb.backings, x);
+  if stand_down && has_slot_key(rb.slots, x) && !scope_fn::has(rb.unbacked, x) && len(bs) > 0 && !scope_fn::has(bs, x) {
+    return ir::NdNull;
+  }
+  release: ir::Node = match scope_fn::unspan(op) {
+    NdIf => ir::NdCall { def_nr: rb.op_free_ref, args: [ir::NdVar { n: x }] },
+    _ => op
+  };
+  j = len(ss!) - 1;
+  while j >= 0 {
+    s = ss![j]!;
+    same = v_if(
+      ir::NdCall { def_nr: rb.op_distinct, args: [ir::NdVar { n: x }, slot_read(s, rb)] },
+      ir::NdBoolean { b: false },
+      ir::NdBoolean { b: true }
+    );
+    release = v_if(v_if(record_live(s.record, rb), same, ir::NdBoolean { b: false }), ir::NdNull, release);
+    j -= 1;
+  }
+  release
+}
+
+// port: rebound_captures.rs fn cascade_frees_slot
+fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, s: Slot, rb: Rebound) -> boolean {
+  rec = match scope_fn::base(scope_fn::tp(f, s.record)) {
+    TyReference { n: d } => d,
+    _ => -1
+  };
+  if rec < 0 || rec >= len(b.data.definitions) {
+    return false;
+  }
+  nm = b.data.definitions[rec]!.name;
+  drop = scope_fn::def_nr(b, "t_{len(nm)}{nm}_OpDropAll");
+  if drop < 0 || len(b.data.definitions[drop]!.code) == 0 {
+    return false;
+  }
+  cascade_frees_walk(b.data.definitions[drop]!.code[0]!, s.off, rb)
+}
+
+fn cascade_frees_walk(n: ir::Node, off: integer, rb: Rebound) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: op, args } => if op == rb.op_free_ref && len(args) == 1 {
+      match scope_fn::unspan(args[0]!) {
+        NdCall { def_nr: g, args: bargs } => if g == rb.op_get_dbref && len(bargs) == 2 && (ir_pass_tree::int_of(bargs[1]!) ?? -1) == off {
+          return true;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if cascade_frees_walk(ch, off, rb) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: rebound_captures.rs fn detach_backings_at_loop_exit (let-go point 5)
+fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leaving: vector<integer>, f: ir::Function) -> ir::Node {
+  held: vector<BackingSlotLocal> = [];
+  for entry in rb.slots {
+    for s in entry.ss {
+      if scope_fn::has(leaving, s.record) || has_slot(rb.confined, s) || !cascade_frees_slot(b, f, s, rb) {
+        continue;
+      }
+      for bk in backings_for(rb.backings, entry.c) {
+        if bk == entry.c {
+          continue;
+        }
+        dup = false;
+        for h in held {
+          if h.bk == bk && same_slot(h.s, s) && h.c == entry.c {
+            dup = true;
+            break;
+          }
+        }
+        if !dup {
+          held += [BackingSlotLocal { bk: bk, s: s, c: entry.c }];
+        }
+      }
+    }
+  }
+  if len(held) == 0 {
+    return code;
+  }
+  after_outer_loops(code, rb, held)
+}
+
+fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: after_outer_loops(inner, rb, held) },
+    NdLoop => return n,
+    _ => {}
+  }
+  m = n;
+  match m {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        ops += [op];
+        if scope_fn::unspan(op) is NdLoop {
+          for h in held {
+            if loop_builds_slot(op, h.s, rb.op_set_dbref) {
+              ops += [detach_if_held(h.bk, h.s, h.c, rb)];
+            }
+          }
+        }
+      }
+      m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(m);
+  if len(kids) == 0 {
+    return m;
+  }
+  ir_pass_tree::with_children(m, [for ch in kids { after_outer_loops(ch, rb, held) }])
+}
+
+fn loop_builds_slot(n: ir::Node, s: Slot, set_dbref: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 1 && (ir_pass_tree::var_of(args[0]!) ?? -1) == s.record && (ir_pass_tree::int_of(args[1]!) ?? -1) == s.off {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if loop_builds_slot(ch, s, set_dbref) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: rebound_captures.rs fn release_rebound_captures
+pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+  if env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
+    return;
+  }
+  for d in b.data.definitions {
+    i = d#index;
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+      continue;
+    }
+    facts = rebound_facts(b, d.code[0]!, d.variables, ops);
+    if facts == null {
+      continue;
+    }
+    rb = facts!;
+    code = d.code[0]!;
+    code = detach_held_backing(code, rb);
+    code = release_on_rebuild(code, false, rb);
+    code = release_confined_at_end(code, rb);
+    leaving = leaving_records(code, d.variables, rb);
+    if len(leaving) > 0 {
+      code = keep_leaving_captures(code, rb, leaving);
+    }
+    b.data.definitions[i].code = [code];
+  }
+}
+
+// port: rebound_captures.rs fn detach_staying_record_backings
+pub fn detach_staying_record_backings(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+  if env_variable("LOFT_NO_STAYING_RECORD_TAKES_BACKING") != null || env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
+    return;
+  }
+  for d in b.data.definitions {
+    i = d#index;
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+      continue;
+    }
+    facts = rebound_facts(b, d.code[0]!, d.variables, ops);
+    if facts == null {
+      continue;
+    }
+    rb = facts!;
+    code = d.code[0]!;
+    leaving = leaving_records(code, d.variables, rb);
+    code = detach_backings_at_loop_exit(b, code, rb, leaving, d.variables);
+    b.data.definitions[i].code = [code];
+  }
+}

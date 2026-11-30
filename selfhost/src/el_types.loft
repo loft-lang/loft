@@ -27,6 +27,20 @@ pub fn unrewritten(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
+pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
+  cur = t;
+  while true {
+    b = base(cur);
+    match b {
+      TyRefVar { inner } => { cur = inner; },
+      TyRewritten { inner } => { cur = inner; },
+      _ => { return b; }
+    }
+  }
+  cur
+}
+
 // `Type::has_unknown`: an unresolved stub anywhere in the type — under a `?`, a link, a tuple
 // member or a vector's element — not the top alone as `is_unknown` asks.
 pub fn has_unknown(t: ir::TypeT) -> boolean {
@@ -1287,13 +1301,13 @@ pub fn tuple_def_of(e: el::El, elems: vector<ir::TypeT>) -> integer {
   el::def_nr(e, tuple_name(e, elems))
 }
 
-// An iterator element this port carries: a plain scalar (no narrow width), a text, a record, or
-// a tuple of plain scalars and texts.
+// An iterator element this port carries: a plain scalar (no narrow width), a text, a record, a
+// vector, or a tuple of plain scalars, texts and records.
 pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
       for m in elems {
-        if tuple_member(m) == "" {
+        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) {
           return false;
         }
       }
@@ -1301,6 +1315,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     },
     TyText { dep: _ } => true,
     TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
     // A struct enum's value is a record as any other: the yielded element is its `DbRef`.
     TyEnum { n: _, is_ref } => is_ref,
     TyInteger { spec: _ } => true,

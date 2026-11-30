@@ -2414,11 +2414,30 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(el_ir::cl(e, "OpCoroutineExhausted", [list[0]]), ir::TyBoolean);
     }
     ops = el_ex_loop::next_operands(step);
-    // A tuple's advance is followed by the generator's own state (Rust's `next_tuple` block,
-    // an exhausted advance answering a tuple of nulls): not carried.
-    if len(ops) == 0 || step is TyTuple {
+    if len(ops) == 0 {
       el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if step is TyTuple {
+      members = match el_types::base(step) { TyTuple { elems } => elems, _ => [] };
+      nulls: vector<ir::Node> = [];
+      for m in members {
+        mn = el_convert::null_of(e, el_types::base(m));
+        if mn == null {
+          el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        nulls += [mn!];
+      }
+      handle = el_vars::create_unique(vars, "next_gen", types[0]);
+      el_vars::set_defined(vars, handle);
+      el_vars::set_skip_free(vars, handle, "next_tuple");
+      got = el_vars::create_unique(vars, "next_val", step);
+      el_vars::set_defined(vars, got);
+      el_vars::set_skip_free(vars, got, "next_tuple");
+      done = el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: handle }]);
+      adv = el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: handle }] + ops);
+      return ex(el_ir::v_block([el_ir::v_set(handle, list[0]), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
     }
     return ex(el_ir::cl(e, "OpCoroutineNext", [list[0]] + ops), step);
   }

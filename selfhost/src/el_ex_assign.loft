@@ -1782,25 +1782,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
               rhs_val = rename_reads(rhs_val, tvar, snap);
             }
             // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
-            if mt is TyText {
-              rhs_val = el_ex_tuple::text_member_owned_copy(e, vars, ex(rhs_val, mt)).code;
-            }
-            rhs_val = el_convert::guard_range(e, rhs_val, mt, tx.tp, false);
-            match el_ir::unspan(rhs_val) {
-              NdBlock { block: cbl } => {
-                if cbl[0].name == "tuple_member_copy" && (el_types::base(cbl[0].result[0] ?? ir::TyVoid) is TyText) && len(cbl[0].operators) == 2 {
-                  match cbl[0].operators[1]! {
-                    NdVar { n: cw } => {
-                      pre_ops += [cbl[0].operators[0]!];
-                      rhs_val = ir::NdVar { n: cw };
-                    },
-                    _ => {}
-                  }
-                }
-              },
-              _ => {}
-            }
-            put = ir::NdTuplePut { var: tvar, idx: tix, inner: rhs_val };
+            put_val = if mt is TyText {
+              el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)
+            } else {
+              el_convert::guard_range(e, rhs_val, mt, tx.tp, false)
+            };
+            put = ir::NdTuplePut { var: tvar, idx: tix, inner: put_val };
             if len(pre_ops) == 0 {
               return ex(put, ir::TyVoid);
             }
@@ -2312,18 +2299,17 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  // A whole VECTOR written to a `&`-bound vector local (`pe = w`): written through, as Rust's
-  // `&`-vector replacement — a variable owning its store (no deps) appended straight after the
-  // clear; anything else staged first in a `_refvec_rhs_N` of its own (the clear runs before
-  // the copy, so a source that reads the link must not be read after it).  The link's type takes
-  // the source's borrow (`["w"]`).
-  if vec_link && !declaring && !(e.p.nodes[rhs!] is SVecLit) && !(match e.p.nodes[rhs!] { SUnary { op: ro } => ro == "&", _ => false }) {
+  // A whole VECTOR written to a `&` parameter or `&`-bound vector local (`pe = w`): written
+  // through, as Rust's `&`-vector replacement — a variable owning its store (no deps) appended
+  // straight after the clear; anything else staged first in a `_refvec_rhs_N` of its own (the
+  // clear runs before the copy, so a source that reads the link must not be read after it).
+  if (link && linked_vec || vec_link) && !declaring && !(e.p.nodes[rhs!] is SVecLit) && !(match e.p.nodes[rhs!] { SUnary { op: ro } => ro == "&", _ => false }) {
     x = expression(e, vars, rhs!);
     if el_types::base(x.tp) is TyVector {
-      vt0 = el_types::base(el_vars::tp(vars, v));
+      vt0 = match el_vars::tp(vars, v) { TyRefVar { inner: rvi } => el_types::base(rvi), _ => el_types::base(el_vars::tp(vars, v)) };
       vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };
-      if src >= 0 {
+      if vec_link && src >= 0 {
         snt = el_types::with_deps(el_types::without_deps(vt0), [src]);
         el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: snt } } else { snt });
       }
@@ -2361,6 +2347,43 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if fx.tp is TyFunction {
       return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, fx.code) }, ir::TyVoid);
     }
+  }
+  // port: expressions.rs assign_refvar_keyed (loft#1836, `@FR-B-Ref-Write`): a keyed literal,
+  // place or variable written through a `&` parameter is materialised into a skip-free work ref
+  // (`OpReplaceKeyed`), so the caller owns a store of its own; `null` writes the null sentinel.
+  linked_keyed = match el_vars::tp(vars, v) { TyRefVar { inner: kli } => keyed_kind(el_types::base(kli)), _ => false };
+  if link && linked_keyed && !declaring {
+    kinner = match el_vars::tp(vars, v) { TyRefVar { inner: kli2 } => kli2, _ => ir::TyVoid };
+    dep_free = el_types::without_deps(el_types::base(kinner));
+    vars.expect_node = rhs!;
+    vars.expect = dep_free;
+    kx = expression(e, vars, rhs!);
+    vars.expect_node = -1;
+    vars.expect = ir::TyVoid;
+    kview = el_ir::unspan(kx.code);
+    keyed_lit = (e.first_pass && e.p.nodes[rhs!] is SVecLit) || match kview { NdBlock { block: kbl } => len(kbl[0].operators) > 0 && match el_ir::unspan(kbl[0].operators[-1]!) { NdVar { n: kacc } => starts_with(el_vars::name_of(vars, kacc), "__kvb_"), _ => false }, _ => false };
+    kbare = match kview { NdVar { n: krv } => krv != v, _ => false };
+    if vars.vars[v].argument && (keyed_lit || amp_rhs_is_place(e, kview) || kbare) {
+      kw = el_vars::work_ref(vars, dep_free);
+      el_vars::set_skip_free(vars, kw, "assign_refvar_keyed");
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kkt = el_schema::keyed_type(e, dep_free);
+      if kkt < 0 {
+        el::refuse(e, "a keyed collection written through a `&` link with no known type");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kcopy = el_ir::v_block([
+        el_ir::v_set(kw, ir::NdNull),
+        el_ir::cl(e, "OpDatabase", [ir::NdVar { n: kw }, ir::NdInt { n: kkt }]),
+        el_ir::cl(e, "OpReplaceKeyed", [kx.code, ir::NdVar { n: kw }, ir::NdInt { n: kkt }]),
+        ir::NdVar { n: kw }
+      ], el_types::with_deps(dep_free, [kw]), "materialized_amp_keyed");
+      return ex(link_param_rebind(e, vars, v, el_ir::v_set(v, kcopy)), ir::TyVoid);
+    }
+    kwv = if kx.tp is TyNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { kx.code };
+    return ex(if e.first_pass { ir::NdNull } else { link_param_rebind(e, vars, v, el_ir::v_set(v, kwv)) }, ir::TyVoid);
   }
   if link && !el_ex_link::scalar_link(vars, v) && !declaring {
     el::refuse(e, "a whole value written through a `&` link");
@@ -2928,6 +2951,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
     },
     _ => {}
+  }
+  if el_vars::tp(vars, v) == ir::TyRefVar { inner: ir::TyText { dep: [] } } && x.tp is TyNull && len([for ntb in e.nullable_text_bufs if ntb.d == e.context && ntb.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
+    x = ex(if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpConvTextFromNull", []) }, ir::TyOptional { inner: ir::TyText { dep: [] } });
   }
   promoted_text = el_vars::tp(vars, v) == ir::TyRefVar { inner: ir::TyText { dep: [] } } && el_types::base(x.tp) is TyText;
   // A value stored into a link to a scalar writes the place it names (`link = 7`); a `&`
