@@ -3592,6 +3592,25 @@ pub fn pass_end_owner_give_back() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_OWNER_GIVE_BACK"))
 }
 
+/// `LOFT_NO_KEPT_RECORD_HANDOVER=1` — a record a fn-ref keeps from an earlier pass keeps the
+/// store its OWNER slot adopted when that fn-ref is rebound to the newer record viewing the same
+/// store (`closure_keep_rebind`): the displaced record's cascade frees what the new one goes on
+/// reading (`@FR-L-CapKeep`, a closure stashed on two passes with no rebind between).
+#[must_use]
+pub fn kept_record_handover() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_RECORD_HANDOVER"))
+}
+
+/// `LOFT_NO_KEPT_CAPTURE_WITNESS=1` — a local captured by a closure record that a fn-ref can
+/// keep from one loop pass to the next, and never rebound, keeps the capture slot as its owner:
+/// two records kept at once then both own one store and each frees it (`@FR-L-CapKeep`).
+#[must_use]
+pub fn kept_capture_witness() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
+}
+
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
 /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
 /// frame's arm release free the same store.
