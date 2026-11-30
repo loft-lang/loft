@@ -19,6 +19,7 @@ use scope_free_vars;
 use scope_drops;
 use scope_handoff;
 use scope_backings;
+use scope_closure_keep;
 use binds;
 
 // port: convert.rs fn convert
@@ -26,8 +27,17 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
   ls: vector<ir::Node> = [];
   at_end: vector<ir::Node> = [];
   s.fnref_depth += 1;
-  // `closure_keep.gated`: the phase refuses a frame the closure-keep pass gates, so the
-  // holders' null-inits are never owed here.
+  if s.fnref_depth == 1 && s.closure_keep.gated {
+    holders = [for h in s.closure_keep.holders { h }];
+    for h in holders {
+      if scope_scan::in_scope(s, h) {
+        continue;
+      }
+      scope_scan::register_binding(s, h, f);
+      ls += [scope_fn::v_set(h, ir::NdNull)];
+      scope_scan::set_add(s.fnref_bound, s.fnref_depth * 65536 + h);
+    }
+  }
   ops = bl.operators;
   void_block = (bl.result[0] ?? ir::TyVoid) is TyVoid;
   for v in ops {
@@ -56,8 +66,21 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     // the record it displaces before, its release after.
     rebuilt = scope_drops::in_place_rebuild(s, b, v, f);
     rebind_release = scope_drops::vector_rebind_release(s, b, v, f);
-    // `vector_call_rebind`, `closure_keep_rebind` (gated frames, refused by the phase), then
-    // `fnref_call_rebind`.
+    keep_detach: vector<ir::Node> = [];
+    if s.closure_keep.gated && len(s.loops) > 0 {
+      keep_detach = scope_closure_keep::closure_keep_backing(s, v, f, []);
+      keep_detach += scope_closure_keep::closure_keep_detach(s, v, f, []);
+      if len(keep_detach) > 0 && len(s.closure_keep.links) > 0 {
+        kl = scope_closure_keep::closure_keep_links(s, f);
+        keep_detach = scope_closure_keep::closure_keep_backing(s, v, f, kl.temps);
+        keep_detach += scope_closure_keep::closure_keep_detach(s, v, f, kl.temps);
+        wrapped: vector<ir::Node> = [];
+        wrapped += kl.pre;
+        wrapped += keep_detach;
+        wrapped += kl.post;
+        keep_detach = wrapped;
+      }
+    }
     rebind_pre: vector<ir::Node> = [];
     rebind_post: vector<ir::Node> = [];
     call_rebind = scope_drops::vector_call_rebind(s, b, v, f);
@@ -65,7 +88,13 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       rebind_pre = call_rebind.pre;
       rebind_post = call_rebind.post;
     } else {
-      fnref_call_rebind(s, b, v, f, rebind_pre, rebind_post);
+      keep_rb = scope_closure_keep::closure_keep_rebind(s, v, f);
+      if keep_rb.some {
+        rebind_pre = keep_rb.pre;
+        rebind_post = keep_rb.post;
+      } else {
+        fnref_call_rebind(s, b, v, f, rebind_pre, rebind_post);
+      }
     }
     promoted_refill = scope_drops::promoted_vector_refill(s, b, v, f);
     // A literal's `Set` heads the statements that fill its new backing, so its release waits for
@@ -74,13 +103,37 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       NdSet { inner } => scope_backings::literal_backing_of(inner, f, s.ops.get_field) >= 0,
       _ => false
     };
+    adopted_detach = scope_closure_keep::adopted_backing_detach(s, b, v, f);
     match scope_fn::unspan(v) {
       NdSet { var: ov } => if scope_fn::base(scope_fn::tp(f, ov)) is TyFunction {
         scope_scan::set_add(s.fnref_bound, s.fnref_depth * 65536 + scope_scan::mapped(s, ov));
       },
       _ => {}
     }
+    outer_target = s.keep_build_target;
+    match scope_fn::unspan(v) {
+      NdSet { var: tv, inner } => match scope_fn::unspan(inner) {
+        NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+          s.keep_build_target = scope_scan::mapped(s, tv);
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+    outer_fkeep = s.pending_fkeep;
+    s.pending_fkeep = -1;
+    if len(rebind_pre) > 0 {
+      match rebind_pre[0]! {
+        NdSet { var: fk } => if scope_fn::name(f, fk).starts_with("__fkeep_") {
+          s.pending_fkeep = fk;
+        },
+        _ => {}
+      }
+    }
     sv = scope_scan::scan(s, b, v, f);
+    s.pending_fkeep = outer_fkeep;
+    s.keep_build_target = outer_target;
+    ls += keep_detach;
     ls += rebuilt.pre;
     ls += rebind_pre;
     ls += promoted_refill.pre;
@@ -119,6 +172,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       ls += rebind_release;
       ls += rebind_post;
     }
+    ls += adopted_detach;
     // loft#1331 — detach an accumulator this statement repointed.
     if (void_block || i + 1 < len(ops)) {
       acc = repointed_literal_accumulator(v, f);
@@ -216,7 +270,9 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     }
   }
   ls += scope_free_vars::free_vars(s, b, is_return, expr, f, result, s.scope);
-  // `closure_keep_pass_end`: no closure record reaches here (the phase refuses them).
+  if !is_return {
+    ls += scope_closure_keep::closure_keep_pass_end(s, b, bl, f);
+  }
   open_bound = [for e in s.fnref_bound if e / 65536 != s.fnref_depth { e }];
   s.fnref_bound = open_bound;
   s.fnref_depth -= 1;
@@ -225,19 +281,14 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
 
 // Is fn-ref local `v` bound in an open `convert` (`fnref_bound.iter().any(|b| b.contains(&v))`)?
 pub fn fnref_bound(s: scope_scan::Scopes, v: integer) -> boolean {
-  for e in s.fnref_bound {
-    if e % 65536 == v {
-      return true;
-    }
-  }
-  false
+  scope_scan::is_fnref_bound(s, v)
 }
 
 // port: closure_keep.rs fn fnref_call_rebind — `@FR-L-CapOwn` at a REBIND of a fn-ref local that
 // may hold a call's closure (loft#1609, loft#2155): the displaced value is copied aside before the
 // statement and released after it, unless it shares its closure with the new value.  Fills
 // `pre` and `post`; leaves both empty where it is not such a rebind.
-fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
+fn fnref_call_rebind(s: scope_scan::Scopes, _b: ir::Bundle, stmt: ir::Node, f: ir::Function, pre: vector<ir::Node>, post: vector<ir::Node>) {
   ov = match scope_fn::unspan(stmt) { NdSet { var } => var, _ => -1 };
   if ov < 0 {
     return;
@@ -267,21 +318,22 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
       return;
     }
   }
-  if len(frame_records) > 0 {
-    // `closure_keep_unless_shared` over the frame's records: a closure record is refused by the
-    // phase, so this is never reached on a frame the pass carries.
-    scope_scan::refuse(s, "closure_keep::fnref_call_rebind: a fn-ref rebound beside a closure record");
-    return;
-  }
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__fdisp_{s.lift_counter}", scope_fn::tp(f, v));
   scope_scan::set_scope_of(s, tmp, s.scope);
   pre += [scope_fn::v_set(tmp, ir::NdVar { n: v })];
   post += [ir::NdCall { def_nr: s.ops.fn_ref_detach_shared, args: [ir::NdVar { n: tmp }, ir::NdVar { n: v }] }];
+  release: vector<ir::Node> = [];
   if s.ops.any_closure_drop {
-    post += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: tmp }] }];
+    release += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: tmp }] }];
   }
-  post += [scope_drops::free_ref(s, tmp)];
+  release += [scope_drops::free_ref(s, tmp)];
+  if len(frame_records) == 0 {
+    post += release;
+  } else {
+    closure = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: tmp }] };
+    post += [scope_closure_keep::closure_keep_unless_shared(s, closure, [], frame_records, ir::NdInsert { items: release }, ir::NdNull)];
+  }
   post += [scope_fn::v_set(tmp, ir::NdNull)];
 }
 

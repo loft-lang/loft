@@ -228,6 +228,9 @@ pub struct Scopes {
   // `depth * 65536 + v`, `fnref_depth` the number of open `convert`s.
   pub fnref_bound: vector<integer>,
   pub fnref_depth: integer,
+  pub keep_build_target: integer,
+  pub pending_fkeep: integer,
+  pub view_rebind: vector<integer>,
   // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`), and
   // the entry witness of a promoted buffer (`entry_buf`, `entry_w`); -1 for none.
   pub rbuf_buf: integer,
@@ -463,6 +466,16 @@ pub fn list_add(m: vector<VarList>, v: integer, x: integer) {
 pub fn list_has_key(m: vector<VarList>, v: integer) -> boolean {
   for e in m {
     if e.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+// Is fn-ref local `v` bound in an open `convert` (`fnref_bound.iter().any(|b| b.contains(&v))`)?
+pub fn is_fnref_bound(s: Scopes, v: integer) -> boolean {
+  for e in s.fnref_bound {
+    if e % 65536 == v {
       return true;
     }
   }
