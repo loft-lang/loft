@@ -4,16 +4,15 @@
 // @PLN91 — `src/pure_reuse.rs` `rewrite_program` transcribed (`@FR-R-PureReuse`): a call of an
 // effect-free function made twice on the same arguments, with nothing between that could change
 // what it reads, is made once and its value read twice.  Run by `scope_check::check` on the
-// parser's bodies before the loop, as `scopes::check` runs it.  With it `shared_call.rs`'s
-// `total` and `sharing_of`, which say where a site is; the two parts that would add to the
-// program are refused by name where Rust takes them: a sharing wrapper's VARIANT (a new
-// definition) and a vector handed into a total call's buffer (`shared_call::hand_in`).
+// parser's bodies before the loop, as `scopes::check` runs it, together with `shared_call.rs`
+// (`total`, `sharing_of`, `variant`, `hand_in`).
 
 use ir;
 use scope_fn;
 use scope_pure;
 use binds;
 use ir_pass_tree;
+use ir_fill_loop;
 
 // One call the pass can reuse: the effect-free function and its argument variables.
 pub struct Key {
@@ -900,23 +899,512 @@ fn apart(key: Key, vars: ir::Function) -> boolean {
   true
 }
 
-// A variant site of `key` in `n`: the refused shared-call clause.
-fn has_variant_site(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> boolean {
-  st = site_of(b, n, r);
-  if st != null && st!.kind == SITE_VARIANT && same_key(st!.key, key) {
-    return true;
-  }
-  for c in scope_fn::children(n) {
-    if has_variant_site(b, c, key, r) {
-      return true;
-    }
-  }
-  false
+// Cached `(wrapper, var_fn, at)` entries (`pure_reuse.rs` `variants: FxHashMap<u32, (u32, usize)>`).
+struct VariantEntry {
+  w: integer,
+  var_fn: integer,
+  at: integer
 }
 
-// port: pure_reuse.rs fn replace_calls — each projection read of `key` in `v` by its read of
-// `local`; a bare call is left as it stands.
-fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules) -> ir::Node {
+struct BufferUses {
+  sets_count: vector<integer>,
+  sets_null: vector<boolean>,
+  reads: vector<integer>
+}
+
+fn find_variant(variants: vector<VariantEntry>, w: integer) -> integer {
+  for e in variants {
+    if e.w == w {
+      return e#index;
+    }
+  }
+  -1
+}
+
+fn copy_attr(a: ir::Attribute) -> ir::Attribute {
+  ir::Attribute {
+    name: a.name,
+    typedef: [for t in a.typedef { t }],
+    mutable: a.mutable,
+    constant: a.constant,
+    init: a.init,
+    nullable: a.nullable,
+    primary: a.primary,
+    hidden: a.hidden,
+    const_field: a.const_field,
+    value_const: a.value_const,
+    work_buffer: a.work_buffer,
+    pub_field: a.pub_field,
+    value: [for v in a.value { v }],
+    check: [for v in a.check { v }],
+    check_message: [for v in a.check_message { v }],
+    alias_d_nr: a.alias_d_nr,
+    assigned_lambda_d_nr: a.assigned_lambda_d_nr,
+    links: a.links,
+    fact: a.fact
+  }
+}
+
+// port: data.rs fn add_variant_fn
+fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
+  rec = len(b.data.definitions);
+  d = b.data.definitions[of]!;
+  src = d.source;
+  dt = d.def_type;
+  pos = ir::Position { file: d.position.file, line: d.position.line, pos: d.position.pos };
+  attrs: vector<ir::Attribute> = [for a in d.attributes { copy_attr(a) }];
+  codes: vector<ir::Node> = [for c in d.code { renumber_node(c, -1, -1) }];
+  rets: vector<ir::TypeT> = [for t in d.returned { renumber_type(t, -1, -1) }];
+  rnn = d.returned_not_null;
+  rst = d.rust;
+  nat = d.native;
+  opc = d.op_code;
+  kt = d.known_type;
+  vf = scope_fn::copy_function(d.variables);
+  vf.name = name;
+  ns = d.null_safe;
+  cr = d.closure_record;
+  mc: vector<ir::NameRef> = [for m in d.mutated_captures { ir::NameRef { name: m.name } }];
+  stb: vector<ir::NameRef> = [for m in d.scalars_to_box { ir::NameRef { name: m.name } }];
+  bnds: vector<integer> = [for x in d.bounds { x }];
+  fs = d.forced_size;
+  pur = d.purity;
+  fgs: vector<ir::LinkedFieldGroup> = [for g in d.field_groups { ir::LinkedFieldGroup { kind: g.kind, instance: g.instance, field_indices: [for x in g.field_indices { x }], alignment: g.alignment, size: g.size } }];
+  cp = d.cap;
+  sup = d.superseded;
+  csym = d.c_symbol;
+  csig = d.c_sig;
+  tps: vector<integer> = [for x in d.type_params { x }];
+  iof = d.instance_of;
+  iargs: vector<ir::TypeT> = [for t in d.instance_args { renumber_type(t, -1, -1) }];
+  blt = d.builtin;
+  opf = d.operator_form;
+  rfact = d.returned_fact;
+  rconst = d.returned_const;
+  natp = d.native_answer_tp;
+  ohot = d.op_hot;
+  ocold = d.op_cold;
+  npf = d.no_prefill;
+  w32 = d.width32;
+  vs = d.value_struct;
+  revs: vector<integer> = [for x in d.ref_evacuations { x }];
+  clnk = d.const_linked;
+  rref = d.returned_ref;
+  b.data.definitions += [ir::Definition {
+    name: name,
+    source: src,
+    def_type: dt,
+    parent: 4294967295,
+    position: pos,
+    attributes: attrs,
+    code: codes,
+    returned: rets,
+    returned_not_null: rnn,
+    rust: rst,
+    native: nat,
+    op_code: opc,
+    known_type: kt,
+    variables: vf,
+    pub_visible: false,
+    null_safe: ns,
+    closure_record: cr,
+    mutated_captures: mc,
+    scalars_to_box: stb,
+    bounds: bnds,
+    forced_size: fs,
+    purity: pur,
+    field_groups: fgs,
+    synthetic: why,
+    cap: cp,
+    superseded: sup,
+    c_symbol: csym,
+    c_sig: csig,
+    type_params: tps,
+    instance_of: iof,
+    instance_args: iargs,
+    builtin: blt,
+    operator_form: opf,
+    returned_fact: rfact,
+    returned_const: rconst,
+    native_answer_tp: natp,
+    op_hot: ohot,
+    op_cold: ocold,
+    no_prefill: npf,
+    width32: w32,
+    value_struct: vs,
+    ref_evacuations: revs,
+    const_linked: clnk,
+    returned_ref: rref
+  }];
+  rec
+}
+
+fn moved_deps(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
+  [for d in dep { if d == from { to } else { d } }]
+}
+
+fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved_deps(dep, from, to) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps(dep, from, to) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps(dep, from, to) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps(dep, from, to) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type(inner, from, to), dep: moved_deps(dep, from, to) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps(dep, from, to), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type(inner, from, to) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type(inner, from, to) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type(inner, from, to) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type(step, from, to), inner: renumber_type(inner, from, to) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type(x, from, to) }] },
+    _ => t
+  }
+}
+
+fn renumber_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: v } => ir::NdVar { n: if v == from { to } else { v } },
+    NdSet { var, inner } => ir::NdSet { var: if var == from { to } else { var }, inner: renumber_node(inner, from, to) },
+    NdCallRef { var, args } => ir::NdCallRef { var: if var == from { to } else { var }, args: [for x in args { renumber_node(x, from, to) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { renumber_node(x, from, to) }] },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { renumber_node(x, from, to) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { renumber_node(x, from, to) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { renumber_node(x, from, to) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
+      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.result = [for t in bl.result { renumber_type(t, from, to) }];
+      bl.operators = [for x in bl.operators { renumber_node(x, from, to) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: renumber_node(cond, from, to), t: renumber_node(t, from, to), f: renumber_node(f, from, to) },
+    NdReturn { inner } => ir::NdReturn { inner: renumber_node(inner, from, to) },
+    NdDrop { inner } => ir::NdDrop { inner: renumber_node(inner, from, to) },
+    NdYield { inner } => ir::NdYield { inner: renumber_node(inner, from, to) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber_node(inner, from, to) },
+    NdIter { var, create, next, init } => ir::NdIter { var: if var == from { to } else { var }, create: renumber_node(create, from, to), next: renumber_node(next, from, to), init: renumber_node(init, from, to) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber_node(inner, from, to) },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { renumber_type(x, from, to) }] },
+    _ => n
+  }
+}
+
+fn renumber_types_in_fn(f: ir::Function, from: integer, to: integer) {
+  for v in f.variables {
+    f.variables[v#index].type_def = [for t in v.type_def { renumber_type(t, from, to) }];
+  }
+}
+
+fn swapped_var(x: integer, a: integer, b: integer) -> integer {
+  if x == a { b } else if x == b { a } else { x }
+}
+
+fn upsert_name(f: ir::Function, nm: text, nr: integer) {
+  for n in f.names {
+    if n.name == nm {
+      f.names[n#index].nr = nr;
+      return;
+    }
+  }
+  f.names += [ir::NameNr { name: nm, nr: nr }];
+}
+
+fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) {
+  vs: vector<ir::Variable> = [];
+  for i in 0..len(f.variables) {
+    src = f.variables[swapped_var(i, a, b)]!;
+    cp = scope_fn::copy_var(src);
+    cp.rebind_orig = swapped_var(cp.rebind_orig, a, b);
+    cp.owner_witness = swapped_var(cp.owner_witness, a, b);
+    vs += [cp];
+  }
+  f.variables = vs;
+  upsert_name(f, f.variables[a]!.name, a);
+  upsert_name(f, f.variables[b]!.name, b);
+  f.inline_refs = [for x in f.inline_refs { swapped_var(x, a, b) }];
+}
+
+fn with_deps_of(t: ir::TypeT, v: vector<integer>) -> ir::TypeT {
+  match t {
+    TyText => ir::TyText { dep: v },
+    TyReference { n } => ir::TyReference { n: n, dep: v },
+    TyEnum { n, is_ref } => ir::TyEnum { n: n, is_ref: is_ref, dep: v },
+    TyIndex { n, keys } => ir::TyIndex { n: n, keys: keys, dep: v },
+    TyRadix { n, names } => ir::TyRadix { n: n, names: names, dep: v },
+    TyTrie { n, key } => ir::TyTrie { n: n, key: key, dep: v },
+    TyHash { n, names } => ir::TyHash { n: n, names: names, dep: v },
+    TySorted { n, keys } => ir::TySorted { n: n, keys: keys, dep: v },
+    TyVector { inner } => ir::TyVector { inner: inner, dep: v },
+    TyFunction { args, result, consts } => ir::TyFunction { args: args, result: result, dep: v, consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: with_deps_of(inner, v) },
+    TyOptional { inner } => ir::TyOptional { inner: with_deps_of(inner, v) },
+    TyTuple { elems } => ir::TyTuple { elems: [for e in elems { with_deps_of(e, v) }] },
+    _ => t
+  }
+}
+
+fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
+  deps = scope_fn::depend(t);
+  if len(deps) == 0 {
+    return t;
+  }
+  moved: vector<integer> = [for x in deps { if x >= at { x + 1 } else { x } }];
+  with_deps_of(t, moved)
+}
+
+// port: shared_call.rs fn insert_param
+fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
+  code = b.data.definitions[def_nr]!.code[0] ?? ir::NdNull;
+  returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+  has_body_result = false;
+  saved_result: ir::TypeT = ir::TyVoid;
+  match code {
+    NdBlock { block } => {
+      br = block[0]!.result[0] ?? ir::TyVoid;
+      if "{br}" == "{returned}" && !scope_fn::has_no_deps(returned) {
+        has_body_result = true;
+        saved_result = br;
+        bl = block[0]!;
+        bl.result = [ir::TyVoid];
+        code = ir::NdBlock { block: [bl] };
+      }
+    },
+    _ => {}
+  }
+  vars = b.data.definitions[def_nr]!.variables;
+  given = ir_pass_tree::add_unique(vars, "given", tp, 65535);
+  vars.variables[given].argument = true;
+  vars.variables[given].stack_allocated = true;
+  while given > at {
+    lower = given - 1;
+    upper = given;
+    tmp = len(vars.variables);
+    code = renumber_node(code, lower, tmp);
+    code = renumber_node(code, upper, lower);
+    code = renumber_node(code, tmp, upper);
+    renumber_types_in_fn(vars, lower, tmp);
+    renumber_types_in_fn(vars, upper, lower);
+    renumber_types_in_fn(vars, tmp, upper);
+    swap_variables_in_fn(vars, lower, upper);
+    given -= 1;
+  }
+  if has_body_result {
+    match code {
+      NdBlock { block } => {
+        bl = block[0]!;
+        bl.result = [shift_attr_deps(saved_result, at)];
+        code = ir::NdBlock { block: [bl] };
+      },
+      _ => {}
+    }
+  }
+  b.data.definitions[def_nr].returned = [shift_attr_deps(returned, at)];
+  for a in b.data.definitions[def_nr]!.attributes {
+    b.data.definitions[def_nr].attributes[a#index].typedef = [shift_attr_deps(a.typedef[0] ?? ir::TyVoid, at)];
+  }
+  attr = ir::Attribute {
+    name: vars.variables[given]!.name,
+    typedef: [tp],
+    mutable: true,
+    constant: false,
+    init: false,
+    nullable: true,
+    primary: false,
+    hidden: false,
+    const_field: false,
+    value_const: false,
+    work_buffer: false,
+    pub_field: false,
+    value: [ir::NdNull],
+    check: [ir::NdNull],
+    check_message: [ir::NdNull],
+    alias_d_nr: 4294967295,
+    assigned_lambda_d_nr: 4294967295,
+    links: "",
+    fact: ""
+  };
+  old_attrs = b.data.definitions[def_nr]!.attributes;
+  new_attrs: vector<ir::Attribute> = [];
+  for a in old_attrs {
+    if a#index == at {
+      new_attrs += [attr];
+    }
+    new_attrs += [a];
+  }
+  if at >= len(old_attrs) {
+    new_attrs += [attr];
+  }
+  b.data.definitions[def_nr].attributes = new_attrs;
+  b.data.definitions[def_nr].code = [code];
+  given
+}
+
+fn buffer_uses_walk(n: ir::Node, u: BufferUses) {
+  match n {
+    NdSet { var, inner } => {
+      if var >= 0 && var < len(u.sets_count) {
+        u.sets_count[var] = u.sets_count[var]! + 1;
+        if !(scope_fn::unspan(inner) is NdNull) {
+          u.sets_null[var] = false;
+        }
+      }
+    },
+    NdVar { n: x } => {
+      if x >= 0 && x < len(u.reads) {
+        u.reads[x] = u.reads[x]! + 1;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    buffer_uses_walk(c, u);
+  }
+}
+
+fn buffer_uses(roots: vector<ir::Node>, var_count: integer) -> BufferUses {
+  u = BufferUses {
+    sets_count: [for _ in 0..var_count { 0 }],
+    sets_null: [for _ in 0..var_count { true }],
+    reads: [for _ in 0..var_count { 0 }]
+  };
+  for r in roots {
+    buffer_uses_walk(r, u);
+  }
+  u
+}
+
+fn is_throwaway(u: BufferUses, bv: integer) -> boolean {
+  bv >= 0 && bv < len(u.sets_count) && u.sets_count[bv]! == 1 && u.sets_null[bv]! && u.reads[bv]! == 1
+}
+
+// port: shared_call.rs fn hand_in_at — when `inner >= 0`, matches `Call(inner, _)`; else matches
+// `site_of(v, r) == (key, SITE_BARE)` and records `hit[0] = true`.
+fn hand_in_at(
+  b: ir::Bundle,
+  v: ir::Node,
+  inner: integer,
+  key: Key,
+  r: Rules,
+  given: ir::Node,
+  kbuf: integer,
+  tp: integer,
+  uses: BufferUses,
+  tp_given: ir::TypeT,
+  read: boolean,
+  hit: vector<boolean>
+) -> ir::Node {
+  matched = false;
+  if inner >= 0 {
+    matched = match scope_fn::unspan(v) { NdCall { def_nr } => def_nr == inner, _ => false };
+  } else {
+    st = site_of(b, v, r);
+    matched = st != null && st!.kind == SITE_BARE && same_key(st!.key, key);
+    if matched {
+      hit[0] = true;
+    }
+  }
+  if matched {
+    cargs = match scope_fn::unspan(v) { NdCall { args } => args, _ => [] };
+    if kbuf >= 0 && kbuf < len(cargs) {
+      bv = match scope_fn::unspan(cargs[kbuf]!) { NdVar { n } => n, _ => -1 };
+      if bv >= 0 {
+        if read && is_throwaway(uses, bv) {
+          return given;
+        }
+        ops: vector<ir::Node> = [
+          scope_fn::op(b, "OpClearVector", [ir::NdVar { n: bv }]),
+          scope_fn::op(b, "OpAppendVector", [ir::NdVar { n: bv }, given, ir::NdInt { n: tp }]),
+          ir::NdVar { n: bv }
+        ];
+        return ir::NdBlock { block: [ir_pass_tree::block("shared_call", ops, with_deps_of(tp_given, [bv]), 65535)] };
+      }
+    }
+    return v;
+  }
+  reads = match scope_fn::unspan(v) {
+    NdCall { def_nr } => scope_pure::reads_only(def_name(b, def_nr)),
+    _ => false
+  };
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  ir_pass_tree::with_children(v, [for c in kids {
+    hand_in_at(b, c, inner, key, r, given, kbuf, tp, uses, tp_given, reads, hit)
+  }])
+}
+
+// port: shared_call.rs fn variant — adds entry to `variants` and returns true on success.
+fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, variants: vector<VariantEntry>) -> boolean {
+  given_tp = deep_without_deps(b.data.definitions[sharing.f]!.returned[0] ?? ir::TyVoid);
+  content = match scope_fn::base(given_tp) {
+    TyVector { inner } => inner,
+    _ => return false
+  };
+  tp = ir_fill_loop::vector_element_type(b, content);
+  if tp < 0 {
+    return false;
+  }
+  kbuf = vector_buffer(b, sharing.f);
+  if kbuf < 0 {
+    return false;
+  }
+  def = b.data.definitions[wrapper]!;
+  at = len(def.attributes);
+  for a in def.attributes {
+    if a.hidden {
+      at = a#index;
+      break;
+    }
+  }
+  args = arguments(def.variables);
+  if len(args) != len(def.attributes) {
+    return false;
+  }
+  for i in 0..at {
+    if args[i]! != i {
+      return false;
+    }
+  }
+  nm = "{def.name}__given_{b.data.definitions[sharing.f]!.name}";
+  var_fn = add_variant_fn(b, wrapper, nm, "shared-call variant");
+  given = insert_param(b, var_fn, at, given_tp);
+  code = b.data.definitions[var_fn]!.code[0] ?? ir::NdNull;
+  uses = buffer_uses([code], len(b.data.definitions[var_fn]!.variables.variables));
+  hit: vector<boolean> = [false];
+  dummy_key = Key { inner: -1, args: [] };
+  nc = hand_in_at(b, code, sharing.f, dummy_key, r, ir::NdVar { n: given }, kbuf, tp, uses, given_tp, false, hit);
+  b.data.definitions[var_fn].code = [nc];
+  variants += [VariantEntry { w: wrapper, var_fn: var_fn, at: at }];
+  true
+}
+
+fn collect_needed_variants(b: ir::Bundle, n: ir::Node, key: Key, r: Rules, variants: vector<VariantEntry>, need: vector<integer>) {
+  st = site_of(b, n, r);
+  if st != null && st!.kind == SITE_VARIANT && same_key(st!.key, key) {
+    w = st!.w;
+    if find_variant(variants, w) < 0 && !scope_fn::has(need, w) {
+      need += [w];
+    }
+  }
+  for c in scope_fn::children(n) {
+    collect_needed_variants(b, c, key, r, variants, need);
+  }
+}
+
+// port: pure_reuse.rs fn replace_calls — each projection read and sharing-wrapper call of `key` in
+// `v` by its read of `local` (or its variant handed `local`); bare calls are handled by `hand_in`
+// when vector-buffered or left as-is.
+fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules, variants: vector<VariantEntry>) -> ir::Node {
   st = site_of(b, v, r);
   if st != null && same_key(st!.key, key) {
     if st!.kind == SITE_READ {
@@ -927,6 +1415,25 @@ fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules)
       }
       return ir::NdCall { def_nr: p.read, args: args };
     }
+    if st!.kind == SITE_VARIANT {
+      vi = find_variant(variants, st!.w);
+      if vi >= 0 {
+        ve = variants[vi]!;
+        wargs = match scope_fn::unspan(v) { NdCall { args } => args, _ => [] };
+        ins = if ve.at < len(wargs) { ve.at } else { len(wargs) };
+        nargs: vector<ir::Node> = [];
+        for a in wargs {
+          if a#index == ins {
+            nargs += [ir::NdVar { n: local }];
+          }
+          nargs += [a];
+        }
+        if ins >= len(wargs) {
+          nargs += [ir::NdVar { n: local }];
+        }
+        return ir::NdCall { def_nr: ve.var_fn, args: nargs };
+      }
+    }
     return v;
   }
   kids = scope_fn::children(v);
@@ -935,24 +1442,30 @@ fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules)
   }
   nk: vector<ir::Node> = [];
   for c in kids {
-    nc = replace_calls(b, c, key, local, r);
+    nc = replace_calls(b, c, key, local, r, variants);
     nk += [nc];
   }
   ir_pass_tree::with_children(v, nk)
 }
 
-// port: pure_reuse.rs fn rewrite (the clauses carried: a projection's read, a bare call that
-// hands back no vector) — the call bound once before statement `i`.
-fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integer>, key: Key, vars: ir::Function, r: Rules) {
+// port: pure_reuse.rs fn rewrite — bind the call once before statement `i` and replace reads,
+// sharing-wrapper calls, and vector bare calls across `i` and `later`.
+fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integer>, key: Key, vars: ir::Function, r: Rules, variants: vector<VariantEntry>) {
   inner = b.data.definitions[key.inner]!;
   ret_tp = deep_without_deps(inner.returned[0] ?? ir::TyVoid);
   kbuf = binds::hidden_return_buffer_attr(inner);
+  is_vec = vector_buffer(b, key.inner) >= 0;
   args: vector<ir::Node> = [for a in key.args { ir::NdVar { n: a } }];
   prelude: vector<ir::Node> = [];
+  prologue: vector<ir::Node> = [];
   local = ir_pass_tree::add_unique(vars, "reuse", ret_tp, 65535);
   if kbuf != null {
     buf = ir_pass_tree::add_unique(vars, "reuse_buf", inner.attributes[kbuf!]!.typedef[0] ?? ir::TyVoid, 65535);
-    prelude += [scope_fn::v_set(buf, ir::NdNull)];
+    if is_vec {
+      prologue += [scope_fn::v_set(buf, ir::NdNull)];
+    } else {
+      prelude += [scope_fn::v_set(buf, ir::NdNull)];
+    }
     at = if kbuf! < len(args) { kbuf! } else { len(args) };
     na: vector<ir::Node> = [];
     for a in args {
@@ -970,10 +1483,27 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
   at_list: vector<integer> = [i];
   at_list += later;
   for at in at_list {
-    nv = replace_calls(b, ops[at]!, key, local, r);
+    nv = replace_calls(b, ops[at]!, key, local, r, variants);
     ops[at] = nv;
   }
+  if is_vec && kbuf != null {
+    match scope_fn::base(ret_tp) {
+      TyVector { inner: content } => {
+        tp = ir_fill_loop::vector_element_type(b, content);
+        if tp >= 0 {
+          counts = buffer_uses(ops, len(vars.variables));
+          hit: vector<boolean> = [false];
+          for at in at_list {
+            ho = hand_in_at(b, ops[at]!, -1, key, r, ir::NdVar { n: local }, kbuf!, tp, counts, ret_tp, false, hit);
+            ops[at] = ho;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   out: vector<ir::Node> = [];
+  out += prologue;
   for o in ops {
     if o#index == i {
       out += prelude;
@@ -1000,8 +1530,8 @@ fn deep_without_deps(t: ir::TypeT) -> ir::TypeT {
 }
 
 // port: pure_reuse.rs fn reuse_in_block — one rewrite in the statements `ops` of function `f`;
-// answers whether it rewrote, and names in `why` a rewrite Rust makes that this does not carry.
-fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: Rules, done: vector<Key>, why: vector<text>) -> boolean {
+// answers whether it rewrote.
+fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
   fresh: vector<integer> = [];
   fresh_known = false;
   for i in 0..len(ops) {
@@ -1054,21 +1584,22 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: R
       if disturbs(b, ops[i]!, key, r, fresh, ap, true, false) {
         continue;
       }
-      variant = has_variant_site(b, ops[i]!, key, r);
+      need: vector<integer> = [];
+      collect_needed_variants(b, ops[i]!, key, r, variants, need);
       for at in later {
-        if has_variant_site(b, ops[at]!, key, r) {
-          variant = true;
+        collect_needed_variants(b, ops[at]!, key, r, variants, need);
+      }
+      ok = true;
+      for w in need {
+        si_idx = r.sharer_at[w] ?? -1;
+        if si_idx < 0 || !make_variant(b, w, r.sharings[si_idx]!, r, variants) {
+          ok = false;
         }
       }
-      if variant {
-        why += ["pure_reuse::reuse_in_block: a call shared by two wrappers (shared_call::variant)"];
-        return false;
+      if !ok {
+        continue;
       }
-      if vector_buffer(b, key.inner) >= 0 {
-        why += ["pure_reuse::reuse_in_block: a total call's vector handed in (shared_call::hand_in)"];
-        return false;
-      }
-      rewrite(b, ops, i, later, key, vars, r);
+      rewrite(b, ops, i, later, key, vars, r, variants);
       done += [key];
       return true;
     }
@@ -1123,8 +1654,10 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
   if len(r.projections) == 0 && len(r.sharings) == 0 && !bare {
     return refused;
   }
-  for d in b.data.definitions {
-    f = d#index;
+  variants: vector<VariantEntry> = [];
+  orig_len = len(b.data.definitions);
+  for f in 0..orig_len {
+    d = b.data.definitions[f]!;
     if !candidate(d) || f < from || !calls_a_site(b, d.code[0]!, r) {
       continue;
     }
@@ -1138,7 +1671,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     done: vector<Key> = [];
     why: vector<text> = [];
     changed = false;
-    while reuse_in_block(b, ops, b.data.definitions[f]!.variables, r, done, why) {
+    while reuse_in_block(b, ops, b.data.definitions[f]!.variables, r, variants, done, why) {
       changed = true;
     }
     if len(why) > 0 {
@@ -1147,6 +1680,9 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     if changed {
       b.data.definitions[f].code = [ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }];
     }
+  }
+  while len(refused) < len(b.data.definitions) {
+    refused += [""];
   }
   refused
 }
