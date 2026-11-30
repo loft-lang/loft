@@ -589,26 +589,39 @@ fn text_bound_only_by(body: &Value, v: u16, ok: &dyn Fn(&Value) -> bool) -> bool
     })
 }
 
-/// Is `r` a PARAMETER reached through field and element reads — a place in a store that was
-/// live when the frame began?  The parameter must be a plain one the body never rebinds.
+/// Does op `d` read a place INSIDE the record or collection its first argument names — a
+/// field, or an element in either spelling: `OpGetVector[Nullable]` on a plain vector, and
+/// `OpVectorRef[Nullable]` on a vector an index keys (`hash<T[k]>`, `index<…>`, `sorted<…>`
+/// beside it), whose elements are records of the vector's own store as a plain vector's are.
+/// A matcher that knew only the first spelling read a keyed vector's element text as rooted
+/// nowhere, so a `??` temp over it was copied, and a return typed as borrowing the parameter
+/// left that copy unfreed (loft#2718's leak).
+fn reads_a_place(data: &Data, d: u32) -> bool {
+    (d as usize) < data.definitions.len()
+        && matches!(
+            data.def(d).name(),
+            "OpGetField"
+                | "OpGetVector"
+                | "OpGetVectorNullable"
+                | "OpVectorRef"
+                | "OpVectorRefNullable"
+        )
+}
+
 /// The frame LOCAL a text read's record is reached from, through field and element reads
 /// (`texts[si]`, `f.names[i]`): `None` for a parameter or any other root.
 fn local_root(r: &Value, data: &Data, vars: &crate::variables::Function) -> Option<u16> {
     match r.unspan() {
         Value::Var(a) if !vars.is_argument(*a) => Some(*a),
-        Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField" | "OpGetVector" | "OpGetVectorNullable"
-                ) =>
-        {
+        Value::Call(d, args) if reads_a_place(data, *d) => {
             args.first().and_then(|a| local_root(a, data, vars))
         }
         _ => None,
     }
 }
 
+/// Is `r` a PARAMETER reached through field and element reads — a place in a store that was
+/// live when the frame began?  The parameter must be a plain one the body never rebinds.
 fn param_rooted(
     r: &Value,
     data: &Data,
@@ -621,16 +634,9 @@ fn param_rooted(
                 && !matches!(vars.tp(*a).base(), Type::RefVar(_))
                 && !rebound.contains(a)
         }
-        Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField" | "OpGetVector" | "OpGetVectorNullable"
-                ) =>
-        {
-            args.first()
-                .is_some_and(|a| param_rooted(a, data, vars, rebound))
-        }
+        Value::Call(d, args) if reads_a_place(data, *d) => args
+            .first()
+            .is_some_and(|a| param_rooted(a, data, vars, rebound)),
         _ => false,
     }
 }
@@ -718,15 +724,9 @@ fn minted_expr(e: &Value, data: &Data, minted: &HashSet<u16>) -> bool {
     match e.unspan() {
         Value::Var(v) => minted.contains(v),
         Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField"
-                        | "OpGetVector"
-                        | "OpGetVectorNullable"
-                        | "OpGetRecord"
-                        | "OpNewRecord"
-                ) =>
+            if reads_a_place(data, *d)
+                || ((*d as usize) < data.definitions.len()
+                    && matches!(data.def(*d).name(), "OpGetRecord" | "OpNewRecord")) =>
         {
             args.first().is_some_and(|a| minted_expr(a, data, minted))
         }

@@ -63,7 +63,7 @@ pub(crate) const PURE_NULLARY_OPS: [&str; 19] = [
 /// direction: a reader left out of this list only means a loop that keeps re-deriving its
 /// headers. Add to it when a loop that should hoist does not — never to make a loop hoist
 /// that a measurement said was slow.
-pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 39] = [
+pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 41] = [
     "OpVectorIsNull",
     // the reference's own identity — `store_nr`/`rec` tests that touch no store at all
     // (@PLN157 § V-c: the R1 guard put `OpRefIsNull` in every buffer-building body), and
@@ -76,9 +76,12 @@ pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 39] = [
     "OpRefAlias",
     "OpEqRef",
     "OpNeRef",
-    // element address + length: the vector reads themselves
+    // element address + length: the vector reads themselves, in both spellings — a vector an
+    // index keys reads its element record through `OpVectorRef[Nullable]` (`state::vec_ref`)
     "OpGetVector",
     "OpGetVectorNullable",
+    "OpVectorRef",
+    "OpVectorRefNullable",
     "OpLengthVector",
     // every other collection's element count and byte footprint: each template reads
     // through `&s.database.allocations`, a shared borrow, so it cannot write (`len(h)` in
