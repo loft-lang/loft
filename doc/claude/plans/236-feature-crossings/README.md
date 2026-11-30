@@ -12,8 +12,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | Stage | Status |
 |---|---|
 | P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
-| P1 — The inventory: families, their rules, their idioms | ⬜ not started |
-| P2–P12 — One crossing pass per family, zero open before the next | ⬜ not started |
+| P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
+| P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
 
 ## Goal
