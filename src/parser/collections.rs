@@ -4505,6 +4505,20 @@ use #count instead"
         if let Some(is_null) = self.null_test(Value::Var(for_var), var_tp, false) {
             return is_null;
         }
+        // `@FR-G-Mono` — an item of a type variable (an associated `C.Item` too) has no null
+        // until an instance names its type: the test is decided there (`resolve_pending_absent`).
+        if let Type::Reference(tv, _) = var_tp.base()
+            && self.generic_type_name(var_tp.base()).is_some()
+        {
+            return Value::Call(
+                self.data.def_nr("OpNot"),
+                vec![
+                    Value::Var(for_var),
+                    Value::Int(Self::NULL_PENDING),
+                    Value::Int(*tv as i32),
+                ],
+            );
+        }
         let mut t = Value::Var(for_var);
         self.call_op(
             &mut t,

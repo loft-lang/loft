@@ -1654,8 +1654,11 @@ impl Parser {
             // `@PLN99` × `@FR-G-Mono` — when the concrete struct defines its own `operator
             // to_text(self, spec: text)`, a single-letter spec like `:j` that the template parsed
             // into `state.radix` belongs in `state.spec`, matching concrete `"{c:j}"`.
+            // `@C177`, `(F-Mode)` — except the JSON radix: `:j` is the DATA form, which never
+            // reaches the override, in an instance as in concrete code.
             if spec.is_empty()
                 && eff_radix != 10
+                && eff_radix >= 0
                 && let Type::Reference(fd, _) = concrete.base()
                 && self.data.def_type(*fd) == DefType::Struct
             {
@@ -1682,6 +1685,25 @@ impl Parser {
             return;
         }
         code.for_each_child_mut(&mut |c| self.resolve_pending_formats(c, bindings));
+    }
+
+    /// `@FR-G-Mono` — the end test of a `for` over a cursor whose item is a type variable, decided
+    /// in the instance with the type it binds (`Parser::item_absent`, `NULL_PENDING`).
+    pub(super) fn resolve_pending_absent(&mut self, code: &mut Value, bindings: &[(u32, Type)]) {
+        if let Value::Call(_, args) = code.unspan_mut()
+            && args.len() == 3
+            && matches!(args[1].unspan(), Value::Int(Self::NULL_PENDING))
+            && let (Value::Var(item), Value::Int(holder)) = (args[0].unspan(), args[2].unspan())
+        {
+            let item = *item;
+            let concrete = bindings
+                .iter()
+                .find(|(h, _)| *h as i32 == *holder)
+                .map_or(Type::Unknown(0), |(_, t)| t.clone());
+            *code = self.item_absent(item, &concrete);
+            return;
+        }
+        code.for_each_child_mut(&mut |c| self.resolve_pending_absent(c, bindings));
     }
 
     /// `@FR-G-Mono` — specialise deferred `type_of`, `field_value`, and `type_name` markers inside
@@ -2086,6 +2108,7 @@ impl Parser {
         self.resolve_pending_sizeof(&mut code, bindings);
         self.resolve_pending_formats(&mut code, bindings);
         self.resolve_pending_to_text(&mut code, bindings);
+        self.resolve_pending_absent(&mut code, bindings);
         self.resolve_pending_reflection(&mut code, bindings);
         self.resolve_pending_fields(&mut code, bindings);
         let returned = self.data.def(d_nr).returned().clone();
