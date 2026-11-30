@@ -353,11 +353,6 @@ impl Run<'_> {
             .iter()
             .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..) | Pt::Unknown));
         let stores: Vec<SKey> = Self::stores_of(&pts).into_iter().collect();
-        let may_end: Vec<SKey> = stores
-            .iter()
-            .copied()
-            .filter(|k| info_of(&st, *k).status & (ENDED | HANDED) != 0)
-            .collect();
         // Live: `x` names a store, and that store is live or handed on.
         let live_arm = {
             let mut s = st.clone();
@@ -397,24 +392,6 @@ impl Run<'_> {
                     }
                 } else {
                     possible = true;
-                }
-            }
-            // A store `x` names that cannot have ended or left is live wherever `x` names it
-            // (it exists there): on this arm `x` does not name it.  The pair relation reads the
-            // narrowed record local (`pairs.rs`).  `LOFT_RECORDS_NO_DEAD_ARM_NARROW=1` keeps `x`.
-            if followed
-                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEAD_ARM_NARROW").is_some())
-            {
-                let keep: Pts = pts
-                    .iter()
-                    .copied()
-                    .filter(|p| match p {
-                        Pt::Store(k) => may_end.contains(k),
-                        _ => true,
-                    })
-                    .collect();
-                if !keep.is_empty() && keep != pts {
-                    Self::narrow(&mut s, x, keep);
                 }
             }
             // Where no store `x` names can have ended, the dead arm is `x` null.

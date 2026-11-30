@@ -1213,6 +1213,24 @@ impl Run<'_> {
             let strong = recs.len() == 1;
             self.pairs_slot_written(&mut s, w, Some(off), None, true);
             for k in recs {
+                // The slot gives up what it held: the record holds none of it from here, on
+                // the path where `w` names this record (`hold` reads the slot after this).
+                // `LOFT_RECORDS_NO_NULL_SLOT_FORGETS=1` keeps the record as a holder.
+                if !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_NULL_SLOT_FORGETS").is_some()
+                ) {
+                    let held: Vec<SKey> = s
+                        .slots
+                        .get(&k)
+                        .and_then(|m| m.get(&off))
+                        .map(|v| Self::stores_of(&v.pts))
+                        .unwrap_or_default();
+                    for old in held {
+                        if let Some(info) = s.stores.get_mut(&old) {
+                            super::forget_holder(info, w);
+                        }
+                    }
+                }
                 if let Some(v) = s.slots.get_mut(&k).and_then(|m| m.get_mut(&off)) {
                     if strong {
                         v.pts = [Pt::Null].into();

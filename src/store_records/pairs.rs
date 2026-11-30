@@ -463,10 +463,54 @@ impl Run<'_> {
             st.rel.insert(key, cs);
             Some(st)
         };
-        (
-            distinct.and_then(|d| refine(d, &may_distinct, false)),
-            same.and_then(|s| refine(s, &may_same, true)),
-        )
+        let same = same.and_then(|s| refine(s, &may_same, true)).map(|mut s| {
+            self.same_slot_holds(&mut s, key);
+            s
+        });
+        (distinct.and_then(|d| refine(d, &may_distinct, false)), same)
+    }
+
+    /// The SAME arm of a slot's test with a local `q`: the two are one store, so a store the
+    /// record holds through THAT slot wherever it is live, `q` names there too — `q` joins
+    /// each holder set and alternative naming the record.  Only a store no other slot of the
+    /// record may hold.  `LOFT_RECORDS_NO_SAME_SLOT_HOLDS=1` leaves `q` out.
+    fn same_slot_holds(&self, st: &mut State, key: (Place, Place)) {
+        let (Place::Slot(r, off), Place::Var(q)) = key else {
+            return;
+        };
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SAME_SLOT_HOLDS").is_some()) {
+            return;
+        }
+        let recs = Self::stores_of(&Self::pts(st, r));
+        let mut via_slot: BTreeSet<SKey> = BTreeSet::new();
+        let mut elsewhere: BTreeSet<SKey> = BTreeSet::new();
+        for rk in &recs {
+            // Another OWNER slot (one the record's cascade frees) holding the store; a view
+            // capture beside it holds nothing.
+            let frees = self.cascade_frees(*rk);
+            if let Some(m) = st.slots.get(rk) {
+                for (o, v) in m {
+                    if *o == off {
+                        via_slot.extend(Self::stores_of(&v.pts));
+                    } else if frees.as_ref().is_none_or(|f| f.contains(o)) {
+                        elsewhere.extend(Self::stores_of(&v.pts));
+                    }
+                }
+            }
+        }
+        for (k, info) in &mut st.stores {
+            if !info.has(super::LIVE) || !via_slot.contains(k) || elsewhere.contains(k) {
+                continue;
+            }
+            if info.live.contains(&r) {
+                info.live.insert(q);
+            }
+            for a in &mut info.alts {
+                if a.contains(&r) {
+                    a.insert(q);
+                }
+            }
+        }
     }
 
     /// How the cascade of record local `w` ends store `k`, read off a kept pair of one of its

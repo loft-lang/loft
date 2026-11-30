@@ -692,16 +692,24 @@ switch); `LOFT_STORE_TRACE` prints each kept pair as `pairs: (slot,w)[#2:#0=#0 #
 `rules/closures/L-CapKeep/2719-a-rebind-on-one-arm-of-the-pass-leaves-the-other-arm-its-store.loft`,
 clean only with the relation.
 
-Two narrowings outside the relation serve it: the not-live arm of `OpStoreLive(r)` drops from
-`r` every store that cannot have ended or left (it is live wherever `r` names it;
-`LOFT_RECORDS_NO_DEAD_ARM_NARROW=1`), and a free that resets a record local to null drops the
-"a record names it wherever it is live" fact (`live_some`) as a bind does
-(`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`).  `LOFT_RECORDS_NO_PAIR_SETTLE=1` turns the settle off.
+Around the relation, the holder sets follow a record that outlives a pass which rebinds `w`:
 
-Open: a BOUND closure built on the OTHER arm of the condition (`if c { w = mk(); } else { f =
-fn(…) { … w … }; t = t + f(1); }`) reads two false leaks at the return.  On a path whose record
-has died, the store its owner slot held died with it, but the records keep that store live
-there, so the witness's final release reads as a may-end.
+- An owner-slot write `OpSetDbRef(r, off, __own_w)` copies the witness's membership of the
+  holder sets and alternatives to the record, as a plain copy `x = u` does
+  (`LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS=1`).
+- A null written into a slot drops the record from the holder sets of what the slot held,
+  before `hold` reads the slot (`LOFT_RECORDS_NO_NULL_SLOT_FORGETS=1`).
+- In the SAME arm of `OpDistinctStore(OpGetDbRef(r, off), q)`, `q` joins every holder set
+  naming the record for a store no other owner slot holds (`LOFT_RECORDS_NO_SAME_SLOT_HOLDS=1`).
+- A cascade drops the alternatives naming its record, whose paths it ends; one left becomes
+  the must-holders, none left a certain end (`LOFT_RECORDS_NO_CASCADE_ALTS=1`).
+- A free that resets a record local to null drops `live_some` naming it, as a bind does
+  (`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`); `LOFT_RECORDS_NO_PAIR_SETTLE=1` turns the
+  settle off.
+
+Guard for these: the suite cell
+`rules/closures/L-CapKeep/2719-a-bound-closure-rebuilt-after-a-rebind-on-one-arm-gives-the-store-back.loft`
+(a build after the condition, on its other arm, and on another pass than the rebind).
 
 ## Phases
 

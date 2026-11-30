@@ -410,6 +410,30 @@ impl Run<'_> {
                     for a in &mut info.alts {
                         a.insert(w);
                     }
+                } else if self.is_closure_record(w)
+                    && owner_src
+                    && !slot_holders_off()
+                    && let Some(u) = src
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS").is_some()
+                    )
+                {
+                    // The slot names what the witness `u` names, as a plain copy `x = u` does: a
+                    // holder set or alternative holding `u` holds the record too.
+                    // `LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS=1` leaves the record out.
+                    for (k, info) in &mut st.stores {
+                        if !info.has(LIVE) || !held.pts.contains(&Pt::Store(*k)) {
+                            continue;
+                        }
+                        if info.live.contains(&u) {
+                            info.live.insert(w);
+                        }
+                        for a in &mut info.alts {
+                            if a.contains(&u) {
+                                a.insert(w);
+                            }
+                        }
+                    }
                 }
             }
             let slot = st.slots.entry(k).or_default().entry(at).or_default();
@@ -678,10 +702,29 @@ impl Run<'_> {
             }
             // A slot that holds `k` on some paths only, the pair relation shows (`pairs.rs`):
             // `k` ends there and stays live where another name holds it.
+            // The paths where the record holds `k` (an alternative naming `w`, the owner slot's
+            // hand-over put it there) are the ones its cascade ends: those alternatives go, and
+            // where none is left the end is certain.  `LOFT_RECORDS_NO_CASCADE_ALTS=1` keeps them.
+            let alts_left: Option<Vec<BTreeSet<u16>>> = (!info.alts.is_empty()
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CASCADE_ALTS").is_some()))
+            .then(|| {
+                info.alts
+                    .iter()
+                    .filter(|a| !a.contains(&w))
+                    .cloned()
+                    .collect()
+            });
             if how == "its cascade"
+                && !alts_left.as_ref().is_some_and(Vec::is_empty)
                 && let Some((q, q_named)) = self.pair_slot_end(st, w, k)
             {
                 let mut next = info.clone();
+                if let Some(mut left) = alts_left {
+                    if left.len() == 1 {
+                        next.live.extend(left.pop().unwrap_or_default());
+                    }
+                    next.alts = left;
+                }
                 let was_stale =
                     info.has(ENDED) && info.stale.as_ref().is_none_or(|s| s.contains(&q));
                 next.stale = stale_on_end(st, k, &info);
