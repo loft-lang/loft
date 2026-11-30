@@ -847,6 +847,8 @@ def main():
         head += f" {'cship/rust':>9} {'range':>13}  verdict"
     print(head)
 
+    # Taken once, before anything is built: every row and both files' headers name the tree
+    # that was measured, even when the checkout moves on during a long run.
     stamp = run_metadata(a)
     out_rows = []
     ratios = []
@@ -908,7 +910,7 @@ def main():
         keys = sorted({k for r in out_rows for k in r})
         keys = ["bench", "routine"] + [k for k in keys if k not in ("bench", "routine")]
         with open(a.tsv, "w") as f:
-            for k, v in run_metadata(a).items():
+            for k, v in stamp.items():
                 f.write(f"# {k}={v}\n")
             f.write("\t".join(keys) + "\n")
             for r in out_rows:
@@ -923,7 +925,7 @@ def main():
               f"step {peak:,.0f} MB · measured in {measure_wall:.0f} s")
     if a.build_tsv and build_rows:
         with open(a.build_tsv, "w") as f:
-            for k, v in run_metadata(a).items():
+            for k, v in stamp.items():
                 f.write(f"# {k}={v}\n")
             f.write("bench\tstep\twall_s\tcpu_s\tpeak_mb\tjobs\tcommit\tdate\n")
             for r in build_rows:
