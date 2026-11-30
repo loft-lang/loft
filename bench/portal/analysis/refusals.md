@@ -346,3 +346,17 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 5. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
    `record_view_ptr`'s `bound null` each log a reason.
+
+## Regressions to inspect after the walk
+
+Found on the way and held back so the walk keeps its order.  Each line says where it was seen
+and the command that re-reads it; an item leaves this list when it is explained or fixed.
+
+| item | seen | re-read with |
+|---|---|---|
+| `time/format_iso` 1.08× → 1.89× | portal at `9b4bfd893d` against `645133d85f` (a run beside callgrind load) | `python3 bench/stats.py --routine time/format_iso`, alone |
+| six smaller slowdowns in the same run: `server/header` 1.03× → 1.37×, `18_consumer_crawler/format_specs` 0.53× → 0.71×, `assets/anim_of` 1.51× → 1.79×, `hex_form/form_write` 0.47× → 0.56×, `04_collatz/collatz` 1.32× → 1.50×, `19_stdlib_par/par_text` 1.30× → 1.44×, `18_consumer_crawler/binary_read` 2.18× → 2.40× | the same run, so possibly the load | `bench/stats.py --routine <bench>/<routine>`, alone, then `make perf-trend ARGS="--routine <name>"` |
+| `(R-PureReuse)` fires in no bench program: the phase table says the IR pass applies it | `make rewrite-census` at `acb92d7397` (`rewrite applied by other phases`); the decline census at `9b4bfd893d` already listed it among the rules that fire nowhere | `make rewrite-census`; `LOFT_REWRITE_CENSUS` on the program that last fired it |
+| the rewrite census judges 38 of 61 programs as "not judged": their library checkouts moved since the baseline | `make rewrite-census` | `bench/portal/checkout_libs.sh`, then the census, before any `--bless` |
+| `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
+| `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
