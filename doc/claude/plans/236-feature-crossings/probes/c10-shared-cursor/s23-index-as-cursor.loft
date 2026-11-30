@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// MEASURED: refused — "Unknown cast from index<P[k]> to iterator<P>" (the spelling is free)
+struct P { k: text, v: integer }
+struct Db { idx: index<P[k]> }
+fn main() { db = Db { idx: [P { k: "a", v: 1 }] }; it = db.idx as iterator<P>; println("{(next(it) ?? P { k: "-", v: 0 }).k}"); }

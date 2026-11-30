@@ -343,8 +343,9 @@ answer), no step form for a program's own cursor or inside a generic, no lookahe
 source that hands out a cursor.  The invariant recommended: **a cursor is a place, not a
 value** — lifted in five steps, the first a measurement of who relies on the copy.  `next(x)`
 for a program's own cursor rests on it (owner): it lands with that rule or not at all.  The loop
-attributes follow: `#last` free where the end is known, a lazy peek on a cursor (opt-in by
-use), and a position through an opt-in counted cursor (`x#index`).  Design,
+attributes follow: `#last` computed when read, a lazy peek on a cursor, and the cursor's own
+`#count` / `#last` declared in its type (`iterator<T[#count, #last]>`); a cursor over a keyed
+collection in a store is a view of the store and resumes by key.  Design,
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 
