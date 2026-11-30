@@ -1994,6 +1994,21 @@ fn main() {
     );
 }
 
+/// `@FR-Perf-Weight` — the runtime's text append takes its slow path on the FIRST push into an
+/// empty text, so a text built fresh per call (a format's scratch copy, a result built from
+/// `""`) runs `loft_push_slow` every time: it is not marked `LOFT_COLD`.  A cold function is
+/// compiled for size, where gcc copies with `rep movsb`, and `time/format_iso` ran 1.8× its
+/// twin instead of 1.06× with the mark.
+#[test]
+fn the_text_append_slow_path_is_not_compiled_cold() {
+    let header = include_str!("../src/c/loft_text.h");
+    let decl = header
+        .lines()
+        .find(|l| l.contains("void loft_push_slow(") && l.trim_end().ends_with('{'))
+        .expect("loft_push_slow is defined in loft_text.h");
+    assert!(!decl.contains("LOFT_COLD"), "{decl}");
+}
+
 /// `vector_sum_int` as C (loop_kernels.rs, `vector::sum_blocks_i64`): the stdlib `sum` reads
 /// its elements off the vector's base a block of 1024 at a time, and a block whose elements all
 /// lie in [-2^40, 2^40) with the total more than 2^50 from the int64 edge is summed plainly; any

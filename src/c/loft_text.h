@@ -102,7 +102,11 @@ static void loft_reserve(loft_cx *cx, loft_text *t, size_t extra) {
     t->cap = cap;
 }
 
-LOFT_COLD static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
+/* Not `LOFT_COLD`: the first push into an empty text lands here, so a text built fresh per call
+ * — a format's scratch copy (`loft_pad_rendered`), a result built from `""` — takes this path
+ * every time.  A cold function is compiled for size, and gcc then copies with `rep movsb`, whose
+ * start-up dominates a copy of a few bytes. */
+static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
     if (n == 0) return;
     if (t->p && p >= t->p && p < t->p + t->cap) {
         /* Appending a part of itself: the buffer may move, so copy the part first. */
