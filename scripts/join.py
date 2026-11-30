@@ -419,6 +419,8 @@ def print_plan(plan, verbose=False):
                 extra = "  [this branch has a commit of that subject — check it is the same change]"
             elif r.get("follows"):
                 extra = f"  [here on this tree, but {r['follows'][:9]} rewrites its file first]"
+            elif r["class"] == "WIP":
+                extra = "  [the branch ends on it]"
             print(f"  {marks[r['class']]:4} {r['class']:7} {r['sha'][:9]} {r['subject'][:92]}"
                   f"{extra}{done}")
     todo = sum(1 for s in plan["sources"] for r in s["commits"]
@@ -426,7 +428,24 @@ def print_plan(plan, verbose=False):
 
     print(f"\n{todo} commit(s) to pick; `scripts/join.py apply` picks them "
           f"(plan: {plan_path().relative_to(ROOT) if plan_path().is_relative_to(ROOT) else plan_path()})")
+    report_left_out(plan)
     survey_hook()
+
+
+def report_left_out(plan):
+    """Name the checkpoints the join leaves out — the `wip` commits a source ends on
+    (`trailing_wip`) — and the command that takes them, so leaving them out is a decision
+    someone sees and can reverse, never a silent drop.  Nothing is printed when there are
+    none."""
+    left = [(s["name"], r) for s in plan["sources"] for r in s["commits"]
+            if r["class"] == "WIP"]
+    if not left:
+        return
+    print(f"\nLEFT OUT  {len(left)} WIP checkpoint(s) a source ends on:")
+    for name, r in left:
+        print(f"  {name}  {r['sha'][:9]} {r['subject'][:88]}")
+    sources = " ".join(f"{s['name']}={s['sha'][:12]}" for s in plan["sources"])
+    print(f"  to take them too: scripts/join.py survey --take-wip {sources}")
 
 
 def survey_hook():
@@ -969,6 +988,7 @@ def cmd_run(args):
         print(f"\n#### {step.__name__[4:]}")
         if step(args) != 0:
             return 1
+    report_left_out(load_plan())
     print("\njoined, re-derived and verified — `scripts/ci-run.sh start` runs the gate")
     return 0
 

@@ -57,7 +57,8 @@ whole), else `NEW`, or `PARTIAL` when only some of its files are here.
 Only that trailing run is left out.  A checkpoint with any commit after it is in the middle of
 the branch and is classified like every other commit: the commits after it were written on top
 of it, and joining them without it gives a tree no conflict reports when they touch other files
-(`trailing_wip` in `scripts/join.py`).
+(`trailing_wip` in `scripts/join.py`).  The survey, and `run` again at its end, lists what it
+left out under `LEFT OUT` with the command that takes it as well (`survey --take-wip`).
 
 A source NOT on the base (a pre-squash branch) is cut first at its **squash point**: the
 newest of its commits that a squash on the base lists, read from every squash since the branch
