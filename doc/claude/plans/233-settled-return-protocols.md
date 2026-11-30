@@ -186,12 +186,15 @@ functions both passes lowered) and the diagnostics.  Positive control: 2660b wit
 census cannot see: end states differ in 40 programs and diagnostics in 75, and no protocol
 differs.  The classes, each still to fix:
 
-| Class | Programs | What differs |
-|---|---|---|
-| A vector local the function later names through a link | most of the 40 | pass 2 backs `v = [..]` with its own `__vdb`; pass 3, knowing the later link (`is_amp_vector_local`), does not |
-| `function-complexity` advice | most of the 75 | raised on pass 3 only: the score reads something the passes build differently |
-| `Error[text-link-kind]` | 3 | raised on pass 3 only — a refusal pass 2 misses, the #2720 `cgen_decode_view` kind |
-| An interface not satisfied (`'Bare' … 'Sizable'`) | 1 | raised on pass 2, dropped on pass 3 |
+Most of the first findings were pass 3 reading what pass 2 left in per-parse tables, not pass-2
+defects: `text_link_kinds` (every first bind read as a second of the other kind, reversing the
+`text-link-kind` error), `amp_vector_locals` (the earlier `v = [..]` lost its backing) and
+`complexity` (charged twice).  Each is now cleared in `reparse_main` with the other per-parse
+tables; each is written on pass 2 only, so the clear changes nothing before pass 2.  After them:
+end states differ in 6 programs and pass 3 adds a diagnostic in 1 (`local-out-of-scope` in a
+`G-Default` cell).  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
+create again what pass 2 created once (`instantiate_template` returns an existing instance before
+its bound check), so it is no pass-2 defect.
 
 Pass 3 is itself not a perfect replay: a definition pass 2 creates is lowered once, and per-parser
 tables pass 2 fills stay filled.  So a difference is a lead to read, not yet a verdict.

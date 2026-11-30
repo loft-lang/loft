@@ -563,6 +563,16 @@ impl Parser {
     /// keeps them, so def numbers hold): pass 2, and the @PLN233 phase-2a repeat of it.  The
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
+        self.body_order.clear();
+        // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
+        // from the parse before, every first bind read as a second one of the other kind.
+        self.text_link_kinds.clear();
+        // Filled on pass 2 only, as the parse goes, so a parse after it starts them empty too:
+        // the `&` links registered so far (a whole-value write to one refills the shared
+        // store), and the complexity charged so far (one charge per construct and parse).
+        self.amp_vector_locals.clear();
+        self.complexity.clear();
+        self.cc_deepest.clear();
         self.applied_imports.clear();
         self.deferred_unknown.clear();
         self.deferred_import_misses.clear();
