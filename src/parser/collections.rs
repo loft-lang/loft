@@ -948,11 +948,31 @@ impl Parser {
                         // A type's own `next()` yields values, not positions: there is no
                         // `v[i]` for `x#index`.
                         self.positionless_loops.insert((self.context, iter_var));
-                        // Store the iterable in a variable so .next() has a stable target.
-                        let iter_obj_var = self.create_unique("__iter_obj", is_type);
-                        self.vars.defined(iter_obj_var);
+                        // `@FR-I-Cursor` (@PLN236 C10) — a cursor is a place: a `for` over a
+                        // VARIABLE steps that variable, as a handler holding it and a later
+                        // `next(c)` see.  Bound to a fresh variable it was a COPY (a whole-value
+                        // bind copies, `(B-Copy)`), while a field or an element — a view — was
+                        // already stepped in place.  A value-`const` cursor cannot be stepped.
+                        // Any other source (a temporary, a call) is bound once, as before.
                         let obj_expr = code.clone();
-                        *code = v_set(iter_obj_var, obj_expr);
+                        let iter_obj_var = if let Value::Var(v) = *obj_expr.unspan() {
+                            if !self.first_pass && self.vars.is_value_const(v) {
+                                let n = self.vars.name(v).to_string();
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "a `for` steps the cursor it walks, and `{n}` is const: walk \
+                                     a copy — `d = {n}; for x in d {{ … }}`"
+                                );
+                            }
+                            *code = Value::Insert(Vec::new());
+                            v
+                        } else {
+                            let tmp = self.create_unique("__iter_obj", is_type);
+                            self.vars.defined(tmp);
+                            *code = v_set(tmp, obj_expr);
+                            tmp
+                        };
                         // The "next" expression is a method call: iter_obj.next().
                         //
                         // The declared `self` is not the whole call.  A `next` answering a
@@ -2570,7 +2590,16 @@ use #count instead"
             }
         } else if self.lexer.has_token("break") {
             if !self.in_loop {
-                diagnostic!(self.lexer, Level::Error, "Cannot break outside a loop");
+                // `@FR-I-Cursor` — a function handed a loop's cursor may take items from it,
+                // and so end the loop's stream, but `break` is the loop's own: it cannot end
+                // its caller's loop.  Say so, and the two cures.
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot break outside a loop: `{name}#break` leaves a loop of this function, \
+                     and a function cannot end its caller's loop — answer a value the loop \
+                     tests (`if !step(c) {{ break; }}`), or take the rest of the cursor"
+                );
             }
             // loft#998 — `x#break` names the loop to leave by its VARIABLE, so a name that
             // is not one has no level to jump. `Value::Null` rather than a level: every

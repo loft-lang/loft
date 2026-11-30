@@ -1794,12 +1794,13 @@ fn the_cure_lists_the_enclosing_loops_innermost_first() {
     .warning("Variable j is never read at the_cure_lists_the_enclosing_loops_innermost_first:1:53");
 }
 
-/// OUTSIDE a loop the pre-existing message is the right one, and stays the ONLY one —
-/// adding "…and `k` is not a loop variable" says the same thing twice from further away.
+/// OUTSIDE a loop the break refusal is the right one, and stays the ONLY one — adding "…and
+/// `k` is not a loop variable" says the same thing twice from further away.  It names why a
+/// function handed a loop's cursor cannot end that loop, and the two cures (`@FR-I-Cursor`).
 #[test]
 fn outside_a_loop_keeps_its_own_message() {
     code!("fn test() { k = 0; k#break }")
-        .error("Cannot break outside a loop at outside_a_loop_keeps_its_own_message:1:29");
+        .error("Cannot break outside a loop: `k#break` leaves a loop of this function, and a function cannot end its caller's loop — answer a value the loop tests (`if !step(c) { break; }`), or take the rest of the cursor at outside_a_loop_keeps_its_own_message:1:29");
 }
 
 /// loft#996, C132 — a SLICE on a program's type is ONE refusal, never `Expect token ]` at the

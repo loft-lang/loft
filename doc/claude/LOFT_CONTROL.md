@@ -288,8 +288,12 @@ ended by the time `next` answers null, so the body never binds one.
 to `v[i]` to read the same element again, and an iterator's values have no such position —
 `#count` numbers them.  `#remove` is not available either.
 
-The loop walks a COPY of the iterator value, as any bind of a struct copies: after
-`for x in c { }` the caller's `c` is where it was, and `c.next()` starts from there.
+A cursor is a place: the loop steps `c` itself, so after `for x in c { }` it is where the loop
+left it, and a function handed `c` inside the loop takes its items from the same stream.
+`next(c)` (or `c.next()`) takes one item — `x = next(c) ?? break` in a `while` — on a type with
+`operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
+`d = c; for x in d { }`.  A `const` cursor cannot be stepped
+([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for
