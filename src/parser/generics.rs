@@ -533,6 +533,12 @@ impl Parser {
             }
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
+            // A member still a forward stub mints no record yet (`Data::tuple_def`): keep the
+            // bare tuple, as `boxed_tuple_return` does.  `Reference(u32::MAX)` reached
+            // `data.def(u32::MAX)` — an internal compiler error (`@FR-F-Order`, D-call-33).
+            if synth == u32::MAX {
+                return returned;
+            }
             return Type::Reference(synth, crate::data::Deps::none());
         }
         let wide = u32::from(crate::variables::size(
@@ -543,6 +549,9 @@ impl Parser {
         if elems.iter().any(crate::data::has_lifetime_concern) || (wide && !has_fn) {
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
+            if synth == u32::MAX {
+                return returned;
+            }
             Type::Reference(synth, crate::data::Deps::none())
         } else {
             returned

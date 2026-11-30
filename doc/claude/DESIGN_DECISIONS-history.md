@@ -5209,7 +5209,8 @@ mutually recursive types; used as field, parameter, return, nullable return, lit
 `is` test, method call, default, `par` worker and context, closure, `-> &T`, `&Tree?` slot,
 record update), each in both orders on the interpreter (strict stores, poison) and the C
 backend, values and diagnostics compared.  42 cells are order-independent; the other two are
-one refusal at two sites, `D-call-33` (loft#2717).
+one refusal at two sites, `D-call-33` (loft#2717), lifted the same day (formal/calls-history.md
+§ D-call-33).
 
 
 ## C169 — A C unit carries its whole runtime; no build compiles the runtime apart

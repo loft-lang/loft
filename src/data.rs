@@ -11525,8 +11525,8 @@ impl Data {
                 }
                 // …except that "pass 2 re-parses a signature" is not what `parse_function`
                 // does: it stores `returned` on pass 1 only.  The TUPLE case above is why a
-                // swept tuple return is unsound, and `refuse_forward_tuple_returns` refuses
-                // it; a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
+                // swept tuple return is unsound, and `promote_forward_tuple_returns` redoes
+                // its promotion with the members resolved (`@FR-F-Order`); a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
                 // declared below) has no promotion to redo and nothing else re-resolves it
                 // — `fill_all` peels only a bare `Unknown` and its `?`.  Left in place, every
                 // caller read the call as `vector<unknown>`: `for m in chains(k) { m.name }`

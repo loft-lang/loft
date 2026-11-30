@@ -9,11 +9,14 @@ The owner took candidate C4 on 2026-11-30: a program means the same whatever ord
 are declared in.  It is `formal/calls.md` `(F-Order)`, which extends `@C168` from functions to
 every item.  This page records how loft fared when the rule was written.
 
-**Answer: well.**  Of 44 cells, 42 answer the same in both orders, in value and in
+**Answer: well.**  Of 44 cells, 42 answered the same in both orders, in value and in
 diagnostics, on the interpreter (strict stores, poison, leak check) and on the C backend.  The
-other two are one deliberate refusal at two sites, now the deviation `D-call-33`
+other two were one deliberate refusal at two sites, the deviation `D-call-33`
 ([loft#2717](https://github.com/loft-lang/loft/issues/2717)): a tuple return or a `&(…)`
-parameter refuses a member type declared later in the file.
+parameter refused a member type declared later in the file.  It was fixed the same day, and
+its own 15-cell matrix found two internal compiler errors of the same class (a generic
+`-> (T, S)` instance, a `for` over `vector<(S, …)>`), fixed with it: every cell is now
+order-independent ([formal/calls-history.md § D-call-33](../../formal/calls-history.md)).
 
 ## The matrix
 
@@ -52,5 +55,5 @@ except the two refused.
 
 The 42 passing cells graduated as four programs in two orders each:
 `loft-suite/rules/calls/F-Order/items-used-above-their-declaration-{structs,enums,functions,recursive-types}-{below,above}.loft`
-(28 test functions per order, every one passing on both backends).  `D-call-33`'s two cells
-graduate with its fix.
+(28 test functions per order, every one passing on both backends), and `D-call-33`'s matrix
+as `items-used-above-their-declaration-tuple-signatures-{below,above}.loft`.

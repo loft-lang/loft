@@ -180,6 +180,13 @@ reported at compile time.
 
 ### Bug fixes
 
+**A type may be declared below a tuple that names it.**  `fn pair() -> (Pt, integer)` and
+`fn bump(t: &(Pt, integer))` were refused with *"move the declaration of `Pt` above"* when
+`struct Pt` came later in the file, and a generic `fn tag<T>(v: T) -> (T, Pt)` or a
+`for e in v` over a `vector<(Pt, integer)>` stopped the compiler with an internal error.  All
+four now work wherever `Pt` is declared: where an item is declared never changes what a
+program means.
+
 **A recursive function's result is freed when a `match` arm answers it.**  In
 `recv = match f(code) { NdCall { args } => f(args[0]!), _ => … }`, where `f` answers a recursive
 call from one of its own match arms, the result `recv` was never freed: one record left behind
