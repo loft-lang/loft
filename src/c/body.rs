@@ -559,16 +559,8 @@ fn borrowed_texts(
         cx.data, d, &tables,
     ));
     // `@FR-R-SliceBorrow` rides on the same analysis: a value slice of a text parameter.
-    // The versioned walks (`versioned_walk_tests`) borrow their element too, on a run-time
-    // test: the store clauses see them as walks, so a slice of one is a source
-    // (`@FR-R-SliceBorrow`'s walk clause).
     let versioned = versioned_walks(cx, d, &sliced, &tables);
-    let mut already = walks.clone();
-    already.extend(
-        versioned
-            .keys()
-            .map(|&p| (p, crate::opt::text_borrow::TextBorrow { read: None })),
-    );
+    let already = with_versioned(&walks, &versioned);
     let store = crate::opt::store_text_borrow::borrowed_store_texts(cx.data, d, &already, true);
     // Every variable the clause admits — the `?` / `??` temps it borrows a parameter's text
     // for as well as its statement-bound locals, as native's `walks.extend(store.borrows)`.
@@ -587,25 +579,7 @@ fn borrowed_texts(
         } else {
             store.work.clone()
         };
-    // The tested clause: a local whose scope also writes the return buffer borrows while each
-    // root parameter's store is not the buffer's, tested at its bind, and copies into a text
-    // of its own (`loft_own<v>`) otherwise.  `LOFT_NO_C_TESTED_BORROW=1` keeps the copy.
-    let mut tested: std::collections::HashMap<u16, Vec<u16>> =
-        if crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
-            || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
-        {
-            std::collections::HashMap::new()
-        } else {
-            store
-                .tested
-                .iter()
-                .filter(|(v, _)| !store.work.contains(v))
-                .map(|(v, r)| (*v, r.clone()))
-                .collect()
-        };
-    for (p, r) in versioned {
-        tested.entry(p).or_insert_with(|| vec![r]);
-    }
+    let tested = tested_locals(cx, d, &store, versioned);
     for v in walks
         .keys()
         .copied()
@@ -651,6 +625,50 @@ fn borrowed_texts(
             return (b, tested, store.slices);
         }
     }
+}
+
+/// `@FR-R-TextBorrow`'s tested clause for the C: a local whose scope also writes the return
+/// buffer borrows while each root parameter's store is not the buffer's, tested at its bind,
+/// and copies into a text of its own (`loft_own<v>`) otherwise — with each versioned walk
+/// (`versioned_walks`) beside them, tested on its parameter.  `LOFT_NO_C_TESTED_BORROW=1`
+/// keeps the copy.
+fn tested_locals(
+    cx: &Cx,
+    d: u32,
+    store: &crate::opt::store_text_borrow::StoreTextBorrows,
+    versioned: std::collections::HashMap<u16, u16>,
+) -> std::collections::HashMap<u16, Vec<u16>> {
+    let mut tested: std::collections::HashMap<u16, Vec<u16>> =
+        if crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
+            || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
+        {
+            std::collections::HashMap::new()
+        } else {
+            store
+                .tested
+                .iter()
+                .filter(|(v, _)| !store.work.contains(v))
+                .map(|(v, r)| (*v, r.clone()))
+                .collect()
+        };
+    tested.extend(versioned.into_iter().map(|(p, r)| (p, vec![r])));
+    tested
+}
+
+/// The walks the store clauses see: `walks`, and each versioned walk (`versioned_walks`) beside
+/// them — it borrows its element too, on a run-time test, so a slice of it is a source
+/// (`@FR-R-SliceBorrow`'s walk clause).
+fn with_versioned(
+    walks: &std::collections::HashMap<u16, crate::opt::text_borrow::TextBorrow>,
+    versioned: &std::collections::HashMap<u16, u16>,
+) -> std::collections::HashMap<u16, crate::opt::text_borrow::TextBorrow> {
+    let mut already = walks.clone();
+    already.extend(
+        versioned
+            .keys()
+            .map(|&p| (p, crate::opt::text_borrow::TextBorrow { read: None })),
+    );
+    already
 }
 
 /// `@FR-R-TextBorrow`'s versioned clause for the C: a walk declined only for writing the return
