@@ -145,6 +145,13 @@ consuming, or null (`brace_next`, `no_else`, `empty_literal_allowed`).
   programs `tests/parse_errors.rs` and the suite's refusal cells carry.
 - **Scripts** (`src/script.rs`, a textual desugar before parsing) are not ported yet: gate S
   counts the file the driver would rewrite as a failure.
+- **Settled returns** (`@FR-O-Borrow-Final`, from @PLN233 phase 5): pass 2 repeats while a
+  caller read a return its callee then changed — `Parser::settle_returns`, `stale_return_read`,
+  `body_order` and `begin_final_body` with its `BodyStart` (`src/parser/passes.rs`); the repeats
+  are parses alone and `close_pass2` runs once after them.  The clean-list half is ported
+  (`el_vars` `strip_carried_deps` / `pass1_deps`, `viewed_in_pass_one`, `par_result_borrows`).
+  Gate: E agrees on `O-Borrow-Final/2660` and `2660b`, and on the programs pass 2 repeats for
+  (`scripts/return_drift.py --list`, 28 of 3589); no agreeing program lost.
 
 ## Gates, in order
 
