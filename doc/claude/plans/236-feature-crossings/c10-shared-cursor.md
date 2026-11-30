@@ -264,6 +264,34 @@ loop it registered as THAT loop's counter.  The walk now numbers the fields it w
 formal rule stated `#count` / `#first`, so `(I-Count)` does
 (`loft-suite/rules/iteration/I-Count/a-fields-walk-numbers-the-fields-it-walks.loft`).
 
+## L1 measured — who relies on `for` walking a copy (2026-11-30)
+
+`probes/c10-shared-cursor/l1_forcopy_scan.py` lists every `for x in v` over a variable of a type
+with `operator next`, and every read of `v` after the loop in the same function, across loft's
+tests, stdlib, self-hosted compiler and libraries, the suite with its attic, every `loft-libs-*`
+repository and every consumer project.  27 such types; 46 loops; the reads after the loop:
+
+- **three, and each exists to state the copy rule**: @F32's catalogue example ("c.n is still
+  3"), the attic's `a-programs-own-iterator-works-like-a-built-in-one.loft`
+  (`test_the_loop_walks_a_copy`), and LOFT_CONTROL.md's paragraph;
+- every other hit a loop over a VECTOR whose name is also some cursor type's (the scan matches
+  names, not types — read by hand, none is a cursor).
+
+No consumer project defines an `operator next`; the handle-backed cursors (`server`, `process`)
+share their stream through any copy already.  **The premise holds: `for` stepping the place
+breaks no program, only the three statements of the rule it replaces.**
+
+What the rule must say at its edges (the cells to write before building it):
+
+- a `for` over a TEMPORARY cursor (`for x in Cd { n: 3 }`) steps a value nothing else holds —
+  the same either way;
+- a cursor in a field or an element (`for x in s.cur`, `v[0]`) is a place: the loop steps it
+  there, as a handler holding `s` sees;
+- a `const` cursor cannot be stepped in place: refused, naming the copy to write
+  (`d = c; for x in d`) — never a silent copy;
+- a cursor read after the loop (`s5`) is where the loop left it: past its last item, or where a
+  `break` stopped it.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no
