@@ -5821,10 +5821,16 @@ impl Parser {
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
                 let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
+                // and a formatted text is never null (an absent value renders `null`), so the
+                // nullness refusal below has nothing to guard there.
+                let formats_as_text = matches!(tp.base(), Type::Text(_))
+                    && !matches!(src_base, Type::Text(_));
                 if !self.first_pass
                     && crate::keys::pln25_dn1_enabled()
                     && src_may_be_null
                     && !nullable_cast
+                    && !formats_as_text
                     && Self::is_non_null_scalar(&tp)
                 {
                     // DN5 — the nullness dimension: a possibly-null value cast to a non-null
@@ -6007,7 +6013,19 @@ impl Parser {
                         Value::Text(s) => Some(s.clone()),
                         _ => None,
                     };
-                    let by_operator = self.operator_conversion(code, cast_src, &tp);
+                    // `@FR-Op-Conv` — `x as text` is `"{x}"` for every value that is not
+                    // already a text (owner, @PLN236 C6); a text casts as itself below.
+                    let as_text = matches!(tp.base(), Type::Text(_))
+                        && !matches!(ctp.base(), Type::Text(_))
+                        && !ctp.is_unknown()
+                        && !matches!(ctp, Type::Never | Type::Null);
+                    let by_operator = if as_text {
+                        let formatted = self.format_as_text(code, ctp);
+                        self.conv_owned_result = Some(formatted);
+                        Some(true)
+                    } else {
+                        self.operator_conversion(code, cast_src, &tp)
+                    };
                     let converted = by_operator == Some(true)
                         || self.convert(code, cast_src, &tp)
                         || self.cast(code, cast_src, &tp);
