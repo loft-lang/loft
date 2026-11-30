@@ -1713,8 +1713,11 @@ impl Parser {
             // A PLAIN `fn to_<t>` is not the operator's key (`@FR-Op-Name`); found by its name,
             // it is the method `@FR-Op-Mark`'s refusal names.
             let plain = if from_tv.is_none() {
-                self.data
-                    .find_plain_method(u16::MAX, crate::data::Data::form_of_key(&form), from.base())
+                self.data.find_plain_method(
+                    u16::MAX,
+                    crate::data::Data::form_of_key(&form),
+                    from.base(),
+                )
             } else {
                 u32::MAX
             };
@@ -1905,8 +1908,15 @@ impl Parser {
             if stub != u32::MAX {
                 let mut call = Value::Null;
                 let left = code.clone();
-                let tp =
-                    self.call_nr(&mut call, stub, &[left, right], &[left_tp, right_tp], true, &[], None);
+                let tp = self.call_nr(
+                    &mut call,
+                    stub,
+                    &[left, right],
+                    &[left_tp, right_tp],
+                    true,
+                    &[],
+                    None,
+                );
                 *code = call;
                 return if tp.is_unknown() { answer } else { tp };
             }
@@ -1935,7 +1945,15 @@ impl Parser {
         };
         let mut call = Value::Null;
         let left = code.clone();
-        let tp = self.call_nr(&mut call, cmp, &[left, right], &[left_tp, right_tp], true, &[], None);
+        let tp = self.call_nr(
+            &mut call,
+            cmp,
+            &[left, right],
+            &[left_tp, right_tp],
+            true,
+            &[],
+            None,
+        );
         *code = call;
         if tp.is_unknown() { answer } else { tp }
     }
@@ -5921,8 +5939,8 @@ impl Parser {
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
-                let formats_as_text = matches!(tp.base(), Type::Text(_))
-                    && !matches!(src_base, Type::Text(_));
+                let formats_as_text =
+                    matches!(tp.base(), Type::Text(_)) && !matches!(src_base, Type::Text(_));
                 if !self.first_pass
                     && crate::keys::pln25_dn1_enabled()
                     && src_may_be_null

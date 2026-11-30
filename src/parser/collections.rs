@@ -928,7 +928,9 @@ impl Parser {
                     // I13: custom iterator protocol — check for fn next(&T) -> Item?
                     // The operator under its key (`@FR-Op-Name`), else a plain `next` the
                     // refusal below names.
-                    let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
+                    let mut next_d_nr =
+                        self.data
+                            .find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
                     if next_d_nr == u32::MAX {
                         next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
                     }
@@ -3036,7 +3038,9 @@ use #count instead"
         // loft#1153 — a HOLDER's stub and a concrete type's method have different spellings;
         // which to look up follows from which this is.  They used to collide, and a struct named
         // like a type variable then resolved to the stub and rendered EMPTY.
-        let stub_name = self.data.method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
+        let stub_name = self
+            .data
+            .method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
         let mut stub_nr = self.data.def_nr(&stub_name);
         if stub_nr == u32::MAX && !self.data.is_type_var_placeholder(d_nr) {
             // A PLAIN `fn to_text` is not the operator's key (`@FR-Op-Name`); found by its
@@ -3691,7 +3695,9 @@ use #count instead"
         let Type::Reference(..) = in_type.base() else {
             return var_tp;
         };
-        let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
+        let mut next_d_nr =
+            self.data
+                .find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
         if next_d_nr == u32::MAX {
             next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
         }
