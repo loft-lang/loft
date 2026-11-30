@@ -169,6 +169,7 @@ selfhost/bench/run_image_survey.py	--help
 selfhost/bench/scope_survey.py	--help
 selfhost/bench/scratch.py	--help
 selfhost/bench/slowest.py	--help
+selfhost/bench/verdict_cache.py	--help
 selfhost/compare/compare.py	--help
 selfhost/cover/census.py	--help
 selfhost/front/elab_gate.py	--help

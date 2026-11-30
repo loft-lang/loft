@@ -31,7 +31,7 @@ reason in the message, as every baseline here moves.  Tools are cached by conten
 `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1` rebuilds); `LOFT_LIL_RUNNER=<exe>` and
 `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
 """
-import argparse, concurrent.futures as cf, os, subprocess, sys
+import argparse, concurrent.futures as cf, os, shutil, sys
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,13 +42,18 @@ import baseline  # noqa: E402
 import census  # noqa: E402
 import cgen_survey  # noqa: E402
 import run_image_survey  # noqa: E402
+import verdict_cache  # noqa: E402
 
 LIST = os.path.join(HERE, "loft_in_loft.list")
 
 
-def build(loft, src, out, env, ship):
+def build_runner(loft, out, env):
+    return scratch.unified_front_tool(ROOT, loft, "run_front", env, timeout=3600, out=out)
+
+
+def build_cgen(loft, out, env):
     return scratch.cached_tool(
-        ROOT, loft, src, env, ship=ship,
+        ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env, ship=True,
         libs=(os.path.join(ROOT, "selfhost", "src"), os.path.join(ROOT, "selfhost", "crt", "src")),
         timeout=3600, out=out)
 
@@ -77,7 +82,12 @@ def write_list(names):
             fh.write(n + "\n")
 
 
-def check(f, loft, runner, cgen, std, tmp, env, timeout):
+def _fmt_comp(cv, cwhat):
+    return "pass" if cv == "pass" and cwhat.startswith("=") else (
+        "pass, unit differs" if cv == "pass" else f"{cv} {cwhat.splitlines()[0] if cwhat else ''}".strip())
+
+
+def check(f, loft, runner, cgen, std, tmp, env, timeout, *, cacheable_cgen=True, skip_cgen_on_hold=False):
     """(interpreter verdict, compiler verdict): `agree`/`pass` when the half holds, else what it read."""
     # A listed program the suite this tree pins does not have (the list was re-pinned against a
     # newer suite) fails as itself, named, rather than stopping the shard on its open.
@@ -86,10 +96,14 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout):
     front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     _, fv, what = run_image_survey.one(f, loft, runner, tmp, front_env, timeout, front_std=std)
     front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
-    _, cv, cwhat = cgen_survey.run_one(f, loft, cgen, tmp, env, timeout)
-    comp = "pass" if cv == "pass" and cwhat.startswith("=") else (
-        "pass, unit differs" if cv == "pass" else f"{cv} {cwhat.splitlines()[0] if cwhat else ''}".strip())
-    return front, comp
+    if skip_cgen_on_hold and front != "agree":
+        if cacheable_cgen and verdict_cache.enabled():
+            ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT, loft, env, f)
+            if ccv is not None:
+                return front, _fmt_comp(ccv, ccwhat)
+        return front, "skipped (front held)"
+    _, cv, cwhat = cgen_survey.run_one(f, loft, cgen, tmp, env, timeout, cacheable_gen=cacheable_cgen)
+    return front, _fmt_comp(cv, cwhat)
 
 
 def parse_shard(spec):
@@ -136,15 +150,20 @@ def main():
     ap.add_argument("--candidates", nargs="+", action="extend", default=[],
                     help="candidate or listed programs to check (merges into list with --write)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--shard", default=None, help="K/N: check every N-th listed program from offset K")
     ap.add_argument("--build-tool", choices=("runner", "cgen"), default=None,
                     help="build only one self-host tool into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
     ap.add_argument("--discover", action="store_true", help="run the whole corpus, not only the list")
+    ap.add_argument("--both-halves", action="store_true",
+                    help="with candidates or --discover: also build/run cgen when the interpreter half holds")
+    ap.add_argument("--no-verdict-cache", action="store_true", help="bypass the cross-tool verdict cache")
     ap.add_argument("--write", action="store_true", help="with --discover or candidates: update the list")
     o = ap.parse_args()
+    if o.no_verdict_cache:
+        os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
     cand_args = list(o.files) + list(o.candidates)
     if o.shard and (o.discover or cand_args):
         sys.exit("--shard cannot be combined with --discover or candidate files")
@@ -156,14 +175,15 @@ def main():
     if o.build_tool:
         out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))
         if o.build_tool == "runner":
-            print(build(o.loft, os.path.join(HERE, "run_front.loft"), out, env, False))
+            print(build_runner(o.loft, out, env))
         else:
-            print(build(o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), out, env, True))
+            print(build_cgen(o.loft, out, env))
         return 0
     listed = read_list()
+    listed_set = set(listed)
     skipped = []
     if cand_args:
-        names, skipped = resolve_candidates(cand_args, suite, set(listed))
+        names, skipped = resolve_candidates(cand_args, suite, listed_set)
         for s in skipped:
             print(f"skip\t{s}\tnot a plain corpus program")
         if not names:
@@ -178,26 +198,34 @@ def main():
             sys.exit(f"{os.path.relpath(LIST, ROOT)} lists no program: take it with --discover --write")
         names = [n for i, n in enumerate(listed) if i % shard[1] == shard[0]] if shard else listed
     tmp = scratch.run_dir("loft-lil-")
-    # The interpreter path holds the elaborator, which an optimised build compiles past a CI
-    # runner's memory (`elab-gate.yml`); the C generator builds optimised, as its survey does.
-    pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
-    with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
-        fr = None if pre_runner else ex.submit(build, o.loft, os.path.join(HERE, "run_front.loft"), None, env, False)
-        fc = None if pre_cgen else ex.submit(build, o.loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), None, env, True)
-        runner = pre_runner or fr.result()
-        cgen = pre_cgen or fc.result()
-    empty = os.path.join(tmp, "empty.loft")
-    with open(empty, "w", encoding="utf-8") as fh:
-        fh.write("fn main() {}\n")
-    std = os.path.join(tmp, "std.store")
-    subprocess.run([o.loft, empty], env={**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_EMIT_PARSED": std},
-                   capture_output=True, timeout=300)
-    results = {}
-    with cf.ThreadPoolExecutor(o.jobs) as ex:
-        futs = {ex.submit(check, os.path.abspath(path_of(n, suite)), o.loft, runner, cgen, std, tmp, env,
-                          o.timeout): n for n in names}
-        for fut in cf.as_completed(futs):
-            results[futs[fut]] = fut.result()
+    try:
+        # The interpreter path holds the elaborator, which an optimised build compiles past a CI
+        # runner's memory (`elab-gate.yml`); the C generator builds optimised, as its survey does.
+        pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
+        if pre_runner:
+            os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+        with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
+            fr = None if pre_runner else ex.submit(build_runner, o.loft, None, env)
+            fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
+            runner = pre_runner or fr.result()
+            cgen = pre_cgen or fc.result()
+        std = os.path.join(tmp, "std.store")
+        if not verdict_cache.ensure_std_store(ROOT, o.loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std):
+            sys.exit("the empty program wrote no image")
+        results = {}
+        with cf.ThreadPoolExecutor(o.jobs) as ex:
+            futs = {
+                ex.submit(
+                    check, os.path.abspath(path_of(n, suite)), o.loft, runner, cgen, std, tmp, env,
+                    o.timeout, cacheable_cgen=not pre_cgen,
+                    skip_cgen_on_hold=(n not in listed_set and not o.both_halves),
+                ): n
+                for n in names
+            }
+            for fut in cf.as_completed(futs):
+                results[futs[fut]] = fut.result()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     passing = {n for n, (fr, co) in results.items() if fr == "agree" and co == "pass"}
     listed_set = set(listed)
     checked_listed = names if shard else [n for n in listed if n in results]

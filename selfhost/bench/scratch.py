@@ -15,15 +15,24 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 STALE_SECONDS = 12 * 3600
 CACHE_KEEP_PER_TOOL = 4
 CACHE_MIN_AGE_SECONDS = 600
 SOURCE_EXTS = (".loft", ".c", ".h", ".toml")
+_BUILD_LOCKS_GUARD = threading.Lock()
+_BUILD_LOCKS = {}
 
 
 def sweep(base, prefix):
@@ -108,8 +117,9 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     h = hashlib.sha256()
     rel_src = os.path.relpath(os.path.abspath(src), root)
     rel_libs = [os.path.relpath(os.path.abspath(d), root) for d in libs]
+    ignore_sw = {"LOFT_NO_VERDICT_CACHE", "LOFT_NO_TOOL_CACHE", "LOFT_NO_CACHE", "LOFT_NO_WARNINGS"}
     build_switches = sorted((k, v) for k, v in env.items()
-                            if k.startswith("LOFT_NO_") or k == "LOFT_C_SPLIT_SHIP")
+                            if (k.startswith("LOFT_NO_") and k not in ignore_sw) or k == "LOFT_C_SPLIT_SHIP")
     h.update(repr((rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)).encode())
     _hash_file(h, loft)
     manifest = os.path.join(root, "selfhost", "loft.toml")
@@ -155,52 +165,76 @@ def _prune_tool_cache(cache_base, name):
             shutil.rmtree(full, ignore_errors=True)
 
 
+def _entry_lock(lock_path):
+    with _BUILD_LOCKS_GUARD:
+        tlk = _BUILD_LOCKS.get(lock_path)
+        if tlk is None:
+            tlk = threading.Lock()
+            _BUILD_LOCKS[lock_path] = tlk
+    return tlk
+
+
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
     name = os.path.splitext(os.path.basename(src))[0]
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    bin_name = name + exe_suffix
     cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out"]
     lib_args = [a for d in libs for a in ("--lib", d)]
     benv = dict(env, LOFT_TIMEOUT=str(timeout))
+    benv.pop("LOFT_NO_CACHE", None)
     if split_ship:
         benv["LOFT_C_SPLIT_SHIP"] = "1"
+    digest_env = dict(benv)
+    if not ship:
+        benv.setdefault("LOFT_C_UNITS", "1")
+        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 8)))
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         dest = out or run_dir(f"loft-tool-{name}-")
         os.makedirs(dest, exist_ok=True)
         p = subprocess.run([*cmd, dest, *lib_args, src], capture_output=True, text=True,
                            env=benv, timeout=timeout + 60)
-        exe = os.path.join(dest, name)
+        exe = os.path.join(dest, bin_name)
         if not os.path.exists(exe):
             sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
         return exe
     cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(root, "target", "selfhost-tools")
     os.makedirs(cache_base, exist_ok=True)
-    digest = tool_digest(root, loft, src, benv, ship=ship, libs=libs, split_ship=split_ship)
+    digest = tool_digest(root, loft, src, digest_env, ship=ship, libs=libs, split_ship=split_ship)
     entry_dir = os.path.join(cache_base, f"{name}-{digest[:16]}")
-    exe = os.path.join(entry_dir, name)
-    if os.path.isfile(exe) and os.access(exe, os.X_OK):
+    exe = os.path.join(entry_dir, bin_name)
+    lock_path = os.path.join(cache_base, f".lock-{name}-{digest[:16]}")
+    with _entry_lock(lock_path):
+        lock_fh = open(lock_path, "wb")
         try:
-            os.utime(entry_dir, None)
-        except OSError:
-            pass
-    else:
-        stage = tempfile.mkdtemp(prefix=f".build-{name}-", dir=cache_base)
-        try:
-            p = subprocess.run([*cmd, stage, *lib_args, src], capture_output=True, text=True,
-                               env=benv, timeout=timeout + 60)
-            stage_exe = os.path.join(stage, name)
-            if not os.path.exists(stage_exe):
-                shutil.rmtree(stage, ignore_errors=True)
-                sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
-            try:
-                os.replace(stage, entry_dir)
-            except OSError:
-                shutil.rmtree(stage, ignore_errors=True)
-                if not os.path.isfile(exe):
+            if fcntl is not None:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            if os.path.isfile(exe) and os.access(exe, os.X_OK):
+                try:
+                    os.utime(entry_dir, None)
+                except OSError:
+                    pass
+            else:
+                stage = tempfile.mkdtemp(prefix=f".build-{name}-", dir=cache_base)
+                try:
+                    p = subprocess.run([*cmd, stage, *lib_args, src], capture_output=True, text=True,
+                                       env=benv, timeout=timeout + 60)
+                    stage_exe = os.path.join(stage, bin_name)
+                    if not os.path.exists(stage_exe):
+                        shutil.rmtree(stage, ignore_errors=True)
+                        sys.exit(f"{os.path.basename(src)} did not build:\n{p.stderr[-3000:]}")
+                    try:
+                        os.replace(stage, entry_dir)
+                    except OSError:
+                        shutil.rmtree(stage, ignore_errors=True)
+                        if not os.path.isfile(exe):
+                            raise
+                except BaseException:
+                    shutil.rmtree(stage, ignore_errors=True)
                     raise
-        except BaseException:
-            shutil.rmtree(stage, ignore_errors=True)
-            raise
-        _prune_tool_cache(cache_base, name)
+                _prune_tool_cache(cache_base, name)
+        finally:
+            lock_fh.close()
     if out is not None:
         os.makedirs(out, exist_ok=True)
         for fn in os.listdir(entry_dir):
@@ -208,5 +242,47 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
             dst_f = os.path.join(out, fn)
             if os.path.isfile(src_f) and os.path.abspath(dst_f) != os.path.abspath(src_f):
                 shutil.copy2(src_f, dst_f)
-        return os.path.join(out, name)
+        return os.path.join(out, bin_name)
     return exe
+
+
+def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
+    """Build `selfhost/bench/run_front.loft` once and return an executable shim for `role`
+    (`'run_front'`, `'elab'`, `'defs'`, or `'scoped'`), sharing one compiled binary across tools."""
+    libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
+    rf_src = os.path.join(root, "selfhost", "bench", "run_front.loft")
+    tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
+    tool_env["LOFT_NO_WARNINGS"] = "1"
+    rf_exe = cached_tool(root, loft, rf_src, tool_env, ship=False, libs=libs, timeout=timeout)
+    if role == "run_front":
+        if out is not None:
+            os.makedirs(out, exist_ok=True)
+            for fn in os.listdir(os.path.dirname(rf_exe)):
+                sf = os.path.join(os.path.dirname(rf_exe), fn)
+                df = os.path.join(out, fn)
+                if os.path.isfile(sf) and os.path.abspath(df) != os.path.abspath(sf):
+                    shutil.copy2(sf, df)
+            return os.path.join(out, os.path.basename(rf_exe))
+        return rf_exe
+    entry_dir = os.path.dirname(rf_exe)
+    shim_name = role + (".cmd" if os.name == "nt" else "")
+    shim_path = os.path.join(entry_dir, shim_name)
+    if not os.path.isfile(shim_path):
+        tmp_shim = os.path.join(entry_dir, f".shim-{role}-{os.getpid()}")
+        if os.name == "nt":
+            body = f'@"%~dp0{os.path.basename(rf_exe)}" --{role} %*\r\n'
+        else:
+            body = f'#!/bin/sh\nexec "$(dirname "$0")/{os.path.basename(rf_exe)}" --{role} "$@"\n'
+        with open(tmp_shim, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        os.chmod(tmp_shim, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+        os.replace(tmp_shim, shim_path)
+    if out is not None:
+        os.makedirs(out, exist_ok=True)
+        for fn in os.listdir(entry_dir):
+            sf = os.path.join(entry_dir, fn)
+            df = os.path.join(out, fn)
+            if os.path.isfile(sf) and os.path.abspath(df) != os.path.abspath(sf):
+                shutil.copy2(sf, df)
+        return os.path.join(out, shim_name)
+    return shim_path
