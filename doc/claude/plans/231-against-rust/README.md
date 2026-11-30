@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`), Pass 2 (`W0b`, `probes 72–77`) cleared, and `@C175` recorded (`W3d`); R4 `@C174` recorded (`W3a`); R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 sources & accumulators shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712)), Pass 4 (`W0d`, `probes 84–89`) cleared, and lazy generator lowering inspected & declined (`W3e`, `probes/90`, plus unbound/multi-level closure-capture double-free fixed) — `W0`–`W4` all complete; only `W5` remains |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 `W0`–`W4` complete (`-> &T`, `@PLN235` default bodies, `@PLN234` `par` context args, `#2658`/`#2712` combinators, `@C174`, `@C175`, `W3e` generator probe + closure stand-down fix, and all 18 `2026-12` consumer/library upgrades); `W5a` re-scan queued closure-lifetime fixes (`W5b`–`W5d`), compile-time generic lifts (`W6a`–`W6c`), and Rust-inspired ergonomic/safety lifts (`W7a`–`W7d`) ahead of final closure (`W8`) |
 
 ## Goal
 
@@ -272,10 +272,10 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
      `map`/`filter` returning eager `vector<U>` (0 consumer/library calls vs 56 comprehensions).
   3. **Compiler bug exposed & fixed:** Probing generator lambdas capturing closures exposed a
      both-backend double-free whenever an unbound closure literal (IIFE, generator-lambda IIFE, or
-     HOF argument) captured another closure (`Scopes::scan` left `___clos_N` at its prologue slot
-     ahead of earlier locals) and whenever 3+-level closure chains stood down outer-before-inner
-     (`captured_record_stand_down`).  Fixed in `src/scopes/scan.rs` and `src/scopes/get_free_vars.rs`
-     (`@catches: LOFT_NO_CLOSURE_MINT_ORDER`), guarded in `loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft`.
+     HOF argument) captured another closure or 3+-level closure chains stood down outer-before-inner.
+     Fixed in `captured_record_stand_down` (`src/scopes/get_free_vars.rs`) and `src/store_records/`
+     (`@catches: LOFT_NO_CAPTURED_STAND_DOWN_ORDER`), guarded in
+     `loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft`.
 
 ### W4 — R11 closed-loop consumer & library follow-through (`XS`–`S`)
 
@@ -297,19 +297,110 @@ consumer repos.  Still required so future release cycles enforce the same closed
   maintainer approval, and `tile-world-game`, `hexbody`, `routing`, and `zero-trust-shared-files`
   promoted to `gate = yes` in `.github/workflows/consumer-main-health.yml` and `CONSUMER_REVIEW.md`.
 
-### W5 — Final value pass and clean closure (`XS`)
+### W5 — Re-scan findings: closure-lifetime defects and CI citation hygiene (`XS`–`S`)
 
-- [ ] **W5a (`XS`) — Last value pass:** Re-scan R1–R11 and `probes/01`–`60` once W1–W4 are done to check if any small, high-leverage lift or missing regression guard remains.
-- [ ] **W5b (`XS`) — Clean plan closure:** Mark every [§ Documentation](#documentation) line with its commit, verify zero incoming design/check links point to un-run probes in `plans/231-against-rust/`, trim `README.md` and `restrictions.md` to closure-record shape, remove `@PLN231` from [ROADMAP.md](../../ROADMAP.md), run `check_doc_drift.sh` + `doc_lint.py --gate`, and swap `loft-lang/plans#231` from `status:active` to `status:finished` + close.
+- [x] **W5a (`XS`) — Re-scan `R1`–`R11`, `probes/01`–`90`, `00-vs-rust.html`, `OCAML_BAR.md`, and all 18 `2026-12` consumer/library audits:**
+  Confirmed the four shipped lifts (`-> &T`, `par` context args, default interface bodies, general
+  `map`/`filter`/`reduce`) resolved every active consumer pain point; confirmed enum-variant
+  functional update (`Circle { r: 5.0, ..c }`), untyped lambdas in generic HOFs (`apply(5, |n| { n + 1 })`),
+  exhaustive nullable `match`, and generic struct methods already work on both backends; and surfaced
+  the closure-lifetime bugs (`W5b`–`W5c`), probe-citation gaps (`W5d`), compile-time generic lifts
+  (`W6a`–`W6c`), and Rust-inspired ergonomic/safety lifts (`W7a`–`W7d`) below.
+- [ ] **W5b (`XS`) — Fix `returned_closure_records` explicit-`return` call-argument leak (`src/scopes/capture_adoption.rs`):**
+  `Value::Return(inner)` walks the entire `inner` subtree (`inner.walk`), treating a closure passed
+  as a synchronous call argument inside an explicit `return f(fn(...) { ... });` as escaping the
+  frame and leaking its captures on both backends.  Route explicit `Value::Return(inner)` through
+  result-position `delivered` (matching tail expressions), update `store_records` if needed, and
+  graduate a falsified `@catches:` guard in `loft-suite/rules/closures/L-CapOwn/`.
+- [ ] **W5c (`XS`–`S`) — Fix `closure_keep` double-free when rebinding a `fn` local after another closure captured it:**
+  `s1 = fn(x) { x + a }; outer = fn(x) { s1(x) }; s1 = fn(x) { x + b };` overwrites `s1`'s
+  `depend()` from `[___clos_1]` to `[___clos_3]`, releasing `___clos_1` twice (`outer`'s cascade +
+  frame/`__fkeep` release) on both backends while `store_records` misses the re-free.  Fix in the
+  three places (`compiler` + `store_records` + falsified `@catches:` guard in
+  `loft-suite/rules/closures/L-CapOwn/`).
+- [ ] **W5d (`XS`) — Replace remaining un-run probe citations in [VS_RUST.md](../../VS_RUST.md) ("What sets loft apart" rows 3, 4, 8):**
+  Point rows 3, 4, and 8 away from *"a probe of the quoted shape"* to concrete PR-gated suite/test
+  files (`E-Uncomp`, `E-Assert` / `--production`, `C-Par`, `G-Yield`), fulfilling
+  [`_INVESTIGATION_TEMPLATE.md`](../_INVESTIGATION_TEMPLATE.md#closing-an-investigation-plan-required)
+  obligation #2.
+
+### W6 — Compile-time generics and metaprogramming lifts (`@C174` & `@C175`, `XS`–`M`)
+
+All three lower onto loft's existing monomorphiser and concrete store/value structures with zero
+runtime vtable or FFI representations:
+
+- [ ] **W6a (`XS`–`S`) — Specialise `type_of`, `field_value`, and `for f in x#fields` inside `<T>` generics:**
+  1. Fix the `silent-wrong` bug where `type_of(x).name` inside `fn<T>(x: T)` returns
+     `"__typevar_T#N"` on both backends (`monomorph.rs` must rewrite `n_reflect_type`'s `kt`
+     constant to the concrete type).
+  2. Admit `field_value(x, i)` and `for f in x#fields` inside generic `<T>` bodies and
+     specialise/unroll them per concrete `T` during monomorphisation (refusing `#fields` at
+     instantiation when `T` is not a struct).
+  3. Guard on both backends in `loft-suite/` and update [VS_RUST.md](../../VS_RUST.md) row 4.
+- [ ] **W6b (`S`) — Built-in structural and JSON formatting (`"{x}"` and `"{x:j}"`) inside `<T>` generics:**
+  Outside a generic, every struct, enum, tuple, and collection formats out of the box via `"{x}"`
+  and `"{x:j}"`; inside `fn<T>`, `<T: Printable>` currently rejects ordinary structs (`missing
+  to_text`).  Allow `<T: Printable>` (and `:j` in monomorphised format holes) to lower onto the
+  concrete type's built-in structural/JSON formatter when no custom `operator to_text` overrides it.
+- [ ] **W6c (`XS`) — Companion types (`B.Item`) in generic parameter position + stale doc cleanup:**
+  Generic return types (`-> B.Item`, `-> vector<B.Item>`) and local annotations (`y: B.Item`)
+  already work on both backends, while parameter position (`fn add<B: Bag>(b: &B, x: B.Item)`)
+  fails in `parse_arguments` with `Expect token )`.  Extend parameter type parsing with the same
+  `TypeParam.Assoc` lookup, remove the stale out-of-scope bullet in
+  [INTERFACES.md](../../INTERFACES.md#what-is-out-of-scope), update
+  [OCAML_BAR.md](../../bars/OCAML_BAR.md) `A8`, and guard in
+  `loft-suite/rules/interfaces/G-Companion/`.
+
+### W7 — Rust-inspired ergonomic and safety lifts (`XS`–`M`)
+
+- [ ] **W7a (`XS`) — Struct and enum-variant field-init shorthand (`Pt { x, y }`):**
+  Desugar `Ident { x, y, z: expr }` to `Ident { x: x, y: y, z: expr }` in record and enum-variant
+  literals (matching existing `match` / `is` pattern shorthand and eliminating the current
+  `Expect token ;` + `Unknown type null` cascade).  Update `formal/operational.md`,
+  [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [OCAML_BAR.md](../../bars/OCAML_BAR.md), and the
+  `loft-write` skill, with a both-backend suite guard.
+- [ ] **W7b (`XS`) — Warn on empty-body non-`void` stubs (`fn area(self: Rect) -> float { }`):**
+  Audit existing corpus/tests first, then emit a compile-time warning (denied under
+  `LOFT_DENY_WARNINGS=1`, naming an explicit default return as the cure) when a value-returning
+  function has an empty `{ }` body — closing the silent-`0.0` stub trap noted in
+  [`00-vs-rust.html`](../../../00-vs-rust.html#enum-dispatch) § 10 and
+  [OCAML_BAR.md](../../bars/OCAML_BAR.md) `D2` while keeping `@C80` default semantics.
+- [ ] **W7c (`XS`–`S`) — Interface superbounds (`interface ReadWrite: Read + Write`):**
+  Expand superinterface bounds onto the sub-interface's required method, operator, and companion
+  set at compile time, lifting the `@FR-G-Scope` superinterface refusal and updating
+  `formal/interfaces.md`, [INTERFACES.md](../../INTERFACES.md), [VS_RUST.md](../../VS_RUST.md) row 3,
+  and `loft-suite/rules/interfaces/G-Scope/`.
+- [ ] **W7d (`S`–`M`) — Early-exit guard narrowing (`if !(s is Variant { field }) { return …; }`, Rust's `let … else`):**
+  Design (`design-protocol` + `store_records`) and implement scope and store-lifetime rules so a
+  negated `is` test whose `then` block diverges (`never`-typed: `return` / `break` / `continue` /
+  `panic`) binds its captured variant fields in the remainder of the enclosing block, complementing
+  `if s is Variant { field } { … }` (`@FR-E-Is`).
+
+### W8 — Crossing pass over `W6`–`W7` and clean plan closure (`XS`–`S`)
+
+- [ ] **W8a (`S`) — Pass 5 crossing (`probes 91+`):**
+  Cross `W6a`–`W6c` and `W7a`–`W7d` with `-> &T`, default interface methods, closures, and `par`
+  across `--interpret` (`LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_LEAK_CHECK=1
+  LOFT_LIFETIME_CHECK=-`), `--native` (`--ship`), and `#width 32`, fixing every uncovered defect
+  before closure.
+- [ ] **W8b (`XS`) — Clean plan closure:**
+  Mark every [§ Documentation](#documentation) line `[x]` with its commit(s), verify zero incoming
+  design/check links point to un-run probes in `plans/231-against-rust/`, trim `README.md` and
+  `restrictions.md` to closure-record shape, remove `@PLN231` from [ROADMAP.md](../../ROADMAP.md),
+  run `check_doc_drift.sh` + `doc_lint.py --gate`, and swap `loft-lang/plans#231` from
+  `status:active` to `status:finished` + close.
 
 ## Documentation
 
-- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1, 2, 3, 5, 6 and 8 updated with PR-gated positive and `@EXPECT_ERROR` checks (W1a, W1d; re-touch row 5 only if `W3e` changes combinator eagerness).
+- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1, 2, 3, 5, 6 and 8 updated with PR-gated positive and `@EXPECT_ERROR` checks (W1a, W1d, W3e).
 - [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`, C-runtime + store-record checks), § 6 (`x#remove`), § 12 (default `fn` bodies + `Self.Item` associated types), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
 - [x] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` (`@C175`) and `parallel` updated (W1c, W3d), and `metaprogramming` (`@C174`) added (W3a).
 - [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`), `@C175` cited, `86-interfaces.loft` note resolved, and dated `P136` history moved to companion (W1c, W3d).
 - [x] [STDLIB.md](../../STDLIB.md) — updated combinator source kinds (`vector`, keyed collections, `iterator<T>`), eager `vector` returns, and general `reduce` accumulators (`#2658`, `#2712`, `W3e`).
 - [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (R4, no syntax/AST macros; metaprogramming via types, reflection and generics) and `C175` (R3, no runtime vtable interface structures; compile-time generics open to grow) recorded and guarded (W3a, W3d).
+- [ ] [VS_RUST.md](../../VS_RUST.md) & [`00-vs-rust.html`](../../../00-vs-rust.html) — refresh rows 3, 4, 8 ("What sets loft apart") for `W5d`, rows 3–4 ("What loft lacks") for `W6a`–`W6c` & `W7c`, and § 10 / § 12 prose & `tests/comparisons/` for `W6b`, `W7a`–`W7d`.
+- [ ] [INTERFACES.md](../../INTERFACES.md), [formal/interfaces.md](../../formal/interfaces.md), and [formal/operational.md](../../formal/operational.md) — update `B.Item` parameter support (`W6c`), `Printable` structural satisfaction (`W6b`), interface superbounds (`W7c`), field-init shorthand (`W7a`), and `let … else` negated `is` narrowing (`W7d`).
+- [ ] [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [LOFT_CONTROL.md](../../LOFT_CONTROL.md), [DIAGNOSTICS.md](../../DIAGNOSTICS.md), [OCAML_BAR.md](../../bars/OCAML_BAR.md), and `.claude/skills/loft-write/` — document field-init shorthand (`W7a`), empty-stub warning (`W7b`), generic reflection/`#fields` (`W6a`), and `let … else` (`W7d`).
 
 ## See also
 
