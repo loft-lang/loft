@@ -8244,7 +8244,7 @@ use a separate collection or add after the loop"
         //
         // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
         // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
-        // for it to drop, and that cell passes without it (@PLN233 phase 4).
+        // for it to drop, and that cell passes without it.
         //
         // A CALL, and only a call, opens it: that is the producer whose deps are not the
         // caller's to know, the same bound loft#957 drew for the same reason.  Every other
