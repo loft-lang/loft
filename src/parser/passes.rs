@@ -416,6 +416,7 @@ impl Parser {
                 def.attributes = start.attributes.clone();
                 def.attr_names = start.attr_names.clone();
                 def.variables = start.variables.clone();
+                def.code = start.code.clone();
             }
             // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
             // pass 2 began the body knowing none of them.  A read before its binding is recorded
@@ -429,6 +430,7 @@ impl Parser {
                 attributes: def.attributes.clone(),
                 attr_names: def.attr_names.clone(),
                 variables: def.variables.clone(),
+                code: def.code.clone(),
             });
         }
     }
