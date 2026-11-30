@@ -13,12 +13,12 @@ use super::{
 };
 use std::io::Write;
 
-/// @PLN233 phase 2 — how many times pass 2 repeats at most to settle the returns.  A chain of
+/// `@FR-O-Borrow-Final` — how many times pass 2 repeats at most to settle the returns.  A chain of
 /// callers, each declared above its callee, settles one link per run, so the bound is the
 /// longest such chain it covers; past it the census reports the program `unsettled`.
 const PASS2_REPEAT_BOUND: usize = 6;
 
-/// @PLN233 phase 2 — pass 2 repeats to settle the returns.  `LOFT_NO_PASS2_REPEAT=1` turns it
+/// `@FR-O-Borrow-Final` — pass 2 repeats to settle the returns.  `LOFT_NO_PASS2_REPEAT=1` turns it
 /// off: the first bisect step for a program whose caller of a function declared below it
 /// changed with the repeat (DEBUG_STORES.md § the switch table).
 fn pass2_may_repeat() -> bool {
@@ -229,7 +229,7 @@ impl Parser {
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
             let returns_read = self.return_protocols();
             self.reparse_main(filename, content, default);
-            // @PLN233 phase 2: a caller typed against a return pass 2 then changed.  The
+            // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
             self.settle_returns(
                 filename,
@@ -271,7 +271,7 @@ impl Parser {
         self.after_pass2();
     }
 
-    /// `@FR-O-Borrow-Final` (@PLN233 phase 2) — a caller parsed before its callee read the
+    /// `@FR-O-Borrow-Final` — a caller parsed before its callee read the
     /// callee's return as the pass before left it; where pass 2 changed that return, the
     /// caller's typing is stale (a borrow of a store it owns, a store it does not own read as
     /// its own).  Pass 2 runs again, reading the returns it settled, while that holds, at most
@@ -334,7 +334,7 @@ impl Parser {
     /// A pass-2 body begins (a function's or a lambda's): record the order the parse reached it
     /// in, and on a repeat start it as pass 2 began it (`BodyStart`).
     ///
-    /// `@FR-O-Borrow-Final` (@PLN233 phase 2): a repeat is pass 2 again with only the callees'
+    /// `@FR-O-Borrow-Final`: a repeat is pass 2 again with only the callees'
     /// returns settled, so everything else a body reads must be what pass 2 read — and each
     /// run leaves behind what its bodies rewrote.  The return: loft#2660's `f`, declared below
     /// its caller, read its own at its recursive call and flipped `[1]` → `[1, 0]` → `[1]` from
@@ -348,10 +348,10 @@ impl Parser {
         let def = &mut self.data.definitions[d_nr as usize];
         if self.pass2_repeating {
             if let Some(start) = self.pass2_start.get(&d_nr) {
-                def.returned = start.returned.clone();
-                def.attributes = start.attributes.clone();
-                def.attr_names = start.attr_names.clone();
-                def.variables = start.variables.clone();
+                def.returned.clone_from(&start.returned);
+                def.attributes.clone_from(&start.attributes);
+                def.attr_names.clone_from(&start.attr_names);
+                def.variables.clone_from(&start.variables);
             }
             // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
             // pass 2 began the body knowing none of them.  A read before its binding is recorded
@@ -381,7 +381,7 @@ impl Parser {
     /// from `read` (what the parse began with), called from a function whose body the parse
     /// reached BEFORE it (`body_order`): that caller typed the call against the old protocol.
     /// A caller reached after it read the new one.  A recursive call reads its own function's
-    /// old protocol, which phase 3's clean lists already keep from leaking (loft#2660's own
+    /// old protocol, which the clean lists already keep from leaking (loft#2660's own
     /// program).  Definition numbers are no order here: a call to a function declared below
     /// mints its definition at the call, numbered before its caller's.
     fn stale_return_read(&self, read: &[Vec<u16>]) -> bool {

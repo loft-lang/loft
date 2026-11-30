@@ -584,6 +584,10 @@ impl Run<'_> {
     /// Release the stores closure record `w`'s capture slots hold — its cascade
     /// (`<record>_OpDropAll(w)`), or a free of a slot read (`OpFreeRef(OpGetDbRef(w, off))`,
     /// `scopes::rebound_captures`).  A slot store already ended on every path is ended twice.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the cascade and the per-slot free are one walk over the record's slots"
+    )]
     pub(super) fn end_slots(&mut self, st: &mut State, w: u16, how: &str) {
         let mut held: Vec<SKey> = if how == "its cascade" {
             // The cascade frees the slots its record type's `_OpDropAll` frees (an owner slot,

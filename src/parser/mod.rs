@@ -279,7 +279,7 @@ impl SlotLinks {
     }
 }
 
-/// @PLN233 phase 2 — what a body's own lowering rewrites on a definition (its return, the hidden
+/// `@FR-O-Borrow-Final` — what a body's own lowering rewrites on a definition (its return, the hidden
 /// attributes `ref_return` renames and retypes, its variable table), as pass 2 began the body.
 pub(crate) struct BodyStart {
     pub(crate) returned: Type,
@@ -1105,15 +1105,15 @@ pub struct Parser {
     /// may not grow its signature; one at or above it (a generic instance, a lazy wrapper, a
     /// bound stub) first exists on pass 2, which is its only parse.  `u32::MAX` during pass 1.
     pub(crate) pass1_defs: u32,
-    /// @PLN233 phase 2 — the functions whose bodies the current parse has begun, in the order
+    /// `@FR-O-Borrow-Final` — the functions whose bodies the current parse has begun, in the order
     /// it reached them: a caller reached before its callee read the callee's return as the parse
     /// before left it.  Cleared by `reparse_main`.
     pub(crate) body_order: Vec<u32>,
-    /// @PLN233 phase 2 — each body as pass 2 began it, recorded by `begin_final_body` when pass 2
+    /// `@FR-O-Borrow-Final` — each body as pass 2 began it, recorded by `begin_final_body` when pass 2
     /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
     /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
-    /// @PLN233 phase 2 — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
+    /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.

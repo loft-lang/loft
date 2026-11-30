@@ -806,7 +806,7 @@ impl Parser {
                             u16::MAX,
                             "next",
                             &[receiver],
-                            &[recv.clone()],
+                            std::slice::from_ref(&recv),
                             &[],
                             &at,
                             &[],

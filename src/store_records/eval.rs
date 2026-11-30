@@ -186,8 +186,8 @@ impl Run<'_> {
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
                 let (then_st, else_st) = self.decide(cond, s);
-                let then_st = then_st.and_then(|s| self.pairs_settle(s));
-                let else_st = else_st.and_then(|s| self.pairs_settle(s));
+                let then_st = then_st.map(|s| self.pairs_settle(s));
+                let else_st = else_st.map(|s| self.pairs_settle(s));
                 let guard = self.distinct_guard(cond);
                 if let Some(g) = guard {
                     self.distinct_guards.push(g);
