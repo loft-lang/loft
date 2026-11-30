@@ -10,7 +10,10 @@ program), `LOFT_STATE_TRACE=1` and `LOFT_RETURN_DRIFT=1`, and compares:
   - each function's END STATE (`fn-end`: its return and every variable's type and dependencies)
     between pass 2 and pass 3, for the functions both passes lowered — a definition pass 2 first
     creates (a generic instance) is lowered once and is not compared;
-  - the DIAGNOSTICS pass 3 adds or drops (`return-drift diag`);
+  - the DIAGNOSTICS pass 3 adds (`return-drift diag +`): one pass 2 missed.  A diagnostic pass 3
+    drops (`-`) is a gap of the replay, not of pass 2 — pass 3 does not create again what pass 2
+    created once (a generic instance, and the bound check made at its creation) — and is
+    counted apart;
   - the return PROTOCOLS pass 3 changes (`return-drift pass3`).
 
     scripts/pass3_check.py [--loft LOFT] [--jobs N] [FILE …]   # the corpus when no FILE
@@ -56,14 +59,16 @@ def check(loft, path):
                            check=False)
     except subprocess.TimeoutExpired:
         return path, None
-    p2, p3, diags, protos, begun = [], [], [], [], False
+    p2, p3, diags, gaps, protos, begun = [], [], [], [], [], False
     for line in r.stderr.splitlines():
         if line == "state pass3-begin":
             begun = True
         elif line.startswith("state 2 "):
             (p3 if begun else p2).append(line)
-        elif line.startswith("return-drift\tdiag\t"):
-            diags.append(line.split("\t", 2)[2])
+        elif line.startswith("return-drift\tdiag\t+\t"):
+            diags.append(line.split("\t", 3)[3])
+        elif line.startswith("return-drift\tdiag\t-\t"):
+            gaps.append(line.split("\t", 3)[3])
         elif line.startswith("return-drift\tpass3\t"):
             protos.append(line.split("\t", 2)[2])
     if not begun:
@@ -75,7 +80,7 @@ def check(loft, path):
             gone = [x for x in lines if x not in b[fn]][:2]
             came = [x for x in b[fn] if x not in lines][:2]
             states.append(f"{fn}: {' '.join(gone)} => {' '.join(came)}")
-    return path, (states, diags, protos)
+    return path, (states, diags, protos, gaps)
 
 
 def main():
@@ -104,8 +109,10 @@ def main():
             if res is None:
                 counts["not reached"] += 1
                 continue
-            states, diags, protos = res
+            states, diags, protos, gaps = res
             counts["checked"] += 1
+            if gaps:
+                counts["replay gaps"] += 1
             for kind, items in (("end state", states), ("diagnostics", diags),
                                 ("protocols", protos)):
                 if items:
@@ -113,7 +120,8 @@ def main():
                     found.extend((path, kind, x) for x in items)
     print(f"pass 3 forced on {counts['checked']} program(s) ({counts['not reached']} stop "
           f"before it); it changed: end states in {counts['end state']}, diagnostics in "
-          f"{counts['diagnostics']}, return protocols in {counts['protocols']}")
+          f"{counts['diagnostics']}, return protocols in {counts['protocols']} (and pass 3 "
+          f"did not replay a diagnostic of pass 2 in {counts['replay gaps']})")
     if "--list" in args:
         for path, kind, item in found:
             print(f"  {path}\t{kind}\t{item[:300]}")
