@@ -3,7 +3,8 @@
 **Status of this document:** a bar, not a plan. Companion to [OCAML_BAR.md](OCAML_BAR.md), same
 harness, different question. OCAML_BAR asks what the type system can say; this file asks what
 Lua's absence of declarations buys a game scripter, and whether loft has a typed answer whose
-use site is as short. Nothing here is a commitment to implement.
+use site is as short. Nothing here is a commitment to implement.  The dated measurements behind
+the rows are in [LUA_BAR-history.md](LUA_BAR-history.md).
 
 **Audience:** the coding agent. Read the whole file, then OCAML_BAR.md § 0, before touching any
 probe.
@@ -54,7 +55,7 @@ No probe file or harness is committed yet.
 | LD3 JSON asset | interpreter PASS · native FAIL — **loft#1584** | `lvl = Level.parse(src) ?? return;` does not build on native: any `x = <record> ?? return` reads an undeclared variable. The probe's JSON also needs `{{`/`}}` — a loft string is a format string |
 | LD4 defaults | **PASS** both | `advice[omitted-field-zero]` on `boss`, as intended |
 | LE1 tuple destructure | **PASS** both | one-line use site |
-| LF1 operator overloading | **PASS** both (re-measured 2026-11-30) | written with `operator plus` / `operator times`; the `fn OpAdd` spelling no longer backs `+` (@C132) |
+| LF1 operator overloading | **PASS** both | written with `operator plus` / `operator times`; `+` is backed by the `operator` definition, not by a `fn OpAdd` (@C132) |
 | LF2 default on miss | budget met, no declared form | `colours["enemy"].v ?? "grey"` at the use site, both backends; no declaration-level fallback exists (a decision still to record) |
 | LF3 intercept writes | validation half **PASS** both | the proxy half remains a decision to record |
 | LG1, LG2 | not measured | manual by definition |
@@ -719,8 +720,7 @@ fn main() {
 }
 ```
 
-Measured 2026-09-21: **PASS** both backends.  Re-measured 2026-11-30 in the `operator` spelling
-above: **PASS** both (`2 3`).
+**PASS** on both backends, in the `operator` spelling above (`2 3`).
 
 Documented 2026-09-21 (before measuring): PASS (documented). Pinned mainly because `00-vs-python.html` still says loft
 has "no operator overloading" — see doc bugs.

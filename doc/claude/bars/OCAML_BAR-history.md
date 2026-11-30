@@ -312,3 +312,9 @@ File these regardless of any implementation decision.
 |---|---|---|
 | C3 field rename + as-binding | PARTIAL | rename PASS (`Rect { w: width, h }`); `whole @ Rect {…}` → *"'whole' is not a variant"* |
 | H3 abstract type | FAIL | a library's struct fields are readable by every importer: `p.x` on a `geo::Pt` compiles; no form hides a type's representation behind its functions |
+
+## Re-measured 2026-11-30 (@PLN236 P1c)
+
+A5, C6, H1 and H8 were re-measured on 2026-11-30.  H8's earlier program used `half(n)?`, which
+is the type's DEFAULT (`0`), not an early return; it passed only because no cell hit the null
+step.  The row now runs `half(n) ?? return null`.
