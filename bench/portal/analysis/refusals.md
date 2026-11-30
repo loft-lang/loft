@@ -38,7 +38,7 @@ admitting owned call-bind destinations) did.
 | `arguments/parse` | 2.72 | `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow | −4.8 %, −11.5 % with slices | a clause in the formal text, never built on the C |
 | `arguments/parse` | 2.72 | parked work texts never used | −3.2 % | codegen leftover, no rule |
 | `hex_roof/roof_match` | 2.66 | `loft_vh_lim`'s bound check; the null test in `loft_i2f` | −5.0 %, −5.7 % | runtime and parameter proof, no rule |
-| `drawing/fill_circle` | 2.29 | the span fill called out of line so gcc vectorises it | −30.0 % | runtime (`loft_fill4`), no rule |
+| `drawing/fill_circle` | 2.29 | the span fill called out of line | −30.0 % by instructions; **timed a net loss** (graphics +5–9 % on both compilers) | runtime (`loft_fill4`), not built |
 | `zttext/flow_layout_full` | 2.89 | a parked work text not moved into its local (`R-BufferReturn/bind`); the argument copy of an arena text kept; `(R-RecPtr)`'s parameter clause after the buffer's mint | −9.3 %, −5.0 %, −2.2 % (−16.5 % together) | two no-rule codegen sites and one refusal |
 | `23_lru/lru_mixed` | 2.98 | `(R-RecPtr)` "the remainder may grow a store" (all three sites) | −0.08 % | **a refusal that does not matter** |
 | `17_consumer_moros_dryopea/map_json` | 2.35 | the C runtime's JSON reader (84 %) | — | runtime (`src/c/loft_json.h`), no rule |
@@ -237,10 +237,22 @@ copy of the same fill and the twin's loop are vectorised.  A scalar four-byte st
 bound by store throughput, which is why the time diverges from the instructions.  The bench
 builds and runs headless.
 
-- The fill moved into its own non-inlined function, which gcc vectorises: **−30.0 %**, equal
-  to the twin ([`refusals/fill_circle_span.py`](refusals/fill_circle_span.py)).  The comment
-  at `LOFT_FILL_LONG` records out-of-line and aligned variants measuring slower on spans
-  before, so this needs a timed A/B on gcc and clang.
+- The fill moved into its own non-inlined function: **−30.0 %** instructions
+  ([`refusals/fill_circle_span.py`](refusals/fill_circle_span.py)).  **Timed, it is a net
+  loss — not built.**  `ab.py` over every routine of the six programs that fill (`12_drawing`,
+  `14_stdlib_vector`, `16_consumer_shapes`, `18_consumer_crawler`, `drawing`, `graphics`), 107
+  comparisons: on gcc `fill_circle` −9.1 %, `fill_star` −16 %, `wide_line` −4.2 %, but
+  `graphics`' `fill_rect` +8.9 % and `fill_triangle` +5.3 %; on clang no `drawing` routine
+  moved and `fill_polygon` +7.1 %, `fill_rect` +5.4 %, `fill_triangle` +7.8 %.  The premise was
+  wrong too: gcc DOES vectorise the inlined span (`-fopt-info-vec`: "loop vectorized using 16
+  byte vectors" at each of the four inlined fills of `polygon_generic`); the scalar four-byte
+  stores the profile showed are the vector loop's scalar tail, which a short span spends most
+  of its elements in.  The out-of-line copy ended its spans differently; that is code layout,
+  not a mechanism, and `LOFT_FILL_LONG`'s note records the same trade measured before.  What is
+  left of `fill_circle`'s gap is the short spans' tail: `graphics` guards its fills with
+  `loft_fill_span(…) >= 8` and keeps short spans in its own loop, `drawing`'s `pil_hline` fill
+  (`@FR-R-Fill`'s plain form over `lo..=hi`) has no guard.  Whether the guard pays there is the
+  next price, if any.
 - `LOFT_VH_OUT` dropped from `loft_vh_at_addr` where the counter proves the index: −4.0 %.
 - No refusal here is worth loosening: `polygon_generic`'s and `fill_poly`'s refusals are in
   the edge setup, under 0.5 %.
@@ -340,10 +352,9 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 ## Order
 
 1. `(R-CompleteWrite)`'s field arm (`undo_push`'s prefill, −1.6 % by instructions).
-2. The span fill vectorised on gcc (`fill_circle`), after a timed A/B.
-3. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
-4. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
-5. The instrument gaps: four of the five rule finds were invisible to the census.
+2. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
+3. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
+4. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
    `record_view_ptr`'s `bound null` each log a reason.
 
