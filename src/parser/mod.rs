@@ -1115,6 +1115,20 @@ pub struct Parser {
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
     /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
+    /// `@FR-O-Borrow-Final` — the functions whose pass-1 body has ended: a call to one of them
+    /// reads a return pass 1 settled.  A call to the function itself, or to one whose body
+    /// comes later, reads a return nobody has settled yet (`reads_unsettled_return`).
+    pub(crate) pass1_ended: crate::fxhash::FxHashSet<u32>,
+    /// `@FR-O-Borrow-Final` — how many calls pass 1 has read whose return nobody settled yet and
+    /// that pass a reference other than a parameter (`note_unsettled_call`).  A return site
+    /// compares it before and after its value is read.
+    pub(crate) unsettled_calls: u32,
+    /// `@FR-O-Borrow-Final` — the return sites (function, line, column) whose value pass 1 read
+    /// through such a call: they copy into the buffer on BOTH passes, so the protocol pass 1
+    /// hands a caller lowered above is the one pass 2 keeps.
+    pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
+    /// The return site being delivered reads its value through such a call (`ret_site_reads`).
+    pub(crate) ret_site_unsettled: bool,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2370,6 +2384,10 @@ impl Parser {
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
+            pass1_ended: crate::fxhash::FxHashSet::default(),
+            unsettled_calls: 0,
+            unsettled_sites: crate::fxhash::FxHashSet::default(),
+            ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),

@@ -20,11 +20,11 @@ use std::io::Write;
 /// ratchet; it is not a cure to extend (plans/233 § Pass 3).
 const PASS2_REPEAT_BOUND: usize = 1;
 
-/// `@FR-O-Borrow-Final` — pass 2 repeats to settle the returns.  `LOFT_NO_PASS2_REPEAT=1` turns it
-/// off: the first bisect step for a program whose caller of a function declared below it
-/// changed with the repeat (DEBUG_STORES.md § the switch table).
+/// `@FR-O-Borrow-Final` — pass 3 is a debugging aid, off by default: `LOFT_PASS2_REPEAT=1` turns
+/// it on.  A program whose behaviour changes with it shows a pass-2 defect (DEBUG_STORES.md § the
+/// switch table).
 fn pass2_may_repeat() -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_NO_PASS2_REPEAT").is_some())
+    crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
 }
 
 impl Parser {
@@ -290,6 +290,11 @@ impl Parser {
         mut returns_read: Vec<Vec<u16>>,
     ) {
         if !pass2_may_repeat() {
+            // Pass 3 is off: report a caller that read a return pass 2 then changed, which is
+            // the defect pass 3 would have hidden.  The census counts these programs.
+            if crate::keys::return_drift_enabled() && self.stale_return_read(&returns_read) {
+                eprintln!("return-drift\tunsettled after 0 repeat(s)");
+            }
             return;
         }
         self.pass2_repeating = true;
@@ -369,6 +374,66 @@ impl Parser {
                 variables: def.variables.clone(),
             });
         }
+    }
+
+    /// A body ends (a function's or a lambda's): on pass 1, a call to it reads a settled return
+    /// from here on.
+    pub(super) fn body_end(&mut self, d: u32) {
+        if self.first_pass && d != u32::MAX {
+            self.pass1_ended.insert(d);
+        }
+        self.state_trace_fn_end(d);
+    }
+
+    /// Pass 1 reads a call to the function named `def` with `args` of `types`.  Its return is
+    /// one nobody settled yet when it is the function being lowered or one not declared yet
+    /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
+    /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
+    /// parameter is the same borrow on both passes, while a borrow of a local view is copied
+    /// on pass 2.  Such a call is counted (`unsettled_calls`).
+    pub(super) fn note_unsettled_call(&mut self, def: &str, args: &[Value], types: &[Type]) {
+        if !self.first_pass
+            || self.context == u32::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
+        {
+            return;
+        }
+        let c = self.data.def_nr(def);
+        let unsettled = c == u32::MAX
+            || c == self.context
+            || (!self.pass1_ended.contains(&c)
+                && matches!(self.data.def_type(c), DefType::Function | DefType::Unknown)
+                && self.data.def(c).native.is_empty()
+                && self.data.def(c).rust.is_empty()
+                && self.data.def(c).source == self.data.def(self.context).source);
+        let attrs = &self.data.def(self.context).attr_names;
+        let local_ref = args.iter().zip(types).any(|(a, t)| {
+            matches!(
+                t.base(),
+                Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
+            ) && !matches!(a.unspan(), Value::Var(v)
+                    if *v < self.vars.count() && attrs.contains_key(self.vars.name(*v)))
+        });
+        if unsettled && local_ref {
+            self.unsettled_calls += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — the return site at `at` is about to be delivered; `mark` is
+    /// `unsettled_calls` before its value was read.  On pass 1 the site reads through an
+    /// unsettled call when the count moved, and is recorded; pass 2 reads the record, so both
+    /// passes deliver the site alike.
+    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: u32) {
+        let key = (self.context, at.line, at.pos);
+        self.ret_site_unsettled = if self.first_pass {
+            let moved = self.unsettled_calls > mark;
+            if moved {
+                self.unsettled_sites.insert(key);
+            }
+            moved
+        } else {
+            self.unsettled_sites.contains(&key)
+        };
     }
 
     /// Each definition's return protocol — the dependency list of what it returns — as the

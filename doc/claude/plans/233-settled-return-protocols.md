@@ -119,11 +119,11 @@ emission diff), so a phase that changes more than its census predicts goes red b
 
 **The owner's ruling (2026-11-30).**  Pass 1 builds the program's basics.  It cannot fill in
 every type, because a type or function is often declared later in the code.  Pass 2 has all the
-information and must get everything right.  ONE more parse (pass 3) is allowed for now, but
-anything pass 3 changes is a defect in pass 2.  Pass 3 is not a cure that may hide defects: it
-lists them.  So the repeat bound is 1, and the census counts every function whose return
-protocol pass 3 changes (`scripts/return_drift.py`, `repeated-programs` in `index/return_drift.tsv`,
-a ratchet that may only fall).
+information and must get everything right; anything a further parse would change is a defect
+in pass 2.  So pass 3 is a debugging aid, off by default (`LOFT_PASS2_REPEAT=1`, bound 1), and
+with it off `LOFT_RETURN_DRIFT=1` reports a program in which a caller read a return pass 2 then
+changed.  The census counts those programs (`scripts/return_drift.py`, `repeated-programs` in
+`index/return_drift.tsv`, a ratchet that may only fall).
 
 **The defect, one class.**  Pass 2 lowers bodies in source order.  A caller lowered above its
 callee reads the callee's PASS-1 return protocol, and pass 2 then changes that protocol when it
@@ -148,11 +148,16 @@ borrow of attribute n, a buffer attribute when the function has one):
 | A shape pass 1 lowers differently, though all it needs is declared above | 43 | `pick_vec1022(vb, take) { if take { vb.ps } else { [P1022 { x: 9 }] } }`: pass 1 builds the vector literal without its backing store (`__vdb_1` is minted on pass 2 only), so the `else` arm reads as a borrow and the return is `["vb"]`; pass 2 mints it and returns `__retbuf` |
 | A lambda, or a function the census found no source for | 59 | not yet traced one by one |
 
-**What closes each.**  The third row is a pass-1 defect that pass 1 can fix: it has every type
-it needs and lowers the shape differently.  The first two rows ask pass 2 to read a protocol
-nobody has settled yet; closing them means pass 2 lowers a callee before the callers that read
-it (callee-first order over the call graph, one strongly connected component at a time), and
-the recursive row also needs a delivery rule with a fixed point.  Each fix is measured by the
+**What closes each.**  The first two rows read a return nobody had settled, and only a call
+that passes a reference other than a parameter can make the passes disagree (a borrow of a
+parameter is the same borrow on both).  A return site whose value pass 1 read through such a
+call copies into the buffer on both passes (`note_unsettled_call`, `ret_site_reads`, the
+`MergeAttr` leg of `classify_ret_promotion`; `LOFT_NO_UNSETTLED_COPY=1` turns it off): a copy
+is sound whatever the callee answers, and pass 2 keeps the protocol pass 1 handed to callers
+lowered above.  Only the site counts, not the body: a tree written back by recursion (`t.left =
+insert(t.left, k); t`) returns its parameter and keeps its borrow, where a copy per level would
+copy the whole tree.  The third row is a pass-1 defect that pass 1 can fix: it has every type
+it needs and lowers the shape differently.  Each fix is measured by the
 census: the row's count falls, and a program whose functions pass 3 no longer changes leaves the
 list.
 
