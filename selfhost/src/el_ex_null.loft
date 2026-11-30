@@ -1151,7 +1151,7 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
       },
       _ => {}
     }
-    if !(ux is NdTupleGet) && place_root(e, ux) < 0 {
+    if !el_ex_name::repeatable_place(e, ux) {
       // A call result is a handle its callee built: read once.
       return el_ir::cl(e, "OpRefIsNull", [x]);
     }
@@ -2096,7 +2096,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   }
   // An arm already a record `τ?` beside a `null` one: the null arm answers the reference
   // sentinel, typed as that arm (`null_value`), and the join is that `τ?`.
-  if f.tp is TyNull && t.tp is TyOptional && struct_ref(e, el_types::base(t.tp)) >= 0 {
+  if f.tp is TyNull && t.tp is TyOptional && (struct_ref(e, el_types::base(t.tp)) >= 0 || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !is_nullable_wrapper(e, el_types::base(t.tp)))) {
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
