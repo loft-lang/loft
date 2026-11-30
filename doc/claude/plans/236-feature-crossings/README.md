@@ -75,12 +75,12 @@ Confirm the families below against the CHANGELOG `New` sections of 2026-11 and 2
 the feature catalogue (`@F` issues closed in those cycles).  For each family, record its rules
 (`rule_tags.py sites @FR-<rule>`) and the rows of `00-vs-rust.html`, OCAML_BAR.md and
 LUA_BAR.md that touch it.  The surface @PLN231 already crossed is left out: `-> &T`, `par`
-context arguments, default interface bodies, the general combinators, and the W6 generics
-lifts (crossed by @PLN231 W8a).
+context arguments, default interface bodies, the general combinators, and the W6–W7 generics
+and ergonomic lifts (crossed by @PLN231 W8a–W8d, with `W6`–`W8` `RULE_CROSSINGS` and slot-matrix rows recorded).
 
-P0 left three debts that P1 records and the first pass clears:
+P0 left three debts from @PLN231's earlier `W0a`–`W0d` passes that P1 records and the first pass clears:
 
-- @PLN231's passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
+- @PLN231's `W0a`–`W0d` passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
   pair in [p0-premise.md](p0-premise.md)'s table, with the graduated cell as its guard.
 - The walk's queue still holds six uncrossed `@FR-B-RefType-Return` pairs: B-Ref-Alias,
   F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.
