@@ -212,6 +212,12 @@ call.  A handler that reads ahead can now stop the walk (`--` ends option parsin
 items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
 `pub` function, a lambda or a function value end the caller's loop.
 
+**Display text and data text.**  A type's own `operator to_text` now renders it wherever a
+person reads it — as a vector's element, a struct's field, a variant's field — not only on its
+own.  ⚠ `"{x:j}"` is the data form and always the built-in JSON: it no longer calls
+`operator to_text` (it wrote the display text, which no reader could take back).  Write `:j`
+where text is stored or sent to be read again.
+
 **`x#last` in a loop**: true on the last element of a vector, a slice, a literal, a range or a
 text — `for w in words { s += w; if !w#last { s += ", "; } }`.
 

@@ -33,6 +33,17 @@ Two definitions, then: the top level asks for the override, the nested walk
 (`OpFormatDatabase`, a schema walk in each runtime) never does; and the bound and the
 formatter disagree at a function value.
 
+## Display and data — the owner's second ruling (2026-11-30)
+
+"We have to be aware of the duality of our print statements.  It is to inform the user of data
+(that clearly needs the nice to_text definition) but it can also be used as a serializer of our
+data and there we cannot trust the per type to_text to read back again for de-serialization."
+— so the override wins in DISPLAY (`"{x}"`, `x as text`, display specs) at every depth, and DATA
+(`:j`) is the built-in rendering at every depth, never the override, the only form promised to
+read back.  @C177, `formal/formatting.md` `(F-Mode)`.  Measured before: `{m:j}` wrote `M1` (the
+display text), and only the built-in forms parse back.  No published library relied on `:j`
+reaching its `to_text` (`time`'s `DateTime` handles named display specs only).
+
 ## Design
 
 - **One renderer with a hook, not a second renderer.**  The schema walk stays the default
