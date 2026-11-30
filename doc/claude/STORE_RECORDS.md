@@ -664,7 +664,11 @@ identity test that decides the record's give-back (`OpDistinctStore(OpGetDbRef(r
 `src/store_records/pairs.rs` keeps, for each pair of places an identity test in the function
 compares (two locals, or a record's slot and a local), the COMBINATIONS of what they name that
 occur together, each marked where the two are known to be one store (two equal keys of the older
-generation may be two stores):
+generation may be two stores).  A slot is also paired with the local written into it
+(`OpSetDbRef(r, off, __own_w)`), so the owner witness stays tied to the record: on the path
+that ran no pass no record exists and the witness names `w`'s store, on every other the record
+does and the witness is null.  Each combination carries the record its slot is read from, so a
+write lands per combination even where the local may name several records:
 
 | Event | The relation |
 |---|---|
@@ -676,6 +680,7 @@ generation may be two stores):
 | `demote` | the keys are renamed; two places that both named the current store name ONE older store |
 | the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run |
 | a cascade that ends a store the slot holds on SOME combinations | a MAY end: the store stays live where another name holds it, and the pair's local is no stale name of it unless a combination has both naming it |
+| any test that narrows the record local (`OpStoreLive(r)`, a null test) | each local paired with one of its slots is narrowed to the combinations the record still admits; one left naming ONE store holds it wherever it is live (`pairs_settle`) |
 
 A join of a nulled slot with a held one keeps only the held stores (`join_slots`); the relation,
 written where the null was, keeps a slot's null while its record is one the local names.  A
@@ -686,10 +691,16 @@ switch); `LOFT_STORE_TRACE` prints each kept pair as `pairs: (slot,w)[#2:#0=#0 #
 `rules/closures/L-CapKeep/2719-a-rebind-on-one-arm-of-the-pass-leaves-the-other-arm-its-store.loft`,
 clean only with the relation.
 
-Open: the same shape with a BOUND closure (`f = fn(…) { … w … }; t = t + f(1);`) still reads
-one false leak: on the path that ran no pass the owner witness `__own_w` names `w`'s store and no
-record was built, and nothing relates the witness to the record local, so after the loop the
-witness's release is a may-end of a store the cascade ends everywhere else.
+Two narrowings outside the relation serve it: the not-live arm of `OpStoreLive(r)` drops from
+`r` every store that cannot have ended or left (it is live wherever `r` names it;
+`LOFT_RECORDS_NO_DEAD_ARM_NARROW=1`), and a free that resets a record local to null drops the
+"a record names it wherever it is live" fact (`live_some`) as a bind does
+(`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`).  `LOFT_RECORDS_NO_PAIR_SETTLE=1` turns the settle off.
+
+Open: a BOUND closure built on the OTHER arm of the condition (`if c { w = mk(); } else { f =
+fn(…) { … w … }; t = t + f(1); }`) reads two false leaks at the return.  On a path whose record
+has died, the store its owner slot held died with it, but the records keep that store live
+there, so the witness's final release reads as a may-end.
 
 ## Phases
 

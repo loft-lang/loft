@@ -207,6 +207,21 @@ impl Run<'_> {
         if pairs_off() {
             return out;
         }
+        // `OpSetDbRef(r, off, u)`: the local a slot is written from, paired with that slot
+        // where a test compares the slot (the owner witness `__own_x` an owner slot takes).
+        let mut written: Vec<(Place, Place)> = Vec::new();
+        body.walk(&mut |n| {
+            if let Value::Call(op, args) = n
+                && *op == self.ops.set_dbref
+                && let (Some(Value::Var(r)), Some(off), Some(Value::Var(u))) = (
+                    args.first().map(Value::unspan),
+                    Self::const_offset(args.get(1)),
+                    args.get(2).map(Value::unspan),
+                )
+            {
+                written.push((Place::Slot(*r, off), Place::Var(*u)));
+            }
+        });
         body.walk(&mut |n| {
             if let Value::Call(op, args) = n
                 && *op == self.ops.distinct
@@ -227,6 +242,12 @@ impl Run<'_> {
                 }
             }
         });
+        let compared: BTreeSet<Place> = out.iter().map(|(p, _)| *p).collect();
+        for pair in written {
+            if compared.contains(&pair.0) {
+                out.insert(pair);
+            }
+        }
         out
     }
 
@@ -341,52 +362,61 @@ impl Run<'_> {
         twin
     }
 
-    /// `OpSetDbRef(r, off, val)`: the slot's pairs are unknown, unless the record is one and
-    /// the value a local `u` — then each pair of the slot takes `u`'s combinations, read from
-    /// that record.
+    /// `OpSetDbRef(r, off, val)`.  On each path `r` names one record, so each combination
+    /// takes the written value in its own record's slot: null (`null`), the local `u` itself,
+    /// or what `u` names beside the pair's local, read off `u`'s own pair with it.  Any other
+    /// value, or an unknown offset, leaves the slot's pairs unknown.
     pub(super) fn pairs_slot_written(
         &self,
         st: &mut State,
         r: u16,
         off: Option<i32>,
         src: Option<u16>,
-        strong: bool,
+        null: bool,
     ) {
         if self.pairs.is_empty() {
             return;
         }
-        st.rel.retain(|(p, q), _| {
-            let hit = |pl: &Place| matches!(pl, Place::Slot(w, o) if *w == r && off.is_none_or(|x| x == *o));
-            !hit(p) && !hit(q)
-        });
-        let (Some(off), Some(u), true) = (off, src, strong) else {
-            return;
-        };
-        let [rec] = Self::stores_of(&Self::pts(st, r))[..] else {
-            return;
-        };
-        let rec = Pt::Store(rec);
-        let mine: Vec<(Place, Place)> = self
-            .pairs
-            .iter()
-            .filter(|(p, _)| *p == Place::Slot(r, off))
-            .copied()
-            .collect();
-        for key in mine {
-            let combos: Option<BTreeSet<Combo>> = if key.1 == Place::Var(u) {
-                Some(
-                    Self::pts(st, u)
-                        .into_iter()
-                        .map(|b| (rec, b, b, true))
-                        .collect(),
-                )
-            } else {
-                self.oriented(st, Place::Var(u), key.1)
-                    .map(|cs| cs.into_iter().map(|(_, a, b, s)| (rec, a, b, s)).collect())
-            };
-            if let Some(cs) = combos {
-                st.rel.insert(key, cs);
+        let hit =
+            |pl: &Place| matches!(pl, Place::Slot(w, o) if *w == r && off.is_none_or(|x| x == *o));
+        let mine: Vec<(Place, Place)> =
+            self.pairs.iter().filter(|(p, _)| hit(p)).copied().collect();
+        let mut next: Vec<((Place, Place), BTreeSet<Combo>)> = Vec::new();
+        if off.is_some() {
+            for key in &mine {
+                let base = rel_get(st, *key);
+                let cs: Option<BTreeSet<Combo>> = match src {
+                    _ if null => Some(
+                        base.iter()
+                            .map(|&(rec, _, b, _)| (rec, Pt::Null, b, false))
+                            .collect(),
+                    ),
+                    Some(u) if key.1 == Place::Var(u) => Some(
+                        base.iter()
+                            .map(|&(rec, _, b, _)| (rec, b, b, true))
+                            .collect(),
+                    ),
+                    Some(u) => self.oriented(st, Place::Var(u), key.1).map(|by_u| {
+                        let mut out = BTreeSet::new();
+                        for &(rec, _, b, _) in &base {
+                            for &(_, a, b2, same) in &by_u {
+                                if b2 == b {
+                                    out.insert((rec, a, b, same));
+                                }
+                            }
+                        }
+                        out
+                    }),
+                    None => None,
+                };
+                if let Some(cs) = cs.filter(|c| !c.is_empty()) {
+                    next.push((*key, cs));
+                }
             }
+        }
+        st.rel.retain(|(p, q), _| !hit(p) && !hit(q));
+        for (key, cs) in next {
+            st.rel.insert(key, cs);
         }
     }
 
@@ -507,6 +537,49 @@ impl Run<'_> {
             return None;
         }
         Some((q, combos.iter().any(|c| c.1 == kp && c.2 == kp)))
+    }
+
+    /// After a test narrowed what a record local names (`OpStoreLive(r)`, a null test of it):
+    /// each local a kept pair ties to one of its slots is narrowed to the combinations the
+    /// record still admits.  A local left naming ONE store names it on every path, so it holds
+    /// that store wherever the store is live.  `None` where that leaves no path.
+    pub(super) fn pairs_settle(&self, st: State) -> Option<State> {
+        // `LOFT_RECORDS_NO_PAIR_SETTLE=1`: a test narrows only what it names.
+        if self.pairs.is_empty()
+            || st.rel.is_empty()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PAIR_SETTLE").is_some())
+        {
+            return Some(st);
+        }
+        let mut st = st;
+        let keys: Vec<(Place, Place)> = st.rel.keys().copied().collect();
+        for key in keys {
+            let (Place::Slot(..), Place::Var(q)) = key else {
+                continue;
+            };
+            if !st.rel.contains_key(&key) {
+                continue;
+            }
+            let to: Pts = rel_get(&st, key).iter().map(|c| c.2).collect();
+            let from = Self::pts(&st, q);
+            if to.is_empty() || !to.is_subset(&from) {
+                continue;
+            }
+            if to != from {
+                Self::narrow(&mut st, q, to.clone());
+            }
+            if let [k] = Self::stores_of(&to)[..]
+                && to.len() == 1
+                && let Some(info) = st.stores.get_mut(&k)
+                && info.has(super::LIVE)
+            {
+                info.live.insert(q);
+                for a in &mut info.alts {
+                    a.insert(q);
+                }
+            }
+        }
+        Some(st)
     }
 
     /// Narrow a place to `to`; `false` where that leaves no path.
