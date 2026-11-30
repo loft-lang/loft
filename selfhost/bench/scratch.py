@@ -88,6 +88,7 @@ def _hash_file(h, path):
 
 def transitive_loft_sources(root, src, libs=()):
     """Sorted absolute paths of `src` and every `.loft` module reachable through `use`."""
+    root = os.path.abspath(root)
     search_dirs = []
     for d in (os.path.dirname(os.path.abspath(src)), *(os.path.abspath(x) for x in libs),
               os.path.join(root, "selfhost", "src"),
@@ -114,6 +115,7 @@ def transitive_loft_sources(root, src, libs=()):
 
 def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     """Content digest of `loft`, `default/`, `src/c/`, `selfhost/crt/`, and `src`'s `use` closure."""
+    root = os.path.abspath(root)
     h = hashlib.sha256()
     rel_src = os.path.relpath(os.path.abspath(src), root)
     rel_libs = [os.path.relpath(os.path.abspath(d), root) for d in libs]
@@ -176,12 +178,15 @@ def _entry_lock(lock_path):
 
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
+    root = os.path.abspath(root)
     name = os.path.splitext(os.path.basename(src))[0]
     exe_suffix = ".exe" if os.name == "nt" else ""
     bin_name = name + exe_suffix
     cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out"]
     lib_args = [a for d in libs for a in ("--lib", d)]
     benv = dict(env, LOFT_TIMEOUT=str(timeout))
+    if "PATH" not in benv and "PATH" in os.environ:
+        benv["PATH"] = os.environ["PATH"]
     benv.pop("LOFT_NO_CACHE", None)
     if split_ship:
         benv["LOFT_C_SPLIT_SHIP"] = "1"
@@ -249,6 +254,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
 def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
     """Build `selfhost/bench/run_front.loft` once and return an executable shim for `role`
     (`'run_front'`, `'elab'`, `'defs'`, or `'scoped'`), sharing one compiled binary across tools."""
+    root = os.path.abspath(root)
     libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
     rf_src = os.path.join(root, "selfhost", "bench", "run_front.loft")
     tool_env = {k: v for k, v in env.items() if k not in ("LOFT_NO_TEXT_BORROW", "LOFT_NO_CACHE")}
