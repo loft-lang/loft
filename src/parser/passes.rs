@@ -216,17 +216,19 @@ impl Parser {
             self.iterable_context = false;
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
             let returns_read = self.return_protocols();
+            let returned_at_pass2 = self.returns_at_pass2_start();
             self.reparse_main(filename, content, default);
-            self.close_pass2(&pass1_attr_counts);
-            // @PLN233 phase 2: a caller typed against a return pass 2 then changed.
+            // @PLN233 phase 2: a caller typed against a return pass 2 then changed.  The
+            // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
             self.settle_returns(
                 filename,
                 content,
                 default,
                 diagnostics_at_pass2,
                 returns_read,
-                &pass1_attr_counts,
+                returned_at_pass2,
             );
+            self.close_pass2(&pass1_attr_counts);
         }
         self.backfill_native_symbol_crates();
         // Plan-07 phase 4h — emit `not null` field-reminder hints
@@ -247,10 +249,12 @@ impl Parser {
         self.diagnostics.is_empty()
     }
 
-    /// Close a pass 2: the sub-rule grammar check (@PLN35 PC3 — a left-recursive sub-rule
-    /// grammar is refused at compile time, before it can hang at runtime), the H5 attribute
-    /// stability assert, and `after_pass2`'s promotions — which settle a return too (the
-    /// work-buffer and text-return promotions hand a function its hidden buffer).
+    /// Close pass 2, after its final parse: the sub-rule grammar check (@PLN35 PC3 — a
+    /// left-recursive sub-rule grammar is refused at compile time, before it can hang at
+    /// runtime), the H5 attribute stability assert, and `after_pass2`'s promotions.  Those
+    /// change signatures in place (a text return gains its hidden `&text` buffer) and patch
+    /// their own callers, so they run once: a parse after them would read a signature already
+    /// promoted, and promote it again.
     fn close_pass2(&mut self, pass1_attr_counts: &[usize]) {
         self.check_subrule_wellformedness();
         self.assert_pass2_def_attr_stable(pass1_attr_counts);
@@ -260,10 +264,12 @@ impl Parser {
     /// @PLN233 phase 2 — a caller parsed before its callee read the callee's return as the pass
     /// before left it; where pass 2 changed that return, the caller's typing is stale (a borrow
     /// of a store it owns, a store it does not own read as its own).  Pass 2 runs again, reading
-    /// the returns it settled, while that holds, at most twice, each run reporting only its own
-    /// diagnostics.  `LOFT_PASS2_REPEAT=1` — measured, not yet the default: a recursive
-    /// callee's protocol does not settle (`[0]` → `[1]` → `[1, 0]`), and three suite cells over
-    /// a function declared later regress (the plan file, phase 2 status).
+    /// the returns it settled, while that holds, at most six times (a chain of callers, each
+    /// declared above its callee, settles one link per run), each run reporting only its own
+    /// diagnostics.  Each run starts every body from the return pass 2 began with
+    /// (`pass2_start_returns`), so a body lowers as it did on pass 2 and only a caller reached
+    /// before its callee reads something new.  `LOFT_PASS2_REPEAT=1` — measured, not yet the
+    /// default (the plan file, phase 2 status).
     fn settle_returns(
         &mut self,
         filename: &str,
@@ -271,14 +277,18 @@ impl Parser {
         default: bool,
         diagnostics_at_pass2: (usize, Level),
         mut returns_read: Vec<Vec<u16>>,
-        pass1_attr_counts: &[usize],
+        returned_at_pass2: Vec<Type>,
     ) {
-        if !crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some()) {
+        if returned_at_pass2.is_empty() {
             return;
         }
-        for repeat in 1..=2 {
+        self.pass2_start_returns = returned_at_pass2;
+        for repeat in 1..=6 {
             if !self.stale_return_read(&returns_read) {
-                return;
+                if repeat > 1 && crate::keys::return_drift_enabled() {
+                    eprintln!("return-drift\tsettled after {} repeat(s)", repeat - 1);
+                }
+                break;
             }
             if crate::keys::return_drift_enabled() {
                 for d in 0..self.data.definitions() {
@@ -298,8 +308,19 @@ impl Parser {
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
             self.reparse_main(filename, content, default);
-            self.close_pass2(pass1_attr_counts);
         }
+        self.pass2_start_returns.clear();
+    }
+
+    /// Each definition's return as pass 2 begins — what a repeated pass 2 starts each body from
+    /// (`pass2_start_returns`).  Empty when pass 2 does not repeat (`LOFT_PASS2_REPEAT`).
+    fn returns_at_pass2_start(&self) -> Vec<Type> {
+        if !crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some()) {
+            return Vec::new();
+        }
+        (0..self.data.definitions())
+            .map(|d| self.data.def(d).returned().clone())
+            .collect()
     }
 
     /// Each definition's return protocol — the dependency list of what it returns — as the
