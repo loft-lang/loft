@@ -246,10 +246,10 @@ active verification instrument until every hygiene and crossing obligation holds
 - [x] [STDLIB.md](../../STDLIB.md) — combinator source kinds, eager `vector` returns, and general `reduce` accumulators (`9b4bfd893`, `5699613a3`).
 - [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (no syntax/AST macros) and `C175` (no runtime vtable interface structures) (`bdb6f0421`).
 - [x] [DIAGNOSTICS.md](../../DIAGNOSTICS.md), `tests/e1_code_set.rs`, `tests/docs/09-enum.loft`, and `.claude/skills/loft-write/SKILL.md` — `warning[empty-body-return]` (`@F16`), field-init shorthand, generic reflection/`#fields`, interface superbounds, and `is` / `is not` alternations (`cf768cf93`, `W9d`).
-- [x] `loft-lang/features` (`@F12`, `@F14`, `@F16`, `@F24`, `@F26`, `@F30`, `@F33`, `@F107`, `@F111`, `@F113`) + `index/features.json` / `doc/features/` / `tests/docs/33-features.loft` (`W9a`).
-- [x] [CHANGELOG.md](../../../../CHANGELOG.md) (`## 2026-12` `May need a change in your code`, `New`, `Bug fixes`) (`W9b`).
-- [x] `tests/docs/{06-function,07-vector,08-struct,25-generics}.loft` + generated `doc/*.html` / `doc/examples.js`, [LOFT_DESIGN.md](../../LOFT_DESIGN.md), [LOFT_DATA.md](../../LOFT_DATA.md), [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [LOFT_CONTROL.md](../../LOFT_CONTROL.md), [LOFT_DECLARATIONS.md](../../LOFT_DECLARATIONS.md), and [OCAML_BAR.md](../../bars/OCAML_BAR.md) `H1` (`W9c`).
-- [x] [RULE_CROSSINGS-history.md](../../RULE_CROSSINGS-history.md), `scripts/syntax_slots.tsv`, `scripts/slot_reach.tsv`, and [`restrictions.md`](restrictions.md) (`W8c`, `W8d`, `W9d`).
+- [x] `loft-lang/features` (`@F12`, `@F14`, `@F16`, `@F24`, `@F26`, `@F30`, `@F33`, `@F107`, `@F111`, `@F113`) + `index/features.json` / `doc/features/` / `tests/docs/33-features.loft` (`4f87decd8`).
+- [x] [CHANGELOG.md](../../../../CHANGELOG.md) (`## 2026-12` `May need a change in your code`, `New`, `Bug fixes`) (`4f87decd8`).
+- [x] `tests/docs/{06-function,07-vector,08-struct,25-generics}.loft` + generated `doc/*.html` / `doc/examples.js`, [LOFT_DESIGN.md](../../LOFT_DESIGN.md), [LOFT_DATA.md](../../LOFT_DATA.md), [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [LOFT_CONTROL.md](../../LOFT_CONTROL.md), [LOFT_DECLARATIONS.md](../../LOFT_DECLARATIONS.md), and [OCAML_BAR.md](../../bars/OCAML_BAR.md) `H1` (`4f87decd8`).
+- [x] [RULE_CROSSINGS-history.md](../../RULE_CROSSINGS-history.md), `scripts/syntax_slots.tsv`, `scripts/slot_reach.tsv`, and [`restrictions.md`](restrictions.md) (`4f87decd8`).
 
 ## See also
 
