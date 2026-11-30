@@ -120,8 +120,11 @@ pub fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
   if w.dv_bypass == key || key >= len(x.dv.guards) {
     return false;
   }
-  guard = guard_of(x, key);
-  g = cgen_fn::expr(x, w, guard, ind);
+  // `expr` writes to `x` while it lowers, and the guard is a node of `x.dv.guards`: it reads a
+  // copy held apart from `x` (a vector literal copies its element), so no write of `expr` can
+  // move or release the node it is reading.
+  guard: vector<ir::Node> = [guard_of(x, key)];
+  g = cgen_fn::expr(x, w, guard[0]!, ind);
   line(w, ind, "if (!{as_cond(w, g)}) {{");
   saved = w.dv_bypass;
   w.dv_bypass = key;
@@ -131,8 +134,8 @@ pub fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
   true
 }
 
-// The guard of the holder marked `key`: a node of its own, which the writer may read while it
-// writes the unit's context.
+// The guard of the holder marked `key`, its children rebuilt.  A leaf guard is the node
+// `x.dv.guards` holds, not a copy, so a caller that writes `x` meanwhile copies it first.
 fn guard_of(x: Cx, key: integer) -> ir::Node {
   opt_decode_view::with_children(x.dv.guards[key]!, el_ir::children(x.dv.guards[key]!))
 }
