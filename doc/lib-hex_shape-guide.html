@@ -91,8 +91,9 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(exact == <span class="nm">12</span>, <span class="st">"half of the 24"</span>);</code></pre>
 <pre><code>  nominal = <span class="fn-call">wall_angle_nominal</span>(<span class="nm">1</span>);
   actual = <span class="fn-call">wall_angle_actual</span>(<span class="nm">1</span>);          <span class="cm">// the step (7, 3): atan(3 / (7 * sqrt 3))</span>
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nominal == <span class="nm">15.0</span> &amp;&amp; <span class="bi"><a href="stdlib-math.html">abs</a></span>(actual - <span class="nm">13.8979</span>) &lt; <span class="nm">0.0001</span>, <span class="st">"15 nominal, 13.8979 actual"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">abs</a></span>(<span class="fn-call">wall_angle_actual</span>(<span class="nm">2</span>) - <span class="nm">30.0</span>) &lt; <span class="nm">0.000000001</span>, <span class="st">"an even direction is exact"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(nominal == <span class="nm">15.0</span> &amp;&amp; <span class="bi"><a href="stdlib-math.html">abs</a></span>(actual - <span class="nm">13.8979</span>) &lt; <span class="nm">0.0001</span>, <span class="st">"15 nominal, 13.8979 actual"</span>);</code></pre>
+<p>In whole thousandths of a degree, the same on any float width:</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">wall_angle_milli</span>(<span class="nm">2</span>) == <span class="nm">30000</span> &amp;&amp; <span class="fn-call">wall_angle_milli</span>(<span class="nm">1</span>) == <span class="nm">13898</span>, <span class="st">"30 exactly, 13.898"</span>);
   <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"walls  : {exact} exact directions; d24 1 points at {actual:.4} for a nominal {nominal}"</span>);
 }</code></pre>
 <h2 id="where-to-go-next">Where to go next</h2>
