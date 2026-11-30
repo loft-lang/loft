@@ -29,15 +29,18 @@ generic header; a **bound** `T: I₁ + … + Iₖ` constrains it. `C ⊨ I` read
 ### Interface declaration — method signatures and `fn` defaults, `self: Self`
 
 ```
-  (G-Iface)   interface I { fn m₁(self: Self, p̄₁) -> R₁  …  fn mₙ(self: Self, p̄ₙ) -> Rₙ }
-              declares I as the set {m₁ … mₙ} of method members.  Each member's first parameter
-              is `self: Self` (or `self: const Self`; Self = the implementing type, filled in per
-              instance).  A `fn` member is either a bare signature or carries a default `{ body }`
-              (G-Default).  A member requiring an operator is spelled as the signature-only
-              `operator` definition that meets it (`<` ⟶ `operator compare(self: Self, other:
-              Self) -> Ordering`, formal/operators.md (Op-Bound)); a `{ … }` body on an `operator`
-              member is refused naming `fn`, and `op <tok>` is refused naming the `operator`
-              spelling.
+  (G-Iface)   interface I [: J₁ + … + Jₘ] { fn m₁(self: Self, p̄₁) -> R₁  …  fn mₙ(self: Self, p̄ₙ) -> Rₙ }
+              declares I as the union of its own members {m₁ … mₙ} and companions with the
+              transitive closure of its superinterfaces J₁ … Jₘ (cycles and non-interface names
+              are static errors).  Each member's first parameter is `self: Self` (or `self: const
+              Self` / `self: &Self`; Self = the implementing type, filled in per instance).  A
+              `fn` member is either a bare signature or carries a default `{ body }` (G-Default);
+              a default on I overrides an inherited default of the same signature on any Jₖ, and
+              `<T: I>` is strictly more specific than `<T: Jₖ>` in overload ranking (G-Select).  A
+              member requiring an operator is spelled as the signature-only `operator` definition
+              that meets it (`<` ⟶ `operator compare(self: Self, other: Self) -> Ordering`,
+              formal/operators.md (Op-Bound)); a `{ … }` body on an `operator` member is refused
+              naming `fn`, and `op <tok>` is refused naming the `operator` spelling.
 
   (G-Default) a member `fn m(self: Self, p̄) -> R { body }` on interface I defines a DEFAULT
               template `m<Self: I>(self: Self, p̄) -> R { body }` typed at I's declaration against
@@ -264,16 +267,15 @@ kind cannot be half-read.
 ```
   (G-Scope)  interfaces are COMPILE-TIME bounds, not runtime types.  Out of scope by design
              (each a decided edge, not a deviation): an interface-typed VALUE / variable
-             (`x: I = …` — dynamic dispatch); interface INHERITANCE (`interface A extends B`);
-             a GENERIC method inside an interface; a FACTORY method (a `Self` return with no
-             `self` parameter).
+             (`x: I = …` — dynamic dispatch); a GENERIC method inside an interface; a FACTORY
+             method (a `Self` return with no `self` parameter).
 ```
 
 **In words.** You cannot store a value at its interface type and dispatch on it at runtime
-(`x: Sizable = …` is rejected) — an interface only ever appears as a generic *bound*. Inheritance,
-generic interface methods, and no-`self` factory methods are deliberately not in the language
-(see [INTERFACES.md § out of scope](../INTERFACES.md)); each is a
-decided boundary, so it belongs here as a scope rule, not as a deviation to close.
+(`x: Sizable = …` is rejected) — an interface only ever appears as a generic *bound* (or a
+superinterface bound `interface Sub: Base`). Generic interface methods and no-`self` factory
+methods are deliberately not in the language (see [INTERFACES.md § out of scope](../INTERFACES.md));
+each is a decided boundary, so it belongs here as a scope rule, not as a deviation to close.
 
 ---
 
@@ -285,8 +287,11 @@ The record, and every closed deviation, are in the companion
 
 ## Conformance
 
-- **Declare + structurally satisfy (`G-Iface` / `G-Sat`)** — `interface Sizable { fn size(self:
-  Self) -> integer }` with `fn size(self: Box) -> integer` makes `Box ⊨ Sizable` — no `impl`.
+- **Declare, extend + structurally satisfy (`G-Iface` / `G-Sat`)** — `interface Sizable { fn size(self:
+  Self) -> integer }` with `fn size(self: Box) -> integer` makes `Box ⊨ Sizable` — no `impl`;
+  `interface Sub: Base₁ + Base₂` expands transitively onto required methods, operators, companions,
+  default methods (sub-interface defaults overriding superinterface defaults), and `<T: Sub>` vs
+  `<T: Base>` specificity (`loft-suite/rules/interfaces/G-Iface/`).
 - **Structural `Printable` (`G-Sat-Print`)** — every scalar, `text`, struct without a plain
   `fn to_text`, enum, variant, `vector`, and 2-parameter `operator to_text(self, spec: text)`
   satisfies `Printable`, formatting via `(F-Render)` (`"{x}"`, `"{x:j}"`, `x.to_text()`,

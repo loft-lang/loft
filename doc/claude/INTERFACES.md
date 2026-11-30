@@ -395,13 +395,38 @@ A unary member is checked exactly as a binary one is: a program's type meets it 
 
 ---
 
+### Superinterfaces (`interface Sub: Base₁ + Base₂`)
+
+An interface may extend one or more superinterfaces with `:` and `+` (`@FR-G-Iface`):
+
+```loft
+interface Named {
+    fn label(self: Self) -> text
+    fn banner(self: Self) -> text { "[{self.label()}]" }
+}
+interface HasItem {
+    type Item: Printable
+    fn item(self: Self) -> Self.Item
+}
+interface LabeledBox: Named + HasItem {
+    fn banner(self: Self) -> text { "<{self.label()}:{self.item()}>" }
+}
+```
+
+`<T: LabeledBox>` expands transitively at compile time to require `Named` and `HasItem`'s
+methods, operators, companion types (`T.Item`, `Self.Item`), and default methods.  A default `fn`
+on the sub-interface overrides an inherited default of the same signature on a superinterface,
+and `<T: LabeledBox>` ranks strictly more specific than `<T: Named>` in overload selection
+(`@FR-G-Select`).  Superinterface cycles and non-interface names in the `:` list are compile
+errors; forward-declared superinterfaces in the same file resolve across passes.
+
+---
+
 ## What is out of scope
 
 - **Dynamic dispatch / interface values** — `x: Ordered = my_priority` is refused
   ([@C175](DESIGN_DECISIONS_SYNTAX.md), `@FR-G-Scope`): loft keeps runtime values on its concrete
   store and enum representations rather than introducing vtables or fat pointers.
-- **Composite interfaces / interface inheritance** — `interface A extends B` is
-  not supported; declare the methods directly in the interface that needs them.
 - **Implementing an interface for a type you didn't define** — satisfaction is
   structural; if the method exists with the right signature, it counts. There is
   no orphan rule.

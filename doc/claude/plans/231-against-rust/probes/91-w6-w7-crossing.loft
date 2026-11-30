@@ -1,0 +1,192 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8a — Pass 5 feature-crossing probe across W6a–W6c, W7a–W7d, W5b–W5c,
+// `-> &T` place returns, default interface methods, closures, `par`, and `--width 32`.
+
+struct Pt {
+    x: integer,
+    y: integer,
+}
+
+struct Pair<T> {
+    left: T,
+    right: T,
+}
+
+enum Solid {
+    Dot,
+    Pin,
+    Circle { r: integer, tag: text },
+    Sphere { r: integer, tag: text },
+    Box2D { w: integer, h: integer },
+}
+
+interface Sizable {
+    fn count_of(self: Self) -> integer
+    fn describe(self: Self) -> text { "size={self.count_of()}" }
+}
+
+interface Measurable {
+    type Item: Printable
+    fn pick_item(self: Self, idx: integer) -> &Self.Item
+    fn push_item(self: &Self, item: Self.Item)
+}
+
+// W7c: superbounds inheriting required methods, companion `Item`, and overriding default `describe`.
+interface RichShelf: Sizable + Measurable {
+    fn describe(self: Self) -> text { "rich={self.count_of()}" }
+    fn bump_at(self: &Self, idx: integer, replacement: Self.Item) -> text {
+        slot = &self.pick_item(idx);
+        before = "{slot}";
+        slot = replacement;
+        before
+    }
+}
+
+struct Shelf {
+    items: vector<Pt>,
+}
+
+fn count_of(self: Shelf) -> integer {
+    len(self.items)
+}
+
+fn pick_item(self: Shelf, idx: integer) -> &Pt {
+    self.items[idx]!
+}
+
+fn push_item(self: &Shelf, item: Pt) {
+    self.items += [item];
+}
+
+// Overload specificity: `<S: RichShelf>` beats `<S: Sizable>`.
+fn tier_label<S: Sizable>(s: S) -> text {
+    "base:{s.describe()}"
+}
+
+fn tier_label<S: RichShelf>(s: S) -> text {
+    "sub:{s.describe()}"
+}
+
+// W6a + W6b + W6c + W7c: generic helper combining companion parameter `B.Item`,
+// `#fields` reflection, `field_value`, and `<B.Item: Printable>` formatting + `:j`.
+fn append_and_sum_fields<B: RichShelf>(b: &B, extra: B.Item) -> text {
+    b.push_item(extra);
+    picked = b.pick_item(b.count_of() - 1);
+    total = 0;
+    for f in picked#fields {
+        if f.value is FvInt { v } {
+            total += v;
+        }
+    }
+    schema_fields = len(type_of(picked).fields);
+    "{type_name(picked)}:{schema_fields}:{total}:{picked:j}"
+}
+
+// W6a on open generic struct `Pair<T>` + W7a shorthand `Pair { left, right }`.
+fn pair_json<T: Printable>(left: T, right: T) -> text {
+    p = Pair { left, right };
+    names = "";
+    for f in p#fields {
+        if len(names) > 0 {
+            names += ",";
+        }
+        names += f.name;
+    }
+    "{len(type_of(p).fields)}:{names}|{p:j}"
+}
+
+fn run_fn(cb: fn(integer) -> integer, v: integer) -> integer {
+    cb(v)
+}
+
+// W7d + W7a + W5b + W5c: multi-variant `is` / `is not`, diverging guard captures,
+// variant-set narrowing (`s.r`, `s.tag`), explicit `return run_fn(...)` (`W5b`),
+// and rebound captured `fn` local (`W5c`).
+fn score_solid(s: const Solid, bonus: integer) -> integer {
+    if s is Dot | Pin {
+        return 1;
+    }
+    // Variant-set flow narrowing: inside `Circle | Sphere`, `s.r` and `s.tag` are proven!
+    narrowed = if s is Circle | Sphere { s.r + len(s.tag) } else { 0 };
+    if s is not Circle { r, tag } | Sphere { r, tag } {
+        // Here `s` must be `Box2D` — test `else` capture on `is not` too:
+        if s is not Box2D { w, h } {
+            return 0;
+        } else {
+            return w * h + bonus;
+        }
+    }
+    // `r` and `tag` are bound in the enclosing block after the diverging `is not` guard!
+    x = r;
+    y = len(tag);
+    pt = Pt { x, y };
+    pt2 = Pt { x: x + bonus, ..pt };
+    step = fn(k: integer) -> integer { pt.x + pt.y + k };
+    outer = fn(k: integer) -> integer { step(k) };
+    step = fn(k: integer) -> integer { pt2.x + pt2.y + k };
+    combined = outer(narrowed) + step(0);
+    // W5b: explicit `return` wrapping a synchronous call with a heap-capturing closure.
+    return run_fn(fn(z: integer) -> integer { len(tag) + z }, combined);
+}
+
+// `par` worker crossing W7a shorthand + W7d `is` / `is not` + W6b formatting on read-only context.
+fn worker_eval(s: const Solid, scale: integer) -> integer {
+    score_solid(s, scale)
+}
+
+fn main() {
+    // 1. W7a shorthand + W7c superbounds + `-> &Self.Item` default method + W6a/W6b/W6c
+    x = 3;
+    y = 4;
+    first = Pt { x, y };
+    second = Pt { x: 10, ..first };
+    sh = Shelf { items: [first] };
+    assert(tier_label(sh) == "sub:rich=1", "superbound specificity + default override: {tier_label(sh)}");
+
+    prev = sh.bump_at(0, second);
+    assert(prev == "{{x:3,y:4}}", "default method over -> &Self.Item: {prev}");
+    assert(sh.items[0].x == 10 && sh.items[0].y == 4, "in-place bump landed");
+
+    summary = append_and_sum_fields(sh, Pt { x: 5, y: 6 });
+    assert(summary == "Pt:2:11:{{\"x\":5,\"y\":6}}", "W6a+W6b+W6c+W7c summary: {summary}");
+    assert(sh.count_of() == 2, "push_item grew shelf");
+
+    pj_int = pair_json(10, 20);
+    assert(pj_int == "2:left,right|{{\"left\":10,\"right\":20}}", "open generic Pair<integer>: {pj_int}");
+    pj = pair_json(Pt { x: 1, y: 2 }, Pt { x: 7, y: 8 });
+    assert(
+        pj == "2:|{{\"left\":{{\"x\":1,\"y\":2}},\"right\":{{\"x\":7,\"y\":8}}}}",
+        "open generic Pair<Pt> shorthand + type_of + :j: {pj}"
+    );
+
+    // 2. W7d + W7a + W5b + W5c across all Solid variants + `par` worker
+    r = 5;
+    tag = "ok";
+    solids = [
+        Solid.Dot,
+        Solid.Pin,
+        Circle { r, tag },
+        Sphere { r: 6, tag: "orb" },
+        Box2D { w: 3, h: 4 },
+    ];
+    // Expected scores with bonus = 2:
+    // Dot -> 1
+    // Pin -> 1
+    // Circle { r: 5, tag: "ok" }:
+    //   narrowed = 5 + 2 = 7; pt={5,2}, pt2={7,2};
+    //   outer(7) = 5+2+7 = 14; step(0) = 7+2+0 = 9; combined = 23;
+    //   len("ok") + 23 = 25
+    // Sphere { r: 6, tag: "orb" }:
+    //   narrowed = 6 + 3 = 9; pt={6,3}, pt2={8,3};
+    //   outer(9) = 6+3+9 = 18; step(0) = 8+3+0 = 11; combined = 29;
+    //   len("orb") + 29 = 32
+    // Box2D { w: 3, h: 4 }: 3*4 + 2 = 14
+    // Total = 1 + 1 + 25 + 32 + 14 = 73
+    par_sum = 0;
+    for s in solids par(v = worker_eval(s, 2), 2) {
+        par_sum += v;
+    }
+    assert(par_sum == 73, "par crossing sum: {par_sum}");
+}

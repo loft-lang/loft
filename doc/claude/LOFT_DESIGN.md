@@ -250,12 +250,13 @@ fn describe(self: Circle) -> text { "r={self.radius}" }
 fn describe(self: Rect)   -> text { "{self.width}x{self.height}" }
 ```
 
-If a variant does not implement a method, declare an empty stub with `self` as the
-first parameter to suppress the warning and return null:
+If a variant has no meaningful value to compute, write its default return explicitly to
+keep `warning[empty-body-return]` quiet (an empty `void` stub `fn visit(self: Dot) { }`
+needs nothing):
 
 <!-- from tests/reference/methods.loft -->
 ```loft
-fn name(self: Dot) -> text { }   // stub: answers the type's default (""), no warning
+fn name(self: Dot) -> text { "" }   // explicit default stub: answers "", no warning
 ```
 
 ---

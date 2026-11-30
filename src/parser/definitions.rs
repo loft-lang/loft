@@ -3878,10 +3878,9 @@ impl Parser {
             // return a stale value for add5 = make_adder(5).
             self.last_closure_work_var = u16::MAX;
             if !self.first_pass {
-                self.check_ref_mutations(
-                    &arguments,
-                    self.lexer.diagnostics().error_count() > errors_before_body,
-                );
+                let body_had_errors = self.lexer.diagnostics().error_count() > errors_before_body;
+                self.check_ref_mutations(&arguments, body_had_errors);
+                self.warn_empty_body_return(self.context, body_had_errors);
                 self.warn_api_per_call_work();
                 // Plan-06 PRIORITY.md spine step 5 — analyse each
                 // `let r = parallel_for(...)` site for materialising
@@ -4957,30 +4956,54 @@ impl Parser {
             return None;
         };
         match owner {
-            AssocOwner::Iface(iface) => {
-                let a_nr = self
-                    .data
-                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
-                if a_nr == u32::MAX {
-                    if !self.first_pass {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "'{}' has no associated type '{name}' — declare it with `type {name}` \
-                             in the interface body",
-                            self.data.def(iface).name()
-                        );
-                    }
-                    return Some(Type::Unknown(0));
-                }
-                Some(self.data.def(a_nr).returned().clone())
-            }
+            AssocOwner::Iface(iface) => Some(self.resolve_iface_assoc(iface, &name)),
             AssocOwner::TypeVar(nr) => Some(self.resolve_typevar_assoc(nr, &prefix, &name)),
         }
     }
 
+    fn resolve_iface_assoc(&mut self, iface: u32, name: &str) -> Type {
+        let ifaces = self.data.expand_interface_bounds(&[iface]);
+        let matches: Vec<(u32, u32)> = ifaces
+            .iter()
+            .filter_map(|&sup| {
+                let a_nr = self
+                    .data
+                    .def_nr(&format!("{}.{name}", self.data.def(sup).name()));
+                (a_nr != u32::MAX).then_some((sup, a_nr))
+            })
+            .collect();
+        match matches.as_slice() {
+            [(_, a_nr)] => self.data.def(*a_nr).returned().clone(),
+            [(i1, _), (i2, _), ..] => {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "associated type 'Self.{name}' is ambiguous — declared by \
+                         both '{}' and '{}'",
+                        self.data.def(*i1).name(),
+                        self.data.def(*i2).name()
+                    );
+                }
+                Type::Unknown(0)
+            }
+            [] => {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "'{}' has no associated type '{name}' — declare it with `type {name}` \
+                         in the interface body",
+                        self.data.def(iface).name()
+                    );
+                }
+                Type::Unknown(0)
+            }
+        }
+    }
+
     fn resolve_typevar_assoc(&mut self, nr: u32, prefix: &str, name: &str) -> Type {
-        let ifaces: Vec<u32> = self
+        let direct: Vec<u32> = self
             .data
             .def(nr)
             .bounds
@@ -4988,6 +5011,7 @@ impl Parser {
             .copied()
             .filter(|&b| matches!(self.data.def_type(b), DefType::Interface))
             .collect();
+        let ifaces = self.data.expand_interface_bounds(&direct);
         let matches: Vec<(u32, u32)> = ifaces
             .iter()
             .filter_map(|&iface| {
@@ -7190,7 +7214,7 @@ impl Parser {
     /// pass the interface method's return type can still be an unresolved forward
     /// reference: [`Parser::refresh_bound_method_stubs`] re-derives the signature between
     /// the passes, where every type IS resolved.
-    fn create_bound_method_stubs(&mut self, holder_nr: u32, bounds: &[u32]) {
+    pub(super) fn create_bound_method_stubs(&mut self, holder_nr: u32, bounds: &[u32]) {
         if holder_nr == u32::MAX || self.data.def_nr("Self") == u32::MAX {
             return;
         }
@@ -7203,7 +7227,8 @@ impl Parser {
         // where the durable flag is set.  Every method key for it then takes the stub spelling,
         // on both passes, whatever its structure looks like at the moment it is asked.
         self.data.mark_bound_holder(holder_nr);
-        for &iface_nr in bounds {
+        let expanded_bounds = self.data.expand_interface_bounds(bounds);
+        for iface_nr in expanded_bounds {
             let children: Vec<u32> = self.data.children_of(iface_nr).collect();
             for child_nr in children {
                 // Only a METHOD becomes a callable stub. An interface's children are its
@@ -7437,6 +7462,7 @@ impl Parser {
         if d_nr != u32::MAX {
             self.context = d_nr;
         }
+        self.parse_interface_superbounds(d_nr, &id);
         if !self.lexer.token("{") {
             self.context = context;
             return true;
@@ -7849,6 +7875,151 @@ impl Parser {
         true
     }
 
+    fn parse_interface_superbounds(&mut self, d_nr: u32, id: &str) {
+        if !self.lexer.has_token(":") {
+            return;
+        }
+        let mut super_names: Vec<(String, crate::lexer::Position)> = Vec::new();
+        loop {
+            let at = *self.lexer.peek_pos();
+            match self.lexer.has_identifier() {
+                Some(b) => super_names.push((b, at)),
+                None => {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Expect an interface name after ':' in interface header"
+                        );
+                    }
+                }
+            }
+            if !self.lexer.has_token("+") {
+                break;
+            }
+        }
+        if d_nr == u32::MAX {
+            return;
+        }
+        if self.first_pass {
+            self.iface_super_names.insert(d_nr, super_names.clone());
+        }
+        let mut resolved = Vec::new();
+        for (b, at) in &super_names {
+            let b_nr = self.data.def_nr(b);
+            if b_nr == u32::MAX {
+                if !self.first_pass {
+                    crate::diagnostic_at!(
+                        self.lexer,
+                        at,
+                        Level::Error,
+                        "'{b}' is not a known interface"
+                    );
+                }
+            } else if !matches!(self.data.def_type(b_nr), DefType::Interface) {
+                if !self.first_pass {
+                    crate::diagnostic_at!(
+                        self.lexer,
+                        at,
+                        Level::Error,
+                        "'{b}' is not an interface — superbounds must be interface names"
+                    );
+                }
+            } else if b_nr == d_nr || self.data.interface_extends(b_nr, d_nr) {
+                if !self.first_pass {
+                    crate::diagnostic_at!(
+                        self.lexer,
+                        at,
+                        Level::Error,
+                        "interface '{id}' cannot extend '{b}': superinterface cycle"
+                    );
+                }
+            } else if !resolved.contains(&b_nr) {
+                resolved.push(b_nr);
+            }
+        }
+        self.data.definitions[d_nr as usize].bounds = resolved;
+    }
+
+    /// `@FR-F-Return` (`@C80`) — warn when a braced function with a non-`void`, non-`iterator<T>`
+    /// return type has an empty `{ }` body so accidental silent default returns (`0`, `0.0`, `""`)
+    /// surface under `--deny-warnings` while keeping `@C80`'s runtime default semantics.
+    fn warn_empty_body_return(&mut self, def_nr: u32, body_had_errors: bool) {
+        if self.default || body_had_errors || def_nr == u32::MAX {
+            return;
+        }
+        let def = &self.data.definitions[def_nr as usize];
+        if def.returned_ref || !matches!(def.code(), Value::Block(bl) if bl.operators.is_empty()) {
+            return;
+        }
+        let ret = def.returned().clone();
+        if matches!(
+            ret.base(),
+            Type::Void | Type::Never | Type::Unknown(_) | Type::Iterator(_, _)
+        ) {
+            return;
+        }
+        let pos = *def.position();
+        let raw_name = def.name();
+        let shown_fn = crate::data::Data::parse_iface_default_fn(raw_name)
+            .map(|(_, _, m)| m)
+            .or_else(|| crate::data::Data::split_key(raw_name).map(|k| k.rest))
+            .or_else(|| raw_name.strip_prefix("n_"))
+            .unwrap_or(raw_name)
+            .to_string();
+        let ret_name = ret.source_name(&self.data);
+        let cure = self.empty_body_default_cure(&ret);
+        crate::diagnostic_at!(
+            self.lexer,
+            &pos,
+            Level::Warning,
+            code = "empty-body-return",
+            "empty body on `{shown_fn}` implicitly returns the default `{ret_name}`"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("return `{shown_fn}`'s `{ret_name}` result"),
+            condition: Some("the function is meant to compute a result".to_string()),
+            edit: None,
+            concept: "functions",
+            concept_ref: "@F16",
+        });
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("write {cure} as the body"),
+            condition: Some("answering the type's default is intended".to_string()),
+            edit: None,
+            concept: "functions",
+            concept_ref: "@F16",
+        });
+    }
+
+    fn empty_body_default_cure(&self, ret: &Type) -> String {
+        if ret.link_nullable() || matches!(ret, Type::Optional(_)) {
+            return "`{ null }`".to_string();
+        }
+        match ret.base() {
+            Type::Float | Type::Single => "`{ 0.0 }`".to_string(),
+            Type::Integer(_) => "`{ 0 }`".to_string(),
+            Type::Boolean => "`{ false }`".to_string(),
+            Type::Text(_) => "`{ \"\" }`".to_string(),
+            Type::Vector(_, _)
+            | Type::Sorted(_, _, _)
+            | Type::Hash(_, _, _)
+            | Type::Index(_, _, _)
+            | Type::Radix(_, _, _)
+            | Type::Trie(_, _, _) => "`{ [] }`".to_string(),
+            Type::Reference(d, _)
+                if self.data.def_type(*d) == DefType::Struct
+                    && !self.data.is_type_var_placeholder(*d)
+                    && !self.data.is_tuple_def(*d) =>
+            {
+                format!("`{{ {} {{}} }}`", self.data.def(*d).name())
+            }
+            _ => "an explicit return value".to_string(),
+        }
+    }
+
     fn skip_brace_block(&mut self) {
         self.pending_param_locks.clear();
         self.pending_param_facts.clear();
@@ -8114,10 +8285,9 @@ impl Parser {
         }
         self.last_closure_work_var = u16::MAX;
         if !self.first_pass {
-            self.check_ref_mutations(
-                &sub_args,
-                self.lexer.diagnostics().error_count() > errors_before_body,
-            );
+            let body_had_errors = self.lexer.diagnostics().error_count() > errors_before_body;
+            self.check_ref_mutations(&sub_args, body_had_errors);
+            self.warn_empty_body_return(tmpl_nr, body_had_errors);
             let is_stub = {
                 let def = &self.data.definitions[tmpl_nr as usize];
                 let body_empty = matches!(def.code(), Value::Block(bl) if bl.operators.is_empty());

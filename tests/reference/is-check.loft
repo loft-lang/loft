@@ -59,3 +59,20 @@ fn test_is_inside_a_loop_sums_one_variant() {
   }
   assert(total == 4.0, "only the circles' radii were summed");
 }
+
+enum Solid { Dot, Pin, Ball { r: float }, Orb { r: float } }
+
+fn round_radius(s: Solid) -> float {
+  if s is Dot | Pin {
+    return 0.0;
+  }
+  if s is not Ball { r } | Orb { r } {
+    return 0.0;
+  }
+  r
+}
+
+fn test_is_not_and_multi_variant_alternation() {
+  assert(round_radius(Solid.Dot) == 0.0 and round_radius(Solid.Pin) == 0.0, "unit alternation");
+  assert(round_radius(Ball { r: 2.5 }) == 2.5 and round_radius(Orb { r: 3.5 }) == 3.5, "`is not` guard binds `r` after diverging arm");
+}

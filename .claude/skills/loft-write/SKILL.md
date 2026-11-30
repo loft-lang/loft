@@ -100,9 +100,11 @@ when you discharge a `τ?` or parse text, or when the default `x?` picks matters
 
 ### Idioms for tree-walking and lookup code — reach for these before writing a `??`
 
-- **Bind a variant or leave:** `args = match c { NdCall { args } => args, _ => return null };`
-  — loft's `let … else` ([LOFT_CONTROL.md § Match](../../../doc/claude/LOFT_CONTROL.md#match-expressions)).
-  Inside one block, `if c is NdCall { args } { … }`.
+- **Bind a variant or leave:** `if c is not NdCall { args } { return null; }` (binds `args` for
+  the rest of the block when the `then` arm diverges, including `|` alternations `if s is not
+  Circle { r } | Sphere { r } { return 0.0; }`) or `args = match c { NdCall { args } => args, _ =>
+  return null };` ([LOFT_CONTROL.md § `is` variant check](../../../doc/claude/LOFT_CONTROL.md#is-variant-check)).
+  Inside one block, `if c is NdCall { args } { … }` or `if c is Dot | Pin { … }`.
 - **Bind a nullable or leave:** `x = lookup(k) ?? return null` (also `?? break`, `?? continue`).
 - **An index needs no `??` when the compiler trusts it:** a constant (`args[0]`, `v[-1]`),
   `v[len(v) - 1]`, a `for j in 0..len(v)` variable, `v[x#index]` inside `for x in v`, a length
@@ -277,7 +279,9 @@ reads the BASE, and the base must be an `Item` and present (discharge an `Item?`
 variant updates the same way when the base's type IS that variant (`..b` with `b: Bin`, or
 `..(n as Bin)` inside `if n is Bin`); a base typed as the enum is refused.
 
-Field names may overlap across structs — lookups are type-scoped.
+Field names may overlap across structs — lookups are type-scoped.  Named struct, generic-struct,
+variant, and `..base` literals also accept bare-identifier field-init shorthand: `Item { name,
+count }` and `Item { count, ..item }` desugar to `name: name` and `count: count` (`@FR-E-Record`).
 
 **A field may hold its own type** — `struct Tree { key: integer, left: Tree?, right: Tree? }`,
 `enum Expr { Num { v: integer }, Add { l: Expr, r: Expr } }`.  It is a CHILD: a value stored

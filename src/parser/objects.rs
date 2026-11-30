@@ -3253,7 +3253,7 @@ impl Parser {
         if d_nr == u32::MAX
             && !self.vars.name_exists(name)
             && self.lexer.peek_token("{")
-            && self.peek_struct_literal_body()
+            && self.peek_struct_literal_body(super::is_camel(name))
         {
             // Pass 1 leaves a forward-reference STUB for the name, the same one a written
             // type would leave (`r: Roofs = …` goes through `parse_type`, which registers
@@ -3378,7 +3378,7 @@ impl Parser {
     /// braces inside a call, an index or a vector in the condition, where they can only be
     /// a literal (loft#1768: `if w(v[0] ?? Helper { })` read the `{` as the `if`'s body).
     /// The flag cannot say that itself — it does not reset inside nested delimiters.
-    fn peek_struct_literal_body(&mut self) -> bool {
+    fn peek_struct_literal_body(&mut self, is_camel_name: bool) -> bool {
         let link = self.lexer.link();
         self.lexer.token("{");
         let empty = self.lexer.peek_token("}");
@@ -3390,10 +3390,12 @@ impl Parser {
                     .any(|t| self.lexer.peek_token(t))
             });
         let looks_like_struct = empty_literal
+            || (!empty && self.lexer.peek_token(".."))
             || (!empty
                 && self.lexer.has_identifier().is_some()
                 && ((self.lexer.peek_token(":") && !self.lexer.peek_token(":="))
-                    || self.lexer.peek_token(",")));
+                    || self.lexer.peek_token(",")
+                    || (is_camel_name && self.lexer.peek_token("}"))));
         self.lexer.revert(link);
         looks_like_struct
     }
@@ -5959,17 +5961,26 @@ impl Parser {
         self_read_root: Option<(u16, u32)>,
         sinks: &mut FieldSinks,
     ) -> bool {
-        // Accept both bare identifiers and JSON-style quoted strings as field names.
-        let field = if let Some(id) = self.lexer.has_identifier() {
-            id
+        // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
+        // JSON-style quoted strings (`"field": expr`) as field names.
+        let field_link = self.lexer.link();
+        let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+            (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
-            s
+            (s, false)
         } else {
             return false;
         };
-        if !self.lexer.has_token(":") {
+        let shorthand = if self.lexer.has_token(":") {
+            false
+        } else if is_ident
+            && !self.in_anonymous_object
+            && (self.lexer.peek_token(",") || self.lexer.peek_token("}"))
+        {
+            true
+        } else {
             return false;
-        }
+        };
         let nr = self.data.attr(td_nr, &field);
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
@@ -5994,9 +6005,14 @@ impl Parser {
             // next `,`/`}` instead of choking on the orphaned value and cascading
             // ("Expect token }" / "Expect token ;").  Only runs on an already-
             // errored unknown field, so valid literals are unaffected.
-            let mut discard = Value::Null;
-            self.expression(&mut discard);
+            if !shorthand {
+                let mut discard = Value::Null;
+                self.expression(&mut discard);
+            }
         } else {
+            if shorthand {
+                self.lexer.revert(field_link);
+            }
             let td = self.data.attr_type(td_nr, nr);
             // @PLN25 — whether the field carries a record-pointer HEADER is a question
             // about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel the
@@ -6199,6 +6215,7 @@ impl Parser {
                 // value builds (`(T-Chk-Vec)`): an `if`'s then arm `[]` asks this channel for its
                 // element, as it does under a declared local or a field assignment, which push it.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+                let saved_anon = std::mem::replace(&mut self.in_anonymous_object, false);
                 // `@FR-W-Lit` — a wide integer field in a regime file: a literal past i32 for it
                 // checks at the field's width.
                 if Self::seeds_lambda_hint(&td)
@@ -6278,10 +6295,12 @@ impl Parser {
                 }
                 if !self.first_pass && sinks.demote_field.as_deref() == Some(field.as_str()) {
                     self.expected = saved_expected;
+                    self.in_anonymous_object = saved_anon;
                     self.amp_head = AmpHead::No;
                     return true;
                 }
                 self.expected = saved_expected;
+                self.in_anonymous_object = saved_anon;
                 self.amp_head = AmpHead::No;
                 // The field store below IS the binding a `reference<T>` field's `&` annotates,
                 // so the `&` is consumed here.  Left pending, it reached the enclosing
@@ -6536,15 +6555,20 @@ impl Parser {
         let mut lambdas: Vec<String> = Vec::new();
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
             if !self.lexer.has_token(":") {
-                break;
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    break;
+                }
             }
             let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
             let skipped = std::mem::replace(&mut self.discovery_skipped_lambda, false);
@@ -6670,14 +6694,21 @@ impl Parser {
         let mut fields = vec![Value::Int(open as i32)];
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
-            self.lexer.token(":");
+            if !self.lexer.has_token(":") {
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    self.lexer.token(":");
+                }
+            }
             let nr = self.data.attr(open, &field);
             if nr == usize::MAX && !self.first_pass {
                 let shown = self.data.def(open).name().to_string();
@@ -7685,11 +7716,12 @@ impl Parser {
             if self.lexer.peek_token("..") {
                 break;
             }
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "Expect a field name or `..base`");
                 }
@@ -7697,7 +7729,14 @@ impl Parser {
                 *code = Value::Null;
                 return Type::Never;
             };
-            self.lexer.token(":");
+            let shorthand = if self.lexer.has_token(":") {
+                false
+            } else if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                true
+            } else {
+                self.lexer.token(":");
+                false
+            };
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {
@@ -7711,9 +7750,14 @@ impl Parser {
                         diagnostic!(self.lexer, Level::Error, "Unknown field {name}.{field}");
                     }
                 }
-                let mut discard = Value::Null;
-                self.expression(&mut discard);
+                if !shorthand {
+                    let mut discard = Value::Null;
+                    self.expression(&mut discard);
+                }
             } else {
+                if shorthand {
+                    self.lexer.revert(field_link);
+                }
                 self.check_visibility("literal-field", td_nr, nr);
                 let f_type = self.data.attr_type(td_nr, nr);
                 let to = self.get_field(td_nr, nr, Value::Var(dest));

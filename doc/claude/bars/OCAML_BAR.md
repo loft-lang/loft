@@ -36,7 +36,7 @@ it.
 | A4 generic struct | **PASS** | as written |
 | A5 generic recursive enum | **PASS** | through `reference<Tree<T>>` — written `>>` or `> >` — with the nodes bound to typed locals (`n1: Tree<integer> = Node { left: &l, value: 1, right: &l }`), instantiated at `integer` and at `text` (suite `heap/H-RefHome`); the bar's BY-VALUE spelling (`left: Tree<T>`) is refused by design (*"Enum 'Tree<integer>' contains itself — use reference<Tree<integer>>"*), and a constructor nested behind `&` is A5b's refusal (loft-lang/plans#202) |
 | A5b recursive enum, monomorphic | **PASS** | `Add { l: reference<Expr>, r: reference<Expr> }`, each node bound to a local and linked with `&`; nesting the constructors inline is refused (*"Cannot assign ref(Lit) to field Add.l"*) |
-| A6 user `Result` | **PASS** | two spellings fixed: field-init shorthand does not exist (`Err { error: error }`), and a text parse is discharged at the cast (`s as integer ?? 0`) |
+| A6 user `Result` | **PASS** | field-init shorthand works (`Err { error }`), and a text parse is discharged at the cast (`s as integer ?? 0`) |
 | A7 user-declared interface | **PASS** | the spelling is `fn area(self: Self) -> float` (INTERFACES.md) |
 | A8 associated type | **PASS** | `type Rows: Cursor`, `Self.Rows` inside the interface, and `S.Rows` / `S.Item` across a generic's parameters, return (`-> vector<S.Item>`) and body (`@FR-G-Companion`) |
 | B1 closures in a vector | FAIL | named refusal: *"a capturing closure cannot be stored in a collection …"* |
@@ -48,13 +48,13 @@ it.
 | C1 nested constructor pattern | **PASS** | non-recursive nesting, and the recursive shape through a `reference<Expr>` field, both backends (guard `a-field-sub-pattern-asks-the-record-a-reference-field-points-at.loft`; loft#1870, fixed pending merge) <!-- doc-lint: ok --> |
 | C2 literal in field position | **PASS** | `Circle { r: 0.0 } => "point"` |
 | C3 field rename + as-binding | **PASS** | the as-binding is spelled `whole: Rect { w: width, h }` (`@FR-P-Cap` at the arm root, @PLN186): a view of the subject beside its renamed field.  `@` is not loft's spelling |
-| C4 tuple of variants | **PASS** | as written once the arm BODY spells `Playing { hp: hp }` (no field-init shorthand) |
+| C4 tuple of variants | **PASS** | as written (`Playing { hp }` field-init shorthand works) |
 | C5 or-pattern with bindings | **PASS** | as written: `Circle { r } \| Sphere { r } => r` (`@FR-P-Multi`; `\|` and `,` are one separator, LOFT_CONTROL.md § Match expressions).  An or-pattern stands at every position: a tuple subject, a tuple element, a field, a plain-struct subject (@PLN186) |
 | C6 exhaustiveness through nesting | PARTIAL | the hole is refused, named by its outer variant (*"missing: X"*), not as `X { i: B }` |
 | C7 scalar-match hole diagnosed | **PASS** | the `match-scalar-hole` advice at the match (*"this `match` over character names 2 values and no `_` arm — a value none of them names selects no arm, and the statement does nothing"*; `LOFT_NO_SCALAR_HOLE` silences it), and the `text?` warning where the null reaches a non-null sink.  The uncovered VALUE is not named — a scalar domain is not finite, so the hole is named by what the arms cover (loft-lang/plans#202 P3) |
 | C8 head/tail pattern | **PASS** | as written: `[]` with `[x, ..rest]` covers every length, `(M-Total)`'s vector clause (loft-lang/plans#202 P4; suite `matching/M-Total`).  The probe's `fn sum` still collides with the reserved stdlib name — spell it `total` |
 | D1 generic return smuggles null | FAIL — a DECIDED edge | `formal/types.md` (N-Index) trusts a constant index by contract (@C80) |
-| D2 empty-stub default | FAIL | silent `0.0`, both backends |
+| D2 empty-stub default | **PASS (warns)** | emits `warning[empty-body-return]` (denied under `LOFT_DENY_WARNINGS=1`), steering stubs to `{ 0.0 }` while keeping `@C80` default semantics |
 | E1, E2 structural sharing | not measured | `memory_used()` does not exist; a recursive enum links nodes bound to locals (A5b), so the probes need a new design before they measure sharing |
 | F1 missing combination named | changed | a definition over a plain-enum VALUE is refused at the declaration (*"'Rock' is a value of the plain enum 'Hand', not a type … take a 'Hand' and 'match' on its value"*) |
 | F2 enum-level fallback | **PASS** | `match (a, b) { (Rock, Scissors) => true, …, _ => false }` over the plain enum |
@@ -86,8 +86,7 @@ C 6/8 + 2 partial · D 0/2 · E not measured · F 1/2 · H 7/10 + 1 partial.
 A probe that does not parse is a FAIL only when no current spelling expresses the capability.
 Rewrite it first:
 
-- **No field-init shorthand** in an expression: `Playing { hp: hp }`, not `Playing { hp }`.
-  It exists in a PATTERN.
+- **Field-init shorthand works in named record and variant literals** (`Playing { hp }`, `Pt { x, ..base }`), as well as in patterns (`@FR-E-Record`); anonymous `{ a, b }` without a type name stays refused.
 - **One arm for several variants with bindings is `|` or `,`** — the same separator.
 - **An as-binding is `whole: Pattern`**, not `whole @ Pattern`.
 - **A typed lambda is `fn(n: integer) -> integer { … }`**; `|n: integer|` is refused.

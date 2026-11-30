@@ -1221,6 +1221,13 @@ pub struct Parser {
     /// decided correctly. A vector rather than a set: the order is the order stubs were
     /// created, so the refresh is deterministic.
     bound_method_stubs: Vec<(u32, u32, u32)>,
+    /// `@FR-G-Iface` — direct superinterface names recorded per interface on pass 1 so
+    /// forward-declared superinterfaces can be wired between passes before stub refresh.
+    pub(crate) iface_super_names: HashMap<u32, Vec<(String, Position)>>,
+    /// `@FR-E-Record` — true while parsing the top-level fields of an anonymous `{ … }` record
+    /// body (`p: Pt = { x: 1 }`), keeping `{ a, b }` rejected (`INC#30`) while named `Pt { x, y }`
+    /// permits field-init shorthand.
+    pub(crate) in_anonymous_object: bool,
     /// Which interface METHOD each bound stub was minted from — durable across both passes.
     ///
     /// [`Parser::bound_method_stubs`] cannot answer this: `refresh_bound_method_stubs` takes
@@ -1798,6 +1805,16 @@ pub struct Parser {
     /// Drained by `parse_if` and prepended to the if-body so they only
     /// execute when the discriminant matches.
     pub(crate) is_capture_bindings: Vec<Value>,
+    /// Deferred `(field_name, var_nr)` captures from `expr is not Variant { field }`.
+    pub(crate) is_neg_captures: Vec<(String, u16)>,
+    /// Deferred field-binding statements from `expr is not Variant { field }`.
+    pub(crate) is_neg_capture_bindings: Vec<Value>,
+    /// Source position of the `is not` capture list for diagnostics when misused.
+    pub(crate) is_neg_capture_pos: Option<crate::lexer::Position>,
+    /// Guard-clause `is not` captures promoted to the enclosing block after a diverging `then`.
+    pub(crate) pending_guard_captures: Option<(Vec<(String, u16)>, Vec<Value>)>,
+    /// True while `parse_if_expecting` is parsing a direct block-statement `if`.
+    pub(crate) in_direct_stmt_if: bool,
     /// `--show-types --trace`: when `true`, `parse_part` appends one
     /// trace line per resolved sub-expression (after each `.field`,
     /// `.tuple_idx`, `[idx]` step).  Surfaces dep-tracking flow that
@@ -1857,10 +1874,10 @@ pub struct Parser {
     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
     /// push/truncate/invalidate discipline as `narrowed_non_null`.
     pub(crate) divisor_nonzero: Vec<u16>,
-    /// `(subject, discriminant)` pairs an enclosing `if s is Variant { … }` proves in its THEN
-    /// branch — a variable or a projection (`code[b]`), compared by IR shape
-    /// (`same_projection`) — so a cast `s as Variant` there is checked directly.
-    pub(crate) variant_proven: Vec<(Value, i32)>,
+    /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
+    /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
+    /// and `s.field` are checked directly when every proven discriminant supports them.
+    pub(crate) variant_proven: Vec<(Value, Vec<i32>)>,
     /// `@FR-N-Domain`'s guard licence for the domain-partial MATH family — local-var slots
     /// proven `> 0` (`Pos`) or `>= 0` (`NonNeg`) by an enclosing comparison against zero.
     /// `domain_sign` reads it for a bare `Value::Var`, so a guarded `sqrt(x)` types non-null
@@ -2303,6 +2320,8 @@ impl Parser {
             parse_depth: 0,
             depth_overflowed: false,
             depth_trip_mark: None,
+            iface_super_names: HashMap::new(),
+            in_anonymous_object: false,
             file: 1,
             diagnostics: Diagnostics::new(),
             default: false,
@@ -2488,6 +2507,11 @@ impl Parser {
             assign_rhs_link: false,
             assign_target_taken: false,
             is_capture_bindings: Vec::new(),
+            is_neg_captures: Vec::new(),
+            is_neg_capture_bindings: Vec::new(),
+            is_neg_capture_pos: None,
+            pending_guard_captures: None,
+            in_direct_stmt_if: false,
             last_cast_alias: u32::MAX,
             dn4_checked_narrow: None,
             in_explicit_cast: false,

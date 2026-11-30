@@ -1119,8 +1119,15 @@ impl Run<'_> {
                 .collect();
             if let Some(freed) = freed {
                 let name = self.var_name(f);
+                let f_may_be_null = Self::pts(&s, f).contains(&Pt::Null);
                 for (k, offs) in freed {
-                    self.end_record_slots(&mut s, k, &offs, &name);
+                    let shared_in_live_slot = f_may_be_null
+                        && s.slots.iter().any(|(&r, m)| {
+                            r != k
+                                && super::info_of(&s, r).has(super::LIVE)
+                                && m.values().any(|v| v.pts.contains(&Pt::Store(k)))
+                        });
+                    self.end_record_slots(&mut s, k, &offs, &name, shared_in_live_slot);
                 }
             }
         }

@@ -3466,6 +3466,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
         }
+        // `@FR-L-CapOwn` — if a captured fn-ref local was rebound to another closure later in
+        // `parent_d` (after an inner lambda's record had provisionally typed `<name>__clos` to the
+        // first lambda's record on pass 1), widen `<name>__clos` to `FN_RECORD` so `_OpDropAll`
+        // dispatches dynamically through the stored `d_nr`.
+        for lam in &lambdas {
+            let rec = self.data.def(*lam).closure_record();
+            if rec == u32::MAX {
+                continue;
+            }
+            let attr_len = self.data.def(rec).attributes().len();
+            for c_nr in 0..attr_len {
+                let cname = self.data.attr_name(rec, c_nr);
+                let Some(base) = cname.strip_suffix("__clos") else {
+                    continue;
+                };
+                if self.data.attr(rec, base) == usize::MAX {
+                    continue;
+                }
+                let v_nr = self.vars.var(base);
+                if v_nr != u16::MAX && self.vars.fn_lambda_of(v_nr).is_none() {
+                    let fn_rec = self.fn_record_def();
+                    self.data.retype_capture_attr(
+                        rec,
+                        c_nr,
+                        Type::Reference(fn_rec, Deps::share_sentinel()),
+                    );
+                }
+            }
+        }
     }
 
     /// loft#2350, `@FR-L-CapWrite` — a text local that pass 1 made the HIDDEN `&text` return
