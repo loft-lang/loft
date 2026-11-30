@@ -45,6 +45,11 @@ def drift_of(loft, path):
             parts = line.split("\t")
             if len(parts) >= 6:
                 rows.append((parts[1], parts[2], parts[3], parts[4], parts[5]))
+            elif len(parts) == 2 and parts[1].split(" ")[0] in ("settled", "unsettled"):
+                # Pass 2 repeated to settle the returns (`LOFT_PASS2_REPEAT`): how often, and
+                # whether a caller still read a stale one when the bound stopped it.
+                word, n = parts[1].split(" ")[0], int(parts[1].split(" ")[2])
+                rows.append((word, path, n, n, word))
     return path, rows
 
 
@@ -59,16 +64,25 @@ def measure(loft, jobs):
 
 def counts(out):
     names, programs, harmful, hnames, hprograms = set(), set(), 0, set(), set()
+    repeated, unsettled, most = 0, 0, 0
     for path, rows in out.items():
         for name, at, p1, p2, kind in rows or []:
+            if kind in ("settled", "unsettled"):
+                repeated += 1
+                unsettled += kind == "unsettled"
+                most = max(most, p1)
+                continue
             names.add(name)
             programs.add(path)
             if kind == "harmful":
                 harmful += 1
                 hnames.add(name)
                 hprograms.add(path)
-    return {"drift-names": len(names), "drift-programs": len(programs), "harmful": harmful,
-            "harmful-names": len(hnames), "harmful-programs": len(hprograms)}
+    c = {"drift-names": len(names), "drift-programs": len(programs), "harmful": harmful,
+         "harmful-names": len(hnames), "harmful-programs": len(hprograms)}
+    if repeated:
+        c.update({"repeated-programs": repeated, "most-repeats": most, "unsettled": unsettled})
+    return c
 
 
 def main():
@@ -87,10 +101,13 @@ def main():
           f"{c['drift-names']} function(s) in {c['drift-programs']} program(s) change their return "
           f"between the passes; HARMFUL {c['harmful']} instance(s), {c['harmful-names']} name(s), "
           f"{c['harmful-programs']} program(s)")
+    if "repeated-programs" in c:
+        print(f"pass 2 repeated in {c['repeated-programs']} program(s), at most "
+              f"{c['most-repeats']} time(s); UNSETTLED {c['unsettled']}")
     if "--list" in args:
         for path in sorted(out):
             for name, at, p1, p2, kind in out[path] or []:
-                if kind == "harmful":
+                if kind in ("harmful", "unsettled"):
                     print(f"  {path}\t{name}\t{p1} -> {p2}")
     if "--write-baseline" in args:
         with open(BASELINE, "w", encoding="utf-8") as fh:
