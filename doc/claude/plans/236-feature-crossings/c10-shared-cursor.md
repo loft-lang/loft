@@ -71,15 +71,22 @@ Walking a copy stays possible, written out: `d = c; for x in d`.  Today sharing 
 that cannot be written for a struct, which is why the default should be the one that can't
 be spelled otherwise.
 
+**`next(x)` is justified only by this invariant (owner).**  On a coroutine it is coherent
+already, because a coroutine is a place.  On a struct cursor that `for` copies it would make
+the position depend on which spelling stepped it: one `next(c)` and then a `for` continue
+from the step inside the loop and leave `c` where it was after it (`s5`: `4: 3 2 1`, then
+`c.n=3`).  So the step form for a program's own cursor lands WITH lift 1, never before it,
+and until then C9's refusal of `next(c)` stands.
+
 The lifts, in order, each able to fail on its own:
 
-1. **L1, measured first.**  Count the `for` loops over a type with `operator next` in loft,
+1. **L1 and L2 together — L1 measured first.**  Count the `for` loops over a type with `operator next` in loft,
    the libraries and the consumer programs, and look for the program that falsifies the
    premise: one that reads its cursor after a `for` and expects it unmoved.  None → `for`
    steps the place, stated as a rule in `formal/iteration.md` (a contract change:
    `freeze:broken`).  Some → at least a warning where the body uses the cursor it walks, so
-   `s2` is no longer silent.
-2. **L2 — `next(x)` is the form for everything `for` steps**: a coroutine (as today) and a
+   `s2` is no longer silent — and then `next(x)` for a program's cursor is not added.
+2. **L2, in the same change as 1 — `next(x)` is the form for everything `for` steps**: a coroutine (as today) and a
    type with `operator next`, and inside a generic through a bound that declares one
    (`interface Steps { operator next(self: Self) -> Self.Item? }`).  `x.next()` stays refused
    (@C176); `next` stays free for a program's functions of other argument types (`s4`).
