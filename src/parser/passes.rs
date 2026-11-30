@@ -340,6 +340,21 @@ impl Parser {
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
             self.reparse_main(filename, content, default);
         }
+        if repeats > 0 && crate::keys::return_drift_enabled() {
+            // What pass 3 changed of pass 2's protocols: each is a pass-2 defect's footprint.
+            for d in 0..self.data.definitions().min(returns_read.len() as u32) {
+                let now = self.data.def(d).returned().depend();
+                if matches!(self.data.def_type(d), DefType::Function)
+                    && now != returns_read[d as usize]
+                {
+                    eprintln!(
+                        "return-drift\tpass3\t{}\t{:?} -> {now:?}",
+                        self.data.def(d).name(),
+                        returns_read[d as usize]
+                    );
+                }
+            }
+        }
         if settled && repeats > 0 && crate::keys::return_drift_enabled() {
             eprintln!("return-drift\tsettled after {repeats} repeat(s)");
         }
