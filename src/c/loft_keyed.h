@@ -602,8 +602,11 @@ static void loft_keyed_place_finish(loft_cx *cx, const loft_tdesc *T, uint16_t e
  * writes its non-key fields into — found or filed in one probe (`loft_h_entry_ints`), its key
  * parts written.  Where that walk cannot serve (a walk over `c` is live, no table yet) the entry
  * is claimed, keyed and filed through `loft_keyed_place_begin` / `_finish` first, and the filed
- * place answered: an inline table moves the staged entry into itself. */
-LOFT_HOT_INLINE loft_ref loft_keyed_entry_ints(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_ref c, const loft_key *keys, int nk,
+ * place answered: an inline table moves the staged entry into itself.  Not `LOFT_HOT_INLINE`:
+ * a program that files many keyed entries calls it at every site, and a forced inline of this
+ * body (a scratch-walk loop and two filing paths) at each one made a C compiler's time and
+ * memory grow with the site count — MSVC's `__forceinline` past the C sweep's time limit. */
+static loft_ref loft_keyed_entry_ints(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_ref c, const loft_key *keys, int nk,
                                                const int64_t *ks) {
     if (c.store_nr == 0xFFFF || c.rec == 0) return loft_ref_null(cx);
     /* A locked collection files nothing: the entry is the one already there, or the null record
