@@ -1,0 +1,4 @@
+// EXPECT: 1 2 | 1
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn main() { v = [1, 2, 3]; s = ""; for x in v { s += " {x}"; if x == 2 { x#break; } } println("{s.trim()} | {len(s.trim()) / 2}"); }

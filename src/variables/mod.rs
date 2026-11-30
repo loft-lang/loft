@@ -106,6 +106,9 @@ struct Iterator {
     /// different questions: an append is refused against the collection the program wrote
     /// (`coll_var`), a `#remove` is refused because the walk is a snapshot (this).
     snapshot_var: u16,
+    /// `@FR-I-Cursor` — the cursor VARIABLE this loop steps in place (`for x in c`), or
+    /// `u16::MAX`: `c#break` names the loop by it, and a call handed `c` may end it.
+    cursor: u16,
     counter: u16, // variable number or MAX when it is not used
     /// @PLN102 strict-index lint — for a `for i in 0..len(X)` range, the `VecKey` of `X`
     /// (the vector whose length bounds this loop). `Some` only when the range's upper bound
@@ -1464,6 +1467,7 @@ impl Function {
             value: Box::new(Value::Null),
             coll_var: u16::MAX,
             snapshot_var: u16::MAX,
+            cursor: u16::MAX,
             counter: u16::MAX,
             len_bound: None,
             source_places: Vec::new(),
@@ -1792,6 +1796,28 @@ impl Function {
     ///
     /// An unbound name is `None` too — it names no loop, which is the same answer as a
     /// bound one that names no loop.
+    /// `@FR-I-Cursor` — the current loop steps the cursor variable `v` in place.
+    pub fn set_loop_cursor(&mut self, v: u16) {
+        if self.current_loop != u16::MAX {
+            self.loops[self.current_loop as usize].cursor = v;
+        }
+    }
+
+    /// The break level of the nearest enclosing loop that steps cursor `v`, or `None`.
+    #[must_use]
+    pub fn loop_of_cursor(&self, v: u16) -> Option<u16> {
+        let mut c = self.current_loop;
+        let mut nr = 0;
+        while c != u16::MAX {
+            if self.loops[c as usize].cursor == v {
+                return Some(nr);
+            }
+            c = self.loops[c as usize].inside;
+            nr += 1;
+        }
+        None
+    }
+
     pub fn loop_nr(&self, variable: &str) -> Option<u16> {
         let target = self.var(variable);
         if target == u16::MAX {

@@ -1713,8 +1713,11 @@ impl Parser {
             // A PLAIN `fn to_<t>` is not the operator's key (`@FR-Op-Name`); found by its name,
             // it is the method `@FR-Op-Mark`'s refusal names.
             let plain = if from_tv.is_none() {
-                self.data
-                    .find_plain_method(u16::MAX, crate::data::Data::form_of_key(&form), from.base())
+                self.data.find_plain_method(
+                    u16::MAX,
+                    crate::data::Data::form_of_key(&form),
+                    from.base(),
+                )
             } else {
                 u32::MAX
             };
@@ -1905,8 +1908,15 @@ impl Parser {
             if stub != u32::MAX {
                 let mut call = Value::Null;
                 let left = code.clone();
-                let tp =
-                    self.call_nr(&mut call, stub, &[left, right], &[left_tp, right_tp], true, &[], None);
+                let tp = self.call_nr(
+                    &mut call,
+                    stub,
+                    &[left, right],
+                    &[left_tp, right_tp],
+                    true,
+                    &[],
+                    None,
+                );
                 *code = call;
                 return if tp.is_unknown() { answer } else { tp };
             }
@@ -1935,7 +1945,15 @@ impl Parser {
         };
         let mut call = Value::Null;
         let left = code.clone();
-        let tp = self.call_nr(&mut call, cmp, &[left, right], &[left_tp, right_tp], true, &[], None);
+        let tp = self.call_nr(
+            &mut call,
+            cmp,
+            &[left, right],
+            &[left_tp, right_tp],
+            true,
+            &[],
+            None,
+        );
         *code = call;
         if tp.is_unknown() { answer } else { tp }
     }
@@ -3590,6 +3608,29 @@ impl Parser {
             // how the type evolves through a chained expression
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
+        }
+        // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
+        // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        if self.lexer.peek_token("#")
+            && self.lexer.peek_glued()
+            && !matches!(code.unspan(), Value::Var(_))
+        {
+            let link = self.lexer.link();
+            self.lexer.has_token("#");
+            if self.lexer.has_token("break") {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`#break` ends the loop walking a cursor VARIABLE, and a cursor kept in a \
+                         field or an element cannot be broken — hand the cursor itself to the \
+                         function as a parameter, or end the loop where it is walked"
+                    );
+                }
+                *code = Value::Null;
+                return Type::Never;
+            }
+            self.lexer.revert(link);
         }
         t
     }
@@ -5921,8 +5962,8 @@ impl Parser {
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
-                let formats_as_text = matches!(tp.base(), Type::Text(_))
-                    && !matches!(src_base, Type::Text(_));
+                let formats_as_text =
+                    matches!(tp.base(), Type::Text(_)) && !matches!(src_base, Type::Text(_));
                 if !self.first_pass
                     && crate::keys::pln25_dn1_enabled()
                     && src_may_be_null

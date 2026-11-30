@@ -582,14 +582,18 @@ impl Parser {
         if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
             return true;
         }
-        if method_suffix != Data::TO_TEXT_KEY || want != 1 || !self.data.def(child_nr).operator_form() {
+        if method_suffix != Data::TO_TEXT_KEY
+            || want != 1
+            || !self.data.def(child_nr).operator_form()
+        {
             return false;
         }
         // The key finds only an `operator to_text` (`@FR-Op-Name`); a PLAIN `fn to_text` the
         // type declares is asked by its name, so `@FR-Op-Iface` still refuses it below rather
         // than the type passing as structurally printable.
         let raw_found = if raw_found == u32::MAX {
-            self.data.def_nr(&self.data.method_key(concrete_nr, "to_text", 1))
+            self.data
+                .def_nr(&self.data.method_key(concrete_nr, "to_text", 1))
         } else {
             raw_found
         };

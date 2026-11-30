@@ -7686,7 +7686,11 @@ impl Parser {
                     continue;
                 }
                 let Some(name) = self.lexer.has_identifier().map(|n| {
-                    if member_is_operator { crate::data::Data::op_key(&n) } else { n }
+                    if member_is_operator {
+                        crate::data::Data::op_key(&n)
+                    } else {
+                        n
+                    }
                 }) else {
                     if !self.first_pass {
                         diagnostic!(

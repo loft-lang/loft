@@ -203,7 +203,7 @@ for x in 1..5 {
 
 **Gotcha (INC#18).** `x#break` looks like an attribute access but is a jump
 instruction — it produces no value and cannot appear on the right of `=`.  The name
-must be a real loop variable: an ordinary local is refused with a message naming the
+must be a real loop variable, or a cursor a loop walks (below, `c#break`): any other local is refused with a message naming the
 loop variables that CAN be written (`n` is not a loop variable … write a plain `break`, or
 `i#break`); guard `tests/parse_errors.rs`.
 
@@ -294,6 +294,22 @@ left it, and a function handed `c` inside the loop takes its items from the same
 `operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
+
+`c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function
+handed `c` can write it too: the function returns at once, and the caller leaves its
+`for x in c` right after the call.  This is how a handler that reads ahead ends the walk:
+
+```loft
+fn take_value(args: Args, flag: text) {
+  if flag == "--" { args#break; }      // the rest is not ours: stop the caller's loop
+}
+for a in args { if a.starts_with("-") { take_value(args, a); } }
+```
+
+The break passes through any depth of calls that hand `c` on.  It is refused where it has no
+loop to end: a call that can break a cursor no loop around it walks, a cursor kept in a field,
+a `pub` function or a lambda (their type cannot say they break yet), and a breaking function
+taken as a value ([formal/iteration.md](formal/iteration.md) `(I-Break)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for

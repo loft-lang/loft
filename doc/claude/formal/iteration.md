@@ -119,6 +119,20 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         that declares `operator next` steps T the same way.  A
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
+  (I-Break)    c#break                  ends the loop that walks the cursor VARIABLE c.  Inside
+                                        that loop it is `break` at its level.  In a function that
+                                        took c as a parameter, outside any loop of its own over
+                                        c, it ends the CALLER's loop: the function returns at
+                                        once (a value it owes is null, and the caller never reads
+                                        it), and the caller leaves the loop walking c right after
+                                        the call, as if `c#break` were written there.  A function
+                                        that hands its parameter c to one that breaks it, outside
+                                        its own loop over c, breaks it too; inside such a loop the
+                                        break ends that loop.  Refused: a call that can break a
+                                        cursor no loop around it walks; `#break` on a field or an
+                                        element; a `pub` function or a lambda that ends its
+                                        caller's loop (its type cannot say so yet); a function
+                                        that breaks, taken as a function value.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the

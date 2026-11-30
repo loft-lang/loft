@@ -336,6 +336,26 @@ walking `c` (the stream ends), on a field (refused), on a cursor without `#break
 the call), through a function value (needs the declared type), and a `break` request racing a
 `return` value the caller would have used.
 
+**Built** — `(I-Break)`, both backends, 25 probe cells (`probes/c10-shared-cursor/break/`) and
+two suite cells (`iteration/I-Break/`), each failing on 5e6c8404b0:
+
+- In the loop walking `c`, `c#break` is that loop's `break`.  A function that breaks a
+  parameter `c` takes a hidden `__brk_c: &boolean`; its `c#break` sets it and returns (a value
+  owed is the type's null).  A call handing it a cursor some loop walks passes a fresh flag and
+  leaves that loop when it comes back set; the call's value is then never read.
+- Inferred between the passes: a function handing its parameter `c` to one that breaks it,
+  outside its own loop over `c`, breaks it too (any depth, either declaration order, recursion).
+  Inside its own loop over `c` the break ends that loop.
+- The check sits after the calls that can break, not after every call: only a call handed the
+  cursor can break it, since a stored cursor cannot be broken.  Same answers, no cost elsewhere.
+- Refused, each with its cure: a call that can break a cursor no loop around it walks (the
+  plan's "the stream ends" was not built — a break nobody receives is a mistake, not a stop); a
+  cursor kept in a field or element; a `pub` function that breaks, directly or by hand-on; a
+  lambda; a breaking function taken as a value (a `CallRef` carries no flag).
+- Waits for L6's notation: `#break` as a kept attribute of the cursor's type, and the written
+  form a `pub` function, a lambda and a function value need.  Until then every cursor may be
+  broken inside its package.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no

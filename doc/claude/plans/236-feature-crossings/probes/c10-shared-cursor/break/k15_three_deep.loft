@@ -1,0 +1,7 @@
+// EXPECT: 5? 4 | c.n 3
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn a(c: Cd, x: integer) { b(c, x); }
+fn b(d: Cd, x: integer) -> integer { e(d, x); 7 }
+fn e(c: Cd, x: integer) { if x == 4 { c#break; } }
+fn main() { c = Cd { n: 5 }; s = ""; for x in c { s += " {x}"; a(c, x); s += "?"; } println("{s.trim()} | c.n {c.n}"); }

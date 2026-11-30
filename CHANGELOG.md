@@ -204,6 +204,10 @@ works on a type with `operator next` and on a generator, `g.next()` too.  An enu
 variants: `for c in Color`, and a range of them, `for c in Green..`.  An `operator next` answering a non-null `boolean` is
 refused: it has no null to end a `for` with, and a cursor that advances is a plain `fn next`.
 
+**`c#break` ends the loop that walks the cursor `c`** — from inside that loop, or from any
+function handed `c`: the function returns at once and the caller's loop ends right after the
+call.  A handler that reads ahead can now stop the walk (`--` ends option parsing).
+
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
 Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
 and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are

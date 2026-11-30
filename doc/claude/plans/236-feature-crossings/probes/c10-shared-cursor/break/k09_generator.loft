@@ -1,0 +1,6 @@
+// EXPECT: 1 2 | 3
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn stop(g: iterator<integer>, x: integer) { if x == 2 { g#break; } }
+fn main() { g = gen(); s = ""; for x in g { s += " {x}"; stop(g, x); } s += " |"; for y in g { s += " {y}"; break; } println(s.trim()); }

@@ -1252,6 +1252,15 @@ pub struct Parser {
     /// `for c in Color` — the source named a whole enum: its range starts at the first variant
     /// and ends at the last, with no `..` written (`parse_in_range_body` takes it, once).
     whole_enum_range: bool,
+    /// `@FR-I-Break` — the break checks a call owes: for each `__brk_<c>` slot
+    /// `add_defaults` filled, the caller's flag and the level of the loop walking `c`.  Taken
+    /// by `call_nr`, which checks each flag right after the call returns.
+    break_checks: Vec<(u16, u16)>,
+    /// `@FR-I-Break` — pass 1's calls that hand a cursor PARAMETER on: (caller,
+    /// parameter name, callee's definition name, callee argument index).  By NAME, since a
+    /// callee declared later has no number on pass 1.  `between_passes` closes them: a
+    /// function handing `c` to one that breaks it breaks it too (`close_cursor_breaks`).
+    cursor_param_edges: Vec<(u32, String, String, usize)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -2375,6 +2384,8 @@ impl Parser {
             source_refused: false,
             unordered_iterator: false,
             whole_enum_range: false,
+            break_checks: Vec::new(),
+            cursor_param_edges: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,

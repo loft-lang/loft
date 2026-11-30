@@ -1043,6 +1043,52 @@ impl Parser {
         Some(vr)
     }
 
+    /// `@FR-I-Break` — a function that can end its caller's loop (it carries a hidden
+    /// `__brk_<c>`) is not a value: a call through a function value hands no flag and
+    /// checks none, and a function value's type cannot say it breaks.
+    pub(crate) fn refuse_breaking_fn_value(&mut self, d_nr: u32) {
+        if self.first_pass || d_nr == u32::MAX {
+            return;
+        }
+        let def = self.data.def(d_nr);
+        let Some(param) = def
+            .attributes()
+            .iter()
+            .find_map(|a| a.name.strip_prefix("__brk_").map(str::to_string))
+        else {
+            return;
+        };
+        let fname = def.display_name().to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), so it is \
+             called by name inside that loop, not passed as a value — a function value's type \
+             cannot say it breaks"
+        );
+    }
+
+    /// `@FR-I-Break` — on pass 1, each argument that is a cursor PARAMETER of this
+    /// function, handed on outside any loop of this function that walks it, is an edge for
+    /// `close_cursor_breaks`: if `callee` breaks that argument, this function breaks its own.
+    pub(crate) fn note_cursor_hand_on(&mut self, callee: &str, args: &[Value]) {
+        if self.context == u32::MAX {
+            return;
+        }
+        for (j, arg) in args.iter().enumerate() {
+            if let Value::Var(v) = *arg.unspan()
+                && self.vars.exists(v)
+                && self.vars.is_argument(v)
+                && self.vars.loop_of_cursor(v).is_none()
+                && self.break_cursor(self.vars.name(v)).is_some()
+            {
+                let name = self.vars.name(v).to_string();
+                self.cursor_param_edges
+                    .push((self.context, name, callee.to_string(), j));
+            }
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn add_defaults(
         &mut self,
@@ -1058,6 +1104,12 @@ impl Parser {
         // promotion re-find no longer depends on work-ref numbering.
         // The slots the caller wrote: every caller hands in its own arguments alone.
         let supplied = actual.len();
+        // `@FR-I-Break` — a cursor PARAMETER handed on: recorded on pass 1.
+        if self.first_pass {
+            let callee = self.data.def(d_nr).name().to_string();
+            let supplied_args: Vec<Value> = actual.iter().take(supplied).cloned().collect();
+            self.note_cursor_hand_on(&callee, &supplied_args);
+        }
         // Extend to full parameter count so we can fill gaps from named arguments.
         while actual.len() < self.data.attributes(d_nr) {
             actual.push(Value::Null);
@@ -1133,6 +1185,65 @@ impl Parser {
                 // parameter left to fill.  A slot with a user `= …` default has a value,
                 // so it takes the general path instead; before loft#699 these arms ran
                 // for it too and asserted the default away.
+                // `@FR-I-Break` — the callee can break the cursor handed at `param`: the
+                // caller hands a fresh flag when a loop here walks that cursor, and `call_nr`
+                // leaves that loop right after the call if the flag is set.  Anywhere else the
+                // break would have no loop to end: refused.
+                if let Some(param) = a_name.strip_prefix("__brk_") {
+                    let j = self.data.attr(d_nr, param);
+                    let cursor = (j != usize::MAX)
+                        .then(|| actual[j].clone())
+                        .and_then(|arg| match *arg.unspan() {
+                            Value::Var(v) => Some(v),
+                            _ => None,
+                        });
+                    let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
+                    // Handed on: `c` is this function's own parameter and it breaks it too
+                    // (`close_cursor_breaks`) — pass its own flag; `call_nr` returns when set.
+                    let own = cursor.filter(|_| level.is_none()).map(|v| {
+                        let n = format!("__brk_{}", self.vars.name(v));
+                        self.vars.var(&n)
+                    });
+                    if let Some(flag) = own.filter(|f| *f != u16::MAX) {
+                        actual[a_nr] = Value::Var(flag);
+                        all_types[a_nr] = Type::RefVar(Box::new(Type::Boolean));
+                        self.break_checks.push((flag, u16::MAX));
+                        continue;
+                    }
+                    let handed_by_pub = cursor.is_some_and(|v| self.vars.is_argument(v))
+                        && self.data.def(self.context).pub_visible;
+                    if level.is_none() && !self.first_pass && handed_by_pub {
+                        let fname = self.data.def(d_nr).display_name().to_string();
+                        let here = self.data.def(self.context).display_name().to_string();
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and \
+                             handing it a parameter makes the `pub` function `{here}` end its \
+                             caller's loop — which has to be written in the parameter's type, \
+                             and loft cannot spell that yet: keep `{here}` inside its package"
+                        );
+                    } else if level.is_none() && !self.first_pass {
+                        let fname = self.data.def(d_nr).display_name().to_string();
+                        let arg = cursor
+                            .map_or_else(|| "c".to_string(), |v| self.vars.name(v).to_string());
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{fname}` can end the loop that walks its `{param}` \
+                             (`{param}#break`), and no loop around this call walks `{arg}` — call \
+                             it inside `for x in {arg} {{ … }}`, handing that loop's cursor"
+                        );
+                    }
+                    let flag = self.create_unique("__brk", &Type::Boolean);
+                    self.vars.defined(flag);
+                    actual[a_nr] = self.cl("OpCreateStack", &[Value::Var(flag)]);
+                    all_types[a_nr] = Type::RefVar(Box::new(Type::Boolean));
+                    if let Some(lv) = level {
+                        self.break_checks.push((flag, lv));
+                    }
+                    continue;
+                }
                 let no_default = default == Value::Null;
                 if let Type::Vector(content, _) = &tp
                     && no_default

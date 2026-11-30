@@ -928,7 +928,9 @@ impl Parser {
                     // I13: custom iterator protocol — check for fn next(&T) -> Item?
                     // The operator under its key (`@FR-Op-Name`), else a plain `next` the
                     // refusal below names.
-                    let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
+                    let mut next_d_nr =
+                        self.data
+                            .find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
                     if next_d_nr == u32::MAX {
                         next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
                     }
@@ -966,6 +968,7 @@ impl Parser {
                                 );
                             }
                             *code = Value::Insert(Vec::new());
+                            self.vars.set_loop_cursor(v);
                             v
                         } else {
                             let tmp = self.create_unique("__iter_obj", is_type);
@@ -2445,6 +2448,95 @@ impl Parser {
         Value::Null
     }
 
+    /// `@FR-I-Break` — `name` as the cursor of a `c#break`: a variable of this function
+    /// whose type is a cursor (a generator, or a type with `operator next`) and that no loop
+    /// binds as its element (that is `x#break`, the loop's own).  `None` leaves `#break` to the
+    /// element spelling.
+    pub(crate) fn break_cursor(&self, name: &str) -> Option<u16> {
+        let v = self.vars.var(name);
+        if v == u16::MAX || self.vars.loop_nr(name).is_some() {
+            return None;
+        }
+        let tp = self.vars.tp(v).clone();
+        let cursor = matches!(tp.base(), Type::Iterator(_, _)) || self.cursor_step(&tp).is_some();
+        cursor.then_some(v)
+    }
+
+    /// `c#break`: inside a loop that steps `c`, that loop's `break`; in a function handed `c`
+    /// (a parameter), mark the caller's flag and return — the caller's loop over `c` exits
+    /// right after the call (`add_defaults` hands the flag, `call_nr` checks it).  Inferred:
+    /// the function gains a hidden `__brk_<c>: &boolean` on the first pass.  Refused in a `pub`
+    /// function (the declared form waits for the cursor-type notation) and where nothing walks
+    /// `c`.
+    fn cursor_break(&mut self, name: &str, cursor: u16) -> Value {
+        if let Some(lv) = self.vars.loop_of_cursor(cursor) {
+            return Value::Break(lv);
+        }
+        if !self.vars.is_argument(cursor) {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#break` leaves the loop that walks `{name}`, and no loop of this \
+                     function walks it — write `for x in {name} {{ … }}`, or hand `{name}` to the \
+                     function that breaks"
+                );
+            }
+            return Value::Null;
+        }
+        if self.data.def(self.context).pub_visible {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#break` in a `pub` function ends its caller's loop, and that has to be \
+                     written in the parameter's type, which loft cannot spell yet — keep the \
+                     function private to its package, or answer a value the caller's loop tests"
+                );
+            }
+            return Value::Null;
+        }
+        if self.is_lambda_context() {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#break` in a lambda ends its caller's loop, and a function value's type \
+                     cannot say so yet — write a named `fn`, or answer a value the loop tests"
+                );
+            }
+            return Value::Null;
+        }
+        let flag_name = format!("__brk_{name}");
+        let flag_tp = Type::RefVar(Box::new(Type::Boolean));
+        let mut flag = self.vars.var(&flag_name);
+        if flag == u16::MAX && self.first_pass {
+            let a =
+                self.data
+                    .add_attribute(&mut self.lexer, self.context, &flag_name, flag_tp.clone());
+            self.data.definitions[self.context as usize].attributes[a].hidden = true;
+            flag = self.create_var(&flag_name, &flag_tp);
+            if flag != u16::MAX {
+                self.vars.become_argument(flag);
+                self.var_usages(flag, false);
+                self.vars.mark_used(flag);
+            }
+        }
+        if flag == u16::MAX {
+            return Value::Null;
+        }
+        let ret = self.data.def(self.context).returned().clone();
+        let answer = if matches!(ret.base(), Type::Void) {
+            Value::Null
+        } else {
+            self.null(&ret)
+        };
+        Value::Insert(vec![
+            v_set(flag, Value::Boolean(true)),
+            Value::Return(Box::new(answer)),
+        ])
+    }
+
     /// `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, and
     /// `x#first`, that count against 0.
     pub(crate) fn iter_op_count_or_first(
@@ -2588,6 +2680,13 @@ use #count instead"
                 );
                 *t = Type::Unknown(0);
             }
+        } else if self.lexer.peek_token("break")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
+            self.lexer.has_token("break");
+            *code = self.cursor_break(name, cursor);
+            *t = Type::Never;
         } else if self.lexer.has_token("break") {
             if !self.in_loop {
                 // `@FR-I-Cursor` — a function handed a loop's cursor may take items from it,
@@ -3036,7 +3135,9 @@ use #count instead"
         // loft#1153 — a HOLDER's stub and a concrete type's method have different spellings;
         // which to look up follows from which this is.  They used to collide, and a struct named
         // like a type variable then resolved to the stub and rendered EMPTY.
-        let stub_name = self.data.method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
+        let stub_name = self
+            .data
+            .method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
         let mut stub_nr = self.data.def_nr(&stub_name);
         if stub_nr == u32::MAX && !self.data.is_type_var_placeholder(d_nr) {
             // A PLAIN `fn to_text` is not the operator's key (`@FR-Op-Name`); found by its
@@ -3691,7 +3792,9 @@ use #count instead"
         let Type::Reference(..) = in_type.base() else {
             return var_tp;
         };
-        let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
+        let mut next_d_nr =
+            self.data
+                .find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
         if next_d_nr == u32::MAX {
             next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
         }
@@ -4457,6 +4560,11 @@ use #count instead"
             self.last_range_from = None;
             self.last_range_till = None;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
+            // both passes and for every source kind, so `c#break` in the body names this loop.
+            if let Value::Var(v) = *expr.unspan() {
+                self.vars.set_loop_cursor(v);
+            }
             // `@FR-B-Ref-Uniform` × `@FR-I-For`: a `&vector` is walked exactly as the vector it
             // links — hoisted, and ended when the cursor reaches the length.  Every vector
             // decision below asks `matches!(in_type, Type::Vector)`, so the unpeeled link fell

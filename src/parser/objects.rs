@@ -1077,7 +1077,8 @@ impl Parser {
                     self.var_usages(index_var, true);
                     *code = Value::Int(fn_d_nr as i32);
                     self.data.def_used(fn_d_nr);
-                    self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                    self.record_sandbox_fn_ref(fn_d_nr);
+                    self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
@@ -1350,6 +1351,7 @@ impl Parser {
                     *code = Value::Int(fq as i32);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
+                    self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
                     let ret_type = self.data.def(fq).returned().clone();
                     t = Type::Function(
@@ -1585,6 +1587,7 @@ impl Parser {
                             *code = Value::Int(member as i32);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
+                            self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
                                 Box::new(self.data.def(member).returned().clone()),
@@ -1690,7 +1693,8 @@ impl Parser {
             {
                 *code = Value::Int(fn_d_nr as i32);
                 self.data.def_used(fn_d_nr);
-                self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                self.record_sandbox_fn_ref(fn_d_nr);
+                self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
                 let ret_type = self.data.def(fn_d_nr).returned().clone();
                 t = Type::Function(
