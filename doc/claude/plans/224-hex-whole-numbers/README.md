@@ -11,14 +11,15 @@ API and the tests — is [design.md](design.md).  This file is the state and the
 
 ## Status
 
-**Active since 2026-11-30** (`status:active`, the owner's "take on pln224").  Every step is
-built; what remains is merging and publishing.
+**Delivered 2026-11-30** (`status:closing`; taken on at the owner's "take on pln224").  Every
+step is built, merged and published; the measured 32-bit bound reaches the docs in #68.
 
 | Part | State | Where |
 |---|---|---|
 | F1 hex_field 0.1.13 | merged, published | loft-libs-world#66 |
 | S0–S12 hex_shape 0.1.12, `width32` | merged, published | loft-libs-world#65 |
-| E0–E10 hex_edge 0.2.9, `width32` | PR open, auto-merge armed; publish after the merge | loft-libs-world#67 |
+| E0–E10 hex_edge 0.2.9, `width32` | merged, published | loft-libs-world#67 |
+| P4's bound in the docs | PR open, auto-merge armed | loft-libs-world#68 |
 
 Measured on the branches (interpreter at both widths, native at 64): hex_field 70/70,
 hex_shape 38/38, hex_edge 21/21; hex_fit, hex_way, hex_draw, hex_body, hex_place, hex_roof
@@ -37,8 +38,9 @@ The probes:
 | P7 | the `box_fill` sweep widened to 1..24 at the origin and at (40, 40) holds at both widths |
 | P8 | `round` is half away from zero and `i64` products hold, at both widths, interpreter and C |
 
-Left: #67 merges, hex_edge 0.2.9 is published, the hex_shape and hex_edge READMEs' "some
-hundreds of cells" becomes P4's measured bound, and the plan closes.  moros's packages pass
+Left: #68 merges, and the plan closes.  Not part of this plan: hex_way's float decisions
+(`hex_way.loft:302, 325, 349`) and the four left by the ports (§ See also), and
+`hex_field::hex_at` itself following `cell_at_sub` (design.md § API).  moros's packages pass
 on the new libraries (branch `tuxedo-loft-2026-12` of moros); its walker has not yet been
 run against the new sweep.
 
