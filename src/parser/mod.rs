@@ -1109,10 +1109,12 @@ pub struct Parser {
     /// it reached them: a caller reached before its callee read the callee's return as the parse
     /// before left it.  Cleared by `reparse_main`.
     pub(crate) body_order: Vec<u32>,
-    /// @PLN233 phase 2 — each definition as pass 2 began its body, kept while pass 2 repeats: a
-    /// repeated body starts from it, so it lowers as it did on pass 2 (`begin_final_body`).
-    /// Empty outside a repeat.
-    pub(crate) pass2_start: Vec<BodyStart>,
+    /// @PLN233 phase 2 — each body as pass 2 began it, recorded by `begin_final_body` when pass 2
+    /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
+    /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
+    pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// @PLN233 phase 2 — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
+    pub(crate) pass2_repeating: bool,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2366,7 +2368,8 @@ impl Parser {
             late_text_tails: Vec::new(),
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
-            pass2_start: Vec::new(),
+            pass2_start: crate::fxhash::FxHashMap::default(),
+            pass2_repeating: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),

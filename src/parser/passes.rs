@@ -13,6 +13,17 @@ use super::{
 };
 use std::io::Write;
 
+/// @PLN233 phase 2 — how many times pass 2 repeats at most to settle the returns.  A chain of
+/// callers, each declared above its callee, settles one link per run, so the bound is the
+/// longest such chain it covers; past it the census reports the program `unsettled`.
+const PASS2_REPEAT_BOUND: usize = 6;
+
+/// @PLN233 phase 2 — pass 2 repeats to settle the returns (`LOFT_PASS2_REPEAT=1`; not yet the
+/// default).
+fn pass2_may_repeat() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
+}
+
 impl Parser {
     /// # Panics
     /// With filesystem problems.
@@ -216,7 +227,6 @@ impl Parser {
             self.iterable_context = false;
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
             let returns_read = self.return_protocols();
-            let at_pass2 = self.bodies_at_pass2_start();
             self.reparse_main(filename, content, default);
             // @PLN233 phase 2: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
@@ -226,7 +236,6 @@ impl Parser {
                 default,
                 diagnostics_at_pass2,
                 returns_read,
-                at_pass2,
             );
             self.close_pass2(&pass1_attr_counts);
         }
@@ -277,19 +286,25 @@ impl Parser {
         default: bool,
         diagnostics_at_pass2: (usize, Level),
         mut returns_read: Vec<Vec<u16>>,
-        at_pass2: Vec<BodyStart>,
     ) {
-        if at_pass2.is_empty() {
+        if !pass2_may_repeat() {
             return;
         }
-        self.pass2_start = at_pass2;
-        for repeat in 1..=6 {
-            if !self.stale_return_read(&returns_read) {
-                if repeat > 1 && crate::keys::return_drift_enabled() {
-                    eprintln!("return-drift\tsettled after {} repeat(s)", repeat - 1);
+        self.pass2_repeating = true;
+        let mut repeats = 0;
+        let mut settled = true;
+        while self.stale_return_read(&returns_read) {
+            if repeats == PASS2_REPEAT_BOUND {
+                settled = false;
+                // Not settled: a caller still reads a return the final parse changed.  The census
+                // (`scripts/return_drift.py`) counts these rows; the ratchet holds them at 0.
+                if crate::keys::return_drift_enabled() {
+                    eprintln!("return-drift\tunsettled after {repeats} repeat(s)");
                 }
                 break;
             }
+            repeats += 1;
+            let repeat = repeats;
             if crate::keys::return_drift_enabled() {
                 for d in 0..self.data.definitions() {
                     let now = self.data.def(d).returned().depend();
@@ -309,6 +324,10 @@ impl Parser {
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
             self.reparse_main(filename, content, default);
         }
+        if settled && repeats > 0 && crate::keys::return_drift_enabled() {
+            eprintln!("return-drift\tsettled after {repeats} repeat(s)");
+        }
+        self.pass2_repeating = false;
         self.pass2_start.clear();
     }
 
@@ -326,31 +345,22 @@ impl Parser {
     /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
     pub(super) fn begin_final_body(&mut self, d_nr: u32) {
         self.body_order.push(d_nr);
-        if let Some(start) = self.pass2_start.get(d_nr as usize) {
-            let def = &mut self.data.definitions[d_nr as usize];
-            def.returned = start.returned.clone();
-            def.attributes = start.attributes.clone();
-            def.attr_names = start.attr_names.clone();
-            def.variables = start.variables.clone();
-        }
-    }
-
-    /// Each definition as pass 2 begins — what a repeated pass 2 starts each body from
-    /// (`pass2_start`).  Empty when pass 2 does not repeat (`LOFT_PASS2_REPEAT`).
-    fn bodies_at_pass2_start(&self) -> Vec<BodyStart> {
-        if !crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some()) {
-            return Vec::new();
-        }
-        self.data
-            .definitions
-            .iter()
-            .map(|def| BodyStart {
+        let def = &mut self.data.definitions[d_nr as usize];
+        if self.pass2_repeating {
+            if let Some(start) = self.pass2_start.get(&d_nr) {
+                def.returned = start.returned.clone();
+                def.attributes = start.attributes.clone();
+                def.attr_names = start.attr_names.clone();
+                def.variables = start.variables.clone();
+            }
+        } else if pass2_may_repeat() {
+            self.pass2_start.entry(d_nr).or_insert_with(|| BodyStart {
                 returned: def.returned.clone(),
                 attributes: def.attributes.clone(),
                 attr_names: def.attr_names.clone(),
                 variables: def.variables.clone(),
-            })
-            .collect()
+            });
+        }
     }
 
     /// Each definition's return protocol — the dependency list of what it returns — as the
