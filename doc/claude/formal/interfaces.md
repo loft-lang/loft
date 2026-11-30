@@ -84,7 +84,7 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
             plain `fn to_text`, an enum, a variant, a `vector`) and any type with
             `operator to_text(self: C, spec: text) -> text` satisfies `Printable`: one with no
             `operator to_text` of its own is formatted by (F-Render) in the monomorph (`"{x}"`,
-            `"{x:j}"`, `x.to_text()`, `x as text`), one with `operator to_text` by that, under
+            `"{x:j}"`, `x as text`), one with `operator to_text` by that, under
             both default and 32-bit integer/float widths (types.md (W-Name)).
 ```
 
@@ -298,8 +298,8 @@ The record, and every closed deviation, are in the companion
   `<T: Base>` specificity (`loft-suite/rules/interfaces/G-Iface/`).
 - **Structural `Printable` (`G-Sat-Print`)** — every scalar, `text`, struct without a plain
   `fn to_text`, enum, variant, `vector`, and 2-parameter `operator to_text(self, spec: text)`
-  satisfies `Printable`, formatting via `(F-Render)` (`"{x}"`, `"{x:j}"`, `x.to_text()`,
-  `x as text`) unless overridden by `operator to_text`
+  satisfies `Printable`, formatting via `(F-Render)` (`"{x}"`, `"{x:j}"`, `x as text`) unless
+  overridden by `operator to_text`
   (`loft-suite/rules/interfaces/G-Sat-Print/`).
 - **Companion types in generic signatures (`G-Companion`)** — `B.Item` parses and unifies across
   a generic's parameters (`x: B.Item`, `slot: &B.Item`, `xs: vector<B.Item>`, `opt: B.Item?`,

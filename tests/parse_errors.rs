@@ -5416,7 +5416,7 @@ fn sort_in_a_generic_needs_the_bound() {
 /// program, once the stdlib's `Release` compared against a text.
 #[test]
 fn another_types_compare_set_does_not_meet_a_bare_variables_bound() {
-    code!("struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms.compare(other.ms) }\npub operator compare(self: D, other: integer) -> Ordering { self.ms.compare(other) }\nfn g<T>(v: vector<T>) { sort(v) }\nfn test() { g([2, 1]); }")
+    code!("struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }\npub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }\nfn g<T>(v: vector<T>) { sort(v) }\nfn test() { g([2, 1]); }")
         .error("'T' does not satisfy interface 'Ordered': missing `operator compare(self: T, other: T) -> Ordering` at another_types_compare_set_does_not_meet_a_bare_variables_bound:4:33");
 }
 
@@ -5424,7 +5424,7 @@ fn another_types_compare_set_does_not_meet_a_bare_variables_bound() {
 #[test]
 fn a_types_own_compare_in_a_set_meets_its_bound() {
     code!(
-        "struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms.compare(other.ms) }\npub operator compare(self: D, other: integer) -> Ordering { self.ms.compare(other) }\nfn g<T: Ordered>(v: vector<T>) -> vector<T> { sort(v); v }\nfn test() { s = g([D { ms: 3 }, D { ms: 1 }, D { ms: 2 }]); assert(\"{s[0].ms}{s[1].ms}{s[2].ms}\" == \"123\", \"sorted by its own compare\"); }"
+        "struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }\npub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }\nfn g<T: Ordered>(v: vector<T>) -> vector<T> { sort(v); v }\nfn test() { s = g([D { ms: 3 }, D { ms: 1 }, D { ms: 2 }]); assert(\"{s[0].ms}{s[1].ms}{s[2].ms}\" == \"123\", \"sorted by its own compare\"); }"
     );
 }
 
@@ -6027,7 +6027,7 @@ fn test() {
 
 #[test]
 fn operator_with_a_name_that_backs_nothing() {
-    code!("struct P { v: integer }\npub operator frob(self: P, other: P) -> Ordering { self.v.compare(other.v) }\nfn test() { }")
+    code!("struct P { v: integer }\npub operator frob(self: P, other: P) -> Ordering { self.v <=> other.v }\nfn test() { }")
         .error("`frob` is not an operator: `operator` takes the name of the form it backs — `compare` for `<`, `<=`, `>` and `>=`, `plus` for `+`, `minus` for `-`, `times` for `*`, `divided_by` for `/`, `remainder` for `%`, `negate` for a unary `-`, `next` for `for e in x`, `to_text` for `\"{x}\"`, `to_<type>` for `x as <type>`; declare an ordinary method with `fn` at operator_with_a_name_that_backs_nothing:2:51");
 }
 
@@ -6041,13 +6041,13 @@ fn operator_of_a_form_not_built_yet() {
 /// check peels `.base()` and states the nullability question itself (`@FR-N-Shape`).
 #[test]
 fn operator_compare_answering_a_nullable_ordering_is_refused() {
-    code!("struct P { v: integer }\noperator compare(self: P, o: P) -> Ordering? { self.v.compare(o.v) }\nfn test() { }")
+    code!("struct P { v: integer }\noperator compare(self: P, o: P) -> Ordering? { self.v <=> o.v }\nfn test() { }")
         .error("`operator compare` takes `self` and the value it is compared with, and answers an `Ordering`: `operator compare(self: P, other: P) -> Ordering` at operator_compare_answering_a_nullable_ordering_is_refused:2:47");
 }
 
 #[test]
 fn operator_compare_without_self() {
-    code!("struct P { v: integer }\noperator compare(a: P, b: P) -> Ordering { a.v.compare(b.v) }\nfn test() { }")
+    code!("struct P { v: integer }\noperator compare(a: P, b: P) -> Ordering { a.v <=> b.v }\nfn test() { }")
         .error("`operator compare` is a method: its first parameter is `self`, the type `<` is written on — `operator compare(self: T, other: T) -> Ordering` at operator_compare_without_self:2:43");
 }
 
@@ -6059,7 +6059,7 @@ fn operator_compare_of_the_wrong_shape() {
 
 #[test]
 fn a_plain_compare_does_not_make_less_than_work() {
-    code!("struct P { v: integer }\nfn compare(self: P, other: P) -> Ordering { self.v.compare(other.v) }\nfn test() { a = P { v: 1 }; b = P { v: 2 }; assert(a < b, \"lt\"); }")
+    code!("struct P { v: integer }\nfn compare(self: P, other: P) -> Ordering { self.v <=> other.v }\nfn test() { a = P { v: 1 }; b = P { v: 2 }; assert(a < b, \"lt\"); }")
         .error("`P` has a method `compare`, but `<` reaches only one written with `operator`: declare it `operator compare(self: P, other: P) -> Ordering` at a_plain_compare_does_not_make_less_than_work:3:58");
 }
 
@@ -6067,6 +6067,14 @@ fn a_plain_compare_does_not_make_less_than_work() {
 fn a_plain_plus_does_not_make_plus_work() {
     code!("value struct Du { ms: integer }\nfn plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }\nfn test() { a = Du { ms: 1 }; b = a + a; assert(b.ms == 2, \"p\"); }")
         .error("`Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work:3:41");
+}
+
+/// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
+/// its name is refused naming the form, once, with nothing after it about the call's value.
+#[test]
+fn an_operator_called_by_name_is_refused_naming_the_form() {
+    code!("value struct Du { ms: integer }\noperator plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }\nfn test() { a = Du { ms: 1 }; assert(a.plus(a).ms == 2, \"p\"); }")
+        .error("`plus` is an `operator` definition and is not called by name — write `a + b` at an_operator_called_by_name_is_refused_naming_the_form:3:43");
 }
 
 #[test]

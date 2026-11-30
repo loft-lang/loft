@@ -1659,7 +1659,7 @@ impl Parser {
                 && let Type::Reference(fd, _) = concrete.base()
                 && self.data.def_type(*fd) == DefType::Struct
             {
-                let m = self.type_method(*fd, "to_text");
+                let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                 if m != u32::MAX && self.data.def(m).operator_form() {
                     spec = Self::radix_letter(eff_radix).to_string();
                     eff_radix = 10;

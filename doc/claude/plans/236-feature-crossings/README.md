@@ -249,6 +249,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
+| F4 | C9 | Gap: a plain enum orders by `<` (declaration order) but has no `operator compare`, so it is not `Ordered` (`sort`, `max_of`, a bounded generic refuse it) and `A <=> B` is refused | measured 2026-11-30 on the pre-C9 binary: `lt<T: Ordered>(A, B)` refused | **open** — the owner's call: give every plain enum the stdlib's ordinal `compare`, or keep it out of `Ordered` |
 
 ## C9 — an operator definition is reached only through its form (M)
 
@@ -282,22 +283,54 @@ Steps, each able to fail on its own:
    all `x.to_text()` calls (step 4) or the `(Op-Mark)` message below; the operator and interface
    chapters: every failure a call by name (step 4) or the leak below.  The probe is
    `op-key-probe.patch` there (with the call-by-name refusal), reversed out of the tree.
-2. **The key for every form** (`Data::op_key`), every lookup through it (`operators.rs`,
-   `bounds.rs`, `collections.rs` / `control.rs` for `next`, `objects.rs` / `generics.rs` for
-   `to_text`), and the "write `a + b`" message where a written call finds no method.  Gate: the
-   pinned suite, and byte-identical IR for programs that use only the forms.  From step 1:
-   every diagnostic names the FORM, never the key (`1826b` printed "`'#plus'` is a template"
-   and the refusal twice); `(Op-Mark)`'s hint ("`Du` has a method `plus`, but `+` reaches only
-   one written with `operator`") asks for the PLAIN name in a second lookup, since the shared
-   key that found it is gone (`a_plain_plus_does_not_make_plus_work`).
-3. **`a <=> b`** — a lexer token at comparison precedence, one call of `#compare`; suite cells
-   under `(Op-Order)`.
-4. **Users** — the stdlib (`Release`, `assert_eq` / `assert_ne`), `time`'s tests and `server`'s
-   examples (`receive`) by library PRs, loft's tests (~48 calls) and suite cells (the
-   `(Op-Name)` cell flips to the refusal), the docs and the skill.
-5. **The record** — `(Op-Name)`, `(Op-Back)`, `(F-OneBody)` rewritten; a decision amending
-   @PLN182 Q12; @F124 / @F37; CHANGELOG (May need a change); `freeze:broken` on the PR.
-
+2. **The key for every form** — ✅ built (2026-11-30, local commits on `tuxedo-loft2`).  Every
+   form site asks `Data::op_key` (`#<form>`): `operators.rs` (binary, unary, `as`), `bounds.rs`
+   (stubs, aliases — `is_operator_alias` compared `plus` with `#plus` and took the alias for a
+   second requirement), `collections.rs` / `control.rs` (`next`), `objects.rs` /
+   `generics.rs` / `monomorph.rs` (`to_text`, `Data::TO_TEXT_KEY`), `operator_member_with`
+   (its `compare` test had to keep the written name).  A by-name call is refused naming the
+   form (`Parser::operator_called_by_name`) at the method call, the free call and the bound,
+   and then typed as the operator's call, so nothing cascades.  Diagnostics name the form:
+   `display_name`, the call-argument messages, the bound messages, the stdlib-clash message.
+   Every hint a plain method gave survives by a second lookup of the plain name
+   (`find_plain_method`): `(Op-Mark)` for `+ - < for "{x}" as`, `(Op-Iface)`, and
+   `(G-Sat-Print)`'s plain-`to_text` exclusion, which otherwise passed the type as
+   structurally printable (a silent change of meaning the `Op-Iface` and `Op-Fold` cells
+   caught).  Probes: all eleven forms on both backends, the names free beside the operators, an
+   operator inherited through a superinterface (@PLN231 W8).
+3. **`a <=> b`** — ✅ built.  One token in `lexer.rs` (`<=` extended by `>`), at comparison
+   precedence, not chaining; `Parser::three_way_compare`: the program's member as `<` finds it,
+   the stdlib's on a built-in type, the bound's stub in a generic.  Refusals name `<=>`, not
+   `<` (`operator_compare` takes the written operator, which also fixed `a > b` naming `<`).
+   The C runtime's and the self-hosted lexers (`loft_lex.h`, `selfhost/src/lex.loft`) number
+   token kinds by position and do not have it yet: @PLN91 ports it; the stdlib does not use
+   `<=>` until then.  Found: a plain enum orders by `<` but has no `compare`, so it is not
+   `Ordered` and `A <=> B` is refused — older than C9, candidate F4.
+4. **Users** — ✅ in this tree; the libraries in flight.  The stdlib (`Release`'s two
+   `compare`s by `<`, `assert_eq`'s format holes), loft's tests (the bounded-method tuple and
+   first-pass tests keep their subject through a plain interface member, `fn shown`), the
+   suite (23 cells; the Op-Name cell that held an operator to be a method became two, every
+   new cell failing on 5e6c8404b0 and passing after, both backends; pinned at `20be796`),
+   `process` (`read_line`, the one take `operator next` makes), the sqldb fixtures (an
+   advancing cursor is a plain `fn next`), and the docs and the skill.  Found on the way,
+   fixed: `operator next` answering a non-null type was admitted and its `for` never ended —
+   `(Op-Shape)` said `E?`, the check only refused `void`.  The published-library sweep: 55
+   clean, `time` 0.4.2 a COMPILE-BREAK — loft-libs-game#46 (`time` 0.4.3, `<`/`>` in
+   `compare`) and loft-libs-net#41 (`server` 0.8.1 `receive`, `game_protocol` 0.1.9), both
+   with auto-merge armed, each compiling on the loft before and after.
+5. **The record** — `(Op-Name)`, `(Op-Back)`, `(Op-Order)`, `(Op-Conv)`, `(Op-Shape)`'s
+   check; @C176 (amends @PLN182 Q12), cited at its sites, a guard and the rule; CHANGELOG;
+   @F124 / @F32 phase 1 (examples valid before and after, the "ordinary method" sentence
+   gone).  **Owed before the PR:** release `time` 0.4.3, `server` 0.8.1 and `game_protocol`
+   0.1.9 from their merged `main` (the `loft-library` skill), then the published-lib sweep
+   clean; @F124 / @F32 / @F37 phase 2 (`<=>` and "reached only through its form"); the C
+   runtime's and the self-hosted lexers' `<=>` (@PLN91); `freeze:broken` on the PR — a
+   program that called an operator by name stops compiling.
+   **Red on the merged tree before C9** (measured on 5e6c8404b0, a pristine build, not C9's):
+   `width32` (`src/c/loft_reflect.h` 16 → 19 fixed-width lines, the @PLN231 merge),
+   `lsp_construct` (@F129's `op:!` key reached by no hover — this plan's P1c issue),
+   `decode_structure` (`n_req_op` no longer a root), `n3_use_native` (51 → 46 compiled), six
+   `native` sqldb tests ("the element type … is not a type in this program").
 ## P13 — "cannot" claims expire (XS–S)
 
 @PLN231 W1d made every refusal in VS_RUST.md cite an `@EXPECT_ERROR` cell.  Extend that to

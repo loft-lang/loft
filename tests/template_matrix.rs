@@ -475,7 +475,7 @@ cross_mode!(
 cross_mode!(
     u2_b1p_printable_show,
     r#"
-    fn show<T: Printable>(x: T) -> text { x.to_text() }
+    fn show<T: Printable>(x: T) -> text { x as text }
     fn test() {
         i = show(42);
         f = show(3.14);
@@ -495,7 +495,7 @@ cross_mode!(
 cross_mode!(
     u1_b1p_printable_concat,
     r#"
-    fn shout<T: Printable>(x: T) -> text { x.to_text() + "!" }
+    fn shout<T: Printable>(x: T) -> text { (x as text) + "!" }
     fn test() {
         i = shout(42);
         f = shout(3.14);
@@ -595,11 +595,11 @@ cross_mode!(
 // - B4 inside vector push — P241.
 // - B4 result interpolated in format-string `{x + x}` — P242.
 //
-// One workaround cell ships below: explicit `to_text()` to
+// One workaround cell ships below: an explicit `as text` to
 // route around P242 for op-sugar in inline format.
 
 // U8 × B4 (workaround form) — op-sugar result hoisted to local
-// then to_text()'d for format-string interpolation.  Direct
+// then cast `as text` for format-string interpolation.  Direct
 // inline `println("val={x + x}")` triggers P242; this cell
 // pins the workaround so the regression net catches future
 // breakage of THAT path.
@@ -608,7 +608,7 @@ cross_mode!(
     r#"
     fn show_dbl<T: Addable + Printable>(x: T) {
         s = x + x;
-        label = s.to_text();
+        label = s as text;
         println("dbl={label}");
     }
     fn test() {

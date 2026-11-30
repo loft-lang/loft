@@ -677,7 +677,7 @@ fn third() -> text {
 #[test]
 fn plan17_printable_integer_satisfies() {
     code!(
-        "fn first<T: Printable>(v: vector<T>) -> text { v[0].to_text() }
+        "fn first<T: Printable>(v: vector<T>) -> text { v[0] as text }
 fn run() -> text {
     nums: vector<integer> = [10, 20, 30];
     first(nums)
@@ -1214,22 +1214,25 @@ fn run() -> float {
 /// I7 bounded-method dispatch in fields.rs now runs on both passes,
 /// and definitions.rs installs bounds plus t-stubs on the first pass
 /// too (was second-pass-only).  Was: `<T: Printable>(x: T) -> text`
-/// with body `x.to_text() + "!"` rejected with "No matching operator
-/// '+' on 'unknown(0)' and 'text'" because `x.to_text()` returned
+/// with body `x.shown() + "!"` rejected with "No matching operator
+/// '+' on 'unknown(0)' and 'text'" because `x.shown()` returned
 /// `Type::Unknown(0)` on first pass.  Now: bounds and t-stubs install
 /// on both passes (forward-decl tolerated via silent skip when the
 /// interface isn't yet known); the I7 dispatch runs on both passes
 /// and returns the bound's declared method return type from first
-/// pass onward.  The receiving variable (`s` in `s = x.to_text()`)
+/// pass onward.  The receiving variable (`s` in `s = x.shown()`)
 /// is correctly typed `text`, and downstream operators like `s
 /// concat-op "!"` resolve cleanly.
 #[test]
 fn plan17_b_bounded_method_return_type_propagates() {
     code!(
-        "fn label<T: Printable>(x: T) -> text {
-    x.to_text() + \"!\"
+        "interface Shown { fn shown(self: Self) -> text }
+struct L17 { v: integer }
+fn shown(self: L17) -> text { \"{self.v}\" }
+fn label<T: Shown>(x: T) -> text {
+    x.shown() + \"!\"
 }
-fn run() -> text { label(42) }"
+fn run() -> text { label(L17 { v: 42 }) }"
     )
     .expr("run()")
     .result(Value::Text("42!".to_string()));

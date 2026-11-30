@@ -34,7 +34,7 @@
 //   narrowed to match it.
 
 struct Cash { cents: integer }
-operator compare(self: Cash, other: Cash) -> Ordering { self.cents.compare(other.cents) }
+operator compare(self: Cash, other: Cash) -> Ordering { self.cents <=> other.cents }
 operator plus(self: Cash, other: Cash) -> Cash { Cash { cents: self.cents + other.cents } }
 operator times(self: Cash, other: Cash) -> Cash { Cash { cents: self.cents * other.cents } }
 operator negate(self: Cash) -> Cash { Cash { cents: 0 - self.cents } }
@@ -61,7 +61,7 @@ fn gb_mul<T: Numeric>(a: T, b: T) -> T { a * b }
 fn gb_neg<T: Numeric>(a: T) -> T { -a }
 // `Scalable` and `Printable` are METHODS, not operators.
 fn gb_scale<T: Scalable>(a: T) -> integer { a.scale(3) }
-fn gb_text<T: Printable>(a: T) -> text { a.to_text() }
+fn gb_text<T: Printable>(a: T) -> text { a as text }
 fn gb_interp<T: Printable>(a: T) -> text { "<{a}>" }
 // Bounds combine, and the combination permits both halves.
 fn gb_both<T: Ordered + Addable>(a: T, b: T) -> boolean {

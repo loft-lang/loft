@@ -394,9 +394,11 @@ pub fn type_capabilities(parser: &Parser, ty: &str) -> Option<TypeCaps> {
         let Some(rest) = def.name.strip_prefix(&prefix) else {
             continue;
         };
+        // The key's `#` first (`@FR-Op-Name`), then an overload's own `#…` suffix.
+        let rest = crate::data::Data::form_of_key(rest);
         let form = rest.split('#').next().unwrap_or(rest);
         let symbol = match form {
-            "compare" => "<  <=  >  >=".to_string(),
+            "compare" => "<=>  <  <=  >  >=".to_string(),
             "plus" => "+  +=".to_string(),
             "minus" => "-  -=".to_string(),
             "times" => "*  *=".to_string(),

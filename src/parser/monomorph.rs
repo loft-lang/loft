@@ -87,7 +87,7 @@ impl Parser {
                     data.possible_with_signature(fn_name, want, &concrete_arg)
                 {
                     resolved = by_signature;
-                } else if Data::is_bound_stub_for(def.name(), "to_text", 1) {
+                } else if Data::is_bound_stub_for(def.name(), Data::TO_TEXT_KEY, 1) {
                     // `(G-Sat-Print)` — a 2-parameter `operator to_text(self, spec: text)` meets
                     // `Printable`; leave the 1-argument stub unresolved so `TO_TEXT_PENDING`
                     // lowers it through `append_data` with `spec = ""` instead of calling the
@@ -1291,7 +1291,7 @@ impl Parser {
                 // type with no 1-argument `operator to_text` lowers through `append_data`
                 // (`resolve_pending_to_text`), matching `"{x}"`.
                 if new_args.len() == 2
-                    && Data::is_bound_stub_for(data.def(d).name(), "to_text", 1)
+                    && Data::is_bound_stub_for(data.def(d).name(), Data::TO_TEXT_KEY, 1)
                     && names_tv(d)
                     && (new_d == u32::MAX || new_d == d)
                 {

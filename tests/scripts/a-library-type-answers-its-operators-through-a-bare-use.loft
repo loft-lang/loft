@@ -32,8 +32,6 @@ fn main() {
   assert("{d}" == "6s", "mark - mark: {d}");
   e = a - operatorlib::span(3);
   assert("{e}" == "@7", "mark - span, the second member: {e}");
-  f = a.minus(operatorlib::span(3));
-  assert("{f}" == "@7", "the method spelling of the second member: {f}");
   g = a + operatorlib::span(3);
   assert("{g}" == "@13", "mark + span: {g}");
   t = 0;

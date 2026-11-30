@@ -509,3 +509,29 @@ time we can go further than today") —
 `an_interface_as_a_local_type_names_the_bound` in `tests/parse_errors.rs` and
 `loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft`.
 **Catalogue:** @F25 (generics), @F26 (interfaces & bounds).
+
+## C176 — An `operator` definition is reached only through its form
+
+**Decision.** An `operator` definition backs its form and is not called by name: `a.plus(b)`,
+`plus(a, b)` and `x.to_text()` are refused, naming the form to write (`a + b`, `x as text`).  The
+definition is registered under its form behind a `#` (`#plus`), a key no written call spells, so
+the name stays free: a plain `fn plus` on the same type and a free `fn plus` are ordinary
+functions beside it, the stdlib's operators on the built-in types included.  `compare` gets a
+form of its own, `a <=> b`, the `Ordering` itself; stepping a stream by hand is a plain method
+the type offers (`receive`, `read_line`), `for` the form of `next`.  This amends @PLN182 Q12,
+which kept the definitions callable.  **Why.** One spelling per operation keeps the language
+small (the owner: "I like the language to stay more or less clean"), and a definition that is
+also a method took its name from the program: a type with `operator plus` could not have a
+`fn plus` of another shape, and no program could have a free `plus` beside the stdlib's.
+Keeping the named definitions (Kotlin's model, which @PLN182 chose) and changing only their key
+keeps every form, bound and generic as it was; C# alone among the compared languages makes an
+operator uncallable, and C++20, Ruby and PHP spell the three-way comparison `<=>`.
+
+**Revisit when.** A program needs an operator's body as a function value, or a stream type has
+no plain method to step it by — and then as a question about that program, by giving the
+type the method, not by reopening the call.  Decided 2026-11-30 (owner, @PLN236 C9).
+**Guard:** `loft-suite/rules/operators/Op-Name/an-operator-is-not-called-by-name-refused.loft`,
+`…/an-operator-name-stays-free-for-a-program-s-own-function.loft`,
+`loft-suite/rules/operators/Op-Order/a-three-way-comparison-is-the-compare-call.loft`.
+**Catalogue:** @F124 (operators) · @F32 (`for` over a program's type) · `formal/operators.md`
+(Op-Name, Op-Order) · @C132.

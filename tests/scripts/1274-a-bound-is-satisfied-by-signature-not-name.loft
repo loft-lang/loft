@@ -39,7 +39,7 @@ fn olt<T: Ordered>(a: T, b: T) -> boolean { a < b }
 fn ogt<T: Ordered>(a: T, b: T) -> boolean { a > b }
 fn ole<T: Ordered>(a: T, b: T) -> boolean { a <= b }
 fn oge<T: Ordered>(a: T, b: T) -> boolean { a >= b }
-fn ptext<T: Printable>(a: T) -> text { a.to_text() }
+fn ptext<T: Printable>(a: T) -> text { a as text }
 
 // The two operators `Numeric` actually declares, at the arity it declares them.
 fn test_1274_numeric_keeps_what_it_declares() {

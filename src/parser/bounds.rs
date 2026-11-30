@@ -241,7 +241,8 @@ impl Parser {
             c != child_nr
                 && self.data.def(c).operator_form()
                 && Self::visible_arity(&self.data, c) == arity
-                && Self::interface_method_name(&self.data, c).as_deref() == Some(form)
+                && Self::interface_method_name(&self.data, c)
+                    .is_some_and(|m| Data::form_of_key(&m) == form)
         })
     }
 
@@ -272,6 +273,7 @@ impl Parser {
         concrete: &Type,
     ) -> String {
         let arity = Self::visible_arity(&self.data, child_nr);
+        let method_suffix = method_suffix.trim_start_matches('#');
         let t = concrete.source_name(&self.data);
         // A member written `operator` IS its form; a symbolic one names it.
         let form = if self.data.def(child_nr).operator_form() {
@@ -352,6 +354,7 @@ impl Parser {
         concrete: &Type,
     ) -> bool {
         let arity = Self::visible_arity(&self.data, child_nr);
+        let method_suffix = method_suffix.trim_start_matches('#');
         let form = if self.data.def(child_nr).operator_form() {
             Data::operator_form_of_member(method_suffix, arity).or(match method_suffix {
                 "compare" => Some("compare"),
@@ -501,9 +504,11 @@ impl Parser {
                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
                         found = member;
                     } else {
+                        // A diagnostic names the form, never its key (`@FR-Op-Name`).
+                        let shown = Data::form_of_key(&method_suffix);
                         misfit = Some(format!(
-                            "'{method_suffix}' is a template, and a bound takes a concrete \
-                             '{method_suffix}' of its signature; declare one for '{}'",
+                            "'{shown}' is a template, and a bound takes a concrete \
+                             '{shown}' of its signature; declare one for '{}'",
                             concrete_type.source_name(&self.data)
                         ));
                         // Refused outright, `==` included: the type HAS an `OpEq`, which the
@@ -517,7 +522,11 @@ impl Parser {
                         found = member;
                     } else {
                         if !self.is_unrelated_free_for_default(child_nr, found, &params) {
-                            misfit = self.param_misfit(found, &params, &method_suffix);
+                            misfit = self.param_misfit(
+                                found,
+                                &params,
+                                Data::form_of_key(&method_suffix),
+                            );
                         }
                         found = u32::MAX;
                     }
@@ -573,9 +582,17 @@ impl Parser {
         if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
             return true;
         }
-        if method_suffix != "to_text" || want != 1 || !self.data.def(child_nr).operator_form() {
+        if method_suffix != Data::TO_TEXT_KEY || want != 1 || !self.data.def(child_nr).operator_form() {
             return false;
         }
+        // The key finds only an `operator to_text` (`@FR-Op-Name`); a PLAIN `fn to_text` the
+        // type declares is asked by its name, so `@FR-Op-Iface` still refuses it below rather
+        // than the type passing as structurally printable.
+        let raw_found = if raw_found == u32::MAX {
+            self.data.def_nr(&self.data.method_key(concrete_nr, "to_text", 1))
+        } else {
+            raw_found
+        };
         if raw_found == u32::MAX {
             self.structurally_printable(concrete_nr)
         } else if self.data.def(raw_found).operator_form() {
@@ -605,15 +622,22 @@ impl Parser {
         } else if found == u32::MAX && default_tmpl != u32::MAX {
             // `@FR-G-Default` — omitted member satisfied by the interface's default body.
             unoverridden_defaults.push((child_nr, method_suffix, default_tmpl));
+        } else if self.data.def(child_nr).operator_form()
+            && if found == u32::MAX {
+                self.plain_method_of_form(&method_suffix, concrete_type)
+            } else {
+                !self.data.def(found).operator_form()
+            }
+        {
+            // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
+            // definition; a plain `fn` of the name is an ordinary method, which the operator's
+            // key does not even find (`@FR-Op-Name`): name it, and the declaration to write.
+            let shown = Data::form_of_key(&method_suffix);
+            out.push(format!(
+                "`{shown}` is a plain `fn`, and the interface asks for `operator {shown}`"
+            ));
         } else if found == u32::MAX {
             out.push(self.missing_member(&method_suffix, child_nr, concrete_type));
-        } else if self.data.def(child_nr).operator_form() && !self.data.def(found).operator_form() {
-            // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
-            // definition; a plain `fn` of the name is an ordinary method.
-            out.push(format!(
-                "`{method_suffix}` is a plain `fn`, and the interface asks for `operator \
-                 {method_suffix}`"
-            ));
         } else if let Some(msg) =
             self.return_type_mismatch(child_nr, found, concrete_nr, &method_suffix)
         {
@@ -1045,6 +1069,16 @@ impl Parser {
 
     /// The `(G-Sat)` refusal for a member whose parameter list does not take `params`: the
     /// first position that does not, named as the author wrote both types.
+    /// Whether `concrete` has a PLAIN method named like the operator member `key` names —
+    /// the `fn plus` an author wrote for `operator plus`, which the key does not reach.
+    fn plain_method_of_form(&self, key: &str, concrete: &Type) -> bool {
+        let name = Data::form_of_key(key);
+        name != key && {
+            let d = self.data.find_plain_method(u16::MAX, name, concrete);
+            d != u32::MAX && !self.data.def(d).operator_form()
+        }
+    }
+
     pub(super) fn param_misfit(&self, found: u32, params: &[Type], method: &str) -> Option<String> {
         let have = self.data.visible_params(found);
         have.iter()

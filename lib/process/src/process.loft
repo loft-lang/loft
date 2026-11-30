@@ -314,13 +314,20 @@ pub fn err_lines(self: Command, input: text = "") -> Lines {
   self.open_lines("err", input)
 }
 
-/// The next line, or null once the stream has closed — what `for line in …` asks.
-pub operator next(self: Lines) -> text? {
+/// The next line, or null once the stream has closed: one line at a time, where a loop
+/// over them is `for line in …`.
+pub fn read_line(self: Lines) -> text? {
   if self.handle <= 0 { return null; }
   out = "";
   err = "";
   if process_run("@next:{word("{self.handle}")}", "", out, err) == 1 { return out; }
   null
+}
+
+/// `for line in c.lines() { … }` walks the lines until the stream closes — `read_line` in a
+/// loop.
+pub operator next(self: Lines) -> text? {
+  self.read_line()
 }
 
 fn settle(self: Lines, op: text) -> Run {
