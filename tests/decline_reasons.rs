@@ -22,9 +22,9 @@ fn loft() -> std::process::Command {
 /// The `function<TAB>rule<TAB>reason` lines the whole-program C emission of `src` refuses.
 fn refusals(name: &str, src: &str) -> String {
     let dir = std::env::temp_dir().join(format!("loft_decline_reasons_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    loft::file_access::create_dir_all(&dir).expect("temp dir");
     let prog = dir.join(format!("{name}.loft"));
-    std::fs::write(&prog, src).expect("write program");
+    loft::file_access::write(&prog, src).expect("write program");
     let run = loft()
         .arg("--interpret")
         .arg(&prog)
@@ -36,7 +36,7 @@ fn refusals(name: &str, src: &str) -> String {
         String::from_utf8_lossy(&run.stderr)
     );
     let table = dir.join(format!("{name}.tsv"));
-    let _ = std::fs::remove_file(&table);
+    let _ = loft::file_access::remove_file(&table);
     let out = loft()
         .env("LOFT_DECLINE_CENSUS_FN", &table)
         .arg("--emit-c")
@@ -49,7 +49,7 @@ fn refusals(name: &str, src: &str) -> String {
         "{name}: the emission fails\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    std::fs::read_to_string(&table)
+    loft::file_access::read_to_string(&table)
         .unwrap_or_default()
         .lines()
         .map(|l| l.rsplit_once('\t').map_or(l, |(head, _count)| head))

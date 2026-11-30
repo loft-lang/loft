@@ -85,8 +85,8 @@ it (`src/opt/hoist.rs:1535`).
   confirm.  Guard: a loft-suite cell under `@FR-R-Header` holding an in-place sort through
   `&vector`, one vector passed as two `&` parameters, and a rebind through `&` inside the
   loop that must stay refused.
-- **The instrument gap:** the candidate filter logs nothing, so a site of this class is
-  invisible to the census.
+- **The instrument gap, closed:** the candidate filter logs "the indexed variable does not
+  type as a vector" (`R-Header`), so a site of this class is counted.
 
 ## `cbor/decode` — `(R-DecodeView)`'s local-frame clause
 
@@ -121,7 +121,9 @@ reads through `loft_vec_get`, and a store resolve per field write.
   and the twin makes the same reads.  Both are roots under the structure clause as it
   stands; the row measures 2.72× (it read 2.69× in the old shape): the decoder's own
   per-call cost, not a refusal.
-- **The instrument gap:** `root_frame`'s `None` should log a reason.
+- **The instrument gap, closed:** `root_frame` names the test that refused a function handing
+  bytes to a decoder (`R-DecodeView`: "the decoded bytes are not a parameter", "another
+  parameter may alias the frame", …).
 
 ## `17_consumer_moros_dryopea/slope_path_with_undo` — `(R-RecPtr)`'s `bound null`
 
@@ -363,12 +365,11 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 | `(R-TextBorrow)`'s versioned clause on the C: `opt::text_borrow::versioned_text_walks` (the rustc writer's decision, restored) feeds the tested clause's per-bind store test | `parse` timed with `ab.py` against the same build with the clause off (`LOFT_NO_C_TESTED_BORROW=1`): gcc 7.60 → 6.86 ms (**−9.7 %**), clang 7.61 → 7.35 ms (**−3.5 %**); hashes equal, also under `LOFT_POISON=1` | `tests/versioned_text_walk.rs` (the cells under `LOFT_HOIST_VERIFY` and `LOFT_POISON`, and the trace pin restored) |
 | `(R-SliceBorrow)` on the C (a slice of a variable that is a view, with plain bounds), and its walk clause (`slice_roots`: a slice rooted at a borrowing walk, every mention in the walk's body) | `parse` timed with `ab.py` against `LOFT_NO_SLICE_BORROW=1`: gcc 7.53 → 7.09 ms (**−5.8 %**), clang 8.06 → 7.38 ms (**−8.4 %**); `classify`'s `body`, `cluster`, `lname`, `lval`, `rest` view `arg` | `loft-suite` `R-SliceBorrow/a-slice-of-a-walked-word-borrows-for-its-iteration.loft` and the three older cells |
 | `(R-CompleteWrite)`'s field arm: a nullable value record copied into a field (`vr_field_copy_covers`; the absent copy listed fresh) | `slope_path_with_undo` timed with `ab.py`: gcc 82.6 → 80.8 µs (−2.2 %, within noise), clang 59.2 → 54.1 µs (**−8.6 %**); `UndoEntry`'s 88-byte prefill gone | `loft-suite` `R-CompleteWrite/a-nullable-value-record-copied-into-a-field-completes-the-literal.loft` |
+| The four silent refusals name their test: `indexed_vectors`' candidate filter (`R-Header`), `held_element_miss` beside `held_element_bind` (`R-RecPtr/held`), `root_frame` (`R-DecodeView`), and `record_view_ptr`'s null bind, counted when the view has a scalar field use after it (`R-RecPtr`) | no emission change: the C of all 23 in-repo benches byte-identical, census off and on.  Decline census over the 61 programs: `R-RecPtr/held` 209 admitted, 53 refused (39 "the element's vector is not held for the loop", 13 "the index is neither a variable nor a counter", 1 "the element read stands in a bind the clause has no shape for"); `R-RecPtr` 215 "the view is bound null before its field uses", nearly all `__ref_p2` buffers a mint fills later; `R-DecodeView` 1 "the decoded bytes are not a parameter" (`cbor`); `R-Header`'s filter 0.  Each line fires on a probe or under a planted reversion (`&vector` read through `.base()`; `bind_record_ptr` without its put-ref filter, which counts bench 17's `map_set_hex`) | `tests/decline_reasons.rs` (the held and decode-view reasons) |
 
 ## Order
 
-1. The instrument gaps: four of the five rule finds were invisible to the census.
-   `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
-   `record_view_ptr`'s `bound null` each log a reason.
+Every item is built.
 
 ## Regressions to inspect after the walk
 
@@ -384,4 +385,5 @@ and the command that re-reads it; an item leaves this list when it is explained 
 | `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
 | two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
 | `cbor/decode`'s C SHIP lane is slower than its checked lane: 2.72× against 2.30× (the ship lane drops checks, so it should never be slower) | `bench/stats.py --routine cbor/decode` on the bench of loft-libs-core#68 | the same, then `make c-profile ARGS="cbor --routine decode --lane cship"` against `--lane c` |
+| `lower::plan::plan_program` has no caller: the C emitter builds each plan itself (`src/c/mod.rs` `dv_plan`, `ap2_plan`), so the function and its doc describe a path no build takes | tracing why `--native-emit` (an open unit) printed no `[decode-view]` line; `--emit-c` does | `grep -rn plan_program src tests` |
 | `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
