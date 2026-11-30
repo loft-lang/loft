@@ -1006,7 +1006,8 @@ arguments	276986c27	c	R-WorkPark	51
 arguments	276986c27	c	R-Wrapper	21
 arguments	276986c27	c	R-ZeroCount	28
 assets	525567521+shapes@0.5.4	c	H-ClearRelease/plain	18
-assets	525567521+shapes@0.5.4	c	R-Base	35
+assets	525567521+shapes@0.5.4	c	R-Alias/versioned	1
+assets	525567521+shapes@0.5.4	c	R-Base	36
 assets	525567521+shapes@0.5.4	c	R-Base/counter	3
 assets	525567521+shapes@0.5.4	c	R-Base/guard	1
 assets	525567521+shapes@0.5.4	c	R-BoundedNest/kernel	1
@@ -1029,7 +1030,7 @@ assets	525567521+shapes@0.5.4	c	R-Fuse/text	37
 assets	525567521+shapes@0.5.4	c	R-GuardFree	19
 assets	525567521+shapes@0.5.4	c	R-GuardedChain	4
 assets	525567521+shapes@0.5.4	c	R-GuardedChain/operators	14
-assets	525567521+shapes@0.5.4	c	R-Header	35
+assets	525567521+shapes@0.5.4	c	R-Header	36
 assets	525567521+shapes@0.5.4	c	R-Header/narrow	2
 assets	525567521+shapes@0.5.4	c	R-InRange	1
 assets	525567521+shapes@0.5.4	c	R-Inline	8
@@ -1044,8 +1045,8 @@ assets	525567521+shapes@0.5.4	c	R-Mint	15
 assets	525567521+shapes@0.5.4	c	R-NoThreads	1
 assets	525567521+shapes@0.5.4	c	R-NonSentinelParam	16
 assets	525567521+shapes@0.5.4	c	R-Peel	1
-assets	525567521+shapes@0.5.4	c	R-Push	9
-assets	525567521+shapes@0.5.4	c	R-Push/sole	1
+assets	525567521+shapes@0.5.4	c	R-Push	11
+assets	525567521+shapes@0.5.4	c	R-Push/sole	3
 assets	525567521+shapes@0.5.4	c	R-PushFill	1
 assets	525567521+shapes@0.5.4	c	R-PushFill/run	2
 assets	525567521+shapes@0.5.4	c	R-PushFill/run-header	1
@@ -1060,10 +1061,10 @@ assets	525567521+shapes@0.5.4	c	R-RecPtr/param	4
 assets	525567521+shapes@0.5.4	c	R-RefParam	191
 assets	525567521+shapes@0.5.4	c	R-RetAdopt	6
 assets	525567521+shapes@0.5.4	c	R-Rotate	55
-assets	525567521+shapes@0.5.4	c	R-Scalar	26
+assets	525567521+shapes@0.5.4	c	R-Scalar	28
 assets	525567521+shapes@0.5.4	c	R-SingleUse	2
 assets	525567521+shapes@0.5.4	c	R-SpecChain	7
-assets	525567521+shapes@0.5.4	c	R-StickySum	21
+assets	525567521+shapes@0.5.4	c	R-StickySum	22
 assets	525567521+shapes@0.5.4	c	R-TextBorrow	19
 assets	525567521+shapes@0.5.4	c	R-TextLen	1
 assets	525567521+shapes@0.5.4	c	R-TypedKeyed/text	5

@@ -5,7 +5,7 @@
 name	applied-by	programs	parse	ir	interp	c
 H-ClearRelease/plain	c	37	0	0	0	463
 H-SwapRebind	c	4	0	0	0	15
-R-Alias/versioned	c	15	0	0	0	33
+R-Alias/versioned	c	16	0	0	0	34
 R-Apart	c	1	0	0	0	5
 R-Apart/records	c	1	0	0	0	3
 R-Apart/records/boundary	c	1	0	0	0	1
@@ -13,7 +13,7 @@ R-Apart/vector	c	6	0	0	0	26
 R-AppendTwin	c	3	0	0	0	33
 R-AppendTwin/loop-window	c	3	0	0	0	4
 R-AppendTwin/mint	c	3	0	0	0	5
-R-Base	c	60	0	0	0	1219
+R-Base	c	60	0	0	0	1220
 R-Base/counter	c	44	0	0	0	390
 R-Base/grid	c	2	0	0	0	102
 R-Base/guard	c	56	0	0	0	90
@@ -70,7 +70,7 @@ R-GuardedChain	c	32	0	0	0	148
 R-GuardedChain/operators	c	32	0	0	0	538
 R-GuardedChain/versions	c	7	0	0	0	21
 R-HandOver/rotate	c	1	0	0	0	2
-R-Header	c	60	0	0	0	1240
+R-Header	c	60	0	0	0	1241
 R-Header/apart	c	18	0	0	0	187
 R-Header/apart-param	c	14	0	0	0	79
 R-Header/grown	c	2	0	0	0	26
@@ -114,9 +114,9 @@ R-NonSentinelParam	c	61	0	0	0	1529
 R-NonSentinelParam/twin	c	19	0	0	0	111
 R-Peel	c	25	0	0	0	131
 R-Place	ir	3	0	7	0	0
-R-Push	c	25	0	0	0	214
+R-Push	c	25	0	0	0	216
 R-Push/read	c	3	0	0	0	14
-R-Push/sole	c	14	0	0	0	25
+R-Push/sole	c	14	0	0	0	27
 R-PushFill	c	27	0	0	0	131
 R-PushFill/fill	ir	17	0	46	0	0
 R-PushFill/hash	c	1	0	0	0	3
@@ -145,7 +145,7 @@ R-Reuse	ir	25	0	248	0	0
 R-Rotate	interp	61	0	0	5238	0
 R-SameRead	parse	16	21	0	0	0
 R-SameRead/filed	c	1	0	0	0	1
-R-Scalar	c	23	0	0	0	981
+R-Scalar	c	23	0	0	0	983
 R-ScaleFold	parse	1	2	0	0	0
 R-SelfReplace	parse	3	20	0	0	0
 R-SingleUse	parse	61	528	0	0	0
@@ -156,7 +156,7 @@ R-SliceInto/transient	c	1	0	0	0	1
 R-SpecChain	c	50	0	0	0	560
 R-SplitTable	c	5	0	0	0	19
 R-StartStep	interp	25	0	0	1028	0
-R-StickySum	c	61	0	0	0	967
+R-StickySum	c	61	0	0	0	968
 R-TableHandle	c	3	0	0	0	5
 R-Tabulate	c	2	0	0	0	4
 R-TailSelf	parse	2	2	0	0	0
