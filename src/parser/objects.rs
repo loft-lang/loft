@@ -3927,6 +3927,23 @@ impl Parser {
         }
     }
 
+    /// `@FR-Op-Conv` — `x as text` IS `"{x}"` (owner, @PLN236 C6): the canonical text of any
+    /// value, a type's own `operator to_text` included.  Built from the pieces a format hole
+    /// uses — the hole's `un_ref`, a fresh work text, `append_data` with the default spec, the
+    /// same `Formatted string` block — so the two spellings lower to one IR and cannot drift.
+    pub(crate) fn format_as_text(&mut self, code: &mut Value, tp: &Type) -> Type {
+        let mut tp = tp.clone();
+        let mut value = code.clone();
+        self.un_ref(&mut tp, &mut value);
+        let var = self.vars.work_text(&mut self.lexer);
+        let mut list = vec![v_set(var, Value::str(""))];
+        self.append_data(tp, &mut list, var, u16::MAX, &value, OUTPUT_DEFAULT);
+        list.push(Value::Var(var));
+        let result = Type::Text(crate::data::Deps::frame1(var));
+        *code = v_block(list, result.clone(), "Formatted string");
+        result
+    }
+
     /// `@FR-R-FormatAppend` — a format string appended to a text is written INTO it.
     ///
     /// `out += "{c}"` lowers as a `Formatted string` block — the work text set to the
