@@ -128,6 +128,53 @@ impl Scopes<'_> {
         Some((own, OwnerHolders { witness, temps }))
     }
 
+    /// `@FR-L-CapKeep`, loft#2131 — the statement that gives the OWNER slot of record `rec` for
+    /// capture `c` back to the frame's holder where the capture still names the store it holds:
+    /// the local is not done with that store, so a release of the record must not take it along.
+    /// Run before every release of a live record that could have adopted `c` through its owner
+    /// slot — a rebuild and the end of the pass the record was built in.  `None` where the
+    /// record has no owner slot for `c`: then the record never adopted the frame's store, and
+    /// its release releases only what it owns.
+    pub(super) fn owner_slot_give_back(
+        &self,
+        function: &Function,
+        data: &Data,
+        rec: u16,
+        c: u16,
+    ) -> Option<Value> {
+        let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
+        let back = holders.back();
+        let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
+        let held = Value::Call(
+            data.def_nr("OpGetDbRef"),
+            vec![Value::Var(rec), Value::Int(i32::from(own))],
+        );
+        let live = crate::data::v_if(
+            Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(rec)]),
+            Value::Boolean(false),
+            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
+        );
+        let give_back = crate::data::v_if(
+            Value::Call(
+                data.def_nr("OpDistinctStore"),
+                vec![held.clone(), Value::Var(c_v)],
+            ),
+            Value::Null,
+            Value::Insert(vec![
+                v_set(back, held),
+                Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![
+                        Value::Var(rec),
+                        Value::Int(i32::from(own)),
+                        Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                    ],
+                ),
+            ]),
+        );
+        Some(crate::data::v_if(live, give_back, Value::Null))
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
