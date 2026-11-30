@@ -295,6 +295,13 @@ fn collect_fresh_fields(
     for stmt in ops.iter().skip(at) {
         if let Some((addr, sub)) = fresh_field_copy(stmt, target, data) {
             out.insert(addr, sub);
+        } else if let Value::If(_, _, absent) = stmt.unspan()
+            && let Some((addr, sub)) = fresh_field_copy(single_op(absent), target, data)
+        {
+            // `@FR-R-ValueRecord`'s copy out of a nullable value record into a field of the
+            // element (`vr_copy`): its absent arm is a record copy into that field, as fresh as
+            // a bare one — the literal writes the field once, in one arm or the other.
+            out.insert(addr, sub);
         } else if call_named(stmt, data, "OpFinishRecord")
             .and_then(|a| a.get(1))
             .is_some_and(|e| matches!(e.unspan(), Value::Var(v) if *v == target))
@@ -302,6 +309,21 @@ fn collect_fresh_fields(
             return;
         }
     }
+}
+
+/// An `If` arm as the one statement it holds: a block of one statement (lines aside) is that
+/// statement, anything else is itself — as `FnWriter::arm_value` reads an arm in the C writer.
+fn single_op(arm: &Value) -> &Value {
+    if let Value::Block(b) = arm.unspan() {
+        let mut ops = b
+            .operators
+            .iter()
+            .filter(|o| !matches!(o.unspan(), Value::Line(_)));
+        if let (Some(only), None) = (ops.next(), ops.next()) {
+            return only;
+        }
+    }
+    arm
 }
 
 /// An element handed to a call AS ITS RETURN BUFFER, and copied from the call's answer when

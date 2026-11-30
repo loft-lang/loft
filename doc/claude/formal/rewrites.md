@@ -4577,7 +4577,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  without it, a record push that skipped the prefill kept the
                  slot's old bytes for a null source).  With that arm the copy
                  covers its field when `Sub` owns no heap, or when the copy is
-                 flagged FRESH for `Sub`.  An uncovered field — such a copy into
+                 flagged FRESH for `Sub`.  The same copy as the ABSENT arm of
+                 (R-ValueRecord)'s copy out of a nullable value record into that
+                 field (`if <present> { each member of Sub set through OpGetField(e,
+                 off) } else <the copy>`) is as fresh and is flagged so; the field is
+                 covered when the present arm sets every member of `Sub` as wide as
+                 it is.  An uncovered field — such a copy into
                  a declared local's field (a later `x.prev = p` writes a record
                  that exists, and the IR does not tell the two apart), a vector
                  field bound by an append, a `__nullable` element whose

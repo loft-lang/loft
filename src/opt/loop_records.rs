@@ -386,6 +386,35 @@ pub(crate) fn group_covers_type(
                 return whole_copy_covers(cargs, tp, stores)
                     && group_covers_type(&b.operators, 0, target, tp, data, stores, fresh);
             }
+            // The same `vr_copy` aimed at one of the element's FIELDS (`e.prev = p`, `p` a
+            // nullable value record): `if <present> { each member set through
+            // `OpGetField(target, off)` } else <copy into that field>`.  The present arm covers
+            // the field when its sets write every member of the field's type; the absent arm
+            // when the copy is the field-copy arm's below — FRESH, of the field's own type — so
+            // either way the field is written whole and the scan goes on past it.
+            Value::If(cond, then, els)
+                if !cond.any_node(&mut |n| matches!(n, Value::Var(u) if *u == target))
+                    && let Some(cargs) = call_named(els, data, "OpCopyRecord")
+                    && let Some(f) =
+                        cargs.get(1).and_then(|a| call_named(a, data, "OpGetField"))
+                    && matches!(f.first().map(Value::unspan), Some(Value::Var(w)) if *w == target)
+                    && let Value::Block(b) = then.unspan() =>
+            {
+                let Some(off) = vr_field_copy_covers(
+                    &b.operators,
+                    cargs,
+                    f,
+                    target,
+                    fields,
+                    data,
+                    stores,
+                    fresh,
+                ) else {
+                    stop = Some(stmt);
+                    break;
+                };
+                note_write(&mut written, off, u16::MAX);
+            }
             // A record copy into one of the element's FIELDS writes that field whole: its
             // null arm writes the field's default (`CompleteWrites::fresh_fields`, the same
             // scan's members), a present source every byte.  A field type that owns heap is
@@ -509,6 +538,80 @@ fn leaves_written(stores: &Stores, w: &HashMap<u16, u16>, base: u16, tp: u16) ->
             w.get(&at).is_some_and(|n| *n >= stores.size(f.content))
                 || leaves_written(stores, w, at, f.content)
         })
+}
+
+/// `@FR-R-CompleteWrite`'s field arm for a `vr_copy` (`group_covers_type`): the field offset
+/// when the absent arm's copy (`cargs`, into `OpGetField(target, off)` as `f` spells it) is a
+/// fresh copy of the field's own type — flagged, or one the literal builds (`fresh`), and
+/// flagged where the type owns heap, as for a bare field copy — and the present arm's every
+/// statement sets a member of that same field, together writing every member as wide as it
+/// is.  `None` for any other shape: the scan stops there and the prefill stays.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scan's own state, passed down rather than rebuilt"
+)]
+fn vr_field_copy_covers(
+    present: &[Value],
+    cargs: &[Value],
+    f: &[Value],
+    target: u16,
+    fields: &[crate::database::Field],
+    data: &Data,
+    stores: &Stores,
+    fresh: &HashMap<usize, u16>,
+) -> Option<u16> {
+    let off = u16::try_from(match f.get(1).map(Value::unspan) {
+        Some(Value::Int(o)) => *o,
+        _ => return None,
+    })
+    .ok()?;
+    let n = u16::try_from(match cargs.get(2).map(Value::unspan) {
+        Some(Value::Int(n)) => *n,
+        _ => return None,
+    })
+    .ok()?;
+    let sub = n & crate::keys::COPY_TP_MASK;
+    let flagged = n & crate::keys::COPY_FRESH_DEST != 0;
+    let field = fields.iter().find(|fd| fd.position == off)?;
+    if field.content != sub
+        || (!flagged && !fresh.contains_key(&(cargs.as_ptr() as usize)))
+        || (stores.owns_heap(sub) && !flagged)
+    {
+        return None;
+    }
+    let mut members: HashMap<u16, u16> = HashMap::new();
+    for stmt in present {
+        if matches!(stmt.unspan(), Value::Line(_)) {
+            continue;
+        }
+        let Value::Call(d, args) = stmt.unspan() else {
+            return None;
+        };
+        let name = data.def(*d).name();
+        let sf = args
+            .first()
+            .and_then(|a| call_named(a, data, "OpGetField"))?;
+        if !name.starts_with("OpSet")
+            || !matches!(sf.first().map(Value::unspan), Some(Value::Var(w)) if *w == target)
+            || !matches!(sf.get(1).map(Value::unspan), Some(Value::Int(o)) if i64::from(*o) == i64::from(off))
+        {
+            return None;
+        }
+        let Some(Value::Int(m)) = args.get(1).map(Value::unspan) else {
+            return None;
+        };
+        note_write(&mut members, u16::try_from(*m).ok()?, set_width(name));
+    }
+    let crate::database::Parts::Struct(sub_fields) = &stores.types.get(sub as usize)?.parts else {
+        return None;
+    };
+    (!sub_fields.is_empty()
+        && sub_fields.iter().all(|x| {
+            members
+                .get(&x.position)
+                .is_some_and(|w| *w >= stores.size(x.content))
+        }))
+    .then_some(off)
 }
 
 /// Record a write of `width` bytes at `pos`, keeping the widest write seen there.
