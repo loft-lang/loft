@@ -90,8 +90,9 @@ The lifts, in order, each able to fail on its own:
    type with `operator next`, and inside a generic through a bound that declares one
    (`interface Steps { operator next(self: Self) -> Self.Item? }`).  `x.next()` stays refused
    (@C176); `next` stays free for a program's functions of other argument types (`s4`).
-3. **L4 — sources hand out cursors.**  One built-in over every `for` source (vector, text,
-   keyed collection, range) answering an `iterator<T>`; text cursors for characters, lines
+3. **L4 — sources hand out cursors**, as `x as iterator<T>` (§ Loop attributes).  One
+   conversion over every `for` source (vector, text, keyed collection, range) answering an
+   `iterator<T>`; text cursors for characters, lines
    and words; `File.lines` streaming beside the vector it answers now.  The smallest first
    step is a stdlib generic over a vector — `s7` is its whole body.
 4. **L3 — lookahead**, `peek(x)`: a one-item slot in the coroutine's frame, or a stdlib
@@ -138,6 +139,30 @@ Two different questions hide in "the count", and the shared cursor needs both:
   price, where read: the source runs one step early — a generator's side effects happen
   sooner, a network stream blocks for the next frame before the body can decide, an OS handle
   is read ahead.  That price is why it must not be paid by every loop over a cursor.
+
+**`#last` on a normal loop is computed when it is read (owner)** — not kept up like `#count`,
+so a loop that never reads it pays nothing:
+
+| Loop | `x#last`, when read |
+|---|---|
+| a vector, a slice, a range | the position against the end: `#index == end - 1` |
+| a keyed collection, a text's characters | the walk's own end, one comparison |
+| a filtered loop, `for x in v if c` (it exists: `for x in [1, 2, 3, 4] if x > 1` prints `234`) | the last MATCHING element: `c` is evaluated ahead, on the rest, so its cost and any effect come early — the price that makes it read-only-when-asked |
+| a cursor | `peek(c) == null`, with L3's slot (above) |
+
+**The notation for a cursor over a vector — `v as iterator<T>`.**  A vector is walked by
+`for`, but to step it, hand it to a parser or ask a stream position of it, a program needs a
+cursor over it, and today writes a generator.  Recommended: the conversion, `as` — the
+canonical conversion notation (C6) — to the cursor type: `it = args as iterator<text>`.  The
+element type chooses the unit where a source has several: `t as iterator<character>`, a file's
+lines as `f as iterator<text>` (streaming, where `File.lines()` reads the whole file),
+`(0..n) as iterator<integer>`, `h as iterator<E>` for a keyed collection in key order.  A cursor
+made from a source with a known end answers `#last` without a peek.  Measured: the spelling is
+free (refused today, "Unknown cast from vector<text> to iterator<text>" — the message named
+only `iterator` until this plan's fix), and the compiler already points there: assigning a
+vector to an `iterator<text>` variable is refused with "…cast with 'as'".  The alternatives:
+`v#cursor` (the `#` property notation, but a property is not a conversion, and text would
+need one name per unit) and a stdlib function (`each(v)`: no notation, a name to learn).
 
 The lifts this adds: **L6a** `#last` on the sources with a known end (alone, now); **L6b**
 `#last` on a cursor, with L3's peek slot; **L6c** the counted cursor and its `#index`, after
