@@ -119,6 +119,14 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         that declares `operator next` steps T the same way.  A
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
+                                        `x as iterator<T>` makes a cursor of any source a `for`
+                                        walks — a vector (a slice, a literal), a text (`T` is
+                                        `character`), a type with `operator next` (stepped in
+                                        place) — stepping the same items in the same order, as
+                                        the stdlib generator that is that `for`; `T` must be what
+                                        the source walks.  A keyed collection has no cursor.  A
+                                        generic bounds on `Steps` (`type Item; operator next`) to
+                                        walk any type with `operator next`.
   (I-Break)    c#break                  ends the loop that walks the cursor VARIABLE c.  Inside
                                         that loop it is `break` at its level.  In a function that
                                         took c as a parameter, outside any loop of its own over

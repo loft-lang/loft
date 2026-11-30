@@ -415,9 +415,18 @@ each failing on 5e6c8404b0:
   character's byte offset at its size).  Probes `probes/c10-shared-cursor/l6a/` (23 cells);
   suite `iteration/I-Last/` (2), each failing on 5e6c8404b0.  Refused, saying why: a filtered
   loop, a keyed collection (its walk takes the next element to find its end) and a cursor.
-- Open: `#last` on a keyed collection (a peek at the B-tree's next key); L3 peek and with it a
-  cursor's `#last`; L4 `x as iterator<T>`, which gives a struct cursor and every other source
-  a count and `#break`.
+- L4 built — `x as iterator<T>` over a vector (a literal, a slice, records), a text (characters)
+  and a type with `operator next` (stepped in place), each the stdlib generator that is that
+  `for` (`default/05_coroutine.loft`), so the cursor steps the same items in the same order by
+  construction; `#count` and `#break` come with the generator.  `Steps` (`type Item; operator
+  next`) is the bound for a generic over a cursor.  Found and fixed on the way: a `for` over a
+  bound cursor could not end (its null test needed a concrete type — now decided per instance,
+  `NULL_PENDING`); a vector literal before `as` built into the assignment's variable (the
+  loft#501 receiver rename now covers `as`).  A function declared `-> iterator<T>` is a
+  generator, so it hands a cursor on with `yield from c`.  Refused: a keyed collection, a
+  range (not a value outside `for`).  Probes `probes/c10-shared-cursor/l4/`; suite
+  `iteration/I-Cursor/every-source-…` (2), failing on 5e6c8404b0.
+- Open: L3 peek and with it a cursor's `#last`; `#last` and cursors on a keyed collection (L6d).
 
 ## What it touches
 

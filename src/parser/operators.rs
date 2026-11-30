@@ -6157,7 +6157,12 @@ impl Parser {
                         && !matches!(ctp.base(), Type::Text(_))
                         && !ctp.is_unknown()
                         && !matches!(ctp, Type::Never | Type::Null);
-                    let by_operator = if as_text {
+                    // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
+                    let cursor = self.cursor_cast(code, cast_src, &tp);
+                    let by_operator = if cursor.is_some() {
+                        // Made, or refused with its own message: nothing more to say.
+                        Some(true)
+                    } else if as_text {
                         let formatted = self.format_as_text(code, ctp);
                         self.conv_owned_result = Some(formatted);
                         Some(true)

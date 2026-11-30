@@ -1,0 +1,12 @@
+// EXPECT: flags ab | file x.txt | rest y z | taken 6
+fn take_file(it: iterator<text[#count]>) -> text { next(it) ?? "" }
+fn main() {
+  it = ["-ab", "--file", "x.txt", "--", "y", "z"] as iterator<text[#count]>;
+  fl = ""; f = ""; rest = "";
+  for a in it {
+    if a == "--" { for r in it { rest += " {r}"; } }
+    else if a == "--file" { f = take_file(it); }
+    else if a.starts_with("-") { fl += a[1..]; }
+  }
+  println("flags {fl} | file {f} | rest {rest.trim()} | taken {it#count}");
+}

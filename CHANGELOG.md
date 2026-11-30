@@ -212,6 +212,10 @@ call.  A handler that reads ahead can now stop the walk (`--` ends option parsin
 items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
 `pub` function, a lambda or a function value end the caller's loop.
 
+**`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a text's
+characters, a type with `operator next` — so a function handed it takes its parts.  `Steps` is
+the bound for a generic over a cursor.
+
 **Display text and data text.**  A type's own `operator to_text` now renders it wherever a
 person reads it — as a vector's element, a struct's field, a variant's field — not only on its
 own.  ⚠ `"{x:j}"` is the data form and always the built-in JSON: it no longer calls

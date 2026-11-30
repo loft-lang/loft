@@ -1,0 +1,6 @@
+// EXPECT: 3 2 1 | 0
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+interface Steps { operator next(self: Self) -> integer? }
+fn wrap<C: Steps>(c: C) -> iterator<integer> { for x in c { yield x; } }
+fn main() { c = Cd { n: 3 }; s = ""; for x in wrap(c) { s += " {x}"; } println("{s.trim()} | {c.n}"); }

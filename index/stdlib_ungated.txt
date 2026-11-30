@@ -363,7 +363,9 @@ __iface_34#2_OpMin
 __iface_37#2_scale
 __iface_39#1_#to_text
 __iface_547#1_children
+__iface_803#1_#next
 i_7integer_n_sum
+n___cursor_text
 n___ledger
 n___ledger_div
 n_assert
@@ -501,6 +503,7 @@ t_5float_sin
 t_5float_sqrt
 t_5float_tan
 t_5index_size
+t_6C#1#g1_#next
 t_6K#1#g2_#compare
 t_6K#1#g2_OpLt
 t_6K#2#g2_#plus

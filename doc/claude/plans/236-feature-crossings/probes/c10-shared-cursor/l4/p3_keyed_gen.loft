@@ -1,0 +1,5 @@
+// EXPECT: a b
+struct K { k: text }
+struct H { h: hash<K[k]> }
+fn keys(h: H) -> iterator<text> { for e in h.h { yield e.k; } }
+fn main() { h = H { h: [K { k: "b" }, K { k: "a" }] }; s = ""; for k in keys(h) { s += " {k}"; } println(s.trim()); }

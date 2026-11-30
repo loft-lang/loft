@@ -296,6 +296,21 @@ left it, and a function handed `c` inside the loop takes its items from the same
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
+Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `t as
+iterator<character>`, `c as iterator<integer>` for a type with `operator next`.  The cursor
+steps the same items in the same order as the loop would, and a handler handed it takes its
+parts — a command line is one loop and a few small functions:
+
+```grammar
+it = arguments() as iterator<text[#count]>;
+for a in it {
+  if a == "--file" { file = next(it) ?? panic("argument {it#count}: --file needs a name"); }
+}
+```
+
+A keyed collection has no cursor: walk it with `for`.  A generic over a cursor bounds on
+`Steps` and names its item `C.Item`: `fn firsts<C: Steps>(c: C) -> iterator<C.Item>`.
+
 `c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function
 handed `c` can write it too: the function returns at once, and the caller leaves its
 `for x in c` right after the call.  This is how a handler that reads ahead ends the walk:

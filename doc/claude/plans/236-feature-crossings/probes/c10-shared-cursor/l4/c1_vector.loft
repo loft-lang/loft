@@ -1,0 +1,2 @@
+// EXPECT: 1 | 2 3
+fn main() { it = [1, 2, 3] as iterator<integer>; a = next(it) ?? 0; s = ""; for x in it { s += " {x}"; } println("{a} | {s.trim()}"); }

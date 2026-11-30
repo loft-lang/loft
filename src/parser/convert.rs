@@ -406,6 +406,76 @@ impl Parser {
     /// caller owns the diagnostic.
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, made
+    /// by the stdlib generator that IS that `for` (`default/05_coroutine.loft`), so it steps the
+    /// same items in the same order — a vector's elements, a text's characters, a type with
+    /// `operator next` (stepped in place: a cursor is a place).  `Some(true)` made, `Some(false)`
+    /// refused with its own message, `None` for a cast this is not.
+    pub(crate) fn cursor_cast(&mut self, code: &mut Value, from: &Type, to: &Type) -> Option<bool> {
+        let Type::Iterator(want, _, _) = to.base() else {
+            return None;
+        };
+        if from.is_unknown() || matches!(from.base(), Type::Iterator(..)) {
+            return None;
+        }
+        let (name, item) = match from.base() {
+            Type::Vector(e, _) => ("__cursor_vector", (**e).clone()),
+            Type::Text(_) => ("__cursor_text", Type::Character),
+            Type::Hash(..)
+            | Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Radix(..)
+            | Type::Trie(..) => {
+                if !self.first_pass {
+                    let f = from.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a `{f}` has no cursor: walk it with `for`, or walk a vector of it — \
+                         `[for e in c {{ e }}] as {}`",
+                        to.source_name(&self.data)
+                    );
+                }
+                return Some(false);
+            }
+            Type::Reference(..) => match self.cursor_step(from) {
+                Some(step) => (
+                    "__cursor_steps",
+                    self.data.def(step).returned().base().clone(),
+                ),
+                None => return None,
+            },
+            _ => return None,
+        };
+        if !item.is_equal(want) && !want.is_unknown() {
+            if !self.first_pass {
+                let f = from.source_name(&self.data);
+                let i = item.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a `{f}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                );
+            }
+            return Some(false);
+        }
+        let pos = *self.lexer.peek_pos();
+        let arg = std::mem::replace(code, Value::Null);
+        let made = self.call(
+            code,
+            u16::MAX,
+            name,
+            &[arg],
+            &[from.clone()],
+            &[],
+            &[pos],
+            &pos,
+        );
+        // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
+        self.convert_cursor_keeps(code, &made, to);
+        Some(true)
+    }
+
     /// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does.  A
     /// fresh generator is MADE here, so it starts to keep its count from its first item; any
     /// other cursor cannot make up the items already taken, and is refused.
