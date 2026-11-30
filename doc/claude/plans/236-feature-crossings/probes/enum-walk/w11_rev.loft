@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: Blue Green Red
+// MEASURED --native: loft: the C backend does not carry this program yet: main: an enum value expected, a Int found
+enum Color { Red, Green, Blue }
+fn main() { s = ""; for c in rev(Red..=Blue) { s += " {c}"; } println(s.trim()); }

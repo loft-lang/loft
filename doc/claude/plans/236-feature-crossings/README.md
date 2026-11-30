@@ -251,6 +251,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
 | F4 | C9 | Gap: a plain enum orders by `<` (declaration order) but has no `operator compare`, so it is not `Ordered`: `A <=> B`, `v.sort()`, `max_of` and a `<T: Ordered>` generic refuse it ([probes/enum-order/](probes/enum-order/)) | measured 2026-11-30, both backends: `<` `<=` `>` answer (`true false true`); `<=>`, `sort`, `max_of`, `lo<T: Ordered>` refused; an enum's own `operator compare` works and drives its `<` too; a struct-enum refuses `<`, naming the VARIANT in its cure (`other: Line`, meant `S`); a null enum compares below every value (`null < Blue` is `true`) | **owner: allow `<=>` on enums.**  Recommended: every plain enum gets the ordinal `compare` the order forms already use — `<=>`, `sort`, `max_of` and `Ordered` follow, a program's own `operator compare` on its enum still wins; a struct-enum stays explicit (an order across variants with fields is the program's), its cure naming the enum; the null comparison read against the rules first |
+| F5 | C10 | Gap (owner's question): walking an enum's values.  `for c in Color` is refused ("Unknown in expression type Color"), `Color#variants` is a syntax error; a RANGE of variants walks them on the interpreter (`Red..=Blue`, `Red..Blue`, `rev(…)`, `#count` / `#first` right) and the C backend refuses it ("does not carry this program yet: an enum value expected, a Int found") — a backend disagreement (@C170) behind a feature no doc states; an open `Green..` and a struct-enum range fail with an unrelated operator message; reflection lists the variants as data (`type_of(Red).variants`) ([probes/enum-walk/](probes/enum-walk/)) | measured 2026-11-30 | **recommended:** `for c in Color { … }` — the type is the set of its values, in declaration order, the order `<` and F4's `compare` use; a range of variants (`Green..=Blue`, `Green..` to the last) the same walk cut, on both backends, stated in `(I-Range)`; `#count` / `#first` / `#last` free (a known end); a cursor as `Color as iterator<Color>`; an enum whose variants carry fields refused, naming `type_of(…).variants` — a variant with fields has no value until they are given |
 
 ## C9 — an operator definition is reached only through its form (M)
 
@@ -314,8 +315,9 @@ Steps, each able to fail on its own:
    new cell failing on 5e6c8404b0 and passing after, both backends; pinned at `20be796`),
    `process` (`read_line`, the one take `operator next` makes), the sqldb fixtures (an
    advancing cursor is a plain `fn next`), and the docs and the skill.  Found on the way,
-   fixed: `operator next` answering a non-null type was admitted and its `for` never ended —
-   `(Op-Shape)` said `E?`, the check only refused `void`.  The published-library sweep: 55
+   fixed: `operator next` answering a non-null `boolean` was admitted and its `for` never
+   ended — a two-state `boolean` has no null; the check refused only `void`.  A non-null
+   `integer`, `text` or record still ends through its null sentinel (loft#1310, warned).  The published-library sweep: 55
    clean, `time` 0.4.2 a COMPILE-BREAK — loft-libs-game#46 (`time` 0.4.3, `<`/`>` in
    `compare`) and loft-libs-net#41 (`server` 0.8.1 `receive`, `game_protocol` 0.1.9), both
    with auto-merge armed, each compiling on the loft before and after.
@@ -327,7 +329,11 @@ Steps, each able to fail on its own:
    released too (registry `84de031`; both pass the sweep).  **Owed before the PR:** @F124 / @F32 / @F37 phase 2 (`<=>` and "reached only through its form"); the C
    runtime's and the self-hosted lexers' `<=>` (@PLN91); `freeze:broken` on the PR — a
    program that called an operator by name stops compiling.
-   **Red on the merged tree before C9** (measured on 5e6c8404b0, a pristine build, not C9's):
+   The suite's attic (nightly) migrated too: 5982 pass on both backends.  **Red on the
+   merged tree before C9** (measured on 5e6c8404b0, a pristine build, not C9's): the attic's
+   `a-narrower-pattern-is-the-more-specific-generic` (`g(vector<integer>)` now ambiguous
+   between `g<T>(vector<T>)` and `g<T: Printable>(T)` — structural `Printable`, the @PLN231
+   merge);
    `width32` (`src/c/loft_reflect.h` 16 → 19 fixed-width lines, the @PLN231 merge),
    `lsp_construct` (@F129's `op:!` key reached by no hover — this plan's P1c issue),
    `decode_structure` (`n_req_op` no longer a root), `n3_use_native` (51 → 46 compiled), six

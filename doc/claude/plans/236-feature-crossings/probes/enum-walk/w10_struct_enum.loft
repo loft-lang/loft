@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: error: No matching operator '!' on 'Sh'
+// MEASURED --native: error: No matching operator '!' on 'Sh'
+enum Sh { Dot, Line { n: integer } }
+fn main() { s = ""; for c in Dot..=Line { s += " x"; } println(s.trim()); }
