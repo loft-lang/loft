@@ -440,7 +440,7 @@ impl Parser {
                 Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
             ) && !matches!(a.unspan(), Value::Var(v)
                     if *v < self.vars.count()
-                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p as usize == i))
+                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p == i))
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;

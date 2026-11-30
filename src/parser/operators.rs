@@ -6133,7 +6133,7 @@ impl Parser {
                     let as_text = matches!(tp.base(), Type::Text(_))
                         && !matches!(ctp.base(), Type::Text(_))
                         && !ctp.is_unknown()
-                        && !matches!(ctp, Type::Never | Type::Null);
+                        && !matches!(ctp.base(), Type::Never | Type::Null);
                     let by_operator = if as_text {
                         let formatted = self.format_as_text(code, ctp);
                         self.conv_owned_result = Some(formatted);
