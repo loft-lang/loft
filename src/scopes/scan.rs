@@ -160,8 +160,14 @@ impl Scopes<'_> {
                 vec![held.clone(), Value::Var(c_v)],
             ),
             Value::Null,
+            // In this arm the slot and the capture name ONE store, so the holder takes it as an
+            // alias of the capture — the spelling the owner witness always has
+            // (`__own_x = OpRefAlias(x)`), which keeps the two correlated for the store records.
             Value::Insert(vec![
-                v_set(back, held),
+                v_set(
+                    back,
+                    Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(c_v)]),
+                ),
                 Value::Call(
                     data.def_nr("OpSetDbRef"),
                     vec![
