@@ -113,7 +113,7 @@ tables.
 
 A development build — `--interpret`, `--native`, `--native-debug` — halts a call chain deeper
 than `limits::MAX_CALL_DEPTH` (10 000 frames) with a `call stack overflow` report that names the
-line and says what to write instead.  A `--ship` build has no such limit: it recurses until the
+recursing function, with its declaration line, and says what to write instead.  A `--ship` build has no such limit: it recurses until the
 machine's stack is full, and then crashes, which `loft` reports by name.  Either kind can run out
 of stack before 10 000 frames when its frames are large (a C build's frames hold the function's
 locals), and on wasm the host engine's stack traps earlier still (WASM.md § How deep a program

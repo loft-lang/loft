@@ -540,7 +540,7 @@ never be reached.
 
 **A slice pattern can fail, so a match on a vector ends with a catch-all — or with arms that
 together cover every length.** One slice arm is never complete on its own, because some length
-escapes it.  The arms are complete when an exact arm covers each short length and a rest arm
+escapes it — except `[..rest]`, which takes every length.  The arms are complete when an exact arm covers each short length and a rest arm
 every length from there on, each with plain element bindings and no guard — `[]` with
 `[x, ..rest]` is the list recursion:
 
@@ -674,7 +674,7 @@ for item in shapes {
 `is` accepts contextual `not` immediately after `is` (`s is not Circle`) and `|`-separated
 variant alternations (`s is Dot | Pin`, `s is Ball { r } | Orb { r }` when every listed variant
 binds the same field set with compatible types).  When `if s is not V { field } { … }` has no
-`else` and its `then` arm diverges (`return`, `break`, `continue` or `panic`), the captured
+`else` and its `then` arm diverges (`return`, `break`, `continue`, `panic` or `exit`), the captured
 fields stay in scope for the rest of the enclosing block (`let … else` style), and `s` is
 narrowed to `{V₁ … Vₖ}` (silencing `variant-field-unchecked` on fields shared across the proven
 variants):
