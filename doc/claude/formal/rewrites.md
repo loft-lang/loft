@@ -260,7 +260,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Phase)` | not counted — meta: says which phase applies each rule |
 | `(R-Place)` | `R-Place` ir |
 | `(R-Prefill)` | not counted — runtime: admitted per TYPE at its first mint |
-| `(R-PureReuse)` | `R-PureReuse` ir |
+| `(R-PureReuse)` | counted; admitted on no bench program |
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
@@ -283,7 +283,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-SharedCall)` | not counted — unbuilt: only its narrow case is built, counted as R-PureReuse/shared |
 | `(R-SingleUse)` | `R-SingleUse` parse |
 | `(R-SliceArg)` | `/range` ir |
-| `(R-SliceBorrow)` | `R-SliceBorrow` interp |
+| `(R-SliceBorrow)` | `R-SliceBorrow` interp, c |
 | `(R-SliceInto)` | `R-SliceInto` ir · `/transient` c |
 | `(R-SpecChain)` | `R-SpecChain` c |
 | `(R-SplitTable)` | `R-SplitTable` c |
