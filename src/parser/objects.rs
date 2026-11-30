@@ -4844,7 +4844,9 @@ impl Parser {
         // counter past every value the loop variable's type holds.  A computed `integer`
         // keeps `i64::MAX`: its spec's `max` describes a value, not the type's storage.
         let mut open_end_tp = None;
-        if *data == Value::Null && !incl && self.lexer.peek_token("{") {
+        let open_end = std::mem::take(&mut self.whole_enum_range)
+            || (*data == Value::Null && !incl && self.lexer.peek_token("{"));
+        if open_end {
             incl = true;
             till = Value::Long(i64::MAX);
             if let Type::Integer(spec) = in_type.base()
@@ -4870,6 +4872,58 @@ impl Parser {
         } else {
             till_at = Some(*self.lexer.peek_pos());
             self.expression(&mut till)
+        };
+        // `@FR-I-Enum` — a range of a plain enum's variants (`Red..=Blue`, `Green..`) walks
+        // them in declaration order: the range runs over their ordinals `1..=n`, and only the
+        // value the loop binds is the variant again (below).  An open end is the last variant.
+        // The counters were enum-typed and stored integers, which the C backend refused.
+        let enum_range = match in_type.base() {
+            Type::Enum(e, struct_enum, _) if *data == Value::Null => {
+                if *struct_enum {
+                    // A variant that carries fields has no value until its fields are given,
+                    // so there is nothing to bind it to: name what lists them instead.
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`for` walks the variants of an enum without fields, and `{}`'s variants \
+                         carry fields — `type_of(x).variants` lists their names",
+                        in_type.base().source_name(&self.data)
+                    );
+                }
+                Some((in_type.clone(), *e))
+            }
+            _ => None,
+        };
+        let in_type = if let Some((etp, e)) = &enum_range {
+            let variants = self
+                .data
+                .children_of(*e)
+                .filter(|&c| self.data.def_type(c) == crate::data::DefType::EnumValue)
+                .count();
+            // Which enum, not only "an enum": `is_same` answers the shape, and any two enums
+            // share it.
+            let same_enum = matches!(till_tp.base(), Type::Enum(t, _, _) if t == e);
+            if !open_end && !till_tp.is_unknown() && !same_enum {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a range of `{}` ends at a `{}`: both ends are variants of one enum",
+                    etp.base().source_name(&self.data),
+                    till_tp.base().source_name(&self.data)
+                );
+            }
+            let start = std::mem::replace(expr, Value::Null);
+            *expr = self.cl("OpConvIntFromEnum", &[start]);
+            till = if open_end {
+                Value::Int(i32::try_from(variants).unwrap_or(i32::MAX))
+            } else {
+                let end = std::mem::replace(&mut till, Value::Null);
+                self.cl("OpConvIntFromEnum", &[end])
+            };
+            till_tp = crate::data::I64.clone();
+            crate::data::I64.clone()
+        } else {
+            in_type
         };
         // The end's type as written, for the element type's join below (`till_tp` is moved
         // into the lowering).
@@ -5302,7 +5356,11 @@ impl Parser {
                 ls.push(v_if(test, Value::Break(0), Value::Null));
             }
         }
-        ls.push(Value::Var(ivar));
+        ls.push(if enum_range.is_some() {
+            self.cl("OpCastEnumFromInt", &[Value::Var(ivar)])
+        } else {
+            Value::Var(ivar)
+        });
         // The loop init runs once before iteration.  For a slice it carries the
         // bound-clamp prelude (len/lo/hi temps) ahead of the iterator-var reset;
         // `iterator()` keeps this init slot (it drops only `extra_init`), so the
@@ -5334,7 +5392,9 @@ impl Parser {
             Type::Optional(inner) => *inner,
             plain => plain,
         };
-        let elm_type = if plain_range && !end_fits_start {
+        let elm_type = if let Some((etp, _)) = &enum_range {
+            etp.base().clone()
+        } else if plain_range && !end_fits_start {
             self.integer_arm_union(&elm_type, &end_tp)
                 .map_or(elm_type, |joined| match joined {
                     Type::Optional(inner) => *inner,
@@ -5424,6 +5484,27 @@ impl Parser {
         let prev_iterable_context = self.iterable_context;
         self.iterable_context = true;
         let mut start_at = None;
+        // `@FR-I-Enum` — `for c in Color`: the type is the set of its values, a range from
+        // the first variant to the last (an enum whose variants carry fields is refused there).
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            self.lexer.has_identifier();
+            if let Some(tp @ Type::Enum(e, _, _)) = self.parse_type_inner(u32::MAX, &n, false) {
+                *expr = self
+                    .data
+                    .def(e)
+                    .attributes()
+                    .first()
+                    .map_or(Value::Null, |a| a.value.clone());
+                self.iterable_context = prev_iterable_context;
+                self.whole_enum_range = true;
+                return self.parse_in_range_body(expr, data, subject_tp, name, tp, reverse);
+            }
+        }
         let in_type = if self.lexer.peek_token("..") || self.lexer.peek_token("..=") {
             // Open-start range: treat missing start as 0.
             *expr = Value::Int(0);

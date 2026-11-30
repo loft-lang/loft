@@ -1249,6 +1249,9 @@ pub struct Parser {
     /// taken by `keyed_snapshot`, which then builds a hash's snapshot in slot order instead of
     /// key order.  Any other walk ignores it: key order is one of the orders `unordered` allows.
     unordered_iterator: bool,
+    /// `for c in Color` — the source named a whole enum: its range starts at the first variant
+    /// and ends at the last, with no `..` written (`parse_in_range_body` takes it, once).
+    whole_enum_range: bool,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -2371,6 +2374,7 @@ impl Parser {
             reverse_iterator: false,
             source_refused: false,
             unordered_iterator: false,
+            whole_enum_range: false,
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,

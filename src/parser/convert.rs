@@ -1570,7 +1570,7 @@ impl Parser {
                 && self.data.def(dnr).returned().is_same(should)
             {
                 if let Type::Enum(tp, false, _) = should {
-                    // An integer names a variant of a plain enum only in `1..=n` (the variants
+                    // `@FR-Op-EnumNum` — an integer names a variant of a plain enum only in `1..=n` (the variants
                     // in declaration order): outside it the cast answers null, as `0` and a
                     // null integer already do.  Unchecked, `4 as Color` was a value that
                     // printed `null` and was not null on the interpreter, and read past the

@@ -40,6 +40,18 @@ for i in 1..=10 { }           // 1 to 10 (inclusive end)
 for i in 0.. { }              // 0, 1, 2, … until the body breaks out (as Rust's `0..`)
 ```
 
+An enum without fielded variants walks its variants in declaration order — the type is the
+set of its values — and a range of variants walks that run of them:
+```
+for c in Color { }            // Red, Green, Blue
+for c in Green.. { }          // Green, Blue — an open range ends at the last variant
+for c in rev(Color) { }       // Blue, Green, Red
+```
+An enum whose variants carry fields is refused (`type_of(x).variants` lists their names), and
+both ends of a range are variants of one enum.  `i as Color` is the variant numbered `i` from
+1, `null` for an integer that numbers none; `c as integer` is the number back
+([formal/iteration.md](formal/iteration.md) `(I-Enum)`, [formal/operators.md](formal/operators.md) `(Op-EnumNum)`).
+
 Text iteration yields characters:
 ```
 for c in some_text { }    // c: character

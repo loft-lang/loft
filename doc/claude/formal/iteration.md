@@ -102,6 +102,13 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         times.  A bound WRITTEN as `null` is refused at compile
                                         time — that loop can never run; a bound only known at
                                         run time is tested once, before the first round.
+  (I-Enum)     for c in E { body }      for a plain enum E (no variant carries fields) iterates
+                                        its variants in declaration order, the order of
+                                        (Op-EnumNum); a range of its variants (`A..B`, `A..=B`,
+                                        `A..`, reversed) iterates that run of them, `A..` to the
+                                        last.  Both ends are variants of ONE enum.  An enum whose
+                                        variants carry fields is refused: such a variant has no
+                                        value until its fields are given.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the
