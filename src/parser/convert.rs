@@ -1587,7 +1587,10 @@ impl Parser {
                     let below = self.cl("OpLtInt", &[Value::Var(tmp), Value::Int(1)]);
                     let above = self.cl(
                         "OpLtInt",
-                        &[Value::Int(i32::try_from(variants).unwrap_or(i32::MAX)), Value::Var(tmp)],
+                        &[
+                            Value::Int(i32::try_from(variants).unwrap_or(i32::MAX)),
+                            Value::Var(tmp),
+                        ],
                     );
                     let named = v_if(below, null.clone(), v_if(above, null, Value::Var(tmp)));
                     *code = v_block(
