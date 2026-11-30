@@ -42,8 +42,8 @@ Source text (.loft)
        ▼
   [ Parser — second pass ]    src/parser/
   generates IR (Value tree) with full type knowledge
-  repeats while a caller read a return its callee then changed (callee declared below);
-  each repeat starts every body as pass 2 began it (`settle_returns`, @FR-O-Borrow-Final)
+  once: a caller lowered above its callee reads the protocol pass 1 settled
+  (@FR-O-Borrow-Final); the opt-in pass 3 (`LOFT_PASS2_REPEAT=1`) is a debugging aid
        │
        ▼
   [ typedef::fill_all ]       src/typedef.rs
