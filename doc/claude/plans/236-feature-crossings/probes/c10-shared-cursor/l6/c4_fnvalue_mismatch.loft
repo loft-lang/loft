@@ -1,0 +1,5 @@
+// EXPECT: refused
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn stop(g: iterator<integer[#break]>, x: integer) { g#break; }
+fn walk(g: iterator<integer>, h: fn(iterator<integer>, integer)) { for x in g { h(g, x); } }
+fn main() { g = gen(); walk(g, stop); }

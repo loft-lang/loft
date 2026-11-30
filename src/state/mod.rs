@@ -2745,7 +2745,8 @@ impl State {
     /// takes nothing, and its holders' releases are no-ops for the same reason.
     pub fn coroutine_retain(&mut self, gen_ref: DbRef) -> DbRef {
         if let Some(entry) =
-            self.cursor_counts.get_mut(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+            self.cursor_counts
+                .get_mut(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
         {
             entry.1 += 1;
         }

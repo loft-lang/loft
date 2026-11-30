@@ -208,6 +208,10 @@ refused: it has no null to end a `for` with, and a cursor that advances is a pla
 function handed `c`: the function returns at once and the caller's loop ends right after the
 call.  A handler that reads ahead can now stop the walk (`--` ends option parsing).
 
+**A cursor's type says what it keeps: `iterator<T[#count, #break]>`.**  `g#count` counts the
+items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
+`pub` function, a lambda or a function value end the caller's loop.
+
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
 Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
 and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are

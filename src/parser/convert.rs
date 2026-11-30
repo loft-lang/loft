@@ -409,8 +409,9 @@ impl Parser {
     /// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does.  A
     /// fresh generator is MADE here, so it starts to keep its count from its first item; any
     /// other cursor cannot make up the items already taken, and is refused.
-    fn convert_cursor_keeps(&mut self, code: &mut Value, is_type: &Type, should: &Type) {
-        let (Type::Iterator(_, _, have), Type::Iterator(_, _, want)) = (is_type.base(), should.base())
+    pub(crate) fn convert_cursor_keeps(&mut self, code: &mut Value, is_type: &Type, should: &Type) {
+        let (Type::Iterator(_, _, have), Type::Iterator(_, _, want)) =
+            (is_type.base(), should.base())
         else {
             return;
         };

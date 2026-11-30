@@ -1,0 +1,4 @@
+// EXPECT: refused
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn take(it: iterator<integer[#count]>) -> integer { it#count }
+fn main() { g = gen(); for x in g { println("{take(g)}"); } }

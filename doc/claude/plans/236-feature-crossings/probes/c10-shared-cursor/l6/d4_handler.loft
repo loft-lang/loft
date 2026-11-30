@@ -1,0 +1,4 @@
+// EXPECT: 1a1 2b3 4 5 | 5
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn take(it: iterator<integer[#count]>) -> integer { v = next(it) ?? 0; it#count }
+fn main() { g: iterator<integer[#count]> = gen(); s = ""; for x in g { s += " {x}"; if x == 1 { s += "a{g#count}"; } if x == 2 { k = take(g); s += "b{k}"; } } println("{s.trim()} | {g#count}"); }

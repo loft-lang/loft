@@ -391,6 +391,27 @@ across a call, and refused without the attribute; `g#count` on a plain generator
 loop (today an internal compiler error); `#break` written on a `pub` function, a lambda and a
 function value; `x#last` on each known-end source, in an empty loop, after a `break`.
 
+**Built** — `(I-Keep)`, `(I-Break)` amended; both backends; probes `probes/c10-shared-cursor/l6/`
+(27 cells, the hosted path included); suite `iteration/I-Keep/` (2), `iteration/I-Break/` (3),
+each failing on 5e6c8404b0:
+
+- The notation in a binding, a parameter, a return type, a function type and `as`, rendered in
+  every message.  An unknown attribute is refused naming the three.
+- `#break` written on a parameter: the flag comes from the signature, so a `pub` function, one
+  handing it on, a lambda, a named function as a value and a function-typed parameter break; a
+  function type agrees on `#break` exactly.  The C backend hands the flag through the function
+  value's dispatcher.
+- `it#count` on a generator: `OpCursorKeepCount` where it is made (the return type, a declared
+  binding, `as`, a fresh argument), `OpCursorCount` to read.  The interpreter keeps the count in
+  a table by handle with its holds (the frame is freed when the generator runs dry); the C
+  runtime in the generator's slot, which lives until its last holder.  The hosted path (a
+  library's compiled generator stepped by the interpreter) counts on the interpreter's side.
+- Found and fixed: `g#count` on a generator outside a loop was an internal compiler error.
+- Differs from the design text: `#last` in a cursor's TYPE is refused until a cursor can look
+  ahead (L3) — a generator cannot tell whether another item follows without taking it.
+- Open: L6a, `x#last` on loops with a known end; L3 peek and with it a cursor's `#last`; L4
+  `x as iterator<T>`, which gives a struct cursor and every other source a count and `#break`.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no

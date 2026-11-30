@@ -130,9 +130,26 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         its own loop over c, breaks it too; inside such a loop the
                                         break ends that loop.  Refused: a call that can break a
                                         cursor no loop around it walks; `#break` on a field or an
-                                        element; a `pub` function or a lambda that ends its
-                                        caller's loop (its type cannot say so yet); a function
-                                        that breaks, taken as a function value.
+                                        element; a `pub` function, a lambda or a function value
+                                        that ends its caller's loop without its parameter saying
+                                        so (I-Keep): `p: iterator<T[#break]>` declares it, and
+                                        then each of them may.  A type with `operator next`
+                                        cannot say it in a parameter.
+  (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
+                                        `#count`, `#break`.  `#count` is KEPT by the cursor:
+                                        `it#count` is the items taken from it by any holder since
+                                        it was made, read only through a type that keeps it.  A
+                                        generator is made by a call — the generator's return
+                                        type, a binding's declared type or `gen() as
+                                        iterator<T[#count]>` may say it keeps the count there;
+                                        any other cursor arriving where more is kept than it
+                                        keeps is refused (a count cannot be made up), and a
+                                        cursor keeping more passes where less is asked.
+                                        `#break` is the parameter's declaration (I-Break): no
+                                        state, no part in that order, and a function type agrees
+                                        on it exactly.  `#last` is refused: a cursor cannot tell
+                                        whether another item follows without taking it.  A type
+                                        with `operator next` keeps no attributes.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the

@@ -1,0 +1,2 @@
+// EXPECT: refused: `#size` is not an attribute a cursor keeps
+fn main() { g: iterator<integer[#size]> = [1]; }

@@ -1,0 +1,2 @@
+// wanted: a b c! — #last on a vector loop, computed when read
+fn main() { s = ""; for x in ["a", "b", "c"] { s += x; if x#last { s += "!"; } else { s += " "; } } println(s); }

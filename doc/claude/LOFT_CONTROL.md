@@ -306,10 +306,21 @@ fn take_value(args: Args, flag: text) {
 for a in args { if a.starts_with("-") { take_value(args, a); } }
 ```
 
-The break passes through any depth of calls that hand `c` on.  It is refused where it has no
-loop to end: a call that can break a cursor no loop around it walks, a cursor kept in a field,
-a `pub` function or a lambda (their type cannot say they break yet), and a breaking function
-taken as a value ([formal/iteration.md](formal/iteration.md) `(I-Break)`).
+The break passes through any depth of calls that hand `c` on.  Inside a package the compiler
+works out which functions break; a `pub` function, a lambda and a function value say it in the
+parameter's type, `g: iterator<T[#break]>`, and then break as any other.  It is refused where it
+has no loop to end: a call that can break a cursor no loop around it walks, a cursor kept in a
+field, and a breaking function whose parameter does not say so where it has to
+([formal/iteration.md](formal/iteration.md) `(I-Break)`).
+
+A cursor's type lists what it keeps after its element type, `iterator<T[#count]>`.  `g#count` is
+the number of items taken from `g` by anyone — the loop, a handler, a copy, `next` — since it was
+made, and it is still there after the loop ends.  The count is kept from where the cursor is
+made: the generator's return type, a declared binding `g: iterator<T[#count]> = gen()`, or
+`gen() as iterator<T[#count]>`.  An existing cursor cannot be made to count afterwards, so a
+function asking for `iterator<T[#count]>` refuses one that keeps none.  Inside the loop `x#count`
+stays the loop's own passes; the two differ when a handler takes items
+([formal/iteration.md](formal/iteration.md) `(I-Keep)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for

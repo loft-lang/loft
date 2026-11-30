@@ -4871,8 +4871,7 @@ impl Parser {
                         self.lexer,
                         Level::Error,
                         "a cursor cannot tell whether another item follows without taking it, so \
-                         `#last` is not an attribute it keeps — a loop over a vector, a range or a \
-                         text answers `x#last`"
+                         `#last` is not an attribute it keeps"
                     );
                 }
                 (true, Some(b)) => keeps = keeps.with(b),

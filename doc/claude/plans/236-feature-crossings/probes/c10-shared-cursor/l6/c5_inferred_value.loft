@@ -1,0 +1,4 @@
+// EXPECT: refused — an inferred breaker as a value, naming the declaration
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn stop(g: iterator<integer>, x: integer) { g#break; }
+fn main() { g = gen(); f = stop; for x in g { f(g, x); } }

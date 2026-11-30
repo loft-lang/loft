@@ -7908,6 +7908,11 @@ use a separate collection or add after the loop"
         // so gating the conversion on `!first_pass` left it permanently unreachable for
         // exactly the programs it exists to accept.  Pass-1 IR is rebuilt from source in
         // pass 2, so the coercions emitted here are discarded rather than duplicated.
+        // `@FR-I-Keep` — a cursor bound to a declared type that keeps more: made here when it
+        // is a fresh generator, refused otherwise (`convert_cursor_keeps`).
+        if op == "=" {
+            self.convert_cursor_keeps(code, &s_type, f_type);
+        }
         let s_type = if op == "="
             && matches!(f_type, Type::Tuple(_))
             && matches!(s_type, Type::Tuple(_))
