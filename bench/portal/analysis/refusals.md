@@ -398,6 +398,11 @@ Every item is built.
   its programs with it.
 - The no-default-features clippy leg (`make ship`) failed on 57 items only a feature reaches:
   each now carries its users' `cfg`, and CI runs that clippy leg instead of `cargo check`.
+- `find_problems.sh --changed` at its cap: with nothing uncommitted it fell back to the
+  curated set (6363 tests), meant for a diff that reaches every binary.  An empty diff now
+  runs nothing and names `--changed origin/main`.  The curated run's 4313 finished tests
+  found three reds of this walk, fixed: the `refusals/` scripts' encodings and Windows smoke
+  rows, and `decline_reasons`' subject.
 
 ## Regressions to inspect after the walk
 
@@ -407,4 +412,3 @@ and the command that re-reads it; an item leaves this list when it is explained 
 | item | seen | re-read with |
 |---|---|---|
 | two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends — they `use parser;` / `use lexer;`, loft's own `lib/`, which the runner cannot see: it runs every cell from the suite's root (`cwd=ROOT`), where the seeding corpus ran from loft's; awaiting the owner's choice of mechanism, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
-| `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
