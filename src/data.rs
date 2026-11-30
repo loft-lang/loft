@@ -10193,7 +10193,20 @@ impl Data {
             .iter()
             .filter(|a| !a.hidden)
             .count();
-        for &iface_nr in &self.def(holder_nr).bounds {
+        let expanded = self.expand_interface_bounds(&self.def(holder_nr).bounds);
+        for &iface_nr in &expanded {
+            if expanded.iter().any(|&other| {
+                other != iface_nr && self.interface_extends(other, iface_nr) && {
+                    let other_key = format!("__iface_{other}#{arity}_{method}");
+                    let oc = match self.source_nr(self.def(other).source, &other_key) {
+                        u32::MAX => self.any_source_nr(&other_key),
+                        found => found,
+                    };
+                    oc != u32::MAX && self.interface_default_fn(oc) != u32::MAX
+                }
+            }) {
+                continue;
+            }
             let stub_key = format!("__iface_{iface_nr}#{arity}_{method}");
             let child_nr = match self.source_nr(self.def(iface_nr).source, &stub_key) {
                 u32::MAX => self.any_source_nr(&stub_key),
@@ -10207,6 +10220,35 @@ impl Data {
             }
         }
         u32::MAX
+    }
+
+    /// `@FR-G-Iface` — transitive closure of interface bounds `roots` (each interface visited
+    /// before its superinterfaces, deduplicated and cycle-safe).
+    #[must_use]
+    pub fn expand_interface_bounds(&self, roots: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        fn visit(data: &Data, iface_nr: u32, out: &mut Vec<u32>) {
+            if (iface_nr as usize) >= data.definitions.len()
+                || data.def_type(iface_nr) != DefType::Interface
+                || out.contains(&iface_nr)
+            {
+                return;
+            }
+            out.push(iface_nr);
+            for &sup in &data.definitions[iface_nr as usize].bounds {
+                visit(data, sup, out);
+            }
+        }
+        for &r in roots {
+            visit(self, r, &mut out);
+        }
+        out
+    }
+
+    /// True when interface `sub` transitively extends `target` (`sub != target`).
+    #[must_use]
+    pub fn interface_extends(&self, sub: u32, target: u32) -> bool {
+        sub != target && self.expand_interface_bounds(&[sub]).contains(&target)
     }
 
     /// `@FR-G-Default` × `@C98` — every default-method template for `method_name` whose owning

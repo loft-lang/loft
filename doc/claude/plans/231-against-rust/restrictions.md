@@ -173,8 +173,9 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   unknown record layout.  `@C175` declines runtime vtable / FFI-like interface structures while
   keeping compile-time generic and interface generalisations open wherever they lower onto loft's
   existing concrete store and value layouts: `W6b` (`(G-Sat-Print)` built-in structural/`"{x:j}"`
-  formatting under `<T: Printable>`) and `W6c` (`B.Item` companion types in generic parameter
-  position, `@FR-G-Companion`) **shipped**; `W7c` (`interface Sub: Base` superbounds) remains queued.
+  formatting under `<T: Printable>`), `W6c` (`B.Item` companion types in generic parameter
+  position, `@FR-G-Companion`), and `W7c` (`interface Sub: Base₁ + Base₂` superbounds,
+  `@FR-G-Iface`) **all shipped**.
 
 ### R4 — syntax and AST macros (metaprogramming)
 

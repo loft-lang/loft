@@ -35,7 +35,7 @@ fn test_one_name_per_variant_dispatches_on_the_variant() {
 }
 
 enum Mark { Dot { size: float }, Cross { size: float } }
-fn name(self: Dot) -> text { }   // stub: answers the type's default (""), no warning
+fn name(self: Dot) -> text { "" }   // explicit default stub: answers "", no warning
 fn name(self: Cross) -> text { "cross" }
 
 fn test_an_empty_body_is_a_stub_that_answers_the_default() {

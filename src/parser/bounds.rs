@@ -55,7 +55,7 @@ impl Parser {
         for (i, (holder, bound)) in var_bindings.iter().enumerate() {
             let concrete_nr = self.data.type_def_nr(bound);
             let (o, c) =
-                self.infer_associated_for(self.var_bounds(g_nr, *holder, i == 0), concrete_nr);
+                self.infer_associated_for(&self.var_bounds(g_nr, *holder, i == 0), concrete_nr);
             out.extend(o);
             clashes.extend(c);
         }
@@ -66,12 +66,17 @@ impl Parser {
     /// off the implementor `concrete_nr`'s own signatures.
     pub(super) fn infer_associated_for(
         &self,
-        bounds: Vec<u32>,
+        bounds: &[u32],
         concrete_nr: u32,
     ) -> (Vec<(u32, Type)>, Vec<String>) {
         if bounds.is_empty() || concrete_nr == u32::MAX {
             return (Vec::new(), Vec::new());
         }
+        let bounds = self.data.expand_interface_bounds(bounds);
+        let all_children: Vec<u32> = bounds
+            .iter()
+            .flat_map(|&i| self.data.children_of(i))
+            .collect();
         let concrete_type = self.data.def(concrete_nr).returned().clone();
         let mut out: Vec<(u32, Type)> = Vec::new();
         let mut clashes: Vec<String> = Vec::new();
@@ -84,7 +89,7 @@ impl Parser {
                 }
                 let mut found: Option<(Type, String)> = None;
                 let mut clash: Option<(String, String)> = None;
-                for &child_nr in &children {
+                for &child_nr in &all_children {
                     let Some(method) = Self::interface_method_name(&self.data, child_nr) else {
                         continue;
                     };
@@ -742,9 +747,10 @@ impl Parser {
     pub(super) fn var_bounds(&self, g_nr: u32, holder: u32, first: bool) -> Vec<u32> {
         let own = &self.data.definitions[holder as usize].bounds;
         if !own.is_empty() {
-            own.clone()
+            self.data.expand_interface_bounds(own)
         } else if first {
-            self.data.definitions[g_nr as usize].bounds.clone()
+            self.data
+                .expand_interface_bounds(&self.data.definitions[g_nr as usize].bounds)
         } else {
             Vec::new()
         }
@@ -794,7 +800,7 @@ impl Parser {
                 if ok_here {
                     for child in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
                         if self.data.def_type(child) == DefType::Struct
-                            && self.has_unbound_defaulted_companion(iface_nr, child, concrete_nr)
+                            && self.has_unbound_defaulted_companion(&bounds, child, concrete_nr)
                         {
                             let ph_name = self.data.def(child).name();
                             let short = ph_name
@@ -858,7 +864,10 @@ impl Parser {
                 self.shown_type_name(companion_nr)
             };
             let concrete_name = implementor_of(*ph);
-            for bound_nr in self.data.definitions[*ph as usize].bounds.clone() {
+            let ph_bounds = self
+                .data
+                .expand_interface_bounds(&self.data.definitions[*ph as usize].bounds);
+            for bound_nr in ph_bounds {
                 let bound_name = self.data.def(bound_nr).name().to_string();
                 for why in self.satisfaction_failures(bound_nr, companion_nr) {
                     messages.push(format!(
@@ -874,12 +883,16 @@ impl Parser {
     /// `@FR-G-Default` × `@FR-G-Companion` — true when at least one member of `iface_nr` names
     /// associated-type placeholder `ph`, every such member has a default body, and `concrete_nr`
     /// defines no concrete override for any of them (leaving `ph` with nothing to infer from).
-    fn has_unbound_defaulted_companion(&self, iface_nr: u32, ph: u32, concrete_nr: u32) -> bool {
+    fn has_unbound_defaulted_companion(&self, bounds: &[u32], ph: u32, concrete_nr: u32) -> bool {
         let concrete_type = self.data.def(concrete_nr).returned().clone();
         let variant_type = (self.data.def_type(concrete_nr) == DefType::EnumValue)
             .then(|| Type::Reference(concrete_nr, crate::data::Deps::none()));
         let mut any_mentions = false;
-        for child_nr in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
+        let all_children: Vec<u32> = bounds
+            .iter()
+            .flat_map(|&i| self.data.children_of(i))
+            .collect();
+        for child_nr in all_children {
             let Some(method) = Self::interface_method_name(&self.data, child_nr) else {
                 continue;
             };
@@ -945,9 +958,18 @@ impl Parser {
                     continue;
                 }
                 if let Some((_, _, prev_iface)) = seen
-                    .iter()
+                    .iter_mut()
                     .find(|(m, a, prev)| *m == method_suffix && *a == want && *prev != iface_nr)
                 {
+                    // `@FR-G-Iface` — a sub-interface refining a superinterface's default overrides
+                    // it rather than conflicting with it.
+                    if self.data.interface_extends(*prev_iface, iface_nr) {
+                        continue;
+                    }
+                    if self.data.interface_extends(iface_nr, *prev_iface) {
+                        *prev_iface = iface_nr;
+                        continue;
+                    }
                     let b1 = self.data.def(*prev_iface).name();
                     let b2 = self.data.def(iface_nr).name();
                     messages.push(format!(
@@ -1003,7 +1025,10 @@ impl Parser {
                 match t.peel_link() {
                     Type::Reference(d, _)
                         if iface != u32::MAX
-                            && self.data.def(*d).parent == iface
+                            && (self.data.def(*d).parent == iface
+                                || self
+                                    .data
+                                    .interface_extends(iface, self.data.def(*d).parent))
                             && matches!(self.data.def_type(*d), DefType::Struct) =>
                     {
                         if matches!(t.base(), Type::RefVar(_)) {
@@ -1050,7 +1075,8 @@ impl Parser {
         iface != u32::MAX
             && tp.any_node(&mut |t| {
                 matches!(t.base(), Type::Reference(d, _)
-                    if self.data.def(*d).parent == iface
+                    if (self.data.def(*d).parent == iface
+                        || self.data.interface_extends(iface, self.data.def(*d).parent))
                         && matches!(self.data.def_type(*d), DefType::Struct))
             })
     }
@@ -1151,7 +1177,8 @@ impl Parser {
         // "declared by the interface this method belongs to" is a parent comparison.
         let iface = self.data.def(iface_method).parent;
         if iface != u32::MAX
-            && self.data.def(w).parent == iface
+            && (self.data.def(w).parent == iface
+                || self.data.interface_extends(iface, self.data.def(w).parent))
             && matches!(self.data.def_type(w), DefType::Struct)
         {
             return None;

@@ -2864,7 +2864,8 @@ impl Function {
     /// spelling when the spelling names it, and a plain one only when no other binding
     /// has taken its spelling.  In variable order, so the answer is the same on every run.
     pub fn all_names_and_types(&self) -> Vec<(String, Type)> {
-        self.variables
+        let mut out: Vec<(String, Type)> = self
+            .variables
             .iter()
             .enumerate()
             .filter_map(|(i, v)| {
@@ -2877,7 +2878,23 @@ impl Function {
                 };
                 offered.then(|| (spelling.to_string(), v.type_def.clone()))
             })
-            .collect()
+            .collect();
+        let mut aliases: Vec<(u16, String)> = self
+            .names
+            .iter()
+            .filter_map(|(alias, &idx)| {
+                let v = self.variables.get(idx as usize)?;
+                let spelling = v.name.split('#').next().unwrap_or(&v.name);
+                (alias != spelling).then(|| (idx, alias.clone()))
+            })
+            .collect();
+        aliases.sort_unstable();
+        for (idx, alias) in aliases {
+            if !out.iter().any(|(n, _)| n == &alias) {
+                out.push((alias, self.variables[idx as usize].type_def.clone()));
+            }
+        }
+        out
     }
 
     pub fn next_var(&self) -> u16 {

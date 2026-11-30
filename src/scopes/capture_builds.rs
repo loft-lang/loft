@@ -139,7 +139,12 @@ pub(crate) fn capture_adoption_owns_free(
     // the local names and the frame's release stands; suppressed, the local's store leaked
     // (`c: E = V { … }` then a closure reading `c`).
     let copied = matches!(function.tp(v).base(), Type::Enum(_, true, _));
+    let rebound_fn_in_loop = !crate::env_once!(crate::keys::env_set(
+        "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+    )) && matches!(function.tp(v).base(), Type::Function(..))
+        && built_with.rebound_in_loop.contains(&v);
     !built_with.reassigned_after_build.contains(&v)
+        && !rebound_fn_in_loop
         && !copied
         && ((function.is_captured(v) && !captured_only_by_confined(data, function, built_with, v))
             || backs_an_adopted_capture(data, function, built_with, v))
@@ -365,12 +370,31 @@ pub(crate) fn capture_build_backings(
     // Only a body that builds a closure record asks which locals it assigns
     // (`record_adopts_capture`), so only such a body collects them: the set costs every other
     // function nothing (the front end's allocation pins).
+    let fn_closure = if crate::env_once!(crate::keys::env_set(
+        "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+    )) {
+        u32::MAX
+    } else {
+        data.def_nr("OpFnRefClosure")
+    };
     let builds_records = (0..function.next_var()).any(|w| is_record_local(function, w));
-    captures_built_in_a_loop(code, set_dbref, false, &mut out.rebuilt_in_loop);
-    captures_rebound_in_a_loop(code, set_dbref, &mut out.rebound_in_loop);
+    captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
+    captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
-    captures_built_conditionally(code, set_dbref, false, &mut out.built_conditionally);
-    captures_of_displaced_records(function, code, set_dbref, &mut out.built_conditionally);
+    captures_built_conditionally(
+        code,
+        set_dbref,
+        fn_closure,
+        false,
+        &mut out.built_conditionally,
+    );
+    captures_of_displaced_records(
+        function,
+        code,
+        set_dbref,
+        fn_closure,
+        &mut out.built_conditionally,
+    );
     let mut built: HashSet<u16> = HashSet::default();
     // Capture vars already resolved at their enclosing statement, waiting for the walk to
     // reach the build node itself.  See the `Value::Set` arm.
@@ -1024,26 +1048,38 @@ fn backing_chain(function: &Function, start: u16) -> Vec<u16> {
 /// never happens is not a release.  Over-approximating costs a runtime test where a static
 /// suppression would have done; under-approximating strands the store, so a construct this walk
 /// does not recognise must read as CONDITIONAL rather than as straight-line.
+fn capture_arg_var(arg: Option<&Value>, fn_closure: u32) -> Option<u16> {
+    match arg?.unspan() {
+        Value::Var(c) => Some(*c),
+        Value::Call(fc, cargs) if *fc == fn_closure => match cargs.first()?.unspan() {
+            Value::Var(c) => Some(*c),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn captures_built_conditionally(
     node: &Value,
     set_dbref: u32,
+    fn_closure: u32,
     branched: bool,
     out: &mut HashSet<u16>,
 ) {
     if branched
         && let Value::Call(d, args) = node.unspan()
         && *d == set_dbref
-        && let Some(Value::Var(c)) = args.get(2).map(Value::unspan)
+        && let Some(c) = capture_arg_var(args.get(2), fn_closure)
     {
-        out.insert(*c);
+        out.insert(c);
     }
     match node.unspan() {
         // An `if`'s CONDITION is on the straight line; only the two arms are conditional.
         // `match` lowers to nested `If`, so it needs no arm of its own here.
         Value::If(cond, then, alt) => {
-            captures_built_conditionally(cond, set_dbref, branched, out);
-            captures_built_conditionally(then, set_dbref, true, out);
-            captures_built_conditionally(alt, set_dbref, true, out);
+            captures_built_conditionally(cond, set_dbref, fn_closure, branched, out);
+            captures_built_conditionally(then, set_dbref, fn_closure, true, out);
+            captures_built_conditionally(alt, set_dbref, fn_closure, true, out);
         }
         // A statement SEQUENCE is walked in order, because an early `return` earlier in it
         // takes everything after it off the straight line.  `if p { return … } return …;`
@@ -1061,14 +1097,14 @@ fn captures_built_conditionally(
         Value::Block(bl) => {
             let mut br = branched;
             for op in &bl.operators {
-                captures_built_conditionally(op, set_dbref, br, out);
+                captures_built_conditionally(op, set_dbref, fn_closure, br, out);
                 br = br || subtree_has_return(op);
             }
         }
         Value::Insert(ops) => {
             let mut br = branched;
             for op in ops {
-                captures_built_conditionally(op, set_dbref, br, out);
+                captures_built_conditionally(op, set_dbref, fn_closure, br, out);
                 br = br || subtree_has_return(op);
             }
         }
@@ -1076,6 +1112,7 @@ fn captures_built_conditionally(
             captures_built_conditionally(
                 ch,
                 set_dbref,
+                fn_closure,
                 branched || matches!(other, Value::Loop(_)),
                 out,
             );
@@ -1092,12 +1129,13 @@ fn captures_built_conditionally(
 /// made conditional on the record local, is then the one.
 ///
 /// Keyed on the record TYPE a displaced-record local holds, or that two of this frame's builds
-/// share (a capturing overwrite rebuilds in the slot itself, `parser::closures`): a build of
+/// share (a capturing overwrite rebuilds in the field's own slot, `parser::closures`): a build of
 /// another type is never displaced by this frame.
 fn captures_of_displaced_records(
     function: &Function,
     code: &Value,
     set_dbref: u32,
+    fn_closure: u32,
     out: &mut HashSet<u16>,
 ) {
     let record_of = |t: u16| match function.tp(t).base() {
@@ -1131,12 +1169,12 @@ fn captures_of_displaced_records(
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
             && let Some(Value::Var(rec)) = args.first().map(Value::unspan)
-            && let Some(Value::Var(c)) = args.get(2).map(Value::unspan)
+            && let Some(c) = capture_arg_var(args.get(2), fn_closure)
             && *rec < function.count()
             && is_record_local(function, *rec)
             && matches!(function.tp(*rec).base(), Type::Reference(r, _) if displaced.contains(r))
         {
-            out.insert(*c);
+            out.insert(c);
         }
     });
 }
@@ -1157,17 +1195,24 @@ fn subtree_has_return(node: &Value) -> bool {
     found
 }
 
-fn captures_built_in_a_loop(node: &Value, set_dbref: u32, in_loop: bool, out: &mut HashSet<u16>) {
+fn captures_built_in_a_loop(
+    node: &Value,
+    set_dbref: u32,
+    fn_closure: u32,
+    in_loop: bool,
+    out: &mut HashSet<u16>,
+) {
     let inner = in_loop || matches!(node.unspan(), Value::Loop(_));
     if in_loop
         && let Value::Call(d, args) = node.unspan()
         && *d == set_dbref
-        && let Some(Value::Var(c)) = args.get(2).map(Value::unspan)
+        && let Some(c) = capture_arg_var(args.get(2), fn_closure)
     {
-        out.insert(*c);
+        out.insert(c);
     }
-    node.unspan()
-        .for_each_child(&mut |ch| captures_built_in_a_loop(ch, set_dbref, inner, out));
+    node.unspan().for_each_child(&mut |ch| {
+        captures_built_in_a_loop(ch, set_dbref, fn_closure, inner, out);
+    });
 }
 
 /// loft#2352 — the captures built inside a loop whose local, at the loop's end, may name a
@@ -1177,7 +1222,12 @@ fn captures_built_in_a_loop(node: &Value, set_dbref: u32, in_loop: bool, out: &m
 /// only outside the loop, or assigned before an unconditional build on every pass, names at
 /// the end exactly the store the last record holds.  Collected per loop, so an assignment in
 /// one loop and a build in another do not pair.
-pub(super) fn captures_rebound_in_a_loop(node: &Value, set_dbref: u32, out: &mut HashSet<u16>) {
+pub(super) fn captures_rebound_in_a_loop(
+    node: &Value,
+    set_dbref: u32,
+    fn_closure: u32,
+    out: &mut HashSet<u16>,
+) {
     if let Value::Loop(_) = node.unspan() {
         // A loop that builds no closure record re-binds no capture, nor does any loop inside
         // it: answered before the walk collects the loop's assignments (one per function on
@@ -1194,8 +1244,8 @@ pub(super) fn captures_rebound_in_a_loop(node: &Value, set_dbref: u32, out: &mut
             at += 1;
             match n.unspan() {
                 Value::Call(d, args) if *d == set_dbref => {
-                    if let Some(Value::Var(c)) = args.get(2).map(Value::unspan) {
-                        first_build.entry(*c).or_insert(at);
+                    if let Some(c) = capture_arg_var(args.get(2), fn_closure) {
+                        first_build.entry(c).or_insert(at);
                     }
                 }
                 // A build inside the assignment's OWN right-hand side captures the value the
@@ -1205,7 +1255,7 @@ pub(super) fn captures_rebound_in_a_loop(node: &Value, set_dbref: u32, out: &mut
                     rhs.walk(&mut |m| {
                         if let Value::Call(d, args) = m.unspan()
                             && *d == set_dbref
-                            && matches!(args.get(2).map(Value::unspan), Some(Value::Var(c)) if c == v)
+                            && capture_arg_var(args.get(2), fn_closure) == Some(*v)
                         {
                             inside = true;
                         }
@@ -1219,7 +1269,7 @@ pub(super) fn captures_rebound_in_a_loop(node: &Value, set_dbref: u32, out: &mut
         // every build under a `Loop` node as conditional.
         let mut branched: HashSet<u16> = HashSet::default();
         node.unspan().for_each_child(&mut |ch| {
-            captures_built_conditionally(ch, set_dbref, false, &mut branched);
+            captures_built_conditionally(ch, set_dbref, fn_closure, false, &mut branched);
         });
         for (v, i) in sets {
             if let Some(&b) = first_build.get(&v)
@@ -1229,8 +1279,9 @@ pub(super) fn captures_rebound_in_a_loop(node: &Value, set_dbref: u32, out: &mut
             }
         }
     }
-    node.unspan()
-        .for_each_child(&mut |ch| captures_rebound_in_a_loop(ch, set_dbref, out));
+    node.unspan().for_each_child(&mut |ch| {
+        captures_rebound_in_a_loop(ch, set_dbref, fn_closure, out);
+    });
 }
 
 /// Does the build that adopted `v`'s store sit in a branch?

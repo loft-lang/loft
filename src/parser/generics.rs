@@ -133,7 +133,8 @@ impl Parser {
             }
             None => return false,
         };
-        for &iface_nr in bounds {
+        let expanded = self.data.expand_interface_bounds(bounds);
+        for iface_nr in expanded {
             for child_nr in self.data.children_of(iface_nr) {
                 if Self::interface_method_name(&self.data, child_nr).as_deref() != Some(method) {
                     continue;

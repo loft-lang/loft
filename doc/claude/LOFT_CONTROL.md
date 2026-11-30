@@ -668,6 +668,28 @@ for item in shapes {
 }
 ```
 
+**`is not`, multi-variant `|`, and early-exit guard narrowing (`@FR-E-Is`, `@FR-N-Guard`):**
+`is` accepts contextual `not` immediately after `is` (`s is not Circle`) and `|`-separated
+variant alternations (`s is Dot | Pin`, `s is Ball { r } | Orb { r }` when every listed variant
+binds the same field set with compatible types).  When `if s is not V { field } { … }` has no
+`else` and its `then` arm diverges (`return`, `break`, `continue` or `panic`), the captured
+fields stay in scope for the rest of the enclosing block (`let … else` style), and `s` is
+narrowed to `{V₁ … Vₖ}` (silencing `variant-field-unchecked` on fields shared across the proven
+variants):
+
+<!-- from tests/reference/is-check.loft -->
+```loft
+fn round_radius(s: Solid) -> float {
+  if s is Dot | Pin {
+    return 0.0;
+  }
+  if s is not Ball { r } | Orb { r } {
+    return 0.0;
+  }
+  r
+}
+```
+
 **Disambiguation:** `if s is Circle { radius } { body }` — the parser
 uses lookahead to distinguish field capture `{ ident [, ident]* }` from
 an if-body `{ statements }`.  If the `{` is followed by an identifier

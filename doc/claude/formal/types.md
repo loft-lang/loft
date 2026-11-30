@@ -216,7 +216,12 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
   (N-Guard)    a TEST whose failing side cannot continue proves its fact for the rest of the
                block, so a variable `v: τ?` it proves present reads as `τ` there:
                  · `if t { S }` with no `else`, where S cannot fall through (it ends in
-                   `return`, `break`, `continue` or a halt), proves ¬t after it;
+                   `return`, `break`, `continue` or a halt), proves ¬t after it — and when `t` is
+                   `e is not V₁ { f̄ } | … | Vₖ { f̄ }` (operational.md (E-Is)), binds `{ f̄ }`
+                   and narrows `e` to `{V₁ … Vₖ}` for the rest of the block;
+                 · `if v is V₁ | … | Vₖ` (and negated forms on the complementary side) narrows a
+                   struct-enum variable `v` to the proven variant subset `{V₁ … Vₖ}`, silencing
+                   `variant-field-unchecked` on any field declared by every variant in that set;
                  · `assert(t, …)` proves t after it: a failed assert HALTS (operational.md)
                    and `assert` is checked in every build.  (`debug_assert`, which a release
                    would elide, proves nothing.)

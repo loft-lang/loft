@@ -1320,17 +1320,29 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
-        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
-        if !guarded {
-            return recv;
-        }
         let mut discs: Vec<i32> = owning
             .iter()
             .map(|&v| self.variant_disc(enum_d, true, v, ""))
             .collect();
         discs.sort_unstable();
         discs.dedup();
+        if !discs.contains(&0)
+            && self
+                .variant_proven
+                .iter()
+                .rev()
+                .find(|(p, _)| Self::same_projection(p, &recv))
+                .is_some_and(|(_, proven)| {
+                    !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
+                })
+        {
+            return recv;
+        }
+        let guarded = recv.is_place_read(&self.data);
+        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
+        if !guarded {
+            return recv;
+        }
         // A disc of 0 is `variant_disc`'s "could not resolve" answer, not a real struct-enum
         // tag (they are +1-biased). Guarding on it would test against a tag no value carries
         // and turn every access into null, so leave the access unchecked instead.
@@ -1394,17 +1406,23 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => None,
         }
         .or_else(|| {
-            let at = place.unspan();
-            self.variant_proven
+            let proven = self
+                .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| p.unspan() == at)
-                .and_then(|(_, disc)| {
-                    owning
-                        .iter()
-                        .copied()
-                        .find(|v| self.variant_disc(enum_d, true, *v, "") == *disc)
-                })
+                .find(|(p, _)| Self::same_projection(p, place))
+                .map(|(_, proven)| proven.clone())?;
+            let matched: Vec<u32> = owning
+                .iter()
+                .copied()
+                .filter(|v| proven.contains(&self.variant_disc(enum_d, true, *v, "")))
+                .collect();
+            let first = *matched.first()?;
+            let pos0 = self.field_position(first, field);
+            matched
+                .iter()
+                .all(|v| self.field_position(*v, field) == pos0)
+                .then_some(first)
         });
         if let Some(v) = known.filter(|v| owning.contains(v)) {
             let a = self.data.attr(v, field);

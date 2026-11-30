@@ -1824,17 +1824,28 @@ impl Parser {
         // A reassignment inside the body drops the proof at the write (`narrowed_non_null` is
         // retained-against on assignment), which is what keeps the `cur = cur.next` step
         // honest: the proof covers the reads BEFORE the advance, and nothing after it.
-        let narrow_base = self.narrowed_non_null.len();
-        for (v, p) in self.narrowings_from_condition(&cond) {
-            if p {
-                self.narrowed_non_null.push(v);
+        if !self.is_neg_captures.is_empty() {
+            let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
+            self.is_neg_capture_bindings.clear();
+            let pos = self.is_neg_capture_pos.take();
+            if !self.first_pass {
+                let msg = diagnostic_format(
+                    Level::Error,
+                    format_args!(
+                        "`is not … {{ {} }}` field capture is only supported in an `if` statement",
+                        names.join(", ")
+                    ),
+                );
+                if let Some(p) = pos {
+                    self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+                } else {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
             }
         }
-        let proj_narrow = self.projection_narrowing_from_condition(&cond);
-        let proj_base = self.narrowed_non_null_exprs.len();
-        if let Some((ref e, true)) = proj_narrow {
-            self.narrowed_non_null_exprs.push(e.clone());
-        }
+        let while_facts = self.assume_condition(&cond, true);
+        let while_is_aliases = std::mem::take(&mut self.is_capture_aliases);
+        let mut while_is_bindings = std::mem::take(&mut self.is_capture_bindings);
         let not_cond = self.cl("OpNot", &[cond]);
         let break_if = v_if(
             not_cond,
@@ -1847,8 +1858,20 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
-        self.narrowed_non_null.truncate(narrow_base);
-        self.narrowed_non_null_exprs.truncate(proj_base);
+        if !while_is_bindings.is_empty()
+            && let Value::Block(bl) = &mut body
+        {
+            while_is_bindings.append(&mut bl.operators);
+            bl.operators = while_is_bindings;
+        }
+        for (name, old) in &while_is_aliases {
+            if let Some(old_nr) = old {
+                self.vars.set_name(name, *old_nr);
+            } else {
+                self.vars.remove_name(name);
+            }
+        }
+        self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
@@ -12251,6 +12274,8 @@ use a separate collection or add after the loop"
                     self.narrowed_non_null.retain(|&x| x != var_nr);
                     self.divisor_nonzero.retain(|&x| x != var_nr);
                     self.math_sign_proven.retain(|(slot, _)| *slot != var_nr);
+                    self.variant_proven
+                        .retain(|(subj, _)| !ir_mentions_var(subj, var_nr));
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     let lambda = self.last_closure_lambda;

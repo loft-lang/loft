@@ -472,24 +472,55 @@ impl Run<'_> {
 
     /// End the stores the slots `offs` of closure record `k` hold — a fn-ref's drop cascade
     /// (`OpDropFnRef`), named after the fn-ref `name`.  A slot store already ended on every
-    /// path is ended twice.
+    /// path is ended twice.  When `may_skip` is true (`f` may have been nulled by stand-down
+    /// because another live record's slot still holds `k`), the cascade leaves `LIVE` set alongside
+    /// `ENDED` for that surviving record's cascade to finish.
     pub(super) fn end_record_slots(
         &mut self,
         st: &mut State,
         k: SKey,
         offs: &BTreeSet<i32>,
         name: &str,
+        may_skip: bool,
     ) {
-        let held: Vec<SKey> = st
+        let slot_targets = |st: &State, v: &super::Val| -> Vec<SKey> {
+            let ks = Self::stores_of(&v.pts);
+            if ks.len() > 1 && ks.iter().any(|&s| info_of(st, s).has(LIVE)) {
+                ks.into_iter()
+                    .filter(|&s| info_of(st, s).has(LIVE))
+                    .collect()
+            } else {
+                ks
+            }
+        };
+        let mut held: Vec<SKey> = st
             .slots
             .get(&k)
             .map(|m| {
                 m.iter()
                     .filter(|(o, _)| offs.contains(o))
-                    .flat_map(|(_, v)| Self::stores_of(&v.pts))
+                    .flat_map(|(_, v)| slot_targets(st, v))
                     .collect()
             })
             .unwrap_or_default();
+        let mut idx = 0;
+        while idx < held.len() {
+            let sub = held[idx];
+            idx += 1;
+            if let Some(sub_m) = st.slots.get(&sub) {
+                let sub_offs = self.cascade_frees(sub);
+                for (o, v) in sub_m {
+                    if sub_offs.as_ref().is_some_and(|f| !f.contains(o)) {
+                        continue;
+                    }
+                    for grand in slot_targets(st, v) {
+                        if !held.contains(&grand) {
+                            held.push(grand);
+                        }
+                    }
+                }
+            }
+        }
         let label = format!("its cascade({name})");
         for h in held {
             self.sites[h.site as usize].ends.insert(label.clone());
@@ -505,11 +536,15 @@ impl Run<'_> {
                 continue;
             }
             let mut next = info.clone();
-            next.ended.clone_from(&info.live);
-            next.stale = stale_on_end(st, h, &info);
-            next.status = (info.status & !LIVE) | ENDED;
-            next.live.clear();
-            next.alts.clear();
+            if may_skip {
+                next.status = info.status | ENDED;
+            } else {
+                next.ended.clone_from(&info.live);
+                next.stale = stale_on_end(st, h, &info);
+                next.status = (info.status & !LIVE) | ENDED;
+                next.live.clear();
+                next.alts.clear();
+            }
             st.stores.insert(h, next);
         }
     }
@@ -887,9 +922,24 @@ impl Run<'_> {
     }
 
     /// Drop what no later step can observe: a store that cannot be live any more once no
-    /// variable names it.
+    /// variable (or outer closure record's `<fn>__clos` slot) names it.
     pub(super) fn normalize(st: &mut State) {
-        let named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        let mut named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        let mut queue: Vec<SKey> = named.iter().copied().collect();
+        let mut i = 0;
+        while i < queue.len() {
+            let r = queue[i];
+            i += 1;
+            if let Some(m) = st.slots.get(&r) {
+                for v in m.values() {
+                    for k in Self::stores_of(&v.pts) {
+                        if st.slots.contains_key(&k) && named.insert(k) {
+                            queue.push(k);
+                        }
+                    }
+                }
+            }
+        }
         st.stores
             .retain(|k, s| s.status & LIVE != 0 || named.contains(k));
     }
