@@ -5939,8 +5939,8 @@ impl Parser {
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
-                let formats_as_text = matches!(tp.base(), Type::Text(_))
-                    && !matches!(src_base, Type::Text(_));
+                let formats_as_text =
+                    matches!(tp.base(), Type::Text(_)) && !matches!(src_base, Type::Text(_));
                 if !self.first_pass
                     && crate::keys::pln25_dn1_enabled()
                     && src_may_be_null
