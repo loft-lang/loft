@@ -55,7 +55,7 @@ routine is an engine finding, not a cue for a fast-path rewrite
 | Functions, variables | `lower_case` | `my_fn`, `item_count` |
 | Types, structs, enums, variants | `CamelCase` | `Point`, `Color`, `Red` |
 | Constants (file-scope) | `UPPER_CASE` | `PI`, `MAX_SIZE` |
-| Operator definitions | `OpXxx` prefix | `OpAdd`, `OpEqInt` |
+| Operator definitions | `operator <name>` on your own type (`OpXxx` names are the stdlib's) | `operator plus`, `operator compare` |
 
 The parser **rejects** code that violates these rules.  `OpXxx` names are the stdlib's
 operator table only (@C132); to put an operator on your own type write `operator compare` /

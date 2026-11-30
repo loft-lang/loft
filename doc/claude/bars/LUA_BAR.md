@@ -54,7 +54,7 @@ No probe file or harness is committed yet.
 | LD3 JSON asset | interpreter PASS · native FAIL — **loft#1584** | `lvl = Level.parse(src) ?? return;` does not build on native: any `x = <record> ?? return` reads an undeclared variable. The probe's JSON also needs `{{`/`}}` — a loft string is a format string |
 | LD4 defaults | **PASS** both | `advice[omitted-field-zero]` on `boss`, as intended |
 | LE1 tuple destructure | **PASS** both | one-line use site |
-| LF1 operator overloading | **PASS** both | |
+| LF1 operator overloading | **PASS** both (re-measured 2026-11-30) | written with `operator plus` / `operator times`; the `fn OpAdd` spelling no longer backs `+` (@C132) |
 | LF2 default on miss | budget met, no declared form | `colours["enemy"].v ?? "grey"` at the use site, both backends; no declaration-level fallback exists (a decision still to record) |
 | LF3 intercept writes | validation half **PASS** both | the proxy half remains a decision to record |
 | LG1, LG2 | not measured | manual by definition |
@@ -697,8 +697,9 @@ its budget.
 ## Tier F — Metatables
 
 Lua's metatables carry three things games use: operator overloading, `__index` (prototype
-fallback / default on miss), and `__newindex` (intercept writes). Documented state: operator
-methods `OpAdd`/`OpEq`/`OpLt`/`OpIndex` (`25-generics.html`, INTERFACES.md measured table);
+fallback / default on miss), and `__newindex` (intercept writes). Documented state: `operator
+plus` / `compare` / … on a program's own type (`==` is structural for every type, `[…]` is
+built in only; formal/operators.md, INTERFACES.md measured table);
 `computed(expr)` fields and `assert(...)` field constraints (@F12); `OpDrop` (@F115); lazy store
 binding for a collection miss (@F108). No general "intercept field access".
 
@@ -707,8 +708,8 @@ binding for a collection miss (@F108). No general "intercept field access".
 ```
 # bar: pass budget 1
 struct V2 { x: float, y: float }
-fn OpAdd(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
-fn OpMul(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator times(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
 fn main() {
   a = V2 { x: 1.0, y: 2.0 }; b = V2 { x: 3.0, y: 4.0 };
   // use-site begin
@@ -718,7 +719,8 @@ fn main() {
 }
 ```
 
-Measured 2026-09-21: **PASS** both backends.
+Measured 2026-09-21: **PASS** both backends.  Re-measured 2026-11-30 in the `operator` spelling
+above: **PASS** both (`2 3`).
 
 Documented 2026-09-21 (before measuring): PASS (documented). Pinned mainly because `00-vs-python.html` still says loft
 has "no operator overloading" — see doc bugs.

@@ -232,10 +232,9 @@ puts a counted operand of every form into every operand position, on both backen
                 value terminates.  Two operands that are one record are equal — the fast
                 path, never the meaning.  IDENTITY is asked in the source: `&a == &b` /
                 `&a != &b` answer whether both name one record, and `&` on one side only
-                is refused.  A type's own `OpEq` replaces this for that type.  `!=` is the
-                exact complement of `==` for every type, a type's own `OpEq` included,
-                with each operand evaluated once; a type's own `OpNe` replaces the
-                complement.  Against the `null` literal `==` is the presence test, and two
+                is refused.  No type redefines it (operators.md `(Op-Eq)`, @C134).  `!=` is
+                the exact complement of `==` for every type, with each operand evaluated
+                once.  Against the `null` literal `==` is the presence test, and two
                 nullable operands are equal when both are absent.  Two vectors of
                 DIFFERENT element types compare element by element in the same way when
                 each element pair has a `==` without an `as` — the integer widths,

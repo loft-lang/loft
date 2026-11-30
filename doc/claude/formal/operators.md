@@ -110,8 +110,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `Addable`'s `op +` by `operator plus(self: C, other: C) -> C`, `Subtractable`'s
                binary `op -` by `operator minus(…) -> C`, and `Numeric`'s `op *` by `operator
                times(…) -> C`; a monomorph's operator at such a `C` is that one call (`<` read
-               as `a.compare(b) == Less`).  `Numeric` also asks for unary `-`, which a user type
-               cannot define yet, so a user type does not meet `Numeric`.
+               as `a.compare(b) == Less`).  `Numeric` also asks for unary `-`, met by `operator
+               negate(self: C) -> C`, so a user type with `times` and `negate` meets `Numeric`.
 ```
 
 **In words.**  `operator compare(self: Date, other: Date) -> Ordering` makes `<`, `<=`, `>` and

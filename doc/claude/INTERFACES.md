@@ -285,7 +285,7 @@ the result is either `T` or a concrete type (`boolean`).
 interface Addable {
     operator plus(self: Self, other: Self) -> Self
 }
-fn sum_of<T: Addable>(v: vector<T>) -> T {
+fn total_of<T: Addable>(v: vector<T>) -> T {
     result = v[0];
     for item in v[1..] { result = result + item; }
     result
@@ -309,7 +309,7 @@ interface Scalable {
     operator times(self: Self, factor: float) -> Self
 }
 fn scale_all<T: Scalable>(v: vector<T>, factor: float) -> vector<T> {
-    [item * factor for item in v]
+    [for item in v { item * factor }]
 }
 ```
 
@@ -355,7 +355,7 @@ does not type-check when `total: T`. Loft's null-propagation model provides
 a natural solution: **null is the universal zero sentinel for arithmetic**.
 
 ```loft
-fn sum_of<T: Addable>(v: vector<T>) -> T {
+fn total_of<T: Addable>(v: vector<T>) -> T {
     result = v[0];              // null if vector is empty
     for item in v[1..] { result = result + item; }
     result                      // null for empty vector
@@ -368,7 +368,7 @@ executes. The caller receives null, which is consistent with loft's standard
 pattern for "no value" results.
 
 For cases where null-as-zero is not acceptable, take the starting value from the
-caller — `fn sum_of<T: Addable>(v: vector<T>, identity: T) -> T` (Q6 below).  A
+caller — the stdlib's `sum<T: Addable>(v: vector<T>, init: T? = null) -> T` (Q6 below).  A
 `zero()` factory in the interface is refused: a method returning `Self` needs a
 `self: Self` first parameter to name the type (Q4).
 
@@ -386,7 +386,7 @@ interface Negatable {
     operator negate(self: Self) -> Self
 }
 fn negate_all<T: Negatable>(v: vector<T>) -> vector<T> {
-    [-item for item in v]
+    [for item in v { -item }]
 }
 ```
 
@@ -446,7 +446,7 @@ than it gets credit for. Measured on the current tree, not recalled:
 |---|---|---|
 | render in `"{x}"` | **yes** | `operator to_text(self: T) -> text` (formal/operators.md `(Op-Fold)`) |
 | order (`< <= > >=`) | **yes** | `operator compare(self: T, other: T) -> Ordering` (formal/operators.md) |
-| `+ - *` | **yes** | `operator plus` / `minus` / `times`, `a += b` included (formal/operators.md) |
+| `+ - * / %`, unary `-` | **yes** | `operator plus` / `minus` / `times` / `divided_by` / `remainder` / `negate`, the compound forms (`a += b`) included (formal/operators.md) |
 | `x as T` | **yes** | `operator to_<t>(self: S) -> T` — `to_date_time` answers `DateTime` (`(Op-Conv)`) |
 | `==` / `!=` | **yes, structural** | by the fields, for every type at every depth; no type redefines them (@C134) — a comparison of its own is a named method |
 | `for x in <value>` | **yes** | `operator next(self: T) -> τ?` on the type — a struct iterates like a collection |
@@ -740,7 +740,7 @@ its own type variable (`(G-Gen)`).  The symbol spelling `op -` is
 refused in an interface body, naming the `operator` member to write.
 
 **A built-in number provides both arities**, so it satisfies `Numeric + Subtractable`; a
-program's type provides the binary one (`operator minus`) and not yet the unary one.  Asking a
+program's type provides both, with `operator minus` and `operator negate`.  Asking a
 type for a member it does not meet is a compile error naming the interface and what to write
 (*"'Money' does not satisfy interface 'Subtractable': missing `operator minus(self: Money,
 other: Money) -> Money`"*), not a silently dropped operand.
@@ -762,7 +762,7 @@ Every type that `(F-Render)` formats out of the box — scalars, `text`, structs
 
 | Function | Bound | Notes |
 |---|---|---|
-| `sum_of<T: Addable>` | `Addable` | first-element init; null for empty vector |
+| `sum<T: Addable>(v, init: T? = null)` | `Addable` | `init`, else the first element; null for an empty vector with no `init` |
 | `min_of<T: Ordered>` | `Ordered` | first-element init; null for empty vector |
 | `max_of<T: Ordered>` | `Ordered` | first-element init; null for empty vector |
 
@@ -801,9 +801,8 @@ and complicates the `Self` substitution. Restrict `Self` to appear only when
 `"factory methods (Self in return without self parameter) are not yet supported"`
 if `Self` appears in the return type but no `self: Self` first parameter is
 present. This makes the restriction explicit rather than silently producing
-wrong code. The caller-supplied-identity overload
-(`fn sum_of<T: Addable>(v: vector<T>, identity: T) -> T`) is the recommended
-workaround for the empty-collection case (see Q6).
+wrong code. The caller-supplied identity
+(`sum(v, init)`, `default/01_code.loft`) is the answer for the empty-collection case (see Q6).
 
 *Mitigation (phase 2):* Track a separate `Self` substitution for parameterless
 factory methods keyed by the call-site's concrete type. Requires no data-model
@@ -824,16 +823,16 @@ other step.
 initialisation pattern (`result = v[0]; for item in v[1..]`) is loft-idiomatic
 and returns null for empty collections, which is consistent with null
 propagation elsewhere. However, some algorithms need an explicit zero:
-an empty-safe `sum_of` that returns 0 (not null) for an empty vector.
+an empty-safe sum that returns 0 (not null) for an empty vector.
 Two paths exist:
 
 - **Relax Q4** and allow factory methods without `self`: `fn zero() -> Self`.
-  Then `Addable` gains `fn zero() -> Self`, and `sum_of` calls `T.zero()`
+  Then `Addable` gains `fn zero() -> Self`, and a sum calls `T.zero()`
   for its initial value. Requires extending `Self` substitution to cover
   parameterless functions.
-- **Caller-supplied identity**: add an overload
-  `fn sum_of<T: Addable>(v: vector<T>, identity: T) -> T`
-  where the caller passes the zero value. No language change needed.
+- **Caller-supplied identity** — shipped as the stdlib's
+  `sum<T: Addable>(v: vector<T>, init: T? = null) -> T`: the caller passes the zero value.
+  No language change needed.
 
 *Mitigation:* Ship the caller-supplied-identity overload in phase 1 alongside
 I9. Add it next to the first-element form in `default/01_code.loft`. This
