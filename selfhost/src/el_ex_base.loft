@@ -17,6 +17,7 @@ use el_convert;
 use el_definitions;
 use el_trace;
 use binds;
+use types;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -3589,4 +3590,297 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
 // The `value` test of `call_nr`'s `OpEqBool` rule.
 pub fn comparable_value(t: ir::TypeT) -> boolean {
   t is TyInteger || t is TyFloat || t is TySingle || t is TyText || t is TyCharacter || t is TyBoolean || t is TyEnum
+}
+
+// One assignment `Set(var, val)` of a callee's body, as `Parser::callee_buffer_exits` collects
+// them (`assigns`).
+struct BxAssign {
+  var: integer,
+  val: ir::Node,
+}
+
+// `(R-Place)`'s admission result for "the buffer IS the place": the caller's hidden buffer
+// variable `vr` and whether an exit may answer a store the caller never owns (`foreign`).
+pub struct PlaceBuf {
+  pub vr: integer,
+  pub foreign: boolean,
+}
+
+fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel" {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if has_null_ref_sentinel(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::place_buffer_of` (src/parser/expressions.rs): `(R-Place)`'s admission for "the buffer
+// IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
+pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
+  if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
+    return null;
+  }
+  match el_ir::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      if !starts_with(el::def(e, def_nr).name, "n_") || len(args) == 0 {
+        return null;
+      }
+      vr = match el_ir::unspan(args[-1]!) { NdVar { n } => n, _ => -1 };
+      if vr < 0 || !vars.vars[vr].caller_hidden_buf {
+        return null;
+      }
+      foreign = callee_buffer_exits(e, def_nr, []);
+      if foreign == null || has_null_ref_sentinel(e, to) {
+        return null;
+      }
+      base = binds::projection_container_var(e.b, el_ir::unspan(to));
+      if base == null {
+        return null;
+      }
+      for a in args[..-1] {
+        if el_ir::reads_var(a, base!) {
+          return null;
+        }
+      }
+      PlaceBuf { vr: vr, foreign: foreign! }
+    },
+    _ => null
+  }
+}
+
+// `Parser::place_answer_copy` (src/parser/expressions.rs): `(R-Place)`'s foreign-exit clause —
+// the call handed the place, then its answer copied in when the exit taken answered another store.
+pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
+  tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
+  ans = el_vars::create_unique(vars, "__pans", tp);
+  el_vars::set_skip_free(vars, ans, "place_answer_copy");
+  same = el_ir::cl(e, "OpEqRef", [ir::NdVar { n: ans }, ir::NdVar { n: vr }]);
+  clear = el_ir::cl(e, "OpClearVector", [to]);
+  append = el_ir::cl(e, "OpAppendVector", [to, ir::NdVar { n: ans }, elem_tp]);
+  copy = el_ir::v_block([clear, append], ir::TyVoid, "place_copy");
+  [el_ir::v_set(ans, rhs), ir::NdIf { cond: same, t: ir::NdNull, f: copy }]
+}
+
+// `Parser::callee_buffer_exits` (src/parser/expressions.rs): the callee half of "the buffer IS
+// the place".  `null` where the callee may not be placed, `false` where every exit answers its
+// hidden buffer, `true` where some exit answers a store the caller never owns instead (a global
+// constant, a parameter, a field of either), which the call site copies in after the call.
+// `active` holds the callees being asked, so a cycle declines.
+pub fn callee_buffer_exits(e: el::El, d_nr: integer, active: vector<integer>) -> boolean? {
+  if active.contains(d_nr) {
+    return null;
+  }
+  d = el::def(e, d_nr);
+  code = d.code[0] ?? ir::NdNull;
+  if mints_into_argument(e, d, code) {
+    return null;
+  }
+  bi = binds::hidden_return_buffer_attr(d);
+  if bi == null || bi! < 0 || bi! >= len(d.attributes) {
+    return null;
+  }
+  buf = bx_var_named(d, d.attributes[bi!]!.name);
+  if buf < 0 {
+    return null;
+  }
+  ops: vector<ir::Node> = [];
+  match el_ir::unspan(code) {
+    NdBlock { block } => { ops = block[0].operators; },
+    _ => { return null; }
+  }
+  assigns: vector<BxAssign> = [];
+  exits: vector<ir::Node> = [];
+  collect_exits(code, assigns, exits);
+  if len(ops) > 0 && !(el_ir::unspan(ops[-1]!) is NdReturn) {
+    exits += [ops[-1]!];
+  }
+  active += [d_nr];
+  seen: vector<integer> = [];
+  foreign = false;
+  placed = len(exits) > 0;
+  for x in exits {
+    k = exit_kind(e, d, buf, assigns, seen, active, x);
+    if k == null {
+      placed = false;
+      break;
+    }
+    if k! {
+      foreign = true;
+    }
+  }
+  active.remove(len(active) - 1);
+  // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause (`keys::place_foreign_exit_enabled`).
+  if placed && (!foreign || (env_variable("LOFT_NO_PLACE_FOREIGN_EXIT") ?? "0") == "0") { foreign } else { null }
+}
+
+fn mints_into_argument(e: el::El, d: ir::Definition, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpDatabase" && len(args) > 0 {
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: w } => {
+            if w >= 0 && w < len(d.variables.variables) && d.variables.variables[w].argument {
+              wrapper = len(args) > 1 && match el_ir::unspan(args[1]!) {
+                NdInt { n: tp } => tp >= 0 && tp < 65536 && types::is_vector_wrapper(e.b.types, tp),
+                _ => false
+              };
+              if !wrapper {
+                return true;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if mints_into_argument(e, d, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_exits(n: ir::Node, assigns: vector<BxAssign>, exits: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => { assigns += [BxAssign { var: var, val: inner }]; },
+    NdReturn { inner } => { exits += [inner]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_exits(c, assigns, exits);
+  }
+}
+
+fn bx_var_named(d: ir::Definition, name: text) -> integer {
+  for v in d.variables.variables {
+    if v.name == name {
+      return v#index;
+    }
+  }
+  -1
+}
+
+fn exit_kind(e: el::El, d: ir::Definition, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean? {
+  if bx_answers(e, d, buf, assigns, seen, active, v) {
+    return false;
+  }
+  match el_ir::unspan(v) {
+    NdReturn { inner } => exit_kind(e, d, buf, assigns, seen, active, inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { exit_kind(e, d, buf, assigns, seen, active, block[0].operators[-1]!) } else { null },
+    NdInsert { items } => if len(items) > 0 { exit_kind(e, d, buf, assigns, seen, active, items[-1]!) } else { null },
+    NdIf { t, f } => {
+      a = exit_kind(e, d, buf, assigns, seen, active, t);
+      if a == null {
+        return null;
+      }
+      b2 = exit_kind(e, d, buf, assigns, seen, active, f);
+      if b2 == null {
+        return null;
+      }
+      a! || b2!
+    },
+    _ => if bx_foreign(e, d, buf, assigns, seen, v) { true } else { null }
+  }
+}
+
+fn bx_foreign(e: el::El, d: ir::Definition, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: x } => {
+      if x == buf {
+        return false;
+      }
+      if x >= 0 && x < len(d.variables.variables) && d.variables.variables[x].argument {
+        return true;
+      }
+      if seen.contains(x) {
+        return false;
+      }
+      found = false;
+      all = true;
+      seen += [x];
+      for a in assigns {
+        if a.var == x {
+          found = true;
+          if !bx_foreign(e, d, buf, assigns, seen, a.val) {
+            all = false;
+            break;
+          }
+        }
+      }
+      seen.remove(len(seen) - 1);
+      found && all
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpConstRef" {
+        true
+      } else if nm == "OpGetField" {
+        len(args) > 0 && bx_foreign(e, d, buf, assigns, seen, args[0]!)
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
+
+fn bx_answers(e: el::El, d: ir::Definition, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: x } => {
+      if x == buf {
+        return true;
+      }
+      if seen.contains(x) {
+        return false;
+      }
+      found = false;
+      all = true;
+      seen += [x];
+      for a in assigns {
+        if a.var == x {
+          found = true;
+          if !bx_answers(e, d, buf, assigns, seen, active, a.val) {
+            all = false;
+            break;
+          }
+        }
+      }
+      seen.remove(len(seen) - 1);
+      found && all
+    },
+    NdReturn { inner } => bx_answers(e, d, buf, assigns, seen, active, inner),
+    NdBlock { block } => len(block[0].operators) > 0 && bx_answers(e, d, buf, assigns, seen, active, block[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && bx_answers(e, d, buf, assigns, seen, active, items[-1]!),
+    NdIf { t, f } => bx_answers(e, d, buf, assigns, seen, active, t) && bx_answers(e, d, buf, assigns, seen, active, f),
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" {
+        len(args) > 1 && bx_is_zero(args[1]!) && bx_answers(e, d, buf, assigns, seen, active, args[0]!)
+      } else if nm.starts_with("n_") {
+        len(args) > 0 && bx_answers(e, d, buf, assigns, seen, active, args[-1]!) && callee_buffer_exits(e, def_nr, active) == false
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
+
+fn bx_is_zero(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdInt { n: x } => x == 0,
+    _ => false
+  }
 }

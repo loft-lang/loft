@@ -360,7 +360,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       tl = if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull };
       // (A tail `if` whose arms both leave — a bind that never arrived, `(C-Never)` — joins
       // nothing.)
-      joins = (tl is NdIf && !diverges(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match", _ => false };
+      joins = (tl is NdIf && !diverges(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
       late_match = tl is NdIf && if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
       if !e.first_pass && joins && !late_match && el_types::base(b.tp) is TyText && len(el_types::deps(el_types::base(b.tp))) > 0 {
         el::refuse(e, "a text `if` or vector match at a text function's tail, answered through an accumulator");

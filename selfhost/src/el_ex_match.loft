@@ -1716,11 +1716,6 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if e.first_pass {
     return m;
   }
-  // (A text answer is delivered through an accumulator around the whole match: not carried.)
-  if el_types::base(m.tp) is TyText {
-    el::refuse(e, "a match over an iterator answering a text");
-    return void;
-  }
   ex(el_ir::v_block(setup + [m.code], m.tp, "stream match"), m.tp)
 }
 
@@ -2410,6 +2405,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           return null;
         }
         cond = both(cond, va!.cond ?? ir::NdBoolean { b: true });
+        if va!.fcond != null {
+          cond = both(cond, va!.fcond!);
+        }
         binds += va!.binds;
       } else if sn != "_" {
         bv = pattern_bind(vars, sn, named_t, names);
@@ -2904,6 +2902,9 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         return null;
       }
       cond = el_ir::v_if(cond, va!.cond ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
+      if va!.fcond != null {
+        cond = el_ir::v_if(cond, va!.fcond!, ir::NdBoolean { b: false });
+      }
       // (A pattern element's bindings come ahead of the plain names, as a single alternation's
       // do: `[a, Pickup { store }, c]` binds `store` first.)
       alt_binds += va!.binds;
@@ -2967,6 +2968,9 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         return null;
       }
       cond = el_ir::v_if(cond, va!.cond ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
+      if va!.fcond != null {
+        cond = el_ir::v_if(cond, va!.fcond!, ir::NdBoolean { b: false });
+      }
       alt_binds += va!.binds;
     } else if (tail_blit[t#index] ?? -1) >= 0 {
       tbx = el_ex_assign::expression(e, vars, tail_blit[t#index] ?? 0);

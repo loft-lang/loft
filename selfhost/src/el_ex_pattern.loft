@@ -156,12 +156,18 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         if va!.cond != null {
           head_conds += [va!.cond!];
         }
+        if va!.fcond != null {
+          head_conds += [va!.fcond!];
+        }
         binds += va!.binds;
       } else {
         // A tail element is read as a one-variant alternation (`parse_slice_alternation_element`):
         // its test joins the group's fit, and each capture reads under it, null where it fails.
         if va!.cond != null {
           tail_conds += [va!.cond!];
+        }
+        if va!.fcond != null {
+          tail_conds += [va!.fcond!];
         }
         for bd in va!.binds {
           match bd {
@@ -581,6 +587,9 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       if va!.cond != null {
         head_conds += [va!.cond!];
       }
+      if va!.fcond != null {
+        head_conds += [va!.fcond!];
+      }
       binds += va!.binds;
     } else {
       el::refuse(e, "a slice element before a repetition of this form: {syn_kind(e, h)}");
@@ -696,6 +705,9 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       }
       if va!.cond != null {
         tail_conds += [va!.cond!];
+      }
+      if va!.fcond != null {
+        tail_conds += [va!.fcond!];
       }
       binds += va!.binds;
     } else {
@@ -2280,6 +2292,7 @@ pub fn vector_of(e: el::El, t: ir::TypeT) {
     TyCharacter => el::def(e, el::source_nr(e, 0, "character")).known_type,
     TyText { dep: _ } => el::def(e, el::source_nr(e, 0, "text")).known_type,
     TyReference { n } => el::def(e, n).known_type,
+    TyEnum { n, is_ref } => if is_ref { el::def(e, n).known_type } else { -1 },
     // A narrow integer (`i32`, `u8`) registers its content row and vector row here, on the first
     // pass (`Data::vector_element_type`'s `narrow_vector_content`); a plain integer's are the
     // library's already.

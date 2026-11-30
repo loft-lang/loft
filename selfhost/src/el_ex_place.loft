@@ -1912,39 +1912,25 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
       tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
       return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, x.code, rt]), clear, el_ir::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp }, rt])] }, ir::TyVoid);
     },
-    NdCall { def_nr, args } => {
-      // `place_buffer_of`: a call handed a hidden buffer whose other arguments leave the record
-      // alone could be delivered straight into the field — not carried yet.
-      if len(args) > 0 {
-        match el_ir::unspan(args[-1]) {
-          NdVar { n: bv } => {
-            if starts_with(el_vars::name_of(vars, bv), "__ref_") {
-              reads_base = false;
-              for a in args[..-1] {
-                if el_ir::reads_var(a, base) {
-                  reads_base = true;
-                }
-              }
-              if !reads_base {
-                // `place_buffer_of`: the field is emptied, the call's buffer pointed at it (nulled
-                // just before the statement, `mark_inline_ref`), and the call fills it in place.
-                el_vars::mark_inline(vars, bv, "buffer_is_the_place");
-                // (The buffer names the field, which the record owns: never freed itself.)
-                el_vars::set_skip_free(vars, bv, "buffer_is_the_place");
-                return ex(ir::NdInsert { items: [clear, el_ir::v_set(bv, place), x.code] }, ir::TyVoid);
-              }
-            }
-          },
-          _ => {}
-        }
+    NdCall { def_nr } => {
+      pb = place_buffer_of(e, vars, place, x.code);
+      if pb != null {
+        el_vars::mark_inline(vars, pb!.vr, "buffer_is_the_place");
+        el_vars::set_skip_free(vars, pb!.vr, "buffer_is_the_place");
+        tail = if pb!.foreign { place_answer_copy(e, vars, place, x.code, pb!.vr, rt) } else { [x.code] };
+        return ex(ir::NdInsert { items: [clear, el_ir::v_set(pb!.vr, place)] + tail }, ir::TyVoid);
       }
       tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
+      proj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0 || (own::is_projection_op(e.b, def_nr) && env_variable("LOFT_NO_UNTYPED_PROJECTION_COPY") == null);
       fill: vector<ir::Node> = [];
-      if len(el_types::deps(x.tp)) > 0 {
+      if proj {
         fill = [el_ir::v_set(tmp, ir::NdNull), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, x.code, rt])];
       } else {
-        el::refuse(e, "a vector field bound from a call that answers its own vector");
-        return ex(ir::NdNull, ir::TyVoid);
+        cdef = el::def(e, def_nr);
+        if len(cdef.attributes) > 0 && cdef.attributes[-1]!.hidden {
+          el_vars::set_skip_free(vars, tmp, "borrows_its_storage");
+        }
+        fill = [el_ir::v_set(tmp, x.code)];
       }
       return ex(ir::NdInsert { items: fill + [clear, el_ir::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp }, rt])] }, ir::TyVoid);
     },

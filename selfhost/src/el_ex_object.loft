@@ -102,9 +102,14 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     vars.allocs += [v];
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
-    el_ex_pattern::vector_of(e, el_types::adopted(e, inner));
+    ain = el_types::adopted(e, inner);
+    avin = if el_ex_deliver::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
+    el_ex_pattern::vector_of(e, avin);
   }
-  ird = struct_ref(e, el_types::adopted(e, inner));
+  ird = match el_types::adopted(e, inner) {
+    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
+    _ => -1
+  };
   rep_n = -1;
   if len(items) > 0 {
     match e.p.nodes[items[-1]!] {
@@ -169,7 +174,11 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // `new_record` for a literal item of a record element: the element made in the field's
     // vector, the literal's fields written into it, the element finished.
     el_ex_place::unqualify_literal(e, it);
-    if ird >= 0 && e.p.nodes[it] is SStructLit && struct_literal_def(e, it) == ird {
+    lit_d = match e.p.nodes[it] {
+      SStructLit { name: ln, member: lm, base: lb } => if lb == null { el::qualified_def(e, ln, lm) } else { -1 },
+      _ => -1
+    };
+    if ird >= 0 && e.p.nodes[it] is SStructLit && lit_d == ird {
       fs: vector<integer> = [];
       match e.p.nodes[it] {
         SStructLit { name: qn, member, fields: lf, base } => {
@@ -310,7 +319,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
       out += [el_ex_pattern::elem_write(e, inner, at, x.code)];
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
-    } else if ird >= 0 && el::def(e, ird).def_type == el::DT_STRUCT {
+    } else if ird >= 0 && (el::def(e, ird).def_type == el::DT_STRUCT || el::def(e, ird).def_type == el::DT_ENUM_VALUE) {
       // `new_record` for a record item that is no literal: the element made in the field's
       // vector, filled as a vector literal's record item is (`record_item_copy`), finished.
       el_vars::set_var_type(vars, elm, ir::TyReference { n: ird, dep: el_types::deps(el_vars::tp(vars, elm)) });
@@ -381,7 +390,8 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   // A keyed field's items are made with the element's vector type as their known type
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
   if keyed && !e.first_pass && len(items) > 0 {
-    el_ex_pattern::vector_of(e, inner);
+    vin = if el_ex_deliver::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
+    el_ex_pattern::vector_of(e, vin);
   }
   out
 }
