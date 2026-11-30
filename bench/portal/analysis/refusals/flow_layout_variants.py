@@ -1,6 +1,10 @@
 # Make priced variants of the emitted unit by script.  Usage: variants.py base.c out.c V1,V3,...
 import sys, re
-src = open(sys.argv[1]).read()
+USAGE = "flow_layout_variants.py <unit.c> <out.c> <V1,V3,...> — write a priced variant of an emitted C unit (bench/portal/analysis/refusals.md)"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(USAGE)
+    sys.exit(0)
+src = open(sys.argv[1], encoding="utf-8").read()
 want = set(sys.argv[3].split(','))
 
 def fn_span(text, header_prefix):
@@ -127,4 +131,4 @@ if 'V7' in want:
         return rep(b, 'v18_hruns = n_slice_runs__tr0r(cx, v0_d, t5, t6);', 'v18_hruns = n_slice_runs__tr0r_nt(cx, v0_d, t5, t6);', 1)
     edit_fn('static loft_ref n_place_line__fr(', g)
 
-open(sys.argv[2], 'w').write(src)
+open(sys.argv[2], 'w', encoding="utf-8").write(src)

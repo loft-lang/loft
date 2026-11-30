@@ -1,6 +1,10 @@
 import re, sys
+USAGE = "mk_sum.py <unit.c> <out.c> <variant> — write a priced variant of an emitted C unit (bench/portal/analysis/refusals.md)"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(USAGE)
+    sys.exit(0)
 src, out, variant = sys.argv[1], sys.argv[2], sys.argv[3]
-t = open(src).read()
+t = open(src, encoding="utf-8").read()
 start = t.index("        uint64_t hs[8] = { 0 }, ss[8] = { 0 };")
 end = t.index("        if (high != 0) break;", start)
 bodies = {
@@ -87,4 +91,4 @@ if variant == "v0b":
     assert seg.count("LOFT_SUM_BOUND;") == 2
 else:
     seg = bodies[variant]
-open(out, "w").write(t[:start] + seg + t[end:])
+open(out, "w", encoding="utf-8").write(t[:start] + seg + t[end:])

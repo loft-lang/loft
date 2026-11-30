@@ -2,7 +2,11 @@
 # read and write their reference fields (prev/next/head/tail) through one address each, taken at
 # entry; the tombstone test on a read and the referenced mark on a write are kept.
 import re, sys
-t = open(sys.argv[1]).read()
+USAGE = "mk_refaddr.py <unit.c> <out.c> — write a priced variant of an emitted C unit (bench/portal/analysis/refusals.md)"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(USAGE)
+    sys.exit(0)
+t = open(sys.argv[1], encoding="utf-8").read()
 helpers = r'''
 LOFT_HOT_INLINE loft_ref loft_pa_dbref(loft_cx *cx, const uint8_t *p, uint32_t off) {
     if (!p) return loft_ref_null(cx);
@@ -36,4 +40,4 @@ for name in ("static void n_unlink__fr(loft_cx *cx, loft_ref v0_c__in, loft_ref 
     t = t[:s] + b + t[e:]
 s = t.index("static void n_unlink__fr(loft_cx *cx, loft_ref v0_c__in, loft_ref v1_n__in) {")
 t = t[:s] + helpers + t[s:]
-open(sys.argv[2], "w").write(t)
+open(sys.argv[2], "w", encoding="utf-8").write(t)

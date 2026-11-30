@@ -1,6 +1,10 @@
 import re,sys
+USAGE = "slope_mkvar.py <unit.c> <out.c> <mode> — write a priced variant of an emitted C unit (bench/portal/analysis/refusals.md)"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(USAGE)
+    sys.exit(0)
 src,out,mode=sys.argv[1],sys.argv[2],sys.argv[3]   # mode: A (walk), B (walk+element)
-L=open(src).read().split('\n')
+L=open(src, encoding="utf-8").read().split('\n')
 starts=[i for i,l in enumerate(L) if re.match(r'^static \S+ n_map_(get|set)_hex\w*__fr\(loft_cx \*cx.*\{$',l)]
 nchg=0
 for s in reversed(starts):
@@ -35,5 +39,5 @@ for s in reversed(starts):
     b=txt.split('\n'); b.insert(1,decl)
     L[s:e+1]=b; nchg+=1
     starts=[x+len(b)-len(body) if x>s else x for x in starts]
-open(out,'w').write('\n'.join(L))
+open(out,'w', encoding="utf-8").write('\n'.join(L))
 print('changed',nchg)
