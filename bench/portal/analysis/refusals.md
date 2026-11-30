@@ -39,6 +39,7 @@ admitting owned call-bind destinations) did.
 | `arguments/parse` | 2.72 | parked work texts never used | −3.2 % | codegen leftover, no rule |
 | `hex_roof/roof_match` | 2.66 | `loft_vh_lim`'s bound check; the null test in `loft_i2f` | −5.0 %, −5.7 % | runtime and parameter proof, no rule |
 | `drawing/fill_circle` | 2.29 | the span fill called out of line so gcc vectorises it | −30.0 % | runtime (`loft_fill4`), no rule |
+| `zttext/flow_layout_full` | 2.89 | a parked work text not moved into its local (`R-BufferReturn/bind`); the argument copy of an arena text kept; `(R-RecPtr)`'s parameter clause after the buffer's mint | −9.3 %, −5.0 %, −2.2 % (−16.5 % together) | two no-rule codegen sites and one refusal |
 | `23_lru/lru_mixed` | 2.98 | `(R-RecPtr)` "the remainder may grow a store" (all three sites) | −0.08 % | **a refusal that does not matter** |
 | `17_consumer_moros_dryopea/map_json` | 2.35 | the C runtime's JSON reader (84 %) | — | runtime (`src/c/loft_json.h`), no rule |
 
@@ -159,6 +160,41 @@ No refusal: the emitted loft code is 0.22 % of the routine.  `loft_record_from_t
 84 % (`jl_token` 17 %, `pr_struct` 10 %, `jp_validate` 8.5 %, `jl_quoted` 6.8 % — every
 string is scanned twice, by `jp_validate` and by `jl_quoted`); the formatter (`loft_show*`)
 is 16 %.  The levers are in `src/c/loft_json.h`.
+
+## `zttext/flow_layout_full` — the refusals sit on code that does not run
+
+80.79 M instructions per op.  `layout_tokens_from` 86.6 % inclusive; `place_line` 49.1 %
+(13.5 % self); `slice_runs__tr0r__in`, the `(R-Transient)` twin, 43.9 % (28.1 % self, 7.8 %
+inlined store reads), about 86 k calls per op at ≈ 410 instructions each; `next_line` 31.6 %;
+`seg` 13.4 %; `loft_push_code_slow` 8.1 %; `default_style_in` 5.4 %.  The variants are made
+by [`refusals/flow_layout_variants.py`](refusals/flow_layout_variants.py); hashes
+`eb888d85` / `ed7dd83a` unchanged in each.
+
+- **The census's zttext counts do not matter here.**  `(R-LoopRecord)` "a heap-owning type"
+  and `(R-RecPtr)` at `_elm_1` are refused in the plain `slice_runs`, which is not emitted:
+  the twin runs instead (`(R-RecPtr)`'s `p` re-read in the twin: −0.14 %).  `(R-Reuse)` and
+  `(R-ExitVector)` in `place_line`, `next_line` and `slice_runs` are refused on unused
+  parameters and on `?` fallback records made only when an element is null.  `seg`'s
+  `(R-LoopRecord)` and `(R-View)` refusals: its time is the character scan, whose header is
+  already held.
+- **`(R-RecPtr)` "no fusable field read or write"** at `tok` in `next_line`: −0.64 %.
+- **`(R-RecPtr)` "the remainder rebinds the view"** at `default_style_in`'s `__retbuf`: four
+  field writes, each resolving the store; the "rebind" is the buffer's own conditional mint,
+  after which the reference is fixed.  **−2.2 %**.  The parameter clause should start its
+  remainder after that mint (`src/opt/hoist.rs:2492`); 21 sites carry the reason.
+- **Not a refusal — a parked work text moved away, −9.3 %.**  `(R-BufferReturn)`'s bind
+  clause (`src/c/body.rs:7846`) moves the work text of `s = buf_slice_text(…)` into `s`.
+  That empties the buffer `(R-WorkPark)` keeps between calls, so every pass claims fresh
+  memory (520 k `loft_push_code_slow` calls) and frees `s`.  Spelling the call inline in the
+  `Run` literal already makes the compiler emit the borrowing form (−8.2 %).  The change: a
+  local read only as a text before the next call at the site reads the buffer instead of
+  taking it.  5 such moves in zttext's unit, 4 across the 23 in-repo bench units.
+- **Not a refusal — an argument copy kept, −5.0 %.**  The `@FR-F-ParamText` copy in
+  `measure(r.str, resolve(r.style))` stays because `writes_store` answers yes for any call
+  through a function value (`src/opt/arg_copy.rs`).  `r.str` is a transient arena text that
+  no store growth moves.  Found in zttext only.
+- `place_line`'s height loop builds run texts it never reads: −10 % (the old F1 lever;
+  `(R-StreamWalk)`, which covered it, went with the rustc writer).
 
 ## `hex_shape/parts_fill` — `(R-RecPtr)` misses the `!` discharge
 
@@ -289,11 +325,6 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 - The levers are outside the rules: reuse a freed record of the same size on
   remove-then-insert (18 %), the table path (19 %), the digest (16 %).  `table-handle.md`
   prices the table path.
-
-## Still to price
-
-- `zttext/flow_layout_full` (2.89×): zttext's `(R-Reuse)` 114, `(R-LoopRecord)` 41,
-  `(R-View)` 31 refusals.
 
 ## Order
 
