@@ -6091,7 +6091,7 @@ fn an_unknown_loop_attribute_is_named_as_written() {
 #[test]
 fn an_operator_called_by_name_is_refused_naming_the_form() {
     code!("value struct Du { ms: integer }\noperator plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }\nfn test() { a = Du { ms: 1 }; assert(a.plus(a).ms == 2, \"p\"); }")
-        .error("`plus` is an `operator` definition and is not called by name — write `a + b` at an_operator_called_by_name_is_refused_naming_the_form:3:43");
+        .error("`plus` is an `operator` definition and is not called by name — write `a + b` at an_operator_called_by_name_is_refused_naming_the_form:3:45");
 }
 
 #[test]
@@ -6127,7 +6127,15 @@ fn a_plain_to_text_does_not_drive_formatting() {
 #[test]
 fn operator_next_of_the_wrong_shape() {
     code!("struct C { n: integer }\noperator next(self: C, k: integer) -> integer? { if self.n > k { null } else { 1 } }\nfn test() { }")
-        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done at operator_next_of_the_wrong_shape:2:49");
+        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_of_the_wrong_shape:2:49");
+}
+
+/// `@FR-Op-Shape` — `next` answers the item and null when the walk is done, so a non-null answer
+/// is refused: a `for` over `-> boolean` never ended.
+#[test]
+fn operator_next_answering_a_non_null_value_is_refused() {
+    code!("struct C { n: integer }\noperator next(self: C) -> boolean { self.n += 1; self.n < 3 }\nfn test() { }")
+        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_answering_a_non_null_value_is_refused:2:36");
 }
 
 #[test]

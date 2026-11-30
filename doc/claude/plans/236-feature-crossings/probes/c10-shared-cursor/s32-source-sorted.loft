@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Every iterable source.
+// MEASURED (debug build, after the #fields fix): a:0 b:1
+struct E { k: text }
+fn main() { h: sorted<E[k]> = [E { k: "b" }, E { k: "a" }]; s = ""; for e in h { s += " {e.k}:{e#count}"; } println(s.trim()); }
