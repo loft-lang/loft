@@ -898,6 +898,15 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         ] } };
         prefix += [ir::NdIf { cond: live, t: give_back, f: ir::NdNull }];
       }
+      if s.pending_fkeep >= 0 && env_variable("LOFT_NO_FKEEP_REBUILD_DETACH") == null {
+        fk = s.pending_fkeep;
+        fk_clos = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: fk }] };
+        prefix += [ir::NdIf {
+          cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [fk_clos, ir::NdVar { n: rec }] },
+          t: ir::NdNull,
+          f: scope_fn::v_set(fk, ir::NdNull)
+        }];
+      }
       rhook = scope_drops::drop_hook(s, b, f, rec);
       if rhook != null {
         prefix += [rhook!];
@@ -2137,7 +2146,7 @@ fn tail_walk(n: ir::Node, out: vector<integer>) {
 // (`publishes_through_ref`), which the record and vector legs below carry.
 fn heap_link(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
-    TyRefVar { inner } => scope_fn::is_record(inner) || scope_fn::base(inner) is TyVector,
+    TyRefVar { inner } => scope_fn::is_record(inner) || (scope_fn::base(inner) is TyVector) || (scope_fn::base(inner) is TyFunction) || scope_fn::is_keyed(inner) || (scope_fn::base(inner) is TyIterator) || (scope_fn::base(inner) is TyTuple),
     _ => false
   }
 }

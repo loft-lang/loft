@@ -218,6 +218,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   // the sources of a join return that own nothing.
   join_backings: vector<integer> = [];
   view_sources: vector<integer> = [];
+  rebound_sources: vector<integer> = [];
   if is_return {
     collect_return_sources(s, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
@@ -305,8 +306,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     }
     if is_return && to_scope == 1 {
       for v in 0..scope_fn::count(f) {
-        if scope_fn::rebind_orig(f, v) >= 0 && scope_fn::is_argument(f, v) && (v == ret_var || scope_fn::has(sources, v)) {
-          scope_scan::refuse(s, "free_vars: a rebound parameter returned (rebind_params)");
+        orig = scope_fn::rebind_orig(f, v);
+        if orig >= 0 && scope_fn::is_argument(f, v) && (v == ret_var || scope_fn::has(sources, v)) {
+          rebound_sources += [v * 65536 + orig];
         }
       }
     }
@@ -335,7 +337,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   expr_is_terminal = expr_ends_in_return(expr);
   // A null-arm or joined record return: hoist the value to `__ret_N`, run the sweep's frees
   // against it, then free each join source unless it is the value returned.
-  if is_return && !expr_is_terminal && (len(null_arm) > 0 || view_guarded) {
+  if is_return && !expr_is_terminal && (len(null_arm) > 0 || len(rebound_sources) > 0 || view_guarded) {
     s.ret_temp_counter += 1;
     tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
     scope_scan::set_scope_of(s, tmp, s.scope);
@@ -370,6 +372,17 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       result += [ir::NdIf {
         cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] },
         t: scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, src, w)),
+        f: ir::NdNull
+      }];
+    }
+    // A rebound parameter's own store (distinct from the one the caller handed) is released
+    // unless it is the value returned.
+    for rs in rebound_sources {
+      param = rs / 65536;
+      orig = rs % 65536;
+      result += [ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: param }, ir::NdVar { n: orig }] },
+        t: ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: param }, ir::NdVar { n: tmp }] },
         f: ir::NdNull
       }];
     }

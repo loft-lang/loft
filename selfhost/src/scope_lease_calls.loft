@@ -1,0 +1,802 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-H-Copy-Lease` (`src/use_analysis.rs::lease_calls` and the `written_verdict` half
+// of `src/lease.rs` it reads): every copy of a type whose droppables declare `OpCopy` (or a type
+// with `OpCopy` and no droppable, loft#2442) runs its copy cascade on the new structure.
+
+use ir;
+use own;
+use scope_fn;
+use scope_scan;
+use scope_handoff;
+use opt_names;
+use opt_lease;
+use opt_vr_leaves;
+use ir_pass_tree;
+
+const COPY_TP_MASK = 16383;
+
+// Placement kinds (`lease::Placement`): 0 Structure / BlockResult, 1 Return, 2 ReadThrough.
+const PL_STRUCTURE = 0;
+const PL_RETURN = 1;
+const PL_READ_THROUGH = 2;
+
+// Lease verdicts (`lease::Lease`): 0 Move, 1 Refuse.
+const LEASE_MOVE = 0;
+const LEASE_REFUSE = 1;
+
+// Leaf kinds (`lease::Leaf`): 0 Var, 1 Member, 2 Link, 3 Fresh.
+struct Leaf {
+  kind: integer,
+  v: integer
+}
+
+struct ViewRes {
+  root: integer,
+  through_member: boolean
+}
+
+struct Frame {
+  f: ir::Function,
+  create_stack: integer,
+  buffers: vector<integer>,
+  caller_records: vector<integer>,
+  assign_v: vector<integer>,
+  assign_leaves: vector<vector<Leaf>>
+}
+
+struct Census {
+  d_nr: integer,
+  fr: Frame,
+  copy_d: integer,
+  op_append: integer,
+  op_len_vec: integer,
+  whole_tuple: integer,
+  placement: integer,
+  sites_node: vector<ir::Node>,
+  sites_call: vector<ir::Node>
+}
+
+// port: use_analysis.rs fn lease_calls
+pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
+  has_any = false;
+  for d in b.data.definitions {
+    if d.def_type == 1 && d.name.ends_with("_OpCopy") {
+      has_any = true;
+    }
+  }
+  if !has_any {
+    return;
+  }
+  copy_d = scope_fn::def_nr(b, "OpCopyRecord");
+  op_append = scope_fn::def_nr(b, "OpAppendVector");
+  op_len_vec = scope_fn::def_nr(b, "OpLengthVector");
+  create_stack = scope_fn::def_nr(b, "OpCreateStack");
+  for d in b.data.definitions {
+    d_nr = d#index;
+    if d_nr < from || !(settled[d_nr] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+      continue;
+    }
+    code = d.code[0]!;
+    fr = new_frame(b, d, code, create_stack);
+    cx = Census {
+      d_nr: d_nr,
+      fr: fr,
+      copy_d: copy_d,
+      op_append: op_append,
+      op_len_vec: op_len_vec,
+      whole_tuple: -1,
+      placement: PL_STRUCTURE,
+      sites_node: [],
+      sites_call: []
+    };
+    scan_census(b, cx, code);
+    if len(cx.sites_node) == 0 {
+      continue;
+    }
+    b.data.definitions[d_nr].code = [insert_lease_calls(code, cx.sites_node, cx.sites_call)];
+  }
+}
+
+// port: lease.rs fn copy_observed
+fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  opt_vr_leaves::owns_droppable(b, t) || opt_lease::copy_reach(b, t).leases
+}
+
+// port: lease.rs fn copy_cascade_nr
+fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return opt_names::NONE;
+  }
+  def = b.data.definitions[type_def]!;
+  spelling = def.name;
+  if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent < len(b.data.definitions) {
+    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpCopyAll");
+  if nr != opt_names::NONE {
+    return nr;
+  }
+  opt_lease::copy_hook_nr(b, type_def)
+}
+
+// port: lease.rs fn copy_tail_nr + data.rs fn collection_def_nr
+fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
+  want = scope_fn::without_deps(elem);
+  for d in b.data.definitions {
+    if d.def_type == 6 {
+      match d.returned[0] ?? ir::TyVoid {
+        TyVector { inner } => if scope_fn::without_deps(inner) == want {
+          return opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_OpCopyTail");
+        },
+        _ => {}
+      }
+    }
+  }
+  opt_names::NONE
+}
+
+// port: lease.rs impl Frame::new
+fn new_frame(b: ir::Bundle, def: ir::Definition, code: ir::Node, create_stack: integer) -> Frame {
+  f = def.variables;
+  buffers: vector<integer> = [];
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_argument(f, v) {
+      nm = scope_fn::name(f, v);
+      for a in def.attributes {
+        if a.hidden && a.name == nm {
+          scope_scan::set_add(buffers, v);
+        }
+      }
+    }
+  }
+  assign_v: vector<integer> = [];
+  assign_leaves: vector<vector<Leaf>> = [];
+  collect_assignments(b, create_stack, code, assign_v, assign_leaves);
+  Frame {
+    f: f,
+    create_stack: create_stack,
+    buffers: buffers,
+    caller_records: scope_handoff::caller_record_locals(b, code, f),
+    assign_v: assign_v,
+    assign_leaves: assign_leaves
+  }
+}
+
+fn collect_assignments(b: ir::Bundle, create_stack: integer, n: ir::Node, assign_v: vector<integer>, assign_leaves: vector<vector<Leaf>>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: v, inner } => {
+      assign_v += [v];
+      assign_leaves += [leaves(b, create_stack, inner)];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_assignments(b, create_stack, c, assign_v, assign_leaves);
+  }
+}
+
+fn projection_root(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdTupleGet { var } => var,
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || !b.data.definitions[def_nr]!.name.starts_with("OpGet") {
+        return -1;
+      }
+      place_root(b, args[0]!)
+    },
+    _ => -1
+  }
+}
+
+fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    _ => projection_root(b, n)
+  }
+}
+
+fn source_leaves(src: ir::Node, out: vector<ir::Node>) {
+  u = scope_fn::unspan(src);
+  match u {
+    NdIf { t, f } => {
+      source_leaves(t, out);
+      source_leaves(f, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        source_leaves(ops[len(ops) - 1]!, out);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        source_leaves(items[len(items) - 1]!, out);
+      }
+    },
+    _ => { out += [u]; }
+  }
+}
+
+fn leaves(b: ir::Bundle, create_stack: integer, src: ir::Node) -> vector<Leaf> {
+  raw: vector<ir::Node> = [];
+  source_leaves(src, raw);
+  out: vector<Leaf> = [];
+  for l in raw {
+    root = projection_root(b, l);
+    if root >= 0 {
+      out += [Leaf { kind: 1, v: root }];
+      continue;
+    }
+    match l {
+      NdVar { n: v } => { out += [Leaf { kind: 0, v: v }]; },
+      NdCall { def_nr, args } => {
+        lv = if def_nr == create_stack && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 }
+        } else {
+          -1
+        };
+        out += [if lv >= 0 { Leaf { kind: 2, v: lv } } else { Leaf { kind: 3, v: -1 } }];
+      },
+      _ => { out += [Leaf { kind: 3, v: -1 }]; }
+    }
+  }
+  out
+}
+
+fn assigned(fr: Frame, var: integer) -> vector<Leaf> {
+  out: vector<Leaf> = [];
+  for v in fr.assign_v {
+    if v == var {
+      for l in fr.assign_leaves[v#index]! {
+        out += [l];
+      }
+    }
+  }
+  out
+}
+
+// port: lease.rs fn resolve_view
+fn resolve_view(fr: Frame, var: integer) -> ViewRes {
+  current = var;
+  through_member = false;
+  seen: vector<integer> = [];
+  while scope_fn::is_compiler_generated(fr.f, current) && !scope_fn::is_argument(fr.f, current) && !scope_fn::has(seen, current) {
+    seen += [current];
+    values = assigned(fr, current);
+    if len(values) != 1 {
+      break;
+    }
+    lv = values[0]!;
+    if lv.kind == 0 {
+      x = lv.v;
+      c_deps = scope_fn::deps(fr.f, current);
+      same_tuple_deps = (scope_fn::base(scope_fn::tp(fr.f, current)) is TyTuple) && len(c_deps) > 0 && c_deps == scope_fn::deps(fr.f, x);
+      if scope_fn::has(c_deps, x) || same_tuple_deps {
+        current = x;
+      } else {
+        break;
+      }
+    } else if lv.kind == 1 {
+      through_member = true;
+      current = lv.v;
+    } else {
+      break;
+    }
+  }
+  ViewRes { root: current, through_member: through_member }
+}
+
+// port: lease.rs fn stashes_member_of
+fn stashes_member_of(fr: Frame, var: integer, whole: integer) -> boolean {
+  if !scope_fn::is_compiler_generated(fr.f, var) || scope_fn::is_argument(fr.f, var) {
+    return false;
+  }
+  any = false;
+  for l in assigned(fr, var) {
+    if l.kind == 3 {
+      continue;
+    }
+    any = true;
+    if l.kind != 1 || resolve_view(fr, l.v).root != whole {
+      return false;
+    }
+  }
+  any
+}
+
+fn is_vector_backing(fr: Frame, var: integer) -> boolean {
+  scope_fn::is_compiler_generated(fr.f, var) && scope_fn::name(fr.f, var).starts_with("__vdb_")
+}
+
+fn caller_holds(fr: Frame, var: integer) -> boolean {
+  (scope_fn::is_argument(fr.f, var) && !scope_fn::has(fr.buffers, var)) || scope_fn::has(fr.caller_records, var)
+}
+
+fn member_container(fr: Frame, var: integer) -> integer {
+  for l in assigned(fr, var) {
+    if l.kind == 1 && l.v != var && !scope_fn::name(fr.f, l.v).starts_with("__vdb") {
+      return l.v;
+    }
+  }
+  -1
+}
+
+// port: lease.rs fn written_verdict
+fn written_verdict(b: ir::Bundle, fr: Frame, src: ir::Node, placement: integer) -> integer {
+  followed: vector<integer> = [];
+  for leaf in leaves(b, fr.create_stack, src) {
+    if written_leaf(b, fr, leaf, placement, followed) != LEASE_MOVE {
+      return LEASE_REFUSE;
+    }
+  }
+  LEASE_MOVE
+}
+
+// port: lease.rs fn written_var_verdict
+fn written_var_verdict(b: ir::Bundle, fr: Frame, var: integer, placement: integer) -> integer {
+  followed: vector<integer> = [];
+  written_leaf(b, fr, Leaf { kind: 0, v: var }, placement, followed)
+}
+
+// port: lease.rs fn written_leaf
+fn written_leaf(b: ir::Bundle, fr: Frame, leaf: Leaf, placement: integer, followed: vector<integer>) -> integer {
+  if placement == PL_READ_THROUGH || leaf.kind == 3 {
+    return LEASE_MOVE;
+  }
+  if leaf.kind == 1 {
+    if is_vector_backing(fr, resolve_view(fr, leaf.v).root) {
+      return LEASE_MOVE;
+    }
+    return LEASE_REFUSE;
+  }
+  if leaf.kind == 2 {
+    return LEASE_REFUSE;
+  }
+  var = leaf.v;
+  if scope_fn::has(fr.buffers, var) {
+    return LEASE_MOVE;
+  }
+  if scope_fn::is_compiler_generated(fr.f, var) && !scope_fn::is_argument(fr.f, var) {
+    hd = own::heap_def_nr(scope_fn::base(scope_fn::tp(fr.f, var)));
+    if len(scope_fn::deps(fr.f, var)) == 0 && hd != null && opt_lease::leases_whole(b, hd!) {
+      return LEASE_MOVE;
+    }
+    if scope_fn::has(followed, var) {
+      return LEASE_MOVE;
+    }
+    followed += [var];
+    for given in assigned(fr, var) {
+      if written_leaf(b, fr, given, placement, followed) != LEASE_MOVE {
+        return LEASE_REFUSE;
+      }
+    }
+    return LEASE_MOVE;
+  }
+  if member_container(fr, var) >= 0 || caller_holds(fr, var) || fr.f.variables[var]!.captured {
+    return LEASE_REFUSE;
+  }
+  LEASE_MOVE
+}
+
+// port: lease.rs fn whole_tuple_source
+fn whole_tuple_source(f: ir::Function, rhs: ir::Node) -> integer {
+  items: vector<ir::Node> = [];
+  match scope_fn::unspan(rhs) {
+    NdTuple { items: it } => { items = it; },
+    _ => { return -1; }
+  }
+  base = -1;
+  for item in items {
+    mr = member_read(item);
+    if mr < 0 {
+      return -1;
+    }
+    mb = mr / 65536;
+    mi = mr % 65536;
+    if mi != item#index || (base >= 0 && base != mb) {
+      return -1;
+    }
+    base = mb;
+  }
+  if base < 0 {
+    return -1;
+  }
+  match scope_fn::base(scope_fn::tp(f, base)) {
+    TyTuple { elems } => if len(elems) == len(items) { base } else { -1 },
+    _ => -1
+  }
+}
+
+fn member_read(n: ir::Node) -> integer {
+  u = scope_fn::unspan(n);
+  match u {
+    NdTupleGet { var, idx } => { return var * 65536 + idx; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    r = member_read(c);
+    if r >= 0 {
+      return r;
+    }
+  }
+  -1
+}
+
+// port: use_analysis.rs fn member_of_whole_tuple
+fn member_of_whole_tuple(cx: Census, src: ir::Node) -> boolean {
+  if cx.whole_tuple < 0 {
+    return false;
+  }
+  match scope_fn::unspan(src) {
+    NdTupleGet { var } => resolve_view(cx.fr, var).root == cx.whole_tuple,
+    NdVar { n: v } => {
+      rv = resolve_view(cx.fr, v);
+      (rv.root == cx.whole_tuple && rv.through_member) || stashes_member_of(cx.fr, v, cx.whole_tuple)
+    },
+    _ => false
+  }
+}
+
+// port: use_analysis.rs fn copied_record_def
+fn copied_record_def(b: ir::Bundle, tp: ir::Node) -> integer {
+  raw = ir_pass_tree::int_of(tp);
+  if raw == null {
+    return -1;
+  }
+  known = raw! & COPY_TP_MASK;
+  if known < 0 || known == 65535 {
+    return -1;
+  }
+  for d in b.data.definitions {
+    if d.known_type == known {
+      return d#index;
+    }
+  }
+  -1
+}
+
+// port: use_analysis.rs fn copied_record_releases
+fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
+  raw = ir_pass_tree::int_of(tp);
+  if raw == null {
+    return false;
+  }
+  known = raw! & COPY_TP_MASK;
+  if known < 0 || known == 65535 {
+    return false;
+  }
+  for d in b.data.definitions {
+    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || copy_cascade_nr(b, d#index) != opt_names::NONE) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: use_analysis.rs fn copy_source_roots
+fn copy_source_roots(b: ir::Bundle, src: ir::Node, f: ir::Function, out: vector<integer>) {
+  u = scope_fn::unspan(src);
+  match u {
+    NdIf { t, f: e } => {
+      copy_source_roots(b, t, f, out);
+      copy_source_roots(b, e, f, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        copy_source_roots(b, ops[len(ops) - 1]!, f, out);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        copy_source_roots(b, items[len(items) - 1]!, f, out);
+      }
+    },
+    _ => {
+      root = place_root(b, u);
+      if root >= 0 {
+        seen: vector<integer> = [];
+        push_copy_root(root, f, out, seen);
+      }
+    }
+  }
+}
+
+fn push_copy_root(v: integer, f: ir::Function, out: vector<integer>, seen: vector<integer>) {
+  if scope_fn::has(seen, v) {
+    return;
+  }
+  seen += [v];
+  deps = scope_fn::deps(f, v);
+  if scope_fn::is_compiler_generated(f, v) && len(deps) > 0 {
+    for d in deps {
+      push_copy_root(d, f, out, seen);
+    }
+  } else {
+    scope_scan::set_add(out, v);
+  }
+}
+
+fn has_return_node(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  if u is NdReturn {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if has_return_node(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: use_analysis.rs fn tuple_returned_by_members
+fn tuple_returned_by_members(ops: vector<ir::Node>, copy_d: integer) -> integer {
+  roots: vector<integer> = [];
+  for op in ops {
+    tuple_returned_walk(op, copy_d, roots);
+  }
+  if len(roots) == 1 { roots[0]! } else { -1 }
+}
+
+fn tuple_returned_walk(n: ir::Node, copy_d: integer, roots: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == copy_d && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdTupleGet { var: t } => scope_scan::set_add(roots, t),
+        _ => {}
+      }
+    },
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdTupleGet { var: t } => scope_scan::set_add(roots, t),
+      _ => {}
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    tuple_returned_walk(c, copy_d, roots);
+  }
+}
+
+// port: use_analysis.rs Census::emit (the `lease_sites` half)
+fn emit_site(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, rec_d: integer, from_vars: vector<integer>, fresh_src: boolean, lease: integer) {
+  if rec_d < 0 {
+    return;
+  }
+  fresh = fresh_src || len(from_vars) == 0 || all_lifts(cx.fr.f, from_vars);
+  if lease == LEASE_MOVE && !fresh {
+    if opt_lease::leases_whole(b, rec_d) && !opt_vr_leaves::owns_droppable(b, ir::TyReference { n: rec_d, dep: [] }) {
+      cascade = copy_cascade_nr(b, rec_d);
+      if cascade != opt_names::NONE {
+        cx.sites_node += [node];
+        cx.sites_call += [ir::NdCall { def_nr: cascade, args: [dst] }];
+      }
+    }
+    return;
+  }
+  if lease == LEASE_REFUSE && opt_lease::leases_whole(b, rec_d) {
+    cascade = copy_cascade_nr(b, rec_d);
+    if cascade != opt_names::NONE {
+      cx.sites_node += [node];
+      cx.sites_call += [ir::NdCall { def_nr: cascade, args: [dst] }];
+    }
+  }
+}
+
+fn emit_tail(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, src: ir::Node, elm_d: integer, from_vars: vector<integer>, lease: integer) {
+  if elm_d < 0 {
+    return;
+  }
+  fresh = len(from_vars) == 0 || all_lifts(cx.fr.f, from_vars);
+  want = if lease == LEASE_MOVE && !fresh {
+    opt_lease::leases_whole(b, elm_d) && !opt_vr_leaves::owns_droppable(b, ir::TyReference { n: elm_d, dep: [] })
+  } else if lease == LEASE_REFUSE {
+    opt_lease::leases_whole(b, elm_d)
+  } else {
+    false
+  };
+  if !want {
+    return;
+  }
+  dv = ir_pass_tree::var_of(dst);
+  if dv == null {
+    return;
+  }
+  match scope_fn::base(scope_fn::tp(cx.fr.f, dv!)) {
+    TyVector { inner: elm } => {
+      walk = collection_copy_tail_nr(b, elm);
+      if walk != opt_names::NONE && cx.op_len_vec >= 0 {
+        cx.sites_node += [node];
+        cx.sites_call += [ir::NdCall {
+          def_nr: walk,
+          args: [dst, ir::NdCall { def_nr: cx.op_len_vec, args: [src] }]
+        }];
+      }
+    },
+    _ => {}
+  }
+}
+
+fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
+  for v in vars {
+    if !scope_fn::name(f, v).starts_with("__lift_") {
+      return false;
+    }
+  }
+  true
+}
+
+// port: use_analysis.rs Census::scan
+fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
+  node = scope_fn::unspan(raw_node);
+  whole = -1;
+  outer_placement = cx.placement;
+  match node {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "materialized_view_return" || bl.name == "materialized_view_return_armed" {
+        ret = false;
+        for o in bl.operators {
+          if has_return_node(o) {
+            ret = true;
+          }
+        }
+        cx.placement = if ret { PL_RETURN } else { PL_STRUCTURE };
+      } else if bl.name == "synthetic_tuple_return" {
+        cx.placement = PL_RETURN;
+        hold = -1;
+        for o in bl.operators {
+          if hold < 0 {
+            match scope_fn::unspan(o) {
+              NdSet { var: h, inner: rhs } => if scope_fn::unspan(rhs) is NdVar && scope_fn::base(scope_fn::tp(cx.fr.f, h)) is TyTuple {
+                hold = h;
+              },
+              _ => {}
+            }
+          }
+        }
+        if hold < 0 {
+          hold = tuple_returned_by_members(bl.operators, cx.copy_d);
+        }
+        if hold >= 0 {
+          whole = resolve_view(cx.fr, hold).root;
+        }
+      }
+    },
+    _ => {}
+  }
+  read_through = match node {
+    NdCall { def_nr: op, args } => b.data.definitions[op]!.name.starts_with("OpGet") && len(args) > 0 && is_inline_ref_copy(args[0]!),
+    _ => false
+  };
+  match node {
+    NdCall { def_nr: d, args } => {
+      if d == cx.copy_d && len(args) >= 3 && copied_record_releases(b, args[2]!) && !member_of_whole_tuple(cx, args[0]!) {
+        dv = ir_pass_tree::var_of(args[1]!);
+        is_snapshot = dv != null && scope_fn::name(cx.fr.f, dv!).starts_with("__disp_");
+        if !is_snapshot {
+          from_vars: vector<integer> = [];
+          copy_source_roots(b, args[0]!, cx.fr.f, from_vars);
+          pl = if cx.placement == PL_READ_THROUGH || dv != null { cx.placement } else { PL_STRUCTURE };
+          rec_d = copied_record_def(b, args[2]!);
+          fresh_src = !(scope_fn::unspan(args[0]!) is NdVar);
+          lease = written_verdict(b, cx.fr, args[0]!, pl);
+          emit_site(b, cx, node, args[1]!, rec_d, from_vars, fresh_src, lease);
+        }
+      } else if d == cx.op_append && len(args) >= 2 && !member_of_whole_tuple(cx, args[1]!) {
+        dv = ir_pass_tree::var_of(args[0]!);
+        if dv != null && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, dv!))) {
+          from_vars: vector<integer> = [];
+          copy_source_roots(b, args[1]!, cx.fr.f, from_vars);
+          if !scope_fn::has(from_vars, dv!) {
+            match scope_fn::base(scope_fn::tp(cx.fr.f, dv!)) {
+              TyVector { inner: elm } => {
+                ed = own::heap_def_nr(elm);
+                if ed != null {
+                  lease = written_verdict(b, cx.fr, args[1]!, cx.placement);
+                  emit_tail(b, cx, node, args[0]!, args[1]!, ed!, from_vars, lease);
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    NdSet { var: v, inner: rhs } => {
+      src = ir_pass_tree::var_of(rhs);
+      if src != null && src! != v && !scope_fn::has(scope_fn::deps(cx.fr.f, v), src!) && cx.whole_tuple != src!
+        && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, v))) {
+        hd = own::heap_def_nr(scope_fn::base(scope_fn::tp(cx.fr.f, v)));
+        if hd != null {
+          lease = written_var_verdict(b, cx.fr, src!, cx.placement);
+          emit_site(b, cx, node, ir::NdVar { n: v }, hd!, [src!], false, lease);
+        }
+      }
+    },
+    NdTuple => {
+      base = whole_tuple_source(cx.fr.f, node);
+      if base >= 0 {
+        whole = resolve_view(cx.fr, base).root;
+      }
+    },
+    _ => {}
+  }
+  outer_whole = cx.whole_tuple;
+  if whole >= 0 {
+    cx.whole_tuple = whole;
+  }
+  if read_through {
+    cx.placement = PL_READ_THROUGH;
+  }
+  user_call = match node {
+    NdCall { def_nr: op } => !b.data.definitions[op]!.name.starts_with("Op"),
+    _ => false
+  };
+  for c in scope_fn::children(node) {
+    if user_call && is_inline_ref_copy(c) {
+      saved = cx.placement;
+      cx.placement = PL_READ_THROUGH;
+      scan_census(b, cx, c);
+      cx.placement = saved;
+    } else {
+      scan_census(b, cx, c);
+    }
+  }
+  cx.whole_tuple = outer_whole;
+  cx.placement = outer_placement;
+}
+
+fn is_inline_ref_copy(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => block[0]!.name == "inline ref copy",
+    _ => false
+  }
+}
+
+// port: use_analysis.rs fn insert_lease_calls
+fn insert_lease_calls(node: ir::Node, sites_node: vector<ir::Node>, sites_call: vector<ir::Node>) -> ir::Node {
+  kids = [for c in scope_fn::children(node) { insert_lease_calls(c, sites_node, sites_call) }];
+  rebuilt = if len(kids) > 0 { ir_pass_tree::with_children(node, kids) } else { node };
+  match rebuilt {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, insert_into_list(bl.operators, sites_node, sites_call))] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      ir::NdLoop { block: [ir_pass_tree::with_operators(bl, insert_into_list(bl.operators, sites_node, sites_call))] }
+    },
+    NdInsert { items } => ir::NdInsert { items: insert_into_list(items, sites_node, sites_call) },
+    _ => rebuilt
+  }
+}
+
+fn insert_into_list(old: vector<ir::Node>, sites_node: vector<ir::Node>, sites_call: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  n = len(old);
+  for item in old {
+    i = item#index;
+    out += [item];
+    unsp = scope_fn::unspan(item);
+    hit = -1;
+    for sn in sites_node {
+      if hit < 0 && (sn == item || sn == unsp) {
+        hit = sn#index;
+      }
+    }
+    if hit >= 0 {
+      call = sites_call[hit]!;
+      already = i + 1 < n && old[i + 1]! == call;
+      if !already {
+        out += [call];
+      }
+    }
+  }
+  out
+}

@@ -202,6 +202,15 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   len(code) > 0 && runs_hooks(code[0]!, release_only)
 }
 
+// port: drops.rs fn rebuild_releases_displaced
+pub fn rebuild_releases_displaced(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  d = own::heap_def_nr(scope_fn::tp(f, v));
+  if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
+    return false;
+  }
+  !scope_fn::name(f, v).starts_with("___clos_") || closure_cascade_has_hooks(b, d!)
+}
+
 fn runs_hooks(n: ir::Node, release_only: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {

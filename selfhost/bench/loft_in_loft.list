@@ -25,6 +25,7 @@ loft-suite/rules/binding/B-Ref-Repoint/157-link-repoint.loft
 loft-suite/rules/binding/B-Ref-Reshape/an-element-parameter-dead-before-the-callees-removal-is-accepted.loft
 loft-suite/rules/binding/B-Ref-StoredRef/2166-a-reference-field-takes-a-link-by-assignment-as-in-a-literal.loft
 loft-suite/rules/binding/B-Ref-StoredRef/2369-a-field-read-through-a-temporarys-reference-field.loft
+loft-suite/rules/binding/B-Ref-Uniform/1463-a-closure-written-through-a-link-lands-on-a-capturing-slot.loft
 loft-suite/rules/binding/B-Ref-Uniform/a-default-fallback-through-a-link-discharges-its-referent.loft
 loft-suite/rules/binding/B-Ref-Write/2455-a-call-result-written-through-a-link-to-a-field-replaces-the-field.loft
 loft-suite/rules/binding/B-Ref-Write/2528-a-place-written-through-an-amp-parameter-is-copied.loft
@@ -34,6 +35,7 @@ loft-suite/rules/binding/B-Ref-Write/a-write-through-a-link-modifies-the-amp-par
 loft-suite/rules/binding/B-RefType-Return/place-return-generics-interfaces-fnrefs.loft
 loft-suite/rules/binding/B-RefType/a-link-variable-reads-and-writes-its-place.loft
 loft-suite/rules/binding/B-Scope/1156-a-loop-body-local-read-after-the-loop-is-not-freed-per-iteration.loft
+loft-suite/rules/binding/B-Scope/1679-a-call-through-a-rebound-name-reaches-the-new-binding.loft
 loft-suite/rules/binding/B-Scope/1700b-a-closure-captures-the-binding-its-name-spells-now.loft
 loft-suite/rules/binding/B-Scope/1700c-a-later-bind-splits-where-pass-one-cannot-type-the-ended-binding.loft
 loft-suite/rules/binding/B-Scope/1700d-a-split-binds-literal-is-built-into-the-new-binding.loft
@@ -54,6 +56,7 @@ loft-suite/rules/binding/Const-Value/a-value-const-scalar-local-can-be-declared.
 loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-and-a-rest-is-fresh.loft
 loft-suite/rules/calls/F-Block/1382-a-statement-if-discards-either-arms-value.loft
 loft-suite/rules/calls/F-Block/2456-a-statement-match-whose-arm-assigns-its-vector-capture-is-a-statement.loft
+loft-suite/rules/calls/F-Block/a-block-yields-a-call-on-a-reference-to-any-place.loft
 loft-suite/rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft
 loft-suite/rules/calls/F-Block/f_block_place_lib.loft
 loft-suite/rules/calls/F-OneBody/2318-a-library-function-under-a-runtime-natives-name-leaves-the-runtimes-call.loft
@@ -65,6 +68,7 @@ loft-suite/rules/calls/F-ParamScalar/a-generic-text-parameter-reassigns-like-its
 loft-suite/rules/calls/F-ParamScalar/a-scalar-parameter-is-a-copy-at-every-call-form.loft
 loft-suite/rules/calls/F-Rec/a-method-on-an-integer-literal-is-a-call.loft
 loft-suite/rules/calls/F-Rec/a-recursion-over-an-index-arena-runs-two-thousand-deep.loft
+loft-suite/rules/calls/F-Rec/a-recursive-call-gets-its-own-frame.loft
 loft-suite/rules/calls/F-Recv/1780-a-method-call-dispatches-on-every-argument-like-the-call.loft
 loft-suite/rules/calls/F-Recv/a-method-and-its-nullable-twin-are-two-bodies.loft
 loft-suite/rules/calls/F-Ret/1346-a-nullable-record-from-a-call-copies-when-reassigned-or-joined.loft
@@ -84,15 +88,20 @@ loft-suite/rules/closures/L-Apply/a-fn-ref-call-binds-a-link-parameter.loft
 loft-suite/rules/closures/L-Apply/a-fn-ref-call-forwards-a-link-parameter.loft
 loft-suite/rules/closures/L-Apply/a-function-value-that-returns-a-function-compiles-natively.loft
 loft-suite/rules/closures/L-CapKeep/2272-a-fn-ref-bound-in-every-arm-keeps-the-arm-that-ran.loft
+loft-suite/rules/closures/L-CapKeep/2273-a-fn-ref-copied-out-of-a-field-is-a-copy.loft
+loft-suite/rules/closures/L-CapOne/2281-the-record-that-leaves-on-this-run-owns-the-capture.loft
+loft-suite/rules/closures/L-CapOne/2363-an-owner-slot-passes-its-store-to-the-record-that-outlives-it.loft
 loft-suite/rules/closures/L-CapOwn/1473-mutually-exclusive-closure-builds-each-own-their-store.loft
 loft-suite/rules/closures/L-CapOwn/1474-sibling-arms-each-deliver-their-own-capture.loft
 loft-suite/rules/closures/L-CapOwn/1476-a-record-delivered-on-some-paths-is-freed-on-the-others.loft
 loft-suite/rules/closures/L-CapOwn/1606-a-closure-releases-what-it-captured-once-hooks-first.loft
+loft-suite/rules/closures/L-CapOwn/1609-a-closure-that-leaves-its-frame-runs-its-captures-hooks.loft
 loft-suite/rules/closures/L-CapOwn/2354-a-displaced-fn-field-record-pre-init-runs-no-cascade.loft
 loft-suite/rules/closures/L-CapOwn/2487-a-lambda-argument-in-a-loop-borrows-what-it-captured.loft
 loft-suite/rules/closures/L-CapWrite/two-closures-share-a-struct-field-in-both-directions.loft
 loft-suite/rules/closures/L-Escape/1877-a-closure-carrying-struct-placed-in-a-field-releases-what-it-displaces.loft
 loft-suite/rules/closures/L-Escape/a-function-type-can-name-a-link-parameter.loft
+loft-suite/rules/closures/L-Fn/a-closure-is-judged-by-its-own-function.loft
 loft-suite/rules/closures/L-FnRef/2190-a-function-of-exactly-a-fn-type-converts-to-it.loft
 loft-suite/rules/closures/L-FnRef/a-keyed-collection-of-fn-refs-dispatches-by-name.loft
 loft-suite/rules/collections/Col-Axis/a-biased-narrow-key-finds-every-record-its-iteration-yields.loft
@@ -170,6 +179,9 @@ loft-suite/rules/heap/H-Claim/a-text-keyed-append-releases-only-a-key-it-wrote.l
 loft-suite/rules/heap/H-ClearRelease/157-store-reset.loft
 loft-suite/rules/heap/H-ClearRelease/a-record-of-texts-is-released-by-its-plan.loft
 loft-suite/rules/heap/H-ClearRelease/a-reused-buffer-is-released-whatever-its-slots-hold.loft
+loft-suite/rules/heap/H-Copy-Lease/2442-a-copy-hook-without-a-drop-hook-runs-on-the-copy.loft
+loft-suite/rules/heap/H-Copy-Lease/a-rebind-drops-the-copy-it-displaces.loft
+loft-suite/rules/heap/H-Copy-Lease/every-bind-that-copies-takes-its-own-lease.loft
 loft-suite/rules/heap/H-Copy-Refuse/a-byte-move-of-a-refused-droppable-is-legal-and-runs-no-hook.loft
 loft-suite/rules/heap/H-Drop/1362-a-rebind-releases-the-droppable-it-displaces.loft
 loft-suite/rules/heap/H-Drop/139-drop-cascade.loft
@@ -332,6 +344,7 @@ loft-suite/rules/ownership/O-Detach/157-selfread-literal.loft
 loft-suite/rules/ownership/O-Detach/2327-a-value-block-frees-after-its-tail-reads.loft
 loft-suite/rules/ownership/O-Detach/a-heap-parameter-rebound-to-itself-keeps-its-value.loft
 loft-suite/rules/ownership/O-Latest/1128-a-conditionally-assigned-return-buffer-frees-what-it-displaces.loft
+loft-suite/rules/ownership/O-Latest/1440-one-store-has-one-owner-among-two-closures.loft
 loft-suite/rules/ownership/O-Latest/1447b-a-captured-keyed-local-rebinds-into-a-fresh-store.loft
 loft-suite/rules/ownership/O-Latest/a-branch-arm-releases-the-source-the-other-arm-took.loft
 loft-suite/rules/ownership/O-Latest/a-discharged-projection-materialises-like-its-plain-twin.loft
@@ -370,6 +383,7 @@ loft-suite/rules/ownership/O-ViewField/a-site-that-takes-the-field-keeps-every-s
 loft-suite/rules/ownership/O-ViewField/a-write-through-a-view-of-the-container-does-not-reach-the-result-field.loft
 loft-suite/rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-the-field.loft
 loft-suite/rules/ownership/O-ViewField/every-path-to-an-exit-names-the-element-it-appended.loft
+loft-suite/rules/ownership/O-Witness/1446-a-capture-reassigned-after-the-build-is-freed-by-store-identity.loft
 loft-suite/rules/ownership/O-Witness/1464-a-capture-built-in-a-branch-is-released-on-the-path-that-skips-it.loft
 loft-suite/rules/ownership/O-Witness/1510-a-mixed-own-view-locals-record-hooks-once.loft
 loft-suite/rules/ownership/O-Witness/2290-a-rebound-local-releases-a-branch-joined-call-result.loft
@@ -586,6 +600,7 @@ loft-suite/rules/rewrites/R-Version/an-inner-loops-calls-are-decided-once-per-ou
 loft-suite/rules/rewrites/R-View/a-view-header-holds-only-while-the-remainder-writes-in-place.loft
 loft-suite/rules/rewrites/R-ViewReturn/a-found-entry-is-read-where-it-lies.loft
 loft-suite/rules/rewrites/R-WorkBuffer/2001-a-work-buffer-through-a-function-value-is-its-own-store.loft
+loft-suite/rules/rewrites/R-WorkBuffer/2320-a-hook-whose-callee-holds-a-work-buffer-takes-none.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-frame-pools-its-work-buffers-across-call-sites.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-copied-whole-is-an-independent-copy.loft
 loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-handed-by-value-is-written-through.loft
@@ -818,6 +833,7 @@ tests/scripts/44-nested-match.loft
 tests/scripts/45-field-iter.loft
 tests/scripts/48-generics.loft
 tests/scripts/49-init-fields.loft
+tests/scripts/50-tuples.loft
 tests/scripts/501-map-filter-literal-receiver.loft
 tests/scripts/503-vector-reference-alias.loft
 tests/scripts/507-par-vector-fnref.loft
@@ -930,6 +946,7 @@ tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.lof
 tests/scripts/a-peeled-loop-leaves-its-trip-by-break-or-continue.loft
 tests/scripts/a-placed-call-copies-an-answer-from-elsewhere.loft
 tests/scripts/a-pooled-buffers-texts-are-refilled-in-their-slots.loft
+tests/scripts/a-pooled-buffers-vectors-are-emptied-in-place.loft
 tests/scripts/a-pure-call-made-twice-is-computed-once.loft
 tests/scripts/a-push-fill-stores-each-element-kind.loft
 tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft

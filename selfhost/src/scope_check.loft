@@ -27,6 +27,8 @@ use binds;
 use own;
 use scope_value_struct;
 use scope_capture_adoption;
+use scope_closure_keep;
+use scope_lease_calls;
 use scope_text_replace;
 use scope_confinement;
 use scope_last_use;
@@ -350,15 +352,18 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     if env_variable("LOFT_NO_REBOUND_CAPTURES") == null {
       rb: vector<integer> = [];
       scope_capture_builds::captures_rebound_in_a_loop(d.code[0]!, ops.set_dbref, rb);
-      if len(rb) > 0 && record_slot_of(d.code[0]!, d.variables, ops.set_dbref, rb) {
-        refused += ["{d.name}: rebound_captures::release_rebound_captures: a capture rebound in a loop"];
-        continue;
+      if len(rb) > 0 {
+        confined_recs = scope_closure_keep::pass_confined_records(b, d.variables, d.code[0]!);
+        frame_locals = assigned_outside_loops(d.code[0]!);
+        if record_slot_of(d.code[0]!, d.variables, ops.set_dbref, rb, confined_recs, frame_locals) {
+          refused += ["{d.name}: rebound_captures::release_rebound_captures: a capture rebound in a loop"];
+          settled[d#index] = false;
+          continue;
+        }
       }
     }
-    if env_variable("LOFT_NO_OWNER_HANDOVER") == null && owner_holds_shared(d.code[0]!, d.variables, ops.set_dbref) {
-      refused += ["{d.name}: owner_handover::hand_over_owned_captures: a capture two records hold through owner slots"];
-    }
   }
+  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // #682 — which closure captures a record ADOPTS, decided on the settled bodies
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
@@ -398,6 +403,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
       refused += ["{d.name}: capture_adoption::cascade_before_record_frees: a closure record released, its cascade one this pass refused"];
     }
   }
+  // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
+  scope_lease_calls::lease_calls(b, from, settled);
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
@@ -406,8 +413,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
 }
 
 // `rebound_facts`' slots, as a trigger: a closure record's slot `OpSetDbRef(___clos_N, off, c)`
-// filled from a capture `c` the loop rebinds (a superset of the slots it keeps).
-fn record_slot_of(n: ir::Node, f: ir::Function, set_dbref: integer, rebound: vector<integer>) -> boolean {
+// filled from a capture `c` the loop rebinds (a superset of the slots it keeps), excluding
+// pass-confined records unless `c` is assigned outside loops (`rebound_captures.rs`).
+fn record_slot_of(n: ir::Node, f: ir::Function, set_dbref: integer, rebound: vector<integer>, confined: vector<integer>, frame_locals: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 2 {
@@ -415,61 +423,46 @@ fn record_slot_of(n: ir::Node, f: ir::Function, set_dbref: integer, rebound: vec
       off = ir_pass_tree::int_of(args[1]!);
       c = ir_pass_tree::var_of(args[2]!);
       if w != null && off != null && c != null && scope_fn::has(rebound, c!) && scope_fn::name(f, w!).starts_with("___clos_") {
-        return true;
-      }
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(u) {
-    if record_slot_of(ch, f, set_dbref, rebound) {
-      return true;
-    }
-  }
-  false
-}
-
-// port: owner_handover.rs fn owner_holds, as a trigger — is a captured local held by MORE THAN
-// ONE closure record through a capture slot with an owner slot beside it?
-fn owner_holds_shared(code: ir::Node, f: ir::Function, set_dbref: integer) -> boolean {
-  slots: vector<integer> = [];
-  owns: vector<text> = [];
-  owner_holds_walk(code, f, set_dbref, slots, owns);
-  holders: vector<scope_scan::VarList> = [];
-  for p in slots {
-    w = p / 65536;
-    c = p % 65536;
-    if owns.contains("{w}:{scope_fn::name(f, c)}") {
-      scope_scan::list_add(holders, c, w);
-    }
-  }
-  for h in holders {
-    if len(h.items) > 1 {
-      return true;
-    }
-  }
-  false
-}
-
-fn owner_holds_walk(n: ir::Node, f: ir::Function, set_dbref: integer, slots: vector<integer>, owns: vector<text>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 2 {
-      w = ir_pass_tree::var_of(args[0]!);
-      off = ir_pass_tree::int_of(args[1]!);
-      x = ir_pass_tree::var_of(args[2]!);
-      if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
-        xn = scope_fn::name(f, x!);
-        if xn.starts_with("__own_") {
-          owns += ["{w!}:{xn[6..]}"];
-        } else {
-          scope_scan::set_add(slots, w! * 65536 + x!);
+        is_confined = match scope_fn::base(scope_fn::tp(f, w!)) {
+          TyReference { n: rec } => scope_fn::has(confined, rec),
+          _ => false
+        };
+        keep = env_variable("LOFT_NO_CAPREBIND_MINT") == null && scope_fn::has(frame_locals, c!);
+        if !is_confined || keep {
+          return true;
         }
       }
     },
     _ => {}
   }
+  for ch in scope_fn::children(u) {
+    if record_slot_of(ch, f, set_dbref, rebound, confined, frame_locals) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: rebound_captures.rs fn assigned_outside_loops
+fn assigned_outside_loops(code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  assigned_outside_loops_walk(code, out);
+  out
+}
+
+fn assigned_outside_loops_walk(n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdLoop => { return; },
+    NdSet { var: v, inner } => {
+      scope_scan::set_add(out, v);
+      assigned_outside_loops_walk(inner, out);
+      return;
+    },
+    _ => {}
+  }
   for c in scope_fn::children(u) {
-    owner_holds_walk(c, f, set_dbref, slots, owns);
+    assigned_outside_loops_walk(c, out);
   }
 }
 
