@@ -529,10 +529,11 @@ fn the_same_library_at_two_places_generates_the_same_artifact() {
 /// function that silently drops back to the interpreter adds one and fails.
 const GATEFULL_INTERPRETED: &[(&str, &str)] = &[];
 
-/// The callable functions the trace counts for `gatefull`: its forty-two non-generic `pub fn`s,
-/// `generic` as its one instantiation (`i_7integer_n_generic`), and the four operator stubs
-/// the `Numeric` bound declares (`t_6T_6_g1_OpMin`, …).
-const GATEFULL_CALLABLE: usize = 51;
+/// The callable functions the trace counts for `gatefull`: its forty-six non-generic `pub fn`s.
+/// The generic's instantiation and the operator stubs its `Numeric` bound declares are not
+/// functions a script calls (`native_key::library_candidates`: `is_instance`,
+/// `Data::is_interface_or_bound_stub`, `@FR-G-Iface`).
+const GATEFULL_CALLABLE: usize = 46;
 
 #[test]
 fn the_native_gate_trace_names_what_stays_interpreted_and_why() {
