@@ -3211,7 +3211,10 @@ writer (`src/c/body/transient.rs`), `loft_ta_vec_copy_range` (`src/c/loft_rt.h`)
   (R-SliceBorrow) a text LOCAL t whose every binding is a value slice s[a..b] (R-Slice-Value)
                   of a plain text PARAMETER s — not `&text`, not rebound by the body — or of a
                   local that itself borrows under this rule or (R-TextBorrow)'s store-read
-                  clause, and whose every mention is a text VALUE read by that clause's
+                  clause, or (the WALK CLAUSE) of a walk variable (R-TextBorrow)'s walk or
+                  versioned clause borrows, when t's every mention lies in that walk's loop
+                  body — the word's bytes are replaced only at the loop's head, and the walk's
+                  admission judged every writer of that body — and whose every mention is a text VALUE read by that clause's
                   reading (an operand at a `text` position, the source of a bind into another
                   slot, `size`, a comparison, a walk of its characters, its own release) —
                   never a rebind to a built text, an append, a `&t` link, a `&text` argument,
@@ -3221,8 +3224,10 @@ writer (`src/c/body/transient.rs`), `loft_ta_vec_copy_range` (`src/c/loft_rt.h`)
                   condition is not asked of it.  Declines, keeping the copy: a slice of an
                   OWNED local (its buffer can grow under the borrow; the path condition is a
                   later clause), of a `&text` or rebound parameter, a record FIELD bound from
-                  a slice (a store write), a generator.  Native only; the interpreter copies
-                  the slice into the local as the IR spells it and is the oracle.
+                  a slice (a store write), a generator.  The C views a slice whose source is a
+                  VARIABLE that is itself a view (a parameter, a borrowed local): `loft_text_sub`
+                  over it is a view of the same bytes; a slice of any other expression keeps the
+                  copy, since the C may first copy that source into a statement temporary.
 ```
 
 **In words.**  `t = line[2..5]` was `OpGetTextSub(line, 2, 5).to_string()`: the slice op
@@ -3237,8 +3242,9 @@ local that is appended to while the borrow lives — answers wrong; the planted
 defect that widens the source to any text variable turns the emission pins red (2 of 3) while
 every cell's VALUE holds.  Switch `LOFT_NO_SLICE_BORROW` (this clause alone;
 `LOFT_NO_TEXT_BORROW` keeps the copy everywhere); trace `LOFT_TRACE_TEXT_BORROW=1`
-names each local as "a slice of a parameter's text" or its decline.  Cells
-`tests/scripts/192-slice-borrow.loft` (t1–t12, both backends); pins `tests/slice_borrow.rs`.
+names each local as "a slice of a parameter's or a walk's text" or its decline.  Cells
+in `loft-suite` `rules/rewrites/R-SliceBorrow/` (`192-slice-borrow.loft` t1–t12, the
+borrowed-text, escape and walk cells), both backends.
 Sites: the slice arm of `hoist::borrowed_store_texts` (`plain_text_arg`, `slice_of`), the
 store-condition skip beside the format clause's, `Output::slice_borrow_count` for the census.
 What it does not do: the texts INSIDE a record — a `Match`'s `text`, a `Group`'s — are store

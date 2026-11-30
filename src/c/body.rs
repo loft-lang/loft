@@ -559,7 +559,17 @@ fn borrowed_texts(
         cx.data, d, &tables,
     ));
     // `@FR-R-SliceBorrow` rides on the same analysis: a value slice of a text parameter.
-    let store = crate::opt::store_text_borrow::borrowed_store_texts(cx.data, d, &walks, true);
+    // The versioned walks (`versioned_walk_tests`) borrow their element too, on a run-time
+    // test: the store clauses see them as walks, so a slice of one is a source
+    // (`@FR-R-SliceBorrow`'s walk clause).
+    let versioned = versioned_walks(cx, d, &sliced, &tables);
+    let mut already = walks.clone();
+    already.extend(
+        versioned
+            .keys()
+            .map(|&p| (p, crate::opt::text_borrow::TextBorrow { read: None })),
+    );
+    let store = crate::opt::store_text_borrow::borrowed_store_texts(cx.data, d, &already, true);
     // Every variable the clause admits — the `?` / `??` temps it borrows a parameter's text
     // for as well as its statement-bound locals, as native's `walks.extend(store.borrows)`.
     let plain = store
@@ -593,7 +603,9 @@ fn borrowed_texts(
                 .map(|(v, r)| (*v, r.clone()))
                 .collect()
         };
-    versioned_walk_tests(cx, d, &sliced, &tables, &mut tested);
+    for (p, r) in versioned {
+        tested.entry(p).or_insert_with(|| vec![r]);
+    }
     for v in walks
         .keys()
         .copied()
@@ -646,23 +658,22 @@ fn borrowed_texts(
 /// its parameter's store is not the buffer's — and copies into `loft_own<v>` when it is
 /// (`opt::text_borrow::versioned_text_walks`).  The test is `@FR-R-Alias`'s versioned copy's,
 /// made at each bind, so `LOFT_NO_DISTINCT_VERSION=1` keeps the copy, as
-/// `LOFT_NO_C_TESTED_BORROW=1` does for every tested bind.
-fn versioned_walk_tests(
+/// `LOFT_NO_C_TESTED_BORROW=1` does for every tested bind.  Answers each walk variable with
+/// its parameter; the store clauses also see these walks as walks, so a slice of one borrows
+/// (`@FR-R-SliceBorrow`'s walk clause).
+fn versioned_walks(
     cx: &Cx,
     d: u32,
     sliced: &std::collections::BTreeSet<u16>,
     tables: &std::collections::BTreeMap<u16, crate::opt::text_borrow::SplitTable>,
-    tested: &mut std::collections::HashMap<u16, Vec<u16>>,
-) {
+) -> std::collections::HashMap<u16, u16> {
     if cx.switches.distinct_version_disabled
         || crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
         || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
     {
-        return;
+        return std::collections::HashMap::new();
     }
-    for (p, r) in crate::opt::text_borrow::versioned_text_walks(cx.data, d, sliced, tables) {
-        tested.entry(p).or_insert_with(|| vec![r]);
-    }
+    crate::opt::text_borrow::versioned_text_walks(cx.data, d, sliced, tables)
 }
 
 /// `LOFT_TRACE_TEXTS=1` — what the text analyses a body is set up with decided for function
@@ -865,8 +876,15 @@ fn view_bind(cx: &Cx, vars: &Function, borrowed: &[bool], x: &Value) -> bool {
                     && !matches!(vars.tp(*w).base(), crate::data::Type::RefVar(_)))
         }
         Value::Text(_) => true,
-        // A substring is left out: the C may copy its source into a statement temporary first,
-        // which a view would outlive (three corpus programs did).
+        // `@FR-R-SliceBorrow`: a substring of a VARIABLE that is itself a view — a text
+        // parameter or a borrowed local — is `loft_text_sub` over that view, a view of the same
+        // bytes with no temporary between.  A substring of any other expression is left out:
+        // the C may copy its source into a statement temporary first, which a view would
+        // outlive (three corpus programs did).
+        Value::Call(d, args) if cx.data.def(*d).name() == "OpGetTextSub" => {
+            matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
+                && view_bind(cx, vars, borrowed, &args[0])
+        }
         Value::Call(d, _) => cx.data.def(*d).name() == "OpGetText",
         _ => false,
     }
