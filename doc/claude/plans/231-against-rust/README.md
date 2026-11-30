@@ -29,6 +29,9 @@ closure:
    `#2658` non-vector `map`/`filter`/`reduce`) gets a dedicated crossing pass against
    `00-vs-rust` idioms and `doc/claude/formal/` rules, and **all uncovered defects are fixed on
    both backends before starting the next crossing pass or feature**.
+   The pass is now the general method, [STABILITY_METHOD.md § The feature crossing
+   pass](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft),
+   and the surface that shipped before it is walked by [@PLN236](../236-feature-crossings/README.md).
 2. **Self-expiring negative claims.**  Positive claims have executable CI fences
    (`tests/comparisons/*.loft`), while prose *"What loft lacks"* rows silently rot once a
    restriction is lifted and teach both users and LLM agents stale workarounds.  Every refusal

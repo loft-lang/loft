@@ -1,0 +1,126 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 236 — Feature crossings: probe how the recent additions integrate, and fix what we find
+
+[loft-lang/plans#236](https://github.com/loft-lang/plans/issues/236) · a standing verification plan
+
+## Status
+
+| Stage | Status |
+|---|---|
+| P0 — Does the method find what the standing walks miss? | ⬜ not started |
+| P1 — The inventory: families, their rules, their idioms | ⬜ not started |
+| P2–P12 — One crossing pass per family, zero open before the next | ⬜ not started |
+| P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
+
+## Goal
+
+Walk the language surface loft added in the 2026-11 and 2026-12 cycles and probe, after the
+fact, whether each addition is fully part of the language: whether it works next to the other
+features, in the idioms a programmer brings from other languages, and in every configuration a
+program runs in.  Each defect a pass finds is fixed on both backends before the next pass
+starts.
+
+The method is [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft).
+@PLN231 § W0 is the worked example: four passes over `-> &T`, `par` context arguments,
+default interface bodies and the general `map`/`filter`/`reduce` found and fixed about thirty
+defects, many of them store-lifetime faults the features' own tests had not reached.  This
+plan runs the same pass over the additions that shipped before the pass became a closing
+condition (`_LIFECYCLE.md § Before closing a plan that ships surface`).
+
+The plan stays open while its passes keep finding defects.  It closes when every family has
+had its pass with nothing left open and P13's ratchet stands at zero, or when the owner ends
+it.
+
+## In-plan policy
+
+As in every investigation plan: a defect found here is FIXED here, on both backends, with a
+suite cell under the rule it breaks and a `make falsify` receipt (CLAUDE.md § Bug-filing
+policy).  A store-lifetime defect is fixed in the three places (STORE_RECORDS.md § Every new
+defect).  A compiler defect is held against the slot matrix (ISSUE_TRACKING.md § Every defect
+is held against the slot matrix).  Only a finding that needs the owner (a gap, a decision to
+reopen) or a design of its own is filed, and then as an issue linked from its pass's row.
+
+## P0 — the premise (XS)
+
+The method claims to find what the rule-led walk and the slot matrix would not.  Measure it
+before building on it: for each defect @PLN231's W0a–W0d passes fixed (`@GH2707`–`@GH2711`
+and the defects listed in W0b–W0d), record
+
+- whether `rule_tags.py pairs` lists the rule pair the defect sits in (would the walk have
+  queued it?), and whether `RULE_CROSSINGS-history.md` had a row for it;
+- whether `scripts/slot_matrix.py` reaches it (the reach ledger, or a `cell` run of the
+  reduction);
+- which of the three sets reached it: an outside idiom, a neighbouring feature, or a
+  configuration (`--ship`, `#width 32`, `--html`, strict stores).
+
+**Can go red:** if most defects were already queued or reachable, the sentence in
+STABILITY_METHOD.md that the pass finds what the other two miss is wrong, and is corrected
+before P2.  The table also orders P2–P12: the set that found the most is crossed first in
+every pass.
+
+## P1 — the inventory (XS)
+
+Confirm the families below against the CHANGELOG `New` sections of 2026-11 and 2026-12 and
+the feature catalogue (`@F` issues closed in those cycles).  For each family, record its rules
+(`rule_tags.py sites @FR-<rule>`) and the rows of `00-vs-rust.html`, OCAML_BAR.md and
+LUA_BAR.md that touch it.  The surface @PLN231 already crossed is left out: `-> &T`, `par`
+context arguments, default interface bodies, the general combinators, and the W6 generics
+lifts (crossed by @PLN231 W8a).
+
+## The families, in risk order
+
+Store-lifetime surface first: that is where @PLN231's passes found most of their defects.
+
+| Pass | Family | What shipped | Rules (P1 completes) |
+|---|---|---|---|
+| P2 | Recursive types, built in place | a struct or enum holding its own type (`left: Tree?`); `l = Cons { v, next: l }` moves the old list; a `match` walk reads without copying; a tree-rewriting recursion keeps the parts it reuses | heap.md, `@FR-R-PushRec`, `@FR-R-SelfReplace`, `@FR-R-RecPtr` |
+| P3 | Field links | a `&Tree?` parameter takes a field (`take_min(t.right)`), `slot = &slot.left` walks down, `n = &t.left` is handed on | binding.md (`B-Ref` family) |
+| P4 | Record update | `d = Unit { hp: 0, ..u }` | `@FR-E-Record` |
+| P5 | User operators | `<`, `<=`, `>`, `>=`; `+`, `-`, `*`; `/`, `%`, unary `-`; `as` via `operator to_<type>` | operators.md (`@FR-Op-*`, `@FR-Op-Conv`) |
+| P6 | Presence and narrowing | `x!`; `assert(x != null, …)` narrows; `a && b` and the `else` of `a == null \|\| b == null` narrow; `?? exit(2)` / `?? panic(…)`; `exit(n)` | `@FR-E-And`, `@FR-E-Or`, `@FR-E-Assert`, `@FR-C-Never`, `@FR-E-Coalesce` |
+| P7 | Match completeness | `[]` and `[x, ..rest]` complete a match; a scalar `match` with a hole says so | matching.md (`@FR-P-Whole`) |
+| P8 | Recursion depth | a tail self-call runs to any depth; one that cannot be a jump is refused; a recursion that cannot be a loop warns; `--ship` recurses to the machine's stack, a development build keeps its limit | `@FR-F-Rec`, `@FR-R-TailSelf`, `@FR-R-CTail` |
+| P9 | Writes that do not land | `scores[7] = 70 else { … }`; the dropped-write report; the lost-write warning on a field written into a copy | binding.md, heap.md, DIAGNOSTICS.md |
+| P10 | Collections | `for e in unordered(h)`; `v.contains(x)` | `@FR-Col-Unordered`, collections.md |
+| P11 | Libraries and packaging | `#package`; a library's bare-name functions; naming a library's type loads it; a library compiled through C called from the interpreter; a store image under an older layout | `@FR-F-Package`, calls.md, PLACEMENT.md |
+| P12 | The cycle's rewrites (correctness only) | index checks made once; bounded helper arithmetic; accessor loops run as a plain copy; box checks hoisted | rewrites.md — each crossed with its `LOFT_NO_*` switch on and off ([NATIVE_SWITCHES.md](../../NATIVE_SWITCHES.md)): the answers equal, and equal to the hand-computed value |
+
+Each pass crosses its family with the three sets of the method: outside idioms, the other
+families and the @PLN231 features (`-> &T`, `par`, generics, closures, combinators), and the
+configurations (interpreter with store-safety on, `--native`, `--native --ship`, `#width 32`,
+`--html` where it applies, through a library).
+
+## P13 — "cannot" claims expire (XS–S)
+
+@PLN231 W1d made every refusal in VS_RUST.md cite an `@EXPECT_ERROR` cell.  Extend that to
+the user docs: a lint that lists each sentence in `LOFT.md`, the `LOFT_*.md` pages, `STDLIB.md`
+and `CAVEATS.md` that says loft cannot or does not do something, and requires a cited cell
+that turns red when the restriction is lifted.  The count of uncited claims becomes a ratchet
+that only goes down (`doc_lint.py` or `rule_tags.py fences` hosts it; P13 picks the one with
+the closer shape).
+
+## Passes
+
+One row per finished pass.  A pass is finished when nothing it found is left open.
+
+| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows |
+|---|---|---|---|---|---|
+
+## Documentation
+
+- [ ] [STABILITY_METHOD.md](../../STABILITY_METHOD.md) § The feature crossing pass — corrected by P0's measurement if its premise does not hold.
+- [ ] [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) — one row per rule pair each pass exercised (in its history companion).
+- [ ] The user docs (`LOFT_*.md`, `STDLIB.md`, `CAVEATS.md`) — each limitation a pass finds lifted or stale is corrected; each remaining one cites its cell (P13).
+- [ ] The `loft-write` skill — a known bug or workaround a pass fixes is struck.
+- [ ] CHANGELOG.md — the user-visible fixes, under Bug fixes.
+
+## See also
+
+[@PLN231](../231-against-rust/README.md) (the worked example) ·
+[STABILITY_METHOD.md](../../STABILITY_METHOD.md) · [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) ·
+[SLOT_MATRIX.md](../../SLOT_MATRIX.md) · [DEBUG_PROBES.md](../../DEBUG_PROBES.md) ·
+[bars/](../../bars/README.md)

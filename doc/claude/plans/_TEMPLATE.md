@@ -103,6 +103,15 @@ Skip this section only for plans with no new composition surface (pure refactor,
 pointer-plan, docs) — and say so in one line when you do.  Silence reads as "matrix
 done", not "matrix N/A".
 
+## Crossing pass — the last phase (REQUIRED for plans that ship surface)
+
+After the build, before the close: cross the shipped feature with idioms from outside loft,
+its neighbouring features and rules, and every configuration a program runs in, and fix
+every defect and deviation it finds
+([STABILITY_METHOD.md § The feature crossing pass](../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft),
+[_LIFECYCLE.md](_LIFECYCLE.md#before-closing-a-plan-that-ships-surface--the-crossing-pass)).
+Name it as the plan's last phase, with its probe directory `probes/`.
+
 ## Sub-arcs (REQUIRED if multi-phase; OPTIONAL otherwise)
 
 Status table.  One row per arc / phase / sub-feature.  Each
