@@ -38,7 +38,7 @@ it.
 | A5b recursive enum, monomorphic | **PASS** | `Add { l: reference<Expr>, r: reference<Expr> }`, each node bound to a local and linked with `&`; nesting the constructors inline is refused (*"Cannot assign ref(Lit) to field Add.l"*) |
 | A6 user `Result` | **PASS** | two spellings fixed: field-init shorthand does not exist (`Err { error: error }`), and a text parse is discharged at the cast (`s as integer ?? 0`) |
 | A7 user-declared interface | **PASS** | the spelling is `fn area(self: Self) -> float` (INTERFACES.md) |
-| A8 associated type | PARTIAL | the companion works inside a generic (`type Rows: Cursor`, `Self.Rows`, @PLN125); naming it in the generic's OWN signature (`-> vector<S.Item>`) does not parse, as INTERFACES.md documents |
+| A8 associated type | **PASS** | `type Rows: Cursor`, `Self.Rows` inside the interface, and `S.Rows` / `S.Item` across a generic's parameters, return (`-> vector<S.Item>`) and body (`@FR-G-Companion`) |
 | B1 closures in a vector | FAIL | named refusal: *"a capturing closure cannot be stored in a collection …"* |
 | B2 handler table | FAIL | B1, and `hash<(…)>` has no tuple element type |
 | B3 two closures, one written scalar | FAIL | named refusal: *"mutated through a closure and captured by 2 closures"* — design-negotiable |
@@ -70,7 +70,7 @@ it.
 | H10 partial application | FAIL | `fire = damage(10, 3, _)` → *"`_` discards the value assigned to it"*; a closure says it today (`fn(a: integer) -> integer { damage(10, 3, a) }`), and an untyped `\|a\|` there is refused (*"Cannot infer type for lambda parameter 'a'"*) because nothing gives `a` its type.  Storing such closures in a collection is B1 |
 | G1–G13 regression floor | covered | every cited page is a test: `tests/docs/*.loft` generate the reference pages and run in `make ci` |
 
-**Score (capability, both backends):** A 6/8 + 1 partial (and A5b's monomorphic form passes) · B 2/6 ·
+**Score (capability, both backends):** A 7/8 (and A5b's monomorphic form passes) · B 2/6 ·
 C 6/8 + 2 partial · D 0/2 · E not measured · F 1/2 · H 7/10 + 1 partial.
 
 ### Open defects

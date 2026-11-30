@@ -3173,6 +3173,19 @@ impl Parser {
                     // refused binds nothing.
                     let holder = self.bind_header_var(var);
                     if holder != u32::MAX {
+                        if !var.bounds.is_empty() && crate::keys::several_vars_enabled() {
+                            let early_bounds: Vec<u32> = var
+                                .bounds
+                                .iter()
+                                .filter_map(|bname| {
+                                    let b_nr = self.data.def_nr(bname);
+                                    (b_nr != u32::MAX
+                                        && matches!(self.data.def_type(b_nr), DefType::Interface))
+                                    .then_some(b_nr)
+                                })
+                                .collect();
+                            self.data.definitions[holder as usize].bounds = early_bounds;
+                        }
                         self.cur_type_vars.push((var.name.clone(), holder));
                     }
                 }
@@ -4901,7 +4914,13 @@ impl Parser {
     /// interface-body loop and reported "Expected 'fn' in interface body" twice, pointing
     /// at neither the cause nor the line the author has to change.
     fn self_assoc_type(&mut self, base: &Type) -> Option<Type> {
-        let iface = if self.context != u32::MAX
+        // `@FR-G-Companion` — `Self.R` inside an interface body, or `T.R` for a header type
+        // variable `<T: … + I + …>` in a generic's parameters, return type, or body.
+        enum AssocOwner {
+            Iface(u32),
+            TypeVar(u32),
+        }
+        let owner = if self.context != u32::MAX
             && matches!(self.data.def_type(self.context), DefType::Interface)
         {
             let self_nr = self.data.def_nr("Self");
@@ -4910,45 +4929,123 @@ impl Parser {
             {
                 return None;
             }
-            self.context
+            AssocOwner::Iface(self.context)
         } else if let Type::Reference(nr, _) = base.base()
             && self.cur_type_vars.iter().any(|(_, h)| h == nr)
-            && let [only] = self.data.def(*nr).bounds.as_slice()
-            && matches!(self.data.def_type(*only), DefType::Interface)
         {
-            *only
+            AssocOwner::TypeVar(*nr)
         } else {
             return None;
         };
         if !self.lexer.has_token(".") {
             return None;
         }
+        let prefix = match owner {
+            AssocOwner::Iface(_) => "Self".to_string(),
+            AssocOwner::TypeVar(nr) => {
+                crate::data::Data::type_var_spelling(self.data.def(nr).name()).to_string()
+            }
+        };
         let Some(name) = self.lexer.has_identifier() else {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Expect an associated type name after 'Self.'"
+                    "Expect an associated type name after '{prefix}.'"
                 );
             }
             return None;
         };
-        let a_nr = self
-            .data
-            .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
-        if a_nr == u32::MAX {
-            if !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "'{}' has no associated type '{name}' — declare it with `type {name}` \
-                     in the interface body",
-                    self.data.def(iface).name()
-                );
+        match owner {
+            AssocOwner::Iface(iface) => {
+                let a_nr = self
+                    .data
+                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
+                if a_nr == u32::MAX {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{}' has no associated type '{name}' — declare it with `type {name}` \
+                             in the interface body",
+                            self.data.def(iface).name()
+                        );
+                    }
+                    return Some(Type::Unknown(0));
+                }
+                Some(self.data.def(a_nr).returned().clone())
             }
-            return Some(Type::Unknown(0));
+            AssocOwner::TypeVar(nr) => Some(self.resolve_typevar_assoc(nr, &prefix, &name)),
         }
-        Some(self.data.def(a_nr).returned().clone())
+    }
+
+    fn resolve_typevar_assoc(&mut self, nr: u32, prefix: &str, name: &str) -> Type {
+        let ifaces: Vec<u32> = self
+            .data
+            .def(nr)
+            .bounds
+            .iter()
+            .copied()
+            .filter(|&b| matches!(self.data.def_type(b), DefType::Interface))
+            .collect();
+        let matches: Vec<(u32, u32)> = ifaces
+            .iter()
+            .filter_map(|&iface| {
+                let a_nr = self
+                    .data
+                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
+                (a_nr != u32::MAX).then_some((iface, a_nr))
+            })
+            .collect();
+        match matches.as_slice() {
+            [(_, a_nr)] => self.data.def(*a_nr).returned().clone(),
+            [(i1, _), (i2, _), ..] => {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "associated type '{prefix}.{name}' is ambiguous — declared by \
+                         both '{}' and '{}'",
+                        self.data.def(*i1).name(),
+                        self.data.def(*i2).name()
+                    );
+                }
+                Type::Unknown(0)
+            }
+            [] => {
+                if !self.first_pass {
+                    if ifaces.is_empty() {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "type variable '{prefix}' has no interface bound — \
+                             '{prefix}.{name}' requires a bound declaring `type {name}`"
+                        );
+                    } else if let [iface] = ifaces.as_slice() {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{}' has no associated type '{name}' — declare it with \
+                             `type {name}` in the interface body",
+                            self.data.def(*iface).name()
+                        );
+                    } else {
+                        let bound_names: Vec<String> = ifaces
+                            .iter()
+                            .map(|&i| self.data.def(i).name().to_string())
+                            .collect();
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "none of '{prefix}'s bounds ({}) declares associated type \
+                             '{name}' — declare it with `type {name}` in the interface body",
+                            bound_names.join(" + ")
+                        );
+                    }
+                }
+                Type::Unknown(0)
+            }
+        }
     }
 
     pub(crate) fn parse_type(
@@ -4977,9 +5074,7 @@ impl Parser {
         // A2c is what binds it to the implementor's companion per monomorph.  Only fires
         // inside an interface body on the `Self` type — anywhere else `.` after a type is
         // not this construct, and is left to fail as it always has.
-        if let Some(assoc) = self.self_assoc_type(&t) {
-            return Some(assoc);
-        }
+        let t = self.self_assoc_type(&t).unwrap_or(t);
         if self.lexer.has_token("?") {
             // ⚠ **`has_null(τ)` has no home, and these are its decoders.**  `@FR-N-Opt` states it as a
             // PREDICATE — `τ? wf` only when τ has a value to spend on absence — and there is no `fn

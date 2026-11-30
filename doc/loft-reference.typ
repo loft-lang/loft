@@ -8264,7 +8264,7 @@ pub interface Printable {
 }
 ```
 
-Types that can be converted to text via a `to\_text` method. User types satisfy Printable by defining `operator to\_text(self: T) -\> text`.
+Types that format in `"{x}"` and `.to\_text()`. Every scalar, `text`, struct (without a plain `fn to\_text`), enum, variant, and `vector` satisfies `Printable` structurally (`\@FR-G-Sat-Print`), using built-in structural or `:j` JSON formatting unless overridden by a custom `operator to\_text(self: T) -\> text` (or `operator to\_text(self: T, spec: text) -\> text`).
 
 == Math
 
@@ -9112,13 +9112,13 @@ Assert that two values DIFFER, naming the value both sides share when they do no
 
 ```rust
 pub enum FieldValue {
-  FvBool { v: boolean },
-  FvInt { v: integer },
-  FvLong { v: integer },
-  FvFloat { v: float },
-  FvSingle { v: single },
-  FvChar { v: character },
-  FvText { v: text },
+  FvBool { pub v: boolean },
+  FvInt { pub v: integer },
+  FvLong { pub v: integer },
+  FvFloat { pub v: float },
+  FvSingle { pub v: single },
+  FvChar { pub v: character },
+  FvText { pub v: text },
 }
 ```
 
@@ -10264,7 +10264,7 @@ pub fn reflect_type(kt: integer) -> TypeInfo
 The declared shape of `value`'s type.
 \*\*The argument is read for its TYPE and is not evaluated\*\* — the same contract C's `sizeof` has, and for the same reason: nothing about the answer depends on the value. Pass a variable, a field or a parameter; an expression with a side effect will not have it.
 ```loft t = type\_of(row); println("{t.name}:"); for f in t.fields { println("  {f.name}: {f.type\_name} \@{f.position}") } ```
-\*\*Not inside a generic.\*\* A generic body is parsed ONCE against its type variable, so `type\_of(v)` there answers a type-variable placeholder (`\_\_typevar\_T…`) — the same reason `"{v:j}"` in a generic body renders `{}`. Call it where the concrete type is known.
+\*\*Specialised per concrete type inside a generic (`\@FR-G-Mono`).\*\* Inside `fn f\<T\>(v: T)`, `type\_of(v)` resolves in each monomorph to the concrete type `T` binds to, answering the same `TypeInfo` a hand-written call on that concrete type answers.
 Describes a TYPE. To read what a VALUE holds at one of these positions, use `field\_value`. Reflection offers no way to WRITE a value by field.
 
 ```rust
@@ -10314,7 +10314,7 @@ The value `value` holds at byte `position` — the VALUE half of reflection.
 ```loft t = type\_of(row); for f in t.fields { v = field\_value(row, f.position); if v.is\_null { println("{f.name}=null") } else { println("{f.name}={v.t}") } } ```
 \*\*The position is CHECKED against the type's own descriptor, never trusted.\*\* A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers `OtherKind`. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.
 `kind` is the DESCRIPTOR's answer, not the caller's: passing the position of an `integer` field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.
-\*\*REFUSED inside a generic\*\*, and refused rather than merely unsupported. A generic body is parsed once against its type variable, so there is no concrete type to read positions out of — the same limit `type\_of` has. Left to answer, every call there reports `OtherKind`, which for an ORM's write half is an EMPTY ROW rather than an error: the write succeeds and the columns are missing. So it is a compile error naming the type variable. Call it one frame out, where the type is known, and pass the values in.
+\*\*Specialised per concrete type inside a generic (`\@FR-G-Mono`).\*\* Inside `fn f\<T\>(v: T, …)`, both `field\_value(v, pos)` and `field\_value(v, path)` resolve `v`'s concrete layout in each monomorph; instantiating `f` at a non-record type is a compile error naming that concrete type.
 
 ```rust
 pub fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo

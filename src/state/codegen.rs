@@ -3947,17 +3947,22 @@ impl State {
             && !stack.function.is_captured(src)
         {
             self.note_bind("move");
+            let ref_size = size_of::<crate::keys::DbRef>() as u16;
+            let slot_end = stack.function.stack(v).saturating_add(ref_size);
+            if stack.position < slot_end {
+                let bump = stack.step(slot_end) - stack.position;
+                stack.add_op("OpReserveFrame", self);
+                self.code_add(bump);
+                stack.grow(bump);
+            }
+            // `add_op("OpVarRef")` already advances `stack.position` by the stepped `DbRef`
+            // width; an extra `stack.grow` desynchronised compile-time `stack.position` from
+            // the runtime stack pointer by +16 bytes, landing `OpPutRef` on the wrong slot and
+            // emitting a spurious `OpFreeStack` at scope exit.
             let src_pos = stack.var_pos(src);
             stack.add_op("OpVarRef", self);
             self.code_add(src_pos);
-            stack.grow(stack.step(size_of::<crate::keys::DbRef>() as u16));
             stack.function.set_skip_free(src);
-            // Plan-04 Phase B.3.h.4: slot-aware — move the pushed DbRef
-            // from TOS to v's slot via OpPutRef.  Under slot-move (still
-            // active through B.3.h), var_pos equals 12 and this is a
-            // behavior-preserving bytecode-level overhead (copy onto
-            // self).  Once slot-move is removed, this becomes the
-            // mechanism that lands the transferred DbRef in v's slot.
             let var_pos = stack.var_pos(v);
             stack.add_op("OpPutRef", self);
             self.code_add(var_pos);

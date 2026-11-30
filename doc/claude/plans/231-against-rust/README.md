@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
 | B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 `W0`–`W4` complete (`-> &T`, `@PLN235` default bodies, `@PLN234` `par` context args, `#2658`/`#2712` combinators, `@C174`, `@C175`, `W3e` generator probe + closure stand-down fix, and all 18 `2026-12` consumer/library upgrades); `W5a` re-scan queued closure-lifetime fixes (`W5b`–`W5d`), compile-time generic lifts (`W6a`–`W6c`), and Rust-inspired ergonomic/safety lifts (`W7a`–`W7d`) ahead of final closure (`W8`) |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 `W0`–`W4` and `W6a`–`W6c` complete (`-> &T`, `@PLN235` default bodies, `@PLN234` `par` context args, `#2658`/`#2712` combinators, `@C174`, `@C175`, `W3e` generator probe + closure stand-down fix, all 18 `2026-12` consumer/library upgrades, and generic reflection / `#fields` / structural `Printable` / `B.Item` parameters); `W5b`–`W5d` and `W7a`–`W7d` queued ahead of final closure (`W8`) |
 
 ## Goal
 
@@ -329,27 +329,12 @@ consumer repos.  Still required so future release cycles enforce the same closed
 All three lower onto loft's existing monomorphiser and concrete store/value structures with zero
 runtime vtable or FFI representations:
 
-- [ ] **W6a (`XS`–`S`) — Specialise `type_of`, `field_value`, and `for f in x#fields` inside `<T>` generics:**
-  1. Fix the `silent-wrong` bug where `type_of(x).name` inside `fn<T>(x: T)` returns
-     `"__typevar_T#N"` on both backends (`monomorph.rs` must rewrite `n_reflect_type`'s `kt`
-     constant to the concrete type).
-  2. Admit `field_value(x, i)` and `for f in x#fields` inside generic `<T>` bodies and
-     specialise/unroll them per concrete `T` during monomorphisation (refusing `#fields` at
-     instantiation when `T` is not a struct).
-  3. Guard on both backends in `loft-suite/` and update [VS_RUST.md](../../VS_RUST.md) row 4.
-- [ ] **W6b (`S`) — Built-in structural and JSON formatting (`"{x}"` and `"{x:j}"`) inside `<T>` generics:**
-  Outside a generic, every struct, enum, tuple, and collection formats out of the box via `"{x}"`
-  and `"{x:j}"`; inside `fn<T>`, `<T: Printable>` currently rejects ordinary structs (`missing
-  to_text`).  Allow `<T: Printable>` (and `:j` in monomorphised format holes) to lower onto the
-  concrete type's built-in structural/JSON formatter when no custom `operator to_text` overrides it.
-- [ ] **W6c (`XS`) — Companion types (`B.Item`) in generic parameter position + stale doc cleanup:**
-  Generic return types (`-> B.Item`, `-> vector<B.Item>`) and local annotations (`y: B.Item`)
-  already work on both backends, while parameter position (`fn add<B: Bag>(b: &B, x: B.Item)`)
-  fails in `parse_arguments` with `Expect token )`.  Extend parameter type parsing with the same
-  `TypeParam.Assoc` lookup, remove the stale out-of-scope bullet in
-  [INTERFACES.md](../../INTERFACES.md#what-is-out-of-scope), update
-  [OCAML_BAR.md](../../bars/OCAML_BAR.md) `A8`, and guard in
-  `loft-suite/rules/interfaces/G-Companion/`.
+- [x] **W6a (`XS`–`S`) — Specialise `type_of`, `field_value`, and `for f in x#fields` inside `<T>` generics:**
+  Specialised `type_of`, `field_value` (single-position and path, including narrow integer vectors under `--width 32`), `type_name`, and `for f in x#fields` (on `T`, `&T`, and open generic structs `Grid<T>`) per concrete monomorph (`@FR-G-Mono`), made `FieldValue` payloads `pub v`, fixed a duplicate `stack.grow(16)` in `gen_set_first_ref_var_copy`'s `O-B1` move arm, guarded in `loft-suite/rules/interfaces/G-Mono/`, and updated [VS_RUST.md](../../VS_RUST.md) rows 7 & 4.
+- [x] **W6b (`S`) — Built-in structural and JSON formatting (`"{x}"` and `"{x:j}"`) inside `<T>` generics:**
+  Added `(G-Sat-Print)` (`@FR-G-Sat-Print`) in `bounds.rs`, `monomorph.rs`, `generics.rs`, and `operators.rs` so structs (without a plain `fn to_text`), enums, variants, `vector<T>`, and 2-parameter `operator to_text(self, spec: text)` satisfy `Printable` and format via `"{x}"`, `"{x:j}"`, `.to_text()`, and `x as text` in monomorphs unless overridden by `operator to_text`; guarded in `loft-suite/rules/interfaces/G-Sat-Print/`.
+- [x] **W6c (`XS`) — Companion types (`B.Item`) in generic parameter position + stale doc cleanup:**
+  Populated header bounds ahead of `parse_arguments`, extended `self_assoc_type`, `callee_param_hint`, and `template_ranks` (`@FR-G-Companion`, `@FR-G-Select`) so `B.Item`, `&B.Item`, `vector<B.Item>`, `B.Item?`, forward-declared bounds, multi-bounds, overload ranking, and short-lambda hints work in generic signatures; updated [formal/interfaces.md](../../formal/interfaces.md), [INTERFACES.md](../../INTERFACES.md), and [OCAML_BAR.md](../../bars/OCAML_BAR.md) `A8` (`PASS`), and guarded in `loft-suite/rules/interfaces/G-Companion/`.
 
 ### W7 — Rust-inspired ergonomic and safety lifts (`XS`–`M`)
 

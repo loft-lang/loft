@@ -5177,6 +5177,10 @@ impl Function {
         self.variables[v as usize].uses += 1;
     }
 
+    pub fn clear_uses(&mut self, v: u16) {
+        self.variables[v as usize].uses = 0;
+    }
+
     pub fn var_source(&self, var_nr: u16) -> (u32, u32) {
         self.variables[var_nr as usize].source
     }

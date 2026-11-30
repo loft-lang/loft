@@ -134,8 +134,11 @@ pub interface Scalable {
   fn scale(self: Self, factor: integer) -> integer
 }
 
-/// Types that can be converted to text via a `to_text` method.
-/// User types satisfy Printable by defining `operator to_text(self: T) -> text`.
+/// Types that format in `"{x}"` and `.to_text()`.
+/// Every scalar, `text`, struct (without a plain `fn to_text`), enum, variant,
+/// and `vector` satisfies `Printable` structurally (`@FR-G-Sat-Print`), using
+/// built-in structural or `:j` JSON formatting unless overridden by a custom
+/// `operator to_text(self: T) -> text` (or `operator to_text(self: T, spec: text) -> text`).
 pub interface Printable {
   operator to_text(self: Self) -> text
 }
@@ -2895,13 +2898,13 @@ pub fn assert_ne < AssertValue: Equatable + Printable > (got: AssertValue, want:
 
 /// Wraps a field value in a type-discriminated enum for compile-time field iteration.
 pub enum FieldValue {
-  FvBool { v: boolean },
-  FvInt { v: integer },
-  FvLong { v: integer },
-  FvFloat { v: float },
-  FvSingle { v: single },
-  FvChar { v: character },
-  FvText { v: text },
+  FvBool { pub v: boolean },
+  FvInt { pub v: integer },
+  FvLong { pub v: integer },
+  FvFloat { pub v: float },
+  FvSingle { pub v: single },
+  FvChar { pub v: character },
+  FvText { pub v: text },
 }
 
 /// Represents a single struct field during compile-time iteration.

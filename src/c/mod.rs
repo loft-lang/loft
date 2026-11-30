@@ -3526,7 +3526,7 @@ static loft_ref loft_reflect_field(loft_cx *cx, loft_ref value, int64_t position
 }
 
 static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {
-    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt);
+    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));
 }
 
 static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
