@@ -403,12 +403,14 @@ Every item is built.
   runs nothing and names `--changed origin/main`.  The curated run's 4313 finished tests
   found three reds of this walk, fixed: the `refusals/` scripts' encodings and Windows smoke
   rows, and `decline_reasons`' subject.
+- The two attic cells failing on `main`: they `use lexer;` / `use parser;`, loft's own
+  `lib/`, and the suite ran every cell from its own root.  An attic cell that uses a library
+  of the `--loft` binary's checkout now runs from that checkout (loft-suite `2e639cf`); the
+  attic passes whole, 2414 of 2414 (both-c).
 
 ## Regressions to inspect after the walk
 
 Found on the way and held back so the walk keeps its order.  Each line says where it was seen
 and the command that re-reads it; an item leaves this list when it is explained or fixed.
 
-| item | seen | re-read with |
-|---|---|---|
-| two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends — they `use parser;` / `use lexer;`, loft's own `lib/`, which the runner cannot see: it runs every cell from the suite's root (`cwd=ROOT`), where the seeding corpus ran from loft's; awaiting the owner's choice of mechanism, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
+None open: § Explained on inspection holds what each item turned out to be.
