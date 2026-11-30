@@ -366,7 +366,7 @@ and `Store::legacy_nul` (stored); `formal/layout.md` `(L-Null-Text)`; guards the
 type's own named spec such as `{dt:date}`) — renders a type with its own `operator to_text` by
 that operator at EVERY depth: the value itself, a vector's element, a struct's field, a
 variant's field, a tuple member; a type without one by the built-in rendering `(F-Render)`.
-**Data** — the `:j` spec (JSON, `:j#` pretty) — renders by the built-in rendering at every depth
+**Data** — the `:j` spec (JSON, `:#j` pretty) — renders by the built-in rendering at every depth
 and NEVER calls an override, the value itself included.  Only data text is promised to read
 back (`text as T`, `T.parse`): a display text of a type with an override, or of one holding such
 a type, is for a person and may not parse.  For a type that has no override and holds none, the

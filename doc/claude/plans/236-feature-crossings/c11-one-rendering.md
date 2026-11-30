@@ -48,7 +48,8 @@ reaching its `to_text` (`time`'s `DateTime` handles named display specs only).
 
 - **One renderer with a hook, not a second renderer.**  The schema walk stays the default
   rendering; where it reaches a field, an element or a variant's field whose type has its own
-  `operator to_text`, it calls that with the hole's spec and writes its text.  The
+  `operator to_text`, it calls that with the EMPTY spec (the hole's spec shapes the rendering
+  as a whole) and writes its text.  The
   interpreter calls it through `State::reenter_ret`; the C runtime through a per-type table
   the emitted program fills.  A compiler-derived rendering in loft was the alternative and is
   refused: it would be a second implementation of `(F-Render)` that has to match the runtime
@@ -59,6 +60,25 @@ reaching its `to_text` (`time`'s `DateTime` handles named display specs only).
   missing `to_text`.
 - **Rules:** `(F-Render)` gains the override at every depth; `(G-Sat-Print)` names the one
   predicate.
+
+## Built (2026-11-30)
+
+- **Interpreter**: the walk (`database/format.rs`) leaves a marker for each value of an
+  overridden type in a DISPLAY render; `State::format_db` calls each override through
+  `call_back` and fills the markers.  The table is `Data::render_overrides`, read once.
+- **C**: `loft_show{tp}` of an overridden type calls the override when `!(fmt & 2)`; the
+  override is reachable wherever a record is formatted (`opt::names::reachable_functions`), its
+  prototype precedes the renders, and the native value-record rewrite leaves its parameter a
+  reference, as it does a dispatch arm's (`opt::value_records`) — the one signature the render's
+  call makes.  Checked under `--native`, `--tests --native` and `--ship`.
+- **Parser**: `:j` / `:#j` / `:json` skip the override at the top level too
+  (`Parser::spec_is_data`, `append_data`).
+- **The bound**: a function value is refused naming why; a generator handle is `Printable`, as
+  it renders its kind (loft#1585); a hash's refusal says it has no rendering.
+- Suite: `formatting/F-Mode/`, `interfaces/G-Sat-Print/the-bound-admits-…`, each failing on
+  5e6c8404b0; `F-FaultSafe`'s vector-with-null cell now expects the override (`[T1,null]`).
+- Open: a width on a type with an override (`{m:5}`) does not parse — the override reads its
+  spec raw, and a number is not a spec there; it predates C11.
 
 Cells to write first: each row above at depth 0, 1 and 2 (a vector of structs holding an
 `M`), a spec (`{v:j}`), an override answering a text with quotes or braces, a recursive type

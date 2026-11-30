@@ -1,0 +1,5 @@
+// EXPECT: {m:null,n:2}
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+struct W { m: M?, n: integer }
+fn main() { w = W { m: null, n: 2 }; println("{w}"); }

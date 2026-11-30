@@ -110,7 +110,7 @@ against.
                          type's own named spec)  — a type with its own `operator to_text` renders
                          by it at EVERY depth: the value, a vector's element, a struct's field,
                          a variant's field, a tuple member; a type without one by (F-Render).
-                DATA     the `:j` spec (`:j#` pretty)  — (F-Render) at every depth; an override
+                DATA     the `:j` spec (`:#j` pretty)  — (F-Render) at every depth; an override
                          is never called, the value itself included.
               Only DATA text reads back (`text as T`).  A type that has no `operator to_text`
               and holds none writes the same text in both modes.

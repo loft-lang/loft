@@ -1,0 +1,4 @@
+struct K { k: text }
+struct H { h: hash<K[k]>, s: sorted<K[k]> }
+fn gen() -> iterator<integer> { yield 1; }
+fn main() { h = H { h: [K { k: "a" }], s: [K { k: "b" }] }; println("{h.h} | {h.s} | {h}"); }
