@@ -380,6 +380,18 @@ Every item is built.
   allocates one more `mov` in the loop and places its even branch about 3.8 KB away.
   +3.4 % instructions and +8.5 % cycles with equal branch misses (27.8 → 30.4 ms per op).
   Not changed: a layout fix is made only when its gain is easy and consistent.
+- `(R-PureReuse)` fires in no bench program: the body lost its one shape.  The baseline's
+  admission was `pluginabi`'s `check_request` at `66fabda16`, which decoded its frame twice;
+  pluginabi 0.1.11 decodes once.  This build still fires it on that source
+  (`git archive 66fabda16 pluginabi`, `LOFT_REWRITE_CENSUS`: `n_check_request`, 1).
+- The rewrite census's 38 programs "not judged" (their checkouts moved): judged against the
+  baseline's own compiler (`9b4bfd893d`, a detached worktree) on the same checkouts.  That
+  found one regression of this walk, fixed: `(R-SliceBorrow)`'s `slice_roots` gave a local
+  bound to literals alone no root, so it met the store condition and was copied
+  (`hex_field` −6 text borrows, `drawing` −1; `tests/literal_text_borrow.rs`).  The rest is
+  `arguments`' `R-CSplit`/`R-CTable`/`R-RefParam`, all in `t_4Args_classify`, whose C halved
+  under the new borrows and is no longer split.  Blessed at `66774c916d`.
+- `lower::plan::plan_program` had no caller: removed, the retired rustc writer's plan.
 
 ## Regressions to inspect after the walk
 
@@ -388,10 +400,7 @@ and the command that re-reads it; an item leaves this list when it is explained 
 
 | item | seen | re-read with |
 |---|---|---|
-| `(R-PureReuse)` fires in no bench program: the phase table says the IR pass applies it | `make rewrite-census` at `acb92d7397` (`rewrite applied by other phases`); the decline census at `9b4bfd893d` already listed it among the rules that fire nowhere | `make rewrite-census`; `LOFT_REWRITE_CENSUS` on the program that last fired it |
-| the rewrite census judges 38 of 61 programs as "not judged": their library checkouts moved since the baseline | `make rewrite-census` | `bench/portal/checkout_libs.sh`, then the census, before any `--bless` |
 | `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
 | two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
 | `cbor/decode`'s C SHIP lane is slower than its checked lane: 2.72× against 2.30× (the ship lane drops checks, so it should never be slower) | `bench/stats.py --routine cbor/decode` on the bench of loft-libs-core#68 | the same, then `make c-profile ARGS="cbor --routine decode --lane cship"` against `--lane c` |
-| `lower::plan::plan_program` has no caller: the C emitter builds each plan itself (`src/c/mod.rs` `dv_plan`, `ap2_plan`), so the function and its doc describe a path no build takes | tracing why `--native-emit` (an open unit) printed no `[decode-view]` line; `--emit-c` does | `grep -rn plan_program src tests` |
 | `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
