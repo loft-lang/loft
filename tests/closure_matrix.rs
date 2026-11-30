@@ -574,3 +574,92 @@ cross_mode!(
     }
     "#
 );
+
+// ── `@FR-L-CapKeep` — a closure stashed in a fn-ref on two passes hands its capture over ─────
+//
+// A closure built in a loop over a local `w` and kept in a fn-ref declared outside it (`first =
+// f`).  The build that first takes `w`'s store adopts it through its owner slot; a later build
+// over the same store (no rebind of `w` between) only borrows it.  When the fn-ref moves on to
+// the later record, the displaced one hands the store to a live record viewing it instead of
+// freeing it (`closure_keep_handover`); with no rebind anywhere the local is witnessed so that
+// only one slot owns (`owner_witness_locals`).  Before, `first()` read freed memory and a later
+// allocation (`decoy`) answered in its place.  These live here, not in the suite: the store
+// records cannot follow the hand-over yet (STORE_RECORDS.md § The pair relation, Open).
+// `run(s, rb, ra)`: three passes; on pass `i` rebind `w` to `10 * i + 5` when bit `i` of `rb` is
+// set, build `f`, stash `first = f` when bit `i` of `s` is set (else `second = f`), rebind `w`
+// to `10 * i + 7` when bit `i` of `ra` is set.  A closure answers the store `w` named at its
+// build.  Values by hand in each assert.
+
+cross_mode!(
+    stash_on_two_passes_hands_the_capture_over,
+    r#"
+    struct In { v: integer }
+    fn mk(v: integer) -> In { In { v: v } }
+    fn bit(m: integer, i: integer) -> boolean {
+        d = 1;
+        for _ in 0..i { d = d * 2; }
+        (m / d) % 2 == 1
+    }
+    fn run(s: integer, rb: integer, ra: integer) -> text {
+        w = mk(0);
+        first = fn() -> integer { 0 };
+        second = fn() -> integer { 0 };
+        for i in 0..3 {
+            if bit(rb, i) { w = mk(i * 10 + 5); }
+            f = fn() -> integer { w.v };
+            if bit(s, i) { first = f; } else { second = f; }
+            if bit(ra, i) { w = mk(i * 10 + 7); }
+        }
+        decoy = mk(77);
+        "{first()} {second()} {w.v} {decoy.v}"
+    }
+    fn test() {
+        r1 = run(7, 0, 0);
+        assert(r1 == "0 0 0 77", "stashed every pass: {r1}");
+        r2 = run(7, 1, 0);
+        assert(r2 == "5 0 5 77", "rebound before pass 0: {r2}");
+        r3 = run(5, 0, 0);
+        assert(r3 == "0 0 0 77", "passes 0 and 2: {r3}");
+        r4 = run(2, 0, 2);
+        assert(r4 == "0 17 17 77", "two fn-refs, rebound after pass 1: {r4}");
+        r5 = run(6, 0, 4);
+        assert(r5 == "0 0 27 77", "passes 1 and 2, rebound at the end: {r5}");
+    }
+    "#
+);
+
+cross_mode!(
+    stash_with_no_rebind_keeps_one_owner,
+    r#"
+    struct In { v: integer }
+    fn mk(v: integer) -> In { In { v: v } }
+    fn two(s: integer) -> text {
+        w = mk(4);
+        first = fn() -> integer { 0 };
+        second = fn() -> integer { 0 };
+        for i in 0..3 {
+            f = fn() -> integer { w.v };
+            if i == s { first = f; } else { second = f; }
+        }
+        decoy = mk(77);
+        "{first()} {second()} {w.v} {decoy.v}"
+    }
+    fn every() -> integer {
+        w = mk(3);
+        first = fn() -> integer { 0 };
+        for _ in 0..2 {
+            f = fn() -> integer { w.v };
+            first = f;
+        }
+        first()
+    }
+    fn test() {
+        a = two(1);
+        assert(a == "4 4 4 77", "one stash on pass 1, the rest kept elsewhere: {a}");
+        b = two(9);
+        assert(b == "0 4 4 77", "never into first: {b}");
+        c = every();
+        assert(c == 3, "stashed every pass, never rebound: {c}");
+    }
+    "#
+);
