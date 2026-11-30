@@ -4452,8 +4452,9 @@ impl<'a> FnWriter<'a> {
     }
 
     /// `@FR-R-RecPtr`'s held-element clause: the bind `p = v[i]` (an `OpGetVector[Nullable]`),
-    /// a `for p in v` iterator's `{ i = i + 1; v[i] }`, or the `?` discharge
-    /// (`__ncc = v[i]; if __ncc { __ncc } else { a minted default }`), `v`
+    /// a `for p in v` iterator's `{ i = i + 1; v[i] }`, the `?` discharge
+    /// (`__ncc = v[i]; if __ncc { __ncc } else { a minted default }`), or the `!` discharge
+    /// (`__ncr = v[i]; if !__ncr { panic(…) }; __ncr`, [`Self::halts_on_null`]), `v`
     /// held for the loop and `i` a variable: the header, the element size, the index, and the
     /// discharge's tested temporary.  `None` for any other bind.
     fn held_element_bind(&self, op: &Value) -> Option<(String, i64, String, Option<String>, bool)> {
@@ -4518,6 +4519,18 @@ impl<'a> FnWriter<'a> {
         {
             return Some((header, size, idx, None, raw));
         }
+        // The `!` discharge (`handle_present`): `__ncr = v[i]; if !__ncr { panic(…) } else
+        // { null }; __ncr` — the halting statement leaves `__ncr` as the read left it, so the
+        // block answers the element itself, as the `?` form does on a hit.  The bind keeps its
+        // `rec != 0` test, so a miss after a panic that returned still resolves the store.
+        if let [first, halt, answer] = ops[..]
+            && let Value::Set(ncr, elem) = first.unspan()
+            && matches!(answer.unspan(), Value::Var(v) if v == ncr)
+            && self.halts_on_null(halt, *ncr)
+        {
+            let (header, size, idx, raw) = read(elem)?;
+            return Some((header, size, idx, Some(self.var(*ncr)), raw));
+        }
         let [first, last] = ops[..] else {
             return None;
         };
@@ -4534,6 +4547,31 @@ impl<'a> FnWriter<'a> {
             && matches!(args[0].unspan(), Value::Var(v) if v == ncc));
         let answers_ncc = matches!(Self::arm_value(hit).unspan(), Value::Var(v) if v == ncc);
         (tests_ncc && answers_ncc).then(|| (header, size, idx, Some(self.var(*ncc)), raw))
+    }
+
+    /// The `!` discharge's halting statement for `ncr`: `if !ncr { panic(…) } else { null }`
+    /// (`handle_present`).  Its only effect is the panic, which reads `ncr` and writes no
+    /// variable, so `ncr` holds the element the read bound.  Any other statement — another
+    /// test, a non-panic arm, an else arm that does something — may change what the block
+    /// answers, and is not this shape.
+    fn halts_on_null(&self, stmt: &Value, ncr: u16) -> bool {
+        let data = self.cx.data;
+        let named = |d: u32, name: &str| {
+            (d as usize) < data.definitions.len() && data.def(d).name() == name
+        };
+        let Value::If(cond, hit, miss) = stmt.unspan() else {
+            return false;
+        };
+        let tests_null = matches!(cond.unspan(), Value::Call(not, a) if a.len() == 1
+            && named(*not, "OpNot")
+            && matches!(a[0].unspan(), Value::Call(conv, b) if b.len() == 1
+                && named(*conv, "OpConvBoolFromRef")
+                && matches!(b[0].unspan(), Value::Var(v) if *v == ncr)));
+        let panics =
+            matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if named(*p, "n_panic"));
+        let nothing_else = matches!(Self::arm_value(miss).unspan(), Value::Null)
+            || matches!(miss.unspan(), Value::Block(b) if b.operators.iter().all(|o| matches!(o.unspan(), Value::Line(_))));
+        tests_null && panics && nothing_else
     }
 
     /// A scalar field read or in-place write of a record view whose address an enclosing block

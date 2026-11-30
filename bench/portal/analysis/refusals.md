@@ -264,7 +264,9 @@ Priced kernel forms, gcc, instructions per sum (base 94 258); the generator is
 | gcc vector extension, two two-lane pairs (v5; needs an MSVC guard) | 56 076 | −40.5 % |
 
 An OR of unsigned values is below 2^41 only when every value is, so the shift on the OR is
-exact.  The predicted ratio is about 1.6×.  The rest (≈ 2×) is the language: each element
+exact.  Timed (`ab.py`, against the eight-lane kernel): v5 −43 % on gcc but only −30 % on
+clang; v4 −37 % on gcc and −43 % on clang; on clang the unroll hint is worth 7.5 % over v2.
+So the kernel takes v5 on gcc and v4 on clang, and the plain loop elsewhere.  The predicted ratio is about 1.6×.  The rest (≈ 2×) is the language: each element
 pays the null and overflow test that Rust's wrapping `iter().sum()` skips — `(Perf-Gap)`,
 not a twin defect.  The unchecked floor is 50 855 instructions; reaching it needs the
 elements' range proven.
@@ -330,17 +332,16 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 
 | lever | measured | guard |
 |---|---|---|
-| `(R-Header)` admits a `&vector` parameter: `indexed_vectors` tests `peel_link()` | `field_digest` 116.7 M → 33.5 M instructions per op, **−71.3 %**, hash `4fba3baf` unchanged; not yet timed | `loft-suite` `rules/rewrites/R-Header/a-link-parameter-is-read-through-one-header.loft` |
+| `(R-Header)` admits a `&vector` parameter: `indexed_vectors` tests `peel_link()` | `field_digest` 116.7 M → 33.5 M instructions per op (−71.3 %); timed with `ab.py`: gcc 3.90 → 1.28 ms (**−67 %**), clang 2.92 → 1.47 ms (**−50 %**); hash `4fba3baf` unchanged | `loft-suite` `rules/rewrites/R-Header/a-link-parameter-is-read-through-one-header.loft` |
+| `loft_vector_sum_int`: gcc two pairs of two-lane vector accumulators, clang the plain loop unrolled four times, the bound test shifted once per block | `sum` timed with `ab.py`: gcc 3 989 → 2 265 ns (**−43 %**), clang 3 856 → 2 193 ns (**−43 %**) | `tests/c_emit.rs` `the_sum_kernel_sums_in_blocks_with_integer_rules`, the `R-BoundedNest` cells |
+| `(R-RecPtr)`'s held-element clause reads the `!` discharge (`FnWriter::halts_on_null`) | `parts_fill` timed with `ab.py`: gcc 469 → 434 µs (**−7.4 %**), clang 745 → 668 µs (**−10.3 %**); the −20 % instruction price weighed the cache-hot store lookups at full cost | `loft-suite` `rules/rewrites/R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft` |
 
 ## Order
 
-1. Time `(R-Header)`'s `&vector` admission with `ab.py` on gcc and clang.
-2. `loft_vector_sum_int` rewritten (v4 or v5), timed on gcc and clang.
-3. `(R-RecPtr)`'s held-element clause for the `!` discharge (`parts_fill` −20 %).
-4. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
-5. The span fill vectorised on gcc (`fill_circle`), after a timed A/B.
-6. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
-7. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
-8. The instrument gaps: four of the five rule finds were invisible to the census.
+1. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
+2. The span fill vectorised on gcc (`fill_circle`), after a timed A/B.
+3. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
+4. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
+5. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
    `record_view_ptr`'s `bound null` each log a reason.

@@ -1908,12 +1908,14 @@ Cells `tests/scripts/158-enum-record.loft`, pins `tests/enum_record.rs`.  Sites:
 registry's `NewRecordEmitter`, `Output::write_elem_first_mint`.
 
 **The held-element clause (C).**  A record bound from an element of a vector held for the loop
-— `p = v[i]`, or its `?` discharge — takes its address from the held base on a hit
-(`loft_vh_addr`, or `loft_vh_at_addr` under `(R-Base)`'s counter clause), and the store lookup
-only on a miss, where the discharge minted a default record; the two are the same address, which
-`LOFT_VERIFY` checks.  Without it clang reloaded the store table on every round after the miss
+— `p = v[i]`, its `?` discharge, or its `!` discharge — takes its address from the held base on
+a hit (`loft_vh_addr`, or `loft_vh_at_addr` under `(R-Base)`'s counter clause), and the store
+lookup only on a miss, where `?` minted a default record and `!` has halted; the two are the same
+address, which `LOFT_VERIFY` checks.  The `!` form's halting statement reads the element and
+writes nothing, so the block answers the element the read bound.  Without it clang reloaded the store table on every round after the miss
 branch could have grown it.  Switch `LOFT_NO_RECPTR_HELD`.  Site: `FnWriter::held_element_bind`.
-Guard `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r7, r8).
+Guards `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r7, r8) and
+`loft-suite` `R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft`.
 
 ### A stdlib one-op wrapper is its op
 
