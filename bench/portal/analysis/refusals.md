@@ -366,10 +366,20 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 | `(R-SliceBorrow)` on the C (a slice of a variable that is a view, with plain bounds), and its walk clause (`slice_roots`: a slice rooted at a borrowing walk, every mention in the walk's body) | `parse` timed with `ab.py` against `LOFT_NO_SLICE_BORROW=1`: gcc 7.53 → 7.09 ms (**−5.8 %**), clang 8.06 → 7.38 ms (**−8.4 %**); `classify`'s `body`, `cluster`, `lname`, `lval`, `rest` view `arg` | `loft-suite` `R-SliceBorrow/a-slice-of-a-walked-word-borrows-for-its-iteration.loft` and the three older cells |
 | `(R-CompleteWrite)`'s field arm: a nullable value record copied into a field (`vr_field_copy_covers`; the absent copy listed fresh) | `slope_path_with_undo` timed with `ab.py`: gcc 82.6 → 80.8 µs (−2.2 %, within noise), clang 59.2 → 54.1 µs (**−8.6 %**); `UndoEntry`'s 88-byte prefill gone | `loft-suite` `R-CompleteWrite/a-nullable-value-record-copied-into-a-field-completes-the-literal.loft` |
 | The four silent refusals name their test: `indexed_vectors`' candidate filter (`R-Header`), `held_element_miss` beside `held_element_bind` (`R-RecPtr/held`), `root_frame` (`R-DecodeView`), and `record_view_ptr`'s null bind, counted when the view has a scalar field use after it (`R-RecPtr`) | no emission change: the C of all 23 in-repo benches byte-identical, census off and on.  Decline census over the 61 programs: `R-RecPtr/held` 209 admitted, 53 refused (39 "the element's vector is not held for the loop", 13 "the index is neither a variable nor a counter", 1 "the element read stands in a bind the clause has no shape for"); `R-RecPtr` 215 "the view is bound null before its field uses", nearly all `__ref_p2` buffers a mint fills later; `R-DecodeView` 1 "the decoded bytes are not a parameter" (`cbor`); `R-Header`'s filter 0.  Each line fires on a probe or under a planted reversion (`&vector` read through `.base()`; `bind_record_ptr` without its put-ref filter, which counts bench 17's `map_set_hex`) | `tests/decline_reasons.rs` (the held and decode-view reasons) |
+| `loft_push_slow` (`src/c/loft_text.h`) no longer `LOFT_COLD`: the first push into an empty text lands there, so a text built per call (`loft_pad_rendered`'s scratch copy of each padded number) took it every time, compiled for size with `rep movsb` copies — the cause of the portal's `time/format_iso` 1.08× → 1.89× | `format_iso` cship gcc 1.83× → **1.10×** (installed main 1.06×), clang **1.08×**; the same run's text rows back: `server/header` 1.37 → 1.02, `format_specs` 0.71 → 0.50, `form_write` 0.56 → 0.45, `par_text` 1.44 → 1.26, `anim_of` 1.79 → 1.51 | `tests/c_emit.rs` `the_text_append_slow_path_is_not_compiled_cold` |
 
 ## Order
 
 Every item is built.
+
+## Explained on inspection
+
+- `18_consumer_crawler/binary_read` 2.18× → 2.40×: load.  It reads 1.78× on a quiet box.
+- `04_collatz/collatz` 1.32× → 1.50×: code layout.  The emitted C of `collatz_len` and
+  `longest` is identical to the installed main's, and so are the arithmetic helpers; gcc
+  allocates one more `mov` in the loop and places its even branch about 3.8 KB away.
+  +3.4 % instructions and +8.5 % cycles with equal branch misses (27.8 → 30.4 ms per op).
+  Not changed: a layout fix is made only when its gain is easy and consistent.
 
 ## Regressions to inspect after the walk
 
@@ -378,8 +388,6 @@ and the command that re-reads it; an item leaves this list when it is explained 
 
 | item | seen | re-read with |
 |---|---|---|
-| `time/format_iso` 1.08× → 1.89× | portal at `9b4bfd893d` against `645133d85f` (a run beside callgrind load) | `python3 bench/stats.py --routine time/format_iso`, alone |
-| six smaller slowdowns in the same run: `server/header` 1.03× → 1.37×, `18_consumer_crawler/format_specs` 0.53× → 0.71×, `assets/anim_of` 1.51× → 1.79×, `hex_form/form_write` 0.47× → 0.56×, `04_collatz/collatz` 1.32× → 1.50×, `19_stdlib_par/par_text` 1.30× → 1.44×, `18_consumer_crawler/binary_read` 2.18× → 2.40× | the same run, so possibly the load | `bench/stats.py --routine <bench>/<routine>`, alone, then `make perf-trend ARGS="--routine <name>"` |
 | `(R-PureReuse)` fires in no bench program: the phase table says the IR pass applies it | `make rewrite-census` at `acb92d7397` (`rewrite applied by other phases`); the decline census at `9b4bfd893d` already listed it among the rules that fire nowhere | `make rewrite-census`; `LOFT_REWRITE_CENSUS` on the program that last fired it |
 | the rewrite census judges 38 of 61 programs as "not judged": their library checkouts moved since the baseline | `make rewrite-census` | `bench/portal/checkout_libs.sh`, then the census, before any `--bless` |
 | `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
