@@ -318,7 +318,8 @@ the layout (`typedef::fill_database`), the write (`Stores::set_child_rec`, C `lo
 
 **Decision.** A postfix `!` written against a nullable operand — `v[i]!`, `find(x)!`,
 `h.link!.name` — is the value when it is present and a halt (`panic`) when it is absent, the
-message quoting the operand's source (`find(x) is null`) and the position the `!`'s.  It is
+message quoting the operand's source (`find(x) is null`) and the position the `!`'s; a
+`--production` run reports that and goes on with the value absent (@C66).  It is
 exactly `e ?? panic("<e> is null")`.  It needs no default, so it applies where `?` cannot: a
 reference, a bare enum.  On an operand that cannot be null it warns
 (`redundant-present`).  `x != y` is unchanged, and a `!` with a space before it is the prefix

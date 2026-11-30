@@ -320,18 +320,38 @@ fn production_mode_logs_and_continues_on_both_backends() {
     }
     let conf = "[log]\nfile = log.txt\nlevel = info\nproduction = true\n";
     // Both halting builtins, because they reach the same decision by different routes and
-    // the native generator emits a separate body for each.
-    for (what, prog, want_label) in [
+    // the native generator emits a separate body for each — and the two type facts that rest
+    // on them (`@FR-N-Guard`'s assert, `@FR-N-Present`'s `x!`): in production what they proved
+    // may be absent after the report, and the program goes on with it (@C66, owner 2026-11-30).
+    // The fourth field is a stdout fragment the run must print ("" when the first three say it).
+    for (what, prog, want_label, want_out) in [
         (
             "panic",
             "fn main() {\n  println(\"BEFORE\");\n  panic(\"boom\");\n  println(\"AFTER\");\n}\n",
             "[user_panic]",
+            "",
         ),
         (
             "assert",
             "fn main() {\n  println(\"BEFORE\");\n  assert(1 == 2, \"bad\");\n  \
              println(\"AFTER\");\n}\n",
             "[assertion_failed]",
+            "",
+        ),
+        (
+            "assert-narrowed",
+            "fn shout(s: text) -> text { if s == null { \"absent\" } else { \"{s}!\" } }\n\
+             fn greet(name: text?) -> text {\n  assert(name != null, \"a name\");\n  shout(name)\n}\n\
+             fn main() {\n  println(greet(null));\n  println(\"AFTER\");\n}\n",
+            "[assertion_failed]",
+            "absent\nAFTER",
+        ),
+        (
+            "present",
+            "fn pick(n: integer) -> integer? { if n == 1 { 5 } else { null } }\n\
+             fn main() {\n  d = pick(0)!;\n  println(\"AFTER {d}\");\n}\n",
+            "[user_panic]",
+            "AFTER null",
         ),
     ] {
         let mut rendered = Vec::new();
@@ -358,6 +378,11 @@ fn production_mode_logs_and_continues_on_both_backends() {
                 "[{backend}/{what}] production must continue past the fault; \
                  stdout: {stdout:?}\nstderr: {}",
                 String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                stdout.contains(want_out),
+                "[{backend}/{what}] production goes on with the guarded value absent, which \
+                 the program must see as absent: want {want_out:?} in stdout {stdout:?}"
             );
             // 2. It SAID so.  An empty log file looks like a program with nothing to say.
             assert!(

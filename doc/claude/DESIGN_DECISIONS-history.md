@@ -372,6 +372,13 @@ tuple member destructures, projects and copies as a value.
 
 **Catalogue:** @F38 (arithmetic safety), @F44 (logging — panic/assert).
 
+> **Applied to narrowing, 2026-11-30 (owner, @PLN236 C7).**  `(N-Guard)` said a failed
+> `assert` halts "in every build" and `(N-Present)` that `x!` halts, while production logged and
+> went on — so a value the compiler had proved present arrived absent there.  The owner: the
+> null check has to be able to fail, and then the normal path applies — stop during testing,
+> report during production.  The rules now say so; the behaviour was already this on both
+> backends, and `production_mode_logs_and_continues_on_both_backends` guards it.
+
 > **Revised by [@C80](#c80--the-spreadsheet-fault-model-nothing-stops-a-running-calculation)
 > (2026-06-24).** The "development *may halt*" half no longer applies to **calculation**
 > faults (divide-by-zero, overflow, OOB, null-deref): those now yield **null and continue in

@@ -16,13 +16,16 @@ trade-offs and the evidence in [DESIGN_DECISIONS-history.md](DESIGN_DECISIONS-hi
 **Decision.** A production run (`--production`, the logger's `production` flag) never aborts:
 `panic` and a failed `assert` log, set `had_fatal` and continue; in development they halt with a
 typed error.  Calculation faults yield null in EVERY mode (@C80); a `{…}` interpolation never raises.
+A failed `assert` and a failed `x!` take the same path: what they proved for the compiler
+(`(N-Guard)`, `(N-Present)`) may then be absent, and the program goes on with it, reported.
 **Why.** loft's targets — games, scenes, servers — must not stop; a frozen program is worse than a
 wrong value, while a developer wants the loud stop.
 
 **Revisit when.** A deployment shape surfaces where log-and-continue is wrong.  Decided
 2026-05-11, calculation faults revised by @C80 on 2026-06-24 — [record](DESIGN_DECISIONS-history.md#c66--production-loft-programs-never-abort-on-user-attributable-edge-cases-development-may-halt).
 **Holds at:** `@C66` — `./scripts/idx tag:@C66`: production continues on both backends
-(`tests/panic_halts_both_backends.rs`), the locked-store write too (`tests/locked_writes.rs`).
+(`tests/panic_halts_both_backends.rs`, a narrowing assert and `x!` among its production cases),
+the locked-store write too (`tests/locked_writes.rs`).
 **Catalogue:** @F38 (arithmetic safety), @F44 (logging — panic/assert).
 
 ## C67 — Fail at startup, not at runtime (no programmer-side try/catch for internal bugs)
