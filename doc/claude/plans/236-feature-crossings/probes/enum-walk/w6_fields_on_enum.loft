@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: error: #fields requires a struct variable, got Color
+// MEASURED --native: error: #fields requires a struct variable, got Color
+enum Color { Red, Green, Blue }
+fn main() { c = Color.Red; s = ""; for f in c#fields { s += " {f.name}"; } println(s.trim()); }

@@ -2702,11 +2702,14 @@ impl Parser {
         visible: &[&crate::data::Argument],
         result: &Type,
     ) {
-        // `@FR-Op-Shape` — `next` answers the item and null when the walk is done, so its
-        // answer is nullable: a non-null one (`-> boolean`, a cursor's advance) never ends a
-        // `for`, which is a plain `fn next` called by name, not the form.
+        // `@FR-Op-Shape` — `next` answers the item and null when the walk is done.  An answer
+        // with no null at all — a non-null `boolean`, two-state — never ends a `for` (a
+        // cursor's advance, which is a plain `fn next`).  A non-null `integer`, `text` or
+        // record still ends through its null sentinel (loft#1310), warned where it stores one.
         let ok = if fn_name == "next" {
-            visible.len() == 1 && result.is_optional()
+            visible.len() == 1
+                && !matches!(result.base(), Type::Void)
+                && !(matches!(result, Type::Boolean))
         } else {
             matches!(result.base(), Type::Text(_))
                 && (visible.len() == 1

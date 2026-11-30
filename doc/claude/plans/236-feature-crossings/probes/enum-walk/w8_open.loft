@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: error: No matching operator '==' on 'Color' and 'integer'
+// MEASURED --native: error: No matching operator '==' on 'Color' and 'integer'
+enum Color { Red, Green, Blue }
+fn main() { s = ""; n = 0; for c in Green.. { n += 1; if n > 5 { break; } s += " {c}"; } println(s.trim()); }
