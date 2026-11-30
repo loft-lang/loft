@@ -622,7 +622,10 @@ impl Parser {
                 _ => continue,
             };
             let ret = self.data.def(d).returned().clone();
-            if !matches!(ret, Type::Tuple(_)) {
+            // A nullable tuple return stays as declared: `boxed_tuple_return` boxes the plain
+            // tuple only, so `(…)?` is not promoted here either (a nullability question,
+            // spelled — @FR-N-Shape).
+            if ret.peel_optional().1 || !matches!(ret.base(), Type::Tuple(_)) {
                 continue;
             }
             let mut resolved = ret;
@@ -645,7 +648,7 @@ impl Parser {
             } else {
                 self.boxed_tuple_return(resolved)
             };
-            if let Type::Reference(t, _) = &promoted {
+            if let Type::Reference(t, _) = promoted.base() {
                 crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
             }
             self.data.definitions[d as usize].returned = promoted;
