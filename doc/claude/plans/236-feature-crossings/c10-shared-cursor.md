@@ -101,7 +101,8 @@ The lifts, in order, each able to fail on its own:
 5. **L5** follows from 1: once every cursor is a place, the handle-backed and the
    field-backed agree.
 6. **L6 — the loop attributes** (below): `#last` where the end is known (alone, now); `#last`
-   on a cursor, with 4's peek slot; a position through an opt-in counted cursor, after 1.
+   on a cursor, with 4's peek slot; the cursor's own `#count` and `#last`, declared in its
+   type (`iterator<T[#count, #last]>`), after 1.
 
 ## Loop attributes on a cursor — `#first`, `#count`, `#last`, a position
 
@@ -118,12 +119,9 @@ Two different questions hide in "the count", and the shared cursor needs both:
 - **The loop pass** — `#count`, `#first`: what exists, free, right as it is.
 - **The position in the stream** — the items taken from the cursor by anyone, a handler
   included: "argument 4: `--size` needs two numbers", a scanner's line and column.  It is
-  right only if it lives IN the cursor, because every holder steps it.  **Opt-in (owner):** a
-  counted cursor (a stdlib wrapper, `counted(c)`), one integer per cursor and one increment
-  per step, paid only by the cursors that ask.  Read as `x#index`: `#index` already answers
-  "where this item sits in its source" on a vector, and is refused on a cursor today because
-  a cursor's items have no position; a counted cursor gives them one.  An uncounted cursor's
-  refusal names the wrapper.
+  right only if it lives IN the cursor, because every holder steps it: an attribute of the
+  CURSOR, `it#count`, not of a loop variable.  **Opt-in (owner), declared in the cursor's
+  type** — § The cursor's own attributes.
 
 **`#last` — yes, everywhere, priced by its source:**
 
@@ -164,9 +162,73 @@ vector to an `iterator<text>` variable is refused with "…cast with 'as'".  The
 `v#cursor` (the `#` property notation, but a property is not a conversion, and text would
 need one name per unit) and a stdlib function (`each(v)`: no notation, a name to learn).
 
+## The cursor's own attributes — `iterator<T[#count, #last]>`
+
+A cursor is handed from function to function, so what it keeps must be in its TYPE: a
+callee that reports a position, or asks whether anything follows, has to know its cursor
+can answer — and the cost has to show where the cursor is made.  The notation mirrors the
+keyed collections, whose spec follows the element type in brackets (`index<P[k]>`,
+`hash<T[field]>`): **the bracket after a cursor's element type lists the attributes it
+keeps.**
+
+```grammar
+it = arguments() as iterator<text[#count, #last]>;   // made: keeps a count, can look ahead
+fn take_size(it: iterator<text[#count]>) -> Size {   // needs only the count
+  w = next(it) ?? panic("argument {it#count}: --size needs a width");
+  …
+}
+for a in it {
+  if a#last && a.starts_with("-") { … }              // the loop's `#last` is the cursor's
+}
+```
+
+- **`it#count`** — the items taken from this cursor so far, by any holder.  One integer in the
+  cursor, one increment per step.
+- **`it#last`** — the cursor has no next item: a peek into L3's slot, or the end itself where
+  the source knows it (a vector, a range, a keyed collection).  In a loop over the cursor,
+  `x#last` is `it#last`, read when the body reads it.
+- **Subsumption:** a cursor that keeps more passes where one that keeps less is asked for
+  (`[#count, #last]` into `[#count]` into `iterator<text>`); never the other way, because a
+  count cannot be made up afterwards.  The refusal names the declaration to add where the
+  cursor is made.
+- **The loop's own `x#count` and `x#first` stay what they are** — the loop's passes, free on
+  every loop (`s16`); the two counts differ exactly when a handler takes parts.
+- Measured: the spelling is free — `iterator<text[#count, #last]>` is a syntax error today
+  (`s24`).
+
+## A cursor over a keyed collection in a store
+
+An `index<P[k]>` (or `sorted`, `hash`) held in a stored struct — a database's table, a
+game's entities by name — is the source where a cursor matters most: a walk that a handler
+continues, a page of results resumed later, two walks merged.  Measured (`s19`–`s25`):
+
+- a loop over it answers `#count` and `#first`, and walks a key range (`db.idx["b".."d"]`);
+  `#index` is refused (its value is an internal record number) — `s19`, `s20`;
+- adding to it during a loop is refused at compile time, `#remove` works — `s21`, `s22`;
+- a generator over it is a working cursor today — `s25`; `db.idx as iterator<P>` is free — `s23`.
+
+What a cursor adds over the loop, and what it needs:
+
+- **The notation**: `db.idx as iterator<P>`, and a range, `db.idx["b".."d"] as iterator<P>`;
+  with its attributes, `as iterator<P[#count, #last]>`.  `#last` is free here: the B-tree
+  knows whether a next key exists.
+- **Its lifetime**: the cursor points into the store, so it is a VIEW of `db` (`(B-View)`): it
+  carries a dependency on `db` as a projection does, and the store-lifetime rules and the
+  store-records checker treat it so.  A cursor outliving its store is refused like any view.
+- **Writes while it lives.**  The loop's refusal (`s21`) is syntactic and sees one body; a
+  cursor is handed to functions, so no syntactic check can see every write.  Recommended:
+  **a cursor over a keyed collection resumes by KEY** — it remembers the last key it gave, and
+  its next step is the first key after it.  Keys inserted after that point are seen, removed
+  ones are not, and nothing is ever invalid.  Fast in the common case: it keeps its B-tree
+  position with the collection's change stamp, and seeks by key only when the stamp moved.
+  The alternative, a cursor that halts on its next step once the collection changed (Java's
+  concurrent-modification error), turns a write a handler made into a crash far from it.
+- **`it#remove`** — removes the item last taken, as `x#remove` does in a loop: a later step.
+
 The lifts this adds: **L6a** `#last` on the sources with a known end (alone, now); **L6b**
-`#last` on a cursor, with L3's peek slot; **L6c** the counted cursor and its `#index`, after
-L1.
+`#last` on a cursor, with L3's peek slot; **L6c** the cursor attributes in the type,
+`iterator<T[#count, #last]>`, after L1; **L6d** cursors over keyed collections in a store:
+the conversion, the view's dependency, resume-by-key.
 
 ## What it touches
 

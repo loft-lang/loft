@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// today's way: a generator over the stored index, handed on
+// EXPECT: a | b c
+struct P { k: text, v: integer }
+struct Db { idx: index<P[k]> }
+fn keys(db: Db) -> iterator<text> { for p in db.idx { yield p.k; } }
+fn main() { db = Db { idx: [P { k: "c", v: 3 }, P { k: "a", v: 1 }, P { k: "b", v: 2 }] }; it = keys(db); s = "{next(it) ?? "-"} |"; for k in it { s += " {k}"; } println(s); }
