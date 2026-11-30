@@ -361,12 +361,12 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 | `(R-RecPtr)`'s held-element clause reads the `!` discharge (`FnWriter::halts_on_null`) | `parts_fill` timed with `ab.py`: gcc 469 → 434 µs (**−7.4 %**), clang 745 → 668 µs (**−10.3 %**); the −20 % instruction price weighed the cache-hot store lookups at full cost | `loft-suite` `rules/rewrites/R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft` |
 | `(R-RecPtr)` binds the put-ref `(R-ValueRecord)` writes after a null `Set` (`hoist::view_bind`) | `slope_path_with_undo` timed with `ab.py`: gcc 87.4 → 80.6 µs (**−7.8 %**), clang 67.0 → 56.7 µs (**−15.4 %**); the `(R-CompleteWrite)` field arm (−1.6 %) not built | `loft-suite` `rules/rewrites/R-RecPtr/a-value-record-copied-into-an-element-is-written-through-one-address.loft` |
 | `(R-TextBorrow)`'s versioned clause on the C: `opt::text_borrow::versioned_text_walks` (the rustc writer's decision, restored) feeds the tested clause's per-bind store test | `parse` timed with `ab.py` against the same build with the clause off (`LOFT_NO_C_TESTED_BORROW=1`): gcc 7.60 → 6.86 ms (**−9.7 %**), clang 7.61 → 7.35 ms (**−3.5 %**); hashes equal, also under `LOFT_POISON=1` | `tests/versioned_text_walk.rs` (the cells under `LOFT_HOIST_VERIFY` and `LOFT_POISON`, and the trace pin restored) |
+| `(R-SliceBorrow)` on the C (a slice of a variable that is a view, with plain bounds), and its walk clause (`slice_roots`: a slice rooted at a borrowing walk, every mention in the walk's body) | `parse` timed with `ab.py` against `LOFT_NO_SLICE_BORROW=1`: gcc 7.53 → 7.09 ms (**−5.8 %**), clang 8.06 → 7.38 ms (**−8.4 %**); `classify`'s `body`, `cluster`, `lname`, `lval`, `rest` view `arg` | `loft-suite` `R-SliceBorrow/a-slice-of-a-walked-word-borrows-for-its-iteration.loft` and the three older cells |
+| `(R-CompleteWrite)`'s field arm: a nullable value record copied into a field (`vr_field_copy_covers`; the absent copy listed fresh) | `slope_path_with_undo` timed with `ab.py`: gcc 82.6 → 80.8 µs (−2.2 %, within noise), clang 59.2 → 54.1 µs (**−8.6 %**); `UndoEntry`'s 88-byte prefill gone | `loft-suite` `R-CompleteWrite/a-nullable-value-record-copied-into-a-field-completes-the-literal.loft` |
 
 ## Order
 
-1. `(R-CompleteWrite)`'s field arm (`undo_push`'s prefill, −1.6 % by instructions).
-2. `(R-SliceBorrow)` on a walk-borrowed word (`classify`'s `body`, `cluster`, `lname`, `lval`, `rest`: −6.7 % more by instructions).
-3. The instrument gaps: four of the five rule finds were invisible to the census.
+1. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
    `record_view_ptr`'s `bound null` each log a reason.
 
