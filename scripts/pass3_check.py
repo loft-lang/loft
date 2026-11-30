@@ -17,6 +17,8 @@ program), `LOFT_STATE_TRACE=1` and `LOFT_RETURN_DRIFT=1`, and compares:
   - the return PROTOCOLS pass 3 changes (`return-drift pass3`).
 
     scripts/pass3_check.py [--loft LOFT] [--jobs N] [FILE …]   # the corpus when no FILE
+    scripts/pass3_check.py --lib selfhost/src --lib selfhost/crt/src --mem 8 --timeout 900 \
+        selfhost/front/cgen.loft                               # a program with libraries
     scripts/pass3_check.py --list                              # each finding, not only counts
 
 Every process is capped (`ulimit -v`, 120 s).  The instrument's positive control: 2660b with
@@ -39,23 +41,29 @@ def corpus():
 
 
 def end_states(lines):
-    """Each function's `fn-end` lines, in order."""
+    """Each function's LAST `fn-end` block: a function a pass lowers more than once (a generic
+    instance rebuilt at the end of the pass) is compared by the state it ends that pass in."""
     out = collections.OrderedDict()
     for line in lines:
         p = line.split(" ", 5)
         if len(p) > 4 and p[3] == "fn-end":
-            out.setdefault(p[4], []).append(p[5] if len(p) > 5 else "")
+            rest = p[5] if len(p) > 5 else ""
+            if rest.startswith("ret="):
+                out[p[4]] = []
+            out.setdefault(p[4], []).append(rest)
     return out
 
 
-def check(loft, path):
+def check(loft, path, libs=(), mem_gb=4, limit=120):
     full = os.path.join(ROOT, path)
     env = dict(os.environ, LOFT_PASS2_REPEAT="always", LOFT_STATE_TRACE="1",
                LOFT_RETURN_DRIFT="1", LOFT_NO_CACHE="1")
-    cmd = f"ulimit -v 4000000; exec timeout 120 {loft} introspect {os.path.basename(full)!r}"
+    lib_args = " ".join(f"--lib {os.path.abspath(lib)!r}" for lib in libs)
+    cmd = (f"ulimit -v {mem_gb * 1000000}; exec timeout {limit} {loft} {lib_args} introspect "
+           f"{os.path.basename(full)!r}")
     try:
         r = subprocess.run(["bash", "-c", cmd], cwd=os.path.dirname(full), env=env,
-                           capture_output=True, text=True, errors="replace", timeout=180,
+                           capture_output=True, text=True, errors="replace", timeout=limit + 60,
                            check=False)
     except subprocess.TimeoutExpired:
         return path, None
@@ -88,6 +96,9 @@ def main():
     loft = os.path.join(ROOT, "target", "debug", "loft")
     jobs = 4
     files = []
+    libs = []
+    mem_gb = 4
+    limit = 120
     i = 0
     while i < len(args):
         if args[i] == "--loft":
@@ -95,6 +106,15 @@ def main():
             i += 2
         elif args[i] == "--jobs":
             jobs = int(args[i + 1])
+            i += 2
+        elif args[i] == "--lib":
+            libs.append(args[i + 1])
+            i += 2
+        elif args[i] == "--mem":
+            mem_gb = int(args[i + 1])
+            i += 2
+        elif args[i] == "--timeout":
+            limit = int(args[i + 1])
             i += 2
         elif args[i].startswith("--"):
             i += 1
@@ -105,7 +125,7 @@ def main():
     counts = collections.Counter()
     found = []
     with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for path, res in pool.map(lambda p: check(loft, p), files):
+        for path, res in pool.map(lambda p: check(loft, p, libs, mem_gb, limit), files):
             if res is None:
                 counts["not reached"] += 1
                 continue
