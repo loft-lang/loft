@@ -2399,7 +2399,7 @@ impl ReplSession {
                 continue;
             }
             // Generators (return iterator<T>) and parameterised functions are not tests.
-            if matches!(def.returned, Type::Iterator(_, _)) || !def.attributes.is_empty() {
+            if matches!(def.returned, Type::Iterator(..)) || !def.attributes.is_empty() {
                 continue;
             }
             let name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();

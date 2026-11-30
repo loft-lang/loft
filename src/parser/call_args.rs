@@ -1043,6 +1043,61 @@ impl Parser {
         Some(vr)
     }
 
+    /// `@FR-I-Break` — the flag a call hands a callee that can break the cursor it receives
+    /// as its `param` (`arg`, as written): a fresh one when a loop here walks that cursor, or
+    /// this function's own when it breaks its parameter by handing it on.  Each is recorded
+    /// in `break_checks` for the call's wrapper (`wrap_break_checks`).  Anywhere else the break
+    /// would have no loop to end: refused.
+    pub(crate) fn break_flag_arg(
+        &mut self,
+        arg: Option<&Value>,
+        fname: &str,
+        param: &str,
+    ) -> Value {
+        let cursor = arg.and_then(|a| match *a.unspan() {
+            Value::Var(v) => Some(v),
+            _ => None,
+        });
+        let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
+        // Handed on: `c` is this function's own parameter and it breaks it too
+        // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
+        let own = cursor.filter(|_| level.is_none()).map(|v| {
+            let n = format!("__brk_{}", self.vars.name(v));
+            self.vars.var(&n)
+        });
+        if let Some(flag) = own.filter(|f| *f != u16::MAX) {
+            self.break_checks.push((flag, u16::MAX));
+            return Value::Var(flag);
+        }
+        let handed_by_pub = cursor.is_some_and(|v| self.vars.is_argument(v))
+            && self.data.def(self.context).pub_visible;
+        if level.is_none() && !self.first_pass && handed_by_pub {
+            let here = self.data.def(self.context).display_name().to_string();
+            let cure = cursor.map_or_else(String::new, |v| self.break_declaration(v));
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and handing it \
+                 a parameter makes the `pub` function `{here}` end its caller's loop{cure}"
+            );
+        } else if level.is_none() && !self.first_pass {
+            let written = cursor.map_or_else(|| "c".to_string(), |v| self.vars.name(v).to_string());
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), and no loop \
+                 around this call walks `{written}` — call it inside `for x in {written} {{ … }}`, \
+                 handing that loop's cursor"
+            );
+        }
+        let flag = self.create_unique("__brk", &Type::Boolean);
+        self.vars.defined(flag);
+        if let Some(lv) = level {
+            self.break_checks.push((flag, lv));
+        }
+        self.cl("OpCreateStack", &[Value::Var(flag)])
+    }
+
     /// `@FR-I-Break` — a function that can end its caller's loop (it carries a hidden
     /// `__brk_<c>`) is not a value: a call through a function value hands no flag and
     /// checks none, and a function value's type cannot say it breaks.
@@ -1051,10 +1106,17 @@ impl Parser {
             return;
         }
         let def = self.data.def(d_nr);
+        // A `#break` its parameter's type declares is in the function's type: a call through
+        // the value hands the flag.  Only an inferred one is invisible there.
         let Some(param) = def
             .attributes()
             .iter()
-            .find_map(|a| a.name.strip_prefix("__brk_").map(str::to_string))
+            .filter_map(|a| a.name.strip_prefix("__brk_"))
+            .find(|p| {
+                let j = self.data.attr(d_nr, p);
+                j == usize::MAX || !self.data.attr_type(d_nr, j).declares_break()
+            })
+            .map(str::to_string)
         else {
             return;
         };
@@ -1062,9 +1124,9 @@ impl Parser {
         diagnostic!(
             self.lexer,
             Level::Error,
-            "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), so it is \
-             called by name inside that loop, not passed as a value — a function value's type \
-             cannot say it breaks"
+            "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), and a \
+             function value's type says so only when the parameter does: write its type \
+             `iterator<T[#break]>`, or call `{fname}` by name inside that loop"
         );
     }
 
@@ -1191,57 +1253,10 @@ impl Parser {
                 // break would have no loop to end: refused.
                 if let Some(param) = a_name.strip_prefix("__brk_") {
                     let j = self.data.attr(d_nr, param);
-                    let cursor = (j != usize::MAX)
-                        .then(|| actual[j].clone())
-                        .and_then(|arg| match *arg.unspan() {
-                            Value::Var(v) => Some(v),
-                            _ => None,
-                        });
-                    let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
-                    // Handed on: `c` is this function's own parameter and it breaks it too
-                    // (`close_cursor_breaks`) — pass its own flag; `call_nr` returns when set.
-                    let own = cursor.filter(|_| level.is_none()).map(|v| {
-                        let n = format!("__brk_{}", self.vars.name(v));
-                        self.vars.var(&n)
-                    });
-                    if let Some(flag) = own.filter(|f| *f != u16::MAX) {
-                        actual[a_nr] = Value::Var(flag);
-                        all_types[a_nr] = Type::RefVar(Box::new(Type::Boolean));
-                        self.break_checks.push((flag, u16::MAX));
-                        continue;
-                    }
-                    let handed_by_pub = cursor.is_some_and(|v| self.vars.is_argument(v))
-                        && self.data.def(self.context).pub_visible;
-                    if level.is_none() && !self.first_pass && handed_by_pub {
-                        let fname = self.data.def(d_nr).display_name().to_string();
-                        let here = self.data.def(self.context).display_name().to_string();
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and \
-                             handing it a parameter makes the `pub` function `{here}` end its \
-                             caller's loop — which has to be written in the parameter's type, \
-                             and loft cannot spell that yet: keep `{here}` inside its package"
-                        );
-                    } else if level.is_none() && !self.first_pass {
-                        let fname = self.data.def(d_nr).display_name().to_string();
-                        let arg = cursor
-                            .map_or_else(|| "c".to_string(), |v| self.vars.name(v).to_string());
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "`{fname}` can end the loop that walks its `{param}` \
-                             (`{param}#break`), and no loop around this call walks `{arg}` — call \
-                             it inside `for x in {arg} {{ … }}`, handing that loop's cursor"
-                        );
-                    }
-                    let flag = self.create_unique("__brk", &Type::Boolean);
-                    self.vars.defined(flag);
-                    actual[a_nr] = self.cl("OpCreateStack", &[Value::Var(flag)]);
+                    let arg = (j != usize::MAX).then(|| actual[j].clone());
+                    let fname = self.data.def(d_nr).display_name().to_string();
+                    actual[a_nr] = self.break_flag_arg(arg.as_ref(), &fname, param);
                     all_types[a_nr] = Type::RefVar(Box::new(Type::Boolean));
-                    if let Some(lv) = level {
-                        self.break_checks.push((flag, lv));
-                    }
                     continue;
                 }
                 let no_default = default == Value::Null;

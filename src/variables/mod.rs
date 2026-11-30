@@ -2432,7 +2432,9 @@ impl Function {
                     && xa.iter().zip(ya).all(|(x, y)| Self::refines(x, y))
                     && Self::refines(xr, yr)
             }
-            (T::Iterator(a1, a2), T::Iterator(b1, b2)) => {
+            // `@FR-I-Keep` — a binding is a place a generator is made to keep its attributes,
+            // so a declared type's attributes do not refine the incoming one's.
+            (T::Iterator(a1, a2, _), T::Iterator(b1, b2, _)) => {
                 Self::refines(a1, b1) && Self::refines(a2, b2)
             }
             _ => declared.is_equal(incoming),
@@ -3166,10 +3168,8 @@ impl Function {
         // struct.  Each pairs a collection-shaped type with ANOTHER collection-shaped one, so
         // a vector against a scalar, a text or a record is refused by every arm (loft#1700).
         let shaped = |t: &Type| {
-            matches!(
-                t,
-                Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(_, _)
-            ) || crate::data::is_collection(t)
+            matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
+                || crate::data::is_collection(t)
         };
         if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
             return false;
@@ -4091,7 +4091,7 @@ impl Function {
         }
         // Allow assigning an iterator (vector slice) to a vector variable
         // when element types are compatible — the iterator is materialised.
-        if let (Type::Vector(_, _), Type::Iterator(_, _)) = (var_tp, type_def) {
+        if let (Type::Vector(_, _), Type::Iterator(..)) = (var_tp, type_def) {
             return self.is_new(var_nr);
         }
         if let (Type::Vector(tp, _), Type::Vector(to, _)) = (var_tp, type_def) {
@@ -6959,7 +6959,7 @@ pub fn size(tp: &Type, context: &Context) -> u16 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => size_of::<DbRef>() as u16,
+        | Type::Iterator(..) => size_of::<DbRef>() as u16,
         // A tuple LOCAL's slot holds its own text members (`data::TUPLE_LOCAL_TEXT_OWNED`).
         Type::Tuple(elems) => crate::data::element_stack_size_in(
             &Type::Tuple(elems.clone()),
@@ -7002,7 +7002,7 @@ pub fn align(tp: &Type) -> u8 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => 4, // DbRef = u16 + u32 + u32 → align 4
+        | Type::Iterator(..) => 4, // DbRef = u16 + u32 + u32 → align 4
         // @PLN114 — a stack tuple's alignment is the strongest alignment ITS OWN
         // elements need on the stack, so recurse through THIS function rather than
         // the record table.  `data::element_stack_align` gives `Text` 4 (the record's

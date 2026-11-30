@@ -870,7 +870,7 @@ fn native_type_kind(t: &Type) -> TypeKind {
         Type::RefVar(_) => K::RefVar,
         Type::Vector(_, _) => K::Vector,
         Type::Routine(_) => K::Routine,
-        Type::Iterator(_, _) => K::Iterator,
+        Type::Iterator(..) => K::Iterator,
         Type::Sorted(_, _, _) => K::Sorted,
         Type::Index(_, _, _) => K::Index,
         Type::Trie(_, _, _) => K::Trie,

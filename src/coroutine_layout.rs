@@ -67,7 +67,7 @@ impl YieldSlot {
             Type::Text(_) => Some(YieldSlot::Text),
             // An iterator handle is not in the DbRef set — it is a coroutine state handle,
             // not a store handle — but it travels the same slot, so it stays named here.
-            Type::Iterator(_, _) => Some(YieldSlot::Ref),
+            Type::Iterator(..) => Some(YieldSlot::Ref),
             // Every type carried as a `DbRef` takes the Ref slot.  Asked through
             // `data::is_dbref`, the declared home for @FR-Col-Store's store-backed set,
             // rather than restated — a short list routes a store handle down the scalar
@@ -313,7 +313,7 @@ pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
     // copies of its captures (`Parser::yield_owned_closure`), so it is the consumer's from the
     // yield on, and a generator abandoned after it must not release it.  Asked here and not of
     // `yield_handed_over`, which gates the VALUE copy a fn-ref does not take.
-    if !matches!(def.returned().base(), Type::Iterator(inner, _)
+    if !matches!(def.returned().base(), Type::Iterator(inner, ..)
         if yield_handed_over(inner) || matches!(inner.base(), Type::Function(..)))
     {
         return Vec::new();

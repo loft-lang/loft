@@ -1974,6 +1974,9 @@ or build a local and use that."
         // (`parse_function`): named before the hidden `__closure` parameter exists, so an
         // unread `_x` still lists in `stack_trace()` and `__closure` does not.
         self.vars.mark_declared_parameters(&self.data, d_nr);
+        // `@FR-I-Break` — a parameter written `iterator<T[#break]>`: its flag right after the
+        // visible parameters, before the work buffers and `__closure`.
+        self.declare_break_flags();
         // The codegen (line 40-46) reads definition attributes to assign argument positions.
         let outer_closure_param = self.closure_param;
         if !self.first_pass {
@@ -4150,7 +4153,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // (loft#1000). Mirrors the `for` statement's `orig_coll_expr`.
         let src_coll = expr.clone();
         let mut create_iter = expr;
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let errors_before_iterable = self.lexer.diagnostics().error_count();
         super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
         let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
@@ -4645,7 +4652,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // discriminates on specific variants: a `Span` around any of them hides the shape,
         // the generator var is not found, and the loop silently loses the break — which is
         // the unbounded append @P325 was.
-        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(_, _))
+        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(..))
             && let Value::Set(_, rhs) = for_next.unspan()
             && let Value::Call(_, next_args) = rhs.unspan()
             && let Some(Value::Var(v)) = next_args.first().map(Value::unspan)
@@ -4817,7 +4824,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             for step in self.vector_loop_break(&src, index_var, reversible) {
                 lp.push(step);
             }
-        } else if !matches!(in_type.base(), Type::Iterator(_, _)) {
+        } else if !matches!(in_type.base(), Type::Iterator(..)) {
             // `item_absent`, the loop's end test the statement `for` asks too: a truthiness
             // test ended a custom iterator's `boolean` walk at its first `false` and a vector
             // walk before its first item (loft#2415, the loft#1310 shape).
@@ -7160,7 +7167,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `[src[3..], src[..1]]` as a vector of iterators — `vv[0][0]` was refused as indexing
         // a non-vector and `vv.len()` an internal compiler error (loft#2084).
         let want = match t.base() {
-            Type::Iterator(elm, _) if in_t.is_unknown() => Type::Vector(elm.clone(), Deps::none()),
+            Type::Iterator(elm, ..) if in_t.is_unknown() => Type::Vector(elm.clone(), Deps::none()),
             _ => in_t.clone(),
         };
         if let Some(vt) = self.iterator_as_vector(&mut p, &t, &want) {

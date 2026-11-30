@@ -125,7 +125,7 @@ pub(super) fn owned_handle_members(
             return;
         };
         for (i, t) in elems.iter().enumerate() {
-            if !matches!(t.base(), Type::Iterator(_, _)) || only.is_some_and(|o| o != i) {
+            if !matches!(t.base(), Type::Iterator(..)) || only.is_some_and(|o| o != i) {
                 continue;
             }
             let ok = match only {
@@ -151,7 +151,7 @@ pub(super) fn mixed_handle_views(code: &Value, function: &Function, data: &Data)
     let mut owned: BTreeSet<u16> = BTreeSet::new();
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && matches!(function.tp(*v).base(), Type::Iterator(_, _))
+            && matches!(function.tp(*v).base(), Type::Iterator(..))
             && function.is_skip_free(*v)
         {
             let (view, own) = handle_rhs_kinds(rhs, data);
@@ -215,7 +215,7 @@ struct RetainCx<'a> {
 
 impl RetainCx<'_> {
     fn is_handle_var(&self, x: u16) -> bool {
-        matches!(self.vars.tp(x).base(), Type::Iterator(_, _))
+        matches!(self.vars.tp(x).base(), Type::Iterator(..))
     }
 
     /// Is `val` a handle whose source keeps its own hold?
@@ -226,7 +226,7 @@ impl RetainCx<'_> {
             }
             Value::TupleGet(x, i) => matches!(
                 self.vars.tp(*x).base(),
-                Type::Tuple(m) if m.get(*i as usize).is_some_and(|t| matches!(t.base(), Type::Iterator(_, _)))
+                Type::Tuple(m) if m.get(*i as usize).is_some_and(|t| matches!(t.base(), Type::Iterator(..)))
             ),
             Value::Call(d, args) if *d == self.get_dbref => self.handle_field(args),
             _ => false,
@@ -246,7 +246,7 @@ impl RetainCx<'_> {
         };
         let kt = self.data.def(d_nr).known_type();
         self.data.def(d_nr).attributes().iter().any(|a| {
-            matches!(a.typedef.base(), Type::Iterator(_, _))
+            matches!(a.typedef.base(), Type::Iterator(..))
                 && i64::from(self.database.position(kt, &a.name)) == i64::from(*off)
         })
     }
@@ -260,7 +260,7 @@ impl RetainCx<'_> {
         let def = self.data.def(d);
         def.is_loft_defined()
             && def.code != Value::Null
-            && matches!(def.returned.base(), Type::Iterator(_, _))
+            && matches!(def.returned.base(), Type::Iterator(..))
     }
 
     fn rewrite_tuple_members(&self, v: &mut Value) {

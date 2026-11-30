@@ -5175,7 +5175,7 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
     }
     def.is_loft_defined()
         && def.code != Value::Null
-        && !matches!(def.returned.base(), Type::Iterator(_, _))
+        && !matches!(def.returned.base(), Type::Iterator(..))
 }
 
 /// @PLN164 B1 — does the bind `v = value` ADOPT the record the callee minted?  True when

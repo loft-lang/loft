@@ -177,11 +177,14 @@ fn write_type(out: &mut String, ty: &Type) {
         Type::Routine(n) => {
             let _ = write!(out, "{{\"k\":\"Routine\",\"n\":{n}}}");
         }
-        Type::Iterator(step, inner) => {
+        Type::Iterator(step, inner, keeps) => {
             out.push_str("{\"k\":\"Iterator\",\"step\":");
             write_type(out, step);
             out.push_str(",\"inner\":");
             write_type(out, inner);
+            if keeps.0 != 0 {
+                let _ = write!(out, ",\"keeps\":{}", keeps.0);
+            }
             out.push('}');
         }
         Type::Sorted(n, keys, dep) => {
@@ -410,6 +413,12 @@ fn type_from_parsed(p: &Parsed) -> Result<Type, TypeDecodeError> {
         "Iterator" => Type::Iterator(
             Box::new(type_from_parsed(field(p, "step")?)?),
             Box::new(type_from_parsed(field(p, "inner")?)?),
+            crate::data::CursorKeeps(
+                field(p, "keeps")
+                    .ok()
+                    .and_then(|k| as_u32(k).ok())
+                    .map_or(0, |k| k as u8),
+            ),
         ),
         "Sorted" => Type::Sorted(
             as_u32(field(p, "n")?)?,

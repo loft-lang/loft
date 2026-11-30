@@ -1436,7 +1436,7 @@ impl Scopes<'_> {
                     // correctly by accident, off eval-stack top, which is the same accident
                     // loft#957 names one carve-out earlier in this list.
                     || matches!(tp.base(), Type::Function(..)))
-                    && !matches!(tp.base(), Type::Iterator(_, _))
+                    && !matches!(tp.base(), Type::Iterator(..))
                 {
                     // loft#957 — the same eval-stack reliance P236 names above, for
                     // the case where the value lives in NO variable: a tail

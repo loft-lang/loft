@@ -95,7 +95,7 @@ impl FnWriter<'_> {
                 let tp = self
                     .held_type(g)
                     .ok_or("a generator step on a value of no known type")?;
-                let Type::Iterator(elem, _) = tp.base() else {
+                let Type::Iterator(elem, ..) = tp.base() else {
                     return Err("a generator step on a value that is not an iterator".into());
                 };
                 let c = self
@@ -344,7 +344,7 @@ impl FnWriter<'_> {
             .filter(|&v| {
                 let var = v as u16;
                 let tp = self.vars.tp(var);
-                let generator = matches!(tp.base(), crate::data::Type::Iterator(_, _));
+                let generator = matches!(tp.base(), crate::data::Type::Iterator(..));
                 !self.links[v]
                     && self.shapes[v] == CType::Ref
                     && (!self.params[v] || generator)

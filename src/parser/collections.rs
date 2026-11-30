@@ -622,7 +622,7 @@ impl Parser {
         // be a generator handle.  Gating on a CALL instead left `g = steps(); for x in g`
         // falling through to the collection-cursor advance: nothing ran the generator, the
         // read never terminated, and the loop yielded `u16::MAX` forever (loft#841).
-        if let Type::Iterator(inner, _) = is_type
+        if let Type::Iterator(inner, ..) = is_type
             && !self.first_pass
         {
             // A generator yields values, not positions: there is no `v[i]` for `x#index`.
@@ -682,7 +682,7 @@ impl Parser {
             self.reverse_iterator = false;
             return Value::Null;
         }
-        if let Type::Iterator(_, _) = should {
+        if let Type::Iterator(..) = should {
             match is_type {
                 Type::Vector(vtp, dep) => {
                     let i = Value::Var(iter_var);
@@ -1785,7 +1785,7 @@ impl Parser {
         // leaves to the author.  The new value is bound first so a right-hand side that reads
         // the member still meets a live frame; a local given here MOVES (`(H-Move)`), which
         // the scope pass reads off the `OpSetDbRef` naming it.
-        if matches!(f_type.base(), Type::Iterator(_, _))
+        if matches!(f_type.base(), Type::Iterator(..))
             && op == "="
             && let Value::Call(d, args) = to.unspan()
             && self.data.def(*d).name() == "OpGetDbRef"
@@ -2458,7 +2458,7 @@ impl Parser {
             return None;
         }
         let tp = self.vars.tp(v).clone();
-        let cursor = matches!(tp.base(), Type::Iterator(_, _)) || self.cursor_step(&tp).is_some();
+        let cursor = matches!(tp.base(), Type::Iterator(..)) || self.cursor_step(&tp).is_some();
         cursor.then_some(v)
     }
 
@@ -2484,19 +2484,22 @@ impl Parser {
             }
             return Value::Null;
         }
-        if self.data.def(self.context).pub_visible {
+        let flag_name = format!("__brk_{name}");
+        // Declared by the parameter's type (`declare_break_flags`): any function may break.
+        let declared =
+            self.vars.var(&flag_name) != u16::MAX && self.vars.tp(cursor).declares_break();
+        if !declared && self.data.def(self.context).pub_visible {
             if !self.first_pass {
+                let cure = self.break_declaration(cursor);
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "`{name}#break` in a `pub` function ends its caller's loop, and that has to be \
-                     written in the parameter's type, which loft cannot spell yet — keep the \
-                     function private to its package, or answer a value the caller's loop tests"
+                    "`{name}#break` in a `pub` function ends its caller's loop{cure}"
                 );
             }
             return Value::Null;
         }
-        if self.is_lambda_context() {
+        if !declared && self.is_lambda_context() {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -2507,7 +2510,6 @@ impl Parser {
             }
             return Value::Null;
         }
-        let flag_name = format!("__brk_{name}");
         let flag_tp = Type::RefVar(Box::new(Type::Boolean));
         let mut flag = self.vars.var(&flag_name);
         if flag == u16::MAX && self.first_pass {
@@ -2535,6 +2537,30 @@ impl Parser {
             v_set(flag, Value::Boolean(true)),
             Value::Return(Box::new(answer)),
         ])
+    }
+
+    /// `@FR-I-Break` — the clause ending a refusal of an undeclared break of the parameter `v`:
+    /// the cursor type with `#break` added, or why a struct cursor cannot say it yet.
+    pub(crate) fn break_declaration(&self, v: u16) -> String {
+        let name = self.vars.name(v);
+        match self.vars.tp(v).base() {
+            Type::Iterator(elem, inner, keeps) => {
+                let tp = Type::Iterator(
+                    elem.clone(),
+                    inner.clone(),
+                    keeps.with(crate::data::CursorKeeps::BREAK),
+                );
+                format!(
+                    ", so its parameter says so: `{name}: {}`",
+                    tp.source_name(&self.data)
+                )
+            }
+            _ => format!(
+                ", and `{}`, a type with `operator next`, cannot say so in a parameter yet — keep \
+                 the function inside its package, or answer a value the caller's loop tests",
+                self.vars.tp(v).source_name(&self.data)
+            ),
+        }
     }
 
     /// `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, and
@@ -2891,7 +2917,7 @@ use #count instead"
             let elem_tp = self.vars.tp(index_var).clone();
             let release = if self.first_pass || !self.data.type_holds_generator(&elem_tp) {
                 None
-            } else if matches!(elem_tp.base(), Type::Iterator(_, _)) {
+            } else if matches!(elem_tp.base(), Type::Iterator(..)) {
                 // Only a vector walks a handle element, and its cursor is the index.
                 let kind = on & 63;
                 if kind == 0 {
@@ -3581,7 +3607,7 @@ use #count instead"
                     ],
                 ));
             }
-            Type::Iterator(vtp, _) => {
+            Type::Iterator(vtp, ..) => {
                 self.append_iter(list, append, append_value, vtp.as_ref(), format, state);
             }
             // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
@@ -3962,8 +3988,8 @@ use #count instead"
         // handle, a view of a member: advancing it advances the element's generator, and the
         // collection releases it.  Freed at the iteration's end, it ended every generator the
         // loop visited.  A handle a generator YIELDS stays the loop's own (`(G-Own)`).
-        if matches!(var_tp.base(), Type::Iterator(_, _))
-            && !matches!(in_type.base(), Type::Iterator(_, _))
+        if matches!(var_tp.base(), Type::Iterator(..))
+            && !matches!(in_type.base(), Type::Iterator(..))
         {
             self.vars.set_skip_free(for_var);
         }
@@ -3994,7 +4020,11 @@ use #count instead"
         // to the loop's `x#index`, so the loop sets it; left apart, `x#index` was never written
         // and reading it stopped the code generator (no slot).
         slice_counter_is_index(&mut create_iter, iter_var, pre_var);
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let iter_next = self.iterator(&mut create_iter, in_type, &it, iter_var, pre_var);
         Self::destructure_into_filter(&mut if_step, &mut destructure_setup);
         // Handed to the caller last, so a loop in the filter or the iterable cannot take it.
@@ -4096,7 +4126,11 @@ use #count instead"
             //   is bound to a variable, field or keyed destination
             crate::rewrite_census::fired("R-LiteralWalk", 1);
         }
-        Some(Type::Iterator(Box::new(elem), Box::new(Type::Null)))
+        Some(Type::Iterator(
+            Box::new(elem),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        ))
     }
 
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks
@@ -4323,7 +4357,7 @@ use #count instead"
                         // A generator handle carries no deps to say so: marked instead
                         // (loft#1585), as a `for` over a vector of handles marks its
                         // loop variable.
-                        if matches!(elem_tp.base(), Type::Iterator(_, _)) {
+                        if matches!(elem_tp.base(), Type::Iterator(..)) {
                             self.vars.set_skip_free(var);
                         }
                         let read = if ref_def_nr == u32::MAX {
@@ -4914,7 +4948,7 @@ use #count instead"
             // per-iteration release is exactly right.  A tuple or keyed collection is not
             // handed over yet and keeps the borrow.
             if gen_var != u16::MAX
-                && matches!(in_type, Type::Iterator(_, _))
+                && matches!(in_type, Type::Iterator(..))
                 && crate::data::holds_dbref(&var_tp)
                 && !crate::coroutine_layout::yield_handed_over(&var_tp)
             {
@@ -5129,7 +5163,7 @@ use #count instead"
                 for step in self.text_loop_break(&coll, idx) {
                     lp.push(step);
                 }
-            } else if !matches!(in_type, Type::Iterator(_, _)) || is_coroutine_loop {
+            } else if !matches!(in_type, Type::Iterator(..)) || is_coroutine_loop {
                 // `item_absent`: the type's null test.  A custom iterator's loop variable is
                 // typed as the non-null item (@PLN102 D1), so a truthiness test of it ended a
                 // vector or struct-enum loop before its first iteration (loft#1310).
@@ -5178,7 +5212,7 @@ use #count instead"
         source_expr: &Value,
         loop_nr: u16,
     ) -> Option<(Value, u16, Type)> {
-        if !matches!(in_type, Type::Iterator(_, _) | Type::Text(_))
+        if !matches!(in_type, Type::Iterator(..) | Type::Text(_))
             && !crate::parser::vectors::is_keyed(in_type)
         {
             return None;
@@ -5219,7 +5253,11 @@ use #count instead"
         };
         let for_var = mk(self, "mat_e", &elem_tp);
         let mut create_iter = source_expr.clone();
-        let it = Type::Iterator(Box::new(elem_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(elem_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let iter_next = self.iterator(&mut create_iter, in_type, &it, iter_var, pre_var);
         if iter_next == Value::Null {
             return None;
@@ -5347,7 +5385,7 @@ use #count instead"
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         }
         let raw_ret_type = self.data.def(work_d_nr).returned().clone();
-        if matches!(raw_ret_type.base(), Type::Iterator(_, _)) {
+        if matches!(raw_ret_type.base(), Type::Iterator(..)) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -7206,7 +7244,7 @@ use #count instead"
                     Type::Reference(*dnr, crate::data::Deps::none())
                 })
             }
-            Type::Iterator(item, _) if **item != Type::Null && !item.is_unknown() => {
+            Type::Iterator(item, ..) if **item != Type::Null && !item.is_unknown() => {
                 Some(*item.clone())
             }
             Type::Optional(_) => None,
@@ -7440,7 +7478,11 @@ use #count instead"
         let result_vec = self.create_unique("map_result", &result_type);
         let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
 
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let loop_nr = self.vars.start_loop();
         let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
@@ -7617,7 +7659,11 @@ use #count instead"
         let result_vec = self.create_unique("filter_result", &result_type);
         let elm = self.unique_elm_var(&result_type, &out_elem, result_vec);
 
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let loop_nr = self.vars.start_loop();
         let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
@@ -8714,7 +8760,11 @@ use #count instead"
         self.vars.defined(for_var);
 
         let mut create_iter = Value::Var(vec_var);
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let loop_nr = self.vars.start_loop();
         let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);

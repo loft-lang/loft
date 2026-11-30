@@ -270,7 +270,7 @@ pub(super) fn tuple_call_mints(
     if let Value::Call(d, args) = rhs.unspan()
         && *d == data.def_nr("OpCoroutineNext")
         && let Some(Value::Var(g)) = args.first().map(Value::unspan)
-        && let Type::Iterator(inner, _) = function.tp(*g).base()
+        && let Type::Iterator(inner, ..) = function.tp(*g).base()
         && let Type::Tuple(elems) = inner.base()
         && crate::coroutine_layout::yield_handed_over(inner)
     {

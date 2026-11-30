@@ -207,6 +207,9 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
                 stores,
                 slot.field_child(stores, ds::TYITER_INNER),
             )),
+            // `@FR-I-Keep` — the image carries no attributes: each run-time behaviour they
+            // select is an op the parser already emitted.
+            crate::data::CursorKeeps::NONE,
         ),
         TypeKind::Sorted => Type::Sorted(
             slot.field_int(stores, ds::TYSORTED_N) as u32,

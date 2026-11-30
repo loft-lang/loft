@@ -78,7 +78,7 @@ impl Parser {
         // (`iterator_as_vector`) and then tested like any vector.  Left an iterator, its
         // `Value::Iter` reached the scopes pass outside the loop its `break` belongs to — an
         // internal compiler error on both backends (loft#1922).
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             let vec_tp = Type::Vector(elm.clone(), Deps::none());
@@ -271,7 +271,7 @@ impl Parser {
         is_type: &Type,
         should: &Type,
     ) -> Option<Type> {
-        let (Type::Iterator(elm, _), Type::Vector(want, _)) = (is_type.base(), should.base())
+        let (Type::Iterator(elm, ..), Type::Vector(want, _)) = (is_type.base(), should.base())
         else {
             return None;
         };
@@ -315,7 +315,11 @@ impl Parser {
             Value::Iter(..) => {
                 let tmp = self.create_unique("__iter_vec", vec_tp);
                 self.vars.defined(tmp);
-                let iter_tp = Type::Iterator(Box::new(elm.clone()), Box::new(Type::Null));
+                let iter_tp = Type::Iterator(
+                    Box::new(elm.clone()),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                );
                 let mut mat = code.clone();
                 self.materialize_iterator(&mut mat, &iter_tp, &Value::Var(tmp), vec_tp, tmp, "=");
                 let tp = if slice_leaf_borrows_off() {
@@ -564,7 +568,7 @@ impl Parser {
         // `LOFT_TRACE_ITERVEC=1` — name an iterator that meets a vector slot and is NOT
         // materialised: the shape the arm above declined.
         if !self.first_pass
-            && matches!(is_type.base(), Type::Iterator(_, _))
+            && matches!(is_type.base(), Type::Iterator(..))
             && matches!(should.base(), Type::Vector(_, _))
             && crate::env_once!(std::env::var_os("LOFT_TRACE_ITERVEC").is_some())
         {
@@ -1639,7 +1643,7 @@ impl Parser {
             if self.can_convert_optional(test_type, should) {
                 return true;
             }
-            if let (Type::Iterator(elm, _), Type::Vector(want, _)) =
+            if let (Type::Iterator(elm, ..), Type::Vector(want, _)) =
                 (test_type.base(), should.base())
                 && (elm.is_equal(want) || self.can_convert(elm, want))
             {
@@ -1758,7 +1762,12 @@ impl Parser {
                 (test_type, should)
                 && tc.stands_for(*sc)
                 && tp.len() == sp.len()
-                && tp.iter().zip(sp.iter()).all(|(a, b)| a.is_equal(b))
+                // `@FR-I-Break` — a parameter's `#break` is a hidden flag in the call: the two
+                // types agree on it exactly.
+                && tp
+                    .iter()
+                    .zip(sp.iter())
+                    .all(|(a, b)| a.is_equal(b) && a.declares_break() == b.declares_break())
                 && tr.is_equal(sr)
             {
                 return true;

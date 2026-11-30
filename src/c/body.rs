@@ -9286,6 +9286,15 @@ impl<'a> FnWriter<'a> {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or("a function value with a parameter of no C shape")?;
+        // `@FR-I-Break` — each parameter the type writes `#break` takes the caller's flag, a
+        // `&boolean` the IR appends right after the visible arguments.
+        let mut sig_params = sig_params;
+        sig_params.extend(
+            params
+                .iter()
+                .filter(|p| p.declares_break())
+                .map(|_| (CType::Bool, true)),
+        );
         let shapes: Vec<CType> = sig_params.iter().map(|(c, _)| *c).collect();
         if args.len() < shapes.len() {
             return Err("a call through a function value with arguments left out".into());
@@ -9295,9 +9304,11 @@ impl<'a> FnWriter<'a> {
         // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) —
         // the last reaches each function through its place twin (`twin_name`).
         let mut modes = Vec::with_capacity(shapes.len());
+        let flag_tp = crate::data::Type::RefVar(Box::new(crate::data::Type::Boolean));
         for (i, (c, link)) in sig_params.iter().enumerate() {
+            let param = params.get(i).unwrap_or(&flag_tp);
             if *link {
-                if let Some(p) = self.place_arg(&args[i], &params[i], ind)? {
+                if let Some(p) = self.place_arg(&args[i], param, ind)? {
                     xs[i] = p;
                     modes.push((*c, 2));
                 } else {

@@ -742,7 +742,7 @@ impl Scopes<'_> {
                 ls.push(arm_lifted);
             } else if let Value::Call(g_nr, _) = scanned.unspan()
                 // `@FR-N-Shape`: the shape is read through `?`; the lift keeps the whole type.
-                && matches!(data.def(*g_nr).returned.base(), Type::Iterator(_, _))
+                && matches!(data.def(*g_nr).returned.base(), Type::Iterator(..))
                 && data.def(*g_nr).is_loft_defined()
                 && crate::use_analysis::inline_handle_needs_holder(data, outer_call)
             {

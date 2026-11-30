@@ -1665,6 +1665,57 @@ impl Deps {
     }
 }
 
+/// `@FR-I-Keep` — the attributes a cursor's type lists after its element type,
+/// `iterator<T[#count, #last, #break]>`.  `#count` and `#last` are KEPT by the cursor: a holder
+/// reads them only through a type that keeps them, and a cursor keeping more passes where less
+/// is asked, never the reverse.  `#break` is a parameter's declaration that the function may
+/// end the loop walking it; nothing is kept for it, so it takes no part in that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CursorKeeps(pub u8);
+
+impl CursorKeeps {
+    pub const NONE: CursorKeeps = CursorKeeps(0);
+    pub const COUNT: u8 = 1;
+    pub const LAST: u8 = 2;
+    pub const BREAK: u8 = 4;
+    /// The attribute names in their written order, with their bit.
+    pub const NAMES: [(&'static str, u8); 3] = [
+        ("count", Self::COUNT),
+        ("last", Self::LAST),
+        ("break", Self::BREAK),
+    ];
+
+    #[must_use]
+    pub fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+
+    #[must_use]
+    pub fn with(self, bit: u8) -> CursorKeeps {
+        CursorKeeps(self.0 | bit)
+    }
+
+    /// The kept attributes `self` lacks that `asked` needs — `#break` never counts.
+    #[must_use]
+    pub fn missing_for(self, asked: CursorKeeps) -> CursorKeeps {
+        CursorKeeps(asked.0 & !self.0 & !Self::BREAK)
+    }
+
+    /// `[#count, #last]`, or the empty text when nothing is kept.
+    #[must_use]
+    pub fn render(self) -> String {
+        if self.0 == 0 {
+            return String::new();
+        }
+        let names: Vec<String> = Self::NAMES
+            .iter()
+            .filter(|(_, b)| self.has(*b))
+            .map(|(n, _)| format!("#{n}"))
+            .collect();
+        format!("[{}]", names.join(", "))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 /// Static type of a parsed expression or variable.
@@ -1717,7 +1768,8 @@ pub enum Type {
     Routine(u32),
     /// Iterator with a certain result, the first type is the result per step.
     /// The second is the internal iterator value or `Type::Null` for structure iterator: `(i32,i32)`
-    Iterator(Box<Type>, Box<Type>), // @F10 — iterator<T> values
+    /// The third is what the cursor keeps (`@FR-I-Keep`): `iterator<T[#count, #last, #break]>`.
+    Iterator(Box<Type>, Box<Type>, CursorKeeps), // @F10 — iterator<T> values
     /// An ordered vector on a record, second is the key [field name, ascending]
     Sorted(u32, Vec<(String, bool)>, Deps), // @F8 — sorted<T[keys]> collection
     /// An index towards other records. The key is [field name, ascending]
@@ -1840,7 +1892,7 @@ impl Type {
             Type::RefVar(inner) | Type::Rewritten(inner) | Type::Optional(inner) => {
                 inner.renumber_frame_deps(from, to);
             }
-            Type::Iterator(step, state) => {
+            Type::Iterator(step, state, _) => {
                 step.renumber_frame_deps(from, to);
                 state.renumber_frame_deps(from, to);
             }
@@ -2151,7 +2203,7 @@ impl Type {
     pub fn for_each_child(&self, f: &mut impl FnMut(&Type)) {
         match self {
             Type::RefVar(t) | Type::Vector(t, _) | Type::Rewritten(t) | Type::Optional(t) => f(t),
-            Type::Iterator(a, b) => {
+            Type::Iterator(a, b, _) => {
                 f(a);
                 f(b);
             }
@@ -2210,7 +2262,7 @@ impl Type {
             // type the step half does, and `retarget_parametric_coroutine_next` reads the
             // PAIR to decide a generator's yield channel — a step rewritten without its
             // state leaves the accessor on the 12-byte DbRef channel for an 8-byte scalar.
-            Type::Iterator(a, b) => Type::Iterator(Box::new(f(a)), Box::new(f(b))),
+            Type::Iterator(a, b, k) => Type::Iterator(Box::new(f(a)), Box::new(f(b)), *k),
             Type::Function(args, ret, deps, consts) => Type::Function(
                 args.iter().map(&mut *f).collect(),
                 Box::new(f(ret)),
@@ -2318,7 +2370,7 @@ impl Type {
             | (Type::Vector(a, _), Type::Vector(b, _))
             | (Type::Rewritten(a), Type::Rewritten(b))
             | (Type::Optional(a), Type::Optional(b)) => Some(vec![(&**a, &**b)]),
-            (Type::Iterator(a1, a2), Type::Iterator(b1, b2)) => {
+            (Type::Iterator(a1, a2, _), Type::Iterator(b1, b2, _)) => {
                 Some(vec![(&**a1, &**b1), (&**a2, &**b2)])
             }
             (Type::Function(a_args, a_ret, ..), Type::Function(b_args, b_ret, ..)) => {
@@ -2882,6 +2934,22 @@ impl Type {
     }
 
     #[must_use]
+    /// `@FR-I-Break` — a cursor type written with `#break`: the parameter it types may end
+    /// the loop walking it.
+    #[must_use]
+    pub fn declares_break(&self) -> bool {
+        matches!(self.base(), Type::Iterator(_, _, k) if k.has(CursorKeeps::BREAK))
+    }
+
+    /// `@FR-I-Keep` — what a cursor of this type keeps (none for anything else).
+    #[must_use]
+    pub fn cursor_keeps(&self) -> CursorKeeps {
+        match self.base() {
+            Type::Iterator(_, _, k) => *k,
+            _ => CursorKeeps::NONE,
+        }
+    }
+
     pub fn is_equal(&self, other: &Type) -> bool {
         // `Rewritten(T)` is a marker on a variable that has been rewritten
         // into append statements; semantically the type is still T.  Compare
@@ -2905,10 +2973,21 @@ impl Type {
             (Type::Trie(r, rf, _), Type::Trie(o, of, _)) => return r == o && rf == of,
             (Type::Sorted(r, rf, _), Type::Sorted(o, of, _))
             | (Type::Index(r, rf, _), Type::Index(o, of, _)) => return r == o && rf == of,
+            // `@FR-I-Keep` — a binding may declare what a generator keeps, so the attributes
+            // are not part of an iterator's identity here; an argument is checked against the
+            // parameter's apart (`Parser::refuse_missing_keeps`).
+            (Type::Iterator(s, si, _), Type::Iterator(o, oi, _)) => {
+                return s.is_equal(o) && si.is_equal(oi);
+            }
+            // A parameter's `#break` is a hidden flag in the call, so two function types agree
+            // on it exactly (`@FR-I-Break`).
             (Type::Function(sp, sr, _, sc), Type::Function(op, or, _, oc)) => {
                 return sc.ret_ref() == oc.ret_ref()
                     && sp.len() == op.len()
-                    && sp.iter().zip(op.iter()).all(|(a, b)| a.is_equal(b))
+                    && sp
+                        .iter()
+                        .zip(op.iter())
+                        .all(|(a, b)| a.is_equal(b) && a.declares_break() == b.declares_break())
                     && sr.is_equal(or);
             }
             // A `τ?` is the same type as another `τ?` when the types it wraps are the same
@@ -3158,7 +3237,9 @@ impl Type {
             }
             Type::Integer(spec) => format!("integer({}, {})", spec.min, spec.max),
             Type::Keys => "keys".to_string(),
-            Type::Iterator(elem, _) => format!("iterator<{}>", elem.render(data, source)),
+            Type::Iterator(elem, _, keeps) => {
+                format!("iterator<{}{}>", elem.render(data, source), keeps.render())
+            }
             Type::Tuple(elems) => {
                 let inner = elems
                     .iter()
@@ -3462,7 +3543,7 @@ pub fn element_stack_size_in(t: &Type, owned: bool) -> usize {
         // `@FR-O-One-Kind` — every heap value is one `DbRef` on the stack (@C125).
         // A generator handle is a `DbRef` naming its frame (loft#1585); sized 0 here, a tuple
         // member of one overlapped its neighbours.
-        | Type::Iterator(_, _) => std::mem::size_of::<crate::keys::DbRef>(),
+        | Type::Iterator(..) => std::mem::size_of::<crate::keys::DbRef>(),
         Type::Tuple(elems) => {
             // @PLN114 — the STACK view: one `aligned_stack_step` slot per element,
             // because that is what a push actually advances.  The natural-alignment
@@ -6531,7 +6612,7 @@ pub fn is_dbref(tp: &Type) -> bool {
 /// error at the first put (loft#1585).
 #[must_use]
 pub fn is_dbref_slot(tp: &Type) -> bool {
-    is_dbref(tp) || matches!(tp, Type::Iterator(_, _))
+    is_dbref(tp) || matches!(tp, Type::Iterator(..))
 }
 
 /// How many HEAP LEAVES a tuple type holds, counting THROUGH nested tuples.
@@ -9950,7 +10031,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             // A tuple is spelled `__tuple<…>` from its MEMBERS, boxed or not, whether or not
             // its synthetic struct is registered yet: read off the registry, a key spelled
             // `(integer, text)` before the struct existed and `__tuple<…>` after, and one type
@@ -10012,7 +10093,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             Type::Tuple(elems) => {
                 format!("({})", elems.iter().map(rec).collect::<Vec<_>>().join(", "))
             }
@@ -13340,7 +13421,7 @@ impl Data {
     pub fn type_holds_generator(&self, t: &Type) -> bool {
         fn walk(data: &Data, t: &Type, path: &mut HashSet<u32>) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Reference(d, _)
                 | Type::Enum(d, true, _)
                 | Type::Sorted(d, _, _)
@@ -13409,7 +13490,7 @@ impl Data {
             }
             Type::Tuple(elms) => elms.iter().any(|e| self.type_owns_droppable(e, path)),
             // A generator handle owns its frame (loft#1585): whatever holds one releases it.
-            Type::Iterator(_, _) => true,
+            Type::Iterator(..) => true,
             _ => false,
         }
     }
@@ -13428,7 +13509,7 @@ impl Data {
     pub fn any_generator_member(&self) -> bool {
         fn holds(t: &Type) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Vector(e, _) => holds(e),
                 Type::Optional(i) | Type::Rewritten(i) => holds(i),
                 Type::Tuple(es) => es.iter().any(holds),
@@ -14880,7 +14961,7 @@ impl Data {
             Type::Optional(inner) => {
                 Self::rewrite_type_opt(inner, stub, target).map(Type::optional)
             }
-            Type::Iterator(step, internal) => {
+            Type::Iterator(step, internal, keeps) => {
                 let new_step = Self::rewrite_type_opt(step, stub, target);
                 let new_internal = Self::rewrite_type_opt(internal, stub, target);
                 if new_step.is_none() && new_internal.is_none() {
@@ -14889,6 +14970,7 @@ impl Data {
                     Some(Type::Iterator(
                         Box::new(new_step.unwrap_or_else(|| (**step).clone())),
                         Box::new(new_internal.unwrap_or_else(|| (**internal).clone())),
+                        *keeps,
                     ))
                 }
             }
@@ -15312,7 +15394,7 @@ impl Data {
             Type::Function(..) => self.def_nr("i32"),
             // A generator HANDLE — a 12-byte reference to its frame — stored in a field or an
             // element (loft#1585): the stdlib's `type iterator`, laid out as a stored `DbRef`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15401,7 +15483,7 @@ impl Data {
             // Same lookup as `type_def_nr`'s Function arm.
             Type::Function(..) => self.def_nr("i32"),
             // A generator handle element (loft#1585) — see `type_def_nr`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15531,7 +15613,9 @@ impl Data {
                 let args_s: Vec<String> = args.iter().map(&name).collect();
                 format!("fn({}) -> {}", args_s.join(", "), name(ret))
             }
-            Type::Iterator(inner, _) => format!("iterator<{}>", name(inner)),
+            Type::Iterator(inner, _, keeps) => {
+                format!("iterator<{}{}>", name(inner), keeps.render())
+            }
             Type::Rewritten(inner) => name(inner),
             Type::Radix(d_nr, _, _) => format!("spatial<{}>", self.def(*d_nr).name),
             Type::Trie(d_nr, key, _) => format!("trie<{}[{key}]>", self.def(*d_nr).name),
@@ -15595,7 +15679,7 @@ impl Data {
             | Type::Index(_, _, _) => "DbRef",
             Type::Routine(_) => "u32",
             Type::Unknown(_) => "??",
-            Type::Iterator(_, _) => "Iterator",
+            Type::Iterator(..) => "Iterator",
             Type::Keys => "&[Key]",
             // @PLN25: `Optional(τ)` shares its base's Rust type (sentinel storage) — mirrors
             // the `rust_spelling::rust_type` twin. Missing this panicked the native bridge
@@ -16314,7 +16398,11 @@ mod type_name_user_facing_tests {
     #[test]
     fn iterator_renders_with_inner_type() {
         let d = Data::new();
-        let it = Type::Iterator(Box::new(Type::Boolean), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(Type::Boolean),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         assert_eq!(it.name(&d), "iterator<boolean>");
     }
 

@@ -395,7 +395,7 @@ fn marshal_arg_t(t: &crate::data::Type) -> Option<ArgT> {
         // A `&T` argument is the `DbRef` of the slot it names.
         Type::RefVar(_) => ArgT::Ref,
         // A generator crosses as its handle in the host's coroutine table.
-        Type::Iterator(_, _) => ArgT::Ref,
+        Type::Iterator(..) => ArgT::Ref,
         // A function value.
         Type::Function(..) => ArgT::FnRef,
         _ => return None,

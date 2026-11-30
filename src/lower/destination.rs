@@ -198,7 +198,7 @@ fn buffer_uses(data: &Data, stores: &Stores, code: &Value, shape: &Shape) -> (us
 
 fn compute_shape(data: &Data, stores: &Stores, d_nr: u32, vo: i64) -> Option<Shape> {
     let def = data.def(d_nr);
-    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(_, _)) {
+    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(..)) {
         return None;
     }
     let rb = crate::opt::attrs::retbuf_var(data, d_nr)?;

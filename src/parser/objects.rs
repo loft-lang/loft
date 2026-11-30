@@ -4601,7 +4601,11 @@ impl Parser {
             // length (loft#1000), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
-            let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+            let it = Type::Iterator(
+                Box::new(var_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
                 diagnostic!(
@@ -4650,7 +4654,11 @@ impl Parser {
                 var_tp.clone()
             };
             lp.push(block);
-            let tp = Type::Iterator(Box::new(format_type), Box::new(Type::Null));
+            let tp = Type::Iterator(
+                Box::new(format_type),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             // For text loops, extra_init holds v_set(index_var, 0) which must be emitted at
             // the same scope level as the iterator init (outside the loop) so the slot
             // assigner sees {id}#index as live across the entire loop body.
@@ -4704,7 +4712,7 @@ impl Parser {
                 for_next.any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "rev step"));
             return self.vector_loop_break(source, iter_var, reversible);
         }
-        if matches!(in_type.base(), Type::Iterator(_, _)) {
+        if matches!(in_type.base(), Type::Iterator(..)) {
             return Vec::new();
         }
         let absent = self.item_absent(for_var, var_tp);
@@ -5417,7 +5425,11 @@ impl Parser {
             self.lexer.token(")");
             self.reverse_iterator = false;
         }
-        Type::Iterator(Box::new(elm_type), Box::new(Type::Null))
+        Type::Iterator(
+            Box::new(elm_type),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        )
     }
 
     /// `@FR-I-For` — record on the current loop every PLACE a loop source reads: a variable,

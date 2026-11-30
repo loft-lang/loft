@@ -810,7 +810,11 @@ impl Parser {
         // per-iteration read temp so the free-analysis frees each read once (via the copy source),
         // not double-freeing the subject; text/scalar take NO dep (owned copy / no DbRef).
         let elm_borrowed = Self::element_view_of(elm_tp, v);
-        let iter_tp = Type::Iterator(Box::new(elm_borrowed), Box::new(Type::Null));
+        let iter_tp = Type::Iterator(
+            Box::new(elm_borrowed),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         self.materialize_iterator(
             &mut mat,
             &iter_tp,
@@ -907,7 +911,11 @@ impl Parser {
         // scope-end free released the SUBJECT's record on every iteration (loft#1735).  Each one
         // is deep-copied into the projection; a scalar or text field is unchanged.
         let field_borrowed = Self::element_view_of(field_type, v);
-        let iter_tp = Type::Iterator(Box::new(field_borrowed), Box::new(Type::Null));
+        let iter_tp = Type::Iterator(
+            Box::new(field_borrowed),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         self.materialize_iterator(
             &mut mat,
             &iter_tp,

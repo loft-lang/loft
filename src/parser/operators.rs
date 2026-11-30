@@ -2845,7 +2845,7 @@ impl Parser {
             // the copy a bind would make of it, so `v[..-1] + [x]` concatenates.
             if operator == "+"
                 && ls.is_empty()
-                && let Type::Iterator(elm, _) = current_type.base()
+                && let Type::Iterator(elm, ..) = current_type.base()
             {
                 let want = Type::Vector(elm.clone(), crate::data::Deps::none());
                 let is_tp = current_type.clone();

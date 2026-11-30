@@ -148,7 +148,11 @@ pub fn complete_definition(_lexer: &mut Lexer, data: &mut Data, d_nr: u32) {
         "iterator" => {
             data.set_returned(
                 d_nr,
-                Type::Iterator(Box::new(Type::Unknown(0)), Box::new(Type::Null)),
+                Type::Iterator(
+                    Box::new(Type::Unknown(0)),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                ),
             );
         }
         "keys_definition" => {

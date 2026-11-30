@@ -282,7 +282,7 @@ fn bridge(cx: &Cx<'_>, d: u32, symbol: &str) -> Result<String, String> {
         return Err("an iterator argument".into());
     }
     let gen_kind = match def.returned().base() {
-        Type::Iterator(elem, _) => Some(match cx.ctype(elem) {
+        Type::Iterator(elem, ..) => Some(match cx.ctype(elem) {
             Some(CType::Int) => 0,
             Some(CType::Float) => 1,
             Some(CType::Text) => 2,

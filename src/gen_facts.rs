@@ -96,10 +96,10 @@ pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
     let mut out = Vec::new();
     for v in 0..vars.count() {
         let tp = vars.tp(v);
-        if vars.is_argument(v) && !matches!(tp.base(), Type::Iterator(_, _)) {
+        if vars.is_argument(v) && !matches!(tp.base(), Type::Iterator(..)) {
             continue;
         }
-        if !crate::data::is_dbref(tp) && !matches!(tp, Type::Iterator(_, _)) {
+        if !crate::data::is_dbref(tp) && !matches!(tp, Type::Iterator(..)) {
             continue;
         }
         if !vars.owns_store(v) || vars.is_captured(v) {
@@ -118,7 +118,7 @@ pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
 #[must_use]
 pub fn yield_tuple(def: &Definition) -> Option<Vec<Type>> {
     match def.returned().base() {
-        Type::Iterator(inner, _) => match inner.base() {
+        Type::Iterator(inner, ..) => match inner.base() {
             Type::Tuple(elems)
                 if elems.iter().any(|e| {
                     crate::data::holds_dbref(e) || crate::data::is_dbref_slot(e.base())

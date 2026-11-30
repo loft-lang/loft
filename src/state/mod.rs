@@ -8739,7 +8739,7 @@ impl State {
             self.data_ptr
                 .get()
                 .and_then(|data| match data.def(d_nr).returned().base() {
-                    crate::data::Type::Iterator(elem, _) => {
+                    crate::data::Type::Iterator(elem, ..) => {
                         Some(crate::coroutine_layout::next_operands(elem).0)
                     }
                     _ => None,

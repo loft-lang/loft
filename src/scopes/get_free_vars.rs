@@ -1142,7 +1142,7 @@ impl Scopes<'_> {
             //
             // A handle MOVED into a field or an element (loft#1585) is the container's to free.
             // One moved in a branch arm is freed on the paths that did not move it.
-            if matches!(function.tp(v).base(), Type::Iterator(_, _))
+            if matches!(function.tp(v).base(), Type::Iterator(..))
                 && !function.is_skip_free(v)
                 && !self.drop_transferred.contains(&v)
             {
@@ -1398,10 +1398,10 @@ impl Scopes<'_> {
             // `(G-Hold)`, loft#1708 — a generator HOLDS every handle it was handed (its caller
             // took a hold for the frame, `retain_shared_handles`), and gives it back at its end.
             // An abandoned frame gives it back through `free_coroutine` instead.
-            if matches!(data.def(self.d_nr).returned.base(), Type::Iterator(_, _)) {
+            if matches!(data.def(self.d_nr).returned.base(), Type::Iterator(..)) {
                 for param in 0..function.count() {
                     if function.is_argument(param)
-                        && matches!(function.tp(param).base(), Type::Iterator(_, _))
+                        && matches!(function.tp(param).base(), Type::Iterator(..))
                     {
                         ls.push(call("OpFreeRef", param, data));
                     }

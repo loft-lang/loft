@@ -335,7 +335,7 @@ impl Parser {
             // @PLN35 Phase 7 (Path B) — a coroutine `iterator<T>` subject: materialise it into a
             // fresh buffer `vector<T>` (eager pull), then run the SAME vector-match over the buffer.
             // Streaming stays entirely behind the Cursor seam; the match logic is untouched.
-            Type::Iterator(elem_box, _) => {
+            Type::Iterator(elem_box, ..) => {
                 let elm_tp = (**elem_box).clone();
                 let iter_tp = subject_type.clone();
                 let match_pos = *self.lexer.pos();
@@ -1431,7 +1431,7 @@ impl Parser {
     /// vector rather than the iterator the slice is lowered from (loft#1941).  Any other arm is
     /// returned as it is.
     pub(super) fn slice_arm_as_vector(&mut self, code: &mut Value, tp: Type) -> Type {
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             let vec_tp = Type::Vector(elm.clone(), crate::data::Deps::none());

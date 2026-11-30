@@ -219,7 +219,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         return FirstArm::RefNull;
     }
     // `z: iterator<τ>? = null` is a null HANDLE, the sentinel a nullable collection writes.
-    if matches!(tp.base(), Type::Iterator(_, _)) && *value == Value::Null {
+    if matches!(tp.base(), Type::Iterator(..)) && *value == Value::Null {
         return FirstArm::IterNull;
     }
     if let Type::Reference(rec, _) = tp
