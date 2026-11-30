@@ -573,6 +573,17 @@ impl Parser {
         self.amp_vector_locals.clear();
         self.complexity.clear();
         self.cc_deepest.clear();
+        // Pass 2's progress, which a parse after it repeats from the start: the referenced
+        // locals assigned so far (the next `=` is a reassignment), the literals found reading
+        // their destination (`@FR-R-Demote`), the loops walked without positions, and the
+        // field reads counted for the `not null` hint.
+        self.referenced_assigned.clear();
+        // `@FR-B-Scope` — the blocks a parse bound its locals in end with that parse; pass 1's
+        // entries are the lookahead a later parse reads, and stay.
+        self.bound_in_block.retain(|&(first, _, _), _| first);
+        self.demote_declined.clear();
+        self.positionless_loops.clear();
+        self.field_read_counts.clear();
         self.applied_imports.clear();
         self.deferred_unknown.clear();
         self.deferred_import_misses.clear();
