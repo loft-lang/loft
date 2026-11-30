@@ -202,6 +202,17 @@ impl<'a> CScan<'a> {
                     if off == self.p.vo && self.t_expr(&args[0]) == Some(Rep::D) {
                         return Some(Rep::T);
                     }
+                    // A variant field read straight off a projected value — `d.value.entries`
+                    // as `OpGetField(OpGetField(d, vo), …)`, the spelling an `is` capture
+                    // lowers to with no subject local — is the field of a `T` exactly as it
+                    // is through a local bound to `d.value` (the arm below).
+                    if off != self.p.vo
+                        && matches!(args[0].unspan(), Value::Call(inner, _)
+                            if op_name(self.data, *inner) == "OpGetField")
+                        && self.t_expr(&args[0]) == Some(Rep::T)
+                    {
+                        return self.variant_field(&args[0], off, &args[2]);
+                    }
                     let &(_, _, vtp) = self
                         .active_walks
                         .iter()
@@ -229,26 +240,31 @@ impl<'a> CScan<'a> {
                             .then_some(Rep::T)
                     }
                     Rep::T => {
-                        let vtp = u16::try_from(int_of(&args[2])?).ok()?;
-                        if !self.p.elem.contains_key(&vtp)
-                            || !self.p.walked.contains_key(&(off, vtp))
-                        {
-                            return None;
-                        }
-                        self.proven(&args[0], |stores, tag_fields| {
-                            tag_fields
-                                .iter()
-                                .any(|(pos, content)| *pos == off && *content == vtp)
-                                && stores.types.len() > vtp as usize
-                        })?;
+                        let r = self.variant_field(&args[0], off, &args[2])?;
                         self.read(*expr);
-                        Some(Rep::V(vtp))
+                        Some(r)
                     }
                     _ => None,
                 }
             }
             _ => None,
         }
+    }
+
+    /// The field at `off` of the `T` value `base`, typed `vtp_arg`: a walked collection of the
+    /// variant the enclosing arm proved `base` to be (`Rep::V`), or `None`.
+    fn variant_field(&mut self, base: &Value, off: i64, vtp_arg: &Value) -> Option<Rep> {
+        let vtp = u16::try_from(int_of(vtp_arg)?).ok()?;
+        if !self.p.elem.contains_key(&vtp) || !self.p.walked.contains_key(&(off, vtp)) {
+            return None;
+        }
+        self.proven(base, |stores, tag_fields| {
+            tag_fields
+                .iter()
+                .any(|(pos, content)| *pos == off && *content == vtp)
+                && stores.types.len() > vtp as usize
+        })?;
+        Some(Rep::V(vtp))
     }
 
     /// The enclosing arm proved `x`'s variant, and that variant's fields pass `test`.
