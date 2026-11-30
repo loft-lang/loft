@@ -160,11 +160,29 @@ def forward_applies(commit, files, index_env):
     return r.returncode == 0
 
 
+WIP_SUBJECT = re.compile(r"(?i)(wip\b|fixup!|squash!)")
+
+
+def trailing_wip(commits):
+    """The checkpoints a source ends on: the run of `wip` / `fixup!` / `squash!` commits after
+    its last other commit.  Only these are left out of a join — a branch ending on a WIP is
+    taken without it, and nothing else.  A checkpoint with a commit after it is in the middle
+    of the branch: the commits after it were written on top of it and assume what it changed,
+    so leaving it out joins the dependants without what they depend on — a broken tree that
+    no conflict reports when they touch other files."""
+    tail = set()
+    for c in reversed(commits):
+        if not WIP_SUBJECT.match(git("log", "-1", "--format=%s", c).strip()):
+            break
+        tail.add(c)
+    return tail
+
+
 def uncarried(commits, registry, index_env):
     """The commits below a squash point that the squash did NOT carry.
 
     A squash carries the branch's tree only when it squashed that branch; a JOIN's squash
-    carries the commits the join picked: a join leaves a source's `wip` checkpoints out, and
+    carries the commits the join picked: a join leaves the `wip` checkpoints a source ends on out, and
     an older join left the whole run after one out too.  So a commit here whose diff
     still applies FORWARD, and not in reverse, is not in this tree; and one that applies
     neither way but changes a file such a commit changes builds on it.  Both go back to the
@@ -346,16 +364,14 @@ def cmd_survey(args):
                                      "class": "SQUASHED" if s in carried else
                                      "SUBJECT" if s in ours else "CARRIED"})
                 commits = [c for c, _ in below if c in left] + commits[point + 1:]
+            tail = trailing_wip(commits)
             for c in commits:
                 r = classify(c, registry, env, scheduled, pending)
                 code = r.pop("code", [])
-                # A checkpoint its author has not verified is left out, and the source is taken
-                # WITHOUT it: the commits after it are classified as any other (owner,
-                # 2026-11-27: "a branch ending on a wip will be taken, just without the wip
-                # commits").  One that builds on the checkpoint stops `apply` at its conflict,
-                # in plain view, where it is resolved or dropped.
-                if r["class"] in ("NEW", "PARTIAL") and not args.take_wip and re.match(
-                        r"(?i)(wip\b|fixup!|squash!)", r["subject"]):
+                # Only the checkpoints a source ENDS on are left out (`trailing_wip`): a WIP
+                # commit with a commit after it is taken like any other, since what follows was
+                # written on top of it.
+                if r["class"] in ("NEW", "PARTIAL") and not args.take_wip and c in tail:
                     r["class"] = "WIP"
                     rows.append(r)
                     continue
