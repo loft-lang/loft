@@ -1966,7 +1966,7 @@ hex_fit	da81b94ad	c	R-InlineLeaf	348
 hex_fit	da81b94ad	c	R-Inputs	39
 hex_fit	da81b94ad	c	R-Invariant	7
 hex_fit	da81b94ad	c	R-Invariant/hoist	7
-hex_fit	da81b94ad	c	R-LiteralWalk	2
+hex_fit	da81b94ad	c	R-LiteralWalk	4
 hex_fit	da81b94ad	c	R-LoopBuffer	54
 hex_fit	da81b94ad	c	R-LoopRecord/refill	3
 hex_fit	da81b94ad	c	R-LoopSlot	566
@@ -2162,7 +2162,7 @@ hex_place	da81b94ad	c	R-InlineLeaf	277
 hex_place	da81b94ad	c	R-Inputs	112
 hex_place	da81b94ad	c	R-Invariant	29
 hex_place	da81b94ad	c	R-Invariant/hoist	29
-hex_place	da81b94ad	c	R-LiteralWalk	1
+hex_place	da81b94ad	c	R-LiteralWalk	2
 hex_place	da81b94ad	c	R-LoopBuffer	55
 hex_place	da81b94ad	c	R-LoopSlot	509
 hex_place	da81b94ad	c	R-Mint	29
@@ -2829,7 +2829,7 @@ pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-SliceInto/transient	1
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-SpecChain	47
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-StickySum	15
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-Tabulate	2
-pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-TextBorrow	21
+pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-TextBorrow	25
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-TextBorrow/tested	2
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-View	2
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkBuffer	4

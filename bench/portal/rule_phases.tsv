@@ -97,7 +97,7 @@ R-KeyedEntry/subscript	ir	1	0	3	0	0
 R-LazySplit	c	3	0	0	0	8
 R-LiftReuse	ir	8	0	622	0	0
 R-LiteralAppend	ir	1	0	1	0	0
-R-LiteralWalk	parse	10	17	0	0	0
+R-LiteralWalk	parse	10	20	0	0	0
 R-LoopBuffer	ir	21	0	318	0	0
 R-LoopRecord	ir	4	0	6	0	0
 R-LoopRecord/refill	ir	2	0	6	0	0
@@ -160,7 +160,7 @@ R-StickySum	c	61	0	0	0	967
 R-TableHandle	c	3	0	0	0	5
 R-Tabulate	c	2	0	0	0	4
 R-TailSelf	parse	2	2	0	0	0
-R-TextBorrow	interp,c	61	0	0	910	293
+R-TextBorrow	interp,c	61	0	0	911	296
 R-TextBorrow/tested	c	4	0	0	0	7
 R-TextBorrow/versioned	c	1	0	0	0	1
 R-TextLen	parse	4	5	0	0	0
