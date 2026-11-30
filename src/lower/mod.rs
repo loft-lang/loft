@@ -17,5 +17,4 @@ pub mod destination;
 pub mod file_hold;
 pub mod hand_over;
 pub use crate::opt::keyed_place;
-pub mod plan;
 pub mod switches;
