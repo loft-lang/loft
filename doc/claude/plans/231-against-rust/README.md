@@ -5,59 +5,70 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # 231 — Restrictions that bite: what causes each, and can we lift it
 
-[loft-lang/plans#231](https://github.com/loft-lang/plans/issues/231) · an investigation plan
+[loft-lang/plans#231](https://github.com/loft-lang/plans/issues/231) · closure record
 
-> **Status — DONE 2026-11-30 (`status:finished`).**
-> Reference for the post-plan comparison and contracts lives in [`doc/claude/VS_RUST.md`](../../VS_RUST.md),
-> [`doc/00-vs-rust.html`](../../../00-vs-rust.html), [`doc/claude/INTERFACES.md`](../../INTERFACES.md),
-> [`doc/claude/formal/interfaces.md`](../../formal/interfaces.md),
-> [`doc/claude/formal/operational.md`](../../formal/operational.md),
-> [`doc/claude/CONSUMER_REVIEW.md`](../../CONSUMER_REVIEW.md),
-> [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft)
-> (with retroactive sweeps tracked in [@PLN236](../236-feature-crossings/README.md)), and per-restriction
-> record [`restrictions.md`](restrictions.md).  This file is a closure record only.
+> **Status — DONE 2026-11-30**
+> Reference content lives in [VS_RUST.md](../../VS_RUST.md), [`00-vs-rust.html`](../../../00-vs-rust.html),
+> [INTERFACES.md](../../INTERFACES.md), [CONSUMER_REVIEW.md](../../CONSUMER_REVIEW.md),
+> [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft),
+> and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (`@C174`, `@C175`).  Per-restriction
+> measurements stay in [`restrictions.md`](restrictions.md) and [`probes/`](probes/).
 
-## Restriction outcomes
+| Stage | Status |
+|---|---|
+| A — Which restrictions bite | ✅ loft tracker and four consumers' loft notes audited (dryopea, crawler, moros, routing); `R10` and `R11` bit in real code |
+| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (`probes/01`–`96`, [`restrictions.md`](restrictions.md)) |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | ✅ `W0`–`W9` shipped, crossed across five passes (`0` open defects or deviations), graduated into CI, and synced across docs and `loft-lang/features` |
 
-| ID | Restriction | Outcome | Key sites / guards |
-|---|---|---|---|
-| **R11** | Consumers work around restrictions loft has lifted | **Shipped (`W4`)** — `CONSUMER_REVIEW.md`, `scripts/consumer_review.py`, and all 18 `2026-12` consumer/library upgrade PRs landed | [`CONSUMER_REVIEW.md`](../../CONSUMER_REVIEW.md), `.github/workflows/consumer-main-health.yml` |
-| **R10** | A function cannot return a place (`-> &T`) | **Shipped (`@PLN232` + `W0a`)** — `-> &T` / `-> const &T` place returns (`@FR-B-RefType-Return`), plus Pass 1 crossing fixes `@GH2707`–`@GH2711` | `loft-suite/rules/binding/B-RefType-Return/` |
-| **R1** | No proof against aliasing or data races | **Documented & guarded (`W1d`, `W2a`)** — `@FR-C-Shared` + `@FR-C-Impure` checked; same-place aliasing guarded | `loft-suite/rules/calls/F-ParamHeap/`, `loft-suite/rules/concurrency/C-Det/` |
-| **R2** | No moves, no consuming `self` | **By design (`@C86`)** — accessor lost-write pain closed through R10 (`-> &T`) | `loft-suite/rules/binding/B-Copy/` |
-| **R3** | No dynamic dispatch on interfaces | **Runtime vtables declined (`@C175`); compile-time lifts shipped (`@PLN235`, `W6b`, `W6c`, `W7c`)** — default `fn` bodies, structural `Printable`, `B.Item` parameters, and `interface Sub: Base₁ + Base₂` superbounds | `loft-suite/rules/interfaces/{G-Default,G-Sat-Print,G-Companion,G-Iface,G-Scope}/` |
-| **R4** | No syntax/AST macros (`macro_rules!`, `derive`) | **Macros declined (`@C174`); generic reflection & `#fields` shipped (`W6a`)** — `type_of`, `field_value`, `type_name`, and `for f in x#fields` specialise per monomorph | `loft-suite/rules/interfaces/G-Mono/`, `tests/parse_errors.rs` |
-| **R5** | `map`/`filter`/`reduce` take only a vector | **Shipped (`#2658`, `#2712`, `W0d`, `W3e`)** — keyed collections & `iterator<T>` accepted, general `reduce` accumulators, eager `vector<U>` retained after `W3e` coroutine measurement | `loft-suite/rules/iteration/{I-Map,I-Reduce}/`, [`probes/90-gen-chain-bench.loft`](probes/90-gen-chain-bench.loft) |
-| **R6** | Closures in collections & `par` context arguments | **`par` read-only context args shipped (`@PLN234` + `W0c`); collection limit guarded (`W2b`); closure lifetime bugs fixed (`W3e`, `W5b`, `W5c`)** | `loft-suite/rules/concurrency/C-Det/`, `loft-suite/rules/closures/{L-Escape,L-CapOwn}/` |
-| **R7** | Slower than `rustc -O` | **Tracked by perf portal (`@C136`)** | [`PERF_PORTAL.md`](../../PERF_PORTAL.md) |
-| **R8** | Small ecosystem, no Rust crates | **By design (`@C170`, `@PLN225`)** | `tests/lib_rustc_free.rs` |
-| **R9** | Compatibility freeze not yet in force | **Owned by `@PLN102`** | [`COMPATIBILITY.md`](../../COMPATIBILITY.md) |
+## The restrictions — final outcomes
 
-## Wave summary (`W0`–`W8`)
+| ID | Restriction | Bites? | Final outcome | Probes |
+|---|---|---|---|---|
+| R11 | Consumers work around restrictions loft has lifted | **yes** (13 closed issues in dryopea) | **lifted** — [CONSUMER_REVIEW.md](../../CONSUMER_REVIEW.md), `scripts/consumer_review.py`, 33 re-signed library releases, 8 owned consumer PRs merged + `consumer-main-health.yml` (`Moros-Economy-Development#16` open with external maintainer) | 42–60 |
+| R10 | A function cannot return a place (`-> &T`) | **yes** (dryopea lost writes, loft#894) | **shipped** via [`@PLN232`](../232-place-returns.md) (`@FR-B-RefType-Return`, closing `D-call-32`); Pass 1 crossing defects [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) fixed | 18–30, 61–71 |
+| R1 | No proof against aliasing or data races | one loft-found case (loft#1605) | **kept by rule** — same-place heap aliasing stated in `@FR-F-ParamHeap`; `par` sharing stated in `@FR-C-Shared` | 03, 04, 13, 14, 16 |
+| R2 | No moves, no consuming `self` | through `R10` only | **by design** (`@C86`; last-use elision handles copy cost) | 03 |
+| R3 | No dynamic dispatch on interfaces | no consumer evidence | **by design at runtime (`@C175`)**; default `fn` bodies ([`@PLN235`](../235-interface-default-methods.md)), structural/`:j` `Printable`, `B.Item` parameters, and `interface Sub: Base₁ + Base₂` superbounds **shipped** | 05, 06, 09, 72–77, 91–96 |
+| R4 | No syntax/AST macros (`macro_rules!`, `derive`) | no consumer evidence | **by design (`@C174`)**; monomorphised `type_of`, `field_value`, `type_name`, and `for f in x#fields` **shipped** (`@FR-G-Mono`) | 17, 91–96 |
+| R5 | `map`/`filter`/`reduce` take only a vector | habit users | **lifted** (`loft#2658`, [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), closing `D-iter-18` & `D-iter-19`); eager `vector<U>` retained after `W3e` coroutine benchmark (`2.5–3.4×` slower) | 31–41, 84–90 |
+| R6 | Closures: not in a collection; `par` takes no reference | loft-found only | **partial** — `par` read-only context args **shipped** ([`@PLN234`](../234-par-worker-calls.md)); collection limit kept (`@C116`, `#318` untyped literal refusal fixed); closure lifetime bugs fixed (`W3e`, `W5b`, `W5c`, `W8a`) | 07–09, 14, 15, 78–83, 91–96 |
+| R7 | Slower than `rustc -O` | yes (`@C136` owns `>3×`) | owned by `PERF_PORTAL.md` and [`@PLN210`](../210-c-worst-to-2x/README.md) | 53–60 |
+| R8 | No Rust crate ecosystem | by design | **by design** (`@C170`, `@C78`, `#c` shims) | — |
+| R9 | Compatibility freeze not yet in force | process | contract 0 until 1.0 (`@PLN102`) | — |
 
-| Wave | Scope | Status |
+## Outcomes (`W0`–`W9`)
+
+- **`W0` (`W0a`–`W0d`) — Staged feature crossing passes:** Ran four outside-in crossing passes over `-> &T` (`probes/61`–`71`, fixing `#2707`–`#2711`), `@PLN235` default interface bodies (`probes/72`–`77`, `#2701`–`#2704` closed), `@PLN234` `par` context arguments (`probes/78`–`83`), and `#2658` general combinators (`probes/84`–`89`, `#2712` closed); codified the method in [STABILITY_METHOD.md](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft) (backfill of pre-`W8` `RULE_CROSSINGS` / `fits-rows` tracked in active [@PLN236](../236-feature-crossings/README.md) `P1`).
+- **`W1`–`W5` — Comparison guards, formal rules, decisions, consumer wave, and closure fixes:** Wired self-expiring `@EXPECT_ERROR` guards for every refusal in `VS_RUST.md` and `00-vs-rust.html` (`9b4bfd893`), added `(F-ParamHeap)` + `#318` `(L-Escape)` + `@C174`/`@C175` (`bdb6f0421`), measured lazy coroutine combinators + fixed chained-closure stand-down (`5699613a3`), shipped `CONSUMER_REVIEW.md` + 18 `2026-12` upgrades, and fixed explicit-`return` / rebound-`fn` closure lifetimes (`cf768cf93`).
+- **`W6`–`W7` — Generics, reflection, and ergonomic/safety lifts:** Shipped monomorphised `type_of`/`field_value`/`type_name`/`#fields`, structural + `:j` `Printable`, and `B.Item` generic parameters (`d98920697`), plus struct/variant/`..base` field-init shorthand, `warning[empty-body-return]`, `interface Sub: Base₁ + Base₂` superbounds, and `is` / `is not` `|` alternations + diverging-guard narrowing (`cf768cf93`).
+- **`W8`–`W9` — Library & multi-probe Pass 5 crossings, slot matrix, catalogue, and docs:** Added `probes/91`–`96` (including hosted C library verification under `LOFT_REQUIRE_NATIVE=1 LOFT_HOSTED_VERIFY=1`), fixing hosted C export filtering for libraries with `pub interface` / `pub` generics, `Library::Variant` / `Enum::Variant` in `is` / `is not`, and forward-declared associated-type bounds (`4f87decd8`, `loft-suite` `4ec1a8ad5`); updated `RULE_CROSSINGS-history.md`, `syntax_slots.tsv`, `slot_reach.tsv`, `loft-lang/features`, `CHANGELOG.md`, `tests/docs/`, `LOFT_*.md`, `OCAML_BAR.md`, and `loft-write` (`edb8c8374`).
+
+## Probe → CI guard mapping
+
+| Probes | Topic | Permanent PR-gated test / guard |
 |---|---|---|
-| **W0 (`W0a`–`W0d`)** | Feature-crossing passes 1–4 (`-> &T`, default interface methods, `par` context args, non-vector combinators; probes `61`–`89`), now codified in [STABILITY_METHOD.md](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft) and extended by [@PLN236](../236-feature-crossings/README.md) | **Shipped** (`@GH2707`–`@GH2712` fixed and guarded) |
-| **W1–W3** | `VS_RUST.md` & `00-vs-rust.html` executable sync, `@C174` & `@C175` decisions, `W3e` generator chain benchmark + chained-closure stand-down fix | **Shipped** |
-| **W4 (`W4a`–`W4c`)** | `CONSUMER_REVIEW.md` gate + all 18 `2026-12` library and consumer upgrade PRs + `consumer-main-health.yml` | **Shipped** |
-| **W5 (`W5a`–`W5d`)** | Re-scan against Rust (`W5a`), explicit-`return` synchronous closure capture leak fix (`W5b`), rebound captured `fn`-local stand-down + `store_records` parity (`W5c`), PR-gated citations in `VS_RUST.md` (`W5d`) | **Shipped** (`d98920697` + branch head) |
-| **W6 (`W6a`–`W6c`)** | Monomorphised `type_of` / `field_value` / `#fields` (`@FR-G-Mono`), structural + `:j` `Printable` (`@FR-G-Sat-Print`), `B.Item` companion parameters (`@FR-G-Companion`) | **Shipped** (`d98920697`) |
-| **W7 (`W7a`–`W7d`)** | Field-init shorthand `Pt { x, y }` / `Pt { x, ..base }` (`@FR-E-Record`), `warning[empty-body-return]` (`@FR-F-Return`), interface superbounds `interface Sub: Base₁ + Base₂` (`@FR-G-Iface`), and `is` / `is not V₁ \| … \| Vₖ` with diverging-guard captures and variant-set narrowing (`@FR-E-Is`, `@FR-N-Guard`) | **Shipped** |
-| **W8 (`W8a`–`W8b`)** | Pass 5 crossing ([`probes/91-w6-w7-crossing.loft`](probes/91-w6-w7-crossing.loft)) across `-> &T`, default methods, closures, `par`, `--ship`, and `--width 32` + plan closure | **Shipped** |
+| `01`–`17` | Stage-A ownership, interfaces, closures, `par`, reflection | `tests/comparisons/vs_rust_*.loft`, `loft-suite/rules/calls/F-ParamHeap/`, `loft-suite/rules/closures/L-Escape/` |
+| `18`–`30`, `61`–`71` | `-> &T` / `-> const &T` place returns & Pass 1 crossings (`#2707`–`#2711`) | `loft-suite/rules/binding/B-RefType-Return/` |
+| `31`–`41`, `84`–`90` | Non-vector `map`/`filter`/`reduce`, general `reduce`, Pass 4 crossings, lazy coroutine bench | `loft-suite/rules/iteration/{I-Map,I-Filter,I-Reduce}/`, `loft-suite/rules/closures/L-CapOwn/` |
+| `42`–`60` | Retired consumer gotchas (`R11`) & natural-form speed (`GOALS.md § F`) | `tests/scripts/{876,935,962}-*.loft`, `tests/loop_binding_view.rs`, `scripts/consumer_review.py` |
+| `72`–`77` | Default interface `fn` bodies (`@PLN235`) & Pass 2 crossings | `loft-suite/rules/interfaces/G-Default/` |
+| `78`–`83` | `par` read-only context arguments (`@PLN234`) & Pass 3 crossings | `loft-suite/rules/concurrency/C-Det/` |
+| `91`–`96` | `W6a`–`W6c` + `W7a`–`W7d` + hosted library Pass 5 crossings | `loft-suite/rules/interfaces/{G-Iface,G-Mono,G-Sat-Print,G-Companion}/`, `loft-suite/rules/operational/{E-Record,E-Is}/`, `tests/hosted_unit.rs`, `tests/slot_matrix.rs` |
 
 ## Documentation
 
-- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1–8 ("What sets loft apart") and rows 1–9 ("What loft lacks") backed by PR-gated suite/test checks (`W1a`, `W1d`, `W3e`, `W5d`, `W6a`–`W6c`, `W7c`).
-- [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`), § 6 (`x#remove`), § 10 (`warning[empty-body-return]` & `is not` guard narrowing), § 12 (superbounds, `B.Item` parameters, default `fn` bodies, structural `Printable`), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (`W1b`, `W7a`–`W7d`).
-- [x] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` (`@C175`), `parallel`, and `metaprogramming` (`@C174`) (`W1c`, `W3a`, `W3d`).
-- [x] [INTERFACES.md](../../INTERFACES.md), [INTERFACES-history.md](../../INTERFACES-history.md), [formal/interfaces.md](../../formal/interfaces.md), [formal/operational.md](../../formal/operational.md), and [formal/types.md](../../formal/types.md) — default method bodies, `@C175`, `B.Item` parameters, structural `Printable`, interface superbounds (`G-Iface`), field-init shorthand (`E-Record`), and `is` / `is not` alternation + guard narrowing (`E-Is`, `N-Guard`) (`W1c`, `W3d`, `W6b`–`W6c`, `W7a`, `W7c`–`W7d`).
-- [x] [STDLIB.md](../../STDLIB.md) — combinator source kinds, eager `vector` returns, and general `reduce` accumulators (`#2658`, `#2712`, `W3e`).
-- [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (no syntax/AST macros) and `C175` (no runtime vtable interface structures) (`W3a`, `W3d`).
-- [x] [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [LOFT_CONTROL.md](../../LOFT_CONTROL.md), [LOFT_DESIGN.md](../../LOFT_DESIGN.md), [DIAGNOSTICS.md](../../DIAGNOSTICS.md), [OCAML_BAR.md](../../bars/OCAML_BAR.md), `tests/docs/09-enum.loft`, and `.claude/skills/loft-write/SKILL.md` — field-init shorthand (`W7a`), `empty-body-return` warning + `--explain` fixes (`W7b`), generic reflection/`#fields` (`W6a`), and `is` / `is not` alternation & guard narrowing (`W7d`).
+- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) (`9b4bfd893`, `5699613a3`, `d98920697`, `cf768cf93`).
+- [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` (`9b4bfd893`, `cf768cf93`).
+- [x] [SUBJECTS.md](../../SUBJECTS.md), [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md), & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `@C174`, `@C175` (`9b4bfd893`, `bdb6f0421`).
+- [x] [INTERFACES.md](../../INTERFACES.md), [INTERFACES-history.md](../../INTERFACES-history.md), [formal/interfaces.md](../../formal/interfaces.md), [formal/operational.md](../../formal/operational.md), & [formal/types.md](../../formal/types.md) (`9b4bfd893`, `d98920697`, `cf768cf93`, `4f87decd8`).
+- [x] [STDLIB.md](../../STDLIB.md), [DIAGNOSTICS.md](../../DIAGNOSTICS.md), `tests/e1_code_set.rs`, & `.claude/skills/loft-write/SKILL.md` (`9b4bfd893`, `5699613a3`, `cf768cf93`, `4f87decd8`, `edb8c8374`).
+- [x] `loft-lang/features` (`@F12`, `@F14`, `@F16`, `@F24`, `@F26`, `@F30`, `@F33`, `@F107`, `@F111`, `@F113`) + `index/features.json` / `doc/features/` / `tests/docs/33-features.loft` (`4f87decd8`).
+- [x] [CHANGELOG.md](../../../../CHANGELOG.md), `tests/docs/{06-function,07-vector,08-struct,25-generics,09-enum}.loft`, [LOFT_DESIGN.md](../../LOFT_DESIGN.md), [LOFT_DATA.md](../../LOFT_DATA.md), [LOFT_LITERALS.md](../../LOFT_LITERALS.md), [LOFT_CONTROL.md](../../LOFT_CONTROL.md), [LOFT_DECLARATIONS.md](../../LOFT_DECLARATIONS.md), & [OCAML_BAR.md](../../bars/OCAML_BAR.md) (`cf768cf93`, `4f87decd8`).
+- [x] [RULE_CROSSINGS-history.md](../../RULE_CROSSINGS-history.md), `scripts/syntax_slots.tsv`, `scripts/slot_reach.tsv`, & [`restrictions.md`](restrictions.md) (`4f87decd8`).
 
 ## See also
 
-[VS_RUST.md](../../VS_RUST.md) · [VS_RUST-history.md](../../VS_RUST-history.md) ·
-[`restrictions.md`](restrictions.md) · [STABILITY_METHOD.md](../../STABILITY_METHOD.md) ·
-[@PLN236](../236-feature-crossings/README.md) · [INTERFACES.md](../../INTERFACES.md) ·
-[OWNERSHIP_MODEL.md](../../OWNERSHIP_MODEL.md) · [CONSUMER_REVIEW.md](../../CONSUMER_REVIEW.md)
+[VS_RUST.md](../../VS_RUST.md) · [`restrictions.md`](restrictions.md) ·
+[STABILITY_METHOD.md](../../STABILITY_METHOD.md) · [@PLN236](../236-feature-crossings/README.md) ·
+[INTERFACES.md](../../INTERFACES.md) · [OWNERSHIP_MODEL.md](../../OWNERSHIP_MODEL.md) ·
+[CONSUMER_REVIEW.md](../../CONSUMER_REVIEW.md)

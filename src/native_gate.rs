@@ -369,7 +369,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
         return None; // cycle — already being checked higher up the stack
     }
     let def = data.def(d_nr);
-    if !matches!(def.def_type(), DefType::Function) {
+    if !matches!(def.def_type(), DefType::Function) || data.is_interface_or_bound_stub(d_nr) {
         return Some(Decline::NotFunction);
     }
     // @PLN24 — a `#c` definition is ALREADY bound, to a C symbol, and its empty

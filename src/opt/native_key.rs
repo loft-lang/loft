@@ -43,6 +43,8 @@ pub(crate) fn library_candidates(data: &Data, pkg_dir: &str) -> HashSet<u32> {
             matches!(def.def_type(), DefType::Function)
                 && def.pub_visible
                 && !is_synthetic_name(def.name())
+                && !data.is_interface_or_bound_stub(d)
+                && !def.is_instance()
                 && (def.native().is_empty() || def.native().starts_with("loft_shared_"))
                 && def.c_sig.is_empty()
                 && crate::file_access::is_under(def.position().file.as_str(), pkg_dir)

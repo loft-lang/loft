@@ -68,6 +68,12 @@ wrote `"\0"` to mean `null` writes `null`.  Stores saved by an earlier release k
 loading one reads them as before.  A store this release saves is refused by an earlier one, which
 cannot read its texts.
 
+**An empty `{ }` body on a value-returning function warns.**  `fn stub() -> integer { }` still
+returns the result type's default value (`0`, `""`, `false`) so quick prototypes run, and now emits
+`warning[empty-body-return]` so an unfinished stub is never silent.  Write the default return
+explicitly (`{ 0 }`, `{ "" }`) when that return is intended; empty `void` functions and bodyless
+interface method signatures do not warn.
+
 ### New
 
 **A function can return a place with `-> &T`.**  Write `fn first(s: State) -> &Enemy { s.enemies[0] }`
@@ -182,6 +188,32 @@ reported at compile time.
 a record, a vector, a nullable (`null` when absent), a value inside a generic bounded by
 `Printable` — exactly as the format hole writes it, a type's own `operator to_text` included.
 `t = n as text` and `t = "{n}"` are the same program.
+**Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
+Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
+and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are
+refused).  An associated type (`type Item`) can now be named directly in a generic function's
+parameter, return and local types (`fn check<B: Bag>(b: B, x: B.Item) -> B.Item`).  Every struct
+and enum now satisfies `Printable` out of the box using structural formatting (and JSON formatting
+`"{x:j}"`), while `operator to_text` customises default `"{x}"` output.  Inside `<T>` generics,
+`type_of(x)`, `type_name(x)`, `field_value(x, pos)` and `for f in x#fields` all specialise per
+concrete type.
+
+**Shorthand field names in struct, variant and `..base` literals.**  When a variable in scope
+already has the field's name, write `Account { id, balance: 250 }`, `Shape::Circle { radius }` or
+`Account { name, ..a }` instead of repeating `id: id`.  Bare field names and `field: expr` entries
+mix in any order.
+
+**`is not`, multi-variant `|` tests, and early-exit guard narrowing.**  `is` now accepts `not`
+(`s is not Circle`), `|`-separated variant alternations (`s is Circle | Square`,
+`s is Ball { r } | Orb { r }` when every listed variant binds the same fields and types), and
+qualified variant names (`Shape::Circle`, `lib::Ping`).  When an `if s is not V { field } { return … }`
+guard always exits, `field` remains bound for the rest of the enclosing block and `s` is narrowed
+to the matching variants.
+
+**`map`, `filter` and `reduce` run on keyed collections and generators, and `reduce` folds into any type.**
+Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), or an
+`iterator<T>` generator to `map`, `filter` or `reduce`, either as `xs.filter(p).map(f)` or
+`map(xs, f)`, and fold into any accumulator type (`xs.reduce("", |acc, x| { … })`).
 
 ### Bug fixes
 
@@ -257,6 +289,17 @@ misaligns its return buffer on `--interpret`.
 `-> Self` on a `text` value inside a bounded generic (`fn call_clamp<T: Clampable>(x: T, hi: T) -> T`)
 previously panicked on `--interpret` and returned an empty `""` on `--native`; it now delivers the
 returned `text` on both backends.
+
+**Closures report collection limits clearly and keep captured stores alive.**  Putting capturing
+closures in an untyped vector literal (`[c1, c2]`) now reports the capturing-closure restriction
+directly instead of an internal `"Unknown type __closure_1"` error.  Returning a closure that
+captures a scalar-only struct or a mutated scalar variable no longer frees its backing store early
+on `--native`, and mutating a collection or field inside a closure now marks outer element views
+properly when they cross the call.
+
+**Compiled libraries that export interfaces or generics build and verify cleanly.**  Importing a
+package that declares `pub interface` or `pub` generic functions and structs now compiles its C
+library unit without rejecting interface method stubs or caller-instantiated generic helpers.
 
 ## 2026-11
 

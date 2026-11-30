@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8b Probe 94 — Field-init shorthand (`W7a`) × `&T` parameters, capturing closures (`W5b`/`W5c`),
+// heap-vector copy-vs-move (`@FR-O-Move` / `@FR-B-Copy`), and enum-variant functional updates (`..base`).
+
+struct Snap {
+  n: integer,
+  label: text,
+}
+
+struct Bag {
+  items: vector<integer>,
+  tag: text,
+}
+
+struct FnHolder {
+  cb: fn(integer) -> integer,
+  scale: integer,
+}
+
+enum Tok {
+  Num { val: integer, span: integer },
+  Ident { name: text, span: integer },
+}
+
+fn snap_from_refs(n: &integer, label: &text) -> Snap {
+  n += 5;
+  label += "!";
+  // Shorthand reading `&integer` and `&text` reference parameters
+  Snap { n, label }
+}
+
+fn bag_keep_both(tag: text) -> integer {
+  items = [1, 2, 3];
+  // `items` is read AGAIN after `Bag { items, tag }`, so `Bag` must copy rather than steal!
+  b = Bag { items, tag };
+  items += [4];
+  len(b.items) * 10 + len(items)
+}
+
+fn bag_move_last(tag: text) -> integer {
+  items = [10, 20, 30];
+  b = Bag { items, tag };
+  b.items[0] + b.items[2] + len(b.tag)
+}
+
+fn add_two(x: integer) -> integer {
+  x + 2
+}
+
+fn apply_twice(f: fn(integer) -> integer, v: integer) -> integer {
+  f(f(v))
+}
+
+fn run_holder(seed: integer) -> integer {
+  prefix = "p{seed}";
+  // Plain `fn` local in struct shorthand + capturing closure in explicit `return` call (`W5b`) + rebind (`W5c`)
+  cb = add_two;
+  scale = 3;
+  h = FnHolder { cb, scale };
+  f = h.cb;
+  step1 = fn(x: integer) -> integer { x + len(prefix) };
+  wrap = fn(x: integer) -> integer { step1(x) };
+  step1 = fn(x: integer) -> integer { x + 100 };
+  return f(10) * h.scale + wrap(0) + apply_twice(fn(z: integer) -> integer { z + len(prefix) }, 1) - step1(0);
+}
+
+fn bump_num(t: Tok, val: integer) -> Tok {
+  if t is not Num { span } {
+    return t;
+  }
+  assert(span >= 0, "span read");
+  // Variant functional update with field-init shorthand `val` and narrowed `t as Num`
+  Num { val, ..(t as Num) }
+}
+
+fn main() {
+  a = 10;
+  s = "hi";
+  sn = snap_from_refs(a, s);
+  assert(a == 15 && s == "hi!", "refs mutated: {a} {s}");
+  assert(sn.n == 15 && sn.label == "hi!", "snap built: {sn}");
+
+  assert_eq(bag_keep_both("k"), 34, "bag_keep_both");
+  assert_eq(bag_move_last("go"), 42, "bag_move_last");
+  // f(10)*3 = 36, wrap(0) = 2, apply_twice(+2, 1) = 5, step1(0) = 100 => 36 + 2 + 5 - 100 = -57
+  assert_eq(run_holder(7), -57, "run_holder");
+
+  t1 = bump_num(Num { val: 1, span: 9 }, 42);
+  t2 = bump_num(Ident { name: "x", span: 4 }, 42);
+  assert_eq("{t1}", `Num {{val:42,span:9}}`, "variant update shorthand");
+  assert_eq("{t2}", `Ident {{name:"x",span:4}}`, "non-Num untouched");
+}

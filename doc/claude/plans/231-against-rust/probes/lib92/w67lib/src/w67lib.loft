@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+pub struct Vec2 {
+  pub x: integer,
+  pub y: integer,
+}
+
+pub fn make_vec2(x: integer, y: integer) -> Vec2 {
+  Vec2 { x, y }
+}
+
+pub enum Packet {
+  Ping { pub seq: integer, pub tag: text },
+  Pong { pub seq: integer, pub tag: text },
+  Drop { pub reason: text },
+}
+
+pub interface StoreBase {
+  type Slot
+  fn slot_ref(self: const Self) -> const &Self.Slot
+  fn slot_mut(self: &Self) -> &Self.Slot
+  fn label(self: const Self) -> text { "base" }
+}
+
+pub interface StoreSub: StoreBase {
+  fn matches_slot(self: const Self, probe: Self.Slot) -> boolean
+  fn label(self: const Self) -> text { "sub" }
+}
+
+pub fn lib_dump_json<T: Printable>(v: T) -> text {
+  "{v:j}"
+}
+
+pub fn lib_sum_int_fields<T>(row: T) -> integer {
+  acc = 0;
+  for f in row#fields {
+    if f.value is FvInt { v } {
+      acc += v;
+    }
+  }
+  acc
+}
+
+pub fn lib_check_sub<S: StoreSub>(s: const S, item: S.Slot) -> text {
+  ok = s.matches_slot(item);
+  "{s.label()}:{ok}"
+}
+
+pub fn lib_packet_seq(p: Packet) -> integer {
+  if p is not Packet::Ping { seq, tag } | Packet::Pong { seq, tag } {
+    return -1;
+  }
+  seq + len(tag)
+}
+
+pub fn lib_roundtrip(x: integer, y: integer, p: Packet) -> text {
+  v0 = Vec2 { x, y };
+  x2 = x + 10;
+  v1 = Vec2 { x: x2, ..v0 };
+  "{lib_sum_int_fields(v1)}:{lib_packet_seq(p)}:{lib_dump_json(v1)}"
+}

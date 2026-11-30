@@ -2373,17 +2373,12 @@ fn write_twins(
 pub fn unported_natives(data: &Data) -> Vec<String> {
     // An interface's method declarations and a bound's stubs are resolved to the type's own
     // method before any code is written, so no unit calls one.
-    let members: std::collections::HashSet<u32> = (0..data.definitions())
-        .filter(|&d| matches!(data.def_type(d), DefType::Interface))
-        .flat_map(|d| data.children_of(d))
-        .collect();
     let mut out: Vec<String> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
             matches!(def.def_type(), DefType::Function)
                 && !is_operator(data, d)
-                && !members.contains(&d)
-                && !Data::is_bound_stub_name(def.name())
+                && !data.is_interface_or_bound_stub(d)
                 && def.code() == &Value::Null
                 && def.c_sig.is_empty()
                 && def.native().is_empty()

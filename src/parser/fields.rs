@@ -59,12 +59,16 @@ impl Parser {
         let link = self.lexer.link();
         self.lexer.cont();
         let literal = match self.lexer.has_identifier() {
-            Some(f) if self.data.attr(variant, &f) != usize::MAX && self.lexer.has_token(":") => {
-                match self.lexer.has_identifier() {
-                    Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
-                        .iter()
-                        .any(|tok| self.lexer.peek_token(tok)),
-                    _ => true,
+            Some(f) if self.data.attr(variant, &f) != usize::MAX => {
+                if self.lexer.has_token(":") {
+                    match self.lexer.has_identifier() {
+                        Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
+                            .iter()
+                            .any(|tok| self.lexer.peek_token(tok)),
+                        _ => true,
+                    }
+                } else {
+                    self.lexer.has_token(",")
                 }
             }
             _ => false,

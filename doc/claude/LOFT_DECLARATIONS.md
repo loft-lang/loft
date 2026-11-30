@@ -532,8 +532,8 @@ The numbers the compiler gives definitions and hidden stores do follow the posit
 ## External function annotations (`#rust`, `#iterator`)
 
 Used only in the standard library (`default/`) to bind loft declarations to Rust
-implementations; anywhere else they are refused, and a library binds Rust with `#native` and a
-native crate instead ([PACKAGES.md § Function binding model](PACKAGES.md#function-binding-model), @C87):
+implementations; anywhere else they are refused, and a library binds native C with `#c` and a
+`[c] shim` instead ([PACKAGES.md § Function binding model](PACKAGES.md#function-binding-model), @C87):
 
 <!-- from default/03_text.loft -->
 ```loft
@@ -579,10 +579,14 @@ println(greeting)
 ```
 file         ::= { use_decl } { top_level_decl }
 use_decl     ::= 'use' identifier ';'
-top_level    ::= [ 'pub' ] ( fn_decl | struct_decl | enum_decl | type_decl | constant )
-fn_decl      ::= 'fn' ident '(' args ')' [ '->' type ] ( ';' | block )
-struct_decl  ::= 'struct' CamelIdent '{' field { ',' field } [ ',' ] '}'
-enum_decl    ::= 'enum' CamelIdent '{' variant { ',' variant } '}'
+top_level    ::= [ 'pub' ] ( fn_decl | op_decl | interface_decl | struct_decl | enum_decl | type_decl | constant )
+fn_decl      ::= 'fn' ident [ '<' type_params '>' ] '(' args ')' [ '->' type ] ( ';' | block )
+op_decl      ::= 'operator' ident '(' args ')' [ '->' type ] ( ';' | block )
+interface_decl ::= 'interface' CamelIdent [ ':' CamelIdent { '+' CamelIdent } ] '{' { iface_member } '}'
+iface_member ::= 'type' CamelIdent [ ':' CamelIdent { '+' CamelIdent } ]
+               | fn_decl | op_decl
+struct_decl  ::= [ 'value' ] 'struct' CamelIdent [ '<' type_params '>' ] '{' field { ',' field } [ ',' ] '}'
+enum_decl    ::= 'enum' CamelIdent [ '<' type_params '>' ] '{' variant { ',' variant } '}'
 variant      ::= CamelIdent [ '{' field { ',' field } '}' ]
 field        ::= ident ':' type { field_mod }
 field_mod    ::= 'limit' '(' expr ',' expr ')'
@@ -615,14 +619,16 @@ operators    ::= single { '.' ident [ '(' args ')' ] | '[' index ']' | '#' ident
                { binary_op operators }   // '?' is the @PLN116 postfix default-fallback (tightest)
 binary_op    ::= '??' | '||' | 'or' | '&&' | 'and'
                | '==' | '!=' | '<' | '<=' | '>' | '>='
+               | 'is' [ 'not' ] variant_alt { '|' variant_alt }
                | '|' | '^' | '&' | '<<' | '>>'
                | '+' | '-' | '*' | '/' | '%' | '**' | 'as'   // 'as' right operand is a type
 single       ::= '!' single | '-' single | '(' expr ')' | block | '[' vector_lit ']'
                | 'if' expr block [ 'else' ( single | block ) ]
                | 'for' ident 'in' range_expr [ 'if' expr ] block
-               | CamelIdent [ '{' field_init { ',' field_init } '}' ]
+               | [ pkg_or_enum '::' ] CamelIdent [ '{' field_init { ',' field_init } '}' ]
                | ident | integer | float | single | string | character
                | 'true' | 'false' | 'null'
+field_init   ::= ident [ ':' expr ] | '..' expr
 range_expr   ::= expr '..' [ '=' ] expr   // exclusive or inclusive end
                | expr '..'                 // open-ended
                | 'rev' '(' range_expr ')' // reverse

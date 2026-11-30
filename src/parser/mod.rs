@@ -1224,6 +1224,10 @@ pub struct Parser {
     /// `@FR-G-Iface` — direct superinterface names recorded per interface on pass 1 so
     /// forward-declared superinterfaces can be wired between passes before stub refresh.
     pub(crate) iface_super_names: HashMap<u32, Vec<(String, Position)>>,
+    /// `@FR-G-Companion` — declared bound names per associated-type placeholder (`Iface.Assoc`)
+    /// recorded on pass 1 so forward-declared bounds resolve between passes before callers above
+    /// the interface run pass 2.
+    pub(crate) assoc_bound_names: HashMap<u32, Vec<String>>,
     /// `@FR-E-Record` — true while parsing the top-level fields of an anonymous `{ … }` record
     /// body (`p: Pt = { x: 1 }`), keeping `{ a, b }` rejected (`INC#30`) while named `Pt { x, y }`
     /// permits field-init shorthand.
@@ -2321,6 +2325,7 @@ impl Parser {
             depth_overflowed: false,
             depth_trip_mark: None,
             iface_super_names: HashMap::new(),
+            assoc_bound_names: HashMap::new(),
             in_anonymous_object: false,
             file: 1,
             diagnostics: Diagnostics::new(),

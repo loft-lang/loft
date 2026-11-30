@@ -1,4 +1,4 @@
-// @PLN231 R5 probe — reduce over a generator
-// Expect on both backends: refused: Cannot infer type for lambda parameter 'a'
+// @PLN231 R5 Stage-A probe — reduce over a generator
+// Historical baseline: refused before #2658; now PASSES on both backends (@FR-I-Reduce).
 fn nums(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
 fn main() { println("{reduce(nums(5), 0, |a, x| { a + x })}"); }

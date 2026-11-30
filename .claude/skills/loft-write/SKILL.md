@@ -410,11 +410,14 @@ local is fine too.)
 ## Interfaces and bounded generics
 
 Structural: a type satisfies `interface Comparable { … }` when the required methods exist — no
-`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Plain `fn`
-members inside an `interface` may carry a default `{ … }` body (`fn ne_v(self: Self, o: Self) ->
-boolean { !self.eq_v(o) }`), inherited when omitted and overridden by a concrete `fn` on the type
-(`@FR-G-Default`); `operator` members stay signature-only.  Every type is `Equatable`.  Declaring
-one: [references/program-shape.md](references/program-shape.md).
+`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Interfaces may
+refine base interfaces (`interface Sub: Base1 + Base2`, `@FR-G-Iface`), declare companion types
+usable in generic signatures (`type Item: Printable`; `fn check<B: Bag>(b: B, x: B.Item) -> B.Item`,
+`@FR-G-Companion`), and supply default `{ … }` bodies on plain `fn` members (`@FR-G-Default`;
+`operator` members stay signature-only).  Every type is `Equatable`, every struct/enum/collection is
+`Printable` structurally (`"{x}"` and `"{x:j}"`, `@FR-G-Sat-Print`), and `type_of(x)`,
+`field_value(x, pos)` and `for f in x#fields` specialise per concrete monomorph inside `<T>`
+generics (`@FR-G-Mono`).  Declaring one: [references/program-shape.md](references/program-shape.md).
 
 ---
 
@@ -467,7 +470,10 @@ if shape is Rect { width, height } {
 ```
 
 A unit variant has no fields and so no capture list: the `{` after `d is North` opens the
-block, whatever the block starts with.
+block, whatever the block starts with.  `is` also accepts `is not`, `|`-separated variant
+alternations (`s is Circle | Rect`, `if s is not Ball { r } | Orb { r } { return 0.0; }`), and
+`::`-qualified variant names (`Shape::Circle`, `lib::Ping`) — never `.` (`Shape.Circle` is a value
+expression, not an `is` pattern).
 
 ---
 
@@ -595,7 +601,7 @@ doubled  = map(nums, double);             // named function ref — bare name, n
 positive = filter(nums, |x| { x > 0 });  // inferred lambda
 total    = reduce(nums, 0, |a, b| { a + b });
 
-// Method form on vectors
+// Method form on vectors, keyed collections (hash/sorted/index/trie/spatial), and generators
 doubled  = nums.map(|x| { x * 2 });
 evens    = nums.filter(|x| { x % 2 == 0 });
 

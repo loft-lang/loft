@@ -128,7 +128,8 @@ Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    operator to_text(self: T) -&gt; text
+Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+             `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
 <p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>; every built-in ordered type has one, so <code>self.cents.compare(other.cents)</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
@@ -173,18 +174,35 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
   <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
 }
+interface <span class="en">Detailed</span>: <span class="en">Summarizable</span> {
+  <span class="kw">type</span> <span class="en">Tag</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>
+  <span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Tag</span>
+}
 <span class="kw">struct</span> <span class="en">Note</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="bi"><a href="stdlib-text.html">len</a></span>(self.body) }
 <span class="kw">struct</span> <span class="en">Headline</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
 <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"=== {self.body} ==="</span> }
 <span class="kw">fn</span> render_summary&lt;<span class="en">T</span>: <span class="en">Summarizable</span>&gt;(item: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { item.<span class="fn-call">summary</span>() }
+<span class="kw">fn</span> check_tag&lt;<span class="en">T</span>: <span class="en">Detailed</span>&gt;(item: <span class="en">T</span>, expected: <span class="en">T</span>.<span class="en">Tag</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  <span class="st">"{item.summary()}:{expected}"</span>
+}
+<span class="kw">fn</span> json_line&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{x:j}"</span> }
+<span class="kw">fn</span> field_names&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  out = <span class="st">"{type_of(x).name}:"</span>;
+  <span class="kw">for</span> f <span class="kw">in</span> x#fields { out += <span class="st">"{f.name},"</span>; }
+  out
+}
 <span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
   note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
   head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(note) == <span class="st">"[buy milk]"</span>, <span class="st">"inherited default"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(head) == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete override"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(note.<span class="fn-call">summary</span>() == <span class="st">"[buy milk]"</span> &amp;&amp; head.<span class="fn-call">summary</span>() == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete call"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">check_tag</span>(note, <span class="nm">8</span>) == <span class="st">"[buy milk]:8"</span>, <span class="st">"sub-interface + T.Tag parameter"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">json_line</span>(note) == <span class="st">"{{\"</span>body\<span class="st">":\"</span>buy milk\<span class="st">"}}"</span>, <span class="st">"structural + :j Printable"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">field_names</span>(note) == <span class="st">"Note:body,"</span>, <span class="st">"type_of + #fields inside &lt;T&gt;"</span>);
 }</code></pre>
 <h2 id="generic-structs">Generic structs</h2>
 <p>A struct may declare type variables: <code>struct Box&lt;T&gt; { v: T }</code>.  <code>Box&lt;integer&gt;</code> names an INSTANCE — an ordinary struct whose <code>v</code> is an <code>integer</code>, laid out as a hand-written <code>struct BoxInteger { v: integer }</code> would be.  A literal builds the instance its annotation names, or else the one its field values bind: <code>Box { v: 1 }</code> is a <code>Box&lt;integer&gt;</code>, as <code>identity(1)</code> makes T an integer.  A literal with nothing to bind a variable from (<code>Box {}</code>, <code>Box { v: [] }</code> for a <code>vector&lt;T&gt;</code> field) is refused, naming the variable; give the binding its type.</p>
@@ -389,7 +407,8 @@ fn test_combined_bounds() {
 //   Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
 //                operator negate(self: T) -&gt; T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -&gt; integer
-//   Printable    operator to_text(self: T) -&gt; text
+//   Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+//                `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
 //   Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 //
 // `compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has
@@ -447,18 +466,35 @@ interface Summarizable {
   fn title(self: Self) -&gt; text
   fn summary(self: Self) -&gt; text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -&gt; Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -&gt; text { self.body }
+fn tag(self: Note) -&gt; integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -&gt; text { self.body }
 fn summary(self: Headline) -&gt; text { "=== {self.body} ===" }
 fn render_summary&lt;T: Summarizable&gt;(item: T) -&gt; text { item.summary() }
+fn check_tag&lt;T: Detailed&gt;(item: T, expected: T.Tag) -&gt; text {
+  "{item.summary()}:{expected}"
+}
+fn json_line&lt;T: Printable&gt;(x: T) -&gt; text { "{x:j}" }
+fn field_names&lt;T&gt;(x: T) -&gt; text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" &amp;&amp; head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside &lt;T&gt;");
 }
 // ## Generic structs
 // A struct may declare type variables: `struct Box&lt;T&gt; { v: T }`.  `Box&lt;integer&gt;`

@@ -127,19 +127,23 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
   (E-Index)  ⟨e[i], σ⟩ and ⟨e[a..b], σ⟩ over a text
                               reduce e first, then the index or the bounds left to right,
                               each once (E-Left); then read the character or the slice.
-  (E-Is)     ⟨e is [not] V₁ [{ f̄ }] | … | Vₖ [{ f̄ }], σ⟩
+  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄ }] | … | [Qual::]Vₖ [{ f̄ }], σ⟩
                               reduce e once; the answer is whether its variant is in {V₁ … Vₖ}
-                              (inverted under contextual `not`).  Every arm in a capturing `|`
-                              alternation binds the same field set `{ f̄ }` with compatible types:
-                              in `then` for `if e is …`, in `else` for `if e is not … { … } else
-                              { … }`, and in the remainder of the enclosing block when `if e is
-                              not … { S }` has no `else` and `S` diverges (types.md (N-Guard)).
+                              (inverted under contextual `not`; `Qual::` may name the declaring
+                              library or enum).  Every arm in a capturing `|` alternation binds the
+                              same field set `{ f̄ }` with compatible types (including out-of-line
+                              recursive children, binding.md (B-OutOfLine), and closures capturing a
+                              narrowed binding, closures.md (L-CapOwn)): in `then` for `if e is …`,
+                              in `else` for `if e is not … { … } else { … }`, and in the remainder
+                              of the enclosing block when `if e is not … { S }` has no `else` and
+                              `S` diverges (types.md (N-Guard)).
   (E-Record) ⟨T { f₁: e₁, …, fₙ: eₙ [, ..base] }, σ⟩
                               a bare identifier field `fᵢ` with no `:` desugars to `fᵢ: fᵢ` in a
-                              named struct, generic-struct or enum-variant literal or update (not
-                              in an anonymous `{ … }`); reduce e₁ … eₙ (after `..base` when
-                              present) in the order they are WRITTEN, each once, then build the
-                              record; a field left out without `..base` takes its declared default.
+                              named struct, generic-struct (interfaces.md (G-Type)), or enum-variant
+                              literal or update (not in an anonymous `{ … }`); reduce e₁ … eₙ (after
+                              `..base` when present, binding.md (B-Copy), ownership.md (O-Move)) in
+                              the order they are WRITTEN, each once, then build the record; a field
+                              left out without `..base` takes its declared default.
 ```
 
 **In words.** However an operand is spelled, it runs once.  That is what a reader assumes of

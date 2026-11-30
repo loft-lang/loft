@@ -146,7 +146,8 @@ fn test_combined_bounds() {
 //   Numeric      operator times(self: T, other: T) -> T           (`*`)
 //                operator negate(self: T) -> T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -> integer
-//   Printable    operator to_text(self: T) -> text
+//   Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+//                `operator to_text(self: T) -> text` overrides default `"{x}"`
 //   Walkable     fn children(self: T) -> vector<T>
 //
 // `compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has
@@ -204,18 +205,35 @@ interface Summarizable {
   fn title(self: Self) -> text
   fn summary(self: Self) -> text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -> text { self.body }
+fn tag(self: Note) -> integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn check_tag<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}"
+}
+fn json_line<T: Printable>(x: T) -> text { "{x:j}" }
+fn field_names<T>(x: T) -> text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside <T>");
 }
 // ## Generic structs
 // A struct may declare type variables: `struct Box<T> { v: T }`.  `Box<integer>`

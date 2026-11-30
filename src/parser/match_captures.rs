@@ -1166,7 +1166,7 @@ impl Parser {
         self.vars.defined(nr);
     }
 
-    /// `@FR-E-Is` × `@FR-N-Guard` — `expr is [not] V₁ [{ f̄₁ }] | V₂ [{ f̄₂ }] | …`.
+    /// `@FR-E-Is` × `@FR-N-Guard` — `expr is [not] [Qual::]V₁ [{ f̄₁ }] | [Qual::]V₂ [{ f̄₂ }] | …`.
     pub(crate) fn parse_is_variant(
         &mut self,
         code: &mut Value,
@@ -1179,7 +1179,10 @@ impl Parser {
             return Type::Boolean;
         };
         let mut arms: Vec<IsVariantArm> = Vec::new();
-        let mut cur_name = first_variant.to_string();
+        let Some(mut cur_name) = self.resolve_is_variant_ref(first_variant, e_nr) else {
+            self.skip_remaining_is_arms();
+            return Type::Boolean;
+        };
         loop {
             let Some(arm) = self.parse_is_arm(e_nr, is_struct, &cur_name) else {
                 return Type::Boolean;
@@ -1188,7 +1191,7 @@ impl Parser {
             if !self.lexer.has_token("|") {
                 break;
             }
-            let Some(next_name) = self.lexer.has_identifier() else {
+            let Some(next_ident) = self.lexer.has_identifier() else {
                 if !self.first_pass {
                     diagnostic!(
                         self.lexer,
@@ -1197,6 +1200,10 @@ impl Parser {
                     );
                 }
                 break;
+            };
+            let Some(next_name) = self.resolve_is_variant_ref(&next_ident, e_nr) else {
+                self.skip_remaining_is_arms();
+                return Type::Boolean;
             };
             cur_name = next_name;
         }
@@ -1265,9 +1272,8 @@ impl Parser {
                         "'is' requires an enum type, got {}",
                         raw_subject.source_name(&self.data)
                     );
-                    while self.lexer.has_token("|") {
-                        let _ = self.lexer.has_identifier();
-                    }
+                    self.skip_is_qualifier_tail();
+                    self.skip_remaining_is_arms();
                 } else if matches!(base_subject, Type::Unknown(_)) {
                     self.forward_is_captures(negated);
                 }
@@ -1276,9 +1282,101 @@ impl Parser {
         }
     }
 
+    fn resolve_is_variant_ref(&mut self, first_ident: &str, e_nr: u32) -> Option<String> {
+        if self.lexer.has_token("::") {
+            let Some(vname) = self.lexer.has_identifier() else {
+                if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
+                }
+                return None;
+            };
+            let mut source = self.data.get_source(first_ident);
+            if source == u16::MAX && self.own_lib.as_deref() == Some(first_ident) {
+                source = self.data.source;
+            }
+            if source != u16::MAX {
+                if !self.first_pass
+                    && source != self.data.source
+                    && let Some(msg) = self.data.qualified_refusal(
+                        source,
+                        first_ident,
+                        &vname,
+                        &self.lexer.pos().file,
+                    )
+                {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
+                if !self.first_pass && e_nr != u32::MAX && self.data.def(e_nr).source != source {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "'{first_ident}::{vname}' is not a variant of {}",
+                        self.data.def(e_nr).name()
+                    );
+                    let _ = self.scan_forward_capture_names(true);
+                    return None;
+                }
+            } else if !self.first_pass && e_nr != u32::MAX {
+                let enum_name = self.data.def(e_nr).name().to_string();
+                let base_enum = enum_name.split('<').next().unwrap_or(&enum_name);
+                if first_ident != enum_name && first_ident != base_enum {
+                    if self.data.def_nr(first_ident) == u32::MAX {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Unknown library or enum '{first_ident}'"
+                        );
+                    } else {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{first_ident}::{vname}' is not a variant of {enum_name}"
+                        );
+                    }
+                    let _ = self.scan_forward_capture_names(true);
+                    return None;
+                }
+            }
+            Some(vname)
+        } else if self.lexer.has_token(".") {
+            let Some(vname) = self.lexer.has_identifier() else {
+                if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "expect variant name after '.'");
+                }
+                return None;
+            };
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "qualify a variant in `is` with `::` (`{first_ident}::{vname}`), or write bare `{vname}`"
+                );
+            }
+            Some(vname)
+        } else {
+            Some(first_ident.to_string())
+        }
+    }
+
+    fn skip_is_qualifier_tail(&mut self) {
+        if self.lexer.has_token("::") || self.lexer.has_token(".") {
+            let _ = self.lexer.has_identifier();
+        }
+    }
+
+    fn skip_remaining_is_arms(&mut self) {
+        while self.lexer.has_token("|") {
+            if self.lexer.has_identifier().is_some() {
+                self.skip_is_qualifier_tail();
+                let _ = self.scan_forward_capture_names(true);
+            }
+        }
+    }
+
     fn forward_is_captures(&mut self, negated: bool) {
         let mut minted = false;
         loop {
+            self.skip_is_qualifier_tail();
             if let Some(binds) = self.scan_forward_capture_names(true)
                 && !minted
             {
@@ -1358,9 +1456,7 @@ impl Parser {
                     self.data.def(e_nr).name()
                 );
             }
-            while self.lexer.has_token("|") {
-                let _ = self.lexer.has_identifier();
-            }
+            self.skip_remaining_is_arms();
             return None;
         }
         let disc = self.variant_disc(e_nr, is_struct, variant_def_nr, vname);

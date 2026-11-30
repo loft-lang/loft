@@ -13,7 +13,7 @@ fn test_the_higher_order_forms() {
   positive = filter(nums, |x| { x > 0 });  // inferred lambda
   total    = reduce(nums, 0, |a, b| { a + b });
 
-  // Method form on vectors
+  // Method form on vectors, keyed collections (hash/sorted/index/trie/spatial), and generators
   doubled  = nums.map(|x| { x * 2 });
   evens    = nums.filter(|x| { x % 2 == 0 });
 
