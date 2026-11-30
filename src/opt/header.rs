@@ -203,7 +203,14 @@ pub(crate) fn indexed_vectors(body: &Block, data: &Data, def_nr: u32) -> Vec<(Pa
                 // lowers to a clear and an append, which the gate refuses.
                 let vector_typed =
                     !path.1.is_empty() || matches!(vars.tp(path.0).peel_link(), Type::Vector(_, _));
-                if vector_typed && !found.iter().any(|(p, _)| *p == path) {
+                if !vector_typed {
+                    crate::rewrite_census::declined_in(
+                        "R-Header",
+                        data.def(def_nr).name(),
+                        &format!("{}:{}", body.scope, vars.name(path.0)),
+                        "the indexed variable does not type as a vector",
+                    );
+                } else if !found.iter().any(|(p, _)| *p == path) {
                     found.push((path, args[0].clone()));
                 }
             }

@@ -66,6 +66,7 @@ REPORTED = {
     "R-Header/scalars": ("the scalar hoists of a loop", "declines only"),
     "R-Range": ("an integer operator emitted plain because its result provably fits", "complete"),
     "R-RecPtr": ("a held record address for a view", "complete"),
+    "R-RecPtr/held": ("a bound view's address taken off its held vector", "complete"),
     "R-ValueRecord": ("a record type kept as a value", "partial"),
     "R-Wrapper": ("a call of a wrapper answered by its inner call", "partial"),
     "R-SliceArg/range": ("a slice handed as a range of its source", "partial"),

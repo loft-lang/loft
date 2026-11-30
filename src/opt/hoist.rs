@@ -1877,6 +1877,34 @@ pub fn record_view_ptr(
     // it were dropped, a library's `mk()` answering a record of zeros (loft's own 47 golden
     // and the #672 parity test).
     if matches!(rhs.unspan(), Value::Null) {
+        // Counted only where the null bind is the one blocker — the remainder passes the
+        // verdict, asked through its silent form so it logs nothing of its own: most null
+        // binds are a buffer's or a database holder's pre-init with no fusable use after,
+        // which is no site of this rule.
+        if crate::rewrite_census::declines_wanted()
+            && view_extent_verdict_inner(
+                &stmts[at + 1..],
+                *r,
+                data,
+                stores,
+                def_nr,
+                fx,
+                allow_in_place,
+                twin_params,
+                facts,
+                owned,
+                None,
+                extra_use,
+            )
+            .is_ok()
+        {
+            crate::rewrite_census::declined_in(
+                "R-RecPtr",
+                data.def(def_nr).name(),
+                vars.name(*r),
+                "the view is bound null and the rest would admit it",
+            );
+        }
         return Err("bound null");
     }
     view_extent_verdict(

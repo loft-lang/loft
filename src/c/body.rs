@@ -4496,6 +4496,9 @@ impl<'a> FnWriter<'a> {
     /// discharge's minted default); the address is the same either way, `LOFT_VERIFY` checks.
     fn record_ptr_line(&mut self, op: &Value, r: u16, pa: &str, rec: &str, ind: usize) {
         let Some((held, size, idx, ncc, raw)) = self.held_element_bind(op) else {
+            if let Some(why) = self.held_element_miss(op) {
+                crate::rewrite_census::declined("R-RecPtr/held", self.vars.name(r), why);
+            }
             self.line(ind, &format!("{pa} = loft_rec_ptr(cx, {rec});"));
             return;
         };
@@ -4622,6 +4625,46 @@ impl<'a> FnWriter<'a> {
             && matches!(args[0].unspan(), Value::Var(v) if v == ncc));
         let answers_ncc = matches!(Self::arm_value(hit).unspan(), Value::Var(v) if v == ncc);
         (tests_ncc && answers_ncc).then(|| (header, size, idx, Some(self.var(*ncc)), raw))
+    }
+
+    /// Why [`Self::held_element_bind`] answered `None` for a bind that reads a vector element
+    /// (`OpGetVector[Nullable]`) somewhere in its value — the census's reason, the first of
+    /// its tests that fails: the vector is not held for the loop, the index is neither a
+    /// variable nor a counter, or the element read stands in a bind the clause has no shape
+    /// for (a `!` discharge was one until the clause learnt it).  `None` when the bind reads
+    /// no element — that is not the clause's pattern — or the census is off.
+    fn held_element_miss(&self, op: &Value) -> Option<&'static str> {
+        if !crate::rewrite_census::declines_wanted()
+            || crate::env_once!(std::env::var("LOFT_NO_RECPTR_HELD").is_ok_and(|v| v != "0"))
+        {
+            return None;
+        }
+        let Value::Set(_, value) = op.unspan() else {
+            return None;
+        };
+        let data = self.cx.data;
+        let mut read: Option<&[Value]> = None;
+        value.any_node(&mut |n| {
+            if let Value::Call(d, args) = n
+                && args.len() == 3
+                && (*d as usize) < data.definitions.len()
+                && matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable")
+            {
+                read = Some(args);
+                return true;
+            }
+            false
+        });
+        let args = read?;
+        let Some(header) = self.held_vector(&args[0]) else {
+            return Some("the element's vector is not held for the loop");
+        };
+        if !matches!(args[2].unspan(), Value::Var(_))
+            && self.counter_index(&args[2], &header).is_none()
+        {
+            return Some("the index is neither a variable nor a counter");
+        }
+        Some("the element read stands in a bind the clause has no shape for")
     }
 
     /// The `!` discharge's halting statement for `ncr`: `if !ncr { panic(…) } else { null }`
