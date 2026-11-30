@@ -428,6 +428,34 @@ each failing on 5e6c8404b0:
   `iteration/I-Cursor/every-source-…` (2), failing on 5e6c8404b0.
 - Open: L3 peek and with it a cursor's `#last`; `#last` and cursors on a keyed collection (L6d).
 
+## L3 — `peek(c)` and a cursor's `#last`: the design (2026-12-01)
+
+**Invariant: a peeked item stays IN the cursor.**  Every holder shares one cursor, so the item
+`peek(c)` looks at is the one the next step gives — whoever steps — and it is given once.
+`peek` looks; the step takes.
+
+- **A one-item stash per generator**, beside its frame on each runtime.  `peek(c)`: the stashed
+  item if there is one; else step the generator once and stash what it gave — the end too, as a
+  stashed end.  Every step (a `for`, `next`, any holder): a stashed item is taken without
+  resuming the generator, and the stash empties.
+- **`c#last`** is `peek(c) == null`, read where it is asked; in a loop over `c`, `x#last` is
+  `c#last`.  The type may keep `#last` only where the cursor is made (`(I-Keep)`), as `#count`.
+- **`#count` counts the take**, not the look.
+- **Ownership:** the item `peek` answers is a VIEW of the stashed one — its holder releases
+  nothing; the step that takes it hands it over as any step does.
+
+Failure paths the cells hold:
+1. an item freed twice — once as peek's answer, once taken (text on the C backend, a record a
+   generator built);
+2. a view gone stale — no resume may run between the look and the take (each runtime keeps a
+   yielded text alive until the next resume, so the stash holds back exactly that resume);
+3. a cursor released with an item stashed — the stash's item is released with it;
+4. the end stashed — `peek` answers null, the next step answers null and the cursor is
+   exhausted;
+5. a hosted generator (a compiled library's, stepped by the interpreter) — the stash lives in
+   the interpreter's table keyed by handle, as the count does;
+6. `#count` and `#break` through a peek.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no
