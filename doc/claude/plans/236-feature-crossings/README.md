@@ -11,7 +11,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 | Stage | Status |
 |---|---|
-| P0 — Does the method find what the standing walks miss? | ⬜ not started |
+| P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
 | P1 — The inventory: families, their rules, their idioms | ⬜ not started |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ not started |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
@@ -62,6 +62,13 @@ STABILITY_METHOD.md that the pass finds what the other two miss is wrong, and is
 before P2.  The table also orders P2–P12: the set that found the most is crossed first in
 every pass.
 
+**Result** ([p0-premise.md](p0-premise.md)): the premise holds.  The slot matrix reached none
+of the 30 defects (6 more need only rows).  The walk's queue held 6 of the 30 rule pairs and
+had built none.  28 of the 30 were reached by crossing the feature with a neighbour, 3 by a
+configuration and 1 by an outside idiom, so each pass builds its neighbour cells first.  A
+new rule is invisible to the walk until its formal text names its neighbours, so each pass
+also writes the compositions it verified into the formal text.
+
 ## P1 — the inventory (XS)
 
 Confirm the families below against the CHANGELOG `New` sections of 2026-11 and 2026-12 and
@@ -70,6 +77,16 @@ the feature catalogue (`@F` issues closed in those cycles).  For each family, re
 LUA_BAR.md that touch it.  The surface @PLN231 already crossed is left out: `-> &T`, `par`
 context arguments, default interface bodies, the general combinators, and the W6 generics
 lifts (crossed by @PLN231 W8a).
+
+P0 left three debts that P1 records and the first pass clears:
+
+- @PLN231's passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
+  pair in [p0-premise.md](p0-premise.md)'s table, with the graduated cell as its guard.
+- The walk's queue still holds six uncrossed `@FR-B-RefType-Return` pairs: B-Ref-Alias,
+  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.
+- The slot matrix's six `fits-rows` defects become rows (a generator source filler, a `&` link
+  parameter, tuple and struct accumulators, a self-reading destination, a lambda filler), each
+  checked to fail on a build with the defect (`make falsify`).
 
 ## The families, in risk order
 
