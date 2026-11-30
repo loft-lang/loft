@@ -881,9 +881,19 @@ fn view_bind(cx: &Cx, vars: &Function, borrowed: &[bool], x: &Value) -> bool {
         // bytes with no temporary between.  A substring of any other expression is left out:
         // the C may copy its source into a statement temporary first, which a view would
         // outlive (three corpus programs did).
+        // Its bounds must be plain integer arithmetic too: a bound that calls a function or
+        // reads a text (`len(marker)`) can queue a statement temporary of its own.
         Value::Call(d, args) if cx.data.def(*d).name() == "OpGetTextSub" => {
             matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
                 && view_bind(cx, vars, borrowed, &args[0])
+                && args[1..].iter().all(|b| {
+                    !b.any_node(&mut |n| {
+                        matches!(n, Value::Call(g, _) if {
+                            let name = cx.data.def(*g).name();
+                            !name.starts_with("Op") || name.contains("Text")
+                        })
+                    })
+                })
         }
         Value::Call(d, _) => cx.data.def(*d).name() == "OpGetText",
         _ => false,
