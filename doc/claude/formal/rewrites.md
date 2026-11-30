@@ -762,7 +762,9 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  of four cells fail when every argument is trusted, or when the
                  fixpoint never drops a parameter).
   (R-Header)     in a loop body that writes no store, a vector reached by a PURE
-                 PATH P — a variable, or const-offset fields over one — has one
+                 PATH P — a variable (a `&` parameter included: the link moves
+                 neither the record nor the length), or const-offset fields over
+                 one — has one
                  header (store, record, length) for the whole loop: the emitter
                  derives it once before the loop, and every element read, element
                  write and len(P) in the body uses it (R-State).  THE ROOM: the header

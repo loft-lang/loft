@@ -326,10 +326,15 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
   remove-then-insert (18 %), the table path (19 %), the digest (16 %).  `table-handle.md`
   prices the table path.
 
+## Built
+
+| lever | measured | guard |
+|---|---|---|
+| `(R-Header)` admits a `&vector` parameter: `indexed_vectors` tests `peel_link()` | `field_digest` 116.7 M → 33.5 M instructions per op, **−71.3 %**, hash `4fba3baf` unchanged; not yet timed | `loft-suite` `rules/rewrites/R-Header/a-link-parameter-is-read-through-one-header.loft` |
+
 ## Order
 
-1. `(R-Header)` for `&vector` parameters — the largest price, a one-call change, and a
-   class the census cannot see.  Time it with `ab.py` first.
+1. Time `(R-Header)`'s `&vector` admission with `ab.py` on gcc and clang.
 2. `loft_vector_sum_int` rewritten (v4 or v5), timed on gcc and clang.
 3. `(R-RecPtr)`'s held-element clause for the `!` discharge (`parts_fill` −20 %).
 4. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
