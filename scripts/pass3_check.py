@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Validate pass 2 against a forced pass 3 (@PLN233, `@FR-O-Borrow-Final`).
+
+Pass 2 has every fact a program needs, so anything a further parse changes is a defect of pass 2.
+For each program this runs `loft introspect` with `LOFT_PASS2_REPEAT=always` (one pass 3 on every
+program), `LOFT_STATE_TRACE=1` and `LOFT_RETURN_DRIFT=1`, and compares:
+
+  - each function's END STATE (`fn-end`: its return and every variable's type and dependencies)
+    between pass 2 and pass 3, for the functions both passes lowered — a definition pass 2 first
+    creates (a generic instance) is lowered once and is not compared;
+  - the DIAGNOSTICS pass 3 adds or drops (`return-drift diag`);
+  - the return PROTOCOLS pass 3 changes (`return-drift pass3`).
+
+    scripts/pass3_check.py [--loft LOFT] [--jobs N] [FILE …]   # the corpus when no FILE
+    scripts/pass3_check.py --list                              # each finding, not only counts
+
+Every process is capped (`ulimit -v`, 120 s).  The instrument's positive control: 2660b with
+`LOFT_NO_UNSETTLED_COPY=1` must show `probe`'s `recv` typed differently (plans/233 § Pass 3).
+"""
+
+import collections
+import concurrent.futures as cf
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def corpus():
+    r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "corpus_files.sh")], cwd=ROOT,
+                       capture_output=True, text=True, check=False)
+    return [line for line in r.stdout.splitlines() if line.strip()]
+
+
+def end_states(lines):
+    """Each function's `fn-end` lines, in order."""
+    out = collections.OrderedDict()
+    for line in lines:
+        p = line.split(" ", 5)
+        if len(p) > 4 and p[3] == "fn-end":
+            out.setdefault(p[4], []).append(p[5] if len(p) > 5 else "")
+    return out
+
+
+def check(loft, path):
+    full = os.path.join(ROOT, path)
+    env = dict(os.environ, LOFT_PASS2_REPEAT="always", LOFT_STATE_TRACE="1",
+               LOFT_RETURN_DRIFT="1", LOFT_NO_CACHE="1")
+    cmd = f"ulimit -v 4000000; exec timeout 120 {loft} introspect {os.path.basename(full)!r}"
+    try:
+        r = subprocess.run(["bash", "-c", cmd], cwd=os.path.dirname(full), env=env,
+                           capture_output=True, text=True, errors="replace", timeout=180,
+                           check=False)
+    except subprocess.TimeoutExpired:
+        return path, None
+    p2, p3, diags, protos, begun = [], [], [], [], False
+    for line in r.stderr.splitlines():
+        if line == "state pass3-begin":
+            begun = True
+        elif line.startswith("state 2 "):
+            (p3 if begun else p2).append(line)
+        elif line.startswith("return-drift\tdiag\t"):
+            diags.append(line.split("\t", 2)[2])
+        elif line.startswith("return-drift\tpass3\t"):
+            protos.append(line.split("\t", 2)[2])
+    if not begun:
+        return path, None
+    a, b = end_states(p2), end_states(p3)
+    states = []
+    for fn, lines in a.items():
+        if fn in b and lines != b[fn]:
+            gone = [x for x in lines if x not in b[fn]][:2]
+            came = [x for x in b[fn] if x not in lines][:2]
+            states.append(f"{fn}: {' '.join(gone)} => {' '.join(came)}")
+    return path, (states, diags, protos)
+
+
+def main():
+    args = sys.argv[1:]
+    loft = os.path.join(ROOT, "target", "debug", "loft")
+    jobs = 4
+    files = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--loft":
+            loft = os.path.abspath(args[i + 1])
+            i += 2
+        elif args[i] == "--jobs":
+            jobs = int(args[i + 1])
+            i += 2
+        elif args[i].startswith("--"):
+            i += 1
+        else:
+            files.append(os.path.relpath(os.path.abspath(args[i]), ROOT))
+            i += 1
+    files = files or corpus()
+    counts = collections.Counter()
+    found = []
+    with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for path, res in pool.map(lambda p: check(loft, p), files):
+            if res is None:
+                counts["not reached"] += 1
+                continue
+            states, diags, protos = res
+            counts["checked"] += 1
+            for kind, items in (("end state", states), ("diagnostics", diags),
+                                ("protocols", protos)):
+                if items:
+                    counts[kind] += 1
+                    found.extend((path, kind, x) for x in items)
+    print(f"pass 3 forced on {counts['checked']} program(s) ({counts['not reached']} stop "
+          f"before it); it changed: end states in {counts['end state']}, diagnostics in "
+          f"{counts['diagnostics']}, return protocols in {counts['protocols']}")
+    if "--list" in args:
+        for path, kind, item in found:
+            print(f"  {path}\t{kind}\t{item[:300]}")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
