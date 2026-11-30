@@ -695,6 +695,15 @@ says *nobody wants it* only when all three hold:
 3. it was never written and removed later — `git log -G '<form>'` over the consumers and
    the libraries.
 
+**The claims about the feature are crossed too.**  The feature catalogue and the user docs
+say what the feature does, what it works with and what it cannot do, and only the first example
+of a catalogue issue runs as a test.  A pass reads every claim about its feature — the `@F`
+issue, the `LOFT_*.md` page, `STDLIB.md`, `CAVEATS.md`, the `loft-write` skill, the comparison
+pages and the bars — runs each as a probe with its expected answer written first, and fixes
+every one that is stale, wrong or missing in the same pass (a catalogue issue on GitHub, then
+`make features-fetch && make features-gen`).  A doc that contradicts the measured behaviour
+teaches users and agents the wrong program, which costs as much as the defect it hides.
+
 **Every "cannot" is a test that fails when it stops being true.**  A sentence in a doc that
 says loft cannot do something (a comparison page, `LOFT.md`, `STDLIB.md`, `CAVEATS.md`)
 cites an `@EXPECT_ERROR` cell that turns red the day the restriction is lifted.  Without
