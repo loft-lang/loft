@@ -226,7 +226,8 @@ unmatched_binaries() {
 # edits, untracked files included).  `changed_filter [ref]` maps them to a nextest
 # filterset: a path under a subject's pattern selects that subject's binaries, an edited
 # `tests/<name>.rs` selects its own binary, an edited corpus file selects the three corpus
-# runners.  It REFUSES (exit 1, reason on stderr) when the diff touches something every
+# runners.  An empty diff answers exit 2: there is nothing to select.  It REFUSES (exit 1,
+# reason on stderr) when the diff touches something every
 # binary depends on — the shared test harness, Cargo.toml, build.rs, loft-ffi — because
 # the honest selection is then the curated run, not a guess.  This is the ITERATION
 # loop's selection; `make ci` still runs everything, it only runs these first.
@@ -248,7 +249,7 @@ changed_paths() {
 changed_filter() {
   local ref="${1:-HEAD}" paths p n b pat
   paths=$(changed_paths "$ref")
-  [[ -n "$paths" ]] || { echo "changed: nothing differs from $ref" >&2; return 1; }
+  [[ -n "$paths" ]] || { echo "changed: nothing differs from $ref" >&2; return 2; }
   # Space-delimited membership strings, not `declare -A`.  This function is the one place the
   # associative form outlived the bash-3.2 fix above, so `--changed` still died on a Mac with
   # `seen: bad array subscript` long after `--subject` was portable there.  Same reason, same
