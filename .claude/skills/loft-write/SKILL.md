@@ -289,7 +289,7 @@ out of line, copied on write, released by `t.left = null`, compared and rendered
 value (@C159).  Never write a one-element `vector<T>` or a `reference<T>` to break the cycle:
 `reference<T>` is for ONE node shared by two places.  A struct field on the cycle must be `T?`
 unless a nullable hop or an enum variant ends it.  Building a list by prepending
-(`h = List { v: i, next: h }`) copies the whole list each time; write into the tail instead.
+(`h = List { v: i, next: h }`) moves the old list into the new node; it does not copy it.
 
 ---
 
@@ -688,7 +688,7 @@ width (`f += (n as i32)`).
   blocks and store lifetimes.  A field named `key` is NOT the cause; that works.
 - **The lost-write lint misses copies whose elements are also read.**  It warns on `w = v`
   followed by an unread `w[i] = …`, and `len(w)` does not count as a read, so `if i < len(w)`
-  still warns; reading an element of `w` before or after the write silences it.  Treat the
+  still warns; reading an element of `w` AFTER the write silences it (a read before it does not).  Treat the
   lint as a backstop: bind `w = &v` whenever you mean to write through (§ Copy or view).
 
 ---

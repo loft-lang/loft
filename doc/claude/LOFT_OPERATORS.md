@@ -178,9 +178,10 @@ fn greet(name: text?) -> text {
 ```
 
 The test must be about one name (`v != null`, `if v`, or `v == null` on its failing side), and the
-proof lasts until the block ends or the name is assigned again.  The same tests also prove an
-index in bounds (`assert(i < len(v))` before `v[i]`), a divisor non-zero and a square root's
-operand non-negative.
+proof lasts until the block ends or the name is assigned again.  The same tests also prove a divisor
+non-zero, a square root's operand non-negative, and an index in bounds by contract
+(`assert(i < len(v))` before `v[i]`): a NEGATIVE index past the front still reads null
+(`(N-Index)`), so test `i >= 0` too when `i` can be negative.
 
 ## The `x?` operator (default-fallback) — @PLN116
 
@@ -245,7 +246,8 @@ Rule: `@FR-E-Asgn-Discharge`, [formal/operational.md](formal/operational.md).
 **`e!` takes no default:** the value when present, a halt when absent, its message quoting
 the operand (@C160, `(N-Present)`). For a read an invariant guarantees — a table entry by its
 own index — where any default would hide a corrupt input. Written against the operand (`x!`;
-`!x` with a space is a negation), and it reaches a reference or a bare enum, which `?` cannot:
+`!x` with a space is a negation), and it reaches a record whose bare-enum field has no default
+and a `&T` reference, which `?` cannot:
 
 <!-- from tests/reference/null-operators.loft -->
 ```loft

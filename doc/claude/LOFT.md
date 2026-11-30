@@ -255,7 +255,8 @@ board.by_name["bob"].points += 1 else { missed += 1 };
 The same block runs when a narrow slot cannot hold the value (above) and when the store is
 locked (`#lock`), and never when the write landed — a stored `null` landed.  The block may
 `break`, `continue` or `return` like any other.  A dropped write with no `else` logs one
-warning line (`index_out_of_bounds` for an index, `write_dropped` for a key or a null view)
+warning line (`index_out_of_bounds` for an index, `write_dropped` for a key or a null view,
+`range_defaulted` for a narrow slot)
 and the program goes on; with an `else`, the block is the whole answer and nothing is
 logged.  A store is never a condition: `if v[1] = 2` is refused — write `==`, or put the
 store on its own line.
@@ -500,8 +501,9 @@ enum Expr {
 ```
 
 A child behaves as an inline field ([formal/binding.md](formal/binding.md) `(B-OutOfLine)`):
-a read is a view, a write copies, a null write releases the subtree, and `==`, `{t}`, `:j`
-and `Tree.parse` treat it as a nested value.  For one node in two places, use a **link**,
+a read is a view, a write copies, a write into a present child replaces it in place (so a
+view `l = t.left` reads the new child), a null write releases the subtree, and `==`, `{t}`,
+`:j` and `Tree.parse` treat it as a nested value.  For one node in two places, use a **link**,
 `reference<T>`, which shares:
 
 <!-- from tests/reference/recursive-types.loft -->
@@ -515,6 +517,14 @@ t.left = null;              // the old subtree is released
 A struct whose recursion runs through non-null fields only has no finite value, and is
 refused with `` `Bad.next: Bad` makes every Bad contain another Bad — make it `Bad?` ``
 (`(T-Recursive)`).  A cycle through a tuple member stays refused: write `reference<T>` there.
+
+Building and walking such values moves rather than copies: `l = Cons { v, next: l }` moves the
+old list into the new node, and `slot = slot.right` through a field link moves the surviving
+subtree into the field.  To write a field through a cursor, link it — `cur = &t.left`, or a
+`&Tree?` parameter that takes a field (`take_min(t.right)`); handing a field to a `&`
+parameter counts as a write that may be null, so a view into it taken before the call is copied
+out (`advice[view-copied]`).  [LOFT_DECLARATIONS.md § References](LOFT_DECLARATIONS.md) has the
+link rules.
 
 ---
 

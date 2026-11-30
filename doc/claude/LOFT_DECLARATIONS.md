@@ -160,6 +160,12 @@ b = 4         // writes a  →  a == 4
 a = 9         // b sees a's value  →  b == 9
 ```
 
+`b = &c` on a link RE-POINTS it to `c` and leaves the old source untouched; a plain `b = v` still
+writes through (`(B-Ref-Repoint)`).  A link can name a field that holds a child of the same type:
+`slot = &slot.left` steps down a tree, `slot = slot.right` writes the field (unlinking the node),
+and a `&Tree?` parameter takes a field directly (`take_min(t.right)`).  Inside a loop, a walk
+written without the `&` writes the field it stands on, and loft warns (`walk-or-write`).
+
 The KEYED collections are not an exception. A `&` alias to a `hash` / `sorted` / `index` /
 `trie` / `spatial` (`a = &h; a += [rec]`) is a live link, so the append lands in `h` and both
 names read the same length; a `&` keyed PARAMETER appends through to the caller's collection
