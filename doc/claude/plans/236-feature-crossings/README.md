@@ -245,9 +245,44 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C6 | P5 | **Rule conflict — the owner's call.**  Does `x as text` mean `x.to_text()`?  `formal/operators.md` `(Op-Conv)` and `formal/interfaces.md` `(G-Sat-Print)` say yes; @F5 and @F124 say it is refused (*"write `"{x}"`"*), and both backends refuse it, in a generic too.  Either the rules win and the cast is built, or the refusal is a decision and the three formal sentences change | P1c: `docs-check/a2/p03a`, `p03b`; a generic `show<T>(x: T) -> text { x as text }` | **settled** (owner, 2026-11-30): `x as text` is the canonical shorthand for `"{x}"`.  Built as one lowering with the format hole (`Parser::format_as_text`, IR byte-identical); the nullness refusal skips it (a formatted text is never null).  Follow-up question from the owner: is `to_text` needed outside generics? (§ p1c-catalogue.md) |
 | C7 | P6 | **Rule conflict — the owner's call.**  Under `--production` a failed `assert(x != null)` or `x!` does not stop the program, so a value typed non-null holds null after it.  `(N-Guard)` says assert is checked in every build and `(N-Present)` says `x!` halts; STDLIB.md says `--production` demotes both to a log entry.  Either production halts on them, or the rules name `--production` and narrowing does not hold there | P1c: `a3/p31_assert_production.loft`, `a3/p06_present_production.loft` | **settled** (owner, 2026-11-30): keep @C66 — the check can fail; testing stops, production reports and goes on.  The rules said more than the behaviour: `(N-Guard)`, `(N-Present)`, `(E-Assert)` and @C66 now say so, guarded by `production_mode_logs_and_continues_on_both_backends` (narrowing assert, `x!`) |
 | C8 | P7 | **Rule wording — the owner's call.**  `(M-Total)`'s `total(V{f…}) = true iff every field sub-pattern is total` reads, at a nested field position, as if arms that together cover a nested enum count; the compiler counts a variant only through one total arm (sound, conservative; OCAML_BAR C6).  Either the formula says so, or nested coverage is built (a feature) | P1c: `a3/o_c6_*` | **waiting (1 of 2)** |
-| C9 | P5 | **Retire the method spelling of every operator definition — measured first (owner).**  `x.to_text()` is a third way to say `x as text`; `(Op-Name)` keeps the method spelling for every operator.  Measured over the stdlib, the self-hosted compiler, the eight library repos, the dogfood programs, tests, suite and docs (370 `operator` definitions; real-code calls by name): **true duplicates** — `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `to_<t>`, `to_text` — have 8 calls in real code (4 `to_text` in the stdlib's `assert_eq`/`assert_ne`, 4 `minus`/`negate` in `time`'s own tests) and ~48 in tests and the suite.  **Not duplicates** — `compare` answers an `Ordering`, which no operator spelling gives (the stdlib's `Release` and `time` build lexicographic orders with `.compare(…).then(…)`, on `integer` too), and `next` takes ONE item (`req = srv.next()` in the `server` library's examples ×10, `Lines` in `lib/process`), which `for` cannot | survey in the session's `scratchpad/opm/` | **measured — the owner decides the scope** |
+| C9 | P5 | **Retire the method spelling of every operator definition — measured first (owner).**  `x.to_text()` is a third way to say `x as text`; `(Op-Name)` keeps the method spelling for every operator.  Measured over the stdlib, the self-hosted compiler, the eight library repos, the dogfood programs, tests, suite and docs (370 `operator` definitions; real-code calls by name): **true duplicates** — `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `to_<t>`, `to_text` — have 8 calls in real code (4 `to_text` in the stdlib's `assert_eq`/`assert_ne`, 4 `minus`/`negate` in `time`'s own tests) and ~48 in tests and the suite.  **Not duplicates** — `compare` answers an `Ordering`, which no operator spelling gives (the stdlib's `Release` and `time` build lexicographic orders with `.compare(…).then(…)`, on `integer` too), and `next` takes ONE item (`req = srv.next()` in the `server` library's examples ×10, `Lines` in `lib/process`), which `for` cannot | survey in the session's `scratchpad/opm/` | **taken** (owner, 2026-11-30): named definitions, reached only through their form, in a namespace of their own; `a <=> b` for the `Ordering`; a plain method for taking one item.  § C9 below |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | P7 measures it |
+
+## C9 — an operator definition is reached only through its form (M)
+
+The owner's ruling: one spelling per operation, and a program keeps the names.  Today `operator
+plus` on a type is keyed as the ordinary method `plus` (`Data::mangle_method`), so `a.plus(b)`
+duplicates `a + b` and a program cannot define its own `fn plus` on a type that has the
+operator — on `integer` for everyone, since the stdlib defines it there.  Compared with other
+languages (Kotlin is loft's model; C# alone makes an operator uncallable; Python, Lua and D keep
+operator names out of the user's namespace; C++20, Ruby and PHP spell the three-way comparison
+`<=>`), the design keeps the readable named definitions @PLN182 chose and changes their key:
+
+```loft
+operator plus(self: Money, o: Money) -> Money { … }    // keyed `#plus`: a + b only
+operator compare(self: Money, o: Money) -> Ordering { self.cents <=> o.cents }
+fn plus(a: integer, b: integer) -> integer { a + b }   // allowed: `plus` is a name again
+o = a <=> b;                                           // the Ordering, as a form
+// a.plus(b) — error: `plus` is an `operator` definition and is not called by name — write `a + b`
+```
+
+Steps, each able to fail on its own:
+
+1. **Probe (XS)** — key ONE form (`plus`) as `#plus` and run the operator, interface and generic
+   chapters on both backends: does a bound's member, a monomorph's `a + b` and the stdlib's
+   `integer` operator still resolve?  Stops the design if they cannot.
+2. **The key for every form** (`Data::op_key`), every lookup through it (`operators.rs`,
+   `bounds.rs`, `collections.rs` / `control.rs` for `next`, `objects.rs` / `generics.rs` for
+   `to_text`), and the "write `a + b`" message where a written call finds no method.  Gate: the
+   pinned suite, and byte-identical IR for programs that use only the forms.
+3. **`a <=> b`** — a lexer token at comparison precedence, one call of `#compare`; suite cells
+   under `(Op-Order)`.
+4. **Users** — the stdlib (`Release`, `assert_eq` / `assert_ne`), `time`'s tests and `server`'s
+   examples (`receive`) by library PRs, loft's tests (~48 calls) and suite cells (the
+   `(Op-Name)` cell flips to the refusal), the docs and the skill.
+5. **The record** — `(Op-Name)`, `(Op-Back)`, `(F-OneBody)` rewritten; a decision amending
+   @PLN182 Q12; @F124 / @F37; CHANGELOG (May need a change); `freeze:broken` on the PR.
 
 ## P13 — "cannot" claims expire (XS–S)
 
