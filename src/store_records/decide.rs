@@ -239,11 +239,7 @@ impl Run<'_> {
 
     /// A closure record variable (`___clos_N`): its capture slots hold stores.
     pub(super) fn is_closure_record(&self, w: u16) -> bool {
-        self.data
-            .def(self.d_nr)
-            .variables
-            .name(w)
-            .starts_with("___clos_")
+        is_record_name(self.data.def(self.d_nr).variables.name(w))
     }
 
     /// On a path where the record closure record `x` names is not live, its slots hold nothing:
@@ -1041,4 +1037,11 @@ fn copies_never_absent() -> bool {
 /// that can name only null, decides nothing (see `decide`).
 fn exact_null_test() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_EXACT_NULL_TEST").is_some())
+}
+
+/// A closure-record local by its name: a build's own `___clos_N`, or a typed VIEW `__kept_N`
+/// of a record a fn-ref holds (`scopes::closure_keep_handover`), through which a rebind hands
+/// a capture over.  A view is never freed, so it is no record the frame releases.
+pub(super) fn is_record_name(name: &str) -> bool {
+    name.starts_with("___clos_") || name.starts_with("__kept_")
 }

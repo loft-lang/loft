@@ -1119,7 +1119,7 @@ impl Run<'_> {
                             && p.contains(&Pt::Store(*k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(function.name(v).starts_with("___clos_")
+                                || !(super::decide::is_record_name(function.name(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1278,15 +1278,7 @@ impl Run<'_> {
             match Self::first_var(args, 0) {
                 // A capture into a closure record that stays in this frame: the record holds
                 // the store for as long as it lives, and the frame still releases it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_")
-                        && !self.leaving.contains(&w) =>
-                {
+                Some(w) if self.is_closure_record(w) && !self.leaving.contains(&w) => {
                     self.hold(
                         &mut s,
                         w,
@@ -1301,14 +1293,7 @@ impl Run<'_> {
                 // owner still releases the store (`u`'s child linked into `k.to`).
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_") =>
-                {
+                Some(w) if self.is_closure_record(w) => {
                     s.field_captures
                         .entry(w)
                         .or_default()

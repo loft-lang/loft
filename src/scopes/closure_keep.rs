@@ -573,7 +573,10 @@ impl Scopes<'_> {
             .closure_keep
             .captures
             .iter()
-            .filter(|(rec, view, x)| self.owned_capture(function, data, *rec, view, *x).is_some())
+            .filter(|(rec, view, x)| {
+                self.closure_keep.kept_elsewhere(*rec)
+                    && self.owned_capture(function, data, *rec, view, *x).is_some()
+            })
             .map(|(rec, _, _)| *rec)
             .collect();
         records.sort_unstable();
@@ -897,6 +900,16 @@ pub(crate) struct ClosureKeep {
 }
 
 impl ClosureKeep {
+    /// Whether a fn-ref OTHER than the record `r`'s build target may hold it (`first = f`), so
+    /// that two runs of the build coexist.  A record only ever bound to its own target is
+    /// displaced and released by the next build.
+    pub(crate) fn kept_elsewhere(&self, r: u16) -> bool {
+        let own = self.targets.get(&r);
+        self.holders
+            .iter()
+            .any(|h| own.is_none_or(|ts| !ts.contains(h)))
+    }
+
     /// The locals captured by a record a fn-ref can keep from one run of its build to the next
     /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
     /// slot carry the store (`owner_witness_locals`).
@@ -904,19 +917,10 @@ impl ClosureKeep {
         if !self.gated {
             return Vec::new();
         }
-        // Only a record a fn-ref OTHER than its build's own target may hold (`first = f`):
-        // a record only ever bound to its own target is displaced and released by the next
-        // build, so no two of its runs coexist.
-        let kept_elsewhere = |r: u16| {
-            let own = self.targets.get(&r);
-            self.holders
-                .iter()
-                .any(|h| own.is_none_or(|ts| !ts.contains(h)))
-        };
         let mut out: Vec<u16> = self
             .captures
             .iter()
-            .filter(|(r, _, _)| kept_elsewhere(*r))
+            .filter(|(r, _, _)| self.kept_elsewhere(*r))
             .map(|(_, _, x)| *x)
             .collect();
         out.sort_unstable();

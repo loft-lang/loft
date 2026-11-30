@@ -711,6 +711,20 @@ Guard for these: the suite cell
 `rules/closures/L-CapKeep/2719-a-bound-closure-rebuilt-after-a-rebind-on-one-arm-gives-the-store-back.loft`
 (a build after the condition, on its other arm, and on another pass than the rebind).
 
+A record a fn-ref keeps from an earlier pass is reached through a typed VIEW `__kept_N`
+(`scopes::closure_keep_handover`), which the records read as a closure-record local
+(`decide::is_record_name`): a slot write through it is a capture write, and it is no other
+holder of a record a fn-ref's drop releases.
+
+Open: the HAND-OVER itself (`first = f` on two passes with no rebind of the captured local
+between — the displaced record hands its owner slot to a live record viewing the store).  Which
+record owns the store after it depends on whether the take ran on that path, and a join keeps
+one value set per slot, so the displaced record's cascade reads as ending a store the taker
+then ends again (a false double end).  Following it needs the pair relation over SLOT pairs —
+the displaced record's owner slot with the taker's view and owner slots.  Runtime guards:
+`stash_on_two_passes_hands_the_capture_over`, `stash_with_no_rebind_keeps_one_owner` in
+`tests/closure_matrix.rs`; probe: that program read with `LOFT_OWN_ORACLE=check-records`.
+
 ## Phases
 
 1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
