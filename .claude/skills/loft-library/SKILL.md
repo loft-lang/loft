@@ -84,8 +84,10 @@ API an `advice` names (`(Perf-Teach)`).
    knobs are `[build] default-targets` / `[build.target.<name>]` and a `[[test]]` entry's
    `targets` (PACKAGES_BUILD.md § The build phase, § Test phase), plus a `.wasm_exempt` marker for a justified wasm
    opt-out (LIBRARY_CHECKLIST.md). The suite runs on `loft test`, `loft test --native` (`--native-c`,
-   mandatory for every library, LIBRARY_AUTHORING.md contract rule 19), and `loft --tests --native-wasm tests`
-   plus the library CI's WASM cross-build. Don't claim a target you haven't passed the parity gate on — a
+   mandatory for every library, LIBRARY_AUTHORING.md contract rule 19), plus the library CI's
+   WASM cross-build.  The test runner has no wasm mode (it compiles one program, and a suite is
+   many): the wasm leg is a program over the library, `loft --native-wasm --lib <dir> p.loft`,
+   run as `wasmtime -W exceptions=y .loft/p.wasm`, answering what the interpreter answers. Don't claim a target you haven't passed the parity gate on — a
    claimed-but-broken target is worse than an honestly-omitted one.
 4. **(Tier 2 browser host imports, if needed)** — a `[c] shim` built for `--html` sees `LOFT_BROWSER`
    defined and links WASI libc (`doc/loft-wasi.js`) plus engine imports such as `loft_gl`
@@ -110,7 +112,8 @@ hang). The gate, in order of how often each catches a real bug:
 1. `--interpret` — the baseline (fastest; the reference result).
 2. `--native` (`--native-c`) — compiled C, required of EVERY library (contract rule 19).
    Interp/native divergence is the #1 library bug class.
-3. `--native-wasm` — headless wasm (WASI). Catches VirtFS / no-threading / system-lib assumptions.
+3. `--native-wasm` — headless wasm (WASI), a program over the library run under
+   `wasmtime -W exceptions=y`. Catches VirtFS / no-threading / system-lib assumptions.
 4. `--html` — the browser build (`LOFT_BROWSER` + WASI/WebGL/host JS).
 
 A target passes only when its result *equals the interpreter's*. "Native works" or "the suite
