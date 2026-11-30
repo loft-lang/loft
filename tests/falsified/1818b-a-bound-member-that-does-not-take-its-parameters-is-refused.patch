@@ -1,12 +1,13 @@
 diff --git a/src/data.rs b/src/data.rs
+index f1d5afa2ed..254a9e6a8e 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -7669,7 +7669,7 @@
+@@ -8190,7 +8190,7 @@ impl Data {
          candidates.into_iter().find(|&d| {
              self.def(d).operator_form
                  && self.def(d).def_type != DefType::Generic
 -                && self.params_fit(d, params)
 +                && self.visible_params(d).len() == params.len()
-                 && if form == "compare" {
+                 && if is_compare {
                      matches!(self.def(d).returned().base(), Type::Enum(e, false, _) if *e == ordering)
                  } else {

@@ -1,12 +1,17 @@
 diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
-index e5a158394..cb2cb4986 100644
+index a0f307443e..54fb6dd3a3 100644
 --- a/src/parser/bounds.rs
 +++ b/src/parser/bounds.rs
-@@ -485,6 +485,7 @@ impl Parser {
-                 && method_suffix == "OpEq"
-                 && want == 2
-                 && self.content_comparable(concrete_nr)
-+                && method_suffix.is_empty()
-             {
-                 continue;
-             }
+@@ -583,7 +583,11 @@ impl Parser {
+         if *found != u32::MAX {
+             return false;
+         }
+-        if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
++        if method_suffix == "OpEq"
++            && want == 2
++            && self.content_comparable(concrete_nr)
++            && method_suffix.is_empty()
++        {
+             return true;
+         }
+         if method_suffix != Data::TO_TEXT_KEY
