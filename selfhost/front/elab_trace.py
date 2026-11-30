@@ -25,6 +25,8 @@ import argparse, difflib, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bench"))
+import elab_gate  # noqa: E402
 from elab_gate import lib_dirs, sections  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -46,25 +48,14 @@ def newest(paths):
 
 
 def tools(loft, o):
-    """(elab, defs, std): the built tools, building what is missing or older than its source."""
+    """(elab, defs, std): the built tools, sharing the content-addressed tool cache."""
     out = os.path.join(ROOT, "target", "elab-trace")
-    src = newest([os.path.join(ROOT, "selfhost"), loft])
-    built = []
-    for name, given, rel in (("elab", o.elab, "selfhost/front/elab.loft"),
-                             ("defs", o.defs, "selfhost/compare/defs.loft")):
-        if given:
-            built.append(given)
-            continue
-        exe = os.path.join(out, name, name)
-        if not os.path.exists(exe) or os.path.getmtime(exe) < src:
-            print(f"building {name} (once; again only when selfhost/ changes)…", file=sys.stderr)
-            os.makedirs(os.path.dirname(exe), exist_ok=True)
-            b = subprocess.run([loft, "--native-c", "--out", os.path.dirname(exe), os.path.join(ROOT, rel)],
-                               env=dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="1800"),
-                               capture_output=True, text=True)
-            if not os.path.exists(exe):
-                sys.exit(f"{rel} did not build:\n{b.stderr[-2000:]}")
-        built.append(exe)
+    os.makedirs(out, exist_ok=True)
+    env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="300")
+    sh = os.path.join(ROOT, "selfhost")
+    elab = o.elab or elab_gate.build(loft, os.path.join(sh, "front", "elab.loft"), None, env)
+    defs = o.defs or elab_gate.build(loft, os.path.join(sh, "compare", "defs.loft"), None, env)
+    src = newest([os.path.join(ROOT, "default"), loft])
     std = o.std or os.path.join(out, "std.store")
     if not o.std and (not os.path.exists(std) or os.path.getmtime(std) < src):
         empty = os.path.join(out, "empty.loft")
@@ -74,7 +65,7 @@ def tools(loft, o):
                        capture_output=True)
         if not os.path.exists(std):
             sys.exit("the empty program wrote no image")
-    return built[0], built[1], std
+    return elab, defs, std
 
 
 def named(want, name):

@@ -673,7 +673,7 @@ impl Parser {
     /// directly, so we skip wrapping a *bare* native that is the value of a
     /// `Set` (set_var) or the appended operand of `OpAppendText`
     /// (try_text_dest_pass) — but still recurse into their sub-arguments.
-    fn wrap_value_text_dest(&mut self, v: &mut Value) {
+    pub(super) fn wrap_value_text_dest(&mut self, v: &mut Value) {
         // A text-dest native reached here (not via a fast-path skip) is in
         // value position — recurse into its args (nested natives), then wrap.
         let wrap_here = matches!(
@@ -2518,15 +2518,27 @@ use a separate collection or add after the loop"
         let is_bare_var = matches!(code, Value::Var(_))
             || self.reads_a_capture_whole(code)
             || self.is_const_view(code);
-        // @FR-O-Proxy asks copy — the verdict is a `VecBind` (`CopyVar` / `CopyOwnedField` /
-        // `SelfAssign`), and every arm of it copies or does nothing.  A wrong answer picks the
-        // wrong lowering, not a release.
-        let owned_field_read = if let Value::Call(d, args) = code.unspan()
-            && *d == self.data.def_nr("OpGetField")
-            && let Some(Value::Var(bv)) = args.first().map(Value::unspan)
-            && matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
-        {
-            self.vars.tp(*bv).base().depend().is_empty()
+        let owned_field_read = if let Value::Call(d, args) = code.unspan() {
+            let root_arg = if *d == self.data.def_nr("OpGetField") {
+                args.first()
+            } else if (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
+            {
+                let p = if self.data.def(*d).returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    self.data.def(*d).returned_ref_param as usize
+                };
+                args.get(p)
+            } else {
+                None
+            };
+            matches!(
+                root_arg.map(Value::unspan),
+                Some(Value::Var(bv))
+                    if matches!(self.vars.tp(*bv).base(), Type::Reference(_, _))
+                        // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free.
+                        && self.vars.tp(*bv).base().depend().is_empty()
+            )
         } else {
             false
         };
@@ -7217,6 +7229,59 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
+        // `@FR-O-Complete`, `@FR-I-Reduce` — a non-argument vector local that holds a frame
+        // backing (`__vdb_N` / `__ref_N`) on another assignment in this function cannot also
+        // take an OWNED vector (`deps.is_empty()` — `#reduce`, a generic `-> U` monomorph
+        // without `__retbuf`, or a `CallRef` returning a vector) by bare pointer `Set`: keeping
+        // the backing dep suppresses freeing the owned store (`leak`), while stripping it frees
+        // the `__vdb` store on rebind (`re-free` at exit).  Route the owned result through a
+        // named `__fwd` local (which scope exit frees) and refill the local's own backing.
+        let owned_vec_into_buffered: Option<Type> = if !self.first_pass
+            && op == "="
+            && var_nr != u16::MAX
+            && !amp_vector_bind
+            && !self.vars.is_argument(var_nr)
+            && matches!(f_type.base(), Type::Unknown(_) | Type::Vector(_, _))
+            && let Type::Vector(elm, deps) = &s_type
+            && deps.is_empty()
+            && matches!(
+                code.unspan(),
+                Value::Call(_, _) | Value::CallRef(_, _) | Value::Block(_)
+            )
+            && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
+            && self.vars.tp(var_nr).depend().iter().any(|&d| {
+                let nm = self.vars.name(d);
+                nm.starts_with("__vdb_") || nm.starts_with("__ref_")
+            }) {
+            Some((**elm).clone())
+        } else {
+            None
+        };
+        if let Some(elm_tp) = owned_vec_into_buffered {
+            let rec_tp = self.append_elem_tp(&elm_tp);
+            let fwd = self.create_unique(
+                "__fwd",
+                &Type::Vector(Box::new(elm_tp.clone()), Deps::none()),
+            );
+            self.vars.defined(fwd);
+            let mut ls = vec![v_set(fwd, code.clone())];
+            if self.is_amp_vector_local(var_nr) {
+                ls.push(self.cl("OpClearVector", &[Value::Var(var_nr)]));
+            } else {
+                ls.extend(self.vector_db(&elm_tp, var_nr));
+            }
+            let copy_op = if matches!(self.vars.tp(var_nr), Type::Optional(_)) {
+                "OpReplaceVector"
+            } else {
+                "OpAppendVector"
+            };
+            ls.push(self.cl(
+                copy_op,
+                &[Value::Var(var_nr), Value::Var(fwd), Value::Int(rec_tp)],
+            ));
+            *code = Value::Insert(ls);
+            return Type::Void;
+        }
         // @P287 — same materialisation, but the LHS is a struct field
         // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
@@ -8219,7 +8284,17 @@ use a separate collection or add after the loop"
             _ => None,
         };
         if let Some(v_nr) = rebuild_call_deps {
-            let cleared = self.vars.tp(v_nr).with_deps(&crate::data::Deps::none());
+            let kept: Vec<u16> = self
+                .vars
+                .tp(v_nr)
+                .depend()
+                .into_iter()
+                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .collect();
+            let cleared = self
+                .vars
+                .tp(v_nr)
+                .with_deps(&crate::data::Deps::frame(kept));
             self.vars.set_type(v_nr, cleared);
         }
         // `@FR-B-Copy` — a plain bind out of a CAPTURE copies, and the RECORD former had no
@@ -10486,7 +10561,9 @@ use a separate collection or add after the loop"
     fn value_is_foreign_from(&self, v: &Value, scope: &[Value], asked: &mut Vec<u16>) -> bool {
         match v.unspan() {
             Value::Call(d, _) => {
-                (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_const
+                (*d as usize) < self.data.definitions.len()
+                    && !self.data.def(*d).returned_ref
+                    && self.data.def(*d).returned_const
             }
             Value::If(_, a, b) => {
                 self.value_is_foreign_from(a, scope, asked)

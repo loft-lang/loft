@@ -247,11 +247,11 @@ fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
   false
 }
 
-// port: bound_append.rs fn rewrite_program — every function this load lays out.
-pub fn rewrite_program(b: ir::Bundle) {
+// port: bound_append.rs fn rewrite_program — every function this load lays out (`d#index >= from`).
+pub fn rewrite_program(b: ir::Bundle, from: integer) {
   append = scope_fn::def_nr(b, "OpAppendVector");
   for d in b.data.definitions {
-    if d.def_type != 1 || d.source == 0 || len(d.code) == 0 || d.code[0]! is NdNull || !d.name.starts_with("n_") {
+    if d.def_type != 1 || d#index < from || len(d.code) == 0 || d.code[0]! is NdNull || !d.name.starts_with("n_") {
       continue;
     }
     snap = d.code[0]!;

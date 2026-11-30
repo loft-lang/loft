@@ -45,7 +45,7 @@
 1 scripts/claim.py
 8 scripts/clippy-review.py
 1 scripts/disk_headroom.sh
-3 scripts/disk_janitor.sh
+2 scripts/disk_janitor.sh
 4 scripts/doc-review.sh
 3 scripts/falsify.sh
 2 scripts/fetch-library-guards.py

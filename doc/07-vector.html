@@ -44,8 +44,10 @@
 <pre><code><span class="kw">fn</span> <span class="fn-call">append_one_v</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, x: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {
   v += [x];
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">replace_all_plain</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
+<pre><code><span class="kw">fn</span> <span class="fn-call">replace_all_plain</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
+  old = v[<span class="nm">0</span>] ?? <span class="nm">0</span>;
   v = [<span class="nm">7</span>, <span class="nm">7</span>];
+  old + (v[<span class="nm">0</span>] ?? <span class="nm">0</span>)
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">replace_all</span>(v: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
   v = [<span class="nm">7</span>, <span class="nm">7</span>];
@@ -79,8 +81,10 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[1..3]}"</span> == <span class="st">"[2,4]"</span>, <span class="st">"Sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[3..]}"</span> == <span class="st">"[8,16]"</span>, <span class="st">"Open-ended sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[..3]}"</span> == <span class="st">"[1,2,4]"</span>, <span class="st">"Open-start sub-vector"</span>);</code></pre>
-<p>Accessing an index that does not exist is safe: Loft returns null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);</code></pre>
+<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">1</span>] == <span class="nm">16</span>, <span class="st">"Negative index counts from the end"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[-<span class="nm">10</span>], <span class="st">"Past negative length returns null"</span>);</code></pre>
 <h2 id="comprehensions">Comprehensions</h2>
 <p>A comprehension is a concise way to build a new vector from a formula. Syntax: <code>[for variable in range { expression }]</code> Add <code>if condition</code> to include only elements that satisfy the condition. This is much shorter than creating an empty vector and appending in a loop.</p>
 <pre><code>  evens =[<span class="kw">for</span> n <span class="kw">in</span> <span class="nm">1..10</span> <span class="kw">if</span> n % <span class="nm">2</span> == <span class="nm">0</span> {
@@ -103,7 +107,7 @@
 <p>You can fill a vector with many copies of the same value using <code>; count</code> syntax: [SomeStruct { field: value }; 16] This creates 16 identical copies in one expression. See the Struct page for examples.</p>
 <h2 id="passing-vectors-to-functions">Passing vectors to functions</h2>
 <p>A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.</p>
-<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone. Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
+<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers <code>warning[dead-assignment]</code> and <code>warning[never-read]</code>). Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
 <pre><code>fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
 </code></pre>
 <p>So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
@@ -115,8 +119,8 @@
   <span class="fn-call">append_one_v</span>(grown, <span class="nm">4</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grown) == <span class="nm">4</span>, <span class="st">"…and so does an append, with no '&amp;' needed"</span>);
   kept: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
-  <span class="fn-call">replace_all_plain</span>(kept);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1 then rebound [7, 7]"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
   swapped: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replace_all</span>(swapped);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swapped[<span class="nm">0</span>] == <span class="nm">7</span>, <span class="st">"…unless the parameter is marked '&amp;'"</span>);
@@ -198,8 +202,10 @@ fn append_one_v(v: vector&lt;integer&gt;, x: integer) {
   v += [x];
 }
 
-fn replace_all_plain(v: vector&lt;integer&gt;) {
+fn replace_all_plain(v: vector&lt;integer&gt;) -&gt; integer {
+  old = v[0] ?? 0;
   v = [7, 7];
+  old + (v[0] ?? 0)
 }
 
 fn replace_all(v: &amp;vector&lt;integer&gt;) {
@@ -249,9 +255,12 @@ fn main() {
   assert("{pows[1..3]}" == "[2,4]", "Sub-vector");
   assert("{pows[3..]}" == "[8,16]", "Open-ended sub-vector");
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
-  // Accessing an index that does not exist is safe: Loft returns null instead of crashing.
-  // You can check for null with '!' (logical not) because null is falsy.
+  // Negative indices in '-len(v)..-1' count from the end ('pows[-1]' is 16, not null),
+  // while an index past either end ('i &gt;= len(v)' or 'i &lt; -len(v)') yields null instead
+  // of crashing. You can check for null with '!' (logical not) because null is falsy.
+  assert(pows[-1] == 16, "Negative index counts from the end");
   assert(!pows[10], "Out-of-bounds access returns null");
+  assert(!pows[-10], "Past negative length returns null");
   // ## Comprehensions
   // A comprehension is a concise way to build a new vector from a formula.
   // Syntax: '[for variable in range { expression }]'
@@ -290,8 +299,9 @@ fn main() {
   //
   // Exactly one thing stays local: replacing the WHOLE value. Writing 'v = [7, 7]'
   // inside the function gives that function a different vector and leaves the
-  // caller's alone. Mark the parameter '&amp;' when you want that replacement to reach
-  // the caller as well.
+  // caller's alone (replacing a plain parameter without reading the new value
+  // triggers 'warning[dead-assignment]' and 'warning[never-read]'). Mark the
+  // parameter '&amp;' when you want that replacement to reach the caller as well.
   //
   //   fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
   //
@@ -308,8 +318,8 @@ fn main() {
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&amp;' needed");
   kept: vector&lt;integer&gt; = [1, 2, 3];
-  replace_all_plain(kept);
-  assert(len(kept) == 3, "replacing the whole value stays inside the function");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector&lt;integer&gt; = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&amp;'");

@@ -152,28 +152,20 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
 /// (`native::init`, `register_native_stubs`, `build_const_vectors`,
 /// `CONST_STORE` lock) when `start_d_nr > 0`.
 ///
-/// @P381 — fixes the "Claim on read-only store (locked by: compile.rs
-/// CONST_STORE init)" panic when the test wrapper synthesis at
-/// `src/main.rs:3135` calls `byte_code` a SECOND time over the same
-/// `Data`/`State` to compile a freshly-parsed `fn main()` wrapper that
-/// drives all `test_*()` functions.  The first call (from
-/// `src/main.rs:2198`) emitted bytecode for every user fn, materialised
-/// constant vectors into `CONST_STORE`, and locked the store.  A second
-/// full call re-emitted bytecode for already-compiled fns, and
-/// `Codegen::gen_text` (which writes long string literals into
-/// `CONST_STORE` via `set_str`) tripped the assertion on the now-locked
-/// store.  Compiling only the new wrapper avoids the re-emission entirely.
+/// Needed when a second compilation pass appends a synthesized wrapper
+/// (such as the `test_*()` runner `fn main()`) onto an already-compiled
+/// `Data`/`State`: the initial `byte_code` call populates and locks
+/// `CONST_STORE`, so re-emitting earlier functions would attempt `set_str`
+/// claims against the read-only `CONST_STORE`.
 pub fn byte_code_from(
     state: &mut State,
     data: &mut Data,
     start_d_nr: u32,
     warm_store: Option<&(crate::database::Stores, crate::keys::DbRef)>,
 ) {
-    // Step 0 (startup-cache plan): env-gated phase timing.  No-op unless
-    // LOFT_TIMING is set.  Separates native::init from the codegen loop.
-    // The clock reads are gated too, not just the print: `Instant::now()`
-    // PANICS on wasm32-unknown-unknown ("time not implemented") — it took
-    // the browser kernel down at compile time (@PLN18 08-S6 gate).
+    // Env-gated timing (`LOFT_TIMING`) separating `native::init` from the codegen loop.
+    // Gate the clock reads as well as the print because `Instant::now()` panics on
+    // `wasm32-unknown-unknown`.
     let timing = std::env::var("LOFT_TIMING").is_ok();
     let t_init = timing.then(std::time::Instant::now);
     // #682 — the interpreter's closure-record schema was laid out during parse,
@@ -198,10 +190,9 @@ pub fn byte_code_from(
     if start_d_nr == 0 {
         register_natives(state);
         register_native_stubs(state, data);
-        // @PLN24 arc B — wire every `#c` declaration into the same static-call
-        // table.  Registered under the def's OWN name, which is what the call
-        // site already falls back to for a body-less definition with no
-        // `#native` symbol, so no codegen change is needed.
+        // Register every `#c` declaration in the static-call table under the def's own
+        // name, matching the call-site fallback for bodyless definitions without a
+        // `#native` symbol.
         #[cfg(feature = "native-extensions")]
         crate::c_call::register(state, data);
     }

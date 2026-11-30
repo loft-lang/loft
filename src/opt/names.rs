@@ -50,18 +50,12 @@ pub(crate) fn collect_calls(node: IrNode, data: &Data, calls: &mut HashSet<u32>)
 /// nested `Set`).  `Call` is the one deliberate exception: there the fn-ref is
 /// the call's RESULT, and its ARGUMENTS are ordinary integers that must not be
 /// mistaken for def numbers.
-/// Mark the functions a tuple literal reaches through its `fn(…)` members, at any DEPTH.
+/// Mark the functions a tuple literal reaches through its `fn(…)` members, at any depth
+/// (loft#1069).
 ///
-/// The flat version of this was loft#1069: a function reachable only through a tuple was
-/// pruned as unreachable, then had no arm in the native fn-ref dispatch and the call
-/// panicked `invalid fn-ref`.  It read the TOP-level members only, so a fn one level in
-/// (`((dbl, 1), "z")`) was pruned exactly as before — nesting depth being the axis that
-/// fix held fixed.
-///
-/// Read per MEMBER where the shapes line up, so only a member the destination declares
-/// `fn(…)` contributes; a tuple whose arity does not match falls back to scanning the
-/// whole value, which over-approximates exactly as @P299 does.  Reachability
-/// over-approximation is correctness-safe — it can only emit an unused candidate.
+/// Read per member where arities match so only members the destination declares `fn(…)`
+/// contribute; a tuple whose arity does not match falls back to scanning the whole value.
+/// Reachability over-approximation is correctness-safe — it can only emit an unused candidate.
 pub(crate) fn collect_tuple_fn_refs(elems: &[Type], inner: &Value, calls: &mut HashSet<u32>) {
     let Value::Tuple(items) = inner.unspan() else {
         collect_int_fn_refs(IrNode::Native(inner), calls);
@@ -138,46 +132,26 @@ pub(crate) fn collect_fn_ref_literals(
     variables: &crate::variables::Function,
     calls: &mut HashSet<u32>,
     // #263: true when the enclosing definition's return type is a fn-ref
-    // (`Function`/`Routine`).  A fn-ref returned as a bare d_nr (`return dbl`
-    // → `Value::Return(Value::Int(d_nr))`) is otherwise invisible to this
-    // walk — the `Return` arm recurses into a plain `Int`, which hits the
-    // `_ => {}` no-op — so the returned lambda is pruned as unreachable and
-    // the caller's `f(x)` dispatch panics with `invalid fn-ref`.  Same shape
-    // as the @P299 (`OpSetInt4(field, …)`) and @P328 (`yield`) recoveries.
+    // (`Function`/`Routine`), so a fn-ref returned as a bare `d_nr`
+    // (`return dbl` → `Value::Return(Value::Int(d_nr))`) stays reachable for
+    // native `CallRef` dispatch.
     returns_fn: bool,
 ) {
     match val {
         Value::Set(var, inner) => {
-            // Through the LINK as well as bare: `@FR-B-Ref-Intro` gives `&τ` for every τ, so
-            // a `&fn(…)` parameter names a fn-ref slot and a d_nr written through it keeps
-            // that function reachable.  Read bare, a function reached ONLY by a write
-            // through such a link was pruned, had no arm in the native dispatch, and the
-            // call panicked `invalid fn-ref` — the same shape as the @P299, @P328 and
-            // loft#1069 recoveries above, with the link as the spelling that hid it
-            // (loft#1443).
-            // `peel_link` IS this question — `base()` and then every `&` — and asking it by
-            // name rather than by a local `match` is `@FR-B-Ref-Uniform`'s own argument: the
-            // linkage lives in the TYPE, so a site that wants to know what a value IS says so
-            // once.  Hand-rolled here and at four more sites across loft#1443/#1454/#1455
-            // before the accessor reached this tree.
+            // Peel links as well as bare types (`@FR-B-Ref-Intro` gives `&τ` for every τ,
+            // and `@FR-B-Ref-Uniform` puts linkage in the type via `peel_link`), so a
+            // `d_nr` written through a `&fn(…)` parameter keeps that function reachable
+            // for native dispatch (loft#1443).
             let slot_tp = variables.tp(*var).peel_link();
             if matches!(slot_tp, Type::Function(..) | Type::Routine(_)) {
                 collect_int_fn_refs(IrNode::Native(inner), calls);
             }
-            // loft#1069 — a fn-ref stored into a TUPLE MEMBER. `t: (fn(…), integer) =
-            // (dbl, 1)` puts the d_nr in a plain `Int` element of a `Value::Tuple`, and
-            // the variable's type is a `Tuple`, not a `Function` — so neither the arm
-            // above nor the FnRef-literal walk sees it, and a function called ONLY through
-            // a tuple was pruned as unreachable. It then had no arm in the native fn-ref
-            // dispatch and the call panicked `invalid fn-ref`. Same shape as the @P299
-            // (`OpSetInt4` into a struct field) and @P328 (`yield`) recoveries.
-            //
-            // Read per MEMBER where the shapes line up, so only a member the destination
-            // declares `fn(…)` contributes; a tuple whose arity does not match falls back
-            // to scanning the whole value, which over-approximates exactly as @P299 does
-            // (an integer member equal to a fn d_nr marks that fn reachable). Reachability
-            // over-approximation is correctness-safe — it can only emit an unused
-            // candidate.
+            // loft#1069 — a fn-ref stored into a tuple member (`t: (fn(…), integer) =
+            // (dbl, 1)`) rides as a plain `Int` inside `Value::Tuple` while `var`'s type
+            // is `Tuple`.  Scan `fn(…)` members per element when arities match, falling
+            // back to scanning the whole value (over-approximation only keeps unused
+            // candidates reachable).
             if let Type::Tuple(elems) = variables.tp(*var)
                 && elems.iter().any(crate::data::tuple_carries_fn_ref)
             {
@@ -185,11 +159,8 @@ pub(crate) fn collect_fn_ref_literals(
             }
             collect_fn_ref_literals(inner, data, variables, calls, returns_fn);
         }
-        // The ASSIGNMENT half of the tuple case above: `t.0 = inc` writes the d_nr into a
-        // member without ever building a `Value::Tuple`, so the walk that reads a tuple
-        // LITERAL per member never sees it and a function reachable only this way was
-        // pruned — `invalid fn-ref: 711` at the call.  Here the destination names one
-        // member exactly, so the element type is read straight rather than zipped.
+        // Tuple element assignment (`t.0 = inc`) writes the `d_nr` into a single member
+        // without building a `Value::Tuple`, so check the target element's type directly.
         Value::TuplePut(var, idx, inner) => {
             if let Type::Tuple(elems) = variables.tp(*var)
                 && elems
@@ -202,22 +173,13 @@ pub(crate) fn collect_fn_ref_literals(
         }
         Value::Call(d, args) => {
             let callee = data.def(*d);
-            // @P299 — a fn-ref stored into a struct FIELD lowers to
-            // `OpSetInt4(target, pos, Int(<lambda d_nr>))`: the lambda's d_nr
-            // rides as a plain Int (capturing closures wrap this in a
-            // `fn_ref_field_set` block, non-capturing emit it bare — see
-            // `parser/mod.rs::set_field_check`).  The FnRef-literal walk below
-            // can't see it, so a closure called ONLY through a struct field is
-            // pruned as unreachable and dropped from the native fn-ref dispatch
-            // candidate set (`emit.rs::output_call_ref`) → `invalid fn-ref`
-            // panic.  Recover it: if `OpSetInt4` writes a literal that is a
-            // valid Function definition, mark it reachable.  This
-            // over-approximates (a plain int field equal to a fn d_nr would
-            // mark that fn reachable too) but reachability over-approximation
-            // is correctness-safe — it only ever emits an unused candidate.
-            // The fused append (@PLN157 § V-m) writes the same d_nr as `OpPushInt4(vector,
-            // Int(<lambda d_nr>))` — a `vector<fn(…)>` literal's elements — one operand
-            // earlier.
+            // A fn-ref stored into a struct field lowers to
+            // `OpSetInt4(target, pos, Int(<lambda d_nr>))` (see `parser/mod.rs::set_field_check`),
+            // and a `vector<fn(…)>` literal's fused append lowers to
+            // `OpPushInt4(vector, Int(<lambda d_nr>))`.  When the integer operand names a
+            // valid function value (`fn_value_number`), mark it reachable for native
+            // `CallRef` dispatch; over-approximation on plain int fields/elements is
+            // correctness-safe.
             let fn_ref_operand = match callee.name.as_str() {
                 "OpSetInt4" => args.get(2),
                 "OpPushInt4" => args.get(1),
@@ -241,16 +203,9 @@ pub(crate) fn collect_fn_ref_literals(
                 }
             }
         }
-        // The fn-ref CALLEE half of the `Value::Call` arm above, and the last shape in this
-        // list to be given one.  A call THROUGH a fn-ref is `Value::CallRef(v_nr, args)`, so
-        // the arm that reads a NAMED callee's declared parameter types never saw it, and a
-        // lambda passed as an argument to a fn-ref callee — `lf(fn(x: integer) -> integer
-        // { x * 2 })` — was pruned as unreachable.  It then had no arm in the native fn-ref
-        // dispatch and the call panicked `invalid fn-ref: <d_nr>` (loft#1285).
-        //
-        // The parameter types come from the fn-ref VARIABLE's own type, which is the only
-        // place a lambda callee declares them.  Over-approximation is correctness-safe here
-        // exactly as it is for @P299 and loft#1069 — it can only emit an unused candidate.
+        // Call through a fn-ref (`Value::CallRef(v_nr, args)`): read parameter types from
+        // the fn-ref variable's own `Type::Function` so fn-ref arguments passed to a
+        // lambda callee stay reachable for native dispatch (loft#1285).
         Value::CallRef(v_nr, args) => {
             if let Type::Function(param_types, ..) = variables.tp(*v_nr) {
                 for (idx, a) in args.iter().enumerate() {
@@ -278,18 +233,10 @@ pub(crate) fn collect_fn_ref_literals(
         Value::FnRef(d_nr, _, _) if *d_nr >= 0 => {
             calls.insert((*d_nr).cast_unsigned());
         }
-        // @P328 — `yield <fn-ref>` for a non-capturing closure emits as
-        // `Value::Yield(Value::Int(d_nr))` (the parser drops the closure
-        // wrapper when there's nothing to capture).  Treat the inner Int
-        // as a fn-ref literal so the lambda stays reachable for native
-        // CallRef dispatch — without this the loop-body call `f(x)`
-        // panics at runtime with `invalid fn-ref: <d_nr>`.  Same shape
-        // as the @P299 fix for `OpSetInt4(field, pos, Int(d_nr))`;
-        // over-approximation is correctness-safe.
-        // Only an integer that can BE a function value is one: a generator yielding numbers
-        // (`yield 10`) named whatever definition carried that number — after the stdlib grew,
-        // an interface stub with no body, which the C backend refuses — as `OpSetInt4`'s
-        // recovery already admits only `can_be_fn_value`.
+        // `yield <fn-ref>` for a non-capturing closure lowers to `Value::Yield(Value::Int(d_nr))`.
+        // Mark inner integers that satisfy `fn_value_number` reachable for native `CallRef`
+        // dispatch (filtering out non-callable definitions such as bodyless interface stubs
+        // when a generator yields plain integers).
         Value::Yield(inner) => {
             let mut yielded = HashSet::new();
             collect_int_fn_refs(IrNode::Native(inner), &mut yielded);

@@ -233,11 +233,12 @@ static void loft_format_prefixed(loft_cx *cx, loft_text *s, loft_str prefix, lof
 /* ops::pad_rendered */
 static void loft_pad_rendered(loft_cx *cx, loft_text *s, size_t start, size_t sign, int64_t width, int dir,
                               uint8_t token) {
-    if (width <= (int64_t) (s->len - start)) return;
+    if (s->len < start || width <= (int64_t) (s->len - start)) return;
     loft_text rendered = loft_text_own(cx, loft_lit(cx, s->p + start, s->len - start));
     s->len = start;
+    size_t dlen = rendered.len >= sign ? rendered.len - sign : 0;
     loft_format_prefixed(cx, s, loft_lit(cx, rendered.p, sign),
-                         loft_lit(cx, rendered.p + sign, rendered.len - sign), width, dir, token);
+                         loft_lit(cx, rendered.p + sign, dlen), width, dir, token);
     loft_text_free(cx, &rendered);
 }
 
@@ -1339,7 +1340,7 @@ static loft_text loft_replace(loft_cx *cx, loft_str s, loft_str v, loft_str w) {
 }
 
 /* Stores::text_byte_at_native: the byte at `i` (negative from the end), 0 outside. */
-static int64_t loft_byte_at(loft_cx *cx, loft_str s, int64_t i) {
+LOFT_HOT_INLINE int64_t loft_byte_at(loft_cx *cx, loft_str s, int64_t i) {
     int64_t len = (int64_t) s.len;
     int64_t at = i < 0 ? i + len : i;
     if (i == LOFT_NULL || at < 0 || at >= len) return 0;
@@ -1347,16 +1348,16 @@ static int64_t loft_byte_at(loft_cx *cx, loft_str s, int64_t i) {
 }
 
 /* Characters: a code point, 0 the null character. */
-static uint32_t loft_char_of(loft_cx *cx, int64_t v) {
+LOFT_HOT_INLINE uint32_t loft_char_of(loft_cx *cx, int64_t v) {
     if (v == LOFT_NULL || v < 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) return 0;
     return (uint32_t) v;
 }
 
-static int64_t loft_char_int(loft_cx *cx, uint32_t c) {
+LOFT_HOT_INLINE int64_t loft_char_int(loft_cx *cx, uint32_t c) {
     return c == 0 ? LOFT_NULL : (int64_t) c;
 }
 
-static int64_t loft_char_len(loft_cx *cx, uint32_t c) {
+LOFT_HOT_INLINE int64_t loft_char_len(loft_cx *cx, uint32_t c) {
     return c == 0 ? 0 : c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
 }
 
@@ -1882,7 +1883,7 @@ static uint32_t loft_store_new(loft_cx *cx) {
 /* A record of `words` words.  Its payload holds no promised value (`@FR-H-Claim`, as
  * `Store::claim`): each caller writes the fields it reads.  `LOFT_POISON_CLAIM` fills it with
  * poison, and MemorySanitizer over the corpus flags a read of a byte nobody wrote. */
-static uint32_t loft_claim(loft_cx *cx, loft_store_t *s, uint32_t words) {
+LOFT_HOT_INLINE uint32_t loft_claim(loft_cx *cx, loft_store_t *s, uint32_t words) {
     if (words < 1) words = 1;
     return loft_st_claim(cx, s, words);
 }
@@ -2610,7 +2611,7 @@ LOFT_HOT_INLINE void loft_set_int(loft_cx *cx, loft_ref r, uint32_t fld, int64_t
     memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
 }
 
-static void loft_set_int4(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
+LOFT_HOT_INLINE void loft_set_int4(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
     int32_t x = v == LOFT_NULL ? INT32_MIN : (int32_t) v;
@@ -2619,7 +2620,7 @@ static void loft_set_int4(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
 
 /* @PLN217 — the same for a value held in 32 bits: its null is the field's own (INT32_MIN), so
  * the four bytes are written as they stand. */
-static void loft_set_int4_32(loft_cx *cx, loft_ref r, uint32_t fld, int32_t v) {
+LOFT_HOT_INLINE void loft_set_int4_32(loft_cx *cx, loft_ref r, uint32_t fld, int32_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
     memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);
@@ -2628,7 +2629,7 @@ static void loft_set_int4_32(loft_cx *cx, loft_ref r, uint32_t fld, int32_t v) {
 /* The narrow integer fields: a byte biased by `min` (255 the nullable form's null), a short
  * in the `+1` encoding (0 is null), a raw short (0xFFFF its null), a 4-byte int (INT32_MIN).
  * A value a field cannot hold takes its default: the nullable forms' is null. */
-static int32_t loft_i32_of(loft_cx *cx, int64_t v) {
+LOFT_HOT_INLINE int32_t loft_i32_of(loft_cx *cx, int64_t v) {
     return v == LOFT_NULL ? INT32_MIN : (int32_t) (uint32_t) (uint64_t) v;
 }
 
@@ -2644,7 +2645,7 @@ LOFT_HOT_INLINE int64_t loft_pa_byte(loft_cx *cx, const uint8_t *p, uint32_t fld
     return p ? loft_dec_byte(cx, p + fld, min) : LOFT_NULL;
 }
 
-static int64_t loft_get_byte(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
+LOFT_HOT_INLINE int64_t loft_get_byte(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
     if (r.rec == 0) return LOFT_NULL;
     return loft_dec_byte(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
 }
@@ -2653,7 +2654,7 @@ LOFT_HOT_INLINE int64_t loft_pa_byte_nullable(loft_cx *cx, const uint8_t *p, uin
     return p ? loft_dec_byte_nullable(cx, p + fld, min) : LOFT_NULL;
 }
 
-static int64_t loft_get_byte_nullable(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
+LOFT_HOT_INLINE int64_t loft_get_byte_nullable(loft_cx *cx, loft_ref r, uint32_t fld, int64_t min) {
     if (r.rec == 0) return LOFT_NULL;
     return loft_dec_byte_nullable(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), min);
 }
@@ -2733,7 +2734,7 @@ LOFT_HOT_INLINE int64_t loft_dec_int4(loft_cx *cx, const uint8_t *q) {
 
 LOFT_HOT_INLINE int64_t loft_pa_int4(loft_cx *cx, const uint8_t *p, uint32_t fld) { return p ? loft_dec_int4(cx, p + fld) : LOFT_NULL; }
 
-static int64_t loft_get_int4(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE int64_t loft_get_int4(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
     return loft_dec_int4(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
@@ -2747,7 +2748,7 @@ LOFT_HOT_INLINE int32_t loft_pa_int4_32(loft_cx *cx, const uint8_t *p, uint32_t 
     return x;
 }
 
-static int32_t loft_get_int4_32(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE int32_t loft_get_int4_32(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL32;
     return loft_pa_int4_32(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos), fld);
 }
@@ -2764,7 +2765,7 @@ LOFT_HOT_INLINE int64_t loft_pa_int4_raw(loft_cx *cx, const uint8_t *p, uint32_t
     return p ? loft_dec_int4_raw(cx, p + fld) : LOFT_NULL;
 }
 
-static int64_t loft_get_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE int64_t loft_get_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
     return loft_dec_int4_raw(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
@@ -2779,12 +2780,12 @@ LOFT_HOT_INLINE int64_t loft_pa_int4_full(loft_cx *cx, const uint8_t *p, uint32_
     return p ? loft_dec_int4_full(cx, p + fld) : LOFT_NULL;
 }
 
-static int64_t loft_get_int4_full(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE int64_t loft_get_int4_full(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_NULL;
     return loft_dec_int4_full(cx, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld));
 }
 
-static void loft_set_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
+LOFT_HOT_INLINE void loft_set_int4_raw(loft_cx *cx, loft_ref r, uint32_t fld, int64_t v) {
     if (r.rec == 0) return;
     loft_set_u32(cx, loft_store_of(cx, r), r.rec, r.pos + fld, v == LOFT_NULL ? 0xFFFFFFFFu : (uint32_t) (uint64_t) v);
 }
@@ -2822,6 +2823,15 @@ LOFT_HOT_INLINE loft_ref loft_get_dbref(loft_cx *cx, loft_ref r, uint32_t fld) {
     x.store_nr = (uint16_t) loft_u32(cx, s, r.rec, r.pos + fld);
     x.rec = loft_u32(cx, s, r.rec, r.pos + fld + 4);
     x.pos = loft_u32(cx, s, r.rec, r.pos + fld + 8);
+    if (loft_record_removed(cx, x)) return loft_ref_null(cx);
+    return x;
+}
+
+LOFT_HOT_INLINE loft_ref loft_get_ref(loft_cx *cx, loft_ref r, uint32_t fld) {
+    if (r.rec == 0 || r.store_nr == 0xFFFF) return loft_ref_null(cx);
+    uint32_t rec = loft_u32(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
+    if (rec == 0) return loft_ref_null(cx);
+    loft_ref x = { r.store_nr, rec, 8, 0 };
     if (loft_record_removed(cx, x)) return loft_ref_null(cx);
     return x;
 }
@@ -3096,8 +3106,10 @@ LOFT_HOT_INLINE loft_ref loft_vec_get(loft_cx *cx, loft_ref v, uint32_t size, in
  * base, read once before a loop that writes no store but in place — no record moves and no
  * length changes inside it — so an element read is one bounds test and one load. */
 /* `room` is the bytes the record holds past its header: a length word that claims more (a store
- * loaded with `store_load`, never walked) is held to it by every raw access, as `LOFT_VH_LEN`. */
-typedef struct { uint16_t store_nr; uint32_t rec; loft_int len; uint8_t *base; uint8_t locked; uint32_t room; } loft_vh;
+ * loaded with `store_load`, never walked) is held to it by every raw access, as `LOFT_VH_LEN`.
+ * `len` is the record header's 32-bit length and `locked` packs after `store_nr`, keeping the
+ * whole header in three 8-byte words (24 B) when passed by value to `__inv` helpers. */
+typedef struct { uint16_t store_nr; uint8_t locked; uint32_t rec; uint32_t len; uint32_t room; uint8_t *base; } loft_vh;
 
 /* `@FR-H-WriteLocked` — a header over a locked store has no writable element: its lock state is
  * read with the header (no loop the hoist admits locks or unlocks a store), and a write through
@@ -3155,8 +3167,8 @@ static int loft_vh_same(loft_cx *cx, loft_vh h, loft_ref v) {
  * header the loop does not write, the compiler takes it once, before the loop.  Every raw
  * access below names it, through `LOFT_VH_LEN` with the `size` in its scope. */
 LOFT_HOT_INLINE loft_int loft_vh_lim(loft_vh h, uint32_t size) {
-    loft_int held = (loft_int) (h.room / size);
-    return h.len < held ? h.len : held;
+    uint32_t held = h.room / size;
+    return (loft_int) (h.len < held ? h.len : held);
 }
 #define LOFT_VH_LEN(h) loft_vh_lim((h), size)
 #define LOFT_VH_WRAP(h, from) ((from) < 0 ? (from) + LOFT_VH_LEN(h) : (from))
@@ -3415,7 +3427,7 @@ static loft_int loft_text_length(loft_cx *cx, loft_str s) {
     return loft_str_is_null(cx, s) ? 0 : (loft_int) loft_chars(cx, s);
 }
 
-static loft_int loft_text_size(loft_cx *cx, loft_str s) {
+LOFT_HOT_INLINE loft_int loft_text_size(loft_cx *cx, loft_str s) {
     return loft_str_is_null(cx, s) ? 0 : (loft_int) s.len;
 }
 
@@ -3631,7 +3643,7 @@ static void loft_vec_clear(loft_cx *cx, loft_ref v) {
 
 /* ── Bytes, enums and text in records ──────────────────────────────────────────────────── */
 
-static void loft_set_byte(loft_cx *cx, loft_ref r, uint32_t fld, uint8_t v) {
+LOFT_HOT_INLINE void loft_set_byte(loft_cx *cx, loft_ref r, uint32_t fld, uint8_t v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
     *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld) = v;
@@ -3648,7 +3660,7 @@ static uint8_t loft_enum_of_text(loft_cx *cx, const char *const *names, size_t n
 /* OpGetEnum: 0 for the null reference (the null address), the stored byte otherwise. */
 LOFT_HOT_INLINE uint8_t loft_pa_enum(loft_cx *cx, const uint8_t *p, uint32_t fld) { return p ? p[fld] : 0; }
 
-static uint8_t loft_get_enum(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE uint8_t loft_get_enum(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return 0;
     return *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
 }
@@ -3675,7 +3687,7 @@ static int64_t loft_range_default(loft_cx *cx, int64_t v, int64_t lo, int64_t hi
 }
 
 /* OpGetBoolean: the null boolean for the null reference, the stored byte otherwise. */
-static uint8_t loft_get_bool(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE uint8_t loft_get_bool(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return LOFT_BOOL_NULL;
     return *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld);
 }
@@ -3700,7 +3712,7 @@ static int loft_vec_absent(loft_cx *cx, loft_ref v) {
 /* Store::get_str: the string record `srec` (its length @4, its bytes from @8); null for no
  * record and for a length that runs past the store, so a corrupt record reads as null, never
  * past the buffer. */
-static loft_str loft_store_str(loft_cx *cx, loft_store_t *s, uint32_t srec) {
+LOFT_HOT_INLINE loft_str loft_store_str(loft_cx *cx, loft_store_t *s, uint32_t srec) {
     if (srec == 0 || srec > 0x7FFFFFFFu) return loft_null_text(cx);
     uint32_t len = loft_u32(cx, s, srec, 4);
     if (len / 8 + srec > s->size) return loft_null_text(cx);
@@ -3719,7 +3731,7 @@ LOFT_HOT_INLINE loft_str loft_pa_text(loft_cx *cx, const uint8_t *p, uint32_t fl
     return loft_store_str(cx, &cx->stores[store_nr], srec);
 }
 
-static loft_str loft_get_text(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE loft_str loft_get_text(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return loft_null_text(cx);
     loft_store_t *s = loft_store_of(cx, r);
     return loft_store_str(cx, s, loft_u32(cx, s, r.rec, r.pos + fld));
@@ -4367,10 +4379,11 @@ static void loft_vec_reserve(loft_cx *cx, loft_ref v, int64_t count, uint32_t si
  * elements.  A push that fits is one comparison, one store and a bump; the record's own length
  * is written when the window grows or closes, since nothing the loop runs reads it in between
  * (the emitter's proof, `hoist::push_window_ok`).  Passed and answered BY VALUE across the cold
- * growth arm, so a loop keeps the three in registers.  `rec` stands between `len` and `cap` on
- * purpose: adjacent, GCC's SLP pass carried the pair in one vector register and shuffled it out
- * at every push — 1.6 ns a push against 0.3 (bench 16 `f32_build`, -O2 and -O3 alike). */
-typedef struct { uint8_t *base; uint32_t len; uint32_t rec; uint32_t cap; uint16_t store_nr; } loft_win;
+ * growth arm, so a loop keeps the three in registers.  `len` and `cap` are word-sized (`size_t`),
+ * separated by `base` and wider than `rec`: adjacent 32-bit fields (`len` beside `cap`, or `len`
+ * beside `rec` once `loft_win_prealloc` read `rec`) made GCC's SLP pass pack the pair in one XMM
+ * register and shuffle `len` in and out on every push (`f32_build`: 1.24 ns/push vs 0.17 ns). */
+typedef struct { size_t len; uint8_t *base; size_t cap; uint32_t rec; uint16_t store_nr; } loft_win;
 
 /* Open a window over `v`'s vector of `size`-byte elements.  An absent vector, and a locked
  * store (`@FR-H-WriteLocked`), have no room: every push takes the growth arm, the ordinary
@@ -4395,7 +4408,8 @@ static loft_win loft_win_of(loft_cx *cx, loft_ref v, uint32_t size) {
  * with no room never moved its length, and a locked store is not written. */
 static void loft_win_sync(loft_cx *cx, loft_win w) {
     if (w.rec == 0 || w.cap == 0) return;
-    memcpy(loft_at(cx, &cx->stores[w.store_nr], w.rec, 4), &w.len, 4);
+    uint32_t len = (uint32_t) w.len;
+    memcpy(loft_at(cx, &cx->stores[w.store_nr], w.rec, 4), &len, 4);
 }
 
 /* vector::reserve_more: room for `extra` MORE elements than the vector holds; nothing when the
@@ -4512,7 +4526,7 @@ LOFT_HOT_INLINE loft_ref loft_win_slot(loft_cx *cx, loft_win *w, loft_ref v, uin
     loft_ref e = {0};
     e.store_nr = w->store_nr;
     e.rec = w->rec;
-    e.pos = 8 + w->len * size;
+    e.pos = 8 + (uint32_t) w->len * size;
     return e;
 }
 
@@ -5175,10 +5189,20 @@ static void loft_vec_add(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref
             return;
         }
     }
-    if (!same_vec && loft_u32(cx, s, v.rec, v.pos) == 0) {
+    if (!same_vec && loft_u32(cx, s, v.rec, v.pos) == 0 && !LOFT_WRITE_REFUSED(s)) {
         uint32_t rec = loft_claim(cx, s, (uint32_t) (((uint64_t) n * size + 15) / 8));
         loft_set_u32(cx, s, v.rec, v.pos, rec);
-        loft_set_u32(cx, s, rec, 4, 0);
+        loft_set_u32(cx, s, rec, 4, n);
+        if (v.store_nr == o.store_nr) o_rec = loft_u32(cx, loft_store_of(cx, o), o.rec, o.pos);
+        loft_ref dst = { v.store_nr, rec, 0, 0 }, src = { o.store_nr, o_rec, 0, 0 };
+        loft_copy_bytes(cx, dst, 8, src, 8, (size_t) n * size);
+        if (!T[tp].owns_heap) return;
+        for (uint32_t i = 0; i < n; i++) {
+            loft_ref a = { o.store_nr, o_rec, 8 + i * size, 0 };
+            loft_ref b = { v.store_nr, rec, 8 + i * size, 0 };
+            loft_copy_claims(cx, T, tp, a, b);
+        }
+        return;
     }
     loft_ref slot = loft_vec_append(cx, v, size);
     uint32_t append_pos = slot.pos;
@@ -5463,7 +5487,7 @@ static void loft_win_grow_copy(loft_cx *cx, loft_win *w, loft_ref v, const uint8
     loft_store_t *s = v.store_nr == 0xFFFF ? 0 : loft_store_of(cx, v);
     int inside = s && src >= s->buf && src < s->buf + (size_t) s->size * 8;
     if (!inside && w->cap != 0) {
-        uint32_t extra = n > w->len ? n : w->len;
+        uint32_t extra = n > w->len ? n : (uint32_t) w->len;
         loft_vec_reserve_more(cx, v, (int64_t) extra, size);
         *w = loft_win_of(cx, v, size);
         if ((uint64_t) w->len + n <= w->cap) {
@@ -5655,38 +5679,38 @@ LOFT_HOT_INLINE int loft_dc_is_elem(loft_cx *cx, loft_ref x, loft_ref v, uint32_
 /* ── Floats (src/ops.rs, the stdlib's #rust templates) ─────────────────────────────────────
  * float is a double, single a float; NaN is null.  A literal is written from its bits, so no
  * decimal round trip can change it. */
-static double loft_f64(loft_cx *cx, uint64_t bits) { double d; memcpy(&d, &bits, 8); return d; }
-static float loft_f32(loft_cx *cx, uint32_t bits) { float f; memcpy(&f, &bits, 4); return f; }
+LOFT_HOT_INLINE double loft_f64(loft_cx *cx, uint64_t bits) { double d; memcpy(&d, &bits, 8); return d; }
+LOFT_HOT_INLINE float loft_f32(loft_cx *cx, uint32_t bits) { float f; memcpy(&f, &bits, 4); return f; }
 
-static int loft_feq(loft_cx *cx, double a, double b) { return (isnan(a) && isnan(b)) || (a <= b && b <= a); }
-static int loft_flt(loft_cx *cx, double a, double b) { return !isnan(b) && !(a >= b); }
-static int loft_fle(loft_cx *cx, double a, double b) { return isnan(a) || (!isnan(b) && a <= b); }
+LOFT_HOT_INLINE int loft_feq(loft_cx *cx, double a, double b) { return (isnan(a) && isnan(b)) || (a <= b && b <= a); }
+LOFT_HOT_INLINE int loft_flt(loft_cx *cx, double a, double b) { return !isnan(b) && !(a >= b); }
+LOFT_HOT_INLINE int loft_fle(loft_cx *cx, double a, double b) { return isnan(a) || (!isnan(b) && a <= b); }
 /* @PLN217 — the same of two singles, compared as singles: the answers are the double forms',
  * since a single widens to a double exactly, and no double is made on the way. */
-static int loft_feq32(loft_cx *cx, float a, float b) { return (isnan(a) && isnan(b)) || (a <= b && b <= a); }
-static int loft_flt32(loft_cx *cx, float a, float b) { return !isnan(b) && !(a >= b); }
-static int loft_fle32(loft_cx *cx, float a, float b) { return isnan(a) || (!isnan(b) && a <= b); }
+LOFT_HOT_INLINE int loft_feq32(loft_cx *cx, float a, float b) { return (isnan(a) && isnan(b)) || (a <= b && b <= a); }
+LOFT_HOT_INLINE int loft_flt32(loft_cx *cx, float a, float b) { return !isnan(b) && !(a >= b); }
+LOFT_HOT_INLINE int loft_fle32(loft_cx *cx, float a, float b) { return isnan(a) || (!isnan(b) && a <= b); }
 
 /* op_conv_float_from_long: null becomes NaN. */
-static double loft_i2f(loft_cx *cx, int64_t v) { return v == LOFT_NULL ? (double) NAN : (double) v; }
+LOFT_HOT_INLINE double loft_i2f(loft_cx *cx, int64_t v) { return v == LOFT_NULL ? (double) NAN : (double) v; }
 /* `f.bits()` / `float_from_bits(v)` and the `single` pair: the IEEE-754 pattern moved as it
  * is, no conversion (`f64::to_bits` / `from_bits`); a single's 32 bits as a signed 32-bit
  * value. */
-static int64_t loft_f2bits(loft_cx *cx, double f) { int64_t v; memcpy(&v, &f, 8); return v; }
-static double loft_bits2f(loft_cx *cx, int64_t v) { double f; memcpy(&f, &v, 8); return f; }
-static int64_t loft_s2bits(loft_cx *cx, float f) { int32_t v; memcpy(&v, &f, 4); return v; }
-static float loft_bits2s(loft_cx *cx, int64_t v) { int32_t w = (int32_t) v; float f; memcpy(&f, &w, 4); return f; }
-static float loft_i2s(loft_cx *cx, int64_t v) { return v == LOFT_NULL ? (float) NAN : (float) v; }
+LOFT_HOT_INLINE int64_t loft_f2bits(loft_cx *cx, double f) { int64_t v; memcpy(&v, &f, 8); return v; }
+LOFT_HOT_INLINE double loft_bits2f(loft_cx *cx, int64_t v) { double f; memcpy(&f, &v, 8); return f; }
+LOFT_HOT_INLINE int64_t loft_s2bits(loft_cx *cx, float f) { int32_t v; memcpy(&v, &f, 4); return v; }
+LOFT_HOT_INLINE float loft_bits2s(loft_cx *cx, int64_t v) { int32_t w = (int32_t) v; float f; memcpy(&f, &w, 4); return f; }
+LOFT_HOT_INLINE float loft_i2s(loft_cx *cx, int64_t v) { return v == LOFT_NULL ? (float) NAN : (float) v; }
 /* @PLN217 — the same for an integer held in 32 bits. */
-static float loft_i2s32(loft_cx *cx, int32_t v) { return v == INT32_MIN ? (float) NAN : (float) v; }
+LOFT_HOT_INLINE float loft_i2s32(loft_cx *cx, int32_t v) { return v == INT32_MIN ? (float) NAN : (float) v; }
 
 /* OpCastIntFromFloat: NaN and a value outside i64 are null; else truncated toward zero. */
-static int64_t loft_f2i(loft_cx *cx, double v) {
+LOFT_HOT_INLINE int64_t loft_f2i(loft_cx *cx, double v) {
     if (isnan(v) || !(v >= -9223372036854775808.0 && v < 9223372036854775808.0)) return LOFT_NULL;
     return (int64_t) v;
 }
 
-static double loft_math1(loft_cx *cx, int id, double x) {
+LOFT_HOT_INLINE double loft_math1(loft_cx *cx, int id, double x) {
     switch (id) {
     case 0: return cos(x);
     case 1: return sin(x);
@@ -5703,7 +5727,7 @@ static double loft_math1(loft_cx *cx, int id, double x) {
     }
 }
 
-static float loft_math1s(loft_cx *cx, int id, float x) {
+LOFT_HOT_INLINE float loft_math1s(loft_cx *cx, int id, float x) {
     switch (id) {
     case 0: return cosf(x);
     case 1: return sinf(x);
@@ -5721,13 +5745,13 @@ static float loft_math1s(loft_cx *cx, int id, float x) {
 }
 
 /* id 0 is atan2; id 1 is the logarithm in base `b` (log10 and log2 exactly, else ln a / ln b). */
-static double loft_math2(loft_cx *cx, int id, double a, double b) {
+LOFT_HOT_INLINE double loft_math2(loft_cx *cx, int id, double a, double b) {
     if (id == 0) return atan2(a, b);
     if (id == 1) return b == 10.0 ? log10(a) : b == 2.0 ? log2(a) : log(a) / log(b);
     return (double) NAN;
 }
 
-static float loft_math2s(loft_cx *cx, int id, float a, float b) {
+LOFT_HOT_INLINE float loft_math2s(loft_cx *cx, int id, float a, float b) {
     if (id == 0) return atan2f(a, b);
     if (id == 1) return b == 10.0f ? log10f(a) : b == 2.0f ? log2f(a) : logf(a) / logf(b);
     return (float) NAN;
@@ -5746,14 +5770,14 @@ LOFT_HOT_INLINE void loft_set_float(loft_cx *cx, loft_ref r, uint32_t fld, doubl
     memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 8);
 }
 
-static float loft_get_single(loft_cx *cx, loft_ref r, uint32_t fld) {
+LOFT_HOT_INLINE float loft_get_single(loft_cx *cx, loft_ref r, uint32_t fld) {
     if (r.rec == 0) return (float) NAN;
     float v;
     memcpy(&v, loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), 4);
     return v;
 }
 
-static void loft_set_single(loft_cx *cx, loft_ref r, uint32_t fld, float v) {
+LOFT_HOT_INLINE void loft_set_single(loft_cx *cx, loft_ref r, uint32_t fld, float v) {
     if (r.rec == 0) return;
     if (LOFT_WRITE_REFUSED(loft_store_of(cx, r))) return;
     memcpy(loft_at(cx, loft_store_of(cx, r), r.rec, r.pos + fld), &v, 4);

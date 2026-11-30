@@ -41,7 +41,7 @@ Loft is a lightweight scripting language with null safety, built-in parallel exe
 
 === Prerequisites
 
-Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means *Rust 1.96 or later* — the same version `--native` needs to compile your programs. Install it from rustup.rs if you do not already have it:
+Building from source requires the Rust toolchain. loft is an edition-2024 crate, so that means *Rust 1.96 or later*. Running a built `loft` needs no Rust at all — `--native` compiles through your system's C compiler. Install Rust from rustup.rs if you do not already have it:
 
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -124,24 +124,22 @@ Run `loft --help` for the full list. The most commonly used flags are:
 
 === Running your program as a native binary
 
-`loft myprogram.loft` already compiles through `rustc` when it can find it, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling takes a few seconds the first time and then runs compute-heavy code many times faster than interpreting (Performance measures native against hand-written Rust). Ask for one on purpose when you want to:
+`loft myprogram.loft` already compiles through your system's C compiler when it can find one, and interprets when it cannot — you do not have to choose, and the answer is the same either way. Compiling needs no Rust toolchain at all: the C runtime is inside the `loft` binary. It takes under a second the first time, caches the binary, and runs compute-heavy code many times faster than interpreting (Performance measures native against hand-written Rust). Ask for it on purpose when you want to:
 
 ```
 loft --native myprogram.loft
 ```
 
-To see the generated Rust code without running it:
+To see the generated C code without running it:
 
 ```
-loft --native-emit myprogram.rs myprogram.loft
-cat myprogram.rs
+loft --native-emit myprogram.c myprogram.loft
+cat myprogram.c
 ```
 
-Native runs need `rustc` on your PATH — the same Rust you built loft with. Without it, `--native` says so and interprets instead. A downloaded release carries no native runtime, so it always interprets.
+==== Target toolchains
 
-==== Compiling through C
-
-`--native-c` writes your program as C and builds it with the C compiler already on your machine, so it needs no Rust at all: the C runtime is inside the `loft` binary. It answers what the interpreter answers; it is on its way to becoming what `--native` means. What each target needs:
+What each compiled target needs on your machine:
 
 When a tool is missing, loft says which and what to install on the machine it runs on.
 
@@ -244,6 +242,10 @@ fn count(v: const vector<integer>) -> integer {
 fn add_to(n: &integer, delta: integer) {
     n += delta;
 }
+// -> &T: return a live place inside a parameter (no lifetime annotation)
+fn first_slot(v: vector<integer>) -> &integer {
+    v[0]
+}
 ```
 
 ```rust
@@ -257,11 +259,14 @@ fn count(v: &Vec<i32>) -> usize {
 fn add_to(n: &mut i32, delta: i32) {
     *n += delta;
 }
+fn first_slot(v: &mut Vec<i32>) -> &mut i32 {
+    &mut v[0]
+}
 ```
 
-Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds exactly one thing on top of that: whole-value replacement, v = \[...\], seen by the caller. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
+Upside No borrow-checker errors. No lifetime annotations. No ownership transfer to reason about. Struct field mutations through a parameter are always visible to the caller. A collection parameter is SHARED with no annotation at all — field writes, element writes, appends, removes and clears all reach the caller. & adds exactly one thing on top of that: whole-value replacement, v = \[...\], seen by the caller, and a function can return -\> &T to expose an addressable place inside its parameter without lifetime syntax. A const parameter is read-only: a write through it, or passing it on to a parameter that is not const, is a compile error.
 
-Downside The compile-time guarantees are much weaker. Rust's borrow checker statically proves no aliased mutations, no dangling references, and no data races — before the program ever runs. Loft's const covers the name it marks and nothing more; aliasing is otherwise unchecked at compile time, and the engine's Rust runtime is what truly enforces memory safety.
+Downside The compile-time guarantees are much weaker. Rust's borrow checker statically proves no aliased mutations, no dangling references, and no data races — before the program ever runs. Loft's const covers the name it marks and nothing more; aliasing is otherwise unchecked at compile time, and memory safety relies on compile-time store-record lifetime checks together with bounds and null checks in the interpreter and C runtime.
 
 === ^ is XOR; \*\* or pow() for exponentiation
 
@@ -323,7 +328,7 @@ for x in items.iter().filter(|&&x| x > 0) {
 }
 ```
 
-Upside Reads like natural language. No closure syntax, no double-reference in the filter predicate. v\#remove inside a filtered loop also safely removes the current element while iterating — something that requires careful index management in Rust.
+Upside Reads like natural language. No closure syntax, no double-reference in the filter predicate. x\#remove inside a filtered loop also safely removes the current element while iterating — something that requires careful index management in Rust.
 
 Downside The inline if filter is limited to the loop it lives in. For multi-stage pipelines, loft offers map(v, f), filter(v, pred), and reduce(v, init, f) as composable higher-order functions — see section 11. Rust's lazy iterator chain (.filter().map().take\_while()) avoids intermediate allocations; loft's higher-order functions allocate a new vector at each stage.
 
@@ -498,7 +503,7 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 
 Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
 
-Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required operators, and there are no trait objects (dyn Trait), associated types, or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
+Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods and operators (including Self.Item companion types), and there are no trait objects (dyn Trait) or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
 === String formatting — embedded expressions
 
@@ -798,7 +803,7 @@ scores[user] = <span class="nm">95</span>
 nums.<span class="fn-call">append</span>(<span class="st">"x"</span>)            <span class="cm"># allowed at runtime</span>
 ```
 
-Upside All collection types — vector, hash, and sorted map — are built in; no extra import or install needed. Element types are checked at compile time. The same \[\] indexing syntax works on all three. for x in v if pred(x) { v\#remove; } safely removes the current element while iterating — something Python requires careful index management for.
+Upside All collection types — vector, hash, and sorted map — are built in; no extra import or install needed. Element types are checked at compile time. The same \[\] indexing syntax works on all three. for x in v if pred(x) { x\#remove; } safely removes the current element while iterating — something Python requires careful index management for.
 
 Downside Python's built-in dict and list are among the most heavily optimised data structures in any scripting runtime. Python also has set and frozenset (no loft equivalent), and ordered insertion semantics on dict (Python 3.7+), where a loft hash iterates in key order. Loft has comprehensions too (\[for x in v if x \> 0 { x \* 2 }\]), but they and the map() / filter() / reduce() higher-order functions build a whole vector at each stage, while Python's generators are lazy and allocation-free until consumed.
 
@@ -927,7 +932,7 @@ total = <span class="bi">sum</span>(results)
 
 Upside Built into the language — no import, no boilerplate. The GIL does not apply; worker threads run on separate OS threads inside the same process. Results arrive in the original vector order. The compiler validates the worker function signature at the call site. The thread count is set per call, making it easy to tune for the hardware.
 
-Downside A worker is a named function, not a lambda, and context from the calling scope reaches it only as extra scalar arguments: each worker runs on its own copy of the heap, so it cannot reach a struct or vector of the caller's. Python's ProcessPoolExecutor works with any picklable object and gives full control over timeouts, cancellation, and error propagation.
+Downside A worker is a named function, not a lambda: workers share the caller's stores read-only and accept extra context arguments as read-only structs, collections, tuples, text, scalars, or non-capturing fn values, while any write to a worker parameter is a compile error (and shared outside state such as files or stdout is off-limits). Python's ProcessPoolExecutor works with any picklable object and gives full control over timeouts, cancellation, and error propagation.
 
 === Generic functions — interface bounds, no duck typing
 
@@ -960,7 +965,7 @@ T = <span class="fn-call">TypeVar</span>(<span class="st">"T"</span>)
     <span class="kw">return</span> a <span class="kw">if</span> a > b <span class="kw">else</span> b
 ```
 
-Upside Basic generic functions (pass-through, wrapping, forwarding) work out of the box. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need without any user-visible type parameter syntax.
+Upside Basic generic functions (pass-through, wrapping, forwarding) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need without any user-visible type parameter syntax.
 
 Downside Operations on T require an explicit interface bound (\<T: Ordered\> for comparison, \<T: Addable\> for arithmetic, \<T: Printable\> for display); unbounded T stays opaque. Python's duck typing lets one function work on any type that supports the needed operation (len, \>, +) with no annotation, and Python 3.12 TypeVar/Protocol add optional static checking on top.
 
@@ -1354,14 +1359,12 @@ Wrapping a value in '{...}' inside a string formats it as text. Going the other 
 
 === Arithmetic and operator precedence
 
-Loft follows standard mathematical precedence: '\*' and '/' before '+' and '-'. Bitwise operators (\<\<, &, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: '^' is XOR, not exponentiation. For powers use 'pow(base, exp)' — a FLOAT function, so 'pow(2, 3)' does not resolve: raise in floats and come back. It answers a NULLABLE float ('float?'), because a power can be uncomputable, so the trip back is a checked cast or a discharge:
+Loft follows standard mathematical precedence: '\*' and '/' before '+' and '-'. Bitwise operators (\<\<, &, ^) have their own precedence — when mixing them with arithmetic, parentheses make your intent clear and avoid surprises. Note: '^' is XOR, not exponentiation. For integer powers use 'base \*\* exp' or 'pow(base, exp)'. Both resolve directly on integers and return 'integer?', because a negative exponent or an overflow has no whole-number answer and yields null. Discharge with '?? fallback' when a runtime exponent leaves the result nullable:
 
 ```
-pow(base, exp) as integer?           // the number, or null
-(pow(base, exp) ?? 0.0) as integer   // your own default instead
+2 ** pw_exp ?? 0
+pow(2, 10) ?? 0
 ```
-
-A bare 'as integer' is refused ("cannot cast a possibly-null `float?` to the non-null `integer`") unless loft can prove the power is defined: a whole-number constant exponent, or a base it knows is not negative. That proof depends on the arguments, so it does not generalise — write the '?' and it works for any arguments.
 
 ```rust
   assert(1 + 2 * 4 == 9, "Multiplication before addition");
@@ -1369,14 +1372,10 @@ A bare 'as integer' is refused ("cannot cast a possibly-null `float?` to the non
   assert(0x0a8 & 15 == 8, "Bitwise AND masks low 4 bits");
   assert(42 ^ 0b111111 == 21, "Bitwise XOR");
   assert(105 % 100 == 5, "Modulus (remainder)");
-```
-
-Written with the '?' on purpose: it keeps compiling whatever numbers a reader puts in.
-
-```rust
-  pw_base = 2.0;
-  assert(pow(pw_base, 3.0) as integer? == 8, "pow() for exponentiation");
-  assert((pow(pw_base, 10.0) ?? 0.0) as integer == 1024, "…or discharge, then cast");
+  pw_exp = 3;
+  assert((2 ** pw_exp ?? 0) == 8, "** operator for integer exponentiation");
+  assert((pow(2, 10) ?? 0) == 1024, "pow() resolves directly on integers");
+  assert((2 ** -1) == null, "Negative integer exponent yields null");
 ```
 
 'abs()' returns the absolute value — the distance from zero, always positive.
@@ -1466,7 +1465,7 @@ Because 'integer' is 64-bit, values far past the 32-bit limit of 2 billion work 
 
 A calculation whose result is too large to represent overflows — and in loft an overflow is uncomputable, so the result is null. It never wraps to a silently-wrong number, and it never crashes; execution continues with the null, exactly like divide-by-zero above. Check the result for null (or keep intermediate values in range) when multiplying or summing very large numbers.
 
-A sized integer ('u8', 'i16', a field declared 'integer limit(0, 255)') has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one ('u8?') gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero. What you never get is a wrapped number.
+A sized integer ('u8', 'i16', a field declared 'integer limit(0, 255)') has a smaller range, so it overflows sooner — and where it lands depends on one thing: whether the slot can hold null. A nullable one ('u8?') gets the null, the same as above. A non-nullable one has nowhere to put it, so it gets the type's default instead — 0 for every range that includes zero — and loft emits 'advice\[narrow-fallback\]' on an unguarded step such as 'fixed += 10;'. What you never get is a wrapped number.
 
 ```rust
   small: u8? = 250;
@@ -1665,10 +1664,11 @@ Put a colon after the value inside '{...}' to control how it looks. '{value:widt
   assert(round(PI * 1000.0) == 3142.0, "PI constant");
 ```
 
-'pow(base, exponent)' raises a number to a power — this is exponentiation. Note: '^' in Loft is bitwise XOR, NOT exponentiation. Always use pow() for powers. 'log(value, base)' is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4^5 = 1024, and log(1024, 2) = 10 because 2^10 = 1024.
+'base \*\* exponent' and 'pow(base, exponent)' raise a number to a power. Note: '^' in Loft is bitwise XOR, NOT exponentiation — use '\*\*' or 'pow()' for powers. 'log(value, base)' is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4.0 \*\* 5.0 = 1024.0, and log(1024, 2) = 10 because 2 \*\* 10 = 1024.
 
 ```rust
-  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4^5");
+  assert(4.0 ** 5.0 == 1024.0, "** operator for float powers");
+  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4 ** 5");
 ```
 
 'sin' and 'cos' work in radians, not degrees. A full circle is 2\*PI radians; a half circle (180 degrees) is PI radians. sin(PI) should be exactly zero but computers use approximations for decimal numbers, so you may get something like 0.0000000001 instead. We use ceil() to round it up to 0. cos(PI) is exactly -1, so the whole expression ceil(~0 + -1 \* 1000) lands at -1000.
@@ -1716,11 +1716,11 @@ fn greet(name: text, greeting: text = "Hello") -> text {
 
 === Default arguments that involve other arguments
 
-A default value can be any expression, not just a literal — including one that references earlier parameters, which are in scope by the time their default is evaluated. So 'end' can default directly to the length of the earlier 't'.
+A default value can be any expression, not just a literal — including one that references earlier parameters, which are in scope by the time their default is evaluated. So 'end' can default directly to 'len(t)' (the character count of the earlier 't'), paired with 'char\_slice' so both bounds count characters.
 
 ```rust
 fn substring(t: text, start: integer = 0, end: integer = len(t)) -> text {
-  t[start..end]
+  t.char_slice(start, end)
 }
 ```
 
@@ -1762,9 +1762,9 @@ fn classify(n: integer) -> text {
 
 === Const and Reference Parameters
 
-Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. It tells the compiler "this function must never change this value", and the compiler enforces it: assigning to a const parameter is a compile error ("Cannot modify const parameter"). '&' is the opposite promise: "this function will modify this value." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &"). These rules make it easy to read a function signature and know what it does to its inputs.
+Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so mutating its contents ('v += \[1\]', 'v\[0\] = 9', 'c.field = 1', 's += "!"') or assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter"). Re-pointing the local parameter name ('s = "other"', 'v = \[7, 8\]') only rebinds the callee's local slot without changing the frozen value or reaching the caller (a plain 'text' parameter never writes through to the caller anyway). '&' is the opposite promise: "this function will modify the caller's variable." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &").
 
-'const' earns its keep on a parameter the function COULD write through — a text, a vector, a struct. On a primitive you never modify it is reported as needless ('needless-const-parameter'), because a plain 'integer' parameter is already a copy and const adds nothing to it.
+Put 'const' on parameters whose contents could otherwise be mutated in place (a vector, struct, or text). On an unmodified primitive such as 'integer', 'const' emits 'warning\[needless-const-parameter\]', because a plain 'integer' parameter is already an independent copy.
 
 ```rust
 fn shout(s: const text) -> text {
@@ -1783,13 +1783,13 @@ fn scale(a: integer, factor: integer) -> integer {
 You can define two functions with the same name as long as their parameter types differ. Loft picks the right one at compile time based on the type of the argument you pass.
 
 ```rust
-fn describe_int(v: integer) -> text {
+fn describe(v: integer) -> text {
   "integer:{v}"
 }
 ```
 
 ```rust
-fn describe_text(v: text) -> text {
+fn describe(v: text) -> text {
   "text:{v}"
 }
 ```
@@ -1893,11 +1893,11 @@ v = 3 + 4 + 1 = 8
   assert(shout("hi") == "hi!", "const parameter: {shout(\"hi\")}");
 ```
 
-Loft selects the right function based on the type of the argument.
+Loft selects the right 'describe' overload based on the type of the argument.
 
 ```rust
-  assert(describe_int(42) == "integer:42", "Integer describe");
-  assert(describe_text("hi") == "text:hi", "Text describe");
+  assert(describe(42) == "integer:42", "Integer describe");
+  assert(describe("hi") == "text:hi", "Text describe");
 ```
 
 A function reference is stored in a variable with type 'fn(...) -\> ...'. Calling it looks exactly like a regular function call.
@@ -2017,8 +2017,10 @@ fn append_one_v(v: vector<integer>, x: integer) {
 ```
 
 ```rust
-fn replace_all_plain(v: vector<integer>) {
+fn replace_all_plain(v: vector<integer>) -> integer {
+  old = v[0] ?? 0;
   v = [7, 7];
+  old + (v[0] ?? 0)
 }
 ```
 
@@ -2090,10 +2092,12 @@ A slice gives you part of a vector as a new vector. 'v\[a..b\]' contains element
   assert("{pows[..3]}" == "[1,2,4]", "Open-start sub-vector");
 ```
 
-Accessing an index that does not exist is safe: Loft returns null instead of crashing. You can check for null with '!' (logical not) because null is falsy.
+Negative indices in '-len(v)..-1' count from the end ('pows\[-1\]' is 16, not null), while an index past either end ('i \>= len(v)' or 'i \< -len(v)') yields null instead of crashing. You can check for null with '!' (logical not) because null is falsy.
 
 ```rust
+  assert(pows[-1] == 16, "Negative index counts from the end");
   assert(!pows[10], "Out-of-bounds access returns null");
+  assert(!pows[-10], "Past negative length returns null");
 ```
 
 === Comprehensions
@@ -2141,7 +2145,7 @@ This creates 16 identical copies in one expression. See the Struct page for exam
 
 A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.
 
-Exactly one thing stays local: replacing the WHOLE value. Writing 'v = \[7, 7\]' inside the function gives that function a different vector and leaves the caller's alone. Mark the parameter '&' when you want that replacement to reach the caller as well.
+Exactly one thing stays local: replacing the WHOLE value. Writing 'v = \[7, 7\]' inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers 'warning\[dead-assignment\]' and 'warning\[never-read\]'). Mark the parameter '&' when you want that replacement to reach the caller as well.
 
 ```
 fn replace_all(v: &vector<integer>) { v = [7, 7]; }   // caller sees the new vector
@@ -2159,8 +2163,8 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
-  replace_all_plain(kept);
-  assert(len(kept) == 3, "replacing the whole value stays inside the function");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&'");
@@ -2208,7 +2212,7 @@ You can chain these calls: filter first, then map, then reduce.
 
 = Structs
 
-A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: 'product.price'. Here is a simple product record. All four fields are plain integers or text.
+A struct groups related values under one name. Instead of keeping a product's name, price, and stock count in three separate variables that can drift out of sync, you bundle them together into a Product struct. Each piece of data inside the struct is called a field. You read and write fields using dot notation: 'product.price'. Here is a simple product record. All three fields are plain integers or text.
 
 ```rust
 struct Product {
@@ -2435,7 +2439,7 @@ Formatting a struct shows all fields compactly.
 Call a method on a variable using dot notation.
 
 ```rust
-  purple = Colour {r: 128, b: 128 };
+  purple = Colour {r: 128, g: 0, b: 128 };
   assert("{purple.to_hex():x}" == "800080", "hex method result");
 ```
 
@@ -2513,13 +2517,13 @@ Binding the whole value copies it, so the original keeps its own stock.
   assert(spare.stock == 3, "and the copy moves on its own");
 ```
 
-The same field expression, in the two positions: bound it copies, passed it does not. This pair is easy to generalise the wrong way in either direction.
+The same field expression, in the two positions: bound it copies, passed it does not. Mutating a bound copy without reading it back triggers 'warning\[lost-write\]', because the write never reaches the source field. This pair is easy to generalise the wrong way in either direction.
 
 ```rust
   bx8 = Holder8 { v: [1, 2, 3] };
   av8 = bx8.v;
   av8[0] = 42;
-  assert(bx8.v[0] == 1, "binding a vector field copies it");
+  assert(av8[0] == 42 and bx8.v[0] == 1, "binding a vector field copies it");
   cx8 = Holder8 { v: [1, 2, 3] };
   touch8(cx8.v);
   assert(cx8.v[0] == 99, "passing the same field shares it");
@@ -2720,11 +2724,14 @@ Plain enum values are ordered by declaration position. North comes first (smalle
   assert(Direction.West > South, "West declared last, so it is greatest");
 ```
 
-Convert between text and enum in both directions.
+Convert between text and enum in both directions. A constant string literal can use 'as Direction' directly. For runtime text, use the checked cast 'as Direction?' — it returns null when the text does not match any variant, whereas a bare runtime 's as Direction' falls back to the first variant and emits 'warning\[enum-parse-default\]'.
 
 ```rust
   assert("{d}" == "East", "Format plain enum as text");
-  assert("West" as Direction == West, "Parse text to enum");
+  assert("West" as Direction == West, "Parse constant text to enum");
+  raw_dir = "South";
+  assert(raw_dir as Direction? == South, "Checked runtime parse to enum");
+  assert(("Unknown" as Direction?) == null, "Unknown variant name gives null");
 ```
 
 Use a plain enum method like any other method.
@@ -2881,6 +2888,19 @@ struct Db {
 ```
 
 ```rust
+struct OptElm {
+  key: text?,
+  value: integer
+}
+```
+
+```rust
+struct OptDb {
+  map: sorted < OptElm[key] >
+}
+```
+
+```rust
 fn main() {
 ```
 
@@ -2905,7 +2925,13 @@ Use square brackets with the key value to find a record instantly. If the key is
   assert(db.map["Two"].value == 2, "Key lookup: Two");
   assert(db.map["Three"].value == 3, "Key lookup: Three");
   assert(!db.map["Five"], "Missing key returns null");
-  assert(!db.map[null], "Null key returns null");
+```
+
+When the key field is nullable ('key: text?'), looking up 'null' is warning-clean and returns null when no null-keyed record is present (passing 'null' to a non-null 'text' key emits a warning because the key type forbids null).
+
+```rust
+  opt_db = OptDb {map: [OptElm {key: "One", value: 1 }] };
+  assert(!opt_db.map[null], "Null key returns null");
 ```
 
 Append new elements with '+='; they are placed in the correct sorted position.
@@ -3107,10 +3133,12 @@ All records from "cherry" onward to the end of the sorted order.
 
 ```rust
   tail_count = 0;
-  for w in d.words if w.name >= "cherry" {
-    tail_count += 1
+  tail_score = 0;
+  for w in d.words["cherry"..] {
+    tail_count += 1;
+    tail_score += w.score
   }
-  assert(tail_count == 3, "cherry, date, elderberry = {tail_count}");
+  assert(tail_count == 3 and tail_score == 11, "cherry(8), date(2), elderberry(1) = {tail_count} ({tail_score})");
 ```
 
 === Open-ended Range (head)
@@ -3119,18 +3147,18 @@ All records up to and including "banana".
 
 ```rust
   head_names = "";
-  for w in d.words if w.name <= "banana" {
+  for w in d.words[..="banana"] {
     head_names += w.name + " "
   }
   assert(head_names == "apple banana ", "apple and banana: '{head_names}'");
 ```
 
-=== Range outside the for (building a result vector)
+=== Collecting a Key Range into a Vector
 
-Collect matching records into a vector for later use.
+Collect matching records from a key range directly into a vector.
 
 ```rust
-  subset = [for w in d.words if w.name >= "banana" && w.name <= "cherry" { w.score }];
+  subset = [for w in d.words["banana"..="cherry"] { w.score }];
   assert(subset[0] == 3, "first in range: {subset[0]}");
   assert(subset[1] == 8, "second in range: {subset[1]}");
 }
@@ -3210,7 +3238,10 @@ A 'for' loop visits all elements in key order.
 
 === Range Queries
 
-Provide a range in the first key position to visit only the matching slice. '\[83..92, "Two"\]' means: nr from 83 up to (not including) 92, and key from "Two" down (since the key is sorted descending, "Two" is the start of that descending segment).
+A range query pairs a lower key bound before '..' (or '..=') with an upper key bound after it; either bound may be a primary-key prefix or a composite key:
+
+- 'db.map\[83..92, "Two"\]' starts at 'nr \>= 83' and stops before composite '(92, "Two")'.
+- 'db.map\[83, "Four"..92\]' starts at '(83, "Four")' and stops before 'nr == 92'.
 
 ```rust
   sum = 0;
@@ -3223,6 +3254,16 @@ Elements matched: (83, Three, 3), (83, Four, 4), (83, Five, 5)
 
 ```rust
   assert(sum == 345, "Range iteration result: {sum}");
+  sub_sum = 0;
+  for v in db.map[83, "Four"..92] {
+    sub_sum = sub_sum * 10 + v.value;
+  }
+```
+
+Starts at (83, Four, 4), visits (83, Five, 5), stops before nr == 92
+
+```rust
+  assert(sub_sum == 45, "Composite lower bound range: {sub_sum}");
 ```
 
 === Loop Helpers: \#first and \#count
@@ -3935,7 +3976,7 @@ Methods defined in the library are called on the value directly — no prefix on
 
 === Extending a Library Type
 
-You can add new methods to a library type from your own file. Write the `self` parameter type with the `::` separator and the compiler treats the function as a method on that type.
+You can add new methods to a library type from your own file. Write the `self` parameter type as `libname::Type` (required under `use libname;`, and always unambiguous) or bare `Type` when imported via `use libname::\*;` or `use libname::Type;`, and the compiler treats the function as a method on that type.
 
 ```rust
 fn shifted(self: testlib::Point, dx: float, dy: float) -> testlib::Point {
@@ -4022,7 +4063,7 @@ A definition the library did NOT mark `pub` is not reachable from outside at all
   assert(testlib::add(3, 4) == 7, "the pub surface answers");
 ```
 
-Library types work as function parameter types when written with their full namespace prefix in the function signature. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.
+Library types work as function parameter and return types: write `libname::Type` under `use libname;`, or bare `Type` when imported via `use libname::\*;` or `use libname::Type;`. A struct with a vector field can be initialised via a struct literal, including elements that are themselves library structs.
 
 ```rust
   bag2 = testlib::Bag {label: "full", count: 3, items: [
@@ -4065,7 +4106,7 @@ A lone script with no manifest above it reads its `lib/` flat, so there a librar
 
 A library your project has pinned (in `loft.lock`) always loads that version, whatever same-named file lies in the directory you run from. To debug or fix it, say so: `--lib \<dir\>` runs your copy for one run, and `loft develop mylib` puts an editable copy in `lib/mylib` that the project uses until `loft develop --done mylib`.
 
-The `loft.toml` manifest carries the whole package declaration — name, version, dependencies, native crates, build targets. Two of its settings decide how the library above is LOADED:
+The `loft.toml` manifest carries the whole package declaration — name, version, dependencies, C99 shims, build targets. Two of its settings decide how the library above is LOADED:
 
 ```
 [package]
@@ -4093,7 +4134,7 @@ Taking only what you name is the stronger position, because it makes you immune 
 
 \*\*`pub` decides the surface.\*\* Only `pub` definitions come in bare, can be named by an import, or answer to `lib::name`; a library's non-`pub` items are its own.
 
-\*\*Native extensions.\*\* A library can be pure `.loft`, or ship a Rust crate beside it: declare `\[library\] native = "..."` in `loft.toml` and loft builds and links it for you. See doc/claude/PACKAGES.md in the loft repository for the build + binding model.
+\*\*Native extensions.\*\* A library can be pure `.loft`, or ship a C99 shim beside it: declare `\[c\] shim = "c/mylib.c"` in `loft.toml` and bind its symbols in `.loft` with `\#c` declarations — loft compiles and links the same C source across native, interpreter, and WebAssembly targets.
 
 ```rust
 }
@@ -5078,9 +5119,9 @@ A guarded arm like `Red if cond =\> ...` does not count as handling the `Red` va
 
 A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs `&`.
 
-`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` inside a plain parameter gives that function a different vector and leaves the caller's alone; through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
+`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags `warning\[never-read\]` and `warning\[dead-assignment\]`); through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
 
-A plain BIND is the opposite, and the pair is what catches people: `d = self.data` COPIES, so `d += \[x\]` leaves `self.data` at its old length. Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.
+A plain BIND is the opposite, and the pair is what catches people: `d = self.data` COPIES, so `d += \[x\]` leaves `self.data` at its old length (and mutating that copy without reading it back triggers `warning\[lost-write\]`). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.
 
 ```rust
   shared = [1, 2, 3];
@@ -5116,10 +5157,6 @@ Naming some fields and omitting others is legal, and each omitted field takes it
 === A field only some variants declare answers null on the others
 
 Enum payloads are named fields you read straight — `shape.radius`. Where every variant declares the same name and type it is ONE slot and each variant reads its own value. Where only SOME declare it, a value of any other variant has no such field: the read answers null, although the field's type does not say it can, and a write to it is silently dropped. loft warns (`warning\[variant-field-unchecked\]`); bind the field in a `match` arm or an `is` test, which is per-variant and cannot reach the wrong one.
-
-=== A yield inside an expression runs eagerly on --native
-
-A generator is suspended at each `yield` on both backends when the `yield` is a statement — in any loop, `if`, `match`, nested loop or beside a `continue`, for any yielded type.  A `yield` inside an expression is different when an operand before it could change while the generator is suspended, as in `s = s + { yield x; "b" }` with `s` a text.  On --native that loop runs to its end before the first value is handed out.  The values agree, the side effects do not, and an endless loop of that shape never hands out a value on --native: it runs until memory runs out.  Make the `yield` a statement of its own: `yield x; s = s + "b";`.
 
 === XOR is `^`, not exponentiation
 
@@ -5560,7 +5597,7 @@ Walkable   — the method `children() -> vector<Self>`.  The standard library's
 
 Reach for `Ordered + Addable` when you want `+` and a comparison.
 
-`-` desugars to the same `OpMin` name at BOTH arities, so unary negation and binary subtraction are two SIGNATURES of one name — and therefore two bounds: `\<T: Numeric\>` gives you `-a`, `\<T: Subtractable\>` gives you `a - b`, and `\<T: Numeric + Subtractable\>` gives you both.  A user type may declare `OpMin` at both arities, in either order: `a - b` reaches the binary one and `-a` the unary one, so it satisfies both bounds.
+Unary `-a` (`operator negate`, `Numeric`) and binary `a - b` (`operator minus`, `Subtractable`) are separate operators and separate bounds: `\<T: Numeric\>` gives you `-a`, `\<T: Subtractable\>` gives you `a - b`, and `\<T: Numeric + Subtractable\>` gives you both.  A user type defines `operator negate` and `operator minus` independently (see `Money` below) to satisfy either or both bounds.
 
 ```rust
 fn gen_diff<T: Subtractable>(gen_a: T, gen_b: T) -> T { gen_a - gen_b }
@@ -6010,7 +6047,7 @@ A 'for' loop drives the generator forward automatically. The body runs once per 
 
 === The body really is suspended
 
-Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next 'yield'.  This holds on both backends for every 'yield' that is a statement of its own.
+Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next 'yield', on both backends.
 
 === Manual advance with next() and exhausted()
 
@@ -6156,12 +6193,10 @@ Squares via for loop with index tracking.
 
 'counted' is asked for a thousand values and the loop breaks after six. Its step counter shows the body ran six times, not a thousand — the work for the values nobody asked for was never done.
 
-⚠ That holds on BOTH backends for every 'yield' that is a statement: in a 'for' or 'while' loop, under an 'if' or 'match', in a nested loop, beside a 'continue', whatever type it yields.  A 'yield' inside an EXPRESSION, after an operand that could change while the generator waits ('s = s + { yield x; "b" }' with 's' a text), runs the whole loop eagerly on --native, so its side effects happen for values the consumer never asks for.  The VALUES are the same either way.  An ENDLESS eager loop never hands out a value at all: on --native it runs until memory runs out.  Keep each 'yield' a statement of its own.
-
 ```rust
   trace = Trace { steps: 0 };
   seen = 0;
-  for n in counted(1000, trace) {
+  for _ in counted(1000, trace) {
     seen += 1;
     if seen > 5 { break; }
   }
@@ -6618,7 +6653,7 @@ A guard can also read what the PATTERN bound, which is where guards earn their k
 
 The underscore `\_` matches anything, and it must be the LAST arm: it matches everything, so an arm written after it could never be selected, and the compiler says so.
 
-Whether you NEED a `\_` depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a `\_` to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no `\_` is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch, because nothing warns you — see "When nothing matches" below.
+Whether you NEED a `\_` depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a `\_` to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no `\_` is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch: the compiler does not refuse it, though it emits `advice\[match-scalar-hole\]` — see "When nothing matches" below.
 
 ```rust
   x = 7;
@@ -7128,7 +7163,7 @@ struct Box { items: vector<Item> }
 
 === A scalar argument is copied
 
-The callee gets its own number.  Nothing it does can reach the caller.
+The callee gets its own number.  Nothing it does can reach the caller, and the compiler flags the unread reassignment (`warning\[dead-assignment\]`), naming `n: &integer` as the cure when the caller was meant to see it.
 
 ```rust
 fn bump(n: integer) { n = n + 1; }
@@ -7215,7 +7250,7 @@ This is the half people assume is the other way round.  `&` is NOT the permissio
   assert(swap.items[0].val == 99, "a `&` parameter can");
 ```
 
-So read `&` on a signature as "this function may hand you back a different value", not as "this function may modify what you give it".
+So read `&` on a parameter as "this function may hand you back a different value", not as "this function may modify what you give it". (`&` on a return type — `fn first\_item(b: Box) -\> &Item { b.items\[0\] }` — works in the return direction: it hands back a live place inside one parameter so callers can mutate or forward that slot directly; see the Structs page.)
 
 === Forwarding carries it through
 
@@ -7281,14 +7316,14 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F9\*\* — `index\<T\[keys\]\>` B-tree index (asc/desc, multi-key)
 - \*\*\@F10\*\* — `iterator\<T\>` values
 - \*\*\@F11\*\* — Tuples — anonymous fixed-arity `(T1, T2, …)`
-- \*\*\@F12\*\* — Struct records — fields, `= default`, `computed`, `limit`/`not null`/`assert`
+- \*\*\@F12\*\* — Struct records — fields, `= default`, `computed`, `limit` / `assert`
 - \*\*\@F13\*\* — Simple enums (ordered value types)
 - \*\*\@F14\*\* — Polymorphic struct-enums (per-variant fields)
 - \*\*\@F15\*\* — Enum-scoped variant names + context inference
 - \*\*\@F16\*\* — Functions & declarations (`pub`, parameters, return)
 - \*\*\@F17\*\* — Named arguments + default parameter values
 - \*\*\@F18\*\* — `const` parameters
-- \*\*\@F19\*\* — Method dispatch via `self` / `both`
+- \*\*\@F19\*\* — Method dispatch via `self`
 - \*\*\@F20\*\* — Variant-based dynamic dispatch
 - \*\*\@F21\*\* — References `&T` — parameters, bindings + place returns
 - \*\*\@F22\*\* — Closures & lambdas (value capture, cross-scope)
@@ -7309,7 +7344,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F37\*\* — Operator set — arithmetic/comparison/logical/bitwise/unary, `\*\*`
 - \*\*\@F38\*\* — Arithmetic safety — integer overflow/÷0 → null; null propagates through arithmetic
 - \*\*\@F39\*\* — Math & trigonometry library
-- \*\*\@F40\*\* — File & directory I/O (+ durable-store binding)
+- \*\*\@F40\*\* — File & directory I/O
 - \*\*\@F41\*\* — Environment & arguments (env vars, arguments(), program dirs, path resolution)
 - \*\*\@F42\*\* — JSON — json\_parse, JsonValue, Type.parse, to\_json
 - \*\*\@F43\*\* — Random numbers (rand\_seed / rand / rand\_indices)
@@ -7319,10 +7354,10 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F47\*\* — Library imports / module system (`use` forms, `pub`)
 - \*\*\@F48\*\* — The `loft` CLI — run a program, `--interpret` / `--native`, `--timeout`, `--help`
 - \*\*\@F49\*\* — REPL — interactive sessions
-- \*\*\@F50\*\* — Introspection — `loft introspect` (bytecode / native Rust / slot tables)
+- \*\*\@F50\*\* — Introspection — `loft introspect` (bytecode / slot & type tables) + `--native-emit`
 - \*\*\@F51\*\* — Debugger — breakpoints, frame capture, scripted RPC
 - \*\*\@F52\*\* — Source formatter — canonical `.loft` output
-- \*\*\@F53\*\* — Native-binary backend (`--native` → rustc)
+- \*\*\@F53\*\* — Native-binary backend (`--native` → C)
 - \*\*\@F54\*\* — Browser / WASM target (`--html` / `--native-wasm`)
 - \*\*\@F55\*\* — Package management (`loft install`, `loft.toml`, lockfile)
 - \*\*\@F56\*\* — Live code reload — patch a running program
@@ -7376,7 +7411,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@I65\*\* — Bytecode code generator
 - \*\*\@I66\*\* — Bytecode VM / executor
 - \*\*\@I67\*\* — Opcode implementations
-- \*\*\@I68\*\* — Native Rust generator
+- \*\*\@I68\*\* — Native C99 generator
 - \*\*\@I69\*\* — Word-addressed store
 - \*\*\@I70\*\* — Database — alloc / persistence / journal / snapshot / schema
 - \*\*\@I71\*\* — DbRef pointers & collection keys
@@ -8185,7 +8220,7 @@ pub interface Equatable {
 }
 ```
 
-Types that support the `==` equality operator: every type, compared by content at every depth (\@C91).  `==` is always structural and no type redefines it, so this declares nothing; a deep comparison of a type's own is a named method.  A tuple compares element by element, as its concrete `==` does.
+Types that support the `==` equality operator: every type, compared by content at every depth.  `==` is always structural and no type redefines it, so this declares nothing; a deep comparison of a type's own is a named method.  A tuple compares element by element, as its concrete `==` does.
 `!=` derives from it (`a != b` is `!(a == b)`).
 
 ```rust
@@ -9181,7 +9216,7 @@ pub enum FileResult {
 }
 ```
 
-Result of a filesystem-mutating operation (delete, move, mkdir). Use ok() to get a simple boolean, or match on specific variants for detailed error handling.  Every variant can actually be produced: Ok on success, NotFound for a missing / out-of-project path (a REFUSED one is Other), PermissionDenied when the OS refuses access, IsDirectory when a file op targets a directory (e.g. deleting a directory with delete()), NotEmpty when rmdir() is given a directory that still holds entries, and Other for anything else. (--native and --interpret classify from the OS error; the wasm host reports only Ok / Other, and NotFound still comes from the loft-level existence check.)
+Result of a filesystem-mutating operation (delete, move, mkdir). Use ok() to get a simple boolean, or match on specific variants for detailed error handling.  Every variant can actually be produced: Ok on success, NotFound for a missing / out-of-project path (a REFUSED one is Other), PermissionDenied when the OS refuses access, IsDirectory when a file op targets a directory (e.g. deleting a directory with delete()), NotEmpty when rmdir() is given a directory that still holds entries, and Other for anything else. (--native and --interpret classify from the OS error; on the wasm host fs\_ops checks existence after path validation, returning Other on refused paths and NotFound when the path is absent.)
 
 ```rust
 pub fn ok(self: FileResult) -> boolean
@@ -9686,7 +9721,7 @@ Returns true if self ends with value. Use for suffix matching (e.g., file extens
 pub fn path_inside(root: text, path: text) -> text?
 ```
 
-Where `path` lies under `root`, or null when it would lie outside it (`\@FR-Path-Inside`). Use it for a path a program did not write itself — the path of a request, a name out of an archive, a file name a user typed — before handing it to `file`, `read\_bytes` or `delete`: loft opens whatever path it is given (`../../etc/passwd` and `/etc/passwd` included), and this is the check that keeps such a path inside the directory it was meant for. at = path\_inside("public", request\_path); if at == null { respond(403, "outside") } else { serve(file(at)) } The path is read as loft reads every path: `/` and `\\` both separate, `.` stays where it is and `..` steps up.  A `..` that stays inside is fine (`a/../b` is `root/b`); one that steps above the root is null, as are an absolute path and one naming a drive (`C:`).  Null means OUTSIDE, which is not "no such file": answer it as a refusal.  A symbolic link inside the root is followed where it leads, as the file system does.
+Where `path` lies under `root`, or null when it would lie outside it. Use it for a path a program did not write itself — the path of a request, a name out of an archive, a file name a user typed — before handing it to `file`, `read\_bytes` or `delete`: loft opens whatever path it is given (`../../etc/passwd` and `/etc/passwd` included), and this is the check that keeps such a path inside the directory it was meant for. at = path\_inside("public", request\_path); if at == null { respond(403, "outside") } else { serve(file(at)) } The path is read as loft reads every path: `/` and `\\` both separate, `.` stays where it is and `..` steps up.  A `..` that stays inside is fine (`a/../b` is `root/b`); one that steps above the root is null, as are an absolute path and one naming a drive (`C:`).  Null means OUTSIDE, which is not "no such file": answer it as a refusal.  A symbolic link inside the root is followed where it leads, as the file system does.
 
 ```rust
 pub fn dir(self: text) -> text
@@ -9840,7 +9875,7 @@ The same over the byte RANGE `lo..hi` of the buffer, read in place: what a decod
 pub fn chr(cp: integer) -> text
 ```
 
-Build a one-character text from a Unicode CODE POINT — the inverse of the `ch as integer` that text iteration already gives you, and the code-point twin of text\_from\_bytes' byte route.  Use when you have a number and need the character it names: decoding an escape (`\\u{...}`, an HTML entity), walking a code-point table, or reassembling text a code point at a time. chr(65)      "A"     chr(233)    "é" chr(20013)   "中"    chr(128512) "😀" A code point that names no character answers the EMPTY text, never a crash: a surrogate (D800-DFFF), anything past U+10FFFF, a negative number — and also 0, because `character` uses 0 as its null and text iteration stops there, so a NUL built here could not be read back.  If you need an embedded NUL, go through the byte route: `text\_from\_bytes(\[0\])` carries one.
+Build a one-character text from a Unicode CODE POINT — the inverse of the `ch as integer` that text iteration already gives you, and the code-point twin of text\_from\_bytes' byte route.  Use when you have a number and need the character it names: decoding an escape (`\\u{...}`, an HTML entity), walking a code-point table, or reassembling text a code point at a time. chr(65)      "A"     chr(233)    "é" chr(20013)   "中"    chr(128512) "😀" A code point that names no character answers the EMPTY text, never a crash: a surrogate (D800-DFFF), anything past U+10FFFF, a negative number — and also 0, because `0 as character` is `character`'s null sentinel.  Write an embedded NUL byte as `"\\0"` or `text\_from\_bytes(\[0 as u8\])`.
 
 == Stack traces
 
@@ -10356,8 +10391,9 @@ The language itself becomes feature-complete, well-documented, and tooling-frien
 - *Error recovery* — the parser continues after a token-level failure and reports multiple errors in a single pass — *shipped* (a two-error program reports both in one pass).
 - *REPL* — running `loft` with no arguments starts an interactive session; definitions persist across lines — *shipped* (bare `loft` starts one and restores the last session).
 - *Developer warnings* — Clippy-inspired lints for common mistakes — *shipped* (a two-tier warning/advice set with `--explain` fix lines).
-- *AOT library compilation* — automatically compile libraries to native shared libs for faster startup — *shipped* (a `use`d library builds its own native library when a Rust toolchain is present).
+- *AOT library compilation* — automatically compile libraries to native shared libs for faster startup — *shipped*: a `use`d library builds its own native library when a C compiler is present (shipped as hosted C units).
 - *Stdlib hygiene* — a `std::` prefix for shadowed builtins; library enums in `match` arms without qualification — *shipped*.
+- *Place returns, interface defaults, and parallel context* — `-> &T` place-returning functions, default `fn` bodies on `interface` declarations, and read-only struct/collection context arguments in `par(...)` — *shipped* (2026.12).
 
 ==== Compilation cache
 
@@ -10373,7 +10409,7 @@ The parsed standard library and program are cached under `.loft/` and restored o
 ==== Packaging and FFI
 
 - *Lock file* (`loft.lock`) for reproducible builds — *shipped* (`loft install` writes it).
-- *Generic FFI marshaller* — zero-boilerplate native functions from a `#native` signature; generic `cdylib` loader scans exports into a hash map — *shipped* (`loft generate` writes the stubs).
+- *Direct C bindings* — C functions bound directly from loft via `#c` declarations and a `[c] shim` entry in `loft.toml`, compiled into the package's native unit — *shipped* (scaffolded by `loft new --native`).
 
 === 1.0.0 — Totally sure everything works
 
@@ -10408,7 +10444,7 @@ Tagging 1.0 requires every stability gate to be satisfied without shortcuts: zer
 
 === 1.1 and beyond
 
-Post-1.0 items include route decorators (`@get` / `@post` / `@ws`), iterator protocol (`for msg in ws`), interface factory methods, lazy work-variable initialisation, stack raw-pointer cache, and additional native codegen optimisations. Browser-side `par()` on Web Workers (`loft --html --threads`) and the `spatial<T>` collection have already shipped.
+Post-1.0 items include route decorators (`@get` / `@post` / `@ws`), interface factory methods, lazy work-variable initialisation, stack raw-pointer cache, and additional native codegen optimisations. Browser-side `par()` on Web Workers (`loft --html`, enabled automatically when `par` is used; `--threads` / `--no-threads` override), custom iterators, and the `spatial<T>` collection have already shipped.
 
 === Following progress
 

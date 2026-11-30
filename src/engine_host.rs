@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I85 — Engine-host kernel natives
 
-//! @PLN18 phase 01 — the **engine-host kernel natives**: the Rust mechanics behind
+//! Engine-host kernel natives: the Rust mechanics behind
 //! the kernel's loft library (`lib/engine_host`).  The host-boundary principle
 //! ([`plans/18-engine-host/ENGINE_HOST.md`]): this module owns **mechanics** —
-//! the socket pump (non-blocking, the phase-00 **peek pattern** from day one),
+//! the socket pump (non-blocking peek before read),
 //! the event queue, drift-free tick scheduling, send/broadcast — and *no game
 //! meaning*.  The loft side owns meaning: `run(port, tick_us, on_event, on_tick)`
 //! loops over these natives and invokes the user's closures via ordinary fn-ref
-//! calls (probe 2: no Rust→closure machinery exists or is needed).
+//! calls (no Rust→closure callback machinery is needed).
 //!
-//! Scope: the **events class** (WS text frames, queue-to-empty) from phase 01,
-//! plus the phase-05a **state-sync class over UDP** — the quick channel beside
+//! Scope: the **events class** (WS text frames, queue-to-empty),
+//! plus the **state-sync class over UDP** — the quick channel beside
 //! the websockets.  Events and bulk STAY on WS (reliable+ordered for free); the
 //! UDP side carries ONLY latest-value state, so it needs no retransmit,
 //! fragmentation, or congestion machinery:
@@ -502,7 +502,7 @@ impl ClientNet {
     }
 }
 
-// The wire-schema-as-data table, minimal form (user-directed 2026-06-10):
+// The wire-schema-as-data table:
 // `msg_id -> keyed?` for the kinds whose messages are **latest-value state**
 // (the sync class — conflate, ride UDP when the peer can).  `keyed = true`
 // (`sync_class_keyed`) conflates per the payload's first field — the entity
@@ -513,7 +513,7 @@ impl ClientNet {
 // context (`EngineCx::sync_ids`).
 type SyncIds = std::collections::HashMap<i64, bool>;
 
-/// `@PLN226` — a program's engine host: its declared sync classes, and natively its server
+/// A program's engine host: its declared sync classes, and natively its server
 /// kernel, its client, its build swap and the world it carries (`Stores::engine`).  The
 /// program's own (`@FR-C-Own`): two programs in one process serve apart.  The C runtime keeps
 /// the same as its process's, one program per binary (`loft_engine.h`).
@@ -680,7 +680,7 @@ struct Kernel {
     /// returns at the top of its next turn (mirror of the connector's
     /// `client_stop`).
     alive: bool,
-    /// @PLN98 P3.4 — debug RELAY: a client that opted into debugging
+    /// Debug RELAY: a client that opted into debugging
     /// (`--debug=<name>`) registers its NAME here (conn slot → name), so an
     /// agent's `D!:@<name>:<cmd>` frame forwards to that client's socket.
     debug_names: std::collections::HashMap<usize, String>,
@@ -689,7 +689,7 @@ struct Kernel {
     /// `@C172` — the connections whose opening request named this run's debug token: only
     /// they may send agent commands.
     debug_agents: std::collections::HashSet<usize>,
-    /// @PLN98 P3.4 — while a forwarded debug command is outstanding: the client
+    /// While a forwarded debug command is outstanding: the client
     /// conn slot → the agent conn slot that sent it, so the client's `D!:reply`
     /// routes back to the requesting agent.
     debug_relay: std::collections::HashMap<usize, usize>,
@@ -748,9 +748,8 @@ pub(crate) fn debug(stores: &mut Stores) -> &mut crate::live_control::DebugCx {
 }
 
 // ── WS mechanics (unbuffered TcpStream reads — a BufReader would steal bytes
-//    between pump turns; the frame reader mirrors the phase-00-patched pump:
-//    peek the header non-blocking, then read the in-flight frame with a short
-//    blocking timeout bound) ─────────────────────────────────────────────────
+//    between pump turns; the frame reader peeks the header non-blocking, then
+//    reads the in-flight frame with a short blocking timeout bound) ───────────
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Upgrade a freshly-accepted stream: parse the HTTP request head, answer the
@@ -762,8 +761,8 @@ pub(crate) fn debug(stores: &mut Stores) -> &mut crate::live_control::DebugCx {
 ///
 /// A non-empty `udp_offer` (`<cid>:<session key>`, [`seal::offer`]) rides the 101 response as
 /// an `X-Loft-UDP` header —
-/// the transport negotiation is **fully kernel-internal** (user directive,
-/// 2026-06-10: the game developer is never bothered with transport).  Browsers
+/// the transport negotiation is **fully kernel-internal** (the game developer
+/// never manages transport directly).  Browsers
 /// cannot read upgrade-response headers from JS and ignore it; a native
 /// client's kernel reads it and auto-hellos, earning the UDP fast path with
 /// zero meaning-level code on either side.
@@ -872,8 +871,8 @@ enum FrameRead {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Read one frame if pending — **peek first** (idle costs µs, the
-/// phase-00 lesson), then unbuffered `read_exact` for the in-flight frame.
+/// Read one frame if pending — **peek first** (idle costs µs), then
+/// unbuffered `read_exact` for the in-flight frame.
 /// `from_client`: it comes from a client of ours, and must be masked.
 fn read_frame(stream: &mut TcpStream, from_client: bool) -> FrameRead {
     let mut hdr = [0u8; 2];
@@ -1023,7 +1022,7 @@ fn listen_impl(e: &mut EngineCx, port: i64, tick_us: i64) -> bool {
                     }
                 }
             }
-            // @PLN18 08-S5 — the swap-resume handshake: when this process was
+            // Swap-resume handshake: when this process was
             // booted as a swap target, the parent polls this file; touching
             // it means "the new build is serving" and the parent retires.
             if let Ok(ready) = std::env::var("LOFT_SWAP_READY") {
@@ -1199,7 +1198,7 @@ fn pump_kernel(k: &mut Kernel, ctl: &mut EngineCtl) -> i64 {
                 match read_frame(stream, true) {
                     FrameRead::None => break,
                     FrameRead::Text(payload) => {
-                        // @PLN18 08-S7 — the debug control channel: `D!:`
+                        // Debug control channel: `D!:`
                         // frames are kernel-handled (the game script never
                         // sees them), gated on LOFT_DEBUG_CONTROL=1 and a
                         // LOOPBACK peer.
@@ -1281,7 +1280,7 @@ pub fn n_kernel_event_kind(stores: &mut Stores, stack: &mut DbRef) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Destination-passing text return (@PLN10's convention for text-producing
+/// Destination-passing text return (the convention for text-producing
 /// natives): the caller allocates the destination and passes its `DbRef`;
 /// routed by `is_text_dest_native("n_kernel_event_payload")`.
 pub fn n_kernel_event_payload_dest(stores: &mut Stores, stack: &mut DbRef) {
@@ -1643,7 +1642,7 @@ struct ClientKernel {
     last_tick_us: i64,
     /// False once the server connection closed — `run_client` then returns.
     alive: bool,
-    /// @PLN18 08-S7 — the client-side debug control endpoint.  A debuggable
+    /// Client-side debug control endpoint.  A debuggable
     /// CLIENT has no game port a debugger could dial, so under
     /// LOFT_DEBUG_CONTROL=1 it announces its own loopback listener
     /// ("engine_host: debug control on 127.0.0.1:<port>" on stdout — the
@@ -1764,7 +1763,7 @@ fn local_init(e: &mut EngineCx, tick_us: i64) {
             ctl_listener: bind_ctl_listener(),
             ctl_conns: Vec::new(),
         });
-        // The swap-resume handshake (08-S5): a local kernel's "serving" is
+        // Swap-resume handshake: a local kernel's "serving" is
         // simply BOOTED — same signal as the connector's connected.
         if let Ok(ready) = std::env::var("LOFT_SWAP_READY") {
             let _ = crate::file_access::write(&ready, b"connected");
@@ -1776,7 +1775,7 @@ fn local_init(e: &mut EngineCx, tick_us: i64) {
 fn client_connect(e: &mut EngineCx, host: &str, port: u16, tick_us: i64) -> Option<()> {
     use std::net::ToSocketAddrs;
     let addr = (host, port).to_socket_addrs().ok()?.next()?;
-    // @PLN18 08-S5 — seat reconnect semantics: a build swap closes every
+    // Seat reconnect semantics: a build swap closes every
     // connection and the new process binds moments later; retry the dial
     // across that gap (5 s ≫ the measured handover) so `run_client` in a
     // `while` wrapper rides a swap through.  First-connect failures to a
@@ -1868,7 +1867,7 @@ fn client_connect(e: &mut EngineCx, host: &str, port: u16, tick_us: i64) -> Opti
             ctl_listener: bind_ctl_listener(),
             ctl_conns: Vec::new(),
         });
-        // @PLN18 08-S5 — the swap-resume handshake, CLIENT form: a client's
+        // Swap-resume handshake, CLIENT form: a client's
         // "serving" is CONNECTED.  Touching the file tells the retiring
         // parent the new build is live (mirror of listen_impl's signal).
         if let Ok(ready) = std::env::var("LOFT_SWAP_READY") {
@@ -2009,11 +2008,9 @@ fn pump_client(c: &mut ClientKernel, ctl: &mut EngineCtl) -> i64 {
         }
         // Datagrams: the ack and the server's sync traffic.
         if let Some(udp) = c.udp.as_ref() {
-            // Measurement-only loss injection (@PLN18 phase 04, the loss%
-            // axis): `LOFT_UDP_DROP_NTH=N` drops every Nth received sync
-            // datagram, deterministically — loopback has no real loss, and
-            // the sync class's claim is graceful degradation under it.
-            // Read once; 0 = off.
+            // Measurement-only loss injection (`LOFT_UDP_DROP_NTH=N`): drops every
+            // Nth received sync datagram deterministically so sync-class degradation
+            // under packet loss can be exercised on loopback.  Read once; 0 = off.
             static RECV_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let drop_nth: u64 = *crate::env_once!(@value u64,
                 std::env::var("LOFT_UDP_DROP_NTH")
@@ -2301,7 +2298,7 @@ pub fn n_kernel_default_host_dest(stores: &mut Stores, stack: &mut DbRef) {
         .push_str(&v);
 }
 
-// ── @PLN18 08-S7 — the debug control channel (transport half) ──────────────
+// ── Debug control channel (transport half) ──────────────────────────────────
 //
 // `D!:` frames from a LOOPBACK peer (gated on LOFT_DEBUG_CONTROL=1) drive
 // the debugger loop: breakpoints, frame eval, resume, reload-now, rebuild,
@@ -2351,7 +2348,7 @@ fn handle_debug_control(k: &mut Kernel, ctl: &mut EngineCtl, cid: usize, cmd: &s
     }
     let cmd = cmd.trim();
 
-    // @PLN98 P3.4 — a debug CLIENT (a game peer that opted into `--debug=<name>`)
+    // A debug CLIENT (a game peer that opted into `--debug=<name>`)
     // registers its name, so an agent can address it by name.  From ANY peer.
     if let Some(name) = cmd.strip_prefix("iam ") {
         let name = name.trim().to_string();
@@ -2359,7 +2356,7 @@ fn handle_debug_control(k: &mut Kernel, ctl: &mut EngineCtl, cid: usize, cmd: &s
         let _ = deliver(k, cid, &format!("D:registered {name}"), false);
         return;
     }
-    // @PLN98 P3.4 — a debug CLIENT relays a `D:` reply back to the agent that
+    // A debug CLIENT relays a `D:` reply back to the agent that
     // sent the outstanding forwarded command.
     if let Some(msg) = cmd.strip_prefix("reply ") {
         if let Some(&agent) = k.debug_relay.get(&cid) {
@@ -2381,7 +2378,7 @@ fn handle_debug_control(k: &mut Kernel, ctl: &mut EngineCtl, cid: usize, cmd: &s
         return;
     }
 
-    // @PLN98 P3.4 — forward `@<name>:<inner>` to the named client's socket and
+    // Forward `@<name>:<inner>` to the named client's socket and
     // remember the reply route (client → this agent).  The client applies the
     // `D!:<inner>` frame over its own host_input pump and answers with `D!:reply`.
     if let Some(rest) = cmd.strip_prefix('@')
@@ -2464,7 +2461,7 @@ fn debug_cmd_dispatch(ctl: &mut EngineCtl, cid: i64, cmd: &str) -> Option<String
         }
         ("apply", _) => {
             // The editor's Apply: the saved edits land at the live tier's next poll (held
-            // under `LOFT_LIVE_RELOAD=hold`, so nothing a save wrote ran before this).
+            // under `LOFT_LIVE_RELOAD=hold`, so nothing a save wrote ran ahead of it).
             crate::live_control::request_apply();
             Some("D:apply queued".to_string())
         }
@@ -2526,7 +2523,8 @@ fn debug_cmd_dispatch(ctl: &mut EngineCtl, cid: i64, cmd: &str) -> Option<String
             Some(format!("D:swap {ok}"))
         }
         ("quit", _) => {
-            // The editor's stop for a SWAPPED game (no longer its child).
+            // The editor's stop for a SWAPPED game (running as an independent process
+            // rather than a direct child).
             // The exit happens AFTER the caller flushes this reply — sending
             // here would re-borrow the role cell the caller already holds.
             eprintln!("loft-debug: quit via the control channel");
@@ -2538,7 +2536,7 @@ fn debug_cmd_dispatch(ctl: &mut EngineCtl, cid: i64, cmd: &str) -> Option<String
     reply
 }
 
-/// @PLN98 P3.3 — one message off the shared input channel, classified.
+/// One message off the shared input channel, classified.
 #[cfg(not(target_arch = "wasm32"))]
 pub enum InputFrame {
     /// A `D!:`-tagged DEBUG control frame — already dispatched through
@@ -2549,7 +2547,7 @@ pub enum InputFrame {
     Program(String),
 }
 
-/// @PLN98 P3.3 — route ONE message off the shared JS→wasm input channel (`inQ`):
+/// Route ONE message off the shared JS→wasm input channel (`inQ`):
 /// a `D!:`-tagged frame is a DEBUG control command (stripped + dispatched through
 /// the SAME [`debug_cmd_dispatch`] core the TCP channel feeds), anything else is
 /// PROGRAM input.  This is the tag that lets debug control and program input ride
@@ -2568,7 +2566,7 @@ pub fn route_input_frame(e: &mut EngineCx, cid: i64, msg: &str) -> InputFrame {
 mod p98_p33_tests {
     use super::{EngineCx, InputFrame, route_input_frame};
 
-    // @PLN98 P3.3 — debug control frames and program input share ONE input channel
+    // Debug control frames and program input share ONE input channel
     // and must not collide: a `D!:`-tagged message routes to `debug_cmd_dispatch`
     // (the shared command core), everything else passes through as program input.
     #[test]
@@ -2606,10 +2604,10 @@ mod p98_p33_tests {
     }
 }
 
-// ── @PLN18 08-S5 — the native build swap: a new process under a running ────
-// world.  The OLD process drives: at a frame boundary it snapshots the
-// registered world (schema-walked JSON — the lenient-serialization seed),
-// spawns the S4 artifact with LOFT_RESUME pointing at the snapshot, and
+// ── Native build swap: a new process under a running world ──────────────────
+// The OLD process drives: at a frame boundary it snapshots the
+// registered world,
+// spawns the rebuilt artifact with LOFT_RESUME pointing at the snapshot, and
 // KEEPS SERVING (meaning frozen, mechanics alive) until the child touches
 // the READY file (= bound via SO_REUSEPORT and serving).  Then it closes its
 // sockets and retires; seats reconnect into the new build (bounded gap).
@@ -2618,7 +2616,7 @@ mod p98_p33_tests {
 //
 // Bounds (documented in 08-live-build-swap.md): the world is ONE record
 // graph named via `swap_world(w)`, handed over as its store's image and
-// converted into the new build's types (@PLN196), or as JSON when it shares
+// converted into the new build's types, or as JSON when it shares
 // its store; events arriving INSIDE the freeze window die with the old
 // process (visible as the connection close).
 
@@ -2661,7 +2659,7 @@ fn swap_world_impl(stores: &mut Stores, w: DbRef) -> bool {
         return false;
     }
     stores.engine.ctl.world_root = Some((w, kt));
-    // The layout a live rebuild checks the next instance against (@PLN196 step 8).  Only a
+    // The layout a live rebuild checks the next instance against.  Only a
     // world that is its store's root goes over as an image; one that shares its store goes
     // over as JSON and is not checked.
     let layout = (stores.allocations[w.store_nr as usize].known_type == kt).then(|| {
@@ -2682,8 +2680,8 @@ fn swap_world_impl(stores: &mut Stores, w: DbRef) -> bool {
     let Ok(snap_path) = std::env::var("LOFT_RESUME") else {
         return false;
     };
-    // @PLN196 step 8 — a world handed over as a store image loads through the converter: the
-    // same layout reads raw, an older one converts in place (open question 4), references and
+    // A world handed over as a store image loads through the converter: the
+    // same layout reads raw, an older one converts in place, references and
     // keyed collections included.  A change the converter refuses ends THIS build before it
     // serves, which the old build reads as a failed swap and keeps serving.
     if crate::file_access::has_extension(snap_path.as_str(), "store") {
@@ -2709,7 +2707,7 @@ fn swap_world_impl(stores: &mut Stores, w: DbRef) -> bool {
 
 /// Write the world `w` (of type `kt`) for the next build to resume, and answer the file.
 ///
-/// @PLN196 step 8 — when `w` is the root of its own store, the whole store goes over as an
+/// When `w` is the root of its own store, the whole store goes over as an
 /// image with its layout sidecar (`Stores::write_store_snapshot`), which the next build loads
 /// through the converter: hashes, sorted collections and references survive, and a changed
 /// struct converts.  A world that shares its store with something else goes over as JSON,
@@ -2943,7 +2941,7 @@ pub fn n_swap_retired(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, v);
 }
 
-// ── The BROWSER kernel (@PLN18 phase 07) — the same loft script on a phone ──
+// ── Browser kernel — the same loft script on a phone ────────────────────────
 //
 // The connector role rebuilt on what the browser already provides: the
 // `host_ws_*` bridge as the pump, the event loop as the idle (via the
@@ -2983,7 +2981,7 @@ pub mod browser {
         e.browser.as_mut().map(f)
     }
 
-    /// @PLN18 08-S6 — `swap_world(w)` in the browser: register the world as
+    /// `swap_world(w)` in the browser: register the world as
     /// the page's snapshot root, and when the PAGE staged a snapshot (the
     /// swap target's boot), restore it INTO `w` in place — the same
     /// in-place-restore contract as the native LOFT_RESUME leg.
@@ -2997,7 +2995,7 @@ pub mod browser {
         }
         stores.engine.ctl.world_root = Some((w, kt));
         let resumed = match stores.engine.ctl.swap_stage.take() {
-            // @PLN196 step 8 — a world handed over as a store image loads through the
+            // A world handed over as a store image loads through the
             // converter, as the native swap's does.  The page checked this build against the
             // world before it disposed the old one (`Game::swap_check`), so a refusal here is
             // unexpected; it is reported and the run starts fresh.

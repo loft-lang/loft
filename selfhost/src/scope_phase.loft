@@ -26,6 +26,7 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_view_walk;
+use scope_const_fn;
 use opt_names;
 
 pub struct Phase {
@@ -116,6 +117,11 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     loop_refills: [],
     handle_views: [],
     views_to_materialise: [],
+    materialise_buffers: [],
+    arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
+    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
+    callref_join_bases: [],
+    snapshot_witness: [],
     drop_transferred: [],
     arm_lift_temps: [],
     free_transferred: [],
@@ -159,8 +165,10 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   s.null_led_first = null_led_first_binds_in(b, orig_code);
   s.literal_moves = literal_moves_in(b, orig_code, orig_vars, s.null_led_first);
+  callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
+  s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed);
   function = scope_fn::copy_function(orig_vars);
-  s.capture_build_backing = scope_capture_builds::capture_build_backings(b, ops.set_dbref, function, orig_code);
+  s.capture_build_backing = scope_capture_builds::capture_build_backings(b, ops.set_dbref, function, orig_code, s.views_to_materialise);
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");
@@ -170,6 +178,21 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   for v in function.variables {
     if v.argument {
       scope_scan::set_scope_of(s, v#index, 0);
+    }
+  }
+  // `@FR-B-Disturb`'s materialise buffers, made before the scan in variable order so every exit
+  // before the bind frees them (`Scopes::materialise_buffers`).
+  for v in 0..scope_fn::count(function) {
+    if scope_scan::get(s.views_to_materialise, v) >= 0 {
+      match scope_fn::base(scope_fn::tp(function, v)) {
+        TyVector { inner } => {
+          mb_tp = ir::TyVector { inner: inner, dep: [] };
+          mb = scope_scan::new_buffer_var(s, function, mb_tp);
+          scope_scan::set_scope_of(s, mb, 1);
+          scope_scan::put(s.materialise_buffers, v, mb);
+        },
+        _ => {}
+      }
     }
   }
   // loft#1128 — the return buffer's runtime ownership witness, minted before the scan for a
@@ -232,10 +255,10 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // A nullable heap local that holds a PROJECTION VIEW owns no store it must free: marked
   // never-free (@FR-O-Override).  The displacing locals it excludes are empty here
-  // (`nullable_locals_that_displace` answers none while `τ?` has a buffer), and so are the
-  // materialised views (refused); a witnessed local keeps its witness.
+  // (`nullable_locals_that_displace` answers none while `τ?` has a buffer); a witnessed local
+  // keeps its witness and a materialised view owns its copy.
   for v in scope_witness::nullable_view_locals(b, orig_code, function, own::projection_ops(b)) {
-    if !scope_fn::has(witness_locals, v) {
+    if !scope_fn::has(witness_locals, v) && scope_scan::get(s.views_to_materialise, v) < 0 {
       function.variables[v].skip_free = true;
     }
   }
@@ -531,11 +554,121 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
   if amp_view_local(s, b, code, f) {
     scope_scan::refuse(s, "phase::view_rebind_locals: a record view handed to a `&` parameter");
   }
-  // `collect_views_to_materialise` — a view used after a disturbance of its container: the
-  // scan's materialise legs (`scan_set`'s dep strip and copy, the materialise buffers, the
-  // split's copy of the order) are not transcribed.
-  if len(scope_view_walk::collect_views_to_materialise(b, code, f, s.ops.disturbed)) > 0 {
-    scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a view used after a disturbance of its container (the materialise legs)");
+  // `collect_views_to_materialise` — a keyed view (`keyed_payload_view` reads parser-only flags)
+  // and a group-write view (`group_write_views` is not in the image) refuse where materialised.
+  for v in 0..scope_fn::count(f) {
+    if scope_scan::get(s.views_to_materialise, v) >= 0 {
+      if scope_fn::is_keyed(scope_fn::tp(f, v)) {
+        scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view)");
+      }
+      if scope_fn::name(f, v).starts_with("_mv_") && (scope_fn::base(scope_fn::tp(f, v)) is TyVector) && has_group_write_for(b, code, f, v) {
+        scope_scan::refuse(s, "scan::respelled_group_write: a materialised group-member vector view");
+      }
+    }
+  }
+}
+
+// A `OpNewRecord` / `OpFinishRecord` whose element names `v` in its deps, while `args[0]` is not
+// `Var(v)` (`respelled_group_write`'s shape; `Function::group_write_views` is not in the image).
+fn has_group_write_for(b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: elm, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr, args } => if len(args) == 3 && b.data.definitions[def_nr]!.name == "OpNewRecord" && scope_fn::has(scope_fn::deps(f, elm), v) {
+        if !(match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false }) {
+          return true;
+        }
+      },
+      _ => {}
+    },
+    NdCall { def_nr, args } => if len(args) == 4 && b.data.definitions[def_nr]!.name == "OpFinishRecord" {
+      elm = match scope_fn::unspan(args[1]!) { NdVar { n: e } => e, _ => -1 };
+      if elm >= 0 && scope_fn::has(scope_fn::deps(f, elm), v) && !(match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false }) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if has_group_write_for(b, c, f, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: phase.rs fn arm_projection_temps_in — compiler-generated temps whose block ends in them
+// and whose non-null binds are all projections (`!is_discharge_hoist`).
+fn arm_projection_temps_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  temps: vector<integer> = [];
+  arm_proj_walk(b, code, f, temps, true);
+  if len(temps) > 0 {
+    arm_proj_walk(b, code, f, temps, false);
+  }
+  temps
+}
+
+fn is_proj_rhs(b: ir::Bundle, rhs: ir::Node) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr } => own::is_projection_op(b, def_nr),
+    _ => false
+  }
+}
+
+fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<integer>, collect: boolean) {
+  u = scope_fn::unspan(n);
+  if collect {
+    match u {
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        k = len(ops);
+        if k > 0 {
+          x = match scope_fn::unspan(ops[k - 1]!) { NdVar { n: v } => v, _ => -1 };
+          if x >= 0 && scope_fn::is_compiler_generated(f, x) && !scope_args::is_discharge_hoist(f, x) {
+            has_proj = false;
+            for op in ops {
+              match scope_fn::unspan(op) {
+                NdSet { var: sv, inner: rhs } => if sv == x && is_proj_rhs(b, rhs) { has_proj = true; },
+                _ => {}
+              }
+            }
+            if has_proj {
+              scope_scan::set_add(temps, x);
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  } else {
+    match u {
+      NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::unspan(rhs) is NdNull) && !is_proj_rhs(b, rhs) {
+        scope_scan::set_remove(temps, sv);
+      },
+      _ => {}
+    }
+  }
+  for c in scope_fn::children(u) {
+    arm_proj_walk(b, c, f, temps, collect);
+  }
+}
+
+// port: phase.rs fn callref_join_bases_in — per `v` in `Set(v, CallRef)`, its nameable `Join` bases.
+fn callref_join_bases_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, out: vector<scope_scan::VarList>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: v, inner: rhs } => if scope_fn::unspan(rhs) is NdCallRef {
+      match scope_scan::ownership(s, b, rhs) {
+        Join { base } => if base != scope_fn::NONE {
+          scope_scan::list_add(out, v, base);
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    callref_join_bases_in(s, b, c, out);
   }
 }
 

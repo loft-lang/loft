@@ -164,22 +164,150 @@ impl Parser {
         // `ref(S)` at the payload offset (gap 2) before dispatch.  First pass
         // returns the raw method d_nr (so the `;`-exemption fires); the wrapper
         // is synthesized only in the second pass, like the `worker(a)` form.
-        if let Some((enum_d, struct_d)) = nullable_ctx
-            && !self.first_pass
-            && struct_d != u32::MAX
-            && self.data.attributes(struct_d) > 0
-        {
-            let w = self.synth_nullable_par_wrapper(
-                elem_tp,
-                enum_d,
-                struct_d,
-                d_nr,
-                &ret_type,
-                &method_name,
-            );
-            return (w, ret_type);
-        }
+        let _ = nullable_ctx;
+        let d_nr = self.maybe_wrap_par_elem_worker(elem_tp, d_nr, &ret_type, &method_name);
         (d_nr, ret_type)
+    }
+
+    pub(crate) fn is_supported_par_extra_type(tp: &Type) -> bool {
+        match tp.base() {
+            Type::Integer(_)
+            | Type::Float
+            | Type::Single
+            | Type::Boolean
+            | Type::Character
+            | Type::Enum(_, _, _)
+            | Type::Text(_)
+            | Type::Reference(_, _)
+            | Type::Vector(_, _)
+            | Type::Hash(_, _, _)
+            | Type::Sorted(_, _, _)
+            | Type::Index(_, _, _)
+            | Type::Radix(_, _, _)
+            | Type::Trie(_, _, _)
+            | Type::Function(..) => true,
+            Type::Tuple(_) => {
+                usize::from(crate::variables::size(tp.base(), &super::Context::Argument))
+                    <= crate::par_facts::INPUT_PRIMITIVE_MAX_BYTES
+            }
+            _ => false,
+        }
+    }
+
+    fn type_contains_function(tp: &Type) -> bool {
+        match tp.base() {
+            Type::Function(..) => true,
+            Type::Tuple(elems) => elems.iter().any(Self::type_contains_function),
+            _ => false,
+        }
+    }
+
+    fn is_non_capturing_fn_arg(data: &crate::data::Data, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Int(d) => {
+                *d >= 0
+                    && (*d as usize) < data.definitions.len()
+                    && data.def(*d as u32).closure_record() == u32::MAX
+            }
+            Value::Long(d) => {
+                *d >= 0
+                    && (*d as usize) < data.definitions.len()
+                    && data.def(*d as u32).closure_record() == u32::MAX
+            }
+            Value::FnRef(d, w, _) => {
+                *w == u16::MAX
+                    && *d >= 0
+                    && (*d as usize) < data.definitions.len()
+                    && data.def(*d as u32).closure_record() == u32::MAX
+            }
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|t| Self::is_non_capturing_fn_arg(data, t)),
+            Value::Insert(ops) => ops
+                .last()
+                .is_some_and(|t| Self::is_non_capturing_fn_arg(data, t)),
+            _ => false,
+        }
+    }
+
+    fn check_and_widen_par_fn_arg(data: &crate::data::Data, val: &mut Value, tp: &Type) -> bool {
+        match tp.base() {
+            Type::Function(..) => {
+                if Self::is_non_capturing_fn_arg(data, val) {
+                    crate::parser::widen_bare_fn_ref(val, tp.base());
+                    true
+                } else {
+                    false
+                }
+            }
+            Type::Tuple(elems) if elems.iter().any(Self::type_contains_function) => match val {
+                Value::Span(b) => Self::check_and_widen_par_fn_arg(data, &mut b.1, tp),
+                Value::Block(bl) => bl
+                    .operators
+                    .last_mut()
+                    .is_some_and(|tail| Self::check_and_widen_par_fn_arg(data, tail, tp)),
+                Value::Insert(ops) => ops
+                    .last_mut()
+                    .is_some_and(|tail| Self::check_and_widen_par_fn_arg(data, tail, tp)),
+                Value::Tuple(vals) if vals.len() == elems.len() => vals
+                    .iter_mut()
+                    .zip(elems.iter())
+                    .all(|(v, et)| Self::check_and_widen_par_fn_arg(data, v, et)),
+                _ => false,
+            },
+            _ => true,
+        }
+    }
+
+    /// `@FR-C-Det`, `@FR-C-Shared`, @C93 — validate and convert one extra context argument for a
+    /// `par` worker (shared by `parse_parallel_worker_fn` and `parse_destructure_par_worker`).
+    pub(crate) fn validate_and_convert_par_extra_arg(
+        &mut self,
+        worker_name: &str,
+        param_name: &str,
+        tp: &Type,
+        arg_val: Option<&mut Value>,
+        arg_tp: Option<&Type>,
+    ) {
+        if matches!(tp.base(), Type::RefVar(_)) {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "par worker '{worker_name}': parameter '{param_name}' is a '&' write-back \
+                 parameter ({}); a par worker's inputs are read-only",
+                tp.source_name(&self.data)
+            );
+        } else if !Self::is_supported_par_extra_type(tp) {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "par worker '{worker_name}': unsupported context parameter '{param_name}' ({})",
+                tp.source_name(&self.data)
+            );
+        } else if let (Some(arg_val), Some(arg_tp)) = (arg_val, arg_tp)
+            && !arg_tp.is_unknown()
+        {
+            if !arg_tp.is_equal(tp) && !self.convert(arg_val, arg_tp, tp) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "par worker '{worker_name}': argument for '{param_name}' expected {}, got {}",
+                    tp.source_name(&self.data),
+                    arg_tp.source_name(&self.data)
+                );
+            } else if Self::type_contains_function(tp)
+                && !Self::check_and_widen_par_fn_arg(&self.data, arg_val, tp)
+            {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "par worker '{worker_name}': function argument for '{param_name}' must be a \
+                     named function or non-capturing fn(...) — a closure or function \
+                     variable may capture mutable parent state"
+                );
+            }
+        }
     }
 
     /// Parallel Form 1: `func(a)` — global/user function call.
@@ -351,56 +479,6 @@ impl Parser {
         // extra argument is type-checked and converted against its declared parameter just as an
         // ordinary call converts its arguments.
         if !self.first_pass {
-            let is_supported_extra = |tp: &Type| match tp.base() {
-                Type::Integer(_)
-                | Type::Float
-                | Type::Single
-                | Type::Boolean
-                | Type::Character
-                | Type::Enum(_, _, _)
-                | Type::Text(_)
-                | Type::Reference(_, _)
-                | Type::Vector(_, _)
-                | Type::Hash(_, _, _)
-                | Type::Sorted(_, _, _)
-                | Type::Index(_, _, _)
-                | Type::Radix(_, _, _)
-                | Type::Trie(_, _, _)
-                | Type::Function(..) => true,
-                Type::Tuple(_) => {
-                    usize::from(crate::variables::size(tp.base(), &super::Context::Argument))
-                        <= crate::par_facts::INPUT_PRIMITIVE_MAX_BYTES
-                }
-                _ => false,
-            };
-            fn is_non_capturing_fn_arg(data: &crate::data::Data, v: &Value) -> bool {
-                match v.unspan() {
-                    Value::Int(d) => {
-                        *d >= 0
-                            && (*d as usize) < data.definitions.len()
-                            && data.def(*d as u32).closure_record() == u32::MAX
-                    }
-                    Value::Long(d) => {
-                        *d >= 0
-                            && (*d as usize) < data.definitions.len()
-                            && data.def(*d as u32).closure_record() == u32::MAX
-                    }
-                    Value::FnRef(d, w, _) => {
-                        *w == u16::MAX
-                            && *d >= 0
-                            && (*d as usize) < data.definitions.len()
-                            && data.def(*d as u32).closure_record() == u32::MAX
-                    }
-                    Value::Block(bl) => bl
-                        .operators
-                        .last()
-                        .is_some_and(|t| is_non_capturing_fn_arg(data, t)),
-                    Value::Insert(ops) => {
-                        ops.last().is_some_and(|t| is_non_capturing_fn_arg(data, t))
-                    }
-                    _ => false,
-                }
-            }
             let real_params: Vec<usize> = (0..self.data.attributes(d_nr))
                 .filter(|&a| {
                     !self.data.attr_name(d_nr, a).starts_with("__")
@@ -505,51 +583,14 @@ impl Parser {
             // (B) Check and convert each extra context argument against its parameter.
             for (j, &a) in real_params.iter().skip(1).enumerate() {
                 let tp = self.data.attr_type(d_nr, a);
-                if matches!(tp.base(), Type::RefVar(_)) {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "par worker '{first_id}': parameter '{}' is a '&' write-back parameter \
-                         ({}); a par worker's inputs are read-only",
-                        self.data.attr_name(d_nr, a),
-                        tp.source_name(&self.data)
-                    );
-                } else if !is_supported_extra(&tp) {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "par worker '{first_id}': unsupported context parameter '{}' ({})",
-                        self.data.attr_name(d_nr, a),
-                        tp.source_name(&self.data)
-                    );
-                } else if let (Some(arg_val), Some(arg_tp)) =
-                    (extra_vals.get_mut(j), extra_types.get(j))
-                    && !arg_tp.is_unknown()
-                {
-                    if !arg_tp.is_equal(&tp) && !self.convert(arg_val, arg_tp, &tp) {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "par worker '{first_id}': argument for '{}' expected {}, got {}",
-                            self.data.attr_name(d_nr, a),
-                            tp.source_name(&self.data),
-                            arg_tp.source_name(&self.data)
-                        );
-                    } else if matches!(tp.base(), Type::Function(..)) {
-                        if is_non_capturing_fn_arg(&self.data, arg_val) {
-                            crate::parser::widen_bare_fn_ref(arg_val, &tp);
-                        } else {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "par worker '{first_id}': function argument for '{}' must be a \
-                                 named function or non-capturing fn(...) — a closure or function \
-                                 variable may capture mutable parent state",
-                                self.data.attr_name(d_nr, a)
-                            );
-                        }
-                    }
-                }
+                let pname = self.data.attr_name(d_nr, a);
+                self.validate_and_convert_par_extra_arg(
+                    first_id,
+                    &pname,
+                    &tp,
+                    extra_vals.get_mut(j),
+                    extra_types.get(j),
+                );
             }
         }
         self.data.def_used(d_nr);
@@ -577,44 +618,6 @@ impl Parser {
         } else {
             self.data.def(d_nr).returned().clone()
         };
-        // @PLN25 E2 gap 3 — par over `vector<__nullable<S>>` whose worker takes a
-        // dense `S`: the dispatcher hands the worker a ref to the element START
-        // (the discriminant @0), but the worker reads dense-`S` offsets, so it
-        // reads the disc.  Synthesize a thin wrapper
-        // `__par_nullable_w(e: __nullable<S>, ..hidden) -> ret {
-        // worker(<e payload>, ..hidden) }` and use IT as the worker func; the
-        // body applies the SAME payload offset-ref coercion as a normal
-        // `worker(v[i])` call (gap 2) and forwards the worker's params 1...  That
-        // mirrored-param forwarding covers BOTH the `ref_return` hidden out-param
-        // (struct/text returns) AND user EXTRA context args (`par(c = scale(a,
-        // mult), …)`): the wrapper accepts `(e, ..worker-params-1..)` and the par
-        // dispatcher supplies the element + the same extra_vals it would pass the
-        // bare worker, so the layouts agree (22-threading "context arg" cases pass
-        // gate-on both backends).
-        // The element type is the inline `Enum(__nullable<S>, true)` for a `vector<S>` par, OR
-        // `Reference(__nullable<S>)` for a KEYED par (hash/sorted/index): `materialise_keyed_for_par`
-        // builds the temp vector with `Reference(content_d)` element refs.  Both need the wrapper
-        // so the worker reads the dense-`S` payload, not the element's discriminant @0.
-        let elem_enum_d = match elem_tp.base() {
-            Type::Enum(d, true, _) => Some(*d),
-            Type::Reference(d, _) if self.data.def(*d).name().starts_with("__nullable<") => {
-                Some(*d)
-            }
-            _ => None,
-        };
-        if !self.first_pass
-            && let Some(enum_d) = elem_enum_d
-            && self.data.attributes(d_nr) > 0
-            && let Type::Reference(struct_d, _) =
-                self.data.def(d_nr).attributes()[0].typedef.base().clone()
-            && self.data.def(enum_d).name
-                == format!("__nullable<{}>", self.data.def(struct_d).name())
-            && self.data.attributes(struct_d) > 0
-        {
-            let w_d_nr = self
-                .synth_nullable_par_wrapper(elem_tp, enum_d, struct_d, d_nr, &ret_type, first_id);
-            return (w_d_nr, ret_type, extra_vals, extra_types);
-        }
         // S23: generator functions (return type iterator<T>) cannot be par() workers.
         // Worker threads do not have access to the main thread's coroutines table.
         // Return u32::MAX + Unknown in both passes so build_parallel_for_ir doesn't
@@ -631,7 +634,69 @@ impl Parser {
             }
             return (u32::MAX, Type::Unknown(0), extra_vals, extra_types);
         }
+        let d_nr = self.maybe_wrap_par_elem_worker(elem_tp, d_nr, &ret_type, first_id);
         (d_nr, ret_type, extra_vals, extra_types)
+    }
+
+    /// Wrap `d_nr` when the source vector's element layout differs from the worker's first
+    /// parameter ABI:
+    /// 1. `__nullable<S>` element passed to a dense `S` worker (`synth_nullable_par_wrapper`).
+    /// 2. Narrow-stored integer element (`i8`/`u8`/`i16`/`u16`/`i32`/`u32`, `i8?`/`u8?`/…,
+    ///    `integer limit(lo, hi)`, or `#width 32` 4-byte `integer`) passed to a worker whose
+    ///    integer parameter ABI otherwise raw-reads 1/4/8 unsigned bytes without offset-binary /
+    ///    two's-complement / 2-byte decoding (`synth_narrow_int_par_wrapper`).
+    pub(crate) fn maybe_wrap_par_elem_worker(
+        &mut self,
+        elem_tp: &Type,
+        d_nr: u32,
+        ret_type: &Type,
+        label: &str,
+    ) -> u32 {
+        if self.first_pass || d_nr == u32::MAX || self.data.attributes(d_nr) == 0 {
+            return d_nr;
+        }
+        let elem_is_linked_array = !matches!(elem_tp.base(), Type::Vector(_, _)) && {
+            let elm_td = self.data.type_def_nr(elem_tp);
+            elm_td != u32::MAX && {
+                let known = self.data.def(elm_td).known_type();
+                known != u16::MAX && self.database.is_linked(known)
+            }
+        };
+        let elem_enum_d = match elem_tp.base() {
+            Type::Enum(d, true, _) => Some(*d),
+            Type::Reference(d, _) if self.data.def(*d).name().starts_with("__nullable<") => {
+                Some(*d)
+            }
+            _ => None,
+        };
+        let nullable_struct = elem_enum_d.and_then(|enum_d| {
+            let Type::Reference(struct_d, _) =
+                self.data.def(d_nr).attributes()[0].typedef.base().clone()
+            else {
+                return None;
+            };
+            (self.data.def(enum_d).name
+                == format!("__nullable<{}>", self.data.def(struct_d).name())
+                && self.data.attributes(struct_d) > 0)
+                .then_some((enum_d, struct_d))
+        });
+        if let Some(pair) = nullable_struct {
+            return self.synth_nullable_par_wrapper(
+                elem_tp,
+                pair,
+                elem_is_linked_array,
+                d_nr,
+                ret_type,
+                label,
+            );
+        }
+        if elem_is_linked_array {
+            return self.synth_linked_array_par_wrapper(elem_tp, d_nr, ret_type, label);
+        }
+        if matches!(elem_tp.base(), Type::Integer(_)) && self.par_elem_size(elem_tp) < 8 {
+            return self.synth_narrow_int_par_wrapper(elem_tp, d_nr, ret_type, label);
+        }
+        d_nr
     }
 
     /// @PLN25 E2 — synthesize `__par_nullable_w(e: __nullable<S>) -> ret {
@@ -644,8 +709,8 @@ impl Parser {
     pub(crate) fn synth_nullable_par_wrapper(
         &mut self,
         elem_tp: &Type,
-        enum_d: u32,
-        struct_d: u32,
+        (enum_d, struct_d): (u32, u32),
+        linked_array: bool,
         worker_d_nr: u32,
         ret_type: &Type,
         label: &str,
@@ -663,9 +728,11 @@ impl Parser {
         let e_var = wvars.add_variable("e", elem_tp, &mut self.lexer);
         wvars.become_argument(e_var);
         wvars.defined(e_var);
-        // Single-payload: the dense `S` is the `Some` variant's inline `payload` field, so the
-        // offset-ref coercion sub-references `payload` (NOT S's first field, which is no longer
-        // a direct `Some` field) — the same form the field-access unwrap (fields.rs) uses.
+        let base_ref = if linked_array {
+            self.cl("OpGetRef", &[Value::Var(e_var), Value::Int(0)])
+        } else {
+            Value::Var(e_var)
+        };
         let some_d = self.data.variant_of(enum_d, "Some");
         let off = self
             .database
@@ -674,25 +741,14 @@ impl Parser {
             &Type::Reference(struct_d, crate::data::Deps::none()),
             false,
             u32::from(off),
-            Value::Var(e_var),
+            base_ref,
             u32::MAX,
         );
-        // Mirror the worker's params 1.. onto the wrapper and forward them.  A
-        // struct/text-returning worker carries a hidden `ref_return` out-param
-        // (added during its own parse); the par dispatcher supplies it when it
-        // calls the worker, so the wrapper — which the dispatcher now calls in
-        // its place — must accept and forward it, or `generate_call` panics
-        // "Too few parameters".  Param 0 (the dense `S`) is replaced by the
-        // coerced Some-payload ref.
         let mut call_args = vec![coerced];
         let worker_attrs = self.data.attributes(worker_d_nr);
         for i in 1..worker_attrs {
             let pname = self.data.attr_name(worker_d_nr, i);
             let ptype = self.data.def(worker_d_nr).attributes()[i].typedef.clone();
-            // Preserve the `hidden` flag — a struct/text worker's `__retbuf` out-param is
-            // hidden, and the par dispatch finds the per-element return buffer to ALLOCATE +
-            // PASS by `attr.hidden`.  A mirrored-but-unhidden `__retbuf` is skipped, so the
-            // dispatcher calls the wrapper WITHOUT the buffer ("8 < 12" interp).
             let src_hidden = self.data.def(worker_d_nr).attributes()[i].hidden;
             let a = self
                 .data
@@ -705,13 +761,141 @@ impl Parser {
             wvars.defined(pvar);
             call_args.push(Value::Var(pvar));
         }
-        let body = crate::data::v_block(
-            vec![Value::Return(Box::new(Value::Call(worker_d_nr, call_args)))],
-            ret_type.clone(),
-            "nullable_par_wrapper",
-        );
+        let call = Value::Call(worker_d_nr, call_args);
+        let ops = if matches!(ret_type.base(), Type::Void) {
+            vec![call, Value::Return(Box::new(Value::Null))]
+        } else {
+            vec![Value::Return(Box::new(call))]
+        };
+        let body = crate::data::v_block(ops, ret_type.clone(), "nullable_par_wrapper");
         self.data.definitions[w_d_nr as usize].code = body;
         self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.def_used(w_d_nr);
+        w_d_nr
+    }
+
+    /// Synthesize `__par_linked_w_<line>_<pos>_<label>(e: elem_tp, ..params1..) -> ret`
+    /// for a `Parts::Array` vector element (`is_linked` struct or struct-enum owning child
+    /// claims), dereferencing the 4-byte record handle slot via `OpGetRef(e, 0)` before calling
+    /// `worker_d_nr`.
+    fn synth_linked_array_par_wrapper(
+        &mut self,
+        elem_tp: &Type,
+        worker_d_nr: u32,
+        ret_type: &Type,
+        label: &str,
+    ) -> u32 {
+        let pos = *self.lexer.pos();
+        let wname = format!("__par_linked_w_{}_{}_{label}", pos.line, pos.pos);
+        let w_d_nr = self
+            .data
+            .add_def(&wname, &pos, crate::data::DefType::Function);
+        let _ = self
+            .data
+            .add_attribute(&mut self.lexer, w_d_nr, "e", elem_tp.clone());
+        self.data.set_returned(w_d_nr, ret_type.clone());
+        let mut wvars = crate::variables::Function::new(&wname, pos.file.as_str());
+        let e_var = wvars.add_variable("e", elem_tp, &mut self.lexer);
+        wvars.become_argument(e_var);
+        wvars.defined(e_var);
+        let deref_rec = self.cl("OpGetRef", &[Value::Var(e_var), Value::Int(0)]);
+        let mut call_args = vec![deref_rec];
+        let worker_attrs = self.data.attributes(worker_d_nr);
+        for i in 1..worker_attrs {
+            let pname = self.data.attr_name(worker_d_nr, i);
+            let ptype = self.data.def(worker_d_nr).attributes()[i].typedef.clone();
+            let src_hidden = self.data.def(worker_d_nr).attributes()[i].hidden;
+            let a = self
+                .data
+                .add_attribute(&mut self.lexer, w_d_nr, &pname, ptype.clone());
+            if src_hidden {
+                self.data.definitions[w_d_nr as usize].attributes[a].hidden = true;
+            }
+            let pvar = wvars.add_variable(&pname, &ptype, &mut self.lexer);
+            wvars.become_argument(pvar);
+            wvars.defined(pvar);
+            call_args.push(Value::Var(pvar));
+        }
+        let call = Value::Call(worker_d_nr, call_args);
+        let ops = if matches!(ret_type.base(), Type::Void) {
+            vec![call, Value::Return(Box::new(Value::Null))]
+        } else {
+            vec![Value::Return(Box::new(call))]
+        };
+        let body = crate::data::v_block(ops, ret_type.clone(), "linked_par_wrapper");
+        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.def_used(w_d_nr);
+        w_d_nr
+    }
+
+    /// Synthesize `__par_narrow_w_<line>_<pos>_<label>(e: reference, ..params1..) -> ret`
+    /// so narrow-stored integer vector elements (`i8`/`u8`/`i16`/`u16`/`i32`/`u32`, `i8?`/`u8?`/…,
+    /// `integer limit(lo, hi)`, and `#width 32` 4-byte `integer`) decode through `get_val` using
+    /// the exact same `NarrowSlot` reader sequential `for` uses, rather than raw unsigned byte
+    /// loads in `read_primitive_at` / `loft_par_arg`.
+    fn synth_narrow_int_par_wrapper(
+        &mut self,
+        elem_tp: &Type,
+        worker_d_nr: u32,
+        ret_type: &Type,
+        label: &str,
+    ) -> u32 {
+        let pos = *self.lexer.pos();
+        let wname = format!("__par_narrow_w_{}_{}_{label}", pos.line, pos.pos);
+        let ref_d_nr = self.data.def_nr("reference");
+        let e_ref_tp = Type::Reference(ref_d_nr, crate::data::Deps::none());
+        let w_d_nr = self
+            .data
+            .add_def(&wname, &pos, crate::data::DefType::Function);
+        let _ = self
+            .data
+            .add_attribute(&mut self.lexer, w_d_nr, "e", e_ref_tp.clone());
+        self.data.set_returned(w_d_nr, ret_type.clone());
+        let mut wvars = crate::variables::Function::new(&wname, pos.file.as_str());
+        let e_var = wvars.add_variable("e", &e_ref_tp, &mut self.lexer);
+        wvars.become_argument(e_var);
+        wvars.defined(e_var);
+
+        let mut decoded = self.get_val(
+            elem_tp,
+            matches!(elem_tp, Type::Optional(_)),
+            0,
+            Value::Var(e_var),
+            u32::MAX,
+        );
+        let p0_tp = self.data.def(worker_d_nr).attributes()[0].typedef.clone();
+        if !elem_tp.is_equal(&p0_tp) {
+            self.convert(&mut decoded, elem_tp, &p0_tp);
+        }
+
+        let mut call_args = vec![decoded];
+        let worker_attrs = self.data.attributes(worker_d_nr);
+        for i in 1..worker_attrs {
+            let pname = self.data.attr_name(worker_d_nr, i);
+            let ptype = self.data.def(worker_d_nr).attributes()[i].typedef.clone();
+            let src_hidden = self.data.def(worker_d_nr).attributes()[i].hidden;
+            let a = self
+                .data
+                .add_attribute(&mut self.lexer, w_d_nr, &pname, ptype.clone());
+            if src_hidden {
+                self.data.definitions[w_d_nr as usize].attributes[a].hidden = true;
+            }
+            let pvar = wvars.add_variable(&pname, &ptype, &mut self.lexer);
+            wvars.become_argument(pvar);
+            wvars.defined(pvar);
+            call_args.push(Value::Var(pvar));
+        }
+        let call = Value::Call(worker_d_nr, call_args);
+        let ops = if matches!(ret_type.base(), Type::Void) {
+            vec![call, Value::Return(Box::new(Value::Null))]
+        } else {
+            vec![Value::Return(Box::new(call))]
+        };
+        let body = crate::data::v_block(ops, ret_type.clone(), "narrow_par_wrapper");
+        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.definitions[w_d_nr as usize].variables = wvars;
+        self.data.def_used(w_d_nr);
         w_d_nr
     }
 

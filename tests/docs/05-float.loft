@@ -70,11 +70,12 @@ fn main() {
   // 'PI' is a built-in constant (approximately 3.14159265358979).
   // Multiplying it by 1000 and rounding gives 3142, which confirms the value is correct.
   assert(round(PI * 1000.0) == 3142.0, "PI constant");
-  // 'pow(base, exponent)' raises a number to a power — this is exponentiation.
-  // Note: '^' in Loft is bitwise XOR, NOT exponentiation. Always use pow() for powers.
+  // 'base ** exponent' and 'pow(base, exponent)' raise a number to a power.
+  // Note: '^' in Loft is bitwise XOR, NOT exponentiation — use '**' or 'pow()' for powers.
   // 'log(value, base)' is the inverse: log(x, b) answers "b to the what power equals x?"
-  // Here: 4^5 = 1024, and log(1024, 2) = 10 because 2^10 = 1024.
-  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4^5");
+  // Here: 4.0 ** 5.0 = 1024.0, and log(1024, 2) = 10 because 2 ** 10 = 1024.
+  assert(4.0 ** 5.0 == 1024.0, "** operator for float powers");
+  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4 ** 5");
   // 'sin' and 'cos' work in radians, not degrees.
   // A full circle is 2*PI radians; a half circle (180 degrees) is PI radians.
   // sin(PI) should be exactly zero but computers use approximations for decimal

@@ -532,7 +532,7 @@ for i in rev(0..n) { }    // reverse range
 
 ### Loop attributes
 
-`v#index`, `v#count`, `v#first`, `v#next` and `v#remove` (filtered loops) inside a `for`:
+`v#index`, `v#count`, `v#first`, `v#next` and `v#remove` inside a `for`:
 [references/program-shape.md](references/program-shape.md).
 
 ### Parallel for-loops (`par`)
@@ -682,9 +682,10 @@ width (`f += (n as i32)`).
   (`gh issue create`).
 - **`Allocating a used store`** — a store is being reused while still held; check parallel
   blocks and store lifetimes.  A field named `key` is NOT the cause; that works.
-- **The lost-write lint misses guarded writes.**  It warns on `w = v` followed by an unread
-  `w[i] = …`, but a bound guard such as `if i < len(w)` counts as a read and silences it.
-  Treat it as a backstop: bind `w = &v` whenever you mean to write through (§ Copy or view).
+- **The lost-write lint misses copies whose elements are also read.**  It warns on `w = v`
+  followed by an unread `w[i] = …`, and `len(w)` does not count as a read, so `if i < len(w)`
+  still warns; reading an element of `w` before or after the write silences it.  Treat the
+  lint as a backstop: bind `w = &v` whenever you mean to write through (§ Copy or view).
 
 ---
 

@@ -124,9 +124,9 @@ pub fn compute_intervals(
                 seq,
                 depth + 1,
             );
-            // Small/primitive types and Vector types: record first_def after traversing value
-            // so that inner temporaries (which finish before this assignment takes effect) can
-            // potentially share the same stack slot as this variable.
+            // Small/primitive types and Vector types: record `first_def` after traversing
+            // `value` so inner temporaries (whose lifetimes end ahead of the assignment)
+            // can share the same stack slot as this variable.
             if !needs_early_first_def
                 && v < function.variables.len()
                 && function.variables[v].first_def == u32::MAX
@@ -352,11 +352,10 @@ pub fn compute_intervals(
         }
         Value::Break(_) | Value::Continue(_) | Value::Null | Value::Line(_) => {}
         Value::Span(b) => {
-            // Plan-07 phase 1: Span carries a source position and wraps a
-            // fault-prone construct (e.g. `/` `%`).  Recurse into the inner
-            // so reads of the wrapped operands update their `last_use`.
-            // Without this, a variable used only inside a wrapped expression
-            // appears dead at birth and assign_slots aliases its slot.
+            // `Span` carries a source position and wraps a fault-prone construct
+            // (e.g. `/` `%`).  Recurse into the inner expression so reads of the
+            // wrapped operands update their `last_use` rather than leaving a
+            // variable used only inside `Span` appearing dead at birth.
             compute_intervals(
                 &b.1,
                 function,
@@ -367,16 +366,9 @@ pub fn compute_intervals(
                 depth + 1,
             );
         }
-        // P240 fix (2026-05-11): tuple-literal reads.  Without explicit
-        // arms, `Return(Tuple([Var(a), Var(b)]))` fell through to the
-        // catch-all below — Var(a) and Var(b) were never visited so
-        // their `last_use` stayed at the default value, slot allocator
-        // considered them dead, and aliased their slots.  When a and b
-        // were both written in the same scope (`a = …; b = …; (a, b)`),
-        // the second write clobbered the first; the tuple read returned
-        // `(b_value, b_value)` instead of `(a_value, b_value)`.
-        // Recurse into each element so reads of operand vars update
-        // their `last_use`.
+        // Tuple-literal reads: recurse into each element so operand variables
+        // update their `last_use` rather than appearing dead and having their
+        // stack slots aliased across elements of `(a, b)`.
         Value::Tuple(elems) => {
             for elem in elems {
                 compute_intervals(
@@ -425,18 +417,11 @@ pub fn compute_intervals(
             }
             *seq += 1;
         }
-        // @PLAN53 cluster 2: these three variants all carry child `Value`s
-        // and are traversed by V1's slot walker (`place_large_and_recurse`
-        // in slots.rs), but were previously invisible to the interval pass
-        // — they fell to the `_ =>` catch-all below, which advances `seq`
-        // without recursing.  Any `Set` nested inside a `yield`/`break <v>`/
-        // `parallel {}` therefore never got a `first_def`/`last_use`, so the
-        // var stayed `first_def == u32::MAX`.  V1 tolerates that (its `>8B`
-        // zone-2 path ignores intervals; zone-1 + I4 exempt MAX vars), but
-        // the aligned V2 allocator SKIPs MAX vars → codegen `var_pos`
-        // underflow under `LOFT_SLOT_V2=drive` (the coroutine `nums()` in
-        // `p226_vector_literal_in_yield_across_simple_arms`).  Recurse so
-        // yield/break/parallel-interior writes get real live intervals.
+        // `Yield`, `BreakWith`, and `Parallel` carry child `Value`s traversed by
+        // `slots.rs::place_large_and_recurse`.  Recurse into them so `Set`s nested
+        // inside `yield` / `break <v>` / `parallel {}` get real `[first_def, last_use]`
+        // intervals rather than staying `u32::MAX` (which the aligned V2 allocator
+        // skips, causing `var_pos` underflow under `LOFT_SLOT_V2=drive`).
         Value::Yield(inner) => {
             compute_intervals(
                 inner,

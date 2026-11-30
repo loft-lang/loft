@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F1 @F4 @F38 @F39 @F44 — catalogue anchors (@PLN92); see loft-lang/features
+// @F1 @F4 @F38 @F39 @F44 — catalogue anchors; see loft-lang/features
 /// Capability groups for the language core's few host-touching functions — the output
 /// stream, ending the process, starting threads.  Every OTHER stdlib function carries no gate
 /// and computes only on its arguments, so a sandbox may call it under any profile (`(Cap-Call)`).
@@ -84,8 +84,9 @@ pub interface Ordered {
   operator compare(self: Self, other: Self) -> Ordering
 }
 
+// @C91 — content equality across every type.
 /// Types that support the `==` equality operator: every type, compared by content at every
-/// depth (@C91).  `==` is always structural and no type redefines it, so this declares
+/// depth.  `==` is always structural and no type redefines it, so this declares
 /// nothing; a deep comparison of a type's own is a named method.  A tuple compares element by
 /// element, as its concrete `==` does.
 ///
@@ -238,7 +239,7 @@ fn OpRangeDefault(val: __word, lo: const __word, hi: const __word, dflt: const _
 #cold
 #rust"{{ let _rv = @val; if _rv == i64::MIN {{ if @dflt == i64::MIN {{ _rv }} else {{ @dflt }} }} else if _rv >= @lo && _rv <= @hi {{ _rv }} else {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::RangeDefaulted {{ value: _rv, lo: @lo, hi: @hi }}); @dflt }} }}"
 #loft"if val == null {{ if dflt == null {{ val }} else {{ dflt }} }} else if val >= lo && val <= hi {{ val }} else {{ s.raise_recoverable(\"a value outside its range took the default\"); dflt }}"
-// @PLN204 — the 32-bit regime's arithmetic: a result that leaves the `i32` range reads null,
+// 32-bit regime arithmetic: a result that leaves the `i32` range reads null,
 // as a 64-bit overflow does (C85), and silently, as that does.  The parser wraps every
 // integer operation of a `#width 32` file whose operands are 32-bit in one; the C backend
 // carries such an operation in `int32_t` (`loft_narrow32`).
@@ -267,7 +268,7 @@ fn OpPutInt(pos: const u16, value: __word);
 #hot
 #rust"s.put_var(@pos, @value);"
 #loft"s.put_var_i64(pos, value);"
-// @PLN167 — a LINKED narrow integer local holds its type's FIELD encoding in its 8-byte
+// A LINKED narrow integer local holds its type's FIELD encoding in its 8-byte
 // frame slot (`data::NarrowSlot`); these read and write it through `crate::narrow`, the
 // one home for that encoding on both backends.  `min` and `kind` are the slot's.
 fn OpVarNarrow(pos: const u16, min: const i32, kind: const u8) -> __word;
@@ -465,12 +466,8 @@ fn OpMinSingleSingle(v1: single) -> single;
 #rust"-@v1"
 #loft"-v1"
 fn OpCastIntFromSingle(v1: single) -> __word;
-// @PLN102 pre-freeze (E2 Tier-1) — mirror OpCastIntFromFloat: an out-of-range
-// (or NaN) `single as integer` reads NULL (the i64::MIN sentinel + soft
-// CastOutOfRange), not a SATURATED i64::MAX.  The bare `as i64` used to clamp,
-// so `(1e30 as single) as integer` was a plausible-wrong 9223372036854775807
-// while `1e30 as integer` (float) was already null — an inconsistency (C80: an
-// undefined narrowing reads null, never a saturated value).
+// Mirror OpCastIntFromFloat: an out-of-range or NaN `single as integer` reads
+// null (`i64::MIN` + recoverable `CastOutOfRange`), never a saturated value (C80).
 #rust"{{ let f = f64::from(@v1); if f.is_nan() {{ i64::MIN }} else if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f) {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::CastOutOfRange); i64::MIN }} else {{ let r = ops::op_cast_int_from_single(@v1); if r == i64::MIN {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::CastOutOfRange); i64::MIN }} else {{ r }} }} }}"
 #loft"v1 as integer"
 fn OpConvFloatFromSingle(v1: single) -> __fword;
@@ -1142,10 +1139,9 @@ pub fn len(self: character) -> integer {
 fn OpConvBoolFromText(v1: text) -> boolean;
 #rust"!crate::text_null::is_null(@v1)"
 #loft"v1 != null #arm crt::view_some(stk, v1_pos)"
-// Plan-04 Phase B: positional init-op; writes an empty String at
-// the frame slot `stack_pos - pos`.  Does not advance the eval stack.
-// Replaces the removed `OpText` compound op — callers combine with
-// `OpReserveFrame(24)` when a stack push is needed.
+// Positional init-op: writes an empty String at frame slot `stack_pos - pos`
+// without advancing the eval stack.  Callers combine with `OpReserveFrame(24)`
+// when a stack push is needed.
 fn OpInitText(pos: const u16);
 #loft" #arm slots: crt::slot_text_init(stk, sp - pos);"
 fn OpAppendText(pos: const u16, v1: text);
@@ -1156,12 +1152,9 @@ fn OpGetTextSub(v1: text, from: __word, till: __word) -> text[v1];
 fn OpTextCharacter(v1: text, v2: __word) -> character;
 #rust"s.text_char_or_raise(@v1, @v2)"
 #loft"ops::text_char(v1, v2) #arm crt::view_char(stk, v1_pos, v2)"
-// Plan-07 phase 4 step 4.8 — nullable peer of OpTextCharacter for
-// for-loop iteration over text (`for c in s`).  Returns char(0) on
-// out-of-bounds; the loop driver in
-// `src/parser/collections.rs::for_text_iterator` uses the null
-// char as its end-of-iteration signal.  Mirrors the
-// OpGetVector / OpGetVectorNullable split.
+// Nullable peer of OpTextCharacter for `for c in s` iteration.  `for c in s` bounds
+// termination by byte offset (`text_loop_break`, loft#755), while OpTextCharacterNullable
+// returns char(0) on out-of-bounds without raising a fault, mirroring OpGetVectorNullable.
 fn OpTextCharacterNullable(v1: text, v2: __word) -> character;
 #rust"ops::text_character(@v1, @v2)"
 #loft"ops::text_char(v1, v2) #arm crt::view_char(stk, v1_pos, v2)"
@@ -1260,25 +1253,23 @@ fn OpConvBoolFromRef(val: reference) -> boolean;
 fn OpConvRefFromNull() -> reference;
 #rust"stores.null()"
 #loft"state::DbRef {{ store_nr: state::NULL_STORE, rec: 0, pos: 0 }}"
-// Plan-04 Phase 2h: positional init-op; writes a null DbRef at the
-// frame slot `stack_pos - pos`.  Does not push onto the eval stack.
-// Complements `OpConvRefFromNull` for writes to pre-reserved slots.
+// Positional init-op: writes a null DbRef at frame slot `stack_pos - pos`
+// without pushing onto the eval stack.  Complements `OpConvRefFromNull` for
+// writes to pre-reserved slots.
 fn OpInitRef(pos: const u16);
 #loft" #arm slots: crt::poke_ref(base + sp - pos, 65535, 0, 0);"
 fn OpNullRefSentinel() -> reference;
 #rust"DbRef::NULL"
 #loft"null"
-// Plan-04 Phase B: positional sentinel init — writes
-// DbRef{store_nr: u16::MAX, rec: 0, pos: 0} at frame slot
-// `stack_pos - pos`.  Does not push onto the eval stack.  Paired
-// with `OpReserveFrame(12)` to recreate the OpNullRefSentinel
-// push-and-init effect when needed; or used alone for first-init
-// to a pre-reserved slot.
+// Positional sentinel init: writes `DbRef{store_nr: u16::MAX, rec: 0, pos: 0}`
+// at frame slot `stack_pos - pos` without pushing onto the eval stack.  Paired
+// with `OpReserveFrame(12)` for push-and-init, or used alone for first-init to
+// a pre-reserved slot.
 fn OpInitRefSentinel(pos: const u16);
 #loft" #arm slots: crt::poke_ref(base + sp - pos, 65535, 0, 0);"
 fn OpFreeRef(v1: reference);
 #loft" #arm guard(s.table_loaded && (crt::peek_u32(base, sp - 16) != 65535 || crt::peek_u32(base, sp - 12) == 0)): if v1.store_nr != 65535 {{ crt::free_ref(v1.store_nr, v1.rec, v1.pos); }}"
-// Plan-57 store-identity gate (verification builds only — emitted by the gated
+// Store-identity gate (verification builds only — emitted by the gated
 // `LOFT_STORE_TAG` IR post-pass, never in normal builds, so the bytecode stays
 // byte-identical).  OpStoreTag stamps the store with an allocation-site id;
 // OpFreeRefTag verifies it on free, catching wrong-store / cross-owner frees that
@@ -1308,7 +1299,7 @@ fn OpFreeRefIfDistinct(placeholder: reference, witness: reference);
 //
 // Emitted only where the caller's reading is known to be a borrow — a lambda whose published
 // return names its `__closure` — so the adoption leg cannot collide with a caller that frees
-// the store itself.  See `formal/closures.md` D-clo-13 and @PLN150.
+// the store itself.  See `formal/closures.md` D-clo-13.
 fn OpFreeRefOrHandUp(placeholder: reference, witness: reference);
 #rust"if @placeholder.store_nr == @witness.store_nr {{ s.hand_up_returned(@witness); }} else {{ s.database.free(&@placeholder); }}"
 #loft"crt::free_displaced(placeholder.store_nr, placeholder.rec, placeholder.pos, witness.store_nr, witness.rec, witness.pos);"
@@ -1352,16 +1343,15 @@ fn OpNeContent(v1: reference, v2: reference, tp: const u16) -> boolean;
 #cold
 #rust"!stores.eq_content(&@v1, &@v2, @tp)"
 #loft"!s.eq_content(v1, v2, tp)"
-// Can be used to get another record within the same database
+// Read a record reference stored at `fld` within the same store.
 fn OpGetRef(v1: reference, fld: const u16) -> reference[v1];
 #rust"stores.get_ref(&@v1, u32::from(@fld))"
 #loft"state_ops::get_ref(v1, fld)"
 fn OpSetRef(v1: reference, fld: const u16, val: reference);
 #rust"{{let db = @v1; let v = @val; if db.rec != 0 {{ stores.store_mut(&db).set_u32_raw(db.rec, db.pos + u32::from(@fld), v.rec); }} else if db.absence_unreported() {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::WriteDropped); }}}}"
 #loft"if v1.rec != 0 {{ crt::set_w(8, v1.store_nr, v1.rec, v1.pos, fld, 0, val.rec); }} else {{ s.raise_recoverable(\"a write to an absent record was dropped\"); }}"
-// Plan-06 phase 4d.C step 2 — full 12-byte DbRef store/load.  Used by
-// the closure half of `Type::Function = (u32, DbRef)` slots when stored
-// in vector elements / struct fields.  Layout: u32 store_nr | u32 rec |
+// Full 12-byte DbRef store/load for the closure half of `Type::Function = (u32, DbRef)`
+// slots in vector elements and struct fields.  Layout: u32 store_nr | u32 rec |
 // u32 pos.  Null is encoded as rec == 0 (other words irrelevant).
 fn OpSetDbRef(v1: reference, fld: const u16, val: reference);
 #rust"{{let db = @v1; let r = @val; if !stores.set_db_ref(&db, u32::from(@fld), r) && db.absence_unreported() {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::WriteDropped); }}}}"
@@ -1434,10 +1424,8 @@ fn OpGetEnum(v1: reference, fld: const u16) -> enumerate;
 fn OpSetEnum(v1: reference, fld: const u16, val: enumerate);
 #rust"{{let db = @v1; let v = @val; if db.rec != 0 {{ stores.store_mut(&db).set_byte(db.rec, db.pos + u32::from(@fld), 0, i32::from(v)); }} else if db.absence_unreported() {{ s.raise_recoverable(crate::runtime_error::RuntimeErrorKind::WriteDropped); }}}}"
 #loft"if v1.rec != 0 {{ crt::set_w(crt::W_ENUM, v1.store_nr, v1.rec, v1.pos, fld, 0, ops::byte_or_null(val)); }} else {{ s.raise_recoverable(\"a write to an absent record was dropped\"); }}"
-// @PLN17: boolean field/element storage is byte-stored with the u8 form
-// (0=false, 1=true, 255=null) — identical to a plain enum, so it inherits
-// enum's end-to-end null handling (incl. serialization).  Replaces the old
-// OpGetByte+`==1` read / `if val {1} else {0}`+OpSetByte write that forced 0/1.
+// Boolean field/element storage uses a single byte (0=false, 1=true, 255=null) —
+// identical to a plain enum, sharing enum's end-to-end null and serialisation handling.
 fn OpGetBoolean(v1: reference, fld: const u16) -> boolean;
 #rust"{{let db = @v1; if db.rec == 0 {{ 255u8 }} else {{ let r = stores.store(&db).get_byte(db.rec, db.pos + u32::from(@fld), 0); if r < 0 {{ 255u8 }} else {{ r as u8 }} }}}}"
 #loft"ops::tri(if v1.rec == 0 {{ null }} else {{ crt::get_w(crt::W_BOOLEAN, v1.store_nr, v1.rec, v1.pos, fld, 0) }})"
@@ -1556,16 +1544,16 @@ fn OpVarVector(pos: const u16) -> vector;
 fn OpLengthVector(r: vector) -> __word;
 #rust"i64::from(vector::length_vector(&@r, &s.database.allocations))"
 #loft"crt::vec_len(r.store_nr, r.rec, r.pos)"
-// @PLN25: true when the vector is the null sentinel (absent), tested via
-// store_nr — NOT rec==0, which an empty `[]` also has.  Lowered directly by the
+// True when the vector is the null sentinel (absent), tested via `store_nr` —
+// NOT `rec == 0`, which an empty `[]` also has.  Lowered directly by the
 // `==`/`!=` operator dispatch for `vector == null` / `vector != null`.
 fn OpVectorIsNull(r: vector) -> boolean;
 #rust"vector::is_absent_collection(&@r, &s.database.allocations)"
 #loft"crt::vec_absent(r.store_nr, r.rec, r.pos)"
-// @PLN25: true when a reference/enum value is the null sentinel, tested via
-// store_nr — NOT rec==0, which an inline-represented value (e.g. a present enum
-// on the native backend) also carries.  Lowered by the `==`/`!=` dispatch for
-// `enum == null` (OpEqRef's rec==0 test misreads native enums as null).
+// True when a reference/enum value is the null sentinel, tested via `store_nr` —
+// NOT `rec == 0`, which an inline-represented value (e.g. a present enum on the
+// native backend) also carries.  Lowered by the `==`/`!=` dispatch for
+// `enum == null` (OpEqRef's `rec == 0` test misreads native enums as null).
 fn OpRefIsNull(r: reference) -> boolean;
 #rust"@r.store_nr == u16::MAX"
 #loft"r.store_nr == 65535"
@@ -1662,47 +1650,30 @@ pub fn clear(self: vector) {
 }
 #impure(parent_write)
 
-// This returns the position inside the vector of a record or a value, get the actual value with fld=0
+// Return the position of a record or value inside the vector (read the value with fld=0).
 //
-// Plan-07 phase 4 step 4.6/4.7 — user-facing `v[i]` raises a typed
-// `RuntimeError::IndexOutOfBounds` / `NegativeIndex` on out-of-bounds.
-// For-loop iteration uses `OpGetVectorNullable` / `OpVectorRefNullable`
-// (declared just below) which keep the legacy "return null DbRef on
-// OOB" semantics that the loop's pre-body null-check relies on for
-// end-of-iteration termination.  The parser dispatches between the
-// two based on whether the IR site is a `Value::Iter` step.
+// User-facing `v[i]` raises `RuntimeErrorKind::IndexOutOfBounds` / `NegativeIndex`
+// on out-of-bounds.  For-loop iteration uses `OpGetVectorNullable` / `OpVectorRefNullable`
+// below, which return a null DbRef on out-of-bounds so the loop's pre-body null check
+// terminates iteration.  The parser dispatches between the two based on whether the IR
+// site is a `Value::Iter` step.
 fn OpGetVector(r: vector, size: const u16, index: __word) -> reference[r];
-// @P321d: bind `@r` to a local before the call.  `vec_get_or_raise` is a
-// `&mut self` method (it may `raise_runtime` on OOB), so a nested index
-// `m.a[0].b[2]` — where `@r` itself expands to another `vec_get_or_raise`
-// call — would hold two `&mut stores` borrows at once (E0499).  The `let`
-// fully evaluates the inner borrow (the result is an owned `DbRef`) before
-// the outer call takes its own `&mut stores`.
-// @P338: also bind `@index` to a local before the call.  A checked
-// index expression — e.g. `v[n / 2]`, whose div-by-zero guard calls
-// `raise_runtime` (&mut stores) — would otherwise be evaluated as an
-// argument while `vec_get_or_raise`'s own `&mut self` receiver borrow is
-// live → E0499.  Binding it first (after `@r`, preserving left-to-right
-// eval order) ends that borrow before the outer call.
+// Bind `@r` and `@index` to locals (in left-to-right evaluation order) before calling
+// `vec_get_or_raise` (`&mut self`).  Either operand can expand to an expression that
+// borrows `&mut s` (a nested `m.a[0].b[2]` or a checked index `v[n / 2]` whose
+// div-by-zero guard calls `raise_recoverable`), which would collide with the outer
+// receiver borrow (E0499) if evaluated inline.
 #rust"{{let __vr = @r; let __vi = @index; s.vec_get_or_raise(&__vr, u32::from(@size), __vi)}}"
 #loft"s.vec_get_or_raise(r, size, index) #arm if state::vec_has(r.store_nr, r.rec, r.pos, index) {{ crt::vec_get_to(out_at, r.store_nr, r.rec, r.pos, size, index); }} else {{ s.raise_vec_index(r.store_nr, r.rec, r.pos, index); crt::poke_ref(out_at, 65535, 0, 0); }}"
-// This returns the position inside the vector of a record or a value, get the actual value with fld=0
+// Return the position of a record or value inside the vector (read the value with fld=0).
 fn OpVectorRef(r: vector, index: __word) -> reference[r];
-// @P321d + @P338: bind both the receiver and the index to locals before
-// the call (see OpGetVector above).
+// Bind both the receiver and the index to locals before the call (see OpGetVector above).
 #rust"{{let __vr = @r; let __vi = @index; s.vec_ref_or_raise(&__vr, __vi)}}"
 #loft"state::vec_ref(r, index)"
-// Plan-07 phase 4 step 4.6/4.7 — nullable peers of OpGetVector /
-// OpVectorRef.  Same body (return null DbRef on OOB), used by
-// for-loop iteration codegen which depends on the null result as
-// its end-of-iteration signal (parser/collections.rs:1492-1499
-// converts the loop variable via Reference→Boolean and breaks on
-// null).  The raising variants above (OpGetVector / OpVectorRef)
-// route through `s.vec_get_or_raise` / `s.vec_ref_or_raise` for
-// user-facing `v[i]`; the parser dispatches between the two pairs
-// based on whether the IR site is a `Value::Iter` step (Nullable)
-// or an explicit user expression (raising).  Mirrors the
-// OpDivInt / OpDivIntNullable C54.G-hybrid pattern.
+// Nullable peers of OpGetVector / OpVectorRef for `Value::Iter` steps.  Return a null
+// DbRef on out-of-bounds, which for-loop codegen in `src/parser/collections.rs` tests
+// via Reference-to-Boolean conversion as its end-of-iteration signal.  Mirrors the
+// OpDivInt / OpDivIntNullable C54.G pattern.
 fn OpGetVectorNullable(r: vector, size: const u16, index: __word) -> reference[r];
 #rust"vector::get_vector(&@r, u32::from(@size), @index, &s.database.allocations)"
 #loft"state::vec_get(r, size, index) #arm crt::vec_get_to(out_at, r.store_nr, r.rec, r.pos, size, index);"
@@ -1713,10 +1684,8 @@ fn OpCastVectorFromText(val: text, db_tp: const u16) -> vector;
 #cold
 #rust"s.db_from_text(@val, @db_tp)"
 #loft"s.db_from_text(val, db_tp)"
-// Plan-06 phase 5a: collection-mutation opcodes are #impure(parent_write).
-// par-safety analyser rejects calls to these from worker fns when the
-// first arg (the collection) is non-local (D8 R1 — full check still
-// requires "is first arg local?" analysis; today blanket-rejected).
+// Collection-mutation opcodes carry `#impure(parent_write)` so the par-safety
+// analyser rejects calls to them from worker functions.
 // `tp` is the ELEMENT type, not its width: an `array`'s slots are 4 bytes wide
 // whatever the element measures, and the record a slot names has to be freed.
 // `remove_vector_at` is the one place that decides which layout this is.
@@ -1769,38 +1738,35 @@ fn OpFinishRecord(data: reference, rec: reference, parent_tp: const u16, fld: co
 fn OpAppendVector(r: vector, other: vector, tp: const u16);
 #rust"s.database.vector_add(&@r, &@other, @tp);"
 #loft"s.load_table(); crt::vec_add(tp, r.store_nr, r.rec, r.pos, other.store_nr, other.rec, other.pos);"
-// @PLN174 F4a — `r += src[lo..hi]` for a SCALAR element kind: the span copied in ONE
+// `r += src[lo..hi]` for a SCALAR element kind: the span copied in ONE
 // block.  The bounds arrive clamped by the slice prelude; a linked or heap-owning element
 // kind keeps the per-element loop (the parser never emits this for one).
 fn OpSliceVector(r: vector, src: vector, lo: __word, hi: __word, tp: const u16);
 #rust"s.database.vector_slice(&@r, &@src, @lo, @hi, @tp);"
 #loft"s.vec_slice(r, src, lo, hi, tp, false);"
-// @PLN174 F4b — `r = src[lo..hi]` into a local that owns its backing store: a VIEW of the
+// `r = src[lo..hi]` into a local that owns its backing store: a VIEW of the
 // span when `src` is a foreign store (read-only bytes, no copy), the block copy otherwise.
 fn OpSliceView(r: vector, src: vector, lo: __word, hi: __word, tp: const u16);
 #rust"s.database.vector_slice_view(&@r, &@src, @lo, @hi, @tp);"
 #loft"s.vec_slice(r, src, lo, hi, tp, true);"
 // `r = r[lo..hi]` for a SCALAR element kind: `r` keeps that range in place — the span moves
-// to the front of its own record and the length is set — where the self-slice copied the
-// span out, released `r` and copied it back.  The bounds arrive clamped by the slice prelude.
+// to the front of its own record and the length is set.  The bounds arrive clamped by the
+// slice prelude.
 fn OpKeepRange(r: vector, lo: __word, hi: __word, tp: const u16);
 #rust"s.database.vector_keep_range(&@r, @lo, @hi, @tp);"
 #loft"s.vec_keep(r, tp, lo, hi);"
-// @PLN174 F5 — a local takes a `#native` call's vector answer as its own: a VIEW of the
+// A local takes a `#native` call's vector answer as its own: a VIEW of the
 // whole when the answer is a foreign store (a library's buffer, no copy), the element copy
-// otherwise (the #409/#410 delivery, unchanged).
+// otherwise.
 fn OpAdoptVector(r: vector, src: vector, tp: const u16);
 #cold
 #rust"s.database.vector_adopt(&@r, &@src, @tp);"
 #loft"s.load_table(); crt::vec_adopt(tp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);"
-// @PLN157 § V-m — ONE fused scalar append (`OpPush<Kind>` — `OpAppendCharacter` is the text op): `v += [x]` on a plain vector of this kind
-// was OpPreAllocVector · OpNewRecord · OpSet<Kind> · OpFinishRecord, five runtime calls
-// per element each resolving the store and re-reading the headers the previous one
-// read (35 % of the drawing pass's `lock_curved` row).  Each of these is one
-// resolution, one capacity test, one write and one length bump, on both backends.
-// The parser's `new_record` fuses the three-op shape for a plain `Parts::Vector` at
-// `field == u16::MAX`; keyed kinds, record elements and the narrow-int kinds with a
-// `min` operand keep the general path.  A null (absent) vector is the no-op it was.
+// Fused scalar append (`OpPush<Kind>` — `OpAppendCharacter` is the text op) for `v += [x]`
+// on a plain vector: one store resolution, one capacity check, one write, and one length
+// bump on both backends.  The parser's `new_record` emits this for a plain `Parts::Vector`
+// at `field == u16::MAX`; keyed kinds, record elements, and narrow-int kinds with a `min`
+// operand other than byte use the general record-append sequence.  An absent vector is a no-op.
 #impure(parent_write)
 fn OpPushInt(r: vector, val: __word);
 #rust"s.database.append_i64(&@r, @val);"
@@ -1853,7 +1819,7 @@ fn OpRefFromChildRec(field: reference) -> reference[field];
 #rust"s.database.ref_from_child_rec(&@field)"
 #loft"state::ref_from_child_rec(field) #arm tmp0 = crt::get_w(8, field.store_nr, field.rec, field.pos, 0, 0) ?? 0; crt::poke_ref(out_at, if tmp0 == 0 {{ 65535 }} else {{ field.store_nr }}, tmp0, if tmp0 == 0 {{ 0 }} else {{ 8 }});"
 #pure
-// @PLN219 `@FR-F-ParamRef` — the slot-cell content naming the out-of-line field at `field`
+// `@FR-F-ParamRef` — the slot-cell content naming the out-of-line field at `field`
 // (`keys::SLOT_FIELD_BIT` set in its position), handed to a `&S` parameter whose `S` is held
 // out of line, so the callee's whole write is the field write.  Null for an absent field.
 fn OpSlotTag(field: reference) -> reference;
@@ -1888,7 +1854,7 @@ fn OpHashAdd(data: reference, rec: reference, tp: const u16);
 fn OpHashRemove(data: reference, rec: reference, tp: const u16);
 #cold
 #impure(parent_write)
-// C60 Step 3a-part2: iterate a hash in ascending key order.
+// C60: iterate a hash in ascending key order.
 // Returns a fresh vector<reference<T>> with the hash's records sorted
 // by key field(s).  The parser desugars `for e in h { … }` into a
 // call with the hash's type id, which loft code cannot name, so the
@@ -1913,14 +1879,14 @@ fn keyed_entry_ints(data: reference, parent_tp: integer, fld: integer, k1: integ
 // `keyed_entry_ints` for a hash whose one key is a `text`.
 fn keyed_entry_text(data: reference, parent_tp: integer, fld: integer, key: text) -> reference;
 #pure
-// @PLN48 — iterate a spatial/radix collection in its NATURAL key order (the tree's
+// Iterate a spatial/radix collection in its NATURAL key order (the tree's
 // in-order walk = Morton/Z-order for a spatial index).  Returns a fresh
 // vector<reference<T>> of the records already in order — no sort, unlike
 // `hash_sorted`, because a radix tree is ordered by construction.  The parser
 // desugars `for e in xs { … }` into this call with the collection's type id.
 fn radix_sorted(r: reference, tp: integer) -> reference;
 #impure(parent_write)
-// @PLN48 S3 — a spatial range slice `xs[(fx,fy)..(tx,ty)]` / `xs[(fx,fy)..:limit]`.
+// Spatial range slice `xs[(fx,fy)..(tx,ty)]` / `xs[(fx,fy)..:limit]`.
 // Returns a fresh vector<reference<T>> of the records whose Morton code is in the
 // interval (has_till=0 = open end; limit<0 = no cap), in natural order.  The parser
 // rewrites the slice expression, injecting the collection's type id.  Coordinates
@@ -1964,8 +1930,8 @@ pub fn len(self: const hash) -> integer {
 }
 #pure
 
-// @PLN135 arc C: the `reserve(h, n)` builtin for a hash.  `db_tp` is the collection's
-// own type, which is what names the key fields the pre-sized table has to re-bucket.
+// Backing op for `reserve(h, n)` on a hash.  `db_tp` is the collection's own type,
+// which names the key fields the pre-sized table has to re-bucket.
 fn OpReserveHash(r: hash, count: __word, db_tp: const u16);
 #cold
 #rust"s.database.reserve_hash(&@r, @count, @db_tp);"
@@ -2032,7 +1998,7 @@ pub fn panic(message: text, file: text, line: integer);
 pub fn exit(code: integer) process#update;
 #rust"loft::runtime_error::exit_program(@code)"
 #impure(host_io)
-// The test ledger's instrumented operators (@PLN201): what the operator `kind` answers on `a`
+// The test ledger's instrumented operators: what the operator `kind` answers on `a`
 // and `b`, with the fault site `site` counted.  Only `LOFT_LEDGER` runs call them; the
 // program never names them (`opt::ledger_sites`).  A division reports a zero divisor exactly
 // as `OpDivInt` does; every other kind needs no store, so its template names none.
@@ -2110,7 +2076,7 @@ fn OpClear(data: reference, tp: const u16);
 fn OpAppendCopy(data: reference, count: __word, tp: const u16);
 fn OpCopyRecord(data: reference, to: reference, tp: const u16);
 #cold
-// @PLN164 B2 (`@FR-R-Place`) — claim a `tp` record inside `host`'s store, prefilled as
+// `@FR-R-Place` — claim a `tp` record inside `host`'s store, prefilled as
 // `OpDatabase` prefills a fresh buffer: the return buffer of a call whose result has ONE
 // owning destination, a field of a record living in that store.  A null host answers a
 // fresh-store buffer instead, which `OpFreeRecordIn` releases whole.
@@ -2126,7 +2092,7 @@ fn OpEvacuate(holder: reference, fld: const u16, home: reference, tp: const u16)
 #rust"stores.evacuate(&@holder, u32::from(@fld), &@home, @tp);"
 #loft"s.evacuate(holder, fld, home, tp);"
 #impure(parent_write)
-// @PLN164 B2 (`@FR-R-MoveLast`) — the last-use store of an owned record local into a
+// `@FR-R-MoveLast` — the last-use store of an owned record local into a
 // field, consuming the source: within one store the bytes relocate (the heap handles keep
 // their claims) and the source's block is released; across stores it is `OpCopyRecord`'s
 // deep copy and the source store is released.  The IR sets the local to null right after.
@@ -2134,7 +2100,7 @@ fn OpMoveRecord(data: reference, dest: reference, tp: const u16);
 #rust"stores.move_record_out(&@data, &@dest, @tp);"
 #loft"s.move_field(data, dest, tp, true);"
 #impure(parent_write)
-// @PLN164 B2 (`@FR-R-MoveLast`, the field clause) — the SHALLOW move: the `tp` record's
+// `@FR-R-MoveLast` (field clause) — the SHALLOW move: the `tp` record's
 // bytes at `data` relocate into `dest` (the heap handles keep their claims) and the source
 // bytes are zeroed, so the record that held them — a placed buffer a loop refills on its
 // next turn, or a wrapper whose scalars are still read — keeps its block and owns nothing
@@ -2152,7 +2118,7 @@ fn OpMoveVector(dest: vector, src: vector, tp: const u16);
 #rust"stores.move_vector(&@dest, &@src, @tp);"
 #loft"s.move_vector(dest, src, tp, false);"
 #impure(parent_write)
-// @PLN164 B2 — release a placed record inside a store that lives on: the heap it still
+// Release a placed record inside a store that lives on: the heap it still
 // owns, then its block; null-guarded, and a store-root record frees its whole store.
 fn OpFreeRecordIn(rec: reference, tp: const u16);
 #rust"stores.free_record_in(&@rec, @tp);"
@@ -2212,7 +2178,7 @@ fn OpChildRecInPlace(field: reference, tp: const u16) -> reference[field];
 // null into the slot; otherwise deep-copies like OpCopyRecord.  Interpreter-only —
 // the C backend emits its own bind inline.
 fn OpCopyRefOrNull(src: reference, pos: const u16, tp: const u16);
-// @PLN85 — bind a `??`-join call return into an owned slot with a runtime
+// Bind a `??`-join call return into an owned slot with a runtime
 // arg-aliasing guard.  `witness` is the argument the return may borrow (the
 // ownership oracle's resolved base); `src` is the call result.  Adopts `src` when
 // it is fresh (the owned arm); deep-copies into a fresh store at `pos` when `src`
@@ -2221,11 +2187,11 @@ fn OpCopyRefOrNull(src: reference, pos: const u16, tp: const u16);
 fn OpBindOrCopy(witness: reference, src: reference, pos: const u16, tp: const u16);
 fn OpReplaceKeyed(src: reference, dest: reference, tp: const u16);
 #cold
-// @P307 — clear a keyed-collection STRUCT FIELD (`s.h = []`).  `remove_claims`
-// frees the element records + bucket/tree array and zeroes the field's claim
-// pointer, leaving an empty collection a later `+= [..]` re-initialises.  The
-// keyed-LOCAL clear (`s = []`) goes through OpDatabase (@P302); a field is a
-// claim INSIDE its struct's store, so it needs this in-place free instead.
+// Clear a keyed-collection struct field (`s.h = []`).  `remove_claims_keyed`
+// frees the element records and bucket/tree array and zeroes the field's claim
+// pointer, leaving an empty collection that a later `+= [..]` re-initialises.
+// Keyed locals (`s = []`) clear through OpDatabase; a struct field is a claim
+// inside its struct's store, so it needs this in-place free instead.
 //
 // loft#898 — `tp`'s 0x8000 bit marks the field a SECONDARY VIEW of a linked
 // group, whose records belong to a sibling: the release then drops this route
@@ -2282,7 +2248,7 @@ type iterator;
 type radix;
 type spatial;
 type trie;
-// @PLN48 — number of elements in a spatial<T[x,y]> (radix / Morton tree).  Reads
+// Number of elements in a spatial<T[x,y]> (radix / Morton tree).  Reads
 // the tree's cached length word (O(1)), mirroring `len` on a hash.  Declared
 // after `type spatial` so the parameter type resolves.
 fn OpLengthSpatial(r: spatial) -> __word;
@@ -2356,13 +2322,12 @@ fn OpStaticCall(call: const u16);
 //     pointer into the dep variable's own slot.  Using the raw variable number
 //     instead of this offset (the old pre-fix bug) produces a garbage DbRef.
 fn OpCreateStack(pos: const u16) -> reference;
-// Plan-04 Phase B: positional variant of OpCreateStack — writes a
-// stack-frame DbRef pointing into dep's slot (`stack_pos - dep_pos`)
-// at frame slot `stack_pos - pos`.  Does not push onto the eval
-// stack.  Paired with `OpReserveFrame(12)` for push-and-init, or
-// used alone for first-init to a pre-reserved slot.  The DbRef
-// must be overwritten by OpPutRef before any field access (same
-// contract as OpCreateStack).
+// Positional variant of OpCreateStack: writes a stack-frame DbRef pointing
+// into dep's slot (`stack_pos - dep_pos`) at frame slot `stack_pos - pos`,
+// without pushing onto the eval stack.  Paired with `OpReserveFrame(12)` for
+// push-and-init, or used alone for first-init to a pre-reserved slot.  The
+// DbRef must be overwritten by OpPutRef before any field access (same contract
+// as OpCreateStack).
 fn OpInitCreateStack(pos: const u16, dep_pos: const u16);
 #loft" #arm guard(pos >= 8 && pos <= sp && dep_pos <= sp): crt::poke_ref(base + sp - pos, stk, 1, 8 + sp - dep_pos);"
 // Read a text from a stack position.
@@ -2372,7 +2337,7 @@ fn OpGetStackRef(r: reference, fld: const u16) -> reference;
 #loft" #arm crt::place_ref_to(out_at, r.store_nr, r.rec, r.pos + fld);"
 // Write a reference from a stack position.
 fn OpSetStackRef(r: reference, v1: reference);
-// @PLN219 `@FR-F-ParamRef` — read / whole-write through a slot cell (a `&S` parameter whose
+// `@FR-F-ParamRef` — read / whole-write through a slot cell (a `&S` parameter whose
 // `S` is held out of line): a cell naming a field (`OpSlotTag`) reads the child the field
 // holds and is written as the field (`OpSetChildRec`, `tp` with its free-source bit); any
 // other cell is read and written as `OpGetStackRef` / `OpSetStackRef` do.
@@ -2427,13 +2392,13 @@ fn get_store_lock(r: reference) -> boolean;
 // Lock the store containing a reference, preventing further writes.
 // Only `true` is accepted from loft code via d#lock = true.
 // A non-const variable may also use d#lock = false to unlock.
-// Plan-06 phase 5b': #pure from a par-safety standpoint — workers
+// #pure from a par-safety standpoint — workers
 // receive their own cloned stores, and (un)locking a worker-local
 // store cannot affect parent state.  Compiler-generated `const`
 // wrappers call this around every `const` ref param.
 fn set_store_lock(r: reference, locked: boolean);
 #pure
-// @P290 — soft "don't free" marker for the fn-call deep-copy bracket.
+// Soft "don't free" marker for the fn-call deep-copy bracket.
 // Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit
 // `delete`), so writes / claims from the callee stay legal — unlike
 // `set_store_lock`, which is the hard user-facing `d#lock` tripwire.
@@ -2455,10 +2420,8 @@ fn unprotect_store_frees(r: reference);
 //
 // `#rust "()"` is the NATIVE meaning, and it is deliberate: a `--native` binary has no
 // interpreter state to resume and no host loop to return to, so a frame-driven program
-// simply runs straight through.  Written down because a void built-in with no
-// implementation is now a hard error (loft#993) — before that, this no-op was
-// indistinguishable from a lowering nobody had got round to, which is exactly the
-// silence that hid the par discard route (loft#987).
+// simply runs straight through.  Explicitly spelled out because a void built-in with no
+// implementation is a hard error (loft#993).
 fn yield_frame();
 #rust"()"
 // --- Parallel ---
@@ -2472,23 +2435,16 @@ fn parallel_for(
   threads: integer,
   func: integer
 ) -> reference thread#update;
-// Plan-06 phase 5a (DESIGN.md D8.1): #impure(par_call) — par-safety
-// analyser allows nested calls when the inner worker fn is itself
-// par-safe (D8 R2 / D2.1.1 recursive Arc promotion).
-// ARC.md A4 (closed 2026-05-07) — `parallel_for_light` decl removed.
-// The light Concat path was retired when every par return type
-// routed through the Queue family (`parallel_queue` / `_narrow` /
-// `_text` / `_ref` / `_fn`).  The native bodies
-// `n_parallel_for_light` and `n_parallel_for` panic with a
-// diagnostic message if invoked.
+// `#impure(par_call)`: the par-safety analyser allows nested `par` calls when
+// the inner worker function is itself par-safe.  Every `par` return type routes
+// through the `parallel_queue*` family below; `n_parallel_for` panics with a
+// diagnostic if invoked directly.
 #impure(par_call)
-// Plan-06 PRIORITY.md spine step 3 — `Stitch::Discard` runtime entry.
-// Internal: workers run, results dropped, no result vector allocated.
-// The compiler emits a call to this fn when a fused for-par body never
-// references the result (`for x in input par(_=fn(x), N) { }` or
+// `Stitch::Discard` runtime entry: workers run, results are dropped, and no result
+// vector is allocated.  The compiler emits a call to this fn when a fused for-par
+// body never references the result (`for x in input par(_=fn(x), N) { }` or
 // `for x in input par(r=fn(x), N) { /* no use of r */ }`).
-// Same arg layout as parallel_for; void return.  Not callable from
-// user code — this is an IR-only entry the codegen produces.
+// Same arg layout as parallel_for; void return.  IR-only entry emitted by codegen.
 fn parallel_discard(
   input: reference,
   element_size: integer,
@@ -2497,16 +2453,12 @@ fn parallel_discard(
   func: integer
 ) thread#update;
 #impure(par_call)
-// Plan-06 PRIORITY.md spine step 8a — `Stitch::Queue` runtime entry.
-// Internal: workers run, each row's u64-encoded return value is pushed
-// onto an internal per-call buffer (`stores.par_buffer_stack`).  The
-// row count is returned as `integer` (i64) — `Type::Integer` slots are
-// 8 bytes on the operand stack regardless of narrow spec, matching
-// `_par_len_N`'s declared `I32` width via the codegen's
-// `OpPutInt` (8B) for any Integer slot.  Step 8b's parser rewrite is
-// the first user; until then this is exercised only by Rust unit
-// tests.  Same arg layout as parallel_for.  Not callable from user
-// code — IR-only entry the codegen produces.
+// `Stitch::Queue` runtime entry: workers run and push each row's u64-encoded
+// return value onto `stores.par_buffer_stack`.  The row count is returned as
+// `integer` (i64) — `Type::Integer` slots are 8 bytes on the operand stack
+// regardless of narrow spec, matching `_par_len_N`'s declared `I32` width via
+// `OpPutInt` (8B) for any Integer slot.  Same arg layout as parallel_for;
+// IR-only entry emitted by codegen.
 fn parallel_queue(
   input: reference,
   element_size: integer,
@@ -2515,21 +2467,19 @@ fn parallel_queue(
   func: integer
 ) -> integer thread#update;
 #impure(par_call)
-// Step 8a — read one row's u64 result from the active queue buffer.
+// Read one row's u64 result from the active queue buffer.
 // `idx` is the input row index.  Returns the worker's return value
 // re-interpreted as i64 (high bits are zero for narrow primitives).
 fn parallel_buf_get(idx: integer) -> integer;
-// Step 8a — pop the active queue buffer.  Called after the for-par
-// body loop finishes.
+// Pop the active queue buffer after the for-par body loop finishes.
 fn parallel_buf_drop();
 #impure(par_call)
-// Plan-06 PRIORITY.md spine step 8c — text-return Queue runtime entry.
+// Text-return Queue runtime entry.
 // Same arg layout as parallel_for; workers return owned Strings
 // collected via run_parallel_text.  Result Vec<String> is pushed onto
 // stores.par_text_buffer_stack; the row count is returned as
 // `integer` (i64) — see parallel_queue's note about `_par_len_N`'s
-// 8-byte slot width.  Not callable from user code — IR-only entry
-// the fused for-par desugar emits.
+// 8-byte slot width.  IR-only entry emitted by the fused for-par desugar.
 fn parallel_queue_text(
   input: reference,
   element_size: integer,
@@ -2537,21 +2487,18 @@ fn parallel_queue_text(
   threads: integer,
   func: integer
 ) -> integer thread#update;
-// Step 8c — read one text from the active text-queue buffer.  Clones
-// the String into stores.scratch following the standard text-return
-// convention.
+// Read one text from the active text-queue buffer, cloning the String into
+// stores.scratch following the standard text-return convention.
 fn parallel_buf_get_text(idx: integer) -> text;
-// Step 8c — pop the active text-queue buffer.
+// Pop the active text-queue buffer.
 fn parallel_buf_drop_text();
 #impure(par_call)
-// Plan-06 PRIORITY.md spine step 8d.1 — reference-return Queue runtime
-// entry.  Same arg layout as parallel_for; workers return a DbRef
-// into their own output store, which run_parallel_queue_ref adopts
-// into the parent + rebases via Stores::adopt_worker_excess +
-// rebase_walk_record.  The (refs, adopted_stores) pair is pushed onto
-// stores.par_ref_buffer_stack; the row count is returned for use as
-// a loop bound.  Not callable from user code — IR-only entry the
-// fused for-par desugar emits.
+// Reference-return Queue runtime entry.  Same arg layout as parallel_for;
+// workers return a DbRef into their own output store, which
+// run_parallel_queue_ref adopts into the parent and rebases via
+// Stores::adopt_worker_excess + rebase_walk_record.  The (refs, adopted_stores)
+// pair is pushed onto stores.par_ref_buffer_stack; the row count is returned
+// for use as a loop bound.  IR-only entry emitted by the fused for-par desugar.
 fn parallel_queue_ref(
   input: reference,
   element_size: integer,
@@ -2559,19 +2506,16 @@ fn parallel_queue_ref(
   threads: integer,
   func: integer
 ) -> integer thread#update;
-// Step 8d.1 — read one rebased DbRef from the active par-ref buffer.
+// Read one rebased DbRef from the active par-ref buffer.
 fn parallel_buf_get_ref(idx: integer) -> reference;
-// Step 8d.1 — pop the active par-ref buffer; free every adopted
-// store.
+// Pop the active par-ref buffer and free every adopted store.
 fn parallel_buf_drop_ref();
 #impure(par_call)
-// Plan-06 ARC.md A3 — narrow-primitive Queue runtime entry.  Same
-// arg layout as parallel_for; workers return a 1, 2, or 4-byte value
-// (Boolean, Enum-no-payload, Single, Character, narrow Integer).
-// Result is packed into a Vec<u8> with stride = return_size and
-// pushed onto stores.par_narrow_buffer_stack; the row count is
-// returned for use as a loop bound.  Not callable from user code —
-// IR-only entry the fused for-par desugar emits.
+// Narrow-primitive Queue runtime entry.  Same arg layout as parallel_for;
+// workers return a 1, 2, or 4-byte value (Boolean, Enum-no-payload, Single,
+// Character, narrow Integer).  Result is packed into a Vec<u8> with
+// stride = return_size and pushed onto stores.par_narrow_buffer_stack; the row
+// count is returned as the loop bound.  IR-only entry emitted by the fused for-par desugar.
 fn parallel_queue_narrow(
   input: reference,
   element_size: integer,
@@ -2579,52 +2523,33 @@ fn parallel_queue_narrow(
   threads: integer,
   func: integer
 ) -> integer thread#update;
-// Plan-06 ARC.md A3 — read one narrow row.  return_size is the
-// per-row stride (1, 2, or 4); signed selects sign-extension
-// (passed as integer 0/1 — boolean would push only 1 byte but
-// the runtime reads i64 from the stack).
+// Read one narrow row.  `return_size` is the per-row stride (1, 2, or 4);
+// `signed` selects sign-extension (passed as integer 0/1 — boolean would push
+// only 1 byte while the runtime reads i64 from the stack).
 fn parallel_buf_get_narrow(idx: integer, return_size: integer, signed: integer) -> integer;
-// Plan-06 ARC.md A3 — pop the active narrow-queue buffer.
+// Pop the active narrow-queue buffer.
 fn parallel_buf_drop_narrow();
-// Plan-06 ARC.md A3.6 — typed reader for `single` returns from
-// n_parallel_queue_narrow (stride 4).  Reads the same per-row bytes
-// as parallel_buf_get_narrow but interprets them as f32 bits via
-// f32::from_bits.  The narrow buffer's stride is set to 4 by the
-// queue when the worker's return type is `single`.  Symmetric with
-// Store::set_single (typed memcpy at slot); no IR Op needed.
+// Typed reader for `single` returns from `n_parallel_queue_narrow` (stride 4).
+// Reads the same per-row bytes as parallel_buf_get_narrow and interprets them
+// as f32 bits via f32::from_bits.  Symmetric with Store::set_single; no IR Op needed.
 fn parallel_buf_get_single(idx: integer) -> single;
-// Plan-06 ARC.md A3.6 — typed reader for `float` returns from
-// n_parallel_queue (wide u64 rows).  Reads the same per-row u64 as
-// parallel_buf_get but interprets the bits as f64 via f64::from_bits.
-// Symmetric with Store::set_float; no IR Op needed.  Float reuses
-// `n_parallel_buf_drop` (same buffer stack as wide Integer).
+// Typed reader for `float` returns from `n_parallel_queue` (wide u64 rows).
+// Reads the same per-row u64 as parallel_buf_get and interprets the bits as f64
+// via f64::from_bits.  Symmetric with Store::set_float; reuses `n_parallel_buf_drop`.
 fn parallel_buf_get_float(idx: integer) -> float;
-// Plan-06 ARC.md A5 — Stitch::Reduce runtime entry.  Workers split
-// the input vector across `threads`, each accumulating over its
-// slice via `fold(acc, row) -> acc` starting from `init`.  Main
-// thread combines per-worker partials with the same fold fn,
-// preserving left-to-right input-order ordering.
+// `Stitch::Reduce` runtime entry.  Workers split the input vector across
+// `threads`, each accumulating over its slice via `fold(acc, row) -> acc`
+// starting from `init`.  The main thread combines per-worker partials with the
+// same fold fn in left-to-right input order.
 //
-// V1 restriction: input is `vector<integer>` and fold is
-// `fn(integer, integer) -> integer`.  Heterogeneous types
-// (vector<T>, fold(R, T) -> R) require either an extra `combine`
-// arg or restricting fold to associative-on-acc-type — deferred
-// to a follow-up.
-//
-// Not callable from user code — IR-only entry the future
-// `par_fold(items, init, fold, threads)` builtin desugars to.
-// Rust-side tests in `tests/threading.rs` exercise the runtime
-// directly via `parallel::run_parallel_fold`.
+// Input is `vector<integer>` and fold is `fn(integer, integer) -> integer`.
+// IR-only entry exercised via `parallel::run_parallel_fold`.
 fn parallel_fold(input: reference, init: integer, fold: integer, threads: integer) -> integer thread#update;
 #impure(par_call)
-// Plan-06 ARC.md A6.b — fn-ref-return Queue runtime entry.  Same
-// arg layout as parallel_for; workers return 20-byte fn-ref blobs
-// (8B i64 d_nr + 12B closure DbRef).  run_parallel_queue_fn writes
-// each row's 20 bytes directly into a packed Vec<u8> via
-// State::execute_at_raw_to.  Result buffer is pushed onto
-// stores.par_fn_buffer_stack; the row count is returned for use
-// as a loop bound.  Not callable from user code — IR-only entry
-// the fused for-par desugar emits.
+// Fn-ref-return Queue runtime entry.  Same arg layout as parallel_for; workers
+// return 20-byte fn-ref blobs (8B i64 d_nr + 12B closure DbRef) packed into a
+// Vec<u8> via State::execute_at_raw_to and pushed onto stores.par_fn_buffer_stack.
+// Returns the row count as the loop bound.  IR-only entry emitted by the fused for-par desugar.
 fn parallel_queue_fn(
   input: reference,
   element_size: integer,
@@ -2632,22 +2557,14 @@ fn parallel_queue_fn(
   threads: integer,
   func: integer
 ) -> integer thread#update;
-// Plan-06 ARC.md A6.b — read one 20-byte fn-ref blob from the
-// active fn-buffer.  Declared with a `fn(integer) -> integer`
-// return type so the codegen tracker advances by 20 bytes
-// (`variables::size(Type::Function, Argument) = 20`) — matching
-// the runtime push via `put_stack::<[u8; 20]>`.  The specific
-// signature is arbitrary; the parser overrides the call's return
-// type with the worker's actual fn-ref signature when emitting
-// `Set(b_var, Call(buf_get_fn, [idx]))` at the top of each fused
-// for-par body iteration.  Today only `par_struct_to_fn_t4`
-// exercises this; future fn-ref-return canaries with different
-// signatures route through the same buffer + getter without
-// changing this decl.
+// Read one 20-byte fn-ref blob from the active fn-buffer.  Declared with a
+// `fn(integer) -> integer` return type so the codegen tracker advances by 20 bytes
+// (`variables::size(Type::Function, Argument) = 20`), matching `put_stack::<[u8; 20]>`;
+// the parser overrides the call's return type with the worker's actual fn-ref signature.
 fn parallel_buf_get_fn(idx: integer) -> fn(integer) -> integer;
-// Plan-06 ARC.md A6.b — pop the active fn-queue buffer.
+// Pop the active fn-queue buffer.
 fn parallel_buf_drop_fn();
-// A15: parallel {} structured concurrency opcodes (replaced dead si_* superinstructions)
+// `parallel {}` structured concurrency opcodes.
 fn OpParallelBegin(n_arms: const u8) thread#update;
 #cold
 fn OpParallelArm(offset: const u16);

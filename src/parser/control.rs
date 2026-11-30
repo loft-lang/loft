@@ -2483,6 +2483,16 @@ impl Parser {
             self.adopted_ret_defs.insert(self.context);
             &adopted
         } else {
+            if self.first_pass
+                && context == "return from block"
+                && self.context != u32::MAX
+                && self.infer_ret_defs.contains(&self.context)
+                && matches!(self.data.def(self.context).returned().base(), Type::Void)
+                && t.is_unknown()
+                && let Some(callee) = self.last_forward_call.take()
+            {
+                self.late_lambda_returns.push((self.context, callee, false));
+            }
             result
         };
         // `@FR-C-Never` — a halt (`exit`, `panic`) never returns, so it fits wherever a value is
@@ -3304,7 +3314,7 @@ impl Parser {
             && matches!(t.base(), Type::Tuple(_))
         {
             let mut ok = true;
-            Self::unbox_tuple_place_leaves(expr, &self.data, &mut ok);
+            Self::unbox_tuple_place_leaves(expr, expected.base(), &self.data, &mut ok);
             if !ok && !self.first_pass {
                 self.refuse_tuple_value_link();
             }
@@ -3318,18 +3328,18 @@ impl Parser {
         // @FR-B-RefType-Return — Phase C: scalar (`-> &integer`, …) and text (`-> &text`)
         // place-returning functions lower every place leaf to its raw `DbRef` / link pointer.
         if matches!(expected.base(), Type::RefVar(_)) {
-            self.lower_refvar_return_leaves(expr);
+            self.lower_refvar_return_leaves(expr, expected.base());
             return Some(expected.clone());
         }
         None
     }
 
-    fn lower_refvar_return_leaves(&mut self, expr: &mut Value) {
+    fn lower_refvar_return_leaves(&mut self, expr: &mut Value, expected: &Type) {
         match expr {
-            Value::Span(b) => self.lower_refvar_return_leaves(&mut b.1),
+            Value::Span(b) => self.lower_refvar_return_leaves(&mut b.1, expected),
             Value::If(_, t, e) => {
-                self.lower_refvar_return_leaves(t);
-                self.lower_refvar_return_leaves(e);
+                self.lower_refvar_return_leaves(t, expected);
+                self.lower_refvar_return_leaves(e, expected);
             }
             Value::Block(bl) if bl.name == "place_ref_call" => {
                 let n = bl.operators.len();
@@ -3343,13 +3353,19 @@ impl Parser {
                 }
             }
             Value::Block(bl) if bl.name != "ncr" => {
+                let mut lowered_tail = false;
                 if let Some(last) = bl
                     .operators
                     .iter_mut()
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                    && !matches!(last.unspan(), Value::Return(_))
                 {
-                    self.lower_refvar_return_leaves(last);
+                    self.lower_refvar_return_leaves(last, expected);
+                    lowered_tail = true;
+                }
+                if lowered_tail && !matches!(bl.result.base(), Type::Void | Type::Never) {
+                    bl.result = expected.clone();
                 }
             }
             Value::Insert(ops) => {
@@ -3358,7 +3374,7 @@ impl Parser {
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
                 {
-                    self.lower_refvar_return_leaves(last);
+                    self.lower_refvar_return_leaves(last, expected);
                 }
             }
             Value::Null => {
@@ -3378,7 +3394,12 @@ impl Parser {
         }
     }
 
-    fn unbox_tuple_place_leaves(expr: &mut Value, data: &crate::data::Data, ok: &mut bool) {
+    fn unbox_tuple_place_leaves(
+        expr: &mut Value,
+        expected: &Type,
+        data: &crate::data::Data,
+        ok: &mut bool,
+    ) {
         if let Some(place) = Self::stored_tuple_dest(expr)
             && place.is_place_read(data)
         {
@@ -3386,19 +3407,25 @@ impl Parser {
             return;
         }
         match expr {
-            Value::Span(b) => Self::unbox_tuple_place_leaves(&mut b.1, data, ok),
+            Value::Span(b) => Self::unbox_tuple_place_leaves(&mut b.1, expected, data, ok),
             Value::If(_, t, e) => {
-                Self::unbox_tuple_place_leaves(t, data, ok);
-                Self::unbox_tuple_place_leaves(e, data, ok);
+                Self::unbox_tuple_place_leaves(t, expected, data, ok);
+                Self::unbox_tuple_place_leaves(e, expected, data, ok);
             }
             Value::Block(bl) => {
+                let mut lowered_tail = false;
                 if let Some(last) = bl
                     .operators
                     .iter_mut()
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                    && !matches!(last.unspan(), Value::Return(_))
                 {
-                    Self::unbox_tuple_place_leaves(last, data, ok);
+                    Self::unbox_tuple_place_leaves(last, expected, data, ok);
+                    lowered_tail = true;
+                }
+                if lowered_tail && !matches!(bl.result.base(), Type::Void | Type::Never) {
+                    bl.result = expected.clone();
                 }
             }
             Value::Insert(ops) => {
@@ -3407,7 +3434,7 @@ impl Parser {
                     .rev()
                     .find(|o| !matches!(o.unspan(), Value::Line(_)))
                 {
-                    Self::unbox_tuple_place_leaves(last, data, ok);
+                    Self::unbox_tuple_place_leaves(last, expected, data, ok);
                 }
             }
             Value::Null => {}
@@ -9487,6 +9514,9 @@ impl Parser {
                     && let Some(replace) = self.generic_collection_copy(*v, *u)
                 {
                     let v = *v;
+                    for d in self.vars.tp(v).depend() {
+                        self.vars.make_independent(v, d);
+                    }
                     *node = if first {
                         Value::Insert(vec![crate::data::v_set(v, Value::Null), replace])
                     } else {
@@ -10464,16 +10494,23 @@ impl Parser {
     /// return type on pass 1 and a buffer on pass 2, so neither pass asks about it.
     fn var_bound_from_fresh_call(&self, l: &[Value], v: u16) -> bool {
         fn fresh_call(rhs: &Value, this: &Parser) -> bool {
-            let Value::Call(d, args) = rhs.unspan() else {
-                return false;
-            };
-            let def = this.data.def(*d);
-            !def.name.starts_with("Op")
-                && matches!(def.returned().base(), Type::Vector(_, _))
-                && !args.iter().any(|a| {
-                    matches!(a.unspan(), Value::Var(b)
-                        if this.vars.name(*b).starts_with("__ref_"))
-                })
+            match rhs.unspan() {
+                Value::Block(bl) => matches!(
+                    bl.name,
+                    "Vector comprehension" | "reduce" | "iter_vec" | "predicted_vec_call"
+                ),
+                Value::CallRef(_, _) => true,
+                Value::Call(d, args) => {
+                    let def = this.data.def(*d);
+                    !def.name.starts_with("Op")
+                        && matches!(def.returned().base(), Type::Vector(_, _))
+                        && !args.iter().any(|a| {
+                            matches!(a.unspan(), Value::Var(b)
+                                if this.vars.name(*b).starts_with("__ref_"))
+                        })
+                }
+                _ => false,
+            }
         }
         fn walk(op: &Value, v: u16, this: &Parser) -> bool {
             match op.unspan() {
@@ -16612,6 +16649,14 @@ impl Parser {
                     return *ret_type;
                 }
             }
+            if self.first_pass {
+                let mut def = std::mem::take(&mut self.call_def_name);
+                def.clear();
+                def.push_str("n_");
+                def.push_str(name);
+                self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+                self.call_def_name = def;
+            }
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
         }
         // The callee as the call names it: a qualified `pkg::f(…)` is `pkg`'s `f`, not a
@@ -16629,6 +16674,7 @@ impl Parser {
         let mut named_facts: Vec<(String, crate::data::AliasFact)> = Vec::new();
         let mut named_args: Vec<(String, Value, Type)> = Vec::new();
         let mut in_named = false;
+        let mut reduce_fwd_init: Option<String> = None;
         loop {
             // @F17 — collect named arguments (`name: expr`) at the call site
             // Check for named argument: `name: expr`
@@ -16776,7 +16822,19 @@ impl Parser {
             } else {
                 self.unhinted_set_names(name, types.first())
             };
+            let prev_fwd_init = std::mem::replace(
+                &mut self.pending_reduce_fwd_init,
+                if self.first_pass && name == "reduce" && arg_idx == 2 {
+                    reduce_fwd_init.take()
+                } else {
+                    None
+                },
+            );
             let mut t = self.expression(&mut p);
+            self.pending_reduce_fwd_init = prev_fwd_init;
+            if self.first_pass && name == "reduce" && arg_idx == 1 && t.is_unknown() {
+                reduce_fwd_init = self.last_forward_call.take();
+            }
             self.unhinted_set = None;
             self.tuple_place_wanted = prev_place;
             // A member of a call result handed on as an argument is read where it lives
@@ -17798,21 +17856,25 @@ impl Parser {
         params: &[Type],
         ret: &Type,
     ) -> bool {
-        let (acc, elem_param) = (&params[0], &params[1]);
-        let misfit = if init_tp.is_unknown() {
+        let acc = &params[0].without_deps();
+        let elem_param = &params[1].without_deps();
+        let ret = &ret.without_deps();
+        let init_bare = init_tp.without_deps();
+        let misfit = if init_bare.is_unknown() {
             (!acc.is_unknown() && !Self::is_collection_type(acc.base())).then(|| {
                 format!(
                     "the initial value gives no type, and the fold accumulates `{}`",
                     acc.source_name(&self.data)
                 )
             })
-        } else if !acc.is_unknown() && !self.convert(init, init_tp, acc) {
+        } else if !acc.is_unknown() && !self.convert(init, &init_bare, acc) {
             Some(format!(
                 "the initial value is `{}`, but the fold's accumulator parameter takes `{}`",
-                init_tp.source_name(&self.data),
+                init_bare.source_name(&self.data),
                 acc.source_name(&self.data)
             ))
-        } else if !elem_param.is_unknown() && !self.can_convert(elem_tp, elem_param) {
+        } else if !elem_param.is_unknown() && !self.can_convert(&elem_tp.without_deps(), elem_param)
+        {
             Some(format!(
                 "the elements are `{}`, but the fold's element parameter takes `{}`",
                 elem_tp.source_name(&self.data),
@@ -17846,19 +17908,20 @@ impl Parser {
     /// callee answering one of these is handed a caller-allocated buffer, and the
     /// hand-built per-element call each builtin lowers cannot always supply one.
     pub(crate) fn is_heap_storage(t: &Type) -> bool {
-        matches!(
-            t.base(),
+        match t.base() {
             Type::Text(_)
-                | Type::Vector(_, _)
-                | Type::Reference(_, _)
-                | Type::Enum(_, true, _)
-                | Type::RefVar(_)
-                | Type::Sorted(_, _, _)
-                | Type::Hash(_, _, _)
-                | Type::Index(_, _, _)
-                | Type::Radix(_, _, _)
-                | Type::Trie(_, _, _)
-        )
+            | Type::Vector(_, _)
+            | Type::Reference(_, _)
+            | Type::Enum(_, true, _)
+            | Type::RefVar(_)
+            | Type::Sorted(_, _, _)
+            | Type::Hash(_, _, _)
+            | Type::Index(_, _, _)
+            | Type::Radix(_, _, _)
+            | Type::Trie(_, _, _) => true,
+            Type::Tuple(elems) => elems.iter().any(Self::is_heap_storage),
+            _ => false,
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -17867,16 +17930,18 @@ impl Parser {
         if self.first_pass {
             // The accumulator is the fold's first parameter (loft#1959); the initial value
             // answers only when the fold does not say.
-            if let Some(Type::Function(params, ..)) = types.get(2)
+            let predicted = if let Some(Type::Function(params, ..)) = types.get(2)
                 && let Some(acc) = params.first()
                 && !acc.is_unknown()
             {
-                return acc.without_deps();
-            }
-            if types.len() >= 2 {
-                return types[1].clone();
-            }
-            return Type::Unknown(0);
+                acc.without_deps()
+            } else if types.len() >= 2 {
+                types[1].clone()
+            } else {
+                Type::Unknown(0)
+            };
+            *val = v_block(Vec::new(), predicted.clone(), "reduce");
+            return predicted;
         }
         if list.len() != 3 {
             diagnostic!(
@@ -17972,31 +18037,6 @@ impl Parser {
         // answers what it accumulates.  The accumulator IS the fold's first parameter, so the
         // initial value is converted into it rather than the other way round; unchecked, a
         // float init folded through an integer function read the float's bits as an integer.
-        // A collection accumulator is folded by the declaration `reduce<T, U>`, which is declared
-        // over `vector<T>`; over any other source the fold below takes only a scalar or a
-        // `text` (loft#951's refusal further down), so say that first — the signature check
-        // compares the accumulator's dependencies, which no source here has given it yet.
-        let acc_named = if fn_param_types[0].is_unknown() {
-            acc_type.clone()
-        } else {
-            fn_param_types[0].without_deps()
-        };
-        // @FR-D-iter-19 (loft#2712) — non-vector `reduce` does not yet fold into a non-`text`
-        // heap accumulator (`reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`).
-        if !matches!(types[0], Type::Vector(_, _))
-            && Self::is_heap_storage(&acc_named)
-            && !matches!(acc_named.base(), Type::Text(_))
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "`reduce` over a {} folds into a scalar or a `text`, not a `{}` — write the loop: \
-                 `acc = <init>; for x in src {{ acc = f(acc, x); }}`",
-                types[0].source_name(&self.data),
-                acc_named.source_name(&self.data)
-            );
-            return acc_named;
-        }
         let mut init_code = list[1].clone();
         if !self.reduce_signature_fits(
             &mut init_code,
@@ -18009,17 +18049,6 @@ impl Parser {
         }
         if !fn_param_types[0].is_unknown() {
             acc_type = fn_param_types[0].without_deps();
-        }
-        if Self::is_heap_storage(&acc_type) && !matches!(acc_type.base(), Type::Text(_)) {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "`reduce` cannot fold into a `{}` accumulator yet — only scalars and \
-                 `text`. Write the loop instead: \
-                 `acc = <init>; for x in v {{ acc = f(acc, x); }}`",
-                acc_type.source_name(&self.data)
-            );
-            return acc_type;
         }
         // Still unresolved: neither the init nor the signature said what this folds into.
         // Refuse and name the hole — a variable with no type reaches codegen as `Never`,
@@ -18040,17 +18069,21 @@ impl Parser {
         // A function VALUE reaches here only when the declaration `reduce<T, U>` did not take
         // it although its signature fits — an initial value that converts to the accumulator
         // without being it, which a type variable does not do.
-        // A source that is not a vector has no declaration to take a function VALUE
-        // (`reduce<T, U>` is declared over `vector<T>`), so the fold calls it here, held in a
-        // local as `map` and `filter` hold theirs (loft#2658).
-        let source_is_vector = matches!(types[0], Type::Vector(_, _));
-        let fn_ref_var = if source_is_vector || matches!(list[2].unspan(), Value::Int(_)) {
-            None
-        } else {
-            let v = self.create_unique("reduce_fn", &types[2]);
-            self.vars.defined(v);
-            Some(v)
-        };
+        // `@FR-I-Reduce` (loft#2658, loft#2712): a source that is not a vector has no
+        // declaration to take a function value or a non-`text` heap accumulator (`reduce<T, U>`
+        // is declared over `vector<T>`), so the fold calls through a `reduce_fn` local here,
+        // letting `CallRef`'s scope-pass lift manage heap return buffers per step.
+        let source_is_vector = matches!(types[0].peel_link(), Type::Vector(_, _));
+        let heap_acc =
+            Self::is_heap_storage(&acc_type) && !matches!(acc_type.base(), Type::Text(_));
+        let fn_ref_var =
+            if !heap_acc && (source_is_vector || matches!(list[2].unspan(), Value::Int(_))) {
+                None
+            } else {
+                let v = self.create_unique("reduce_fn", &types[2]);
+                self.vars.defined(v);
+                Some(v)
+            };
         let fn_d_nr = if let Value::Int(d) = list[2].unspan() {
             *d as u32
         } else if fn_ref_var.is_some() {
@@ -18081,8 +18114,32 @@ impl Parser {
         // every later `__work_N` relative to pass 1, and the variable tables persist BY
         // NAME — which is loft#662, pass 2 re-finding pass 1's variables under the wrong
         // roles.  The `_p2` sequence has no pass-1 counterpart to collide with.
+        // A KEYED accumulator (`sorted`/`hash`/`index`/`radix`/`trie`) likewise takes a
+        // function-scoped `__kvb_N` work-ref (`loft#703`, `loft#2712`): a keyed collection has
+        // no wrapper record, so a block-local temp returned as `#reduce`'s tail has its
+        // block-exit free suppressed while the outer `OpReplaceKeyed` copies out of it without
+        // freeing a `Block` source, leaking one store per fold.
+        let boxed_tuple: Option<(u32, Vec<Type>)> = if self
+            .unboxes_stored_tuple(&fn_ret_type, &acc_type)
+            && let Type::Reference(td, _) = fn_ret_type.base()
+        {
+            let dst_elems = match acc_type.base() {
+                Type::Tuple(elems) => elems.clone(),
+                _ => self.stored_tuple_elements(&fn_ret_type),
+            };
+            Some((*td, dst_elems))
+        } else {
+            None
+        };
+        let acc_store_tp = boxed_tuple
+            .as_ref()
+            .map(|(td, _)| Type::Reference(*td, crate::data::Deps::none()));
         let acc_var = if matches!(acc_type.base(), Type::Text(_)) {
             self.vars.work_text_p2(&mut self.lexer)
+        } else if crate::parser::vectors::is_keyed(acc_type.base()) {
+            self.vars.work_keyed(&acc_type, &mut self.lexer)
+        } else if let Some(ref store_tp) = acc_store_tp {
+            self.create_unique("reduce_acc", store_tp)
         } else {
             self.create_unique("reduce_acc", &acc_type)
         };
@@ -18110,23 +18167,42 @@ impl Parser {
         self.vars.finish_loop(loop_nr);
         let for_next = v_set(for_var, iter_next);
 
-        // loft#1000 — a VECTOR ends on its LENGTH, not on the element's value: a null the
-        // vector really holds shares the out-of-bounds sentinel, and a `value struct`
-        // element is deep-copied into a fresh record on bind (@PLN101), so the bound local
-        // is never null and the test could never fire — `reduce` hung forever.
+        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(_, _))
+            && let Value::Set(_, rhs) = for_next.unspan()
+            && let Value::Call(d, next_args) = rhs.unspan()
+            && self.data.def(*d).name() == "OpCoroutineNext"
+            && let Some(Value::Var(v)) = next_args.first().map(Value::unspan)
+        {
+            *v
+        } else {
+            u16::MAX
+        };
+
+        // loft#1000 / loft#2415 — match `build_comprehension_code`'s loop termination:
+        // a vector ends on its length, a coroutine generator on `OpCoroutineExhausted`, a
+        // slice/range iterator inside `for_next`, and every other source on `item_absent`
+        // (never truthiness, which ended a `boolean` generator at `false` and failed C
+        // compilation on a tuple yield).
         let break_if_null = if let Some(v) = held
-            && matches!(in_type, Type::Vector(_, _))
+            && matches!(in_type.base(), Type::Vector(_, _))
         {
             Value::Insert(self.vector_loop_break(&Value::Var(v), iter_var, false))
-        } else {
-            let mut test_for = Value::Var(for_var);
-            self.convert(&mut test_for, &var_tp, &Type::Boolean);
-            let not_test = self.cl("OpNot", &[test_for]);
+        } else if !matches!(in_type.base(), Type::Iterator(_, _)) {
+            let test_for = self.item_absent(for_var, &var_tp);
             v_if(
-                not_test,
+                test_for,
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
                 Value::Null,
             )
+        } else if coroutine_gen_var != u16::MAX {
+            let test_exhausted = self.cl("OpCoroutineExhausted", &[Value::Var(coroutine_gen_var)]);
+            v_if(
+                test_exhausted,
+                v_block(vec![Value::Break(0)], Type::Void, "break"),
+                Value::Null,
+            )
+        } else {
+            Value::Null
         };
 
         // Use Value::Call(d_nr, ...) directly — no fn_ref_var local needed.  loft#945:
@@ -18137,15 +18213,23 @@ impl Parser {
         // the fold read a packed DbRef as its element (loft#1074).  The accumulator is
         // untouched — it is a local of the init's own type, never an element reference.
         let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let fold_call = if let Some(fv) = fn_ref_var {
-            self.callback_call_ref(fv, vec![Value::Var(acc_var), elem_arg], &acc_type)
+        let acc_arg = if let Some((td, ref dst_elems)) = boxed_tuple {
+            self.read_stored_tuple_var(acc_var, td, dst_elems)
+        } else {
+            Value::Var(acc_var)
+        };
+        let mut fold_call = if let Some(fv) = fn_ref_var {
+            self.callback_call_ref(fv, vec![acc_arg, elem_arg], &fn_ret_type)
         } else {
             self.callback_call(
                 fn_d_nr,
-                vec![Value::Var(acc_var), elem_arg],
+                vec![acc_arg, elem_arg],
                 vec![acc_type.clone(), elem_arg_tp],
             )
         };
+        if boxed_tuple.is_none() && !fn_ret_type.is_same(&acc_type) {
+            self.convert(&mut fold_call, &fn_ret_type, &acc_type);
+        }
         // loft#951 — a TEXT accumulator cannot take the bare `acc = f(acc, x)`.  A callee
         // answering text writes into ONE caller-allocated buffer and CLEARS it on entry,
         // so binding `acc` straight to that buffer means the next turn erases the fold so
@@ -18162,6 +18246,11 @@ impl Parser {
         // A VECTOR accumulator needs none of it: its assignment target is exactly what
         // H7's `self_feeding_call` looks for, so `rotate_loop_retbufs` already gives the
         // site a partner buffer and ping-pongs the pair.
+        // A KEYED accumulator (`sorted`/`hash`/`index`/`radix`/`trie`) owns one dedicated
+        // store for its whole life: `Set(acc, call)` would enter `ReArm::OpaqueCallRef`
+        // and overwrite the slot with the sentinel before the call runs, whereas the hand-written
+        // loop lowers `acc = f(acc, x)` to `OpReplaceKeyed(f(acc, x), acc, kt)` (`src == dest`
+        // is a no-op when `f` returns `acc`, and `CallRef`'s scope lift frees a fresh store).
         let fold_step = if matches!(acc_type.base(), Type::Text(_)) {
             let work = self.vars.work_text_p2(&mut self.lexer);
             Value::Insert(vec![
@@ -18169,13 +18258,141 @@ impl Parser {
                 self.cl("OpAppendText", &[Value::Var(work), fold_call]),
                 v_set(acc_var, Value::Var(work)),
             ])
+        } else if let Some(kt) = self.keyed_known_type(&acc_type) {
+            self.cl(
+                "OpReplaceKeyed",
+                &[fold_call, Value::Var(acc_var), Value::Int(i32::from(kt))],
+            )
         } else {
             v_set(acc_var, fold_call)
         };
 
         let loop_body = vec![for_next, break_if_null, fold_step];
 
-        let mut ops = vec![v_set(acc_var, init_code)];
+        // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
+        // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.
+        // For a vector accumulator, `vdb` mints the backing store and immediately clears to
+        // `null` (`skip_free`), handing sole ownership to `acc_var` (`Deps::none()`): iteration 1
+        // frees it via `ReArm` when replaced, and an empty source hands it out to the caller.
+        let mut ops = if let Some((td, ref dst_elems)) = boxed_tuple {
+            let db_tp = i32::from(self.data.def(td).known_type());
+            let mut init_ops = vec![
+                v_set(acc_var, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+            ];
+            init_ops.extend(self.emit_tuple_set_ops(&Value::Var(acc_var), 0, dst_elems, init_code));
+            init_ops
+        } else if let Type::Vector(elm_tp, _) = acc_type.base() {
+            let vec_def = self.data.vector_def(&mut self.lexer, elm_tp);
+            let vdb = self.vars.work_vec_db(
+                &Type::Reference(vec_def, crate::data::Deps::none()),
+                &mut self.lexer,
+            );
+            self.vars.set_skip_free(vdb);
+            self.vars.mark_inline_ref(vdb);
+            let db_tp = i32::from(self.data.def(vec_def).known_type());
+            let vec_kt = i32::from(self.database.vector(
+                if matches!(elm_tp.base(), Type::Vector(_, _)) {
+                    u16::MAX
+                } else {
+                    let ed = self.data.type_def_nr(elm_tp);
+                    if ed == u32::MAX {
+                        u16::MAX
+                    } else {
+                        self.data.def(ed).known_type()
+                    }
+                },
+            ));
+            let mut init_ops = vec![
+                self.cl("OpDatabase", &[Value::Var(vdb), Value::Int(db_tp)]),
+                v_set(
+                    acc_var,
+                    self.cl(
+                        "OpGetField",
+                        &[Value::Var(vdb), Value::Int(0), Value::Int(vec_kt)],
+                    ),
+                ),
+                self.cl(
+                    "OpSetInt4",
+                    &[Value::Var(vdb), Value::Int(0), Value::Int(0)],
+                ),
+                v_set(vdb, self.cl("OpNullRefSentinel", &[])),
+            ];
+            if !matches!(init_code.unspan(), Value::Insert(ls) if ls.len() <= 1) {
+                let rec_tp = Value::Int(self.append_elem_tp(elm_tp));
+                let op = if matches!(acc_type, Type::Optional(_)) {
+                    "OpReplaceVector"
+                } else {
+                    "OpAppendVector"
+                };
+                init_ops.push(self.cl(op, &[Value::Var(acc_var), init_code, rec_tp]));
+            }
+            init_ops
+        } else if crate::parser::vectors::is_keyed(acc_type.base()) {
+            let mut init_ops = vec![v_set(acc_var, Value::Null)];
+            if !matches!(init_code.unspan(), Value::Insert(ls) if ls.len() <= 1)
+                && let Some(kt) = self.keyed_known_type(&acc_type)
+            {
+                init_ops.push(self.cl(
+                    "OpReplaceKeyed",
+                    &[init_code, Value::Var(acc_var), Value::Int(i32::from(kt))],
+                ));
+            }
+            init_ops
+        } else if let Type::Reference(rec_d, _) | Type::Enum(rec_d, true, _) = acc_type.base() {
+            let db_tp = i32::from(self.data.def(*rec_d).known_type());
+            if matches!(acc_type, Type::Optional(_)) {
+                let init_tmp = self.create_unique("reduce_init", &acc_type);
+                self.vars.defined(init_tmp);
+                if !self.call_gives_away_its_store(&init_code) {
+                    self.vars.set_skip_free(init_tmp);
+                }
+                let copy_tp = db_tp | i32::from(crate::keys::COPY_FRESH_DEST);
+                let is_null = self.cl("OpRefIsNull", &[Value::Var(init_tmp)]);
+                let copy_branch = v_block(
+                    vec![
+                        self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+                        self.cl(
+                            "OpCopyRecord",
+                            &[
+                                Value::Var(init_tmp),
+                                Value::Var(acc_var),
+                                Value::Int(copy_tp),
+                            ],
+                        ),
+                    ],
+                    Type::Void,
+                    "reduce init copy",
+                );
+                vec![
+                    v_set(acc_var, Value::Null),
+                    v_set(init_tmp, init_code),
+                    v_if(is_null, Value::Null, copy_branch),
+                ]
+            } else {
+                #[cfg(not(feature = "wasm"))]
+                let free_source_bit: i32 = if matches!(init_code.unspan(), Value::Call(_, _))
+                    && self.call_gives_away_its_store(&init_code)
+                {
+                    i32::from(crate::keys::COPY_FREE_SOURCE)
+                } else {
+                    0
+                };
+                #[cfg(feature = "wasm")]
+                let free_source_bit: i32 = 0;
+                let copy_tp = db_tp | free_source_bit | i32::from(crate::keys::COPY_FRESH_DEST);
+                vec![
+                    v_set(acc_var, Value::Null),
+                    self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+                    self.cl(
+                        "OpCopyRecord",
+                        &[init_code, Value::Var(acc_var), Value::Int(copy_tp)],
+                    ),
+                ]
+            }
+        } else {
+            vec![v_set(acc_var, init_code)]
+        };
         if let Some(fv) = fn_ref_var {
             ops.push(v_set(fv, list[2].clone()));
         }
@@ -18188,6 +18405,13 @@ impl Parser {
             ops.extend(self.release_scratch(s));
         }
         ops.push(Value::Var(acc_var));
+        if let Some((_, dst_elems)) = boxed_tuple
+            && let Some(store_tp) = acc_store_tp
+        {
+            let reduce_block = v_block(ops, store_tp, "reduce");
+            *val = self.unbox_tuple_from_dbref_p2(reduce_block, &dst_elems, true);
+            return Type::Tuple(Self::unboxed_member_types(val, &dst_elems));
+        }
         *val = v_block(ops, acc_type.clone(), "reduce");
         acc_type
     }
@@ -18629,11 +18853,13 @@ impl Parser {
             ("reduce", 2) => {
                 // The init's VALUE type: a struct literal arrives `Rewritten`, the spelling of
                 // an inline constructor, and a callback parameter typed that way took no return
-                // buffer where the call reaches the declaration's body.
+                // buffer where the call reaches the declaration's body.  When the init is not
+                // typed yet (pass 1 forward field/call, or `[]`), leave the accumulator `Unknown`
+                // rather than guessing `elem` and locking a pass-1 local to the element type.
                 let acc = types
                     .get(1)
                     .filter(|t| !t.is_unknown())
-                    .map_or_else(|| elem.clone(), Type::unrewritten);
+                    .map_or(Type::Unknown(0), |t| t.unrewritten().without_deps());
                 Some(Type::Function(
                     vec![acc.clone(), elem],
                     Box::new(acc),
@@ -18746,6 +18972,7 @@ impl Parser {
         &mut self,
         val: &mut Value,
         md_nr: u32,
+        list: &[Value],
         types: &[Type],
     ) -> Result<Type, u32> {
         if md_nr == u32::MAX
@@ -18756,12 +18983,11 @@ impl Parser {
         }
         let name = Self::method_spelling(self.data.def(md_nr).name());
         if self.first_pass {
+            // `@FR-G-Default` — even when the template's return type names a forward-referenced
+            // declaration (`predicted.is_unknown()`), keep that stub type on pass 1 rather than
+            // falling through to `call_nr(DefType::Generic)` ("Unknown definition …").
             let predicted = self.predict_template_return(md_nr, &name, types);
-            if predicted.is_unknown() {
-                return Err(md_nr);
-            }
-            *val = Value::Null;
-            return Ok(predicted);
+            return Ok(self.wrap_predicted_place_call(val, md_nr, list, types, predicted));
         }
         let inst = self.instantiate_template(md_nr, &name, types);
         Err(if inst == u32::MAX { md_nr } else { inst })
@@ -18891,12 +19117,13 @@ impl Parser {
             {
                 return tp;
             }
-            let md_nr = match self.generic_method_call(val, selected, &types) {
+            let md_nr = match self.generic_method_call(val, selected, &list, &types) {
                 Ok(predicted) => return predicted,
                 Err(md_nr) => md_nr,
             };
             return self.call_nr(val, md_nr, &list, &types, true, &arg_pos, None);
         }
+        let mut reduce_fwd_init: Option<String> = None;
         loop {
             if let Some(arg_name) = self.lexer.peek_named_arg() {
                 in_named = true;
@@ -18982,7 +19209,25 @@ impl Parser {
                 }
                 _ => None,
             };
+            let is_reduce_method = match select {
+                MethodSelect::ByName { name, .. } => name == "reduce",
+                MethodSelect::Fixed(d) => {
+                    *d != u32::MAX && Self::method_spelling(self.data.def(*d).name()) == "reduce"
+                }
+            };
+            let prev_fwd_init = std::mem::replace(
+                &mut self.pending_reduce_fwd_init,
+                if self.first_pass && is_reduce_method && list.len() == 2 {
+                    reduce_fwd_init.take()
+                } else {
+                    None
+                },
+            );
             let t = self.expression(&mut p);
+            self.pending_reduce_fwd_init = prev_fwd_init;
+            if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
+                reduce_fwd_init = self.last_forward_call.take();
+            }
             self.unhinted_set = None;
             self.expected = Type::Unknown(0);
             let fact = std::mem::take(&mut self.operand_fact);
@@ -19016,7 +19261,7 @@ impl Parser {
         {
             return tp;
         }
-        let md_nr = match self.generic_method_call(val, selected, &types) {
+        let md_nr = match self.generic_method_call(val, selected, &list, &types) {
             Ok(predicted) => return predicted,
             Err(md_nr) => md_nr,
         };

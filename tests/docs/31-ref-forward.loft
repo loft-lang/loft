@@ -14,7 +14,9 @@ struct Item { val: integer }
 struct Box { items: vector<Item> }
 
 // ## A scalar argument is copied
-// The callee gets its own number.  Nothing it does can reach the caller.
+// The callee gets its own number.  Nothing it does can reach the caller, and
+// the compiler flags the unread reassignment (`warning[dead-assignment]`),
+// naming `n: &integer` as the cure when the caller was meant to see it.
 fn bump(n: integer) { n = n + 1; }
 
 // ## A struct or collection argument is SHARED
@@ -80,8 +82,12 @@ fn main() {
   swap = Box { items: [Item { val: 1 }] };
   replace_ref(swap);
   assert(swap.items[0].val == 99, "a `&` parameter can");
-  // So read `&` on a signature as "this function may hand you back a
+  // So read `&` on a parameter as "this function may hand you back a
   // different value", not as "this function may modify what you give it".
+  // (`&` on a return type — `fn first_item(b: Box) -> &Item { b.items[0] }` —
+  // works in the return direction: it hands back a live place inside one
+  // parameter so callers can mutate or forward that slot directly; see the
+  // Structs page.)
 
   // ## Forwarding carries it through
   // The forwarder needs the `&` as much as the function it calls.  Its own

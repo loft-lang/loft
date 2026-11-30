@@ -28,3 +28,7 @@ Audited at `72150af` (`combat`, already migrated to `@C98` imports and block-sco
 ## 4 — `reinvented`
 
 - Consume `drawing 0.5.3` directly instead of maintaining duplicated rasterizer code in `src/sprite_draw.loft`.
+
+## Outcome
+
+- Merged in <https://github.com/jjstwerff/crawler/pull/23> (`loft-2026-12-upgrade`, migrating `--native-release` → `--ship`, unblocking standalone C `make viewer-release`, updating registry dependencies to 2026-12 releases, and unwinding closed `#336`/`#338`/`#339`/`#496` workarounds + `-> &Mob` / `-> &Tile` place accessors).

@@ -32,7 +32,8 @@ that removes it — scratch nobody removes grows into hundreds of GB.
 | `loft_html_*`, `loft_p*`, `loft_rebuild_*`, `loft-*` | the html, probe, rebuild and serve suites | `sweep_scratch.sh` (older than a day) |
 | `~/.cache/loft-falsify/<ref>{,-target}` (`LOFT_FALSIFY_CACHE`) | `make falsify` control builds | the script itself, LRU to `LOFT_FALSIFY_KEEP` after a successful build; `sweep_scratch.sh` a control unused for `--falsify-days` (7), a failed build's included |
 | `~/.cache/tmp/claude-<uid>/<project>/<session>`, or `/tmp/claude-<uid>/…` where `TMPDIR` is unset | the agent harness's per-session scratch | `make sweep-scratch` (nothing in it changed for two weeks — two days on a RAM tmpfs); within those two days, the agent that wrote it — see below |
-| `target/debug/deps` | cargo: every test binary of every dependency hash ever built (tens of GB per checkout) | `scripts/disk_janitor.sh`, beside every build (`cargo sweep --time 3`, `--time 1` under 50 GB free, then `cargo sweep --maxsize` down to the newest 100 GB by last use — a feature or flag change leaves a whole superseded set as recent as its replacement, which no age rule reaches), on every checkout, under cargo's own build lock; `scripts/disk_headroom.sh` the same cap when the disk is short; `make sweep-target` by hand |
+| `target/<profile>/build/<crate>/<hash>` | cargo: every test binary and library unit across dependency hashes (~80 GB for one `--all-targets` build across ~460 test binaries) | `scripts/sweep_target.py`, invoked by `scripts/disk_janitor.sh` under each profile's `.cargo-lock` non-blocking flock: keeps at most the newest linked hash per `test-*`/`bench-*` binary (keeping `.rmeta`-only clippy units separate and protecting hardlinked top-level binaries), drops units unused past `--days` (3, or 1 under low space), drops `test-*`/`bench-*` binaries on checkouts idle past `--idle-hours` (24h, or 2h under low space — keeping `loft`, `libloft`, and all dependency crates warm), and caps each checkout at `--max-gb` (95 GB); `scripts/disk_headroom.sh` and `make sweep-target` call the same script |
+| `~/.loft/registry/*/native-auto`, `~/.loft/build-cache` | built library artifacts across package versions and compiler generations | `loft cache prune` for dead compiler generations plus `scripts/sweep_target.py --loft-home ~/.loft` for entries unused past 7 days (2 days under low space) |
 | `target/*/incremental` | cargo: the incremental compilation cache (9 GB measured) | `scripts/disk_janitor.sh` (sessions older than a day, under the build lock); `scripts/disk_headroom.sh`, whole, when the disk is short — it costs a rebuild's time, nothing else |
 | `<package>/native-auto/libloft_auto_<pkg>_<fp>.so` | the native package loader (`native_lib::cached_or_build_shared_cdylib`): one cdylib per loft build and consumer type layout — about 110 MB each for the fixture packages under `tests/fixtures/` | `native_lib::prune_artifacts`, after a build in the same directory: the newest 8 stay (`KEEP_ARTIFACTS`).  Bounded, but at that size 8 per fixture is about 0.9 GB each and about 10 GB over the fixtures, and the tail of a fixture no test rebuilds goes with the ignored-data rule below, whole, once nothing in the directory was written for three days |
 | `loft-c-sweep-<checkout>/<pid>/`, `loft-c-profile-<checkout>/<pid>/` | `scripts/c_sweep.py` (a directory per program that did not match: its C, binary and `TMPDIR`) and `bench/portal/c_profile.py` (the unit, binary and `perf.data`) — kept after the run for inspection, and each tool prints where | the next run of the same tool, first thing (`scripts/run_scratch.py`): every directory under the checkout's root whose run has ended — finished or killed alike, a reused pid told apart by its process start time; `sweep_scratch.sh` (older than a day) |
@@ -56,8 +57,8 @@ tracked files or another repository, or a path the keep-list names.
 | see what was removed | `~/.cache/loft-janitor/removed.log`, one dated line per path |
 | let another project of the workspace take part | a `.janitor-keep` at its root, same format; a project without one is never swept |
 
-The rules are cells of `scripts/sweep_ignored.sh --self-test`, which
-`tests/sweep_ignored.rs` runs.
+The rules are cells of `scripts/sweep_ignored.sh --self-test` and
+`scripts/sweep_target.py --self-test`, both run by `tests/sweep_ignored.rs`.
 
 **A session scratch on a RAM-backed `/tmp` is memory, not disk.**  A control worktree's
 `target/` or a probe directory's `.loft/` cache left there counts against the memory a gate's
@@ -86,19 +87,18 @@ that panics leaves its directory behind.  Export the same two variables for a di
 derives it), and keep profiles, emitted programs and their binaries in a disk directory, removed
 when the measurement is recorded.
 
-**The builds run the janitor.**  `scripts/disk_janitor.sh` starts, detached, beside whatever
-starts a build: `find_problems.sh`, `bench/stats.py`, and every build-shaped command an agent
-runs, through a user-level Claude Code hook (`make janitor-install`; the disk is a machine
-concern, so the hook is not in the repo's settings).  At most hourly, at once under 50 GB free,
-it applies the rules above to EVERY loft checkout and worktree of the box, not only the one
-that started it. The checkout's cargo build locks are taken without waiting, so a build that
-starts meanwhile waits the seconds a sweep takes, and a checkout whose lock is held is left for
-the next round.  Measured: the disk ran from 18 GB free to 0 during one test run, with
-117 GB of artefacts no build had used for two days and 21 GB of finished runs' binaries in
-`~/.cache/loft-scratch`, which no rule was pointed at; the 19 native failures of that run were
-the full disk.  A detached run takes seconds and the caller waits about 75 ms.  Below 15 GB after
-a run it raises a desktop notification naming the largest directories; `~/.cache/loft-janitor/log`
-records every run that freed space.
+**The builds and a 15-minute timer run one janitor.**  `scripts/disk_janitor.sh`
+(`make janitor-install`) runs from three triggers: detached beside `find_problems.sh`,
+`bench/stats.py`, Claude Code (`~/.claude/settings.json` `PreToolUse`), and Antigravity
+(`~/.gemini/config/hooks.json` `PostToolUse` on `run_command`); on a 15-minute `systemd --user`
+timer (`disk-sweep.timer`) for background jobs; and synchronously as an Antigravity
+`PreInvocation` circuit breaker when `/` falls below `LOFT_JANITOR_FLOOR_GB` (25 GB on large
+disks) or `/tmp` falls below `LOFT_JANITOR_TMP_FLOOR_MB` (1024 MB), terminating the turn before
+session logs or SQLite state can hit `ENOSPC`.  Every 15 minutes (or immediately below
+`LOFT_JANITOR_LOW_GB`, 200 GB on large disks) it sweeps every idle loft checkout and worktree on
+the box (`claude` and `agy` TUI processes count as idle; active builds are skipped via
+`.cargo-lock` and `/proc/*/cwd`).  `~/.cache/loft-janitor/log` records every run that freed
+space, and `~/.cache/loft-janitor/removed.log` records removed paths.
 
 **A build cleans up after the build before it, but only its own.**  The 4 259 binaries (13 GB
 of a 16 GB tmpfs) measured in one sweep were one checkout's native test cache compiled against
@@ -122,7 +122,7 @@ hand without it lands on the tmpfs.
 **Every gate makes room before it starts.**  `make ci`, `make test`, `make quick` and
 `find_problems.sh` (both entry points) run `scripts/disk_headroom.sh` (`make disk-headroom` by
 hand), which reclaims in the order of what it costs to lose — the standing sweep, the
-incremental caches, this checkout's whole gate scratch, `cargo sweep` — until 20 GB is free,
+incremental caches, superseded/aged units via `scripts/sweep_target.py`, this checkout's whole gate scratch — until 20 GB is free,
 prints one line when it acted and nothing when it did not, and REFUSES below 2 GB so the gate
 stops there instead of reporting truncated object files and missing rlibs as test failures
 (measured: 71 of 5312 red with 2 MB free).  It is bounded in time too: its steps share

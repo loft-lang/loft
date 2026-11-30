@@ -478,8 +478,9 @@ followed by a second byte, for opcode `255 + byte`. Each function reads inline o
 with `state.code::<T>()` and pops/pushes the stack.
 
 **This file is generated** from the `#rust "..."` operator templates in
-`default/*.loft` by `src/create.rs`; the same templates feed the `--native` generator
-(`src/generation/`). Edit the template and run `make fill`. Tests fail when
+`default/*.loft` by `src/create.rs` for the interpreter (`--native` compiles IR directly
+through the C backend in `src/c/` without reading `#rust` templates). Edit the template
+and run `make fill`. Tests fail when
 `src/fill.rs` differs from the regeneration (`tests/issues.rs::fill_rs_up_to_date`).
 
 **When to add an opcode.** When a new operation cannot be expressed as a call to an

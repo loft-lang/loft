@@ -266,11 +266,9 @@ fn code_gt(a: &[u64; MAX_AXES], b: &[u64; MAX_AXES], n: usize) -> bool {
 /// which for any non-degenerate box is a strict superset — Z-order threads out of
 /// the box and back.
 ///
-/// The BOX surface no longer composes the two ([`box_walk`] walks the box itself,
-/// @PLN136), so what this pair is for now is the ORACLE that says the walk did not
-/// change the answer: `d5_box_walk_is_exactly_the_box` runs the old composition
-/// beside the new walk on every probe. Removing the composition would remove the
-/// proof of its own replacement.
+/// [`box_walk`] walks a bounding box directly; `d5_box_walk_is_exactly_the_box`
+/// pairs [`range`] with `in_box` on every probe as the reference oracle proving
+/// the two agree.
 ///
 /// The axis decoding lives here rather than in a caller because `axis_i64` is what
 /// knows how each integer width is stored, and a second reader of that layout is how
@@ -295,9 +293,8 @@ pub(crate) fn in_box(store: &Store, rec: u32, keys: &[Key], from: &[i64], till: 
 /// The primitive behind the OPEN `spatial` slices, `xs[(x,y)..]` and `xs[(x,y)..:n]`
 /// — the Z-order walk onward from a corner, which is what makes `..:n` a proximity
 /// query and what filtering it would destroy. The bounding box is [`box_range`]'s;
-/// it used to be this call plus [`in_box`], and the `till` form is what that pairing
-/// left behind — kept because `d5_box_walk_is_exactly_the_box` measures the new walk
-/// against it.
+/// the closed `till` form pairs with [`in_box`] as the reference oracle in
+/// `d5_box_walk_is_exactly_the_box`.
 #[must_use]
 pub fn range(
     coll: &DbRef,
@@ -392,8 +389,7 @@ pub fn near_range(
     let oracle = RadixOracle { keys };
     let probe = |word: u32| interleave(word, n, |a| coord_code(from[a]));
     // `fore` is the first record with code >= query.  When the query sits past every
-    // record `fore` is empty, and then the LAST record is the nearest — which is the
-    // case that used to answer nothing.
+    // record `fore` is empty, so the LAST record in the tree is the nearest.
     let mut fore = rt::rtree_seek(store, tree, &probe, key_bits(keys), &oracle);
     let mut back = if fore.rec() == 0 {
         rt::rtree_last(store, tree)

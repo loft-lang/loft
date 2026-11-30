@@ -1,0 +1,108 @@
+// @PLN231 probe — PASSES (Pass 4, W0d)
+// W0d Probe 84 — non-vector `map`/`filter`/`reduce` × capturing closures, `fn` locals, nested & chained combinators
+struct E {
+  k: text,
+  v: integer
+}
+
+struct Pt {
+  x: integer,
+  y: integer,
+  tag: text
+}
+
+struct W {
+  w: text,
+  n: integer
+}
+
+struct Cfg {
+  prefix: text,
+  bias: integer,
+  allow: vector<integer>
+}
+
+struct Boxed {
+  label: text,
+  score: integer
+}
+
+fn gen_e(n: integer) -> iterator<E> {
+  for i in 1..(n + 1) {
+    yield E { k: "g{i}", v: i * 10 };
+  }
+}
+
+fn sum_ints(v: const vector<integer>) -> integer {
+  s = 0;
+  for x in v { s += x; }
+  s
+}
+
+fn main() {
+  h: hash<E[k]> = [E { k: "b", v: 2 }, E { k: "a", v: 1 }, E { k: "c", v: 3 }, E { k: "d", v: 4 }];
+  s: sorted<E[k]> = [E { k: "b", v: 2 }, E { k: "a", v: 1 }, E { k: "c", v: 3 }, E { k: "d", v: 4 }];
+  ix: index<E[k]> = [E { k: "c", v: 3 }, E { k: "a", v: 1 }, E { k: "d", v: 4 }, E { k: "b", v: 2 }];
+  tr: trie<W[w]> = [W { w: "ab", n: 2 }, W { w: "aa", n: 1 }, W { w: "ba", n: 3 }];
+  sp: spatial<Pt[x, y]> = [Pt { x: 2, y: 1, tag: "p2" }, Pt { x: 1, y: 3, tag: "p1" }, Pt { x: 4, y: 2, tag: "p3" }];
+
+  cfg = Cfg { prefix: "item", bias: 100, allow: [2, 4] };
+  tag_str = "T";
+  factor = 5;
+
+  // 1. Capturing scalar + text + struct across map/filter/reduce on sorted, hash, index:
+  m_sorted = s.map(|e| { "{cfg.prefix}:{tag_str}:{e.k}={e.v * factor + cfg.bias}" });
+  assert_eq("{m_sorted}", "[\"item:T:a=105\",\"item:T:b=110\",\"item:T:c=115\",\"item:T:d=120\"]", "m_sorted");
+
+  f_hash = h.filter(|e| { e.v == cfg.allow[0] || e.v == cfg.allow[1] });
+  assert_eq(len(f_hash), 2, "f_hash len");
+  assert_eq(f_hash[0].k + f_hash[1].k, "bd", "f_hash order");
+
+  r_ix = ix.reduce(Boxed { label: tag_str, score: cfg.bias }, |acc, e| {
+    Boxed { label: "{acc.label}-{e.k}", score: acc.score + e.v * factor }
+  });
+  assert_eq(r_ix.label, "T-a-b-c-d", "r_ix label");
+  assert_eq(r_ix.score, 150, "r_ix score");
+
+  // 2. Trie and spatial with capturing closures:
+  m_tr = tr.map(|w| { "{tag_str}:{w.w}:{w.n + factor}" });
+  assert_eq("{m_tr}", "[\"T:aa:6\",\"T:ab:7\",\"T:ba:8\"]", "m_tr");
+  f_tr = filter(tr, |w| { w.n >= factor - 3 });
+  assert_eq(len(f_tr), 2, "f_tr len");
+  r_tr = tr.reduce([], fn(a: vector<text>, w: const W) -> vector<text> {
+    a + ["{cfg.prefix}/{w.w}"]
+  });
+  assert_eq("{r_tr}", "[\"item/aa\",\"item/ab\",\"item/ba\"]", "r_tr");
+
+  m_sp = sp.map(|p| { p.x * factor + p.y });
+  assert_eq(sum_ints(m_sp), (2 * 5 + 1) + (1 * 5 + 3) + (4 * 5 + 2), "m_sp sum");
+  f_sp = sp.filter(|p| { p.x + p.y >= factor - 1 });
+  assert_eq(len(f_sp), 2, "f_sp len");
+  r_sp = sp.reduce("", |acc, p| { "{acc}{p.tag};" });
+  assert_eq(len(r_sp), 9, "r_sp len");
+
+  // 3. Mutating an outer scalar inside a closure (at most one closure per mutated scalar, @C74):
+  visits = 0;
+  v_gen = gen_e(3).map(|e| {
+    visits += 1;
+    Boxed { label: "{tag_str}:{e.k}", score: e.v + visits }
+  });
+  assert_eq(visits, 3, "mutated scalar capture visits");
+  assert_eq(v_gen[0].score + v_gen[1].score + v_gen[2].score, 11 + 22 + 33, "v_gen scores");
+
+  // 4. Stored typed closure variables (`fn(...)`) passed to map, filter, reduce:
+  fn_map_local = fn(e: const E) -> text { "{cfg.prefix}#{e.k}:{e.v + factor}" };
+  fn_pred_local = fn(e: const E) -> boolean { e.v != factor - 3 };
+  fn_fold_local = fn(acc: vector<text>, e: const E) -> vector<text> { acc + ["{tag_str}={e.k}"] };
+  assert_eq("{map(s, fn_map_local)}", "[\"item#a:6\",\"item#b:7\",\"item#c:8\",\"item#d:9\"]", "stored fn map");
+  assert_eq(len(s.filter(fn_pred_local)), 3, "stored fn filter");
+  assert_eq("{h.reduce([], fn_fold_local)}", "[\"T=a\",\"T=b\",\"T=c\",\"T=d\"]", "stored fn reduce");
+
+  // 5. Nested combinators inside a combinator's capturing closure + chained combinators:
+  nested = s.map(|outer| {
+    h.filter(|inner| { inner.v <= outer.v })
+     .map(|inner| { inner.v * factor })
+     .reduce(cfg.bias, |a, x| { a + x })
+  });
+  assert_eq("{nested}", "[105,115,130,150]", "nested + chained combinators");
+}

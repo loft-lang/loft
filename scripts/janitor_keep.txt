@@ -8,7 +8,7 @@
 # A new ignored artefact needs a line here only when losing it costs more than a rebuild —
 # data nothing regenerates, a rebuild that needs the network, state a tool reads later.
 
-target                               # the main build tree: the janitor's `cargo sweep` step keeps what builds still use
+target                               # the main build tree: `scripts/sweep_target.py` keeps active units and dependencies
 
 # data nothing regenerates
 fuzz/corpus                          # the fuzzer's accumulated inputs: fuzzing time, not a build

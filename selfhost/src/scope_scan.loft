@@ -2,15 +2,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/scan.rs` transcribed (doc/claude/plans/91-self-host/scope-pass-port.md
-// step 1): the walk over a function body that opens and closes scopes, registers each binding at
-// its scope, and hands every node to the part that rewrites it.  The pass's state is `Scopes`
-// (src/scopes.rs `struct Scopes`): the fields this transcription carries, under their Rust names;
-// a map keyed by variable is a vector indexed by the variable number, -1 where Rust has no key.
+// `src/scopes/scan.rs` transcribed: the walk over a function body that opens and closes scopes,
+// registers each binding at its scope, and hands every node to the part that rewrites it.  The
+// pass's state is `Scopes` (src/scopes.rs `struct Scopes`), with variable-keyed maps stored as
+// vectors indexed by variable number (-1 where Rust has no key).
 //
-// A branch whose Rust code calls a module not transcribed yet REFUSES the function by name
-// (`refuse`), so nothing is approximated: the scan runs on, and the function is reported
-// `unscoped: <fn>: <the first refusal>`.
+// Any unhandled construct calls `refuse` by name rather than approximating: the scan runs on,
+// and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
 use own;
@@ -67,7 +65,7 @@ pub struct Ops {
   // The `vector<T>` definitions (`DefType::Vector`) with a drop cascade, the ones
   // `Data::collection_def_nr` can name for a release.
   pub vec_cascades: vector<integer>,
-  // `disturbed_params_map` (@PLN164 C3): the places each loft function disturbs through its
+  // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>
 }
@@ -161,7 +159,7 @@ pub struct Scopes {
   pub whole_value_hoists: vector<integer>,
   pub first_set: integer,
   pub null_led: vector<integer>,
-  // @PLN85 `local_source` — the slots whose owned store a later borrow or join displaces
+  // `local_source` — the slots whose owned store a later borrow or join displaces
   // (`use_analysis::displaced_owned_slots`, on the pre-scope body).
   pub displaced_owned: vector<integer>,
   pub null_led_first: vector<integer>,
@@ -230,12 +228,8 @@ pub struct Scopes {
   // `depth * 65536 + v`, `fnref_depth` the number of open `convert`s.
   pub fnref_bound: vector<integer>,
   pub fnref_depth: integer,
-  // The facts of the passes this transcription refuses before the scan (the owner witness,
-  // the per-path hand-off flags, the handle views, the materialised views, the drop-bearing
-  // records' hand-offs, the runtime witnesses): always empty while it runs, and every reader
-  // asks them as Rust does.
   // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`), and
-  // @PLN164 B1b's entry witness of a promoted buffer (`entry_buf`, `entry_w`); -1 for none.
+  // the entry witness of a promoted buffer (`entry_buf`, `entry_w`); -1 for none.
   pub rbuf_buf: integer,
   pub rbuf_flag: integer,
   pub entry_buf: integer,
@@ -256,6 +250,11 @@ pub struct Scopes {
   pub loop_refills: vector<VarList>,
   pub handle_views: vector<integer>,
   pub views_to_materialise: vector<integer>,
+  pub materialise_buffers: vector<integer>,
+  pub arm_projection_temps: vector<integer>,
+  pub read_only_locals: vector<boolean>,
+  pub callref_join_bases: vector<VarList>,
+  pub snapshot_witness: vector<integer>,
   pub drop_transferred: vector<integer>,
   pub arm_lift_temps: vector<integer>,
   pub free_transferred: vector<integer>,
@@ -265,7 +264,7 @@ pub struct Scopes {
   // backing the latest bind of a vector local filled (`bind_backing`, -1: none); the vector
   // locals promoted onto the return buffer a statement already filled (`promoted_filled`).
   pub vector_backings: vector<VarList>,
-  // Plan-57 cluster I — the confined `__vdb`/local → block scope of the rescan (-1: none).
+  // Confined `__vdb`/local → block scope on the rescan (-1: none).
   pub confined: vector<integer>,
   pub vector_call_buffers: vector<VarList>,
   pub bind_backing: vector<integer>,
@@ -284,9 +283,9 @@ pub struct Scopes {
   pub written_tuple_members: vector<integer>,
   pub tuple_claimants: vector<VarList>,
   pub owned_handle_members: vector<integer>,
-  // The callees named in this body whose ownership summary would read a body Rust laid out
-  // before this function and this pass refused (`check::stale_callees`), and the body itself
-  // (the oracle follows a variable to its binds there).
+  // Callees named in this body whose ownership summary would read an earlier function body
+  // that this pass refused (`check::stale_callees`), and the body itself (the oracle follows
+  // a variable to its binds there).
   pub stale_defs: vector<integer>,
   pub orig_code: ir::Node,
   // The definition's code as Rust's `data.def(d_nr).code()` reads it during this scan: the
@@ -666,9 +665,8 @@ pub fn exit_scope(s: Scopes) {
   }
 }
 
-// port: scan.rs fn put_scope — `confined` is empty on every phase this transcription runs.
+// port: scan.rs fn put_scope — on the rescan a confined `__vdb`/local registers at its block scope.
 pub fn put_scope(s: Scopes, v: integer) {
-  // Plan-57 cluster I — on the rescan a confined `__vdb`/local registers at its block scope.
   c = get(s.confined, v);
   set_scope_of(s, v, if c >= 0 { c } else { s.scope });
 }
@@ -783,6 +781,49 @@ fn drop_span_peel(scanned: ir::Node) -> ir::Node {
     },
     _ => scanned
   }
+}
+
+// port: scan.rs fn materialise_buffer — the buffer made before the scan, or a new one.
+pub fn materialise_buffer(s: Scopes, f: ir::Function, t: ir::TypeT, v: integer) -> integer {
+  ex = get(s.materialise_buffers, v);
+  if ex >= 0 {
+    return ex;
+  }
+  new_buffer_var(s, f, t)
+}
+
+// port: scan.rs fn new_buffer_var — a `__lift_N` buffer homed at the function's root scope.
+pub fn new_buffer_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", t);
+  root = if len(s.stack) > 1 { s.stack[1]! } else { s.scope };
+  put(s.lift_decl_depth, tmp, 0);
+  set_scope_of(s, tmp, root);
+  s.var_order += [tmp];
+  s.lift_vars += [tmp];
+  tmp
+}
+
+// port: scan_set.rs fn snapshot_witness_for — the witness slot for a collection local bound from
+// a closure's `Join` return where the base variable cannot stand witness itself.
+pub fn snapshot_witness_for(s: Scopes, v: integer, base: integer, f: ir::Function) -> integer {
+  ex = get(s.snapshot_witness, v);
+  if ex >= 0 {
+    return ex;
+  }
+  s.lift_counter += 1;
+  tp = scope_inline_returns::with_deps(scope_fn::base(scope_fn::tp(f, base)), [base]);
+  wit = scope_fn::add_temp_var(f, "__wit_{s.lift_counter}", tp);
+  f.variables[wit].skip_free = true;
+  home = get(s.var_scope, v);
+  if home < 0 {
+    home = s.scope;
+  }
+  set_scope_of(s, wit, home);
+  s.var_order += [wit];
+  s.lift_vars += [wit];
+  put(s.snapshot_witness, v, wit);
+  wit
 }
 
 // port: scan.rs fn new_lift_var — a `__lift_N` temporary that owns an inline value, taking the
@@ -917,9 +958,6 @@ fn is_insert_call_tail(n: ir::Node) -> boolean {
 // port: scan.rs fn scan_inner
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
   match val {
-    // The `text_mirror` arm and the two `respelled_group_write` arms read
-    // `views_to_materialise`, which the phase leaves empty (it refuses where the view walk could
-    // fill it), so they never fire here.
     NdVar { n: ov } => ir::NdVar { n: mapped(s, ov) },
     NdSet { var: ov, inner } => {
       first = !in_scope(s, mapped(s, ov));
@@ -976,6 +1014,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
           set_add(s.drop_transferred, w);
         }
       }
+      scope_scan_set::pre_arm_loop_literal_buffers(s, b, lp, f);
       ls = scope_convert::convert(s, b, lp, f, false);
       owned_after_body = copy_ints(s.owned_refs);
       s.owned_refs.clear();
@@ -1117,8 +1156,8 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     match bl.operators[k - 1]! {
       NdVar { n: orig_ret } => {
         // Pre-register a block-result heap variable at the OUTER scope before entering the
-        // block's inner scope: `Insert([Set(w, Null), Block])` below.  @PLN164 B1 — a bind of
-        // the callee's minted record has its deps stripped inside the block, so it hoists too.
+        // block's inner scope: `Insert([Set(w, Null), Block])` below.  A bind of the callee's
+        // minted record has its deps stripped inside the block, so it hoists too.
         ret_v = mapped(s, orig_ret);
         adopts = false;
         for op in bl.operators {
@@ -1290,8 +1329,8 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
         }
         return ir::NdInsert { items: ops };
       }
-      // A capture with an owner witness and no owner-slot hand-off: the witness no longer
-      // holds the store the record took.
+      // A capture with an owner witness and no owner-slot hand-off: clear the witness once
+      // the closure record takes its store.
       cw = get(s.owner_witness, mapped(s, c));
       if scope_fn::name(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 {
         ops: vector<ir::Node> = [];
@@ -1388,9 +1427,25 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
     ops += [call];
     ops += postamble;
   } else {
-    refuse(s, "scan: a call with a store-back postamble answering a value (__wbret_N)");
-    ops += [call];
+    is_scalar = match ret {
+      TyInteger => true,
+      TyFloat => true,
+      TySingle => true,
+      TyBoolean => true,
+      TyCharacter => true,
+      _ => false
+    };
+    rtmp = if is_scalar {
+      s.lift_counter += 1;
+      t = scope_fn::add_temp_var(f, "__wbret_{s.lift_counter}", ret);
+      set_scope_of(s, t, s.scope);
+      t
+    } else {
+      new_lift_var(s, f, ret)
+    };
+    ops += [lift_set(s, b, rtmp, call, f)];
     ops += postamble;
+    ops += [ir::NdVar { n: rtmp }];
   }
   ir::NdInsert { items: ops }
 }

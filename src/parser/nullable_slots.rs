@@ -251,12 +251,10 @@ impl Parser {
             return slot_ref;
         }
         let payload_pos = i32::from(self.database.position(some_kt, "payload"));
-        // The result is a VIEW into whatever store the slot lives in, so it inherits that
-        // store's deps.  Building it with `Deps::none()` instead said the argument borrows
-        // nothing, the @P290 bracket then saw no store to protect, `scan_args` stopped lifting
-        // the argument to a name, and the caller kept the callee's minted return without ever
-        // freeing it — one record per call (loft#1105's leak gate is the only channel that
-        // scores that; every value was identical either way).
+        // The result is a view into the store holding the slot, so it inherits `src_tp`'s
+        // store dependencies. Carrying those deps ensures `scan_args` and the call lock
+        // bracket lift and protect the backing store across calls rather than leaking a
+        // callee's minted return record (loft#1105).
         let dense = Type::Reference(struct_d, crate::data::Deps::none()).with_deps_of(src_tp);
         let result_tp = Type::Optional(Box::new(dense));
         // The slot is read TWICE — once for the discriminant, once for the payload — so an

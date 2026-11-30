@@ -52,25 +52,20 @@ impl State {
             }
         }
         // Everything else has a real filesystem: native, and `wasm32-wasip2`
-        // through its `--dir` preopens.  `--html` used to need a third arm here
-        // — an explicit stub, because `std::fs::File::open` compiles on
-        // wasm32-unknown-unknown but fails at runtime in whatever way the
-        // embedding's panic hook decides.  It reaches the host bridge above
-        // instead now (loft#851), which is the answer that stub was standing in
-        // for all along.
+        // through its `--dir` preopens.  `--html` (`wasm32-unknown-unknown`)
+        // takes the `host_fs` bridge above instead (loft#851).
         #[cfg(not(host_fs))]
         {
             let store = self.database.store(&file);
             let raw_path = store
                 .get_str(store.get_u32_raw(file.rec, file.pos + 24))
                 .to_owned();
-            // #255 / @PLN9: re-home a relative path against the program anchor.
+            // #255: re-home a relative path against the program anchor.
             let path_string = self.database.resolve_path(&raw_path);
             let buf = self.database.store_mut(&r).addr_mut::<String>(r.rec, r.pos);
             // One home for the read and its warning, shared with native codegen's
-            // `OpGetFileText` — the warning used to live here only, so `--native`
-            // read a binary file in complete silence (loft#829).  A refused path reads as
-            // no text (`@FR-Path-Refuse`, logged by `resolve_path`).
+            // `OpGetFileText` (loft#829).  A refused path reads as no text
+            // (`@FR-Path-Refuse`, logged by `resolve_path`).
             match path_string {
                 Some(p) => crate::fs_ops::read_file_text_into(&p, buf),
                 None => buf.clear(),
@@ -805,12 +800,10 @@ impl State {
     pub fn format_database(&mut self) {
         let pos = self.code::<u16>();
         let s = self.format_db();
-        // @PLAN53 cluster 2 / S4 (2d): format_db pops the composite value's 12-byte
-        // DbRef, which advances TOS by stack_step(12) = 16 under LOFT_ALIGN (12 off).
-        // The destination-buffer offset must back up by the SAME stepped width, else
-        // the String slot is read 4 bytes low and the composite renders empty.  The
-        // DbRef (size_ref=12) is the only non-8-multiple here, so it is the lone
-        // divergent term.  Identity flag-OFF (stack_step(12) == 12).
+        // `format_db` pops the composite value's 12-byte DbRef, advancing TOS by
+        // `stack_step(12)` (16 under `LOFT_ALIGN`, 12 unaligned).  Back up the
+        // destination-buffer offset by the same stepped width so the `String` slot is
+        // read on its boundary (`size_ref == 12` is the lone non-8-multiple term here).
         let off = pos - self.stack_step(size_ref()) as u16;
         self.string_mut(off).push_str(&s);
     }
@@ -818,8 +811,8 @@ impl State {
     pub fn format_stack_database(&mut self) {
         let pos = self.code::<u16>();
         let s = self.format_db();
-        // @PLAN53 cluster 2 / S4 (2d): see format_database — back up by the stepped
-        // DbRef width so the destination String slot is read on its 8-byte boundary.
+        // See `format_database` — back up by the stepped DbRef width so the destination
+        // `String` slot is read on its 8-byte boundary.
         let off = pos - self.stack_step(size_ref()) as u16;
         self.string_ref_mut(off).push_str(&s);
     }
@@ -1101,13 +1094,10 @@ impl State {
         let res = if data.rec == 0 {
             DbRef::NULL
         } else {
-            // @PLN129 arc A — the miss path consults a bound source; identical to
-            // `find` for an unbound collection, which is every collection today.
-            //
-            // @PLN133 S8 — split HERE rather than inside `Stores`, so the
-            // `&mut Stores` borrow ends between the miss and the fetch. That is
-            // the whole structural change: a fetch that is loft code has to run
-            // where a loft function CAN be run, and `Stores` is not that place.
+            // On a miss, consult a bound source; identical to `find` for an unbound
+            // collection.  Split here rather than inside `Stores` so the `&mut Stores`
+            // borrow ends between the miss and the fetch, allowing a loft-defined driver
+            // function to run on `self`.
             let found = self.database.find(&data, db_tp, &key);
             if found.rec != 0 || !self.database.lazy_bound(&data) {
                 // Resident: no query, no source, ordinary loft speed.  Or a miss on a
@@ -1118,10 +1108,9 @@ impl State {
                 .database
                 .lazy_loft_source(&data, self.has_lazy_driver(db_tp))
             {
-                // @PLN133 S8 — a backend core has no Rust driver for. The fetch
-                // is loft code, and the retry after it is arc A's rule
-                // unchanged: the collection stays the only authority on what is
-                // resident, so this never hands back what the fetch returned.
+                // A backend core has no Rust driver for: run the loft driver, then re-run
+                // `find` so the collection stays the only authority on what is resident,
+                // never handing back what the fetch returned directly.
                 self.lazy_fetch_through_loft(&data, db_tp, &key, &source);
                 self.database.find(&data, db_tp, &key)
             } else {
@@ -1131,8 +1120,7 @@ impl State {
         self.put_stack(res.or_null());
     }
 
-    /// @PLN133 S9 — does this program declare a driver for what this collection
-    /// holds?
+    /// Does this program declare a lazy driver for what this collection holds?
     ///
     /// The question that decides whether a source core CAN drive is nonetheless
     /// served by loft. Answered here rather than in `Stores`, because only
@@ -1155,7 +1143,7 @@ impl State {
         }
     }
 
-    /// @PLN133 S8 — run the program's own lazy driver for one missing key.
+    /// Run the program's own lazy driver for one missing key.
     ///
     /// The driver is a loft function, and everything about this is deliberately
     /// the ordinary call it looks like: it receives the COLLECTION, so what it
@@ -1167,24 +1155,20 @@ impl State {
     ///               key_int: integer, key_text: text) -> integer
     /// ```
     ///
-    /// **S9 — the driver is chosen by the collection's ELEMENT TYPE.** A program
-    /// may declare one per type (`lazy_fetch`, `lazy_fetch_orders`, …), and what
-    /// each serves is read off its collection parameter rather than its name.
-    /// Before this, a program's single driver was called for every lazily-bound
-    /// collection whatever it was declared for, which inserted one element type's
-    /// record into another's collection — a wrong VALUE, on both backends.
+    /// **The driver is chosen by the collection's ELEMENT TYPE.** A program may
+    /// declare one per type (`lazy_fetch`, `lazy_fetch_orders`, …), and what each
+    /// serves is read off its collection parameter rather than its name, keeping
+    /// each driver's insertions matched to its own collection's element type.
     ///
     /// Answer `1` when the record was inserted, `0` when the source was reached
     /// and does not hold that key. **The two are not the same fact and must not
-    /// read the same** (@PLN129 arc C): "no such person" is stable and true,
-    /// "the source is down" is neither — so a driver that cannot reach its
-    /// source reports the reason through `store_lazy_fail` and the lookup
-    /// answers null.
+    /// read the same**: "no such person" is stable and true, "the source is down"
+    /// is neither — so a driver that cannot reach its source reports the reason
+    /// through `store_lazy_fail` and the lookup answers null.
     ///
     /// A FAULT inside the driver is contained rather than propagated
     /// ([`State::run_until_return`]): a buggy driver must not turn a lookup into
-    /// a program halt, because that would make moving the source from Rust to
-    /// loft a regression against what @PLN129 already ships.
+    /// a program halt, matching the fault containment of Rust-driven sources.
     fn lazy_fetch_through_loft(
         &mut self,
         coll: &DbRef,
@@ -1205,16 +1189,12 @@ impl State {
             Ok(Some(d)) => d,
             Ok(None) => {
                 // Failure path 1, and it is the whole reason `Loft` is its own
-                // source kind: a backend that is not here must read as
-                // UNREACHABLE and name itself. Before this, `postgres://…`
-                // classified as a `.store` image and reported something about a
-                // paged reader.
+                // source kind: an unserved backend reads as UNREACHABLE and names
+                // itself rather than misclassifying as a `.store` image.
                 //
-                // S9 — it names the ELEMENT TYPE, because that is what has no
-                // driver. A program with a driver for another type used to reach
-                // that one instead and fill this collection with the wrong
-                // records; now it reads as a collection nothing serves, and the
-                // message says which one to write.
+                // Names the ELEMENT TYPE, because each driver serves its declared
+                // collection element type; a collection with no matching driver
+                // reports which driver signature to write.
                 self.database.lazy_fail(
                     coll,
                     &crate::database::lazy::no_lazy_driver(source, &element),
@@ -1227,9 +1207,9 @@ impl State {
             }
         };
         // One key, whichever spelling it arrived in — the same limit the paged
-        // loader has, and for the same reason: a composite key needs @PLN125's
-        // associated types to carry it, and fetching the WRONG row is worse than
-        // answering absent.
+        // loader has, and for the same reason: a composite key needs associated
+        // types to carry it, and fetching the WRONG row is worse than answering
+        // absent.
         let (key_int, key_text) = match key {
             [crate::keys::Content::Long(k)] => (*k, String::new()),
             [crate::keys::Content::Str(s)] => (0, s.str().to_string()),
@@ -1257,8 +1237,7 @@ impl State {
         match answer {
             // Inserted, or a genuine absence. Neither clears an earlier failure:
             // a success says nothing about what a partial traversal already
-            // lost, and reporting "healthy" afterwards is exactly the silent
-            // wrong answer arc C exists to prevent.
+            // lost, and reporting "healthy" afterwards would hide that loss.
             Ok(1 | 0) => {}
             // A driver that answered something else did not follow the contract,
             // and guessing which of the two it meant is how an unreachable
@@ -1417,16 +1396,12 @@ impl State {
             }
             _ => panic!("Not implemented on {on}"),
         }
-        // @PLAN53 cluster 2 / S4 (2b+2c): push the iterator state as ONE
-        // contiguous 8-byte value, not two separate u32s.  The consumer stores
-        // it into a single I64 var (`{id}#iter_state`, "cur<<32|finish") via an
-        // i64 read.  Under LOFT_ALIGN each `put_stack::<u32>` advances a stepped
-        // (8-byte) slot, so two pushes leave start@P and finish@P+8 with a 4-byte
-        // gap — the i64 read-back then takes [finish | padding] and drops `start`,
-        // killing the sorted cursor (2b) and shifting the hash cursor (2c).  A
-        // single u64 push writes the 8 bytes contiguously in BOTH modes; the
-        // little-endian layout (low=start, high=finish) is byte-identical to the
-        // old two-u32 push when the step is identity (flag-OFF).
+        // Push the iterator state as ONE contiguous 8-byte value (`cur << 32 | finish`
+        // in `{id}#iter_state`), not two separate `u32`s.  Under `LOFT_ALIGN` each
+        // `put_stack::<u32>` advances an 8-byte slot, which would leave a 4-byte gap
+        // between `start` and `finish` when read back as a single `i64`.  A single `u64`
+        // push writes all 8 bytes contiguously in both modes (little-endian: low=`start`,
+        // high=`finish`).
         self.put_stack((u64::from(finish) << 32) | u64::from(start));
     }
 
@@ -1627,20 +1602,12 @@ impl State {
                 // A refused removal (a locked vector) moved nothing, so the cursor stays.
                 let removed = self.database.remove_vector_at(&data, tp, i64::from(cur));
                 let n = if reverse || !removed { cur } else { cur - 1 };
-                // iter_var (#index) is i64 on stack post-2c.  Sign-extend n
-                // (may be −1 after remove-at-index-0) and write all 8 bytes
-                // so the high word doesn't leak a stale value into the next
-                // VarInt — otherwise −1 comes back as 0xFFFFFFFF = 2^32−1.
-                // put_var adds size_of::<T>(); switching i32→i64 shifts the
-                // target address up by 4 bytes, so pos moves from −8 to −4.
-                // @PLAN53 cluster 2 / 2f: this is the lone non-self-compensating
-                // delta in remove() — an i64 put (step(8)=8 both modes) after the
-                // DbRef pop (step(12): 12 V1, 16 V2).  The post-pop 4-byte puts
-                // self-compensate (step(12)−step(4) cancels); this i64 one does not,
-                // so the raw −4 lands 4 bytes low under V2 and stomps the loop's
-                // vector-variable slot → next iteration reads a garbage DbRef
-                // (store_nr=65535) → panic in keys.rs/get_vector.  Thread the
-                // step(12) term: −(step(12)−8) = −4 off (identity), −8 aligned.
+                // `iter_var` (`#index`) is `i64` on the stack.  Sign-extend `n` (may be
+                // −1 after remove-at-index-0) and write all 8 bytes so the high word
+                // cannot leak a stale value (`0xFFFFFFFF`).  `put_var` adds `size_of::<T>()`
+                // (8 in both modes) after the DbRef pop (`stack_step(12)`: 12 unaligned,
+                // 16 aligned), so thread `stack_step(12)` to keep the offset aligned:
+                // `-(stack_step(12) - 8)` = −4 unaligned, −8 aligned.
                 self.put_var(state_var - (self.stack_step(12) - 8) as u16, i64::from(n));
             }
             1 => {
@@ -1651,9 +1618,8 @@ impl State {
                 if cur == u32::MAX {
                     return;
                 }
-                // @PLAN53 cluster 2 / 2f: get_var adds NO step, so this finish-read delta
-                // must thread step(12) the other way: −(step(12)+4) = −16 off (identity),
-                // −20 aligned.  The same disease as the case-0 fix above.
+                // `get_var` adds no step, so thread `stack_step(12)` for the finish read:
+                // `-(stack_step(12) + 4)` = −16 unaligned, −20 aligned.
                 let finish = self.get_var::<u32>(state_var - (self.stack_step(12) + 4) as u16);
                 // The removal and the cursor it leaves behind are one decision, shared with
                 // the native runtime (loft#1272) — `tp` is the Index TYPE, which the shared
@@ -1770,32 +1736,22 @@ impl State {
         let free_source = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
         let fresh_dest = raw_tp & crate::keys::COPY_FRESH_DEST != 0;
         let tp = raw_tp & crate::keys::COPY_TP_MASK;
-        // @PLAN51 Cluster II — true alias copy is a no-op.  When data
-        // and to refer to the SAME slot (full DbRef equality), the
-        // remove_claims + copy_block + copy_claims sequence would
-        // destroy and rebuild the same nested vectors / texts (because
-        // remove_claims's prelude frees nested heap records BEFORE
-        // copy_block can read them — corrupting same-store callers
-        // like extended-S1 inner Sets).  Short-circuit before any
-        // destructive op so callers that pass aliased src/dst (e.g.
-        // ref_return-promoted callees whose return aliases their
-        // hidden buffer arg) get safe semantics.  The C's `loft_copy_record`
-        // has the same gate.
+        // True alias copy is a no-op.  When `data` and `to` refer to the SAME slot
+        // (full DbRef equality), `remove_claims + copy_block + copy_claims` would free
+        // nested heap records before `copy_block` can read them.  Short-circuit before
+        // any destructive op so callers that pass aliased src/dst (e.g. ref_return-promoted
+        // callees whose return aliases their hidden buffer arg) stay safe.  C's
+        // `loft_copy_record` has the same gate.
         if data == to {
-            // free_source is suppressed (data.store_nr == to.store_nr
-            // is already the existing skip-free condition at line 1225);
-            // nothing more to do.
+            // free_source is suppressed (data.store_nr == to.store_nr); nothing more to do.
             let _ = free_source;
             return;
         }
-        // @PLN25 — a NULL source (the `store_nr == u16::MAX` sentinel) has no
-        // store to read; copying from it is meaningless.  `store(&data)` below
-        // would index `allocations[65535]` and panic (`allocation.rs:560` OOB).
-        // This guards the pre-existing `main` crash on `vec[i] = <runtime-null>`
-        // into a non-nullable inline element (where there is no null encoding) —
-        // leave the destination unchanged rather than crash.  (For a NULLABLE
-        // `__nullable<S>` element the parser emits the discriminant-0 store, not
-        // OpCopyRecord, so this path is the can't-represent-null fallback.)
+        // A NULL source (`store_nr == u16::MAX` sentinel) has no store to read; indexing
+        // `allocations[65535]` would panic.  Leave a non-fresh destination unchanged and
+        // mark a fresh destination absent (`Stores::copy_null_into`).  (For a nullable
+        // `__nullable<S>` element the parser emits the discriminant-0 store rather than
+        // `OpCopyRecord`.)
         if data.store_nr == u16::MAX {
             // A FRESH destination is written absent instead (`Stores::copy_null_into`).
             self.database.copy_null_into(&to, raw_tp);
@@ -2002,7 +1958,7 @@ impl State {
                 eprintln!("[cr]   AFTER copy: dst.vec_rec={dst_data_ptr} len={len} [0]={first}");
             }
         }
-        // @P317 — LOFT_LOG=copy_check: warn if the deep copy changed any nested
+        // `LOFT_LOG=copy_check`: warn if the deep copy changed any nested
         // collection length (before the source-free below, so src is intact).
         // Call-site-gated so production pays only a branch-predicted cached
         // read, not a function call, when the mode is off.
@@ -2187,7 +2143,7 @@ impl State {
         *self.mut_var::<DbRef>(pos) = src;
     }
 
-    /// @P295 — deep-copy a keyed collection (`sorted`/`hash`/`index`) into a
+    /// Deep-copy a keyed collection (`sorted`/`hash`/`index`) into a
     /// keyed-collection LOCAL `dest`, replacing its prior contents.  Unlike
     /// `copy_record` there is NO `copy_block`: a keyed local's slot is a
     /// `DbRef` to a dedicated store whose collection header lives at
@@ -2248,8 +2204,8 @@ impl State {
         }
     }
 
-    /// @P305 — `coll[key] = value` insert-or-replace into a keyed
-    /// collection.  `OpSetKeyed(coll, value, tp, no_keys)` + the subscript's keys on the
+    /// `coll[key] = value` insert-or-replace into a keyed collection.
+    /// `OpSetKeyed(coll, value, tp, no_keys)` + the subscript's keys on the
     /// stack (loft#1716, `Col-Assign`): `tp`'s `0x8000` bit frees `value`'s store after the
     /// deep copy (caller temp).
     pub fn set_keyed(&mut self) {
@@ -2335,12 +2291,10 @@ impl State {
                 5 => key.push(Content::Str(self.string())),
                 6 => key.push(Content::Long(i64::from(self.get_stack::<u32>()))),
                 _ => {
-                    // Narrow integer storage (Parts::Int / Short / ShortRaw /
-                    // Byte) — the lookup value is still an i64 on the stack
-                    // even when the field's storage is narrower.  Pop 8
-                    // bytes so subsequent stack reads stay aligned; the
-                    // catch-all 1-byte pop here was broken silently for
-                    // every narrow-key hash since Parts::Int was introduced.
+                    // Narrow integer storage (`Parts::Int` / `Short` / `ShortRaw` /
+                    // `Byte`) — the lookup value is still an `i64` on the stack
+                    // even when the field's storage is narrower; pop 8 bytes so
+                    // subsequent stack reads stay aligned.
                     match &self.database.types[*k as usize].parts {
                         crate::database::Parts::Int(_, _)
                         | crate::database::Parts::IntRaw(_, _)
@@ -2359,8 +2313,8 @@ impl State {
     }
 
     pub fn finish_record(&mut self) {
-        // @PLN118 arc B — same copy-context mark as `copy_record` (finish deep-copies the
-        // source record into a parent field; a stale source pop here is a copy-incomplete).
+        // Same copy-context mark as `copy_record` (`finish` deep-copies the source
+        // record into a parent field; a stale source pop here is a copy-incomplete).
         let mark = crate::keys::uaf_gen_enabled();
         if mark {
             crate::keys::uaf_copy_enter(&mut self.database.checks);

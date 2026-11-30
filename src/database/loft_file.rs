@@ -4,11 +4,11 @@
 
 //! The handle a loft `File` keeps open: an OS file with a read buffer in front of it.
 //!
-//! A binary read (`f#read(2) as i16`) asks for a few bytes at a time, and each used to be
-//! its own `read(2)` system call — a 150 000-element vector read cost 150 000 of them.
-//! The buffer serves reads from memory and refills in large blocks.
+//! A binary read (`f#read(2) as i16`) asks for a few bytes at a time; the buffer serves
+//! reads from memory and refills in large blocks rather than issuing a `read(2)` system
+//! call per value.
 //!
-//! The buffer is never observable: every operation behaves as it did on the bare file.
+//! The buffer is never observable: every operation behaves as on an unbuffered file.
 //! The file's OS position runs AHEAD of the program's by the unread bytes the buffer
 //! holds, so everything that is not a read first returns the file to the program's
 //! (logical) position and drops the buffer — a write lands where the program's position

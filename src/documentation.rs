@@ -178,9 +178,9 @@ fn is_topic_directive(trimmed: &str) -> bool {
 /// Does `s` open with a worked-example tag — three uppercase letters, a hyphen, three
 /// digits (`STD-001`, `LEX-002`)? `s` is the text FOLLOWING an `@`.
 ///
-/// The shape is chosen so it cannot collide with loft's tracker families: `@P259`,
-/// `@PLN3` and `@F7` all put a digit or a differently-sized letter run where this wants
-/// exactly three letters then a hyphen.
+/// The shape is chosen so it cannot collide with loft's catalogue or rule families:
+/// tags like `@F7` put a digit immediately after the prefix, whereas an example tag
+/// requires three uppercase letters and a hyphen before its digits.
 ///
 /// One home for the shape, because two readers must agree on it: the example index
 /// FINDS a tag, and the topic renderer must NOT print one. A renderer that disagreed
@@ -196,7 +196,7 @@ pub fn is_example_tag(s: &str) -> bool {
 
 /// Does this line OPEN a worked-example tag definition (`// @AAA-### — what it shows`)?
 ///
-/// A tag definition marks the call site that teaches a function (@PLN141). It is
+/// A tag definition marks the call site that teaches a function. It is
 /// bookkeeping for `check_doc_drift.sh examples`, not prose a reader of the page asked
 /// for, so the topic renderers drop it along with the rest of its comment block.
 fn opens_example_tag(trimmed: &str) -> bool {
@@ -242,14 +242,14 @@ fn panel_source(source: &str) -> String {
 }
 
 /// Is this comment line a feature-catalogue ANCHOR (`@F40 — file & directory I/O
-/// (catalogue anchor, @PLN92)`)?
+/// (catalogue anchor)`)?
 ///
 /// An anchor ties a stdlib file to its `@F` entry in the feature catalogue.
 /// `scripts/feature_hygiene.sh` reads it out of `default/` as the CODE anchor — the
 /// answer to *where does this feature live* — so it has to stay in the source. It is
-/// bookkeeping for that script and for nothing else, so it must not reach the page: an
-/// anchor sitting above a `pub` item became that item's published description, and
-/// `store_bind_lazy` opened with `@F108 — Lazy store binding (catalogue anchor, @PLN92)`.
+/// bookkeeping for that script and must not reach the rendered page, where an anchor
+/// sitting above a `pub` item would otherwise become that item's published description
+/// (e.g. `@F108 — Lazy store binding (catalogue anchor)`).
 ///
 /// Keyed on BOTH halves — an opening `@F<n>` and the `catalogue anchor` marker — so a
 /// sentence that merely mentions a feature id stays prose.
@@ -1309,9 +1309,9 @@ pub fn generate_sitemap() -> std::io::Result<usize> {
     Ok(pages.len())
 }
 
-/// T2.1 — the per-page facts the `<head>` needs beyond the title.
+/// Per-page facts the `<head>` needs beyond the title.
 pub struct PageMeta<'a> {
-    /// File stem of this page (`"05-float"`), used to build the canonical URL.
+    /// File stem of this page (`"05-float"`), forming the canonical URL.
     pub slug: &'a str,
     /// One sentence describing the page, for `meta description` / `og:description`.
     /// This is what a search result and a shared link actually show.
@@ -1326,9 +1326,7 @@ fn attr(v: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// T2.1 — the discoverability block: description, OpenGraph, Twitter card and a
-/// canonical URL.  Generated pages had none of these, so a search engine had no
-/// summary to show and a shared link rendered as a bare URL.
+/// Discoverability metadata: description, OpenGraph, Twitter card, and canonical URL.
 fn head_meta(title: &str, meta: &PageMeta) -> String {
     let desc = attr(meta.description);
     let full_title = attr(&format!("{title} \u{2014} {SITE_TAGLINE}"));
@@ -1464,7 +1462,7 @@ pub fn get_topic_sources() -> Vec<TopicSource> {
         .collect()
 }
 
-/// @PLN149 step 8 — the Run / REPL / Debug panel appended to an executed topic page.
+/// The Run / REPL / Debug panel appended to an executed topic page.
 ///
 /// The page is a loft program; this is what lets a reader DRIVE it — run it, stop it on a
 /// line, and evaluate expressions against the frame it stopped in, in their own browser.
@@ -1975,10 +1973,9 @@ pub fn extract_api_items(content: &str) -> Vec<crate::registry_index::ApiItem> {
         .flat_map(|s| s.items)
         .filter(|item| {
             let sig = &item.sig;
-            // `pub type` is how a type alias is written; `pub value struct` is a struct
-            // (`time::DateTime`) — both were missing from search.
+            // Include `pub type` aliases, `pub value struct` definitions (`time::DateTime`),
+            // and `pub operator` method definitions alongside functions, structs, and enums.
             sig.starts_with("pub fn ")
-                // @PLN182 — an `operator` definition is a method under its own keyword.
                 || sig.starts_with("pub operator ")
                 || sig.starts_with("pub struct ")
                 || sig.starts_with("pub value struct ")
@@ -2050,9 +2047,9 @@ fn render_api_section_body(section: &PkgApiSection) -> String {
         if !shown.is_empty() {
             writeln!(body, "<pre><code>{}</code></pre>", html_escape(&shown)).expect("");
         }
-        // @PLN183 — the shared paragraph renderer: escaped, `spans` as code, citations
-        // dropped.  The lines were joined into one raw `<p>`, so a doc saying `vector<T>`
-        // reached the browser as an unknown `<T>` tag and the reader saw "vector".
+        // Render through the shared paragraph renderer: HTML-escaped, backtick spans as
+        // `<code>`, citations stripped (so generic parameters like `vector<T>` are escaped
+        // rather than parsed by the browser as HTML tags).
         body.push_str(&crate::doc_render::paragraphs_html(&item.doc.join("\n")));
         body.push_str("</div>\n");
     }

@@ -1096,14 +1096,12 @@ impl Walk<'_> {
                 {
                     return Err("an element place not read or written as a scalar");
                 }
-                // A work buffer is a local whose contents are used where they stand.  A
-                // WHOLE copy is what another rewrite removes outright — a local that is only
-                // a copy of another vector (`a = s.v`: the copy elision's borrow tiers, the
-                // transparent link; `copy_bound`), or one copied out into a field, an element or the return buffer, directly
-                // or through a staging local (the move elision, `@FR-R-ElemFirst`,
-                // `@FR-R-RetAdopt`) — and every one of them asks for a LOCAL, which a
-                // promoted buffer no longer is.  A copy between two tracked names is an
-                // alias, judged on its own.
+                // A work buffer is a local whose contents are used in place. Whole-vector
+                // copies belong to copy/move elision passes that require a normal local —
+                // whether bound as a copy of another vector (`a = s.v` under `copy_bound`)
+                // or copied out into a field, element, or return buffer (`@FR-R-ElemFirst`,
+                // `@FR-R-RetAdopt`) — so a candidate involved in an external whole copy is
+                // rejected here. Copies between two tracked names are aliases judged together.
                 if copied_from_at_1(name) {
                     let tracked = |i: usize| {
                         args.get(i).is_some_and(

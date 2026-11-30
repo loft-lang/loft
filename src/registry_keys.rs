@@ -51,7 +51,7 @@
 /// just appending a new 32-byte literal — no allocations, no parsing,
 /// trivially zero-runtime-cost.
 pub const TRUSTED_PUBLIC_KEYS: &[[u8; 32]] = &[
-    // Trust root bootstrapped 2026-06-13 (REGISTRY_BOOTSTRAP.md § Step 1.5) —
+    // Trust root (REGISTRY_BOOTSTRAP.md § Step 1.5) —
     // THREE INDEPENDENT keys: the client accepts a signature from ANY of them,
     // and a lost device's key is REVOKED by deleting just its entry here and
     // shipping a release (the other two keep signing — no rotation).

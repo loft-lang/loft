@@ -1,0 +1,44 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 77 — Below-interface declaration order for heap return types (`BelowBox`, `vector<BelowBox>`,
+// `-> &BelowBox`) on interface default methods and early generic callers.
+fn call_early<T: EarlyBuilder>(x: T, scale: integer) -> integer {
+  bx = x.make_scaled_box(scale);
+  vs = x.make_box_pair(scale);
+  x.box_slot_mut().w += bx.w + len(vs);
+  x.box_slot_mut().w
+}
+
+interface EarlyBuilder {
+  fn base_width(self: const Self) -> integer
+  fn box_slot_mut(self: &Self) -> &BelowBox
+  fn make_scaled_box(self: const Self, scale: integer) -> BelowBox {
+    BelowBox { w: self.base_width() * scale, tag: "b{scale}" }
+  }
+  fn make_box_pair(self: const Self, scale: integer) -> vector<BelowBox> {
+    [self.make_scaled_box(scale), self.make_scaled_box(scale + 1)]
+  }
+}
+
+struct BelowBox {
+  w: integer,
+  tag: text
+}
+
+struct LateMaker {
+  base: integer,
+  held: BelowBox
+}
+
+fn base_width(self: const LateMaker) -> integer { self.base }
+fn box_slot_mut(self: &LateMaker) -> &BelowBox { self.held }
+
+fn main() {
+  m = LateMaker { base: 4, held: BelowBox { w: 10, tag: "init" } };
+  b1 = m.make_scaled_box(3);
+  assert(b1.w == 12 && b1.tag == "b3", "concrete late struct: {b1.w} {b1.tag}");
+  vp = m.make_box_pair(2);
+  assert(len(vp) == 2 && vp[0].w == 8 && vp[1].w == 12, "concrete late vec");
+
+  res = call_early(m, 5);
+  assert_eq(res, 32, "early generic caller with late return types");
+}

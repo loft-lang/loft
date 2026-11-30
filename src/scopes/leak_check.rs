@@ -28,18 +28,26 @@ use std::collections::BTreeMap;
 pub(super) fn check_arg_ref_allocs(ir: &Value, function: &Function, fn_name: &str) {
     fn check_args(args: &[Value], function: &Function, fn_name: &str) {
         for a in args {
-            if let Value::Insert(ops) = a
+            if let Value::Insert(ops) = a.unspan()
                 && ops.len() >= 2
-                && let Value::Set(v, val) = &ops[0]
-                && matches!(val.as_ref(), Value::Null)
-                && function.tp(*v).is_heap_owned()
+                && let Some(v) = ops[..ops.len() - 1]
+                    .iter()
+                    .find_map(|op| match op.unspan() {
+                        Value::Set(v, val)
+                            if matches!(val.unspan(), Value::Null)
+                                && function.tp(*v).is_heap_owned() =>
+                        {
+                            Some(*v)
+                        }
+                        _ => None,
+                    })
             {
                 panic!(
                     "[check_arg_ref_allocs] Set('{name}', Null) for owned heap type \
                      is nested inside a Call/CallRef argument in '{fn_name}'. \
                      This corrupts the CallRef arg layout (A5.6). \
                      scan_args in scopes.rs must bubble it out.",
-                    name = function.name(*v),
+                    name = function.name(v),
                 );
             }
             walk_check(a, function, fn_name);
@@ -362,20 +370,13 @@ impl FrameReleases {
         fn_name: &str,
         ret_type: &Type,
     ) -> Self {
-        // Every op that FREES its first argument counts as that var's free
-        // site: the plain scope-exit free, the @P317 tag-checked free, and
-        // the witness-pair conditional free (`OpFreeRefIfDistinct` — how a
-        // ref-returning call's work ref is released when it doesn't alias
-        // the assigned var; the armed-corpus sweep's ~130 "no OpFreeRef"
-        // false positives were all this shape).
-        // ⚠ `OpFreeRefOrHandUp` belongs here for the same reason the other three do, and its
-        // absence is what made this assert fire on `n___lambda_3`'s `__ref_p2_1` — a store that
-        // IS released, by an op this list had never heard of.  loft#1186 added it (D-clo-13) as
-        // `OpFreeRefIfDistinct` with an owner on the not-distinct leg, on the EMIT side only:
-        // three files emit it and nineteen name its sibling, so every matcher keyed on the op
-        // NAME went blind to the new spelling at once.  A free-op list is a claim about a
-        // NOTION — "this op releases its first argument" — and each new spelling of that notion
-        // has to arrive here too, or the assert reports a leak the compiler does not have.
+        // Every op that frees its first argument counts as that var's free site:
+        // plain scope-exit `OpFreeRef`, tag-checked frees, witness-pair conditional
+        // frees (`OpFreeRefIfDistinct`, which releases a ref-returning call's work
+        // ref when it does not alias the assigned var), and `OpFreeRefOrHandUp`
+        // (loft#1186, conditional free with owner transfer on the aliasing leg).
+        // Every operator spelling that releases its first argument belongs in
+        // `op_sets()` so this check does not report false leaks.
         let sets = data.op_sets();
         let free_ops: Vec<u32> = sets
             .unconditional_ref_frees
@@ -404,11 +405,8 @@ impl FrameReleases {
         let mut adopted: HashSet<u16> = HashSet::default();
         collect_adopted_block_results(ir, &freed, &mut adopted);
 
-        // H2: `ret_type` deps are ATTRIBUTE indices — translate each to its
-        // frame var through the attribute name before pooling with the
-        // frame-space deps below (the old code inserted them raw, so an attr
-        // index colliding with an unrelated var number silently suppressed a
-        // leak report).
+        // `ret_type` deps encode attribute indices in def-space — translate each to
+        // its frame var through the attribute name before pooling with frame-space deps.
         let fn_def_nr = data.def_nr(fn_name);
         let mut ret_deps: HashSet<u16> = HashSet::default();
         for raw in ret_type.depend() {

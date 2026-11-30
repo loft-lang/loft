@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @F48 — the `loft` CLI: engine behind the `loft api-surface` subcommand (@PLN102 C1).
+// @F48 — the `loft` CLI: engine behind the `loft api-surface` subcommand.
 
-//! @PLN102 C1 commit 4 — the STRICT, tier-aware API diff: two canonical surfaces
+//! Strict, tier-aware API diff: two canonical surfaces
 //! ([`crate::api_surface::Member`]) → a [`Verdict`]. **What a caller can observe is the
 //! rule:** every existing public symbol present, plus additions → `Superset` (a drop-in);
 //! anything an existing call site can see change → `Break`, naming it.
@@ -45,7 +45,7 @@ use std::collections::HashMap;
 pub enum Verdict {
     /// A drop-in: every existing public symbol is unchanged; only additions.
     Superset,
-    /// A break: the named public symbols were removed or changed.
+    /// A break: the named public symbols are absent from or incompatible in the new surface.
     Break(Vec<String>),
 }
 

@@ -429,7 +429,7 @@ fn variables(
                     .code()
                     .any_node(&mut |n| matches!(n, Value::Var(x) if *x == v))
             {
-                // A temporary the parser declared and the fused push no longer reads
+                // Parser-declared temporary unreferenced after fused push
                 // (`_elm_1` of `r.f += [e]`): not copied into the caller.
                 unused.push(v);
             } else {

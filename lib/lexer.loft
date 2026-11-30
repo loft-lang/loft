@@ -365,9 +365,8 @@ fn hex_digit(c: character) -> integer {
 // escape while the width still claims four characters, the two digits after it are
 // swallowed and the text silently loses them.  Both ask this.
 //
-// `as integer` cannot be used to read the digits — loft's text-to-integer parses base
-// ten only, so the previous "0" + "xNN" route answered null for every input and the
-// branch decoded nothing at all (loft#1258).
+// Hex digits are decoded via `hex_digit` rather than `as integer`: loft's
+// text-to-integer conversion parses base ten only (loft#1258).
 fn hex_escape(self: Lexer, i: integer) -> integer {
   if self.data[i + 1] != 'x' { return -1; }
   // Both digits have to be inside this token; `self.index - 2` is its last content

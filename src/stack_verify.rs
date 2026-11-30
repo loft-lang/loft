@@ -4,20 +4,17 @@
 
 //! `LOFT_VERIFY_STACK=1` — read a stack slot that no path wrote, and hear about it.
 //!
-//! @PLN154 phase 1.  The interpreter's frame is a raw byte store: nothing beside the
-//! bytes says whether a slot holds a value at all.  A path that yields nothing therefore
-//! leaves the consumer reading whatever the slot held before, and the program answers a
-//! plausible number nobody computed — loft#1386 is the measured case, where a
-//! value-position `match` arm that produced no value made the whole expression answer
-//! `null`, silently, on both backends.
+//! The interpreter's frame is a raw byte store: nothing beside the bytes says whether a
+//! slot holds a value at all.  A path that yields nothing would otherwise leave the
+//! consumer reading whatever the slot held before (e.g. a value-position `match` arm
+//! producing no value, loft#1386).
 //!
 //! The shadow is one tag byte per stack byte, carried by the stack [`Store`] itself
 //! (`init_shadow`), so it grows and moves with the buffer it describes rather than being
 //! kept in step by hand:
 //!
 //! * a write through [`Store::addr_mut`](crate::store::Store::addr_mut) TAGS the bytes it
-//!   covers — phase 0 measured that 32 of the 33 sites that write the stack reach it
-//!   there, where only 74.5 % of the bytes arrive through the typed accessor;
+//!   covers — capturing direct store writes alongside typed [`State::put_stack`] calls;
 //! * a byte-for-byte move ([`Stores::copy_block`](crate::database::Stores::copy_block) and
 //!   friends) carries the tags with the bytes, so a returned value stays as written — or
 //!   as unwritten — as the callee left it;
@@ -76,9 +73,8 @@ pub fn inject() -> bool {
 
 /// The width and kind a value was written at, packed into a byte's tag.
 ///
-/// @PLN154 phase 2.  A stack slot is a byte offset and nothing more, so *"is the value I am
-/// reading the value that was written here"* has no answer unless the write records what it
-/// was.  Two facts answer it and both fit small: a FAMILY (is this a handle, a text, a
+/// A stack slot is a byte offset and nothing more, so *"is the value I am reading the
+/// value that was written here"* has no answer unless the write records what it was.  Two facts answer it and both fit small: a FAMILY (is this a handle, a text, a
 /// float, or a plain word) and a WIDTH.  Together they separate the mismatches the
 /// monomorph-layout class produces — a 12-byte `DbRef` sentinel written into a slot a
 /// monomorph reads as an 8-byte integer (loft#1028), a placeholder record defaulted into a
@@ -122,10 +118,10 @@ pub fn kind_width(kind: u16) -> u32 {
 
 /// The family of a tag whose handle names a record that has since MOVED.
 ///
-/// @PLN154 phase 3.  A stale handle is not a different KIND from a live one — it is the same
-/// twelve bytes, naming a record that is now a free block or somebody else's.  So the tag
-/// keeps its width and its index and changes only its family, and the check reads it in the
-/// same comparison as everything else.
+/// A stale handle is not a different KIND from a live one — it is the same twelve bytes,
+/// naming a record that is now a free block or somebody else's.  So the tag keeps its
+/// width and its index and changes only its family, and the check reads it in the same
+/// comparison as everything else.
 pub const STALE: u16 = 7 << 8;
 
 /// A tag that matches every read: the raw byte moves — a coroutine frame restored from its

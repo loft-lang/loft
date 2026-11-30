@@ -12,8 +12,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | Stage | Status |
 |---|---|
 | A — Which restrictions bite | ✅ the loft tracker and four consumers' loft notes read (dryopea, crawler, moros, routing); R10 and R11 bite, the rest show no consumer evidence yet |
-| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–71) |
-| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`probes 61–71`) filed [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) (`#2708`–`#2711` fixed, `#2707` in progress); R3 default bodies shipped (`@PLN235`, `#2701`–`#2704` fixed); R6b/c shipped (`@PLN234`); R5 shipped (`#2658`, leaving `D-iter-19`); R11 census/audits built on `tuxedo-pr2700-next` (`doc/claude/CONSUMER_REVIEW.md`, `18/18` reports) with library/handoff follow-through open in [§ Open work](#open-work) |
+| B — Cause and lift per restriction | ✅ all 11 restrictions measured on both backends and classified by layer (probes 01–77) |
+| C — Spinoffs, crossing passes, and ecosystem follow-through | 🟡 R10 shipped (`@PLN232`, `@FR-B-RefType-Return`), Pass 1 (`W0a`, `probes 61–71`, [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)) cleared; R3 default bodies shipped (`@PLN235`, `#2701`–`#2704`), Pass 2 (`W0b`, `probes 72–77`) cleared, and `@C175` recorded (`W3d`); R4 `@C174` recorded (`W3a`); R6b/c shipped (`@PLN234`) and Pass 3 (`W0c`, `probes 78–83`) cleared; R5 sources & accumulators shipped (`#2658` + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` & `D-iter-19` closed) and Pass 4 (`W0d`, `probes 84–89`) cleared — `W0`, `W1`, `W2`, `W3a`–`W3d`, and `W4` complete; `W3e` + `W5` remain |
 
 ## Goal
 
@@ -86,13 +86,13 @@ revisit trigger).
 | ID | Restriction | Bites? | Verdict | Cause | Probes |
 |---|---|---|---|---|---|
 | R11 | Consumers work around restrictions loft has lifted | **yes** — dryopea's notes cite 13 loft issues, all closed | lifted; the notes are stale | nothing tells a consumer an issue closed | 42–52 |
-| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), 5 crossing defects open (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
+| R10 | A function cannot return a place (`-> &T`) | **yes** — dryopea's lost writes through an accessor (loft#894, LOFT_GOTCHAS.md § Values, copies and tail calls) | shipped (`@PLN232`), Pass 1 crossing defects fixed (`@GH2707`–`@GH2711`) | the refusal at the `&` return type; `(F-Ret)` names a `&T` return as its exception | 18–30, 61–71 |
 | R1 | No proof against aliasing or data races | one loft-found case (loft#1605); no consumer | partial; the data-race half is not one | @C79, @C86; `par` isolation | 03, 04, 13, 14, 16 |
 | R2 | No moves, no consuming `self` | through R10: copies are what accessors lose writes to | by design | @C86 | 03 |
-| R3 | No dynamic dispatch on interfaces | no consumer evidence | partial (`fn` default bodies shipped in `@PLN235`) | INTERFACES.md § What is out of scope | 05, 06, 09 |
-| R4 | No metaprogramming | no consumer evidence | real; no decision recorded | none written down | 17 |
-| R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | a deviation from `(I-Map)`/`(I-Filter)`/`(I-Reduce)` | their own parsing in `src/parser/` | 31–41 |
-| R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15 |
+| R3 | No dynamic dispatch on interfaces | no consumer evidence | by design at runtime (`@C175`), default `fn` bodies shipped (`@PLN235`, `W0b` clean), compile-time generics open to grow | `@C175`, `@FR-G-Scope` | 05, 06, 09, 72–77 |
+| R4 | No syntax/AST macros (`macro_rules!`, `derive`) | no consumer evidence | by design (`@C174`); metaprogramming uses `07_reflect.loft`, `#fields`, `lit`/`hole_*` and generics | `@C174` | 17 |
+| R5 | `map`/`filter`/`reduce` take only a vector | no consumer evidence; kept for habit users (owner) | lifted (`#2658` + `#2712`, Pass 4 crossing `W0d` clean) | their own parsing in `src/parser/` | 31–41, 84–89 |
+| R6 | Closures: not in a collection; `par` takes no reference | loft-found only (loft#1358, #2492) | partial (`par` read-only context arguments shipped in `@PLN234`, Pass 3 crossing `W0c` clean) | @C116, @C74, @C115; `par` isolation | 07, 08, 09, 14, 15, 78–83 |
 | R7 | Slower than `rustc -O` | yes — every consumer's speed; @C136 owns it | real, and a defect past 3× | @C136; the keyed and alloc-temp classes | perf portal |
 | R8 | No Rust ecosystem, a small own one | not measured | by design | @C170, @C78 (@PLN225) | — |
 | R9 | The compatibility promise is not in force | not a code restriction | real until 1.0 | contract 0 (@PLN102) | — |
@@ -114,15 +114,15 @@ runtime's representation.  A restriction is lifted differently depending on wher
 | ID | Where it lives | What that means for the lift |
 |---|---|---|
 | R10 `-> &T` | semantic surface, already allowed by `(F-Ret)` | **shipped** (`@PLN232` / loft#2659, `@FR-B-RefType-Return`, `D-call-32` closed); crossing probes `61`–`71` surfaced [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711) |
-| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the fusion half is cost | **shipped on `main`** (loft#2658 / #2666, `D-iter-18` closed; `D-iter-19` remains for non-vector collection-accumulator `reduce`); fusion stays deferred |
+| R5 `map`/`filter` sources | semantic deviation from `(I-Map)`; the chaining speed half is representation / cost | **sources shipped** (loft#2658 / #2666 + [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), `D-iter-18` and `D-iter-19` both closed); **lazy `map`/`filter` and friends** queued for inspection (`W3e`) so single-pass chaining falls out automatically |
 | R6 closures in a collection | decided at the semantic layer (@C116; `(L-Escape)` refuses both a capturing closure and a struct carrying one, `#318`) for a REPRESENTATION reason — one element layout per collection | open-set dispatch uses data fields beside a non-capturing `fn` field (`probes/09-vtable.loft`); lifting capturing closures in collections would reopen @C116/@C75, so the owner's call |
-| R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | the C backend (`src/c/body/par.rs`) already threads `CType::Ref` extras; the interpreter (`src/parallel_natives.rs`, `src/state/mod.rs`) still pops `extra_args` as 8-byte `u64` words rather than 12-byte `DbRef` / 16-byte `Str`, and `par_result_borrows` + `par_writes` must cover extra args (W3b) |
+| R6 `par` and a struct argument | **representation, and an unrecorded deviation from `(C-Det)` / `(C-Shared)`**: the refusal says *"a par worker runs on an isolated store clone"*, while `(C-Shared)` gives a worker its starter's stores shared and read-only (@PLN226) | **shipped** (`@PLN234`, `@FR-C-Det` / `@FR-C-Shared`), and Pass 3 crossing probes `78`–`83` (`W0c`) verified `-> const &T` views, nested keyed stores, `Parts::Array` vectors, tuples, `fn` refs, `#width 32`, and `wasm32` `--html` COI Web Workers |
 | R6 one closure per mutated scalar | representation (@C74: a shared scalar cell has no owner) | liftable once the cell gets an owner; no consumer evidence |
 | R6 no write through a captured `&` scalar | semantic (@C115, @C38 copy-at-definition) | a capture that carries the BINDING would change the meaning |
 | R1 `both(a, a)` | semantic — no rule says what it answers | the rule comes first; the `restrict` idea is cost and needs that rule |
 | R2 moves | semantic copy (@C86); the copy's COST is the optimisation layer's (last-use elision) | a cost complaint widens the elision, never the semantics |
-| R3 interface values, default bodies | semantic surface | default `fn` bodies **shipped** (`@PLN235`, `@FR-G-Default`); interface values remain a struct-of-fn-refs representation question awaiting an owner `@C` decision |
-| R4 macros | semantic surface | a decision to write down |
+| R3 interface values, default bodies | semantic surface | default `fn` bodies **shipped** (`@PLN235`, `@FR-G-Default`); `@C175` keeps runtime interface vtables/fat pointers out while leaving compile-time generic/interface generalisations open |
+| R4 syntax/AST macros | semantic surface | `@C174` declines macros/`derive`; compile-time metaprogramming (`07_reflect.loft`, `#fields`, `lit`/`hole_*`, generics) stays open to grow |
 | R7 speed | cost | the perf portal's work (@C136) |
 | R8 Rust crates | representation (@C170: one backend set that agrees) | not liftable without a backend |
 | R9 the freeze | neither — process (@PLN102) | — |
@@ -145,21 +145,21 @@ the program with `ticks()` (probes 55–60; the answers checked by hand):
 |---|---|---|---|---|
 | bind a field to a local (`fl = w.f; fl.d[i]`) — dryopea: *"NEVER bind a FlowField to a local … 2250×"* | index inline | 18–34 ms against 26–30 ms | 261–300 ms against 236–313 ms | no gap: the note is stale |
 | `for r in v` over records with three text fields — routing: walk by index | `while i < len(v) { v[i] … }` | 5.8–5.9 ms against 7.9–8.0 ms | 244–249 ms against 229–234 ms | no gap; the natural form is faster on C |
-| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 37–53 ms against 8–12 ms | 323–372 ms against 224–260 ms | a 4–5× gap on C, **deferred: not a natural loft form** |
+| `map(filter(v, p), f)` | `[for x in v if p(x) { f(x) }]` | 37–53 ms against 8–12 ms | 323–372 ms against 224–260 ms | a 4–5× gap on C when eager; inspect lazy `map`/`filter` & friends (`W3e`) |
 
 Goal F owes speed only to a NATURAL spelling — *"is this natural to write, the form a programmer
 reaches for?"* — and a spelling that is not *"keeps today's correct, slower code and is DEFERRED
-with its case written down … never a defect"*.  The owner rules `map(filter(…))` not natural in
-loft, and the corpus says the same: across the published libraries and the consumers (crawler,
-routing, dryopea, moros, hexbody) the comprehension is written about 56 times and the filtered
-`for` 7 times, and `map`/`filter`/`reduce` not once — nor by this project's own agents in a year
-of writing loft.  So the 4–5× is this deferral's written-down case: the fusion is not built,
-and the natural forms it would imitate are already the fast ones.
+with its case written down … never a defect"*.  Across the published libraries and the consumers
+(crawler, routing, dryopea, moros, hexbody) the comprehension is written about 56 times and the
+filtered `for` 7 times, and `map`/`filter`/`reduce` not once — nor by this project's own agents in
+a year of writing loft.  That ruled out building a dedicated `R-` loop-fusion pass over eager
+intermediate vectors just to imitate the comprehension.
 
-How this shapes the lifts: loft#2658 still makes the three accept every source the rules
-promise — a habit user's first `map` should work — but it owes them correctness, not the speed
-of the comprehension.  The same test applies to every cost question in this plan: measure the
-form the corpus actually writes before calling a gap owed.
+However, **if `map`, `filter`, and friends are themselves lazy** (`W3e`), single-pass execution
+(`filter` → `map` → `reduce` / `for` / collect, plus early-exit adapters like `take`) falls out of
+the representation automatically without a special-case fusion rewrite.  loft#2658 and `#2712`
+first made all three accept every iterable source correctly; `W3e` inspects whether lazy
+combinators can replace eager intermediate allocation cleanly on both backends.
 
 **A correction to every earlier measurement in this plan:** a bare `loft prog.loft` runs the C
 backend — native is the default (`loft --help`) — so the runs first recorded as "interpreter
@@ -180,47 +180,101 @@ close `@PLN231` under [`_LIFECYCLE.md`](../_LIFECYCLE.md) and
 
 ### W0 — Staged feature crossing passes (zero-cruft rule: fix all found issues before next pass)
 
-- [ ] **W0a (`M`) — Pass 1 (`@FR-B-RefType-Return` × `00-vs-rust` idioms, `probes 61–71`):**
+- [x] **W0a (`M`) — Pass 1 (`@FR-B-RefType-Return` × `00-vs-rust` idioms, `probes 61–71`):**
   [`@GH2708`](https://github.com/loft-lang/loft/issues/2708)–[`@GH2711`](https://github.com/loft-lang/loft/issues/2711)
-  fixed; land [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (`-> &vector<T>` /
-  `-> &keyed` whole-value `=` and `+=`) so Pass 1 has zero open defects.
-- [ ] **W0b (`S`–`M`) — Pass 2 (`@PLN235` `@FR-G-Default` interface default bodies × `-> &T`, generics, closures, associated types):**
-  [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2704`](https://github.com/loft-lang/loft/issues/2704)
-  fixed; probe default bodies returning `-> &Self` / `-> &Self.Assoc`, calling sibling default
-  methods, and overriding across multi-bound generics on both backends.
-- [ ] **W0c (`S`) — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
-  Probe worker reads through `-> const &T` accessors, nested keyed collections, and `width32` /
-  `--html` layouts.
-- [ ] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
-  Verify captures, temporary lifetimes, and generator/keyed sources across both backends.
+  fixed on `main` / `tuxedo-loft4` and [`@GH2707`](https://github.com/loft-lang/loft/issues/2707)
+  (`-> &vector<T>` / `-> &keyed` whole-value `=` and `+=`) landed on `agents-work` (`00e1dcac3`),
+  clearing Pass 1 to zero open defects.
+- [x] **W0b (`S`–`M`) — Pass 2 (`@PLN235` `@FR-G-Default` interface default bodies × `-> &T`, generics, closures, associated types, `probes 72–77`):**
+  Probed `self: &Self` default methods returning `-> &Self.Val` (multi-branch `if`/`else` exits,
+  `&integer` / `&text` links, store-text writes), capturing lambdas + comprehensions + non-vector
+  `reduce`, multi-bound `<T: Short + Long>` diamond overrides + two-hop companion default chains,
+  per-variant `&Variant` polymorphic struct-enum dispatchers, `par(...)` read-only struct context
+  workers, and below-interface heap return types (`BelowBox`, `vector<BelowBox>`). Fixed all six
+  uncovered defects (`OpConvBoolFromRef` type-var over-rewrite in `monomorph.rs`, unused `__retbuf`
+  retirement in `reconcile_monomorph_call_abis`, `self: &Self` concrete dot-call ranking & pass-1
+  `wrap_predicted_place_call`, inner-block carrier/dep/`store_text` fixes for `-> &T`, per-variant
+  `&Variant` enum dispatchers, and late-declared return types + `pass2_bodies` monomorph tracking)
+  and guarded them in `loft-suite/rules/interfaces/G-Default/default-methods-cross-place-returns-enums-closures-and-late-types.loft`.
+- [x] **W0c — Pass 3 (`@PLN234` `par` typed context arguments × `-> const &T` views, nested stores, tuples, `fn` refs):**
+  Built crossing probes [`probes/78`](probes/78-par-const-views.loft)–[`probes/83`](probes/83-par-html-wasm.loft)
+  across `--interpret` (store-reuse and `LOFT_STRICT_STORES=1`), `--native-c`, `#width 32` /
+  `LOFT_WIDTH=32`, and `loft --html` (`wasm32` COI Web Workers), uncovered and fixed 8 compiler/runtime
+  defects (`-> const &T` false `@FR-Const-Foreign` marking, `make_holder().view_pool()` lifted-temp
+  double-free + `h.mut_pool()` `@FR-B-Copy`, `par_writes` `&T` / `returned_ref` / `op_writes_*`
+  soundness, `materialise_iter_for_par` + `Parts::Array` `OpGetRef` / `OpVectorRefNullable` element
+  dispatch, destructured `par` context args + hidden buffers + repeated loop binders, bare `fn`
+  widening and `@C93` closure checks inside tuple arguments + `_par_ex` tuple frame rooting,
+  `expand_deferred_par` parametric extras + `def_used` + `wrap_value_text_dest`, and narrow-stored /
+  `#width 32` integer `par` rows + `CType::Int32` C worker dispatch), and graduated
+  `par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft` and
+  `par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft` in
+  `loft-suite/rules/concurrency/C-Det/`.
+- [x] **W0d (`XS`–`S`) — Pass 4 (`#2658` non-vector `map`/`filter`/`reduce` × closures, views, `D-iter-19`):**
+  Built crossing probes [`probes/84`](probes/84-comb-closures-captures.loft)–[`probes/89`](probes/89-comb-width32.loft)
+  across `--interpret` (store-reuse and `LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_LEAK_CHECK=1
+  LOFT_LIFETIME_CHECK=-`), `--native` (`LOFT_NATIVE_LEAK_CHECK=1`), and `#width 32`, uncovered and fixed
+  11 compiler / store-lifetime defects (`reduce` coroutine/item-absence loop termination for
+  `iterator<boolean>` / `iterator<text>` / `iterator<(…)>` yields, free-call `map`/`filter`/`reduce` on
+  `&` link parameters, keyed view `mark_inline_ref` leak on untaken branches, pass-1 `parse_map` /
+  zero-arg `last_forward_call` / `resolve_late_lambda_returns` for late-declared callbacks and `reduce`
+  inits, boxed `__tuple` accumulators + `unbox_tuple_from_dbref_p2` for heap-carrying tuple folds,
+  fresh-store struct / struct-enum literal `init` seeding without `COPY_FREE_SOURCE` re-free, NRVO
+  `var_bound_from_fresh_call` + pass-1 `"Vector comprehension"` / `"reduce"` / `"predicted_vec_call"`
+  blocks, `rewrite_generic_vector_binds` + `__vdb_` dep preservation + `owned_vec_into_buffered` for
+  generic and loop-rebound vector accumulators, `block_self_snapshot` + literal-receiver `lhs_before` +
+  `redirected_to_snapshot` capture-adoption exclusion for self-reading `map`/`filter` destinations,
+  comment/literal-aware `count_declared_fn_names` for `"fn filter"` strings, and `parse_lambda*`
+  `assign_target` save/reset for nested combinators), and graduated
+  `loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft`.
 
 ### W1 — Documentation, comparison-page accuracy, and self-expiring negative guards (`XS`–`S`)
 
-- [ ] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) against shipped work:**
-  - Row 3 ("What loft lacks"): drop the stale *"an interface method cannot have a default body"* claim (shipped in `@PLN235`, `@FR-G-Default`).
-  - Row 5 ("What loft lacks"): remove the false "take only a vector" claim (lifted in loft#2658); state only eager intermediate-vector allocation vs. Rust's lazy iterator adapters (and `D-iter-19` if kept).
-  - Row 6 ("What sets loft apart"): add `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters.
-  - Row 1 ("What loft lacks"): repoint its check from un-run plan probe 16 to the graduated suite cell (W2a).
+- [x] **W1a (`XS`) — Update [VS_RUST.md](../../VS_RUST.md) and [VS_RUST-history.md](../../VS_RUST-history.md) against shipped work:**
+  - Row 6 ("What sets loft apart"): added `-> &T` / `-> const &T` place-returning functions (`@FR-B-RefType-Return`, `@PLN232`) beside `&` parameters, checked by `B-RefType-Return/` and `tests/comparisons/parameters.loft`.
+  - Row 1 ("What loft lacks"): repointed from un-run `probe 16` to `loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft` (`W2a`) plus `Const-Value` and `C-Det` refusal guards.
+  - Row 2 ("What loft lacks"): repointed to `loft-suite/rules/binding/B-Copy/a-re-bind-of-a-whole-local-copies-in-every-spelling.loft` and `@C86`.
+  - Row 3 ("What loft lacks"): dropped the stale *"an interface method cannot have a default body"* claim (`@PLN235`, `@FR-G-Default`) and wired `G-Scope` refusal guards.
+  - Row 5 ("What loft lacks"): removed the stale vector-only source and scalar/text-only `reduce` accumulator claims (`#2658` + `#2712`, `D-iter-18` & `D-iter-19` closed), recording `vector`/`hash`/`sorted`/`index`/`trie`/`spatial`/`iterator<T>` sources, heap accumulators, `text`-source refusal (`2658b`), and eager stage materialisation (re-touch only if `W3e` changes eagerness).
 - [x] **W1b — Bring [`00-vs-rust.html`](../../../00-vs-rust.html) and `tests/comparisons/` into step:**
-  `-> &T` / `-> const &T` (§ 3) and associated types `Self.Item` (§ 12) landed on `tuxedo-pr2700-next` (`9ed7ab1f00`); default interface methods (`@PLN235`) landed on `tuxedo-loft4`.
-- [ ] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
-  - [SUBJECTS.md](../../SUBJECTS.md) (`ecosystem`): replace *"the Rust ecosystem is BOUND rather than reimplemented"* with the `@C170` / `@PLN225` C-shim model (staged on `tuxedo-pr2700-next` `cf33c1cf0`).
-  - [INTERFACES.md](../../INTERFACES.md) header note: verify and re-enable `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` on both backends.
+  Added the `first_slot` `-> &integer` example and prose (§ 3), C-runtime + store-record lifetime safety prose (§ 3), `x#remove` (§ 6), default `fn` interface bodies + `Self.Item` companion types (§ 12), and `@FR-C-Shared` / `@FR-C-Impure` `par` worker rules (§ 14), verified verbatim against `tests/comparisons/*.loft` (`rule_tags.py fences`).
+- [x] **W1c (`XS`) — Clean up adjacent doc drift surfaced by the audit:**
+  - [SUBJECTS.md](../../SUBJECTS.md): aligned `ecosystem` with `@C170`/`@C78` + `PACKAGES_C_BINDING.md` + `tests/lib_rustc_free.rs`, `parameters` with `-> &T` / `-> const &T`, `generics` with `G-Default` / `G-Companion` / `G-Scope`, and `parallel` with `@FR-C-Shared` + `@C3` browser Web Workers.
+  - [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md): verified `loft-suite/attic/scripts/86-interfaces.loft` (`test_bounded_for_loop_struct` live and passing 11/11 on both backends), removed the stale commented-out warning, and moved the dated `P136` incident note to `INTERFACES-history.md` (`DOC_CONTRACT.md`).
 - [x] **W1d — Wire `@EXPECT_ERROR` CI guards to refusal rows in [VS_RUST.md](../../VS_RUST.md):**
-  Pointed negative refusal claims in `VS_RUST.md` at `@EXPECT_ERROR` suite cells on `tuxedo-pr2700-next` (`9ed7ab1f00`).
+  Every refusal claim in `VS_RUST.md` ("What loft lacks" rows 1, 3, 5, 6, 8) now cites a PR-gated `@EXPECT_ERROR` suite cell or Rust refusal test (`Const-Value/...-refused.loft`, `C-Det/a-par-worker-refuses-...`, `C-Det/par-workers-refuse-...`, `C-Det/a-closure-or-fn-value-is-not-a-par-worker-refused.loft`, `G-Scope/an-interface-is-a-bound-not-a-type-refused.loft`, `G-Scope/an-interface-cannot-extend-another-refused.loft`, `I-Map/2658b-a-text-is-not-a-combinator-source.loft`, `L-Escape/a-capturing-closure-is-not-an-element-of-a-collection.loft`, `L-Escape/inferred-collection-of-closure-carrying-struct-refused.loft`, `tests/lib_rustc_free.rs`).
 
 ### W2 — Formal rules, deviations and probe graduation (`XS`–`S`)
 
 - [x] **W2a — R1 (`both(a, a)`) rule + guard:** Stated same-place heap parameter aliasing (including `const` sibling parameters and the C-backend `restrict` soundness boundary) in [formal/calls.md](../../formal/calls.md) `(F-ParamHeap)`, and graduated [`probes/16-twice.loft`](probes/16-twice.loft) into `loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft`.
 - [x] **W2b — Open-set dispatch idiom & `#318` inferred-collection fix:** Analysis showed the original `probes/09-vtable.loft` (`[Shape { area: |s| s * k }]`) bypassed `#318` sink R3 (`@C75`/`@C116`) via an unannotated literal, causing a use-after-free and double-free on heap captures.  Extended `(L-Escape)` in [formal/closures.md](../../formal/closures.md), closed the inferred-collection loophole across literals, comprehensions, `map`, `filter`, and generic monomorphs (`Parser::refuse_closure_carrying_collection`), added falsified guard `inferred-collection-of-closure-carrying-struct-refused.loft`, and guarded the sound open-set idiom (data fields + non-capturing `fn` fields) in `open-set-dispatch-via-fn-field-structs.loft` and [`probes/09-vtable.loft`](probes/09-vtable.loft).
-- [x] **W2c — Settle `D-iter-19` in [formal/iteration.md](../../formal/iteration.md):** Split `D-iter-19` (non-vector `reduce` with a non-`text` heap accumulator) out from closed `loft#2658` into [`@GH2712`](https://github.com/loft-lang/loft/issues/2712), cited `@FR-D-iter-19` at `Parser::parse_reduce` (`src/parser/control.rs`), and added guard `loft-suite/rules/iteration/D-iter-19/non-vector-reduce-collection-accumulator-refused.loft` (`rule_tags.py registers --issues` now reports 0 closed issues across all 44 chapters).
+- [x] **W2c — Lift `D-iter-19` in [formal/iteration.md](../../formal/iteration.md) ([`@GH2712`](https://github.com/loft-lang/loft/issues/2712)):** `Parser::parse_reduce` (`src/parser/control.rs`) now seeds `reduce_acc` in its own store and calls the fold through `reduce_fn` (`CallRef`) across non-vector sources, closing `D-iter-19` (`iteration.md` `OPEN: 0`, guarded by `loft-suite/rules/iteration/I-Reduce/2712-non-vector-reduce-folds-into-heap-accumulators.loft`).
 
 ### W3 — Design decisions and owner calls (`XS`–`M`)
 
-- [ ] **W3a (`XS`–`S`) — R4 (No metaprogramming):** Record a `@C` entry in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) and [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) (with guard + `decisions.py sync` worklist classification) stating why loft declines macros / `derive` / `const fn` (built-in `"{x}"`/`:j`, structural `==` `@C134`, schema JSON, and store layout upgrades absorb `derive`'s main jobs), and add a `metaprogramming` section to [SUBJECTS.md](../../SUBJECTS.md).
+- [x] **W3a (`XS`–`S`) — R4 (`@C174`, no syntax/AST macros; metaprogramming via types, reflection and generics):** Recorded `C174` in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md), [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md), [DESIGN_DECISIONS-history.md](../../DESIGN_DECISIONS-history.md), and [DESIGN_DECISIONS_WORKLIST.tsv](../../DESIGN_DECISIONS_WORKLIST.tsv), guarded by `c174_macro_and_derive_syntax_are_not_part_of_loft` in `tests/parse_errors.rs`, added `metaprogramming` to [SUBJECTS.md](../../SUBJECTS.md), and updated [VS_RUST.md](../../VS_RUST.md) rows 7 ("What sets loft apart") and 4 ("What loft lacks").
 - [x] **W3b — R6b (`par` read-only struct/collection context arguments, extra-arg typing, and `&T`/`tuple`/`fn` soundness):** Shipped in [`@PLN234`](../234-par-worker-calls.md) ([loft-lang/plans#234](https://github.com/loft-lang/plans/issues/234), steps P1–P5; `VS_RUST.md` rows 1 & 6 and `00-vs-rust.html` § 14 updated).
 - [x] **W3c — R1 / R6 (`@FR-C-Impure` and `src/scopes/par_safety.rs`):** Shipped in [`@PLN234`](../234-par-worker-calls.md) step P2 (taint-aware `par_writes.rs` + removal of dead `par_safety.rs`; `@FR-C-Impure` keeps I/O purity as an unchecked user contract).
-- [ ] **W3d (`XS`) — R3 (Interfaces — interface values decision):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Remaining for R3: record a `@C` entry keeping interfaces compile-time-only ([`probes/05-dyn.loft`](probes/05-dyn.loft)).
+- [x] **W3d (`XS`) — R3 (`@C175`, no runtime vtable/type-erased interface values; compile-time generics open to grow):** Default `fn` method bodies shipped in [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235), `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion `&T`/`&Self` bugs [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703) fixed). Recorded `C175` in [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) keeping runtime vtable/FFI-like interface structures out (`@FR-G-Scope`) while leaving compile-time generic/interface generalisations (e.g. specialising `type_of`/`field_value`/`#fields`/`:j` in `monomorph.rs`) open onto existing store and value layouts.
+- [ ] **W3e (`S`–`M`) — R5 (Inspect making `map`, `filter`, and friends lazy for automatic `map`/`filter` optimisation):**
+  Investigate whether `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`,
+  consumed by `for`, `reduce`, comprehensions, or `.to_vector()` / `vector<T>` sinks) can evaluate
+  lazily instead of allocating an eager `vector<T>` per stage, giving single-pass `map`/`filter`
+  fusion by construction without a bespoke `R-` loop-fusion pass.  Probes must falsify four axes:
+  1. **Carrier & speed (`probes/59–60` baseline: `8–12 ms` comprehension vs `37–53 ms` eager chain on C):**
+     compare generator/`iterator<T>` coroutine lowering against compile-time pull-pipeline / cursor
+     lowering on both `--interpret` and `--native-c` (coroutine resume + indirect-call cost could
+     otherwise eat the saved allocation).
+  2. **Closure & source lifetimes (`@C116`, `@FR-L-Escape`, `@FR-O-Deps`):** a lazy adapter outliving
+     its call expression holds its source `deps` and a potentially capturing closure; check whether
+     expression-scoped pipelines stay stack-confined while escaping adapters hit `#318` cleanly.
+  3. **Semantics & compatibility (`formal/iteration.md` `(I-Map)` / `(I-Filter)` / `(I-Comp)`):**
+     decide how `ys = xs.map(f)` behaves when `ys` expects `vector<U>` (explicit `.collect()` /
+     `.to_vector()`, contextual materialisation at `vector<U>` bindings, or keeping lazy views as
+     `iterator<U>`) and how self-referential destinations (`a = a.map(...)`) preserve `(I-Comp)`
+     snapshot semantics.
+  4. **Which friends pay their weight:** scope the minimal adapter + terminal set (`map`, `filter`,
+     `take`, `skip`, `any`, `all`, `count`, `find`, `reduce`) so every member shares one lowering.
 
 ### W4 — R11 closed-loop consumer & library follow-through (`XS`–`S`)
 
@@ -235,8 +289,12 @@ consumer repos.  Still required so future release cycles enforce the same closed
   Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `consumer_review.py` now requires a non-empty, actioned `## Outcome` section without `TODO`/`TBD`/`pending`, outcomes are recorded across all 10 `in-tree` + `loft-libs-*` reports, and all 33 merged library releases (`crypto 0.5.2`, `cbor 0.1.15`, `zttext 0.1.7`, `stage 0.21.3`, `drawing 0.5.4`, `graphics 0.14.5`, etc.) are published and re-signed in `loft-lang/registry` (`6f672bc`).
 - [x] **W4b — Fix `scripts/consumer_review.py` issue scanners:**
   Landed on `tuxedo-pr2700-next` (`9ed7ab1f00`): `closed_issues_in_git()` restricted to `(?:Fixes|Closes|Resolves) #(N)` trailers + `PROBLEMS.md`, and `scan_lifted` widened to bare `#NNN` / `issues/NNN` citations.
-- [ ] **W4c (`S`) — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
-  Third-party consumer handoff (`Moros-Economy-Development`) documented in `CONSUMER_REVIEW.md` (`9ed7ab1f00`); once the `2026-12` upgrade PRs merge on `routing`, `tile-world-game`, `zero-trust-shared-files`, and `hexbody`, add them to `.github/workflows/consumer-main-health.yml` (`gate = yes` in `CONSUMER_REVIEW.md`).
+- [x] **W4c — Promote migrated `gate = no` consumers into `consumer-main-health.yml`:**
+  Landed on `tuxedo-pr2700-next` (`097a8a6ada`): all 8 owned project PRs (`routing#74`,
+  `zero-trust-shared-files#122`, `tile-world-game#1`, `crawler#23`, `dryopea#6`, `moros#30`,
+  `hexbody#2`, `crew_punk#1`) merged to `main`, `Moros-Economy-Development#16` opened for external
+  maintainer approval, and `tile-world-game`, `hexbody`, `routing`, and `zero-trust-shared-files`
+  promoted to `gate = yes` in `.github/workflows/consumer-main-health.yml` and `CONSUMER_REVIEW.md`.
 
 ### W5 — Final value pass and clean closure (`XS`)
 
@@ -245,12 +303,12 @@ consumer repos.  Still required so future release cycles enforce the same closed
 
 ## Documentation
 
-- [ ] [VS_RUST.md](../../VS_RUST.md) — rows 1, 5 and 6 updated with CI-backed checks (W1a).
-- [ ] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`), § 12 (associated types shipped, `@PLN125`), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
-- [ ] [SUBJECTS.md](../../SUBJECTS.md) — `metaprogramming` row added once R4 has its `@C` decision (W3a), and `ecosystem` row brought in line with `@C170` (W1c).
-- [ ] [INTERFACES.md](../../INTERFACES.md) — default method bodies shipped and documented (`@PLN235`); `86-interfaces.loft` note resolved (W1c).
-- [ ] [STDLIB.md](../../STDLIB.md) — N/A unless lazy iterator adapters are added (R5 settled on eager comprehensions/combinators).
-- [ ] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) — `@C` entries recorded for restrictions kept on purpose (R4 in W3a; R3 if declined in W3d).
+- [x] [VS_RUST.md](../../VS_RUST.md) & [VS_RUST-history.md](../../VS_RUST-history.md) — rows 1, 2, 3, 5, 6 and 8 updated with PR-gated positive and `@EXPECT_ERROR` checks (W1a, W1d; re-touch row 5 only if `W3e` changes combinator eagerness).
+- [x] [`00-vs-rust.html`](../../../00-vs-rust.html) via `tests/comparisons/` — § 3 (`-> &T`, C-runtime + store-record checks), § 6 (`x#remove`), § 12 (default `fn` bodies + `Self.Item` associated types), § 14 (`@FR-C-Shared` + `@FR-C-Impure`) (W1b).
+- [x] [SUBJECTS.md](../../SUBJECTS.md) — `ecosystem`, `parameters`, `generics` (`@C175`) and `parallel` updated (W1c, W3d), and `metaprogramming` (`@C174`) added (W3a).
+- [x] [INTERFACES.md](../../INTERFACES.md) & [INTERFACES-history.md](../../INTERFACES-history.md) — default method bodies shipped and documented (`@PLN235`), `@C175` cited, `86-interfaces.loft` note resolved, and dated `P136` history moved to companion (W1c, W3d).
+- [ ] [STDLIB.md](../../STDLIB.md) — update combinator / iterator adapter signatures and lazy vs eager semantics once `W3e` settles.
+- [x] [DESIGN_DECISIONS.md](../../DESIGN_DECISIONS.md) & [DESIGN_DECISIONS_SYNTAX.md](../../DESIGN_DECISIONS_SYNTAX.md) — `C174` (R4, no syntax/AST macros; metaprogramming via types, reflection and generics) and `C175` (R3, no runtime vtable interface structures; compile-time generics open to grow) recorded and guarded (W3a, W3d).
 
 ## See also
 

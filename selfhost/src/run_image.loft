@@ -1,11 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The run image opened for running (@PLN91, handoff-2026-11-13-run-image.md step 2): the
-// bytecode the Rust writer produced is read as it was stored and never rewritten.  What the
-// runner needs beside it is built once here: which of its own natives each of the image's
-// natives is, and where `main` starts.  The image is kept as `load::load_run` read it; a
-// function takes it as a parameter, which reads it in place.
+// Run-image setup for execution: the stored bytecode is read directly without rewriting, while
+// this module resolves each image native to the runner's native table and locates `main`.
 use ir;
 use load;
 use lower;

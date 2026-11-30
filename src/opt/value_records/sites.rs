@@ -99,9 +99,9 @@ pub fn fnref_param(
         .then_some(first)
 }
 
-/// Default-ON since 2026-09-17, with the view leaf; `LOFT_NO_FORWARD_TUPLE=1` restores the
-/// decline — the first bisect step for a wrong field, a leak or a null-store panic at a
-/// `return g(…)` of a record-returning function (read once, generation time, `--native` only).
+/// Returns `true` unless `LOFT_NO_FORWARD_TUPLE` is set to a non-`"0"` value; setting it
+/// declines forward-tuple sites — the first bisect step for a wrong field, a leak, or a
+/// null-store panic at a `return g(…)` of a record-returning function (`--native` only).
 pub(crate) fn forward_tuple_on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| !std::env::var("LOFT_NO_FORWARD_TUPLE").is_ok_and(|v| v != "0"))
@@ -146,11 +146,9 @@ pub fn forward_site(
     (plain_record_type(data, vars.tp(target)) == Some(want)).then_some(*g)
 }
 
-/// Default-ON since 2026-09-17, once the native corpus held with it armed (1372 scripts, 69
-/// docs, 36 feature examples, no failure); `LOFT_NO_VIEW_FIELD=1` restores the record form —
-/// the first bisect step for a wrong or stale vector read out of a record-returning call (read
-/// once, generation time, `--native` only — the interpreter keeps the record form and is the
-/// values oracle, as § V-aa's value record already does).
+/// Returns `true` unless `LOFT_NO_VIEW_FIELD` is set to a non-`"0"` value; setting it
+/// keeps the record form — the first bisect step for a wrong or stale vector read out of a
+/// record-returning call (`--native` only; the interpreter always uses the record form).
 pub(crate) fn view_field_on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| !std::env::var("LOFT_NO_VIEW_FIELD").is_ok_and(|v| v != "0"))

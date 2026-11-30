@@ -182,8 +182,18 @@ LOFT_NORETURN void loft_android_exit(int code);
 /* Is `x` a compile-time constant?  0 where the compiler cannot say, which only costs speed. */
 #if defined(LOFT_GNU)
 #define LOFT_CONSTANT(x) __builtin_constant_p(x)
+#define LOFT_CTZ32(x) ((uint32_t) __builtin_ctz((unsigned) (x)))
 #else
 #define LOFT_CONSTANT(x) 0
+static inline uint32_t loft_ctz32_c99(uint32_t x) {
+    uint32_t c = 0;
+    while ((x & 1u) == 0u) {
+        x >>= 1;
+        c++;
+    }
+    return c;
+}
+#define LOFT_CTZ32(x) loft_ctz32_c99((uint32_t) (x))
 #endif
 
 /* LOFT_ADD_OVF / LOFT_SUB_OVF / LOFT_MUL_OVF(a, b, r): *r = a op b, answering nonzero when the

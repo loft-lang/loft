@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //
-// @PLN129 arc B step 4 — the database source that EXECUTES.
+// The database source that EXECUTES.
 //
 // Core sends a derived string and reads back a row. That is the whole surface,
 // and it is deliberately narrow: no SQL knowledge lives here beyond "run this
@@ -12,14 +12,12 @@
 //
 // **Rust-side, called through `c_call::resolve`.** The interpreter cannot make a
 // synchronous loft call from inside a lookup — `State::fn_call` redirects the
-// instruction pointer rather than nesting an interpreter — so a source that was
-// a loft function would need the bytecode to resume a lookup after a callback
-// (QUERIES.md § arc B). Resolving the symbols from Rust needs none of that, and
-// step 0 measured it: no rustc, no loft frame, no re-entrancy.
+// instruction pointer rather than nesting an interpreter — so resolving the
+// symbols directly from Rust avoids loft frames and re-entrancy.
 //
 // **Read-only, and enforced by the connection rather than by convention**: the
 // handle is opened `SQLITE_OPEN_READONLY`, so a write cannot reach the source
-// even by mistake (README failure path 4).
+// even by mistake.
 
 #![cfg(feature = "native-extensions")]
 
@@ -120,7 +118,7 @@ impl SqliteApi {
     /// engine where it named the database, so requiring a second `[c]
     /// optional-libs` entry for the same fact would be a trap. Loading happens
     /// on the first fault rather than at startup, so a program that binds no
-    /// database still maps nothing (@PLN24 arc G's property, kept).
+    /// database maps nothing.
     fn ensure_loaded() {
         if crate::c_libs::resolve("sqlite3_open_v2").is_some() {
             return;
@@ -170,9 +168,8 @@ impl SqliteApi {
 /// Open connections, keyed by the target they were opened for.
 ///
 /// A connection per FAULT would make laziness cost more than the eager load it
-/// replaces, so the handle is opened once and reused — which is also what arc D
-/// needs, since a database pins a snapshot by holding one connection rather than
-/// by stat'ing a file.
+/// replaces, so the handle is opened once and reused — pinning the database
+/// connection across faults rather than stat'ing a file.
 ///
 /// The handle is kept as a `usize` because a raw pointer is neither `Send` nor
 /// `Sync` and this table is process-wide. SQLite's default build is serialized
@@ -219,7 +216,7 @@ impl SqlConn {
     ///
     /// # Errors
     /// When the library is not available, or the database cannot be opened
-    /// read-only — both of which are arc C's *unreachable*, never an absence.
+    /// read-only — both of which report as *unreachable*, never as an absence.
     pub fn open(driver: Driver, target: &str) -> Result<SqlConn, String> {
         let Driver::Sqlite = driver;
         let api = SqliteApi::resolve()?;
@@ -386,16 +383,12 @@ impl SqlConn {
 }
 
 impl SqlConn {
-    /// @PLN129 arc B step 7 — can this schema serve this query? `Ok(())` or the
-    /// reason it cannot.
+    /// Can this schema serve this query? `Ok(())` or the reason it cannot.
     ///
-    /// Two failures, and the second is the one
-    /// [BINDING.md](../../doc/claude/plans/129-lazy-database-stores/BINDING.md)
-    /// calls the main risk surface. A missing column or table is an ERROR and
-    /// announces itself. **A missing index is not**: every lookup silently
-    /// becomes a table scan, every answer stays right, and the feature degrades
-    /// from lazy to catastrophic without one wrong result. A consumer that runs
-    /// green over a table scan will be believed.
+    /// Two failures: a missing column or table is an ERROR and announces itself;
+    /// **a missing index is not** — every lookup silently becomes a table scan,
+    /// every answer stays right, and the feature degrades from lazy to
+    /// catastrophic without one wrong result.
     ///
     /// So the index half is measured rather than inferred: `EXPLAIN QUERY PLAN`
     /// on the derived query says `SEARCH` when an index serves it and `SCAN`

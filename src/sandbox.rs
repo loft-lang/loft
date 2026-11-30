@@ -640,21 +640,16 @@ pub fn admit_capabilities(
                 }
                 continue;
             }
-            // @PLN24 — a `#c` binding is FFI too, and the check above cannot see
-            // it: `reachable_ffi_bridges` and the branch above both key on
-            // `def.native()`, which arc A leaves EMPTY on a `#c` definition on
-            // purpose, so the Rust dispatch path cannot claim one.  Measured
-            // before it was closed: a sandboxed script reaching a `#c` binding
-            // tagged `db#read`, under a profile granting `db#read` and leaving
-            // `native_ffi` at its default false, ran arbitrary code out of a
-            // declared `.so`.
+            // A `#c` binding is FFI too, and the `def.native()` check above does not
+            // cover it: `def.native()` is intentionally left empty on `#c` definitions
+            // so the Rust dispatch path does not claim them.
             //
             // A capability grant says what DATA a script may touch.  It cannot
             // say "and arbitrary machine code may run in this process", which is
-            // exactly the line `native_ffi` draws — so a `#c` binding is gated
-            // there, never by its `#cap` tag.  (An allow-listed library still
-            // admits it, unchanged: that is the host vetting the library as a
-            // unit, the same answer `#native` bridges already get.)
+            // the line `native_ffi` draws — so a `#c` binding (`!def.c_sig.is_empty()`)
+            // is gated on `native_ffi`, never on its `#cap` tag.  (An allow-listed
+            // library still admits it: that is the host vetting the library as a unit,
+            // the same answer `#native` bridges get.)
             if !def.c_sig.is_empty() {
                 if !profile.is_some_and(|p| p.native_ffi) {
                     violations.push(CapViolation::CBinding {

@@ -46,28 +46,13 @@ pub(super) fn is_argument_text_view(expr: &Value, function: &Function, data: &Da
 /// for now — their ownership transfer interacts with `OpFreeRef` emission
 /// and needs a separate design pass.
 pub(super) fn is_value_return_type(tp: &Type) -> bool {
-    // @PLN25: peel `Optional` — a `float?`/`integer?`/… return is the same
-    // value-return shape (native reps it as the sentinel-carrying scalar).
-    // Without the peel a `-> τ?` tail call with pending free-ops fell through
-    // the B5-L3 wrap: the call was emitted as a DISCARDED statement + a
-    // fabricated `return null`, which native materialised as `return 0.0`
-    // — a silent NON-NULL corruption (the routing elevation-kernel bug).
-    // loft#816 — a FLAT pure-value tuple is a value return too.  @PLN135 gave
-    // `-> (float, integer)` Rust's own tuple ABI (no synthetic `__tuple`
-    // record), and that shape reaches here as a bare `Type::Tuple`; unnamed, an
-    // anonymous tail tuple with pending frees fell through to the discard +
-    // fabricated `Return(Null)` path and native answered the ZERO initialiser
-    // (`return (0.0_f64, 0)`) for the whole tuple.  Silent, and on one backend
-    // only — the interpreter read the elements off eval-stack top.
-    //
-    // Recursing per element is what keeps the bound exact.  A NESTED pure-value
-    // tuple qualifies too (loft#817): the wrap emits `Set(__ret_N, <tuple>)` and
-    // then reads the temp back, and both halves are nested-aware —
-    // `emit_tuple_var_pop_put` writes the leaves and `generate_var` delegates to
-    // `emit_tuple_var_push_recursive` to read them.  An element with a lifetime
-    // (text / vector / record) is either rewritten to the boxed `Reference`
-    // shape upstream or belongs to the @P329 tuple-of-text branch, and neither
-    // may be hoisted by a plain `Set` — so those stop the recursion here.
+    // Peel `Optional`: scalar optionals (`float?`, `integer?`, …) use sentinel-carrying
+    // scalar value returns, and flat or nested pure-value tuples (`-> (float, integer)`,
+    // loft#816 / loft#817) use native tuple returns hoisted via `Set(__ret_N, <tuple>)`
+    // (`emit_tuple_var_pop_put` / `emit_tuple_var_push_recursive`).  Elements with a
+    // heap lifetime (text, vector, record) either lower to boxed `Reference` upstream
+    // or take the tuple-of-text return path rather than plain `Set` hoisting, so stop
+    // recursion on them here.
     if let Type::Tuple(elems) = tp.base() {
         return !elems.is_empty() && elems.iter().all(is_value_return_type);
     }
@@ -146,14 +131,10 @@ fn is_null_terminal(expr: &Value, null_nr: u32) -> bool {
     }
 }
 
-/// P236 extension (@PLN85 P4-records): `returned_var` with a NULL-arm terminal
-/// unifying as a WILDCARD against the other arm's var.  The work-ref null-inits
-/// at function entry and a null arm never allocates into it, so
-/// `Return(Var(v))` yields the same null the sentinel did — while the PRESENT
-/// arm's record now rides the var instead of the freed-TOS channel (the
-/// record match/if-arm UAF the poison sweep exposed: the legacy pattern freed
-/// the arm's store, then `Return(Null)` handed the caller the freed store's
-/// bytes off the eval stack — silently stale without LOFT_POISON, null with).
+/// Variant of `returned_var` where a null-arm terminal unifies as a wildcard against
+/// the other arm's variable: the work-ref null-initialises at function entry and a null
+/// arm never allocates into it, so `Return(Var(v))` yields null on the absent path while
+/// carrying the present arm's live record on the other.
 pub(super) fn returned_var_null_unified(expr: &Value, null_nr: u32) -> u16 {
     match expr {
         Value::Var(v) => *v,

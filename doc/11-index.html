@@ -62,13 +62,23 @@
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">21</span>, <span class="st">"Sum of all values: {total}"</span>);</code></pre>
 <h2 id="range-queries">Range Queries</h2>
-<p>Provide a range in the first key position to visit only the matching slice. <code>[83..92, "Two"]</code> means: nr from 83 up to (not including) 92, and key from "Two" down (since the key is sorted descending, "Two" is the start of that descending segment).</p>
+<p>A range query pairs a lower key bound before <code>..</code> (or <code>..=</code>) with an upper key bound after it; either bound may be a primary-key prefix or a composite key:</p>
+<ul>
+<li><code>db.map[83..92, "Two"]</code> starts at <code>nr &gt;= 83</code> and stops before composite <code>(92, "Two")</code>.</li>
+<li><code>db.map[83, "Four"..92]</code> starts at <code>(83, "Four")</code> and stops before <code>nr == 92</code>.</li>
+</ul>
 <pre><code>  sum = <span class="nm">0</span>;
   <span class="kw">for</span> v <span class="kw">in</span> db.map[<span class="nm">83..92</span>, <span class="st">"Two"</span>] {
     sum = sum * <span class="nm">10</span> + v.value;
   }</code></pre>
 <p>Elements matched: (83, Three, 3), (83, Four, 4), (83, Five, 5)</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">345</span>, <span class="st">"Range iteration result: {sum}"</span>);</code></pre>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sum == <span class="nm">345</span>, <span class="st">"Range iteration result: {sum}"</span>);
+  sub_sum = <span class="nm">0</span>;
+  <span class="kw">for</span> v <span class="kw">in</span> db.map[<span class="nm">83</span>, <span class="st">"Four"</span>..<span class="nm">92</span>] {
+    sub_sum = sub_sum * <span class="nm">10</span> + v.value;
+  }</code></pre>
+<p>Starts at (83, Four, 4), visits (83, Five, 5), stops before nr == 92</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sub_sum == <span class="nm">45</span>, <span class="st">"Composite lower bound range: {sub_sum}"</span>);</code></pre>
 <h2 id="loop-helpers-first-and-count">Loop Helpers: #first and #count</h2>
 <p><code>r#first</code> is true for the very first element visited. <code>r#count</code> is a running counter starting at 0. Note: <code>#index</code> is a compile error on index collections — use <code>#count</code> instead.</p>
 <pre><code>  first_nr = <span class="nm">0</span>;
@@ -167,15 +177,22 @@ fn main() {
   }
   assert(total == 21, "Sum of all values: {total}");
   // ## Range Queries
-  // Provide a range in the first key position to visit only the matching slice.
-  // '[83..92, "Two"]' means: nr from 83 up to (not including) 92, and key from "Two" down
-  // (since the key is sorted descending, "Two" is the start of that descending segment).
+  // A range query pairs a lower key bound before '..' (or '..=') with an upper key bound
+  // after it; either bound may be a primary-key prefix or a composite key:
+  // - 'db.map[83..92, "Two"]' starts at 'nr &gt;= 83' and stops before composite '(92, "Two")'.
+  // - 'db.map[83, "Four"..92]' starts at '(83, "Four")' and stops before 'nr == 92'.
   sum = 0;
   for v in db.map[83..92, "Two"] {
     sum = sum * 10 + v.value;
   }
   // Elements matched: (83, Three, 3), (83, Four, 4), (83, Five, 5)
   assert(sum == 345, "Range iteration result: {sum}");
+  sub_sum = 0;
+  for v in db.map[83, "Four"..92] {
+    sub_sum = sub_sum * 10 + v.value;
+  }
+  // Starts at (83, Four, 4), visits (83, Five, 5), stops before nr == 92
+  assert(sub_sum == 45, "Composite lower bound range: {sub_sum}");
   // ## Loop Helpers: #first and #count
   // 'r#first' is true for the very first element visited.
   // 'r#count' is a running counter starting at 0.

@@ -480,7 +480,7 @@ impl Cx<'_> {
             let gi = id(*g);
             let _ = writeln!(
                 out,
-                "static inline void lt_seal_{gi}(loft_cx *cx, lt_{gi} *s) {{ (void) s; {} }}",
+                "static inline void lt_seal_{gi}(loft_cx *cx, lt_{gi} *s) {{ (void) cx; (void) s; {} }}",
                 body.join(" ")
             );
         }

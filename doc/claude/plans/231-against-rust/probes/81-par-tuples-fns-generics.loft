@@ -1,0 +1,220 @@
+// @PLN231 probe — PASSES (Pass 3, W0c)
+// W0c Probe 81 — `par` × heap-bearing tuples, destructured tuple par, `fn` refs, narrow rows, and generic workers
+struct Cfg {
+  scale: integer,
+  tag: text
+}
+
+struct Item {
+  code: integer,
+  label: text
+}
+
+interface Measurable {
+  fn measure(self: const Self) -> integer
+}
+
+fn measure(self: const Item) -> integer {
+  self.code
+}
+
+fn mul2(v: integer) -> integer { v * 2 }
+fn add10(v: integer) -> integer { v + 10 }
+
+fn fmt_num(v: integer) -> text {
+  "#{v}"
+}
+
+fn make_item_fn(v: integer) -> Item {
+  Item { code: v * 11, label: "i{v}" }
+}
+
+fn w_heap_tuples(
+  x: integer,
+  t1: (Cfg, text),
+  t2: ((integer, text), vector<integer>),
+  t3: (fn(integer) -> integer, Cfg)
+) -> text {
+  f = t3.0;
+  vsum = 0;
+  for w in t2.1 { vsum += w; }
+  val = f(x) * t1.0.scale + t2.0.0 + vsum + t3.1.scale;
+  "{t1.1}/{t2.0.1}/{t3.1.tag}:{val}"
+}
+
+fn w_borrow_tup_cfg(x: integer, t: (Cfg, vector<integer>)) -> Cfg {
+  if x >= 0 { t.0 } else { Cfg { scale: 0, tag: "none" } }
+}
+
+fn w_tup_copy_safe(x: integer, t: (Cfg, integer)) -> integer {
+  c = t.0;
+  c.scale += x;
+  c.scale + t.1
+}
+
+fn w_fn_rich(
+  x: integer,
+  ft: fn(integer) -> text,
+  fi: fn(integer) -> Item
+) -> text {
+  it = fi(x);
+  "{ft(x)}:{it.label}={it.code}"
+}
+
+fn w_ret_fn(x: integer, cfg: Cfg, t: (integer, text)) -> fn(integer) -> integer {
+  if (x + cfg.scale + t.0 + len(t.1)) % 2 == 0 {
+    mul2
+  } else {
+    add10
+  }
+}
+
+fn combine_pair(a: integer, b: text, cfg: Cfg, f: fn(integer) -> integer) -> text {
+  "{cfg.tag}:{b}={f(a) + cfg.scale}"
+}
+
+fn pick_pair_item(a: integer, b: integer, pool: vector<Item>) -> Item {
+  pool[a + b]!
+}
+
+fn w_gen_ctx<T: Measurable>(it: T, cfg: Cfg, f: fn(integer) -> integer) -> text {
+  "{cfg.tag}:{f(it.measure()) + cfg.scale}"
+}
+
+fn w_gen_two<T: Measurable, U: Measurable>(it: T, extra: U, bias: integer) -> integer {
+  it.measure() * 10 + extra.measure() + bias
+}
+
+fn run_deferred_ctx<T: Measurable, U: Measurable>(items: vector<T>, cfg: Cfg, extra: U) -> text {
+  out = "";
+  for it in items par(s = w_gen_ctx(it, cfg, add10), 3) {
+    out += "{s}|";
+  }
+  sum2 = 0;
+  for it in items par(n = w_gen_two(it, extra, cfg.scale), 2) {
+    sum2 += n;
+  }
+  "{out}#{sum2}"
+}
+
+fn w_narrow_bias(x: integer, bias: integer) -> integer {
+  x + bias
+}
+
+fn w_narrow_opt(x: integer?, bias: integer) -> text {
+  if x == null { "null" } else { "{x + bias}" }
+}
+
+fn main() {
+  cfg1 = Cfg { scale: 10, tag: "c1" };
+  cfg2 = Cfg { scale: 3, tag: "c2" };
+  xs = [1, 2, 3];
+
+  // 1. Heap-bearing & nested & fn-bearing tuple context args
+  got_ht = "";
+  for x in xs par(
+    s = w_heap_tuples(x, (cfg1, "p"), ((100, "q"), [4, 5]), (mul2, cfg2)),
+    3
+  ) {
+    got_ht += "{s}|";
+  }
+  assert_eq(got_ht, "p/q/c2:132|p/q/c2:152|p/q/c2:172|", "heap + nested + fn tuples");
+
+  // 2. Borrowed struct return out of an inline temporary tuple context arg
+  got_bt = "";
+  for x in [1, 2] par(
+    c = w_borrow_tup_cfg(x, (Cfg { scale: 77, tag: "tmp_tup" }, [1, 2, 3])),
+    2
+  ) {
+    got_bt += "{c.tag}={c.scale};";
+  }
+  assert_eq(got_bt, "tmp_tup=77;tmp_tup=77;", "borrowed Cfg from temporary tuple extra");
+
+  // 2b. Worker-local copy from tuple member does not touch parent `cfg1`
+  got_tc = 0;
+  for x in [1, 2, 3] par(v = w_tup_copy_safe(x, (cfg1, 5)), 2) {
+    got_tc += v;
+  }
+  // (11+5) + (12+5) + (13+5) = 16 + 17 + 18 = 51, while cfg1.scale remains 10
+  assert_eq(got_tc, 51, "tuple copy local mutation result");
+  assert_eq(cfg1.scale, 10, "parent cfg1 untouched");
+
+  // 3. `fn` context args returning `text` and `Item` (`struct`)
+  got_fnr = "";
+  for x in [2, 4] par(s = w_fn_rich(x, fmt_num, make_item_fn), 2) {
+    got_fnr += "{s}|";
+  }
+  assert_eq(got_fnr, "#2:i2=22|#4:i4=44|", "fn extras returning text and struct");
+
+  // 4. Worker returning `fn(integer) -> integer` with `Cfg` and `(integer, text)` context args
+  got_rfn = 0;
+  for x in [1, 2, 3, 4] par(f = w_ret_fn(x, cfg1, (5, "ab")), 2) {
+    got_rfn += f(x);
+  }
+  assert_eq(got_rfn, 2 + 12 + 6 + 14, "worker returning fn with heap+tuple extras");
+
+  // 5. Destructured tuple `par` with `Cfg` + `fn` context args, plus borrowed return from extra pool
+  pairs = [(3, "x"), (5, "y")];
+  got_destr = "";
+  for (a, b) in pairs par(s = combine_pair(a, b, cfg1, mul2), 2) {
+    got_destr += "{s}|";
+  }
+  assert_eq(got_destr, "c1:x=16|c1:y=20|", "destructured tuple par with context args");
+
+  pool = [Item { code: 100, label: "z0" }, Item { code: 200, label: "z1" }, Item { code: 300, label: "z2" }];
+  got_dp = "";
+  for (a, b) in [(0, 2), (1, 0)] par(it = pick_pair_item(a, b, pool), 2) {
+    got_dp += "{it.label}:{it.code},";
+  }
+  assert_eq(got_dp, "z2:300,z1:200,", "destructured par borrowed return from extra pool");
+
+  // 6. Generic worker with context args (direct AND deferred inside generic fn with 2 type vars)
+  items = [Item { code: 4, label: "a" }, Item { code: 7, label: "b" }];
+  got_gen1 = "";
+  for it in items par(s = w_gen_ctx(it, cfg1, fn(y: integer) -> integer { y * 3 }), 2) {
+    got_gen1 += "{s}|";
+  }
+  assert_eq(got_gen1, "c1:22|c1:31|", "direct generic worker + non-capturing lambda");
+
+  got_gen2 = run_deferred_ctx(items, cfg1, Item { code: 5, label: "ex" });
+  // s: c1:(4+10)+10=24 | c1:(7+10)+10=27 |
+  // sum2: (4*10 + 5 + 10) + (7*10 + 5 + 10) = 55 + 85 = 140
+  assert_eq(got_gen2, "c1:24|c1:27|#140", "deferred generic par + parametric context arg");
+
+  // 7. Narrow-stored integer source vectors (`i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i8?`) with context arg
+  vi8: vector<i8> = [-100 as i8, -2 as i8, 50 as i8];
+  vu8: vector<u8> = [0 as u8, 200 as u8, 255 as u8];
+  vi16: vector<i16> = [-30000 as i16, 1234 as i16];
+  vu16: vector<u16> = [50000 as u16, 10 as u16];
+  vi32: vector<i32> = [-100000 as i32, 42 as i32];
+  vu32: vector<u32> = [3000000000 as u32, 7 as u32];
+  vi8q: vector<i8?> = [-5 as i8, null, 12 as i8];
+
+  si8 = 0;
+  for x in vi8 par(r = w_narrow_bias(x, 10), 2) { si8 += r; }
+  assert_eq(si8, (-90) + 8 + 60, "par over vector<i8>");
+
+  su8 = 0;
+  for x in vu8 par(r = w_narrow_bias(x, 1), 2) { su8 += r; }
+  assert_eq(su8, 1 + 201 + 256, "par over vector<u8>");
+
+  si16 = 0;
+  for x in vi16 par(r = w_narrow_bias(x, 100), 2) { si16 += r; }
+  assert_eq(si16, (-29900) + 1334, "par over vector<i16>");
+
+  su16 = 0;
+  for x in vu16 par(r = w_narrow_bias(x, 5), 2) { su16 += r; }
+  assert_eq(su16, 50005 + 15, "par over vector<u16>");
+
+  si32 = 0;
+  for x in vi32 par(r = w_narrow_bias(x, 58), 2) { si32 += r; }
+  assert_eq(si32, (-99942) + 100, "par over vector<i32>");
+
+  su32 = 0;
+  for x in vu32 par(r = w_narrow_bias(x, 3), 2) { su32 += r; }
+  assert_eq(su32, 3000000003 + 10, "par over vector<u32>");
+
+  sq = "";
+  for x in vi8q par(s = w_narrow_opt(x, 10), 2) { sq += "{s},"; }
+  assert_eq(sq, "5,null,22,", "par over vector<i8?>");
+}

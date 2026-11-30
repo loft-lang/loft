@@ -31,8 +31,10 @@ use testlib::*;
 // how you say which library you meant.
 // ## Extending a Library Type
 // You can add new methods to a library type from your own file. Write the
-// `self` parameter type with the `::` separator and the compiler treats the
-// function as a method on that type.
+// `self` parameter type as `libname::Type` (required under `use libname;`, and
+// always unambiguous) or bare `Type` when imported via `use libname::*;` or
+// `use libname::Type;`, and the compiler treats the function as a method on
+// that type.
 fn shifted(self: testlib::Point, dx: float, dy: float) -> testlib::Point {
   testlib::Point {x: self.x + dx, y: self.y + dy }
 }
@@ -77,8 +79,9 @@ fn main() {
   // second answers "`internal_add` is not `pub` in `testlib`".  A library's surface is its
   // `pub` items, by either spelling.  The library's own `pub` functions still use them:
   assert(testlib::add(3, 4) == 7, "the pub surface answers");
-  // Library types work as function parameter types when written with their
-  // full namespace prefix in the function signature.
+  // Library types work as function parameter and return types: write
+  // `libname::Type` under `use libname;`, or bare `Type` when imported via
+  // `use libname::*;` or `use libname::Type;`.
   // A struct with a vector field can be initialised via a struct literal,
   // including elements that are themselves library structs.
   bag2 = testlib::Bag {label: "full", count: 3, items: [
@@ -126,7 +129,7 @@ fn main() {
   // `loft develop --done mylib`.
   //
   // The `loft.toml` manifest carries the whole package declaration — name,
-  // version, dependencies, native crates, build targets. Two of its settings
+  // version, dependencies, C99 shims, build targets. Two of its settings
   // decide how the library above is LOADED:
   //
   //   [package]
@@ -162,7 +165,8 @@ fn main() {
   // **`pub` decides the surface.** Only `pub` definitions come in bare, can be named
   // by an import, or answer to `lib::name`; a library's non-`pub` items are its own.
   //
-  // **Native extensions.** A library can be pure `.loft`, or ship a Rust crate
-  // beside it: declare `[library] native = "..."` in `loft.toml` and loft builds
-  // and links it for you. See doc/claude/PACKAGES.md in the loft repository for the build + binding model.
+  // **Native extensions.** A library can be pure `.loft`, or ship a C99 shim
+  // beside it: declare `[c] shim = "c/mylib.c"` in `loft.toml` and bind its
+  // symbols in `.loft` with `#c` declarations — loft compiles and links the
+  // same C source across native, interpreter, and WebAssembly targets.
 }

@@ -2,19 +2,15 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN119 arc F — dump git state for loft-view to consume.
-//
-// This replaces `tools/viewer/refresh.sh`, which existed for one reason: loft
-// could not call `git`.  It can now, through `lib/git` — a typed library rather
-// than a subprocess primitive — so the viewer's state is produced by the same
-// language the viewer is written in, and `jq` is no longer a build dependency.
+// Dump git branch, commit, changed-file, and diff state via `lib/git` for
+// `loft-view` to consume.
 //
 // Re-run on demand:
 //   make view-refresh           dump state without restarting the server
 //   make view                   dump state + start the server
 //
-// `#cwd` because this is a tool for the repository it is RUN in, not for the
-// directory it happens to live in.
+// `#cwd` runs queries against the repository in the caller's working
+// directory rather than the directory containing `refresh.loft`.
 
 use git::*;
 
@@ -24,18 +20,16 @@ use git::*;
 // point, and which makes a hard-coded path a defect the moment it is run anywhere but
 // the loft repo: it would create `tools/viewer/state/` inside SOMEONE ELSE'S project.
 // A review tool must not write a directory tree into the tree it is reviewing without
-// being told where.  `LOFT_VIEW_STATE` is that instruction; the default keeps loft's
-// own `make view` byte-identical to before.
+// being told where.  `LOFT_VIEW_STATE` is that instruction; the default serves loft's
+// own `make view`.
 fn state_dir() -> text {
     d = env_variable("LOFT_VIEW_STATE") ?? "";
     if d == "" { return "tools/viewer/state"; }
     d
 }
 
-// How many per-file diffs to write.  The bash capped this too; the reason is the
-// same, and it is worth keeping visible rather than tucking into a constant with
-// no story: a branch far from main touches hundreds of files, and the dashboard
-// shows a page of them.
+// Maximum number of per-file diffs written: a branch far from `main` may touch
+// hundreds of files while the dashboard surfaces a bounded page of diffs.
 DIFF_CAP = 100;
 
 // How many commits the activity feed carries.
@@ -172,8 +166,8 @@ fn write_text(path: text, body: text) {
   f.write(body);
 }
 
-// Empty a directory by removing and remaking it, so a file that is no longer
-// reachable does not linger from a previous run and get served as current.
+// Empty a directory by removing and remaking it, so stale files from an earlier
+// refresh do not linger and get served as current.
 fn clear_dir(path: text) {
   delete(path);
   mkdir_all(path);

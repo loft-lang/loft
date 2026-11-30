@@ -1,0 +1,163 @@
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index fdec1ac87e..c67124f5a5 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -18037,6 +18037,25 @@ impl Parser {
+         // answers what it accumulates.  The accumulator IS the fold's first parameter, so the
+         // initial value is converted into it rather than the other way round; unchecked, a
+         // float init folded through an integer function read the float's bits as an integer.
++        let acc_named = if fn_param_types[0].is_unknown() {
++            acc_type.clone()
++        } else {
++            fn_param_types[0].without_deps()
++        };
++        if !matches!(types[0].peel_link(), Type::Vector(_, _))
++            && Self::is_heap_storage(&acc_named)
++            && !matches!(acc_named.base(), Type::Text(_))
++        {
++            diagnostic!(
++                self.lexer,
++                Level::Error,
++                "`reduce` over a {} folds into a scalar or a `text`, not a `{}` — write the loop: \
++                 `acc = <init>; for x in src {{ acc = f(acc, x); }}`",
++                types[0].source_name(&self.data),
++                acc_named.source_name(&self.data)
++            );
++            return acc_named;
++        }
+         let mut init_code = list[1].clone();
+         if !self.reduce_signature_fits(
+             &mut init_code,
+@@ -18269,130 +18288,8 @@ impl Parser {
+ 
+         let loop_body = vec![for_next, break_if_null, fold_step];
+ 
+-        // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
+-        // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.
+-        // For a vector accumulator, `vdb` mints the backing store and immediately clears to
+-        // `null` (`skip_free`), handing sole ownership to `acc_var` (`Deps::none()`): iteration 1
+-        // frees it via `ReArm` when replaced, and an empty source hands it out to the caller.
+-        let mut ops = if let Some((td, ref dst_elems)) = boxed_tuple {
+-            let db_tp = i32::from(self.data.def(td).known_type());
+-            let mut init_ops = vec![
+-                v_set(acc_var, Value::Null),
+-                self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+-            ];
+-            init_ops.extend(self.emit_tuple_set_ops(&Value::Var(acc_var), 0, dst_elems, init_code));
+-            init_ops
+-        } else if let Type::Vector(elm_tp, _) = acc_type.base() {
+-            let vec_def = self.data.vector_def(&mut self.lexer, elm_tp);
+-            let vdb = self.vars.work_vec_db(
+-                &Type::Reference(vec_def, crate::data::Deps::none()),
+-                &mut self.lexer,
+-            );
+-            self.vars.set_skip_free(vdb);
+-            self.vars.mark_inline_ref(vdb);
+-            let db_tp = i32::from(self.data.def(vec_def).known_type());
+-            let vec_kt = i32::from(self.database.vector(
+-                if matches!(elm_tp.base(), Type::Vector(_, _)) {
+-                    u16::MAX
+-                } else {
+-                    let ed = self.data.type_def_nr(elm_tp);
+-                    if ed == u32::MAX {
+-                        u16::MAX
+-                    } else {
+-                        self.data.def(ed).known_type()
+-                    }
+-                },
+-            ));
+-            let mut init_ops = vec![
+-                self.cl("OpDatabase", &[Value::Var(vdb), Value::Int(db_tp)]),
+-                v_set(
+-                    acc_var,
+-                    self.cl(
+-                        "OpGetField",
+-                        &[Value::Var(vdb), Value::Int(0), Value::Int(vec_kt)],
+-                    ),
+-                ),
+-                self.cl(
+-                    "OpSetInt4",
+-                    &[Value::Var(vdb), Value::Int(0), Value::Int(0)],
+-                ),
+-                v_set(vdb, self.cl("OpNullRefSentinel", &[])),
+-            ];
+-            if !matches!(init_code.unspan(), Value::Insert(ls) if ls.len() <= 1) {
+-                let rec_tp = Value::Int(self.append_elem_tp(elm_tp));
+-                let op = if matches!(acc_type, Type::Optional(_)) {
+-                    "OpReplaceVector"
+-                } else {
+-                    "OpAppendVector"
+-                };
+-                init_ops.push(self.cl(op, &[Value::Var(acc_var), init_code, rec_tp]));
+-            }
+-            init_ops
+-        } else if crate::parser::vectors::is_keyed(acc_type.base()) {
+-            let mut init_ops = vec![v_set(acc_var, Value::Null)];
+-            if !matches!(init_code.unspan(), Value::Insert(ls) if ls.len() <= 1)
+-                && let Some(kt) = self.keyed_known_type(&acc_type)
+-            {
+-                init_ops.push(self.cl(
+-                    "OpReplaceKeyed",
+-                    &[init_code, Value::Var(acc_var), Value::Int(i32::from(kt))],
+-                ));
+-            }
+-            init_ops
+-        } else if let Type::Reference(rec_d, _) | Type::Enum(rec_d, true, _) = acc_type.base() {
+-            let db_tp = i32::from(self.data.def(*rec_d).known_type());
+-            if matches!(acc_type, Type::Optional(_)) {
+-                let init_tmp = self.create_unique("reduce_init", &acc_type);
+-                self.vars.defined(init_tmp);
+-                if !self.call_gives_away_its_store(&init_code) {
+-                    self.vars.set_skip_free(init_tmp);
+-                }
+-                let copy_tp = db_tp | i32::from(crate::keys::COPY_FRESH_DEST);
+-                let is_null = self.cl("OpRefIsNull", &[Value::Var(init_tmp)]);
+-                let copy_branch = v_block(
+-                    vec![
+-                        self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+-                        self.cl(
+-                            "OpCopyRecord",
+-                            &[
+-                                Value::Var(init_tmp),
+-                                Value::Var(acc_var),
+-                                Value::Int(copy_tp),
+-                            ],
+-                        ),
+-                    ],
+-                    Type::Void,
+-                    "reduce init copy",
+-                );
+-                vec![
+-                    v_set(acc_var, Value::Null),
+-                    v_set(init_tmp, init_code),
+-                    v_if(is_null, Value::Null, copy_branch),
+-                ]
+-            } else {
+-                #[cfg(not(feature = "wasm"))]
+-                let free_source_bit: i32 = if matches!(init_code.unspan(), Value::Call(_, _))
+-                    && self.call_gives_away_its_store(&init_code)
+-                {
+-                    i32::from(crate::keys::COPY_FREE_SOURCE)
+-                } else {
+-                    0
+-                };
+-                #[cfg(feature = "wasm")]
+-                let free_source_bit: i32 = 0;
+-                let copy_tp = db_tp | free_source_bit | i32::from(crate::keys::COPY_FRESH_DEST);
+-                vec![
+-                    v_set(acc_var, Value::Null),
+-                    self.cl("OpDatabase", &[Value::Var(acc_var), Value::Int(db_tp)]),
+-                    self.cl(
+-                        "OpCopyRecord",
+-                        &[init_code, Value::Var(acc_var), Value::Int(copy_tp)],
+-                    ),
+-                ]
+-            }
+-        } else {
+-            vec![v_set(acc_var, init_code)]
+-        };
++        let _ = (boxed_tuple, acc_store_tp);
++        let mut ops = vec![v_set(acc_var, init_code)];
+         if let Some(fv) = fn_ref_var {
+             ops.push(v_set(fv, list[2].clone()));
+         }

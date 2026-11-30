@@ -9,6 +9,21 @@
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
     "note": "Re-ran scripts/close-shipped-plans.sh --range v2026.11.0..HEAD --dry-run at dba016d19e: directives found for loft-lang/plans #219 and #232; both already closed with status:finished."
   },
+  "M-doc-review": {
+    "at": "2026-11-29 19:58",
+    "commit": "5a1cfc86333e20da5f0e0723cedd9c7e3dee8315",
+    "note": "Brought doc/claude/WINDOWS.md (0 findings, 84 lines, dated probes/closed gaps moved to WINDOWS-history.md) and PACKAGES.md (single H1) under DOC_CONTRACT.md in code-free commit faaaa271d6; baseline 3514 -> 2471 after 216-file comment cleanup 5d85223b25"
+  },
+  "M-doc-validation": {
+    "at": "2026-11-29 21:02",
+    "commit": "9b4efb67fffef537f471354b07fc14f5c9a24e36",
+    "note": "Pre-tag pass at 9b4efb67ff: 67/67 libraries current on origin/main (0 to re-read), 40/40 reference chapters current, 13/13 skills current, 264/264 user-doc sections cleared, gendoc refreshed across cached packages, features-check clean."
+  },
+  "M-doc-validation-mid": {
+    "at": "2026-11-29 21:02",
+    "commit": "9b4efb67fffef537f471354b07fc14f5c9a24e36",
+    "note": "Libraries: 67/67 reviewed (0 never reviewed, 0 undocumented across 1839 published pub items), new gpu getting-started guide and 10 @TAG worked examples merged across core#67, net#40, game#45, world#64, graphics#130; User docs: 264/264 doc_review.py sections cleared; Features: all 24 moved @F entries verified on both backends, features-check clean."
+  },
   "M-docs-review": {
     "at": "2026-11-29 11:51",
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
@@ -43,6 +58,11 @@
     "at": "2026-11-14 18:09",
     "commit": "d242b2a4937d4faa21567f91f2c8ab54321ec35a",
     "note": "make bug-review at d242b2a49 over 766 bug issues (#1195-#2485, 5 open): ownership/free is the one RISING class (19.8% of the newest band, +2.2pp over its peak); null/sentinel is back to 19.3% but under its peak. The generalization for the rising class is the one in flight: the IR store records and their static checker (STORE_RECORDS.md), which every lifetime fix now extends (CAUGHT with the cure off)."
+  },
+  "M-ndb": {
+    "at": "2026-11-29 21:13",
+    "commit": "692325093cf8d40f9952b2a045964283b575ea11",
+    "note": "C --native-debug (-O0 -g, #line via emit_program_with_source_lines) verified at 692325093c (cc 15.3.0, stock gdb 17.2, no plugin): cached and --out --native-debug binaries carry all 7 .debug_* sections while plain --native (-O1) and --out ship (-O3) strip line tables and do not collide in .loft/cache/; objdump --dwarf=decodedline resolves .loft files and lines directly; gdb 'break helper.loft:2' / 'break ndb_fact.loft:2', 'list', 'next', 'bt', and 'info args'/'info locals' step .loft lines across single-file and multi-file packages; loft debug --native --rpc hits conditional breakpoints, evaluates expressions, and steps cleanly. lldb not installed on this host."
   },
   "M-ops-census": {
     "at": "2026-11-14 18:09",

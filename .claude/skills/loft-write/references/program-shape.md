@@ -52,7 +52,7 @@ for v in collection {
     v#count    // iterations completed so far (all types)
     v#first    // true for first element (all types)
     v#next     // byte offset after current char (text only)
-    v#remove   // remove current element (filtered loops only)
+    v#remove   // remove current element (plain or filtered loops)
 }
 ```
 

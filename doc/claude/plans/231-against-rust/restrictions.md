@@ -169,23 +169,23 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion
   `&T`/`&Self` defects filed as
   [`@GH2701`](https://github.com/loft-lang/loft/issues/2701)–[`@GH2703`](https://github.com/loft-lang/loft/issues/2703)).
-  An interface value (`x: Named`) is a struct of
-  fn-refs the compiler fills from the concrete type.  That is a real feature, M or larger, and
-  it needs a decision (the owner's call).
+  An interface value (`x: Named`) would require a runtime vtable or fat-pointer object holding an
+  unknown record layout.  `@C175` declines runtime vtable / FFI-like interface structures while
+  keeping compile-time generic and interface generalisations open wherever they lower onto loft's
+  existing concrete store and value layouts.
 
-### R4 — metaprogramming
+### R4 — syntax and AST macros (metaprogramming)
 
-- **Cause.** None recorded.  There is no macro, `derive` or compile-time code facility, and no
-  `@C` entry says why.  SUBJECTS.md would show such a gap as `— none recorded`.
-- **Is it one?**  Yes.  Rust uses `derive` for printing, comparing and serialising.  loft covers
-  those without it: `"{x}"` and `:j` print any struct, `==` is structural for every type (@C134),
-  and JSON reads into a struct by its fields.  So most of what `derive` is used for is built in.
-  What remains is code generation: repetitive declarations, domain-specific syntax.
-- **What we could do.** First write the decision down, whichever way it goes.  The options in
-  order of cost: no macros, with the reason recorded; compile-time functions (there is no `const fn`, probe 17;
-  what exists is a literal-bodied function treated as a constant, `@FR-R-Const`, and field
-  defaults folded at compile time); a hygienic macro system, which is H and would add a second
-  language to learn.
+- **Cause.** Recorded as `@C174`: loft declines `macro_rules!`, procedural macros and `#[derive]`.
+- **Is it one?**  For macros specifically, yes; for metaprogramming broadly, loft already provides
+  schema and value reflection (`type_of`, `type_named`, `field_value` in `07_reflect.loft`, `@F107`),
+  compile-time field unrolling (`for f in x#fields`, `@F111`), typed `"{…}"` builders (`lit` +
+  `hole_<kind>`, `@PLN124`), `"{x}"`/`:j` formatting, structural `==` (`@C134`), JSON schema parsing,
+  and store layout upgrades.
+- **What we could do.** Syntax/AST macros stay out (`@C174`).  Compile-time capabilities over
+  loft's existing structures — such as specialising `type_of`, `field_value`, `#fields` and `:j`
+  inside monomorphised `<T>` generics (`@FR-G-Mono`), or widening compile-time constant folding
+  (`@FR-R-Const`) — stay open to grow when a real consumer needs them.
 
 ### R5 — `map`, `filter` and `reduce` take only a vector
 
@@ -225,17 +225,21 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   in a comprehension, and the code produced stays what it is today, rewrites included.
   Laziness is not part of it: the rules give a vector result, which is also what a Rust user's
   `.collect()` gives.
-- **And an optimisation, not a restriction:** fusing `map(filter(…))` into one loop is a
-  rewrite the layer could admit wherever the difference cannot be observed — where both lambdas
-  are pure — as the other `R-` rules carry their admission conditions.  It is not part of the
-  lift, and it is DEFERRED: the chain is 4–5× the fused comprehension on C (README § The
-  natural form owes its speed, probes 59–60), but goal F owes speed only to a natural spelling,
-  and in loft the natural one is the comprehension — written about 56 times across the
-  libraries and consumers, `map`/`filter` never (the owner's ruling).
-- **Verdict.**  Liftable, and the rules already say how.  **Shipped on `main`** via
-  [loft#2658](https://github.com/loft-lang/loft/issues/2658) (#2666, closing **D-iter-18** in
-  `formal/iteration.md` and leaving **D-iter-19** for collection-accumulator `reduce` over a
-  non-vector source, tracked in W2c; `VS_RUST.md` row 5 update tracked in W1a).
+- **Lazy `map`/`filter` and friends vs a bespoke fusion pass (`W3e`):** fusing eager
+  `map(filter(…))` into one loop via a dedicated `R-` rewrite pass (gated on pure lambdas) was
+  deferred because `map(filter(…))` is 4–5× the fused comprehension on C (README § The natural form
+  owes its speed, probes 59–60) and comprehensions are the corpus's natural spelling.  However,
+  making `map`, `filter`, and companion adapters (`take`, `skip`, `enumerate`, `zip`) **lazy**
+  would eliminate intermediate vector allocations and give single-pass `filter` → `map` →
+  `reduce` / `for` / collect execution automatically, without a special-case fusion pass.  `W3e`
+  inspects whether a lazy carrier (`iterator<T>` coroutine vs compile-time pull pipeline) meets the
+  `8–12 ms` comprehension baseline on C and `--interpret` while respecting `@C116` / `(L-Escape)`
+  closure lifetimes, source borrow `deps`, and `(I-Map)` / `(I-Filter)` destination semantics.
+- **Verdict.**  Source restriction lifted (**shipped** via
+  [loft#2658](https://github.com/loft-lang/loft/issues/2658) / #2666 closing **D-iter-18**, and
+  [`@GH2712`](https://github.com/loft-lang/loft/issues/2712) closing **D-iter-19**;
+  `formal/iteration.md` is `OPEN: 0`); lazy `map`/`filter` and friends open for inspection under
+  `W3e`.
 
 ### R6 — closure limits
 

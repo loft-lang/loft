@@ -58,14 +58,17 @@ filesystem).
 | Function | Description |
 |----------|-------------|
 | `file(path: text) -> File` | Opens the file at `path` and returns a `File` handle. |
+| `path_inside(root: text, path: text) -> text?` | Returns where `path` lies under `root`, or `null` when `path` is absolute, names a drive, or steps above `root` (`@FR-Path-Inside`). |
 
 **A relative path resolves against the program's own directory** (#255 / @PLN9),
 so `../data.txt` names the file above the script — the same file its absolute
 form names, and it answers the same either way. There is no path-shape filter:
 `..` is resolved, not inspected.
 
-If a program must not reach outside a directory, check that yourself before the
-call; the stdlib does not, and did not meaningfully do so before.
+When confining an untrusted path under a directory (a request path, an archive
+entry, or a user-supplied filename), validate and resolve it with
+`path_inside(root, path) -> text?` before calling `file()`, `read_bytes()`, or
+`delete()`, and treat `null` as a refusal.
 
 ### Reading Text Files
 
@@ -187,11 +190,12 @@ Mutating filesystem operations return a `FileResult` enum:
 | `FileResult.NotFound` | Path does not exist. |
 | `FileResult.PermissionDenied` | OS permission denied. |
 | `FileResult.IsDirectory` | A file operation targeted a directory (e.g. `delete()` on a directory). |
-| `FileResult.Other` | Any other OS error. |
+| `FileResult.NotEmpty` | `rmdir()` targeted a directory that still holds entries. |
+| `FileResult.Other` | Any other OS error, or a refused path (`@FR-Path-Refuse`). |
 
 Every variant is actually produced: `--native` and `--interpret` classify from the OS
-error; the wasm host reports only `Ok` / `Other`, and `NotFound` still comes from the
-loft-level existence check.
+error; on the wasm host `fs_ops` checks existence after `@FR-Path-Refuse` path
+validation, returning `Other` on refused paths and `NotFound` when the path is absent.
 
 | Function | Description |
 |----------|-------------|
@@ -224,6 +228,9 @@ records the layout they were written under.  `store_persist_copy` writes one and
 |----------|-------------|
 | `store_persist_copy(r: reference, path: text) -> boolean` | Writes an image of `r` and leaves the live collection where it is — nothing moves, so every reference stays valid, and writes after the call do not reach the file.  The image is REBUILT, each record in its collection's own order (key order for a `trie`), which is what makes a paged prefix query cheap: 4.9 requests / 0.32 MB against 19.9 / 1.28 MB for the store's bytes as they stood, on a 74,692-word vocabulary.  Sized to its content.  A `reference<T>` to a record in the same collection names the same record in the image; one into another store cannot be carried, and the call answers `false`, as it does on an I/O error. @PLN134 |
 | `store_load(r: reference, path: text) -> boolean` | Copies the image at `path` into the empty collection `r`; works on every backend, wasm included.  A file whose `.dschema` records an older layout is converted in memory — every added field takes its default, which may read the record through `$` — and the file is left as it is.  Returns `false` on a missing, truncated or wrong-format file and on a change the conversion cannot carry (the reason on stderr). |
+| `store_load_untrusted(r: reference, path: text) -> boolean` | Validated counterpart of `store_load` for local files from untrusted sources: checks block structure and internal record bounds (matching `store_verify`) before adopting the image into `r`. |
+| `store_load_url(r: reference, url: text, sha256: text, schema_sha256: text = "") -> boolean` | Fetches a whole store image over `http(s)://` or `file://`, verifies its SHA-256 against `sha256` (and `.dschema` against `schema_sha256` when given) before loading into `r`; returns `false` on any fetch, hash, or layout failure. |
+| `store_load_url_trusted(r: reference, url: text) -> boolean` | Loads a whole store image over `http(s)://` or `file://` from a trusted origin without a SHA-256 pin, still validating structure and `.dschema` layout. |
 | `Release` | A release number, `major.minor.patch`, ordered by number (`10.0` after `9.0`); `Release { major: 2, minor: 1 }` builds one, and `v < "2.0"` compares against the release a text spells.  What a program's `fn upgrade(from: Release, old: O, item: T)` is told the stored data came from — DATABASE.md § A store that skipped releases. |
 
 <!-- from tests/reference/store-images.loft -->
@@ -300,22 +307,25 @@ does not cover methods yet.
 
 | Function | Description |
 |----------|-------------|
-| `png(self: File) -> Image` | Decodes a PNG file and returns an `Image`. Returns null unless the file exists and is readable (`Format.TextFile`, which is loft's classification for any ordinary file — a PNG included). |
+| `png(self: File, max_pixels: integer = 67108864) -> Image?` | Decodes a PNG file (refusing images over `max_pixels`) and returns an `Image?`. Returns `null` when the file is missing, unreadable, malformed, or larger than `max_pixels` (`Format.TextFile` is loft's classification for any ordinary file — a PNG included). | <!-- doc-lint: ok -->
+| `save_png(self: const Image, path: text) -> boolean` | Encodes `self` as a PNG file at `path`; returns `true` on success. |
 
 **`Image`** struct fields: `name: text`, `width: integer`, `height: integer`, `data: vector<Pixel>`.
 
-**`Pixel`** struct fields: `r: integer`, `g: integer`, `b: integer` (each 0–255).
+**`Pixel`** struct fields: `const r: integer`, `const g: integer`, `const b: integer`, `const a: integer = 255` (each `limit(0, 255)`).
 
 | Function | Description |
 |----------|-------------|
 | `value(self: Pixel) -> integer` | Returns the pixel colour as a packed 24-bit integer (`0xRRGGBB`). Use for fast colour comparison or storage. |
+| `rgba(self: Pixel) -> i64` | Returns the pixel colour and alpha packed as `0xRRGGBBAA`. |
+| `opaque(self: Pixel, cutoff: integer = 128) -> boolean` | Returns `true` when `self.a >= cutoff`. |
 
 **Example — read a PNG's dimensions:**
 <!-- from library:imaging -->
 ```loft
 use imaging;
 fn main() {
-  img = file("assets/map.png").png();
+  img = file("assets/map.png").png() ?? return;
   println("{img.width}x{img.height}");
 }
 ```

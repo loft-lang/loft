@@ -78,12 +78,9 @@ fn scenario_linked_centre_first() -> audience_crystal::CellSnap {
 }
 
 fn scenario_bridge() -> audience_crystal::CellSnap {
-  // 2 cells with a 1-cell gap.  Both are centers (not adjacent).
-  // Today their mains extend toward each other through the empty
-  // (1,0) but do NOT meet — the bridge logic per plan-36 §
-  // "Two filled hexes with exactly one empty hex between them"
-  // isn't implemented yet.  This golden captures the current
-  // (no-bridge) state; refresh when bridge logic ships.
+  // 2 cells with a 1-cell gap.  Both are centers (not adjacent): their
+  // mains extend toward each other through the empty (1,0) without bridging.
+  // Captures the unbridged golden output.
   audience_crystal::CellSnap{xs: [0, 2], ys: [0, 0], colors: [3, 7]}
 }
 

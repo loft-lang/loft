@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 
-//! @PLAN28 Design A — JSON codec for the database **schema** (`Stores.types`
-//! + `Stores.names`).
+//! JSON codec for the database **schema** (`Stores.types` + `Stores.names`).
 //!
 //! The startup cache stores the parsed `Data` AND the database schema it
 //! produced, then restores both verbatim — instead of recomputing the schema

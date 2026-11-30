@@ -1,10 +1,10 @@
 // @I116 — Library placement — in-process, a worker, or another machine
 
-//! The Unix transport for @PLN119 placement: the shared mapping, the
+//! The Unix transport for library placement: the shared mapping, the
 //! spin-then-sleep handshake, the frame codec, and the two ends of a call.
 //!
 //! See the parent module for why the handshake spins before it sleeps and what
-//! arc A does and does not carry across the boundary.
+//! crosses inline versus through the call arenas.
 
 use super::arena::Arena;
 use std::io;
@@ -29,8 +29,9 @@ const MAGIC: u32 = 0x4C4F_4657;
 /// this catches.
 const PROTOCOL: u32 = 2;
 
-/// Total mapping size. Arc A's frames are scalars and text, so this is
-/// generous; arc B sizes it from the argument graph instead.
+/// Total mapping size for the inline request/response frame buffer (scalars,
+/// small text, and arena record coordinates; compound graphs and oversized
+/// texts live in the separate growable [`Arena`] mappings).
 const WIRE_BYTES: usize = 1 << 20;
 
 // Header offsets. The two sequence words sit on separate 64-byte lines: they
@@ -65,8 +66,8 @@ const LIVENESS_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// A request kind, the first word of every request frame.
 const REQ_CALL: u32 = 0;
 const REQ_SHUTDOWN: u32 = 1;
-/// Ask the worker how IT lays out a named function's compound types (@PLN119
-/// arc B's layout gate). Answered once per function at install, never on a call.
+/// Ask the worker how IT lays out a named function's compound types (the
+/// placement layout gate). Answered once per function at install, never on a call.
 const REQ_LAYOUT: u32 = 2;
 
 /// Response status, the first word of every response frame.
@@ -172,10 +173,9 @@ impl Fault {
 
 /// The shared mapping both processes address the call through.
 ///
-/// Not a [`crate::store::Store`]: arc A carries scalars, so it needs a frame
-/// buffer rather than a heap. Arc B replaces the payload region with a real
-/// mmap-backed store so a value graph can be built in place, which is why the
-/// header already reserves the epoch and store-base words.
+/// Not a [`crate::store::Store`]: the wire carries the handshake header and the
+/// inline scalar/tag frame buffer, while compound record graphs live in the
+/// companion [`Arena`] stores (`*.arg` and `*.ret`).
 pub struct Wire {
     base: *mut u8,
     /// Kept so the file outlives the mapping and unlinking is the owner's call.
@@ -291,12 +291,9 @@ impl Wire {
             .store(v, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// The caller's store-numbering base, handed to the worker at attach so a
-    /// `DbRef` it mints can be translated into the caller's numbering.
-    ///
-    /// Arc A never sends a reference, so nothing reads this yet. It is written
-    /// at handshake anyway because the alternative — adding it when arc B needs
-    /// it — is a protocol change that would silently mismatch a running worker.
+    /// The worker's store-numbering base, recorded in the wire header during the
+    /// attach handshake so store-number-sensitive diagnostics and translations
+    /// agree on the protocol layout without a version bump.
     pub fn set_store_base(&self, base: u32) {
         self.put_u32(OFF_STORE_BASE, base);
     }
@@ -655,13 +652,13 @@ impl Frame {
 /// library keep state exactly as an in-process one does.
 pub struct Worker {
     /// How the frame and the arenas reach the other side — the ONE thing that
-    /// differs between `process` and `remote` (@PLN119 arc E).
+    /// differs between `process` and `remote`.
     ///
     /// Everything else about a crossing — the marshal, the layout gate, the
     /// delivery three-way, the `const` skip, the fault handling — is a property
     /// of the BOUNDARY rather than of the wire, and is shared verbatim.
     link: Link,
-    /// The call arena, one store per direction (@PLN119 arc B).
+    /// The call arena, one store per direction.
     ///
     /// `arg` is written by the caller and `ret` by the worker — one writer each,
     /// because a `Store` caches its free list on the Rust side and two
@@ -812,7 +809,7 @@ impl Worker {
         }
     }
 
-    /// @PLN119 arc E — reach a library that is already running somewhere else.
+    /// Reach a library server that is already running at `address`.
     ///
     /// Nothing is spawned and nothing is owned: the server is started by whoever
     /// deploys it, and this side only connects. That asymmetry with
@@ -868,8 +865,7 @@ impl Worker {
         }
     }
 
-    /// The store-numbering base the worker reported — arc B translates against
-    /// it. Present here so attaching does not change when arc B lands.
+    /// The store-numbering base the worker reported in the wire header at attach.
     ///
     /// Zero for a remote placement, which shares no store numbering at all.
     #[must_use]
@@ -1063,7 +1059,7 @@ impl Worker {
             .ok_or_else(|| Fault::from(format!("malformed response frame from '{}'", self.name)))
     }
 
-    /// @PLN119 arc E — the socket crossing.
+    /// Perform one request/response exchange over the remote TCP socket.
     ///
     /// The arg arena travels WITH the request and comes back WITH the answer,
     /// and both directions are load-bearing: loft passes a compound by
@@ -1463,8 +1459,8 @@ fn run_bound(
         crate::keys::DbRef::NULL
     };
 
-    // A fault inside the library is the caller's error, not the worker's death
-    // — arc D extends this to a worker that dies outright.
+    // A fault or panic inside the library becomes a caller runtime error rather
+    // than terminating the worker process.
     let out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         program.call_into(&func, &args, retbuf)
     })) {
@@ -1515,11 +1511,10 @@ fn run_bound(
     // process IS that caller, and nothing else will ever free it.
     //
     // Only when the answer is genuinely OWNED, which is the analysis's verdict
-    // and not a second opinion derived here (@PLN119 arc C). A `View` return
-    // borrows storage the callee did not create, and freeing that would pull the
-    // ground out from under the library's own state — but a `View` return is
-    // refused at marking, so reaching this with one means the two sides of the
-    // decision have drifted apart.
+    // and not a second opinion derived here. A `View` return borrows storage the
+    // callee did not create, and freeing that would pull the ground out from
+    // under the library's own state — `View` returns are refused at marking so
+    // they stay in-process.
     let (tp, _) = program.layout_of(&ret_ty);
     let landed = super::arena::alloc_value(program.stores(), ret_nr, tp);
     super::arena::copy_value(program.stores(), &landed, &answer, tp);
@@ -1531,8 +1526,8 @@ fn run_bound(
 
 // ── remote server ───────────────────────────────────────────────────────────
 
-/// @PLN119 arc E — serve one library's calls over a socket, so a consumer can
-/// place it on another machine.
+/// Serve one library's calls over a TCP socket so consumers can place it on
+/// another machine.
 ///
 /// Entered from `loft --lib-server <addr> <pkg_dir> --default <stdlib>`, the
 /// symmetric twin of `--lib-worker`. Never returns.
@@ -1595,9 +1590,8 @@ pub fn serve_remote(address: &str, pkg_dir: &Path, stdlib_dir: &Path) -> ! {
         .map_or_else(|_| address.to_string(), |a| a.to_string());
     println!("loft: serving {} on {served}", pkg_dir.display());
 
-    // One caller at a time, which is not a limitation this transport invents:
-    // the local wire has a single request slot for the same reason, and a placed
-    // library's calls serialise either way.
+    // Serve one caller connection at a time, matching the single request slot on
+    // the local wire so placed library calls serialise identically across transports.
     loop {
         let Ok(stream) = crate::net_profile::time("placement/accept", None, || {
             listener.accept().map(|(s, _)| s)

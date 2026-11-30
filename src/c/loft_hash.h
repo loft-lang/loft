@@ -49,7 +49,7 @@ static void loft_h_set_header(loft_cx *cx, loft_store_t *s, uint32_t claim, uint
 }
 
 /* The floor of log2 `v` (0 for 0 and 1): every table header decode asks it. */
-static uint32_t loft_ilog2(loft_cx *cx, uint32_t v) {
+LOFT_HOT_INLINE uint32_t loft_ilog2(loft_cx *cx, uint32_t v) {
 #if defined(__GNUC__) || defined(__clang__)
     return v ? 31u - (uint32_t) __builtin_clz(v) : 0;
 #else
@@ -65,10 +65,10 @@ static uint64_t loft_next_pow2(loft_cx *cx, uint64_t v) {
     return p;
 }
 
-static int loft_is_pow2(loft_cx *cx, uint32_t v) { return v != 0 && (v & (v - 1)) == 0; }
+LOFT_HOT_INLINE int loft_is_pow2(loft_cx *cx, uint32_t v) { return v != 0 && (v & (v - 1)) == 0; }
 
 /* Store::record_words: a claimed record's size in words. */
-static uint32_t loft_rec_words(loft_cx *cx, const loft_store_t *s, uint32_t rec) {
+LOFT_HOT_INLINE uint32_t loft_rec_words(loft_cx *cx, const loft_store_t *s, uint32_t rec) {
     int32_t w = loft_st_i32(cx, s, rec, 0);
     return w > 0 ? (uint32_t) w : 0;
 }
@@ -264,7 +264,7 @@ static uint32_t loft_h_inline_words(loft_cx *cx, uint32_t count, uint32_t stride
     return LOFT_H_RESERVED + count * (8 + stride) / 8;
 }
 
-static uint32_t loft_h_ent0(loft_cx *cx, uint32_t count) { return LOFT_H_BUCKET0 + count * 8; }
+LOFT_HOT_INLINE uint32_t loft_h_ent0(loft_cx *cx, uint32_t count) { return LOFT_H_BUCKET0 + count * 8; }
 
 LOFT_HOT_INLINE void loft_h_put_slot(loft_cx *cx, loft_store_t *s, uint32_t claim, uint32_t sb, uint32_t at, uint32_t index, uint32_t tag) {
     loft_set_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb, index);
@@ -281,14 +281,14 @@ static uint32_t loft_h_stride_for(loft_cx *cx, uint32_t size) {
     return (size + 7) / 8 * 8;
 }
 
-static uint32_t loft_h_home(loft_cx *cx, uint64_t digest, uint32_t count) {
+LOFT_HOT_INLINE uint32_t loft_h_home(loft_cx *cx, uint64_t digest, uint32_t count) {
     if (count == 0) return 0;
     if (loft_is_pow2(cx, count)) return (uint32_t) (digest & (uint64_t) (count - 1));
     return (uint32_t) (digest % count);
 }
 
 /* `@FR-Col-Bucket`: a table is full at half load. */
-static int loft_h_is_full(loft_cx *cx, uint32_t length, uint32_t elms) { return (uint64_t) length * 2 >= elms; }
+LOFT_HOT_INLINE int loft_h_is_full(loft_cx *cx, uint32_t length, uint32_t elms) { return (uint64_t) length * 2 >= elms; }
 
 static uint64_t loft_h_words_for(loft_cx *cx, uint64_t count) { return count + LOFT_H_RESERVED + 1; }
 
@@ -296,7 +296,7 @@ static uint64_t loft_h_room_for_buckets(loft_cx *cx, uint64_t elms, uint32_t sb)
     return LOFT_H_RESERVED + loft_next_pow2(cx, elms < 2 ? 2 : elms) * sb / 8;
 }
 
-static uint64_t loft_h_read_seed(loft_cx *cx, loft_store_t *s, uint32_t claim) {
+LOFT_HOT_INLINE uint64_t loft_h_read_seed(loft_cx *cx, loft_store_t *s, uint32_t claim) {
     return (uint64_t) loft_u32(cx, s, claim, LOFT_H_SEED_FLD) | (uint64_t) loft_u32(cx, s, claim, LOFT_H_SEED_FLD + 4) << 32;
 }
 
@@ -607,8 +607,8 @@ static uint32_t loft_h_inline_slot_for(loft_cx *cx, loft_ref c, uint32_t claim, 
 }
 
 /* hash::inline_file: bucket `at` takes the next insertion number; its entry's place answered. */
-static loft_ref loft_h_inline_file(loft_cx *cx, loft_store_t *s, uint16_t store_nr, uint32_t claim, uint32_t at, uint32_t tag,
-                                   int zero) {
+LOFT_HOT_INLINE loft_ref loft_h_inline_file(loft_cx *cx, loft_store_t *s, uint16_t store_nr, uint32_t claim, uint32_t at, uint32_t tag,
+                                            int zero) {
     loft_hhdr h = loft_h_hdr(cx, s, claim);
     uint32_t seq = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
     if (seq < 1) seq = 1;
@@ -911,7 +911,7 @@ LOFT_HOT_INLINE loft_ref LOFT_H_TYPED(loft_h_find_ints)(loft_cx *cx, loft_ref c,
             if (e.rec != 0) {
                 int same = 1;
                 for (int k = 0; k < n && same; k++) {
-                    int64_t have;
+                    loft_word have;
                     memcpy(&have, loft_at(cx, s, e.rec, e.pos + keys[k].pos), 8);
                     same = have == ks[k];
                 }
@@ -930,49 +930,78 @@ LOFT_HOT_INLINE loft_ref LOFT_H_TYPED(loft_h_find_ints)(loft_cx *cx, loft_ref c,
  * an element that owns no heap.  The null reference, with nothing changed, where the table
  * cannot be walked this way: no table yet, a table that borrows its entries, no empty bucket,
  * a locked store (the general insert's refusal to make). */
-static loft_ref loft_h_entry_ints(loft_cx *cx, loft_ref c, const loft_key *keys, int n, const int64_t *ks) {
+LOFT_HOT_INLINE loft_ref loft_h_entry_ints(loft_cx *cx, loft_ref c, const loft_key *keys, int n, const int64_t *ks) {
     loft_store_t *s = loft_store_of(cx, c);
     uint32_t claim = loft_collection_rec(cx, s, c.rec, c.pos);
     if (claim == 0 || loft_rec_words(cx, s, claim) <= LOFT_H_RESERVED) return loft_ref_null(cx);
-    loft_hents ents = loft_h_entries(cx, s, claim, c.store_nr);
-    if (ents.stride == 0) return loft_ref_null(cx);
-    uint32_t count = loft_h_hdr(cx, s, claim).count, sb = loft_h_slot_bytes(cx, s, claim);
+    loft_hhdr hd = loft_h_hdr(cx, s, claim);
+    if (hd.stride == 0) return loft_ref_null(cx);
+    uint32_t count = hd.count, sb = hd.sb;
     uint64_t hv = loft_digest_ints(cx, loft_h_read_seed(cx, s, claim), ks, n);
     uint32_t tag = (uint32_t) hv, at = loft_h_home(cx, hv, count), bucket = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t slot = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb);
-        if (slot == 0) {
-            bucket = LOFT_H_BUCKET0 + at * sb;
-            break;
-        }
-        if (!(ents.inl && slot == LOFT_H_TOMB) && !loft_h_tag_differs(cx, s, claim, sb, at, tag)) {
-            loft_ref e = {0};
-            e.store_nr = c.store_nr;
-            loft_h_at_bucket(cx, &ents, s, slot, at, &e.rec, &e.pos);
-            int same = e.rec != 0;
+    if (hd.inl && loft_is_pow2(cx, count)) {
+        const uint8_t *b = loft_at(cx, s, claim, LOFT_H_BUCKET0);
+        const uint8_t *eb = loft_at(cx, s, claim, loft_h_ent0(cx, count));
+        uint32_t mask = count - 1;
+        for (uint32_t i = 0; i < count; i++, at = (at + 1) & mask) {
+            uint32_t slot, t;
+            memcpy(&slot, b + (size_t) at * 8, 4);
+            if (slot == 0) {
+                bucket = LOFT_H_BUCKET0 + at * 8;
+                break;
+            }
+            if (slot == LOFT_H_TOMB) continue;
+            memcpy(&t, b + (size_t) at * 8 + 4, 4);
+            if (t != tag) continue;
+            const uint8_t *ep = eb + (size_t) at * hd.stride;
+            int same = 1;
             for (int k = 0; k < n && same; k++) {
                 int64_t have;
-                memcpy(&have, loft_at(cx, s, e.rec, e.pos + keys[k].pos), 8);
+                memcpy(&have, ep + keys[k].pos, 8);
                 same = have == ks[k];
             }
-            if (same) return e;
+            if (same) {
+                loft_ref e = { c.store_nr, claim, loft_h_ent0(cx, count) + at * hd.stride, 0 };
+                return e;
+            }
         }
-        if (++at >= count) at = 0;
+    } else {
+        loft_hents ents = loft_h_entries(cx, s, claim, c.store_nr);
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t slot = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb);
+            if (slot == 0) {
+                bucket = LOFT_H_BUCKET0 + at * sb;
+                break;
+            }
+            if (!(ents.inl && slot == LOFT_H_TOMB) && !loft_h_tag_differs(cx, s, claim, sb, at, tag)) {
+                loft_ref e = {0};
+                e.store_nr = c.store_nr;
+                loft_h_at_bucket(cx, &ents, s, slot, at, &e.rec, &e.pos);
+                int same = e.rec != 0;
+                for (int k = 0; k < n && same; k++) {
+                    loft_word have;
+                    memcpy(&have, loft_at(cx, s, e.rec, e.pos + keys[k].pos), 8);
+                    same = have == ks[k];
+                }
+                if (same) return e;
+            }
+            if (++at >= count) at = 0;
+        }
     }
     if (bucket == 0 || s->read_only) return loft_ref_null(cx);
     loft_ref e = {0};
-    if (ents.inl) {
+    if (hd.inl) {
         /* The probe ended on the bucket the inline walk would choose from the same home, unless
          * the table must grow first. */
         uint32_t iat = (bucket - LOFT_H_BUCKET0) / 8;
         uint32_t used = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD) + loft_u32(cx, s, claim, LOFT_AR_FREE_FLD);
-        if (loft_h_is_full(cx, used, count)) claim = loft_h_inline_slot_for(cx, c, claim, tag, &iat);
+        if (LOFT_UNLIKELY(loft_h_is_full(cx, used, count))) claim = loft_h_inline_slot_for(cx, c, claim, tag, &iat);
         e = loft_h_inline_file(cx, s, c.store_nr, claim, iat, tag, 1);
         for (int k = 0; k < n; k++) memcpy(loft_at(cx, s, e.rec, e.pos + keys[k].pos), &ks[k], 8);
         return e;
     }
     e.store_nr = c.store_nr;
-    uint32_t index = loft_ar_alloc_at(cx, s, claim, ents.stride, c.rec, &e.rec, &e.pos);
+    uint32_t index = loft_ar_alloc_at(cx, s, claim, hd.stride, c.rec, &e.rec, &e.pos);
     for (int k = 0; k < n; k++) memcpy(loft_at(cx, s, e.rec, e.pos + keys[k].pos), &ks[k], 8);
     loft_h_add_at(cx, c, e, bucket, index, tag, keys, n);
     return e;

@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //
-// @PLN129 arc B — the SOURCE seam: what a lazy collection consults on a miss.
+// The SOURCE seam: what a lazy collection consults on a miss.
 //
-// Arc A had one source (a `.store` image) and reached it inline from
-// `fetch_missing`. Arc B adds a second (a relational database), and the two
-// differ in every detail except the question they answer — so the question is
-// what lives here, and the details live in one implementation each.
+// `.store` images and relational databases differ in every detail except the
+// question they answer, so the question lives here and the details live in one
+// implementation each.
 
 use crate::database::Stores;
 use crate::keys::{Content, DbRef};
@@ -31,18 +30,16 @@ pub enum LazySource {
     /// foreign schema, so a fetch is a derived query and a row to materialise.
     #[cfg(feature = "native-extensions")]
     Sql(crate::database::sql_source::Driver, String),
-    /// @PLN133 S8 — a database core has **no Rust driver for**, and loft does.
+    /// A database core has **no Rust driver for**, and loft does.
     ///
     /// Core binds one backend (sqlite); the loft library binds four behind one
-    /// interface. Rather than restate the other three in Rust — N drivers now
-    /// and +1 forever, with the loft versions left to drift — a source named by
+    /// interface. Rather than restate the other three in Rust, a source named by
     /// one of their schemes is fetched by calling loft
     /// ([`crate::state::State::run_until_return`]).
     ///
-    /// **Its own variant rather than a fall-through**, because the fall-through
-    /// is what failure path 1 is about: before this, `postgres://…` classified
-    /// as a `.store` image and a miss reported something about a paged reader.
-    /// An unreachable backend must read as unreachable.
+    /// **Its own variant rather than a fall-through** so a scheme like
+    /// `postgres://…` never classifies as a `.store` image — an unreachable
+    /// backend reports as unreachable rather than as a paged-reader failure.
     Loft(String),
 }
 
@@ -84,11 +81,11 @@ impl LazySource {
 }
 
 /// The answer a source gives to *"fetch the entry for this key"* — three
-/// outcomes, because two of them are the reason arc C exists.
+/// outcomes separating a genuine absence from an unreachable source.
 ///
 /// `Absent` and `Unreachable` are the same `null` to a loft program and must
 /// never be the same fact here: "no such person" is stable and true, "the source
-/// is down" is neither (README failure path 1).
+/// is down" is neither.
 #[derive(Debug)]
 pub enum Fetched {
     /// The entry is now IN the collection. The caller re-runs the lookup rather
@@ -224,11 +221,11 @@ impl Stores {
         &self.types[c as usize].name
     }
 
-    /// Record a refusal against a collection, through arc C's channel.
+    /// Record a refusal against a collection in `lazy_errors`.
     ///
-    /// Public because @PLN133 S8's fetch runs in `State`, which is where the
-    /// refusal is now decided; the channel and its sticky first-reason rule are
-    /// unchanged.
+    /// Public because `LazySource::Loft` fetches run in `State`, where the
+    /// refusal is decided; the channel and its sticky first-reason rule are
+    /// shared across all sources.
     pub fn lazy_fail(&mut self, coll: &DbRef, why: &str) {
         self.lazy_refuse((coll.store_nr, coll.rec, coll.pos), why);
     }
@@ -290,11 +287,11 @@ impl Stores {
         freed
     }
 
-    /// The `.store` image source — arc A's fetch, unchanged.
+    /// The `.store` image source.
     ///
-    /// The order is load-bearing and predates the seam: TRY the fetch, and only
-    /// on failure ask whether the source was reachable at all. Asking first
-    /// would put a stat on the path of every successful fault.
+    /// The order is load-bearing: TRY the fetch, and only on failure ask whether
+    /// the source was reachable at all. Asking first would put a `stat` on the
+    /// path of every successful fault.
     #[cfg(paged_store)]
     fn fetch_from_file(&mut self, path: &str, data: &DbRef, key: &[Content]) -> Fetched {
         // Clear first, so what is read back after the call is THIS fetch's
@@ -357,13 +354,12 @@ impl Stores {
         }
     }
 
-    /// The database source — steps 5 and 6: derive the query, run it, and
-    /// materialise the row into the collection.
+    /// The database source: derive the query, run it, and materialise the row
+    /// into the collection.
     ///
-    /// The collection is asked FIRST (by `find_or_fetch`) and re-asked after,
-    /// which is arc A's rule unchanged: this never hands a record back
-    /// directly, so the collection stays the only authority on what is resident
-    /// and identity keeps falling out of it.
+    /// The collection is asked FIRST (by `find_or_fetch`) and re-asked after:
+    /// this never hands a record back directly, so the collection stays the only
+    /// authority on what is resident and identity falls out of it.
     #[cfg(feature = "native-extensions")]
     fn fetch_from_sql(
         &mut self,
@@ -422,9 +418,9 @@ impl Stores {
         Fetched::Inserted
     }
 
-    /// @PLN129 arc B2 — run an explicit predicate against this collection's
-    /// bound source and materialise every row it matches INTO the collection.
-    /// Returns how many records the collection gained.
+    /// Run an explicit predicate against this collection's bound source and
+    /// materialise every row it matches INTO the collection. Returns how many
+    /// records the collection gained.
     ///
     /// The escape hatch for what the keys cannot express — `name LIKE 'Ada%'`, a
     /// predicate on a non-key column. Those cannot be derived from a layout, and
@@ -480,7 +476,7 @@ impl Stores {
         // An explicit predicate is NOT index-checked: the caller asked for
         // exactly this, a `LIKE` has no index to use, and refusing it would
         // remove the escape hatch this exists to be. The columns still have to
-        // be there, and a query that does not run reports through arc C.
+        // be there, and a query that fails reports through `lazy_errors`.
         let rows = match conn.query(&sql.text, &[]) {
             Ok(r) => r,
             Err(why) => return self.lazy_refuse(slot, &why),
@@ -505,13 +501,11 @@ impl Stores {
         added
     }
 
-    /// @PLN129 arc B step 8 — fetch a KEY RANGE from this collection's bound
-    /// source in ONE query. Returns how many records the collection gained.
+    /// Fetch a KEY RANGE from this collection's bound source in ONE query.
+    /// Returns how many records the collection gained.
     ///
-    /// This is the cure for N+1, and it is a cure rather than an optimisation:
-    /// walking 500 employers one lookup at a time is 500 round trips, and that
-    /// makes the natural way to write a traversal the pathological one (README
-    /// failure path 8). One range slice is one query returning many rows.
+    /// Avoids N+1 round trips when walking a key range: one range query fetches
+    /// all matching rows at once rather than one lookup per key.
     ///
     /// The collection has to be ORDERED (`sorted` / `index`) — a hash has no
     /// order to range over — and keyed on ONE column, because two numbers cannot
@@ -588,15 +582,12 @@ impl Stores {
 
     /// Record why an explicit query could not run, and answer "nothing arrived".
     ///
-    /// Through arc C's channel rather than a return code: a count cannot carry a
-    /// reason, and `0` is also what a predicate matching nothing answers.
+    /// Recorded in `lazy_errors` rather than a return code: a count cannot carry
+    /// a reason, and `0` is also what a predicate matching nothing answers.
     ///
-    /// NOT gated on `native-extensions`, though every other SQL-side helper here is:
-    /// it only records into `lazy_errors`, which is an ungated field, and `lazy_fail`
-    /// — public since @PLN133 S8 moved the refusal decision into `State` — calls it
-    /// from code that compiles on every target. Gated, the wasm builds failed to
-    /// compile it (`no method named lazy_refuse`), which is what took the browser,
-    /// Web-Worker `par` and node-bridge jobs down together.
+    /// NOT gated on `native-extensions`, though the SQL-side helpers here are:
+    /// it only records into `lazy_errors`, which is an ungated field, and
+    /// `lazy_fail` calls it from `State` on every target (including wasm).
     pub(crate) fn lazy_refuse(&mut self, slot: (u16, u32, u32), why: &str) -> i64 {
         let entry = self.lazy_errors.entry(slot).or_insert((0, why.to_string()));
         entry.0 += 1;
@@ -672,8 +663,7 @@ impl Stores {
         Some(key)
     }
 
-    /// @PLN129 arc B step 7 — why this schema cannot serve this collection, or
-    /// `None`.
+    /// Why this schema cannot serve this collection, or `None`.
     ///
     /// Decided once per binding and remembered: nothing about a foreign schema
     /// changes between two lookups, so re-asking would spend a round trip per

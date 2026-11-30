@@ -325,9 +325,18 @@ impl Parser {
             .map(|(arg, param)| {
                 if self.data.mentions_type_var(param) {
                     let bound = Self::substitute_all(param.clone(), &bindings);
+                    // `@FR-G-Default` × `@FR-B-RefType` — a `&Self` / `&T` parameter links to the
+                    // caller's place rather than running an `OpConv…` value conversion; compare the
+                    // underlying data shapes when the caller passed a plain value/lvalue.
+                    let bound_cmp = match bound.base() {
+                        Type::RefVar(inner) if !matches!(arg.base(), Type::RefVar(_)) => {
+                            inner.as_ref()
+                        }
+                        _ => &bound,
+                    };
                     // `D-Rank`: where the argument takes the parameter AS BOUND without a
                     // conversion — a nullability step on top included.
-                    self.dispatch_rank(arg, &bound)
+                    self.dispatch_rank(arg, bound_cmp)
                         .filter(|rank| rank & CONVERSION == 0)
                         .map(|_| GENERIC)
                 } else {
@@ -544,31 +553,22 @@ impl Parser {
     /// `fn <name>` declarations are counted by a lexical scan and compared with the ones of
     /// this file already registered: while some are still ahead, the special form waits for
     /// pass 2, exactly as any call of a later definition waits.  Once all are registered the
-    /// exact type check decides on pass 1 too, so both passes answer alike.  A false positive
-    /// — the words in a comment, a `fn(…)` type — only defers the special form to pass 2;
-    /// the stdlib's own files are never scanned.
+    /// exact type check decides on pass 1 too, so both passes answer alike.  Comments,
+    /// string/backtick/character literals, and anonymous `fn(…)` lambdas or types are skipped
+    /// so `"fn filter"` or `fn(integer) -> boolean` never defers a special form on pass 1 and
+    /// desynchronises chained lambda numbering; the stdlib's own files are never scanned.
     pub(crate) fn file_has_pending_fn(&mut self, name: &str) -> bool {
         let file = self.lexer.pos().file;
         if crate::file_access::is_stdlib_source(file.as_str()) {
             return false;
         }
         if !self.declared_fn_names.contains_key(file.as_str()) {
-            let text = self
-                .lexer
-                .source_text(file.as_str())
-                .map_or_else(|| self.read_source(file.as_str()), str::to_string);
-            let mut counts: std::collections::HashMap<String, usize> =
-                std::collections::HashMap::new();
-            let mut after_fn = false;
-            for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-                if word.is_empty() {
-                    continue;
-                }
-                if after_fn {
-                    *counts.entry(word.to_string()).or_default() += 1;
-                }
-                after_fn = word == "fn";
-            }
+            let counts = if let Some(text) = self.lexer.source_text(file.as_str()) {
+                count_declared_fn_names(text)
+            } else {
+                let owned = self.read_source(file.as_str());
+                count_declared_fn_names(&owned)
+            };
             self.declared_fn_names.insert(file.to_string(), counts);
         }
         let declared = self
@@ -1632,4 +1632,153 @@ impl Parser {
         };
         crate::diagnostic!(self.lexer, crate::diagnostics::Level::Error, "{text}");
     }
+}
+
+#[derive(Clone, Copy)]
+enum QuoteScan {
+    Double { escaped: bool, hole: usize },
+    Backtick { hole: usize },
+}
+
+fn step_quote_literal(
+    c: char,
+    quotes: &mut [QuoteScan; 16],
+    qlen: &mut usize,
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+    after_fn: &mut bool,
+) -> bool {
+    if *qlen == 0 {
+        return false;
+    }
+    match &mut quotes[*qlen - 1] {
+        QuoteScan::Double { escaped, hole } if *hole == 0 => {
+            if c == '"' || c == '\n' {
+                *qlen -= 1;
+            } else if c == '\\' {
+                if *escaped && chars.peek().map(|&(_, ch)| ch) == Some('"') {
+                    chars.next();
+                    *qlen -= 1;
+                } else {
+                    chars.next();
+                }
+            } else if c == '{' {
+                if chars.peek().map(|&(_, ch)| ch) == Some('{') {
+                    chars.next();
+                } else {
+                    *hole = 1;
+                    *after_fn = false;
+                }
+            }
+            true
+        }
+        QuoteScan::Backtick { hole } if *hole == 0 => {
+            if c == '`' {
+                *qlen -= 1;
+            } else if c == '\\' {
+                chars.next();
+            } else if c == '{' {
+                if chars.peek().map(|&(_, ch)| ch) == Some('{') {
+                    chars.next();
+                } else {
+                    *hole = 1;
+                    *after_fn = false;
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Count `fn <ident>` declarations in `text`, skipping `//` comments, string/backtick/char
+/// literals (with `{…}` format-expression holes), and anonymous `fn(…)` lambdas or types.
+fn count_declared_fn_names(text: &str) -> std::collections::HashMap<String, usize> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut quotes = [QuoteScan::Backtick { hole: 0 }; 16];
+    let mut qlen = 0usize;
+    let mut after_fn = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if step_quote_literal(c, &mut quotes, &mut qlen, &mut chars, &mut after_fn) {
+            continue;
+        }
+        let peek_ch = chars.peek().map(|&(_, ch)| ch);
+        if c == '/' && peek_ch == Some('/') {
+            for (_, ch) in chars.by_ref() {
+                if ch == '\n' {
+                    break;
+                }
+            }
+        } else if c == '"' {
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Double {
+                    escaped: false,
+                    hole: 0,
+                };
+                qlen += 1;
+            }
+            after_fn = false;
+        } else if c == '\\' && peek_ch == Some('"') {
+            chars.next();
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Double {
+                    escaped: true,
+                    hole: 0,
+                };
+                qlen += 1;
+            }
+            after_fn = false;
+        } else if c == '`' {
+            if qlen < quotes.len() {
+                quotes[qlen] = QuoteScan::Backtick { hole: 0 };
+                qlen += 1;
+            }
+            after_fn = false;
+        } else if c == '\'' {
+            if peek_ch == Some('\\') {
+                chars.next();
+            }
+            chars.next();
+            if chars.peek().map(|&(_, ch)| ch) == Some('\'') {
+                chars.next();
+            }
+            after_fn = false;
+        } else if c == '{' {
+            if qlen > 0 {
+                let (QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                    &mut quotes[qlen - 1];
+                *hole += 1;
+            }
+            after_fn = false;
+        } else if c == '}' {
+            if qlen > 0 {
+                let (QuoteScan::Double { hole, .. } | QuoteScan::Backtick { hole }) =
+                    &mut quotes[qlen - 1];
+                *hole = hole.saturating_sub(1);
+            }
+            after_fn = false;
+        } else if c.is_alphabetic() || c == '_' {
+            let mut end = start + c.len_utf8();
+            while let Some(&(idx, ch)) = chars.peek() {
+                if ch.is_alphanumeric() || ch == '_' {
+                    end = idx + ch.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let word = &text[start..end];
+            if after_fn {
+                if let Some(n) = counts.get_mut(word) {
+                    *n += 1;
+                } else {
+                    counts.insert(word.to_string(), 1);
+                }
+            }
+            after_fn = word == "fn";
+        } else if !c.is_whitespace() {
+            after_fn = false;
+        }
+    }
+    counts
 }

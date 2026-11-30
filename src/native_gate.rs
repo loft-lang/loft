@@ -199,22 +199,20 @@ pub enum BridgeAttrKind {
 /// (`c::hosted::bridge`), and the wire-time signature builder
 /// (`extensions::compute_shared_sig`) — classifies an attribute through this
 /// function.  `None` means the function is not shared-dispatchable.  Keeping
-/// the judgment here is what guarantees a marked function always wires: the
-/// gate marking it, the generator emitting its bridge, and the dispatcher
-/// popping its stack slots can no longer disagree.
+/// the judgment here guarantees a marked function always wires: the gate
+/// marking it, the generator emitting its bridge, and the dispatcher popping
+/// its stack slots share one classification.
 #[must_use]
 pub fn classify_bridge_attr(a: &crate::data::Attribute, ret_text: bool) -> Option<BridgeAttrKind> {
     if a.hidden {
-        // @P387: a text-returning fn's work-buffer is now `hidden` too (so it rides
-        // the adaptive fn-ref dispatch like struct/vector return buffers).  It still
-        // bridges as `WorkText` — the bridge owns a local `String` — NOT a heap dest.
+        // A text-returning fn's work-buffer is `hidden` so it rides adaptive fn-ref
+        // dispatch like struct/vector return buffers, and bridges as `WorkText` (a
+        // bridge-owned local `String`) rather than a heap destination.
         if is_text_work_buffer(&a.typedef) {
             return ret_text.then_some(BridgeAttrKind::WorkText);
         }
-        // @PLAN59: every heap-kind hidden destination (Reference / Vector /
-        // struct-Enum) is bridge-allocatable the same way — the wrapper's
-        // HiddenDest arm resolves the store type via `hidden_dest_type_id`,
-        // which already covers all three.  (Was Vector-only by accident.)
+        // Every heap-kind hidden destination (Reference / Vector / struct-Enum) is
+        // bridge-allocatable via `hidden_dest_type_id`.
         return matches!(
             a.typedef.base(),
             Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, true, _)

@@ -269,16 +269,11 @@ impl Scopes<'_> {
                     // unconditionally returns keeps the frees in front of it, a tail that
                     // may still complete runs first and the frees follow.
                     //
-                    // @P322 — when the function body ends with a nested
-                    // Void-result block whose last op is `Return(...)` (the
-                    // iterator-generator shape: `for n in […] { yield n; }
-                    // return null;`), the OUTER-scope frees passed in via
-                    // `free` must run BEFORE the return so function-scope
-                    // owned locals (`__vdb_*` vector backings, etc.) get
-                    // cleaned up.  Prior to this fix the void branch
-                    // dropped `free` entirely and only emitted the inner
-                    // `Return` + a redundant trailing `Return(Null)`, so
-                    // function-scope vectors leaked at program exit.
+                    // When the function body ends with a nested `Void`-result block
+                    // whose last op is `Return(...)` (e.g. an iterator generator ending
+                    // in `for n in […] { yield n; } return null;`), run the outer-scope
+                    // `free` ops before the terminal `Return` so function-scope owned
+                    // locals (`__vdb_*` vector backings, etc.) are released.
                     let o_is_terminal = expr_ends_in_return(o);
                     if o_is_terminal {
                         for v in free {

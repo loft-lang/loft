@@ -104,7 +104,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">size_of</span>(<span class="en">Rect</span> { w: <span class="nm">3</span>, h: <span class="nm">4</span> }) == <span class="st">"rect"</span>, <span class="st">"guard comparing two bindings, false"</span>);</code></pre>
 <h2 id="wildcard">Wildcard <code>_</code></h2>
 <p>The underscore <code>_</code> matches anything, and it must be the LAST arm: it matches everything, so an arm written after it could never be selected, and the compiler says so.</p>
-<p>Whether you NEED a <code>_</code> depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a <code>_</code> to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no <code>_</code> is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch, because nothing warns you — see "When nothing matches" below.</p>
+<p>Whether you NEED a <code>_</code> depends on the subject.  For an enum the compiler knows every variant, so it requires them all to be covered or a <code>_</code> to be present, and refuses the match otherwise — naming the variants you left out. For an integer, character or text subject there is no finite set to check, so no <code>_</code> is required and none is missed: a value that matches no arm makes the match answer null.  That is the case to watch: the compiler does not refuse it, though it emits <code>advice[match-scalar-hole]</code> — see "When nothing matches" below.</p>
 <pre><code>  x = <span class="nm">7</span>;
   kind = match x {
     <span class="nm">1</span> =&gt; <span class="st">"one"</span>,
@@ -342,8 +342,9 @@ fn main() {
   // present, and refuses the match otherwise — naming the variants you left out.
   // For an integer, character or text subject there is no finite set to check,
   // so no `_` is required and none is missed: a value that matches no arm makes
-  // the match answer null.  That is the case to watch, because nothing warns you
-  // — see "When nothing matches" below.
+  // the match answer null.  That is the case to watch: the compiler does not
+  // refuse it, though it emits `advice[match-scalar-hole]` — see "When nothing
+  // matches" below.
   x = 7;
   kind = match x {
     1 =&gt; "one",

@@ -267,7 +267,7 @@ impl Parser {
             .def(dispatcher)
             .attributes
             .first()
-            .map(|a| a.typedef.base().clone())
+            .map(|a| a.typedef.peel_link().clone())
         else {
             return;
         };
@@ -382,7 +382,11 @@ impl Parser {
             let Some(first) = d.attributes.iter().find(|a| !a.hidden) else {
                 continue;
             };
-            let (e_nr, at_enum) = match first.typedef.base() {
+            let recv_base = match first.typedef.base() {
+                Type::RefVar(inner) => inner.base(),
+                other => other,
+            };
+            let (e_nr, at_enum) = match recv_base {
                 Type::Enum(e, true, _) => (*e, true),
                 Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
                     (self.data.def(*v).parent, false)
@@ -482,10 +486,21 @@ impl Parser {
                 }
             }
         }
+        let self_is_refvar = self
+            .data
+            .def(from_nr)
+            .attributes()
+            .first()
+            .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
+        let enum_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
         let mut args = Vec::new();
         args.push(Argument {
             name: "self".to_string(),
-            typedef: Type::Enum(e_nr, true, crate::data::Deps::none()),
+            typedef: if self_is_refvar {
+                Type::RefVar(Box::new(enum_tp))
+            } else {
+                enum_tp
+            },
             default: Value::Null,
             constant: false,
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
@@ -5279,7 +5294,8 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "{msg}");
         }
         let dt = self.data.def_type(tp_nr);
-        // `@FR-G-Scope` — an interface is a BOUND on a type variable, never a value type.  It
+        // `@FR-G-Scope`, `@C175` — an interface is a BOUND on a type variable, never a value
+        // type (no runtime vtable/type-erased representation).  It
         // fell to the `None` below, which every caller spells in its own words — `Expecting a
         // type` for a parameter, `Expect token ;` for an annotated local — and none of them
         // named the interface or the bound that replaces it.  Reported on BOTH passes: a
@@ -7887,6 +7903,12 @@ impl Parser {
             self.data.definitions[tmpl_nr as usize].returned_fact = returned_fact;
             self.data.definitions[tmpl_nr as usize].returned_const = returned_const;
             self.data.definitions[tmpl_nr as usize].returned_ref = returned_ref;
+        } else if self
+            .data
+            .names_unresolved(self.data.def(tmpl_nr).returned())
+            && !self.data.names_unresolved(&result)
+        {
+            self.data.set_returned(tmpl_nr, result);
         }
         for (a_nr, a) in sub_args.iter().enumerate() {
             if self.first_pass {

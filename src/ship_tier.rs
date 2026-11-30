@@ -18,8 +18,10 @@ pub fn ship_units() {
     SHIPPED_UNITS.store(true, Ordering::Relaxed);
 }
 
-/// Whether this process writes shipped artefacts.
+/// Whether this process writes shipped artefacts (`--ship`, or the release-pass probe
+/// `LOFT_RELEASE_PASS_PROBE=1` that measures the ship tier through `--emit-c`).
 #[must_use]
 pub fn shipped_units() -> bool {
     SHIPPED_UNITS.load(Ordering::Relaxed)
+        || crate::env_once!(std::env::var("LOFT_RELEASE_PASS_PROBE").is_ok_and(|v| v != "0"))
 }

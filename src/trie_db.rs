@@ -178,7 +178,7 @@ pub fn add(coll: &DbRef, rec: &DbRef, stores: &mut [Store], keys: &[Key]) {
         store.set_u32_raw(coll.rec, coll.pos, tree);
     }
     if is_null_key(text_bytes(store, rec.rec, key).as_bytes()) {
-        // `@FR-Col-Insert` displaced the record already under the null key before this.
+        // `@FR-Col-Insert` has already displaced any record under the null key.
         debug_assert_eq!(
             null_rec(store, tree),
             0,

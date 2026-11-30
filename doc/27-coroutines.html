@@ -27,7 +27,7 @@
 <h2 id="iterating-with-a-for-loop">Iterating with a for loop</h2>
 <p>A <code>for</code> loop drives the generator forward automatically. The body runs once per yielded value. Use <code>break</code> to stop early without consuming the rest.</p>
 <h2 id="the-body-really-is-suspended">The body really is suspended</h2>
-<p>Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next <code>yield</code>.  This holds on both backends for every <code>yield</code> that is a statement of its own.</p>
+<p>Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next <code>yield</code>, on both backends.</p>
 <h2 id="manual-advance-with-next-and-exhausted">Manual advance with next() and exhausted()</h2>
 <p>Call <code>next(gen)</code> yourself when you need fine-grained control.</p>
 <h2 id="generators-with-parameters">Generators with parameters</h2>
@@ -112,10 +112,9 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(idx == <span class="nm">4</span>, <span class="st">"squares count: {idx}"</span>);</code></pre>
 <h2 id="the-body-really-is-suspended">The body really is suspended</h2>
 <p><code>counted</code> is asked for a thousand values and the loop breaks after six. Its step counter shows the body ran six times, not a thousand — the work for the values nobody asked for was never done.</p>
-<p>⚠ That holds on BOTH backends for every <code>yield</code> that is a statement: in a <code>for</code> or <code>while</code> loop, under an <code>if</code> or <code>match</code>, in a nested loop, beside a <code>continue</code>, whatever type it yields.  A <code>yield</code> inside an EXPRESSION, after an operand that could change while the generator waits (<code>s = s + { yield x; "b" }</code> with <code>s</code> a text), runs the whole loop eagerly on --native, so its side effects happen for values the consumer never asks for.  The VALUES are the same either way.  An ENDLESS eager loop never hands out a value at all: on --native it runs until memory runs out.  Keep each <code>yield</code> a statement of its own.</p>
 <pre><code>  trace = <span class="en">Trace</span> { steps: <span class="nm">0</span> };
   seen = <span class="nm">0</span>;
-  <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
+  <span class="kw">for</span> _ <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
     seen += <span class="nm">1</span>;
     <span class="kw">if</span> seen &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
   }
@@ -204,8 +203,7 @@
 // Use 'break' to stop early without consuming the rest.
 // ## The body really is suspended
 // Calling a generator runs none of its body; each advance runs exactly one
-// more slice, up to the next 'yield'.  This holds on both backends for every
-// 'yield' that is a statement of its own.
+// more slice, up to the next 'yield', on both backends.
 // ## Manual advance with next() and exhausted()
 // Call 'next(gen)' yourself when you need fine-grained control.
 // ## Generators with parameters
@@ -313,19 +311,9 @@ fn main() {
   // 'counted' is asked for a thousand values and the loop breaks after six.
   // Its step counter shows the body ran six times, not a thousand — the work
   // for the values nobody asked for was never done.
-  //
-  // ⚠ That holds on BOTH backends for every 'yield' that is a statement: in a
-  // 'for' or 'while' loop, under an 'if' or 'match', in a nested loop, beside a
-  // 'continue', whatever type it yields.  A 'yield' inside an EXPRESSION, after
-  // an operand that could change while the generator waits ('s = s + { yield x;
-  // "b" }' with 's' a text), runs the whole loop eagerly on --native, so its side
-  // effects happen for values the consumer never asks for.  The VALUES are the
-  // same either way.  An ENDLESS eager loop never hands out a value at all: on
-  // --native it runs until memory runs out.  Keep each 'yield' a statement of
-  // its own.
   trace = Trace { steps: 0 };
   seen = 0;
-  for n in counted(1000, trace) {
+  for _ in counted(1000, trace) {
     seen += 1;
     if seen &gt; 5 { break; }
   }

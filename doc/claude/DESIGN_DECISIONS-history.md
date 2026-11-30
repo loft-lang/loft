@@ -5260,3 +5260,48 @@ through their sidecar version rather than converted.
 
 **Revisit trigger.** As the entry states.
 
+## C174 — No syntax or AST macros; compile-time metaprogramming uses types, reflection and generics
+
+**Question (`@PLN231` R4 / W3a).** Against Rust, loft has no `macro_rules!`, procedural macros or
+`#[derive]`.  Should loft keep syntax/AST macros out by decision, and how does that relate to
+broader metaprogramming (reflection, `#fields`, typed interpolation, compile-time evaluation and
+generics)?
+
+**Evaluation (2026-11-29).** Across four consumers (`dryopea`, `crawler`, `moros`, `routing`) and
+the published libraries, zero workarounds or issues ask for macros.  In Rust, most macro and
+`#[derive]` usage supplies trait boilerplate (`Debug`, `PartialEq`, `Serialize`/`Deserialize`) or
+safe embedded DSLs (`sqlx::query!`, `html!`).  Loft already covers those directly in the language
+without syntax expansion: `"{x}"` and `:j` / `Type.parse`, structural `==` (`@C91`, `@C134`),
+store layout upgrades (`store_load`), schema and value reflection (`type_of`, `type_named`,
+`field_value` in `default/07_reflect.loft`, `@F107`), compile-time field unrolling
+(`for f in x#fields`, `@F111`), typed `"{…}"` interpolation builders (`lit` + `hole_<kind>`,
+`@PLN124`), and plain `.loft` generator scripts (`lib/parser.loft`).  Meanwhile, macros would add a
+second compile-time language invisible to `loft debug`, LSP and the formatter.
+
+**Decision (owner, 2026-11-29).** Decline syntax/AST/attribute macros, while keeping compile-time
+metaprogramming over loft's existing structures (generics specialisation, reflection, `#fields`,
+compile-time evaluation) open to grow further than today.
+
+**Revisit trigger.** As the entry states.
+
+## C175 — Interfaces have no runtime vtable representation; compile-time generics may grow onto existing structures
+
+**Question (`@PLN231` R3 / W3d).** Default `fn` method bodies on interfaces shipped in `@PLN235`
+(`@FR-G-Default`), leaving runtime interface values (`x: Named = A { … }` / `dyn Trait`) and
+compile-time interface/generic extensions.  Where is the permanent boundary?
+
+**Evaluation (2026-11-29).** Zero consumers hit a need for `dyn`-style interface values: closed
+sets dispatch through `enum` variants, and open callback/plugin sets use ordinary structs holding
+data fields beside `fn(...)` fields (`probes/09-vtable.loft`).  A runtime `dyn Interface` fat
+pointer holding an arbitrary `DbRef` of unknown schema breaks loft's one-schema-per-store invariant
+(`@C116`, `@C117`, `@C125`) used by structural `==`, `:j` and `store_load`.  By contrast,
+compile-time extensions to generics and interfaces (such as specialising `type_of`, `field_value`,
+`#fields` and `:j` in `monomorph.rs` per `@FR-G-Mono`, interface composition, or naming `S.Assoc`
+in generic signatures) compile down to loft's existing concrete records, `LayoutDesc` rows, enums
+and `fn`-refs at zero runtime representation cost.
+
+**Decision (owner, 2026-11-29).** Prevent runtime vtable / FFI-like type-erased interface
+structures (`x: Interface` stays refused, `@FR-G-Scope`), while keeping compile-time generic and
+interface generalisations open wherever they lower onto the structures loft already has.
+
+**Revisit trigger.** As the entry states.

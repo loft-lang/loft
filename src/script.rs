@@ -225,13 +225,11 @@ fn skip_trivia(b: &[u8], mut i: usize) -> usize {
 /// first unescaped `"` ends it after `shout(`, and the rest of the line is then read as code
 /// with a stray quote in it.
 ///
-/// The cost of getting it wrong is not a bad boundary, it is a misclassified FILE:
-/// `split_top_level` ended the item early, so the `fn main` that followed no longer STARTED
-/// an item, `is_script` stopped seeing it, and an ordinary program was desugared as a
-/// beginner script. The symptom was a lexer error — *"String not correctly terminated"* — on
-/// a line the compiler accepts one function up, which is why it read as a lexer defect
-/// (loft#1271). The lexer is fine: `Lexer::hole_closes_on_this_line` already keeps this
-/// stack, and moving the same line above `fn main` compiles it.
+/// Getting this boundary wrong misclassifies the whole FILE: if `split_top_level` ends an
+/// item inside a format hole's nested string, a following `fn main` does not start an item,
+/// `is_script` misses it, and an ordinary program gets desugared as a beginner script —
+/// surfacing as a lexer error (*"String not correctly terminated"*) on valid syntax
+/// (loft#1271; see `Lexer::hole_closes_on_this_line`).
 ///
 /// The rule, mirroring that function: inside a string, `{` opens a hole (`{{` and `}}` are
 /// literal braces) and the literal ends only at a `"` seen at hole depth 0; inside a hole,
@@ -860,14 +858,13 @@ mod tests {
     /// scan must not end inside it (loft#1271).
     ///
     /// `"got: {shout("a\"b")}"` is a single string: `{` opens a hole, the `"` inside it
-    /// opens a NESTED string, and only the `"` at hole depth 0 closes the literal. Reading
-    /// it flat ended the item after `shout(`, so the `fn main` that followed no longer
-    /// STARTED an item, `is_script` stopped seeing it, and an ordinary program was desugared
-    /// as a beginner script — surfacing as a LEXER error on a line the compiler accepts.
+    /// opens a NESTED string, and only the `"` at hole depth 0 closes the literal.  Ending
+    /// the string flat after `shout(` would swallow a following `fn main` into the preceding
+    /// item and misclassify an ordinary program as a beginner script (loft#1271).
     ///
-    /// Order is what made it look mysterious and is why both orders are here: with `fn main`
-    /// FIRST the misplaced boundary falls after it, `is_fn_main` still matches, and the same
-    /// bytes compile.
+    /// Both declaration orders are tested: when `fn main` comes FIRST, a misplaced boundary
+    /// after it would still leave `is_fn_main` matching, whereas `fn main` AFTER the helper
+    /// exercises the boundary directly.
     #[test]
     fn an_escaped_quote_inside_a_hole_does_not_end_the_item() {
         let probe_first = "fn shout(v: text) -> text { \"{v}!\" }\n\

@@ -100,8 +100,8 @@ semantics is judged by the line) · the mutable-by-default choice itself is **�
 
 **loft's answer.** Ownership exists and is internal. A heap value binds by copy, aliasing is a
 last-use elision, a collection parameter is already shared, `&` binds a live reference for
-write-back, and `-> &T` returns a live place into an argument. There is no user-facing borrow
-checker.
+write-back, and `-> &T` / `-> const &T` returns a live mutable or read-only place into an
+argument. There is no user-facing borrow checker.
 
 **Rationale.** [@C79](DESIGN_DECISIONS.md) (ownership is internal; no user-facing borrow
 checker) · [@C77](DESIGN_DECISIONS.md) (heap aliases by default; `&` and `-> &T` bind a live
@@ -160,17 +160,20 @@ nested `fn`)
 ### `generics` — type variables and bounds
 
 **loft's answer.** Inferred across one or more type variables (`<T, U>`), with structural
-interface bounds, ranked overload selection alongside concrete definitions, and generic `struct`
-and `enum` declarations across library boundaries. Type variables are unrestricted and a keyed
+interface bounds (including default `fn` method bodies and `Self.Item` companion associated
+types), ranked overload selection alongside concrete definitions, and generic `struct` and
+`enum` declarations across library boundaries. Type variables are unrestricted and a keyed
 collection stays a record set.
 
 **Rationale.** [@C126](DESIGN_DECISIONS.md) (a generic's type variables are unrestricted; a
 keyed collection stays a record set) — which *revised* [@C110](DESIGN_DECISIONS.md), so read
-them in that order
+them in that order · [@C175](DESIGN_DECISIONS.md) (no runtime vtable/type-erased interface
+representation; compile-time generics may grow onto existing store and value structures)
 
-**Verified by.** `formal/interfaces.md` (`G-Mono`, `G-Select`, `G-Type`, `G-Regular`) ·
-`tests/docs/25-generics.loft` · `tests/scripts/the-goal-program-of-flexible-generics.loft` ·
-`INTERFACES.md` · **`tests/comparisons/generics.loft`**
+**Verified by.** `formal/interfaces.md` (`G-Mono`, `G-Select`, `G-Type`, `G-Regular`,
+`G-Default`, `G-Companion`, `G-Scope`) · `tests/docs/25-generics.loft` ·
+`tests/scripts/the-goal-program-of-flexible-generics.loft` · `INTERFACES.md` ·
+**`tests/comparisons/generics.loft`**
 
 **Seen from.** vs Rust §12 · vs Python §11 · OCAML_BAR tier A (A1–A6, B6)
 
@@ -213,13 +216,16 @@ are refused, and a keyed collection is refused as a vector element.
 
 ### `parallel` — the concurrency unit
 
-**loft's answer.** `par(...)` is a built-in parallel for-loop. A worker's captured parent state
-is read-only and a write to it is a compile error. Under WASM it runs sequentially.
+**loft's answer.** `par(...)` is a built-in parallel for-loop. Workers accept explicit read-only
+context arguments (structs, collections, tuples, text, scalars and non-capturing `fn` values),
+and any write to a worker parameter is a compile error. Browser `--html` builds run `par` on Web
+Workers when cross-origin isolation is available and fall back to sequential execution otherwise.
 
-**Rationale.** [@C93](DESIGN_DECISIONS.md) (a `par` worker's captured parent state is read-only)
-· [@C3](DESIGN_DECISIONS.md) (WASM `par()` runs sequentially)
+**Rationale.** [@C93](DESIGN_DECISIONS.md) (a `par` worker's shared parent state is read-only)
+· [@C3](DESIGN_DECISIONS.md) (browser Web Worker pool with sequential fallback)
 
-**Verified by.** `tests/docs/19-threading.loft` · `THREADING.md` · **`tests/comparisons/parallel.loft`**
+**Verified by.** `formal/concurrency.md` (`@FR-C-Det`, `@FR-C-Shared`, `@FR-C-Impure`) ·
+`tests/docs/19-threading.loft` · `THREADING.md` · **`tests/comparisons/parallel.loft`**
 
 **Seen from.** vs Rust §14 · vs Python §10
 
@@ -249,14 +255,38 @@ module namespace, and native libraries bind C through `#c` declarations and smal
 ([PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md)); Rust crates cannot be bound. `server` ships
 TCP and WS primitives, not an HTTP framework.
 
-**Rationale.** [@C84](DESIGN_DECISIONS.md) (`server` ships minimal primitives) ·
+**Rationale.** [@C170](DESIGN_DECISIONS.md) (a backend stays only while it answers every program
+as the others do) · [@C78](DESIGN_DECISIONS.md) (mechanism in the engine; no black boxes above
+it) · [@C84](DESIGN_DECISIONS.md) (`server` ships minimal primitives) ·
 [@C97](DESIGN_DECISIONS.md) / [@C98](DESIGN_DECISIONS.md) / [@C101](DESIGN_DECISIONS.md) (module
 namespacing) · [BROADENING.md](BROADENING.md) § Domain fit matrix holds the per-domain
 reasoning
 
-**Verified by.** `tests/docs/17-libraries.loft` · the library catalogue (`make libcatalogue`)
+**Verified by.** `tests/docs/17-libraries.loft` · `tests/lib_rustc_free.rs` · the library
+catalogue (`make libcatalogue`)
 
-**Seen from.** vs Python §13
+**Seen from.** [VS_RUST.md](VS_RUST.md) § 8 · vs Python §13
+
+---
+
+### `metaprogramming` — acting on types without macros
+
+**loft's answer.** No token, AST or attribute macros (`macro_rules!`, procedural macros,
+`#[derive]`). Code that inspects or operates generically across program types uses built-in
+schema and value reflection (`type_of`, `type_named`, `field_value`), compile-time field
+unrolling (`for f in x#fields`), typed `"{…}"` interpolation builders (`lit` + `hole_<kind>`),
+monomorphised generics, and plain `.loft` generator programs (`lib/parser.loft`). Compile-time
+specialisation may grow further onto existing structures; syntax expansion is declined.
+
+**Rationale.** [@C174](DESIGN_DECISIONS.md) (no syntax or AST macros; compile-time
+metaprogramming uses types, reflection and generics) · [@C134](DESIGN_DECISIONS.md) (`==` is
+always structural)
+
+**Verified by.** `@F107` (`default/07_reflect.loft`, `tests/reference/reflection.loft`) · `@F111`
+(`tests/scripts/45-field-iter.loft`) · `tests/reference/interpolation-values.loft` ·
+`tests/parse_errors.rs` (`c174_macro_and_derive_syntax_are_not_part_of_loft`)
+
+**Seen from.** [VS_RUST.md](VS_RUST.md) § 7 (What sets loft apart), § 4 (What loft lacks)
 
 ---
 

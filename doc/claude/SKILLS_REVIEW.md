@@ -79,19 +79,19 @@ row whose skill was deleted.
 
 | skill | reviewed through | commit |
 |---|---|---|
-| `design-protocol` | 2026-11-29 | `488fde84ec` |
-| `doc-quality` | 2026-11-29 | `488fde84ec` |
-| `draw` | 2026-11-02 | `0e95172cd` |
-| `engineering-rigor` | 2026-11-29 | `cf33c1cf03` |
-| `formal-rules` | 2026-11-29 | `488fde84ec` |
-| `loft-codegen` | 2026-11-29 | `488fde84ec` |
-| `loft-debug` | 2026-11-29 | `78431fb130` |
-| `loft-library` | 2026-11-29 | `78431fb130` |
-| `loft-optimize` | 2026-11-29 | `78431fb130` |
-| `loft-plan-workflow` | 2026-11-29 | `488fde84ec` |
-| `loft-test` | 2026-11-29 | `78431fb130` |
-| `loft-write` | 2026-11-29 | `488fde84ec` |
-| `split-file` | 2026-11-29 | `6982f6c6f9` |
+| `design-protocol` | 2026-11-29 | `bdb6f04214` |
+| `doc-quality` | 2026-11-29 | `9b4efb67ff` |
+| `draw` | 2026-11-29 | `0e95172cdc` |
+| `engineering-rigor` | 2026-11-29 | `a18a54b034` |
+| `formal-rules` | 2026-11-29 | `bdb6f04214` |
+| `loft-codegen` | 2026-11-29 | `bdb6f04214` |
+| `loft-debug` | 2026-11-29 | `4d24d19c2b` |
+| `loft-library` | 2026-11-29 | `9b4efb67ff` |
+| `loft-optimize` | 2026-11-29 | `4d24d19c2b` |
+| `loft-plan-workflow` | 2026-11-29 | `97f2764165` |
+| `loft-test` | 2026-11-29 | `bdb6f04214` |
+| `loft-write` | 2026-11-29 | `97f2764165` |
+| `split-file` | 2026-11-29 | `1d209630a3` |
 
 ## Findings that outlive a single review
 

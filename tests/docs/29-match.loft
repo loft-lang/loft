@@ -125,8 +125,9 @@ fn main() {
   // present, and refuses the match otherwise — naming the variants you left out.
   // For an integer, character or text subject there is no finite set to check,
   // so no `_` is required and none is missed: a value that matches no arm makes
-  // the match answer null.  That is the case to watch, because nothing warns you
-  // — see "When nothing matches" below.
+  // the match answer null.  That is the case to watch: the compiler does not
+  // refuse it, though it emits `advice[match-scalar-hole]` — see "When nothing
+  // matches" below.
   x = 7;
   kind = match x {
     1 => "one",

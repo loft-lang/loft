@@ -7,7 +7,7 @@
 //! `loft_register_bridges_v1`, symbol lookup across them, and the declared C libraries
 //! `resolve` opens on demand.  The lazy SQLite source in `database` loads and resolves
 //! through it, so it sits in the core layer; wiring natives into a `State` stays in
-//! `extensions` and the `#c` call trampolines in `c_call` (@PLN191).
+//! `extensions` and the `#c` call trampolines in `c_call`.
 
 #[cfg(feature = "native-extensions")]
 use std::collections::HashMap;
@@ -20,8 +20,7 @@ use std::sync::Mutex;
 /// A named struct rather than a tuple because four sites read it and each reads
 /// a different field for a different purpose — the interpreter's load, the
 /// `--native` link line, the `--native` emission, and the availability query.
-/// A positional `bool` in a tuple is read wrong at one of them eventually, and
-/// this plan's counted risk is that such a mistake is SILENT.
+/// A positional `bool` in a tuple is easy to transpose silently across four consumers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CLibrary {
     /// The soname as the dynamic linker knows it (`libpq.so.5`), or a path
@@ -58,12 +57,11 @@ unsafe impl Sync for FnPtr {}
 #[cfg(feature = "native-extensions")]
 pub(crate) static NATIVE_REGISTRY: Mutex<Option<HashMap<String, FnPtr>>> = Mutex::new(None);
 
-/// Plan-74: registry of generated marshal bridges (`loft_ffi::LoftBridgeFn`),
+/// Registry of generated marshal bridges (`loft_ffi::LoftBridgeFn`),
 /// keyed by loft symbol.  Populated from a cdylib's `loft_register_bridges_v1`.
 /// Every native call dispatches through its bridge (`dispatch_via_bridge`); a
-/// symbol absent here is an un-migrated cdylib (a pre-bridge library version)
-/// and panics at call time: there is no raw-pointer marshaller to fall back
-/// to, because every native library ships bridges.
+/// symbol absent here panics at call time because every native library ships
+/// bridges.
 #[cfg(feature = "native-extensions")]
 pub(crate) static BRIDGE_REGISTRY: Mutex<Option<HashMap<String, FnPtr>>> = Mutex::new(None);
 
@@ -170,12 +168,11 @@ pub fn bridge_symbol_resolves(_sym: &str) -> bool {
 #[cfg(feature = "native-extensions")]
 pub(crate) static LOADED_LIBS: Mutex<Vec<(libloading::Library, bool)>> = Mutex::new(Vec::new());
 
-/// @PLN21 Phase 3 — turn a raw `dlopen`/`LoadLibrary` failure into an
+/// Turn a raw `dlopen`/`LoadLibrary` failure into an
 /// actionable message.  The dynamic linker IS the authoritative validator — its
 /// error text names exactly what is wrong — so we classify it rather than guess.
 /// A missing RUNTIME system lib is terminal: building from source links the same
-/// lib and fails identically (decision C3), so the user must install it, not
-/// rebuild.
+/// lib and fails identically, so the user must install it, not rebuild.
 #[cfg(feature = "native-extensions")]
 pub(crate) fn dlopen_diagnostic(path: &str, err: &str) -> String {
     let lower = err.to_ascii_lowercase();
@@ -282,10 +279,8 @@ pub(crate) fn load_one(path: &str) -> bool {
             registry.insert(name, FnPtr(ptr));
         }
     }
-    // Plan-25: collect generated marshal bridges, if the cdylib exports them.
-    // Symbols with a bridge dispatch through `dispatch_via_bridge`; the rest
-    // keep using the legacy raw-ptr arms (a library may export both during the
-    // transition, or only `loft_register_v1`).
+    // Collect generated marshal bridges if the cdylib exports `loft_register_bridges_v1`;
+    // bridged symbols dispatch through `dispatch_via_bridge`.
     if let Ok(reg_sym) = unsafe { lib.get::<RegisterFn>(b"loft_register_bridges_v1\0") } {
         let reg_sym = *reg_sym;
         let mut collected: Vec<(String, *const ())> = Vec::new();
@@ -300,7 +295,7 @@ pub(crate) fn load_one(path: &str) -> bool {
             registry.insert(name, FnPtr(ptr));
         }
     }
-    // `@PLN226` — a component's bridges take the caller's component context first.
+    // Component bridges take the caller's component context first.
     if let (Ok(reg_sym), Ok(make), Ok(end)) = unsafe {
         (
             lib.get::<RegisterFn>(b"loft_register_bridges_cx_v1\0"),
@@ -361,7 +356,7 @@ pub(crate) fn try_dlsym(name: &str) -> Option<(*const (), bool)> {
 
 /// `name` as every loaded cdylib that exports it resolves it — one entry per library, where
 /// [`try_dlsym`] answers only the first.  For a symbol each generated library carries under
-/// the same name (`loft_shared_init`, @PLN199 C0).
+/// the same name (`loft_shared_init`).
 #[cfg(feature = "native-extensions")]
 pub(crate) fn dlsym_in_each(name: &str) -> Vec<(usize, *const ())> {
     let libs = LOADED_LIBS
@@ -379,7 +374,7 @@ pub(crate) fn dlsym_in_each(name: &str) -> Vec<(usize, *const ())> {
         .collect()
 }
 
-/// Libraries taken out of the search because they refused this process (@PLN199 G0b-2: an
+/// Libraries taken out of the search because they refused this process (an
 /// artifact that names a type or function the program lacks).  Kept loaded — code of theirs
 /// may already have run — but never asked for a symbol again.
 #[cfg(feature = "native-extensions")]
@@ -420,13 +415,11 @@ pub(crate) fn refuse_loaded(mut indices: Vec<usize>) {
 /// The declared spelling is tried first and unchanged, then the same library
 /// under the HOST's naming ([`host_lib_variants`]). A manifest carries one
 /// string, and every `[c] libs` in this repo and the registry spells it the
-/// Linux way (`libmariadb.so.3`), so without the fallback the whole of @PLN24 is
-/// Linux-only: the fixture's `../../liblc_types.so` is built as
-/// `liblc_types.dylib` by its own Makefile on macOS, so the declaration pointed
-/// at a file that could not exist and every `#c` symbol in it went unresolved.
+/// Linux way (`libmariadb.so.3`), so host-variant fallback is what lets macOS
+/// (`.dylib`) and Windows (`.dll`) resolve the same manifest declaration.
 #[cfg(feature = "native-extensions")]
 pub fn load_c_library(name: &str, pkg_dir: &str) -> bool {
-    // @PLN197 — a native program bound this library at start, from where the binary found
+    // A native program binds this library at start from where the binary found
     // it; the name alone (no package directory is written into the binary) would not.
     if crate::native_bind::is_bound_c(name) {
         return true;
@@ -574,8 +567,8 @@ pub fn set_library_symbols(table: Vec<(String, Vec<String>)>) {
 fn open_pending_optional_named(only: Option<&[String]>) -> bool {
     // The entries are cloned out and the guard dropped before any `dlopen`: an
     // optional library's initialisers run arbitrary C, and holding the lock
-    // across that would serialise every parallel arm resolving a symbol (the
-    // shape P245 fixed in `native_auto_dispatch`).
+    // across that would serialise every parallel arm resolving a symbol
+    // (matching `native_auto_dispatch`).
     let pending: Vec<CLibrary> = {
         let mut guard = DECLARED_LIBS
             .lock()
@@ -796,7 +789,7 @@ fn resolve_in_loaded(symbol: &str) -> Option<*const ()> {
     crate::platform::symbol_in_process(symbol)
 }
 
-/// @PLN174 F5 — set in a `LoftStoreCtx` word above the store number when the store was
+/// Bit set in a `LoftStoreCtx` word above the store number when the store was
 /// MINTED for the bridge's vector return and holds nothing yet: the foreign callback
 /// then adopts the bytes into that store instead of minting another (which would leave
 /// the minted one orphaned).  The cdylib reads only the low 16 bits (`LoftStore::store_nr`)

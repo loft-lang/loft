@@ -76,17 +76,6 @@ pub fn note_integer_overflow(op: &str, v1: i64, v2: i64) {
     crate::loft_eprintln!("soft-halt: integer overflow: {v1} {op} {v2}");
 }
 
-// @PLAN12 phase 3.5a (2026-05-24) — `RNG` thread-local + the
-// associated `rand_int` / `rand_seed` / `shuffle_ints` helpers
-// removed.  random's drain to lib/random/native/ makes the cdylib
-// the single source of RNG state for both backends (interpreter
-// dispatches via dlopen; native codegen via `loft::native_call`).
-// `rand_pcg` is now only depended on transitively through
-// lib/random/native/ — it stays in the loft crate's Cargo.toml
-// `[dependencies]` only because the workspace doesn't yet share
-// crate deps cleanly; safe to remove from src/Cargo.toml once the
-// `random` feature flag is also retired.
-
 /// @C80 / E-Uncomp (formal/operational.md) — arithmetic overflow is
 /// uncomputable, so the result is the integer null sentinel (`i64::MIN`) and
 /// execution CONTINUES.  It does NOT trap.  This reverses C54.G ("overflow
@@ -498,7 +487,7 @@ pub fn op_exclusive_or_long(v1: i64, v2: i64) -> i64 {
 pub fn op_shift_left_long(v1: i64, v2: i64) -> i64 {
     if v1 != i64::MIN && v2 != i64::MIN {
         // An out-of-range shift amount is @C85-null (not an internal invariant violation), so
-        // return the sentinel — debug and release then AGREE (release used to wrap by coincidence).
+        // return the null sentinel consistently in both debug and release builds.
         if !(0..64).contains(&v2) {
             return i64::MIN;
         }
@@ -728,7 +717,7 @@ pub fn op_exclusive_or_int(v1: i64, v2: i64) -> i64 {
 /// A bare `&String < &str` fails to compile — `String: PartialOrd<str>`
 /// doesn't exist — even though `==` works via the cross-type `PartialEq`.
 /// Routing `OpLtText` / `OpLeText` through these helpers unifies both
-/// provenances.  @P347.
+/// provenances.
 ///
 /// `@FR-E-NullArg` — ordering places `null` at the LOW extreme for every ordered type, `text`
 /// included: `null < v` is true, `v < null` false, `null < null` false — `null < ""` too, which a
@@ -793,7 +782,7 @@ pub fn op_eq_text<A: AsRef<str>, B: AsRef<str>>(a: A, b: B) -> bool {
     crate::text_null::is_null(a) == crate::text_null::is_null(b) && a == b
 }
 
-/// Text inequality — see [`op_eq_text`].  @P347 / #622.
+/// Text inequality — see [`op_eq_text`] (#622).
 #[inline]
 #[must_use]
 pub fn op_ne_text<A: AsRef<str>, B: AsRef<str>>(a: A, b: B) -> bool {
@@ -1222,14 +1211,13 @@ mod test {
 
     #[test]
     fn add_int_null_propagation() {
-        // Post-2c: integer IS i64.  Null sentinel is i64::MIN.
+        // integer is i64; null sentinel is i64::MIN.
         assert_eq!(op_add_int(i64::MIN, 5), i64::MIN);
     }
 
     // @C80 / E-Uncomp (formal/operational.md): integer `+`/`-`/`*` overflow is
     // uncomputable — the result is the null sentinel (i64::MIN) and execution
-    // CONTINUES; it does NOT panic.  This reverses the old C54.G "overflow traps,
-    // NOT a silent null" contract (these tests formerly asserted `should_panic`).
+    // CONTINUES; it does NOT panic.
     #[test]
     fn add_int_overflow_is_null() {
         assert_eq!(op_add_int(i64::MAX, 1), i64::MIN);

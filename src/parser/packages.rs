@@ -15,23 +15,16 @@ pub(super) fn file_exists(path: &str) -> bool {
     !path.is_empty() && crate::file_access::exists(path)
 }
 
-/// The "you probably meant `pkg::name`" message for an unresolved bare call, or
-/// `None` when no published package exports such a free function (@PLN13 phase 6,
-/// diagnostics slice).
+/// Build the "you probably meant `pkg::name`" hint for an unresolved bare call, or
+/// `None` when no published package exports such a free function.
 ///
-/// Bare calls into a library still do not RESOLVE — that is the rest of phase 6,
-/// and it has to settle stdlib shadowing first (a bare `find(…)` already binds to
-/// the stdlib `find`, silently). What this removes is the dead end: the name was
-/// right, it just was not imported, and the message now says where it lives.
-/// loft#789 — the advice has to be about the packages the BUILD resolved, not
-/// the ones the registry index knows.
+/// Bare calls into a library require an import (`pkg::name(…)` or `use pkg::(name);`);
+/// when a published package exports `name`, the hint names the package and import spelling.
 ///
-/// `resolved` names the packages this compilation already has, so a suggestion
-/// to import one of them can be recognised as the misdirection it is: the file
-/// says `use hex_world;` on its second line, the resolved `hex_world` came from
-/// `--lib` and has no such function, and the registry's `hex_world` is a
-/// different package that does. Telling the author to add an import they have
-/// already written sends them to check the one thing that is right.
+/// `resolved` lists the packages this compilation resolved (loft#789). When `name` is
+/// exported by a registry package whose name is already in `resolved` (for example via
+/// `--lib`), the two packages share a name without sharing `name`, so the hint reports
+/// that mismatch instead of advising a redundant `use`.
 #[cfg(feature = "registry")]
 pub(super) fn registry_fn_hint(name: &str, resolved: &[String]) -> Option<String> {
     let pkgs = crate::registry_index::packages_exporting_fn(name);
@@ -55,7 +48,7 @@ pub(super) fn registry_fn_hint(name: &str, resolved: &[String]) -> Option<String
     ))
 }
 
-/// Registry-less build: no index to consult, so no hint (@PLN13 phase 6).
+/// Registry-less build: no index to consult, so no hint.
 #[cfg(not(feature = "registry"))]
 pub(super) fn registry_fn_hint(_name: &str, _resolved: &[String]) -> Option<String> {
     None
@@ -66,9 +59,9 @@ pub(super) fn script_dir(cur_script: &str) -> &str {
     cur_script.rfind(sep()).map_or("", |p| &cur_script[0..p])
 }
 
-/// If `cur_dir` lives inside a `/tests/` tree, return the ancestor above
-/// `tests/`; otherwise `""`.  Used to locate the project-root `lib/`
-/// directory when running a script from `tests/`.
+/// Return the ancestor directory above `/tests/` when `cur_dir` lives inside a
+/// `tests/` tree, or `""` otherwise, so scripts under `tests/` can locate the
+/// project-root `lib/` directory.
 pub(super) fn tests_base_dir(cur_dir: &str) -> &str {
     let tests_infix = format!("{0}tests{0}", sep());
     if let Some(idx) = cur_dir.find(tests_infix.as_str()) {
@@ -79,11 +72,10 @@ pub(super) fn tests_base_dir(cur_dir: &str) -> &str {
 }
 
 /// Pure-resolution result from [`Parser::lib_path_manifest_resolve`].
-/// Callers decide when to apply side effects (native-lib registration,
-/// dependency queueing, etc.).  The legacy `lib_path_manifest` adapter
-/// applies them immediately; Phase A of the package-mode driver
-/// consults the manifest to build its package graph, then defers
-/// side-effect application until after pass-1 parsing.
+/// Callers decide when to apply manifest side effects (native-lib registration,
+/// dependency queueing, etc.): [`Parser::lib_path_manifest`] applies them
+/// immediately, while the package-mode driver builds its package graph first
+/// and defers side effects until after pass-1 parsing.
 pub(super) struct ResolvedPkg {
     pkg_dir: String,
     pub(super) entry: String,
@@ -649,23 +641,15 @@ impl Parser {
         }
     }
 
-    /// loft#2010 — the package this file is in answers for its own NAME, first: `use <id>`
-    /// where `<id>` is its `[package] name` binds its own entry.
+    /// Resolve `use <id>` against the enclosing package's own `[package] name` first (loft#2010).
     ///
-    /// A package is identified by its manifest's NAME, never by the directory it sits in.
-    /// Before this probe the only route from a package's `tests/` to its own entry was the
-    /// sibling probe, `<parent>/<id>/src/<id>.loft`, which finds the package itself only
-    /// when its directory happens to be named `<id>`.  In a checkout called anything else
-    /// the name fell through to whatever else answered to it — the installed registry
-    /// copy, or a neighbouring directory called `<id>` — and the suite ran against that
-    /// instead, green when the API had not changed.  Which CLI spelling ran the tests
-    /// decided it too, since only some of them put the source directory on `--lib`.
+    /// A package is identified by its manifest's name, regardless of the checkout directory's
+    /// name, so `tests/` inside a package always resolves `use <id>` to its own entry rather
+    /// than falling through to a sibling directory or an installed registry copy.
     ///
-    /// Only the package's own NAME, deliberately not every module of its `src/`: binding
-    /// a package's other modules local-first is the precedence change loft#949 measured
-    /// and declined (it rebinds the `graphics` ⟷ `mesh3d` overlap — see
-    /// [`Self::module_name_clash`]).  No other package ships a module under this
-    /// package's own name, so this branch moves nothing that overlap depends on.
+    /// Only the package's own name resolves here, not other modules under its `src/`: binding
+    /// internal modules local-first would alter cross-package module precedence (loft#949; see
+    /// [`Self::module_name_clash`]).
     pub(super) fn probe_own_package(&mut self, id: &str, cur_dir: &str, f: &mut String) {
         let Some((root, _)) = self.package_declared_deps(cur_dir) else {
             return;
@@ -1056,22 +1040,14 @@ impl Parser {
     #[allow(clippy::unused_self, dead_code)]
     pub(super) fn check_advisory(&mut self, _name: &str, _version: &str) {}
 
-    /// The lockfile that governs this program, read once — @PLN143 arc B.
+    /// Resolve `id` against the single lockfile governing this program.
     ///
-    /// WHICH lockfile that is comes from [`crate::resolution_scope::resolution_scope`],
-    /// not from where this probe sits in the chain: a package's root `loft.lock`, the
-    /// `<script>.loft.lock` beside a pinned script, or — in `Bare` scope — nothing,
-    /// because nothing is declared there.
+    /// [`crate::resolution_scope::resolution_scope`] determines which lockfile governs:
+    /// a package's root `loft.lock`, `<script>.loft.lock` beside a pinned script, or none
+    /// in `Bare` scope (the working directory's `loft.lock` is never consulted).
     ///
-    /// Three probes used to answer this, each re-deriving its own lockfile path
-    /// independently (beside the script, at the project root, and in the **cwd**), and a
-    /// disagreement between them was silent: a different version loads and nothing
-    /// errors.  The cwd leg is the one that made the same script resolve two ways from
-    /// two directories.
-    ///
-    /// Answers whether THIS probe resolved `id` — the caller needs to tell a version the
-    /// AUTHOR declared (a sidecar pin) from one the box merely happens to hold
-    /// (loft#968), and pairs that answer with the scope it already holds.
+    /// Returns `true` when this probe resolved `id`, letting callers distinguish an
+    /// author-declared pin from an unpinned local install (loft#968).
     #[cfg(feature = "registry")]
     pub(super) fn probe_governing_lock(
         &mut self,
@@ -1083,10 +1059,7 @@ impl Parser {
         if file_exists(f) {
             return false;
         }
-        // `None` is `Bare` scope: nothing is declared, so nothing pins this run.  There
-        // used to be a leg here reading the CWD's `loft.lock` — a file an earlier RUN
-        // wrote, in a directory that is not even the program's, deciding which version
-        // this run gets.
+        // `None` means `Bare` scope or a superseded lock entry: no active pin governs `id`.
         let Some(version) = self.lock_pin_in_force(id, scope, cur_script) else {
             return false;
         };
@@ -1116,11 +1089,9 @@ impl Parser {
     /// excluded it: the root `loft.toml`'s, and that of the package whose file says
     /// `use id` (`cur_script`).
     ///
-    /// [`crate::install::constraint_for`] is the one home of that rule (a lock records how
-    /// the manifest was last RESOLVED, so a pin a declaration has moved away from is stale
-    /// and the declaration wins); this asks it whether the pin still stands.  The load used
-    /// to take the pin without asking, while the install beside it did ask: `=0.1.0`
-    /// declared over a `0.1.2` lock loaded 0.1.2, and nothing said so.
+    /// [`crate::install::constraint_for`] owns that rule: a lock records how the manifest
+    /// was last resolved, so when a manifest constraint excludes the locked version, the
+    /// manifest constraint wins.
     #[cfg(feature = "registry")]
     pub(super) fn lock_pin_in_force(
         &mut self,
@@ -1163,25 +1134,15 @@ impl Parser {
         }
     }
 
-    /// @PLAN12 Phase 6.6 — auto-install on `use`.
+    /// Auto-install `id` from the registry on `use` when prior local and lockfile probes
+    /// leave it unresolved and `id` is a known package in the registry catalog.
     ///
-    /// When `id` doesn't resolve via any of the prior strategies
-    /// (path-dep, sibling lookup, lockfile + cached registry install)
-    /// AND `id` is a known package name in the registry catalog,
-    /// fire `install_one` to fetch + extract + lockfile-update,
-    /// then re-run the cached-registry-install probe.
+    /// Fetches, extracts, and updates the governing lockfile (when applicable), then
+    /// resolves `f` to the installed package's entry.
     ///
-    /// The Python comparison: `python my_script.py` with
-    /// `import requests` works if `pip install requests` was done
-    /// once.  Loft's equivalent — `loft my_script.loft` with
-    /// `use gridmesh;` — Just Works on first run by doing the
-    /// `pip install` step on the user's behalf.
-    ///
-    /// Off-switches: `LOFT_OFFLINE=1` and `LOFT_NO_AUTO_INSTALL=1`
-    /// both suppress this probe.  Surprise reduction: every cold
-    /// install prints `[registry] ...` lines (mirrors Cargo's
-    /// "Downloading…" output); steady-state (cache hit, resolved by
-    /// `probe_governing_lock`) is silent.
+    /// Suppressed when `LOFT_OFFLINE` or `LOFT_NO_AUTO_INSTALL` is set. Cold installs
+    /// print `[registry] ...` progress lines; cache hits resolved earlier by
+    /// [`Self::probe_governing_lock`] stay silent.
     #[cfg(feature = "registry")]
     pub(super) fn probe_auto_install(
         &mut self,
@@ -1218,23 +1179,16 @@ impl Parser {
         // ENOENT that aborts the whole resolution on Windows (nightly
         // `moros_glb_cli_end_to_end`).  Install without recording.
         let in_registry_cache = Self::script_in_registry_cache(cur_script);
-        // What this path installs UNDER — which lock governs it, which one it may write,
-        // and the signature it never waives — is one tested fact rather than a literal
-        // buried here (@PLN143).
+        // Governing lock, writable lock target, and mandatory signature verification come
+        // from one shared helper (`options_for_use`).
         let opts = crate::install::options_for_use(
             scope,
             in_registry_cache,
             std::env::var_os("LOFT_OFFLINE").is_some(),
         );
-        // Honour the declaration in force.  Two of them can be, and they are not the
-        // same kind: the root project's `[dependencies]` range (which also reaches a
-        // transitively-pulled `id` a library never pinned), and the governing lock's
-        // EXACT version — the resolved form of that range.  @PLN143: the lock used to
-        // decide only which file LOADED, so a pinned version that was not extracted yet
-        // was installed as "newest", and a fresh box ran a different program than the
-        // machine that pinned it.
-        // And the range the package whose file says `use id` names for it — the same third
-        // declaration `probe_cache_newest` honours (loft#1849).
+        // Honour every declaration in force: the governing lock's exact version, the root
+        // project's `[dependencies]` range (including transitive imports), and the range
+        // declared by the package whose file contains `use id` (loft#1849).
         let pinned = self.lock_pin_in_force(id, scope, cur_script);
         let pin = crate::install::use_constraint(
             pinned.as_deref(),
@@ -1309,31 +1263,19 @@ impl Parser {
         }
     }
 
-    /// @PLN143 arc E — say once when the declaration in force has fallen behind.
+    /// Emit a one-time notice when a locked or pinned dependency has a newer registry release.
     ///
-    /// A `loft.lock` has no expiry, so a pin holds forever and nothing about the
-    /// program's own code will ever say why: `cbor` 0.1.3 turned canonical map encode
-    /// from O(n³) to O(n²) with no API change at all, and a consumer pinned at 0.1.2
-    /// keeps hanging. `loft check` reports it, but that is a verb you have to think to
-    /// run — it only helps someone who already suspects what it would tell them.
+    /// Because `loft.lock` has no expiry, a pin holds indefinitely unless noticed:
     ///
-    /// What it costs is what shapes it:
+    /// - **No fetch.** Compares against the cached registry index only; silent when no
+    ///   cached index is present.
+    /// - **Once per package per run**, and only for packages `use`d by the root program
+    ///   rather than transitive dependencies.
+    /// - **Silent under `LOFT_OFFLINE`** or `LOFT_NO_UPGRADE_NOTICE`.
+    /// - **Silent where nothing is pinned** (`Bare` scope re-resolves on each run).
     ///
-    /// - **No fetch.** It speaks only when the cached index ALREADY knows (the index has
-    ///   its own 1-hour TTL); with no cache there is nothing to compare and it is silent.
-    /// - **Once per package per run**, not once per parse pass — and never for a
-    ///   dependency's own `use`, because "latest" is about what the PROGRAM named, and a
-    ///   deep graph would otherwise turn every build into a report.
-    /// - **Silent under `LOFT_OFFLINE`**: someone who has opted out of the registry for
-    ///   this run has not asked what the registry now holds.
-    /// - **Silent where nothing is pinned.** A bare script re-decides every run, so it
-    ///   cannot be behind — the notice exists for the scope that HAS a declaration.
-    ///
-    /// It names the cure the scope actually takes: `loft install <pkg>` updates a
-    /// package's lock beside its manifest, while a pinned script is re-pinned with
-    /// `loft pin <script>`.
-    ///
-    /// Off-switch: `LOFT_NO_UPGRADE_NOTICE=1`.
+    /// Names the matching update command: `loft install <pkg>` for a package manifest, or
+    /// `loft pin <script>` for a sidecar-pinned script.
     #[cfg(feature = "registry")]
     pub(super) fn pin_behind_notice(
         &mut self,
@@ -1529,25 +1471,17 @@ impl Parser {
         }
     }
 
-    /// @PLN146 F5/F4 — record what this package's `--html` page has to carry: its
-    /// `[[font]]` families and its `[[embed]]` files.  Both manifest-registration
-    /// paths call it, for the same reason `[wasm.bridge].host_js` is registered from
-    /// both: a library reached through one path and not the other would lose its
-    /// browser half silently.  Identical declarations are one entry — the app and a
-    /// library it uses may name the same font or the same pack, and agreeing about
-    /// it is not a conflict.
+    /// Record the `[[font]]` families and `[[embed]]` files this package's `--html` page
+    /// carries. Both manifest-registration paths call this helper so libraries reached via
+    /// any resolution path preserve their browser declarations; duplicate entries collapse.
     pub(super) fn register_page_declarations(&mut self, m: &manifest::Manifest) {
         for f in &m.fonts {
             if !self.data.declared_fonts.contains(f) {
                 self.data.declared_fonts.push(f.clone());
             }
         }
-        // @PLN146 F4 — and the files this package's page must carry.  Same route,
-        // same reason: a library reached through one registration path and not the
-        // other would lose its browser half with nothing said.  Each declaration
-        // already knows the manifest dir its `source` is relative to, so a
-        // consumer's build finds the LIBRARY's file rather than looking for one of
-        // its own with that name.
+        // Each embed entry records the manifest directory its `source` is relative to, so
+        // consumer builds resolve the library's own file.
         for e in &m.embeds {
             if !self.data.declared_embeds.contains(e) {
                 self.data.declared_embeds.push(e.clone());
@@ -1555,18 +1489,10 @@ impl Parser {
         }
     }
 
-    /// Register native crate info from a loft.toml manifest.
-    /// Called when a .loft file was found directly via lib_dirs (not through
-    /// lib_path_manifest), so the manifest's native crate registration would
-    /// otherwise be skipped.
-    /// Does this loft satisfy the package's `loft = ">=…"` floor?  ONE home for the
-    /// question, asked on EVERY path that adopts a manifest — a `--lib` resolution, a
-    /// sibling package a library's own `use` reaches, the ancestor walk — because a floor
-    /// checked on one path and not another is a guard the `use` ORDER decides: `use a; use b`
-    /// refused `b`'s floor while `use b; use a` accepted it, `b` having been adopted as `a`'s
-    /// sibling first and the direct `use` then deduplicated (@PLN174 F6).  A refusal is
-    /// fatal: the floor names the first release whose runtime the package's code needs, and
-    /// an older host reading past what it was given is the failure the floor exists to stop.
+    /// Check whether this loft binary satisfies `m.loft_version` (`loft = ">=…"`).
+    /// Checked on every path that adopts a manifest (`--lib`, sibling packages, and
+    /// ancestor walks) so `use` order cannot bypass a package's runtime floor; an
+    /// unsatisfied or malformed requirement emits a fatal diagnostic.
     pub(super) fn loft_floor_holds(&mut self, id: &str, m: &manifest::Manifest) -> bool {
         let Some(ref req) = m.loft_version else {
             return true;
@@ -1582,8 +1508,7 @@ impl Parser {
                 );
                 false
             }
-            // @PLN102 arc B: a constraint the loader cannot honour is
-            // rejected loudly, not silently treated as "any version".
+            // Reject unparseable version constraints instead of treating them as unconstrained.
             manifest::VersionCheck::Malformed(why) => {
                 diagnostic!(
                     self.lexer,
@@ -1595,6 +1520,8 @@ impl Parser {
         }
     }
 
+    /// Register native crate, C library, and browser-bridge metadata from `manifest_path`
+    /// when a `.loft` file is resolved directly rather than through [`Self::lib_path_manifest`].
     pub(super) fn register_native_manifest(
         &mut self,
         manifest_path: &std::path::Path,
@@ -1626,18 +1553,11 @@ impl Parser {
             self.pending_native_libs.push(path);
             self.native_lib_regs.push((stem.clone(), pkg_dir.clone()));
         }
-        // @PLN11 N3 Step 3 (default-native) / F2 — mirror `apply_manifest_side_effects`:
-        // a normal loft library reached via THIS direct-resolution / sibling-package /
-        // ancestor-walk path must ALSO be recorded as a native-compile candidate.
-        // Without it the two resolution paths diverge: a library pulled in transitively
-        // (or used directly *after* it was already loaded transitively, so the direct
-        // `use` dedups) is loaded here but never recorded — so it never builds its own
-        // cdylib and its direct calls interpret.  A hand-written cdylib (`native`) serves
-        // the library's `#native` calls; its LOFT functions compile too when the library
-        // also declares the `[native] crate` that cdylib is built from, which is what the
-        // generated code links its `#native` calls against (@PLN199 E2) — on the C-ABI link
-        // only: the legacy rlib link cannot put that crate into a cdylib, so there the
-        // cdylib keeps standing in for the library.
+        // Mirror `apply_manifest_side_effects`: record normal loft libraries reached via
+        // direct, sibling, or ancestor-walk resolution as native-compile candidates so
+        // transitive or deduplicated `use` paths still compile their loft functions.
+        // Libraries with a hand-written cdylib (`[library] native`) also compile their loft
+        // functions when they declare `[native] crate` and C-ABI linking is active.
         if (m.native.is_none() || Self::links_its_native_crate(&m))
             && !self.pending_native_compile.iter().any(|d| d == &pkg_dir)
         {
@@ -1657,17 +1577,9 @@ impl Parser {
                     .native_packages
                     .push((crate_name.clone(), pkg_dir.clone()));
             }
-            // @PLAN12 phase 2 step 2 (2026-05-24) — same manifest-driven
-            // `native_symbols` + `def.native` population as
-            // `apply_manifest_side_effects` (the legacy path).  The
-            // sibling-package probe (used when a script reaches a library
-            // via cwd ancestry rather than `--lib`) hits THIS function;
-            // without the same population, `[native.functions]` entries
-            // would be visible only to native codegen via the legacy
-            // path's `native_symbols` lookup — the sibling path would
-            // leave def.native empty and the interpreter dispatch path
-            // would silently fall through to OpCall with an empty body,
-            // returning null instead of dispatching to the cdylib.
+            // Populate `native_symbols` and `def.native` from `[native.functions]`, matching
+            // `apply_manifest_side_effects`, so sibling-package resolution dispatches both
+            // native codegen and interpreter calls to the cdylib.
             for (loft_name, rust_symbol) in &m.native_functions {
                 self.data
                     .native_symbols
@@ -1689,11 +1601,9 @@ impl Parser {
                     rust_symbol.clone_into(&mut self.data.definitions[d_nr as usize].native);
                 }
             }
-            // P266: same ownership-driven restriction as
-            // `apply_manifest_side_effects` above — only map `#native`
-            // symbols whose definition lives in THIS package's source
-            // tree, so out-of-order manifest/source loading can't make
-            // one package claim another's symbols.
+            // Restrict `#native` symbol-to-crate mapping to definitions inside `pkg_dir`,
+            // matching `apply_manifest_side_effects`, so load order cannot assign one
+            // package's symbols to another.
             for d_nr in 0..self.data.definitions() {
                 let def = self.data.def(d_nr);
                 let sym = def.native();
@@ -1711,14 +1621,9 @@ impl Parser {
                     .insert(sym.to_string(), rust_crate.clone());
             }
         }
-        // #453 — a `[wasm.bridge]` library must register its bridge crate +
-        // routes + host_js even with NO `[native]`. This used to sit INSIDE the
-        // `m.native_crate` guard above, so a browser-only bridge lib (no native
-        // crate) reached through `--lib` / a `path` dep / the sibling walk
-        // silently dropped its routes and `--html` failed with P269. Register it
-        // ungated, mirroring `apply_manifest_side_effects` — the legacy resolution
-        // path that always got this right. (lib_plan-29 W1c bridge crate + routes,
-        // W2 host_js.)
+        // Register `[wasm.bridge]` crate, routes, and `host_js` outside the `m.native_crate`
+        // guard so browser-only bridge libraries with no `[native]` section still wire their
+        // routes in `--html` builds (#453), matching `apply_manifest_side_effects`.
         if let Some(ref bridge_crate) = m.wasm_bridge_crate {
             if !self
                 .data
@@ -1752,10 +1657,10 @@ impl Parser {
     /// Returns `Some(entry_path)` when the layout exists and the version passes,
     /// `None` otherwise.
     ///
-    /// Legacy path: delegates to [`lib_path_manifest_resolve`] for pure
-    /// resolution, then applies side-effects via [`apply_manifest_side_effects`].
-    /// Phase A calls `lib_path_manifest_resolve`
-    /// directly and builds the package graph explicitly.
+    /// Delegates pure resolution to [`Self::lib_path_manifest_resolve`] and immediately
+    /// applies [`Self::apply_manifest_side_effects`]; the package-mode driver calls
+    /// `lib_path_manifest_resolve` directly to build the package graph before applying
+    /// side effects.
     pub(super) fn lib_path_manifest(&mut self, dir: &str, id: &str) -> Option<String> {
         let resolved = self.lib_path_manifest_resolve(dir, id)?;
         if let Some(m) = resolved.manifest.as_ref() {
@@ -1768,24 +1673,14 @@ impl Parser {
     /// effects on `self.data` / `self.lib_dirs` / `self.pending_*`; the only
     /// state touched is `self.lexer.diagnostics` on a version-mismatch fatal.
     ///
-    /// This is the entry point used by Phase A of the package-mode driver
-    /// , which needs to enumerate files + package edges without
-    /// spilling symbol-table side-effects before pass-1 parsing begins.
+    /// Used by the package-mode driver to enumerate files and package edges
+    /// before pass-1 parsing begins without mutating symbol tables prematurely.
     pub(super) fn lib_path_manifest_resolve(&mut self, dir: &str, id: &str) -> Option<ResolvedPkg> {
-        // @P296-sibling (Windows) — build the package paths with
-        // `Path::join` rather than `format!("{dir}/{id}")`.  When `dir` is
-        // an absolute Windows path (`D:\a\loft\loft\lib`, e.g. a `--lib`
-        // argument built via `PathBuf::join`), interpolating a literal `/`
-        // produces a mixed-separator path; `Path::join` uses the platform
-        // separator consistently so nested `--lib` packages resolve on
-        // Windows (the crystal_gold CI failure: "Library 'audience_crystal'
-        // not found").  No behavioural change on Linux/macOS.
-        // #408 — accept `--lib` pointing AT the package dir itself (its basename
-        // matches `id` and it carries a loft.toml), not only at its parent.
-        // Without this, `--lib path/to/crypto` looks for `path/to/crypto/crypto`,
-        // fails, and `use crypto` falls through to an installed registry copy —
-        // the shadowing that made a local lib's `[wasm.bridge]` routes unreachable
-        // in `--html`. Falls back to `<dir>/<id>` for the normal parent-dir search.
+        // Build package paths with `Path::join` so Windows `--lib` paths keep consistent
+        // platform separators rather than mixing `\` and `/`.
+        // Accept `--lib` pointing directly at the package directory (when its basename
+        // matches `id` and it contains `loft.toml`) as well as at its parent directory
+        // (#408), preventing `--lib path/to/pkg` from falling through to a cached copy.
         let dir_pb = std::path::Path::new(dir);
         let pkg_dir_pb = if crate::file_access::file_name(dir_pb).as_deref() == Some(id)
             && crate::file_access::is_file(dir_pb.join("loft.toml"))
@@ -1812,12 +1707,10 @@ impl Parser {
             if !self.loft_floor_holds(id, &m) {
                 return None;
             }
-            // @PLN102 arc B-semantic — the compatibility `contract` axis (a
-            // monotone integer; increments on a silent breaking change, distinct
-            // from the calendar release tag above).  Too-old is a hard reject;
-            // drift (loft advanced past the tested epoch) WARNS — the arc-C
-            // deprecation channel — and loads, so the fix is the author
-            // republishing, never a silent wrong answer for the consumer.
+            // Check the semantic compatibility `contract` integer (incremented on breaking
+            // semantics changes, independent of the calendar release version). Requiring a
+            // newer contract is a fatal error; lagging behind the current contract warns and
+            // continues loading.
             if let Some(ref creq) = m.contract {
                 let cur = manifest::CONTRACT_VERSION;
                 match manifest::check_contract(creq, cur) {
@@ -1881,30 +1774,11 @@ impl Parser {
         }
     }
 
-    /// Apply the parser-state side effects that the legacy `lib_path_manifest`
-    /// performs for a resolved package: native-lib registration,
-    /// native-symbol / native-crate bookkeeping, sibling-dependency search
-    /// paths (`lib_dirs`), and queued transitive package loads
-    /// (`pending_pkg_deps`).
-    /// @PLN24 arc D — register a package's C libraries: the ones it DECLARES
-    /// (`[c] libs`) and the one it SHIPS SOURCE FOR (`[c] shim`, built by `cc`).
+    /// Record a library whose `[library] placement` requests out-of-process execution.
     ///
-    /// A `[c]` entry is the only way a `#c` binding reaches past libc and the
-    /// cdylibs loft already loaded, and both parser paths into a manifest need
-    /// it — which is exactly why it lives here once. The plan's own risk is
-    /// `N × silence`: a fact restated at several sites goes wrong quietly at
-    /// each, and this fact already had two homes before the shim would have
-    /// made it four.
-    ///
-    /// **A built shim is registered as an ordinary library**, so the
-    /// interpreter's `dlopen`, the `--native` link line and the symbol resolver
-    /// stay one code path and cannot disagree about what a shim is.
-    /// @PLN119 arc A — note a library that asked to run out of process.
-    ///
-    /// An unreadable `placement` value is an ERROR rather than a fallback to
-    /// in-process: the two placements are meant to be indistinguishable in
-    /// behaviour, so a typo would produce a program that runs correctly and
-    /// isolates nothing, and no output would ever show the difference.
+    /// An unrecognised `placement` value emits an error rather than falling back to
+    /// in-process execution, because both placements have identical functional behaviour
+    /// and a silent fallback would hide the missing isolation.
     pub(super) fn record_placement(&mut self, m: &manifest::Manifest, pkg_dir: &str) {
         let Some(ref spelled) = m.placement else {
             return;
@@ -1933,9 +1807,8 @@ impl Parser {
     }
 
     /// Whether a library with a hand-written cdylib (`[library] native`) also compiles its
-    /// loft functions: it declares the `[native] crate` that cdylib is built from, and the
-    /// build links native crates by C-ABI — the legacy rlib link (`LOFT_NATIVE_CABI=0`)
-    /// cannot take that crate into a library cdylib (@PLN199 E2).
+    /// loft functions: true when it declares `[native] crate` and C-ABI linking is active
+    /// (`rlib` linking under `LOFT_NATIVE_CABI=0` cannot link that crate into a library cdylib).
     fn links_its_native_crate(m: &manifest::Manifest) -> bool {
         m.native_crate.is_some() && crate::platform::native_cabi_link()
     }
@@ -2050,6 +1923,12 @@ impl Parser {
         }
     }
 
+    /// Register a package's declared C libraries (`[c] libs`) and source shim (`[c] shim`,
+    /// compiled via `cc`).
+    ///
+    /// Both manifest-loading paths call this helper so `#c` bindings resolve external C
+    /// libraries and built shims identically across the interpreter's `dlopen`, `--native`
+    /// linking, and symbol resolution.
     pub(super) fn register_c_libraries(&mut self, m: &manifest::Manifest, pkg_dir: &str) {
         let mut entries: Vec<(String, Vec<String>)> =
             m.c_libs.iter().map(|l| (l.clone(), Vec::new())).collect();
@@ -2091,10 +1970,8 @@ impl Parser {
                 entries.push(entry);
             }
         }
-        // @PLN24 arc G — the optional list joins here, flagged. A shim is never
-        // optional: the package ships its source and loft just built it, so it
-        // is present by construction and an absent one is a build failure the
-        // author has already been told about.
+        // Append `[c] optional_libs` flagged as optional. Built shims are never optional:
+        // the package ships their source, so a missing shim is already a build error.
         let entries = entries.into_iter().map(|(l, shim)| (l, shim, false)).chain(
             m.c_optional_libs
                 .iter()
@@ -2105,6 +1982,9 @@ impl Parser {
         }
     }
 
+    /// Apply parser-state side effects for a resolved package: native-library and C-library
+    /// registration, native-symbol and wasm-bridge bookkeeping, dependency search directories
+    /// (`lib_dirs`), and queued transitive package loads (`pending_pkg_deps`).
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn apply_manifest_side_effects(
         &mut self,
@@ -2123,20 +2003,15 @@ impl Parser {
             self.native_lib_regs
                 .push((stem.clone(), pkg_dir.to_string()));
         }
-        // @PLN11 Arc N / N3 Step 3 — **default-native**.  Every `use`d normal loft
-        // library is a native candidate: record the package dir; the driver marks +
-        // builds + loads after scope analysis (see `pending_native_compile`).  No
-        // opt-in, no flag — "libraries compile, scripts interpret" is the default.
-        //   - `native` (a hand-written cdylib via `[library] native = ...`) serves the
-        //     library's `#native` calls; its loft functions compile as well when the
-        //     library declares the `[native] crate` that cdylib is built from (@PLN199 E2).
-        //   - `LOFT_NO_NATIVE_LIBS=1` is the interpret escape (handled in the driver:
-        //     it clears `pending_native_compile`), used by the dev/edit loop + the
-        //     parity reference until Step 4 (dev-interpret-on-edit) lands.
-        //   - A build failure silently interprets (Step 2), so recording a library
-        //     that can't compile native is harmless.
-        // The legacy `[library] compile = "native"` opt-in is now redundant but still
-        // accepted (a no-op): default-native already records it.
+        // Default-native: record every normal `use`d loft library as a native-compile
+        // candidate for the driver to build and load after scope analysis (`pending_native_compile`).
+        //   - Libraries with `[library] native` compile their loft functions too when they
+        //     declare `[native] crate` under C-ABI linking.
+        //   - `LOFT_NO_NATIVE_LIBS=1` clears `pending_native_compile` in the driver to force
+        //     interpretation.
+        //   - Build failures fall back to interpretation in the driver.
+        //   - `[library] compile = "native"` is an accepted no-op since native compilation is
+        //     already the default.
         if (m.native.is_none() || Self::links_its_native_crate(m))
             && !self.pending_native_compile.iter().any(|d| d == pkg_dir)
         {
@@ -2175,22 +2050,10 @@ impl Parser {
                     .native_symbols
                     .insert(loft_name.clone(), rust_symbol.clone());
             }
-            // @PLAN12 phase 2 step 2 (2026-05-24) — make
-            // `[native.functions]` entries fully equivalent to
-            // `#native "symbol"` annotations.  For each manifest
-            // entry whose loft fn name matches a definition owned by
-            // this package, populate `def.native` so the interpreter's
-            // `wire_native_fns` (which keys off `def.native`) and the
-            // bytecode dispatch (`state/codegen.rs:2207-2217`, which
-            // also reads `def.native`) see the binding without
-            // requiring the redundant `#native` annotation.  Native
-            // codegen already consulted `native_symbols` directly so
-            // this isn't strictly required for the native path, but
-            // unifying the two paths is the whole point of step 2.
-            //
-            // Ownership check (`def.position.file.starts_with(pkg_dir)`)
-            // mirrors the @P266-style guard below: only populate defs
-            // physically inside this package's source tree.
+            // Make `[native.functions]` manifest entries equivalent to `#native "symbol"`
+            // annotations by populating `def.native` on matching definitions inside `pkg_dir`,
+            // so interpreter native wiring and bytecode dispatch resolve them alongside native
+            // codegen's `native_symbols` table.
             for (loft_name, rust_symbol) in &m.native_functions {
                 let candidates = [format!("n_{loft_name}"), loft_name.clone()];
                 for d_nr in 0..self.data.definitions() {
@@ -2207,18 +2070,9 @@ impl Parser {
                     rust_symbol.clone_into(&mut self.data.definitions[d_nr as usize].native);
                 }
             }
-            // P266: map only `#native` symbols whose definition lives in
-            // THIS package's source tree, not every unmapped symbol in
-            // the whole `data.definitions()` list.  The earlier
-            // walk-and-claim shape over-assigned: when manifests were
-            // registered out-of-order with their sources (e.g. lib/web
-            // manifest registered before lib/server's source was parsed,
-            // then lib/server's manifest registered with both packages'
-            // defs already in the table), it left lib/web's symbols
-            // pointing at `loft_server` and lib/server's symbols pointing
-            // at `loft_web`.  Restricting by `position.file.starts_with(
-            // pkg_dir)` makes the assignment ownership-driven instead of
-            // call-order-driven.
+            // Map only `#native` symbols whose definition lives inside `pkg_dir` so
+            // manifest registration order cannot assign one package's symbols to another's
+            // Rust crate.
             for d_nr in 0..self.data.definitions() {
                 let def = self.data.def(d_nr);
                 let sym = def.native();
@@ -2236,9 +2090,7 @@ impl Parser {
                     .insert(sym.to_string(), rust_crate.clone());
             }
         }
-        // lib_plan-29 W1c (2026-05-29) — register WASM bridge crate +
-        // routes for `--html` builds.  Mirrors the `[native]` block
-        // above, scoped to the browser-WASM target.
+        // Register the WASM bridge crate and symbol routes for `--html` builds.
         if let Some(ref bridge_crate) = m.wasm_bridge_crate {
             if !self
                 .data
@@ -2256,10 +2108,8 @@ impl Parser {
                     .insert(loft_sym.clone(), (bridge_crate.clone(), bridge_fn.clone()));
             }
         }
-        // lib_plan-29 W2 (2026-05-29) — resolve `[wasm.bridge].host_js`
-        // relative to the package root and register the absolute path.
-        // The `--html` driver concatenates each registered file into
-        // the HTML preamble.
+        // Resolve `[wasm.bridge].host_js` relative to `pkg_dir` and register its path so
+        // the `--html` driver includes it in the HTML preamble.
         if let Some(ref host_js_rel) = m.wasm_bridge_host_js {
             let abs = std::path::Path::new(pkg_dir).join(host_js_rel);
             let abs_str = abs.to_string_lossy().to_string();
@@ -2268,26 +2118,10 @@ impl Parser {
             }
         }
         self.register_page_declarations(m);
-        // PKG.3: register dirs for dependency resolution.
-        //
-        // For plain-version deps (`foo = "0.1"`) and the legacy
-        // sibling-probe shape (no path declared): register the
-        // package's parent dir `dir` so `<dir>/<dep_name>` resolves
-        // via sibling lookup.
-        //
-        // @PLAN12 phase 3.5b (2026-05-24) — for path-deps
-        // (`foo = { path = "../external/foo" }`), resolve the path
-        // relative to this package's directory (`pkg_dir`), then
-        // register the PARENT of the resolved location.  This lets
-        // the existing sibling-probe at
-        // `<resolved-parent>/<dep_name>/loft.toml` find the external
-        // package.  Without this, the inline-table path field was
-        // decorative — manifests like `lib/audience_crystal/loft.toml`
-        // worked by coincidence (their `path = "../gridmesh"`
-        // happened to point at a sibling in `lib/`, also covered by
-        // the `--lib lib` cmdline arg).  This change makes the path
-        // field actually do what it says, unlocking external library
-        // extractions.
+        // Register dependency search directories and queue unloaded dependencies.
+        // Plain version dependencies (`foo = "0.1"`) register this package's parent `dir`
+        // for sibling lookup (`<dir>/<dep_name>`); path dependencies (`foo = { path = "…" }`)
+        // resolve relative to `pkg_dir` and register the resolved path's parent directory.
         for (dep_name, dep_value) in &m.dependencies {
             let resolved_parent = if let Some(path) = manifest::extract_path_dep(dep_value) {
                 let dep_pkg_path = std::path::Path::new(pkg_dir).join(path);

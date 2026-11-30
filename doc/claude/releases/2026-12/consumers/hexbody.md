@@ -24,3 +24,7 @@ Audited at `e2e04c5` (`main`; geometry extracted to `loft-libs-world`, repositor
 ## 4 — `reinvented`
 
 - None remaining (geometry already extracted to `loft-libs-world`).  *(Note for sibling design-only repo `crew_punk`: update `HULLS.md:564-579` — `hex_roof 0.1.10` and `hex_way 0.1.7` have since shipped exact ridge primitives, `width32`, and round-trip fixes.)*
+
+## Outcome
+
+- Merged in <https://github.com/loft-lang/hexbody/pull/2> (updating dependencies to 2026-12 registry releases, switching `tools/run_tests.sh` default to C `--native`, retiring `tests/house.loft:42` `%` tail workaround and stale `libloft.rlib` notes, and verifying all 24 gates) and <https://github.com/jjstwerff/crew_punk/pull/1> (refreshing `HULLS.md` for `hex_roof 0.1.10` / `hex_way 0.1.7` / 2026-12 capabilities).

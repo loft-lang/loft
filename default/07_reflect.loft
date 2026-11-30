@@ -1,21 +1,18 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F107 — Type reflection (catalogue anchor, @PLN92)
+// @F107 — Type reflection (catalogue anchor)
 //
-// @PLN127 arc B — type reflection: the declared shape of a type, as data.
+// Type reflection: the declared shape of a type as data.
 //
-// loft already had two levels of reflection reachable from loft code — VALUE
-// (`{x:j}`, `Type.parse`) and FRAME (`stack_trace`) — and a third, the SCHEMA,
-// that only Rust and a foreign JavaScript reader could see. A generic
-// serialiser, an ORM or a schema migration needs the third one: the fields of a
-// type, with their names, types and offsets, without holding a value.
+// Alongside value formatting/parsing (`{x:j}`, `Type.parse`) and frame
+// inspection (`stack_trace`), schema reflection exposes the fields of a type —
+// their names, types, and byte offsets — without holding a value, supporting
+// generic serialisers, ORMs, and schema migrations.
 //
-// The shape of the answer follows `stack_trace` (`04_stacktrace.loft`), which is
-// the shipped precedent for surfacing a Rust-side fact as an ordinary loft
-// struct family filled by a native. The SOURCE follows @PLN105's `LayoutDesc` —
-// the same descriptor the browser bridge reads, pinned byte-for-byte against the
-// @PLN97 layout dump. Reading it rather than the type table is what stops
-// reflection becoming a second, drifting description of the same layout.
+// Like `stack_trace` (`04_stacktrace.loft`), a native function populates a
+// plain loft struct family.  Data comes from `LayoutDesc` — the same layout
+// descriptor the browser bridge reads and the layout dump pins — so reflection
+// shares one layout source instead of reading the type table separately.
 
 // ---  Type reflection  ---
 

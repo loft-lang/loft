@@ -2,78 +2,42 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I80 — Tracker indexer
 //
-// @PLAN37 phase 07 — loft-native tracker-index scanner.
+// Loft-native tracker-index scanner (`make index-loft`, companion to `scan.sh`).
 //
-// Single-shot mode: walks the files git carries (@PLN119 arc F —
-// the hard-coded root list is gone), finds every tracker-tag
-// reference in indexable files, and prints one JSON-Lines record
-// per match to stdout.  The families are `@P<n>`,
-// `@PLAN<n>(-<seg>)*`, `@PLN<n>` (the CANONICAL plan tag),
-// `@GH<n>`, `@FR-<Rule>`, `@C<n>`, `@F<n>` / `@I<n>` and `@AAA-###`.
+// Walks the indexable files git carries, finds every tracker-tag reference
+// and markdown link, and writes either JSON Lines (default) or the full
+// bucketed `index/tags.json` object (`LOFT_INDEX_BUCKETED=1`) to stdout.
 //
-// Keeping that list right is load-bearing rather than tidy: this
-// sentence claimed `@P` and `@PLAN` alone while `@PLN` had become
-// the canonical plan tag, and the scanner matched what the
-// sentence said — so `idx tag:@PLN157` answered `[]` at exit 0
-// for a tag with hundreds of references (loft#1544).
-// Each line is a self-contained object:
+// Indexed tag families: `@P<n>`, `@` + `PLAN<n>(-<seg>)*`, `@PLN<n>`
+// (canonical plan tag; loft#1544), `@GH<n>`, `@FR-<Rule>`, `@C<n>`,
+// `@F<n>` / `@I<n>`, `@AAA-###`, plus unprefixed `P<n>` and `plan-<n>`
+// recorded under `legacy:` keys.
 //
-//   {"tag":"@P259","file":"a.md","line":42,"context":"..."}
+// In default JSON-Lines mode each match is one object:
 //
-// Bucketing into the `index/tags.json` per-tag-array shape
-// happens downstream via jq (one liner; cheaper than building
-// the nested structure in loft and easier to test).  Matches
-// the bash scanner's tag set on committed code (asserted by
-// `tests/index_hygiene.rs::index_hygiene_clean`).
+//   {"tag":"@GH42","file":"a.md","line":42,"context":"...","valid":true}
 //
-// Still-open follow-ups (each its own commit): full
-// `tags.json` emission (legacy buckets, broken validation,
-// markdown links, problems_*, plans_*), `lib/fs_watch/` for
-// `--watch` mode, WebSocket daemon, CLI client, standalone
-// binary build.
-//
-// The bash scanner remains the canonical bootstrap path —
-// `make index` still drives `scan.sh`.  This binary is the
-// loft-side equivalent that `make index-loft` runs.
+// Tag-set parity with `scan.sh` is asserted by
+// `tests/index_hygiene.rs::index_hygiene_clean`.
 
-// Roots returned from a fn rather than a `const vector<text>`
-// because the native backend doesn't yet wire module-scope
-// vector consts into `stores.const_refs` — emit reads index 565
-// from a zero-length slice and crashes.  Pre-existing native
-// gap; will file a P-issue separately.  The fn-local literal
-// works in both backends and the call cost is one allocation
-// per `main()` invocation, which is fine for a single-shot
-// scanner.
-//
-// @PLN9: cwd-relative repo-root scanner — reads doc/, src/, etc. from the
-// working directory; #cwd opts out of the program-relative default.
+// Runs against the caller's working directory (repo root) rather than the
+// source file's directory.
 #cwd
 
-// @PLN119 arc F — git as a typed library, so this scanner can ask which
-// files the repository actually carries.
 use git;
-// Every indexable file in the repository, asked of git rather than
-// worked out.
+
+// Every indexable file in the repository, queried from git.
 //
-// This used to be a hard-coded root list plus a hand-maintained set
-// of directory names that mean "ignored" (`target`, `node_modules`,
-// `pkg`, `generated`, a worktree...) plus a special case for the
-// top level.  All three were the same thing: a copy of `.gitignore`
-// maintained by hand, and stale the moment anyone edited the real
-// one.  Every comment in that skip list said so — "bash's
-// `git ls-files` skips these" — so now we ask git.
-//
-// `tracked_files()` is `--cached --others --exclude-standard`: what
-// git would CARRY.  A file added but not yet committed is part of
-// the work and gets indexed; a build artefact `.gitignore` names is
-// not.  That distinction is git's to make.
+// `tracked_files()` runs `--cached --others --exclude-standard`: files git
+// tracks or would stage are indexed, while `.gitignore`d build outputs are
+// skipped automatically.
 // @GIT-001 — ask git for what it would carry, rather than hand-maintain a skip list.
 fn indexable_files() -> vector<text> {
     out: vector<text> = [];
     for p in git::tracked_files() {
         if is_indexable_ext(p) { out += [p]; }
     }
-    // The language suite (loft-lang/loft-suite, @PLN193) holds the rule-linked corpus
+    // The language suite (loft-lang/loft-suite) holds the rule-linked corpus
     // OUTSIDE this repository.  A checkout beside this one is enumerated the same way,
     // its paths prefixed with the directory (`../loft-suite/rules/...`), so a rule's
     // cells there answer `idx tag:@FR-<rule>` beside the code sites here.
@@ -88,12 +52,7 @@ fn indexable_files() -> vector<text> {
     out
 }
 
-// ── Leaf helpers (declared first so the validators below can
-// resolve their return types without depending on loft's
-// two-pass forward-resolution — @P281 workaround).
-//
-// `basename_leaf` removed in @PLAN37 phase 10.16: the stdlib
-// `text.basename()` method (added in 10.9) replaces it.
+// ── Leaf helpers (declared before the validators that call them) ──
 
 // True for ASCII digits.
 fn is_digit_leaf(c: character) -> boolean {
@@ -281,24 +240,21 @@ fn set_contains(valid_set: vector<text>, needle: text) -> boolean {
     false
 }
 
-// Classify a tag as valid (resolves to an existing PROBLEMS
-// row or plan dir) or broken.  Mirrors scan.sh's broken-tag
-// validator: `@P<n>[<letter>]` validates against PROBLEMS.md
-// row IDs (with optional letter stripped); `@PLAN<n>(-...)`
-// validates against the plan-dir number prefix (sub-phase
-// suffixes like `-04-iii.a` ignored — matches scan.sh's "v1
-// rule" of parent-plan-only validation).  Legacy bare-name
-// refs (`legacy:P<n>`, `legacy:plan-<n>`) are accepted as-is
-// (the migration index doesn't gate them — same as scan.sh).
+// Classify a tag as valid (resolves to an existing PROBLEMS row, plan
+// directory, or design decision) or broken:
+//   - `@P<n>[<letter>]` checks `<n>` against `PROBLEMS.md` row IDs.
+//   - `@` + `PLAN<n>(-...)` checks `<n>` against plan-dir number prefixes
+//     (sub-item suffixes such as `-04-iii.a` are ignored).
+//   - `@C<n>` checks `<n>` against `valid_decisions`.
+//   - `legacy:`-prefixed bare references always return `true` here.
 fn tag_is_valid(tag: text, valid_pids: vector<text>, valid_plans: vector<text>,
                 valid_decisions: vector<text>) -> boolean {
     tlen = tag.size();
     if tlen == 0 { return true; }
-    // Legacy refs are never marked broken.
     if tag.starts_with("legacy:") { return true; }
     if tlen > 2 && tag.starts_with("@C") && is_digit_leaf(tag[2]) { return set_contains(valid_decisions, tag[2..tlen]); }
     if tag.starts_with("@PLAN") {
-        // Extract the digit prefix immediately after @PLAN.
+        // Extract the digit prefix immediately after the 5-byte prefix.
         i = 5;
         if i >= tlen || !is_digit_leaf(tag[i]) { return true; }
         j = i;
@@ -307,8 +263,7 @@ fn tag_is_valid(tag: text, valid_pids: vector<text>, valid_plans: vector<text>,
         return set_contains(valid_plans, num);
     }
     if tag.starts_with("@P") {
-        // Extract the digit prefix; strip an optional trailing
-        // letter (`@P229b` → `229`).
+        // Extract the digit prefix, ignoring any optional trailing letter.
         i = 2;
         if i >= tlen || !is_digit_leaf(tag[i]) { return true; }
         j = i;
@@ -390,15 +345,9 @@ struct LinkRef {
     ctx_escaped: text
 }
 
-// Aliases that resolve to the leaf helpers near the top of
-// the file.  Kept distinct names so older callers below didn't
-// have to be renamed when the validators were added — both
-// names compile to the same body.
+// Character-class aliases forwarding to the leaf helpers above.
 fn is_digit(c: character) -> boolean { is_digit_leaf(c) }
 fn is_word_char(c: character) -> boolean { is_word_char_leaf(c) }
-
-// `basename_of` removed in @PLAN37 phase 10.16 — call sites
-// updated to `cp.basename()` (stdlib method shipped in 10.9).
 
 // True when a line carries the `<!--noindex-->` opt-out comment
 // the bash scanner uses to mute prose mentions of fake tags
@@ -409,21 +358,8 @@ fn is_noindex_line(line: text) -> boolean {
     line.find("<!--noindex-->") >= 0
 }
 
-// Scan one line for tracker tags, append `<file>:<line>:<tag>`
-// rows to out.  Two pattern families:
-//
-//   @PLAN<digits>(-<segment>)*    where <segment> = [a-zA-Z0-9._]+
-//   @P<digits>[a-z]?              not preceded by [a-zA-Z0-9_]
-//
-// `@PLAN` is checked first so `@PLAN35` doesn't fall into the
-// `@P<digit>` branch (where `LAN35` would be left over as the
-// digit-prefix would fail).  Both patterns require a non-word
-// char (or string boundary) BEFORE the `@` to mirror the bash
-// regex's `\B` boundary check.
-// ASCII byte constants used by scan_line (and scan_link_line
-// once converted).  Literal numbers in the loop are harder to
-// audit; named constants stay close to the regex semantics
-// scan.sh used to express.
+// Named ASCII byte constants for the byte-indexed `scan_line` / `scan_link_line`
+// fast paths.
 const BYTE_AT       = 64;   // '@'
 const BYTE_P_UPPER  = 80;   // 'P'
 const BYTE_G_UPPER  = 71;   // 'G'
@@ -459,23 +395,18 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
         // doc/claude/plans/37-tracker-index/07-loft-native-scanner.md
         // for the codegen analysis driving this conversion.
         b = line.byte_at(i);
-        // The pre-@-tag legacy bare-name forms (`P<n>`, `plan-<n>`)
-        // start with a different prefix byte — the per-byte
-        // dispatch below only enters the `@`-prefixed branches
-        // when b == '@', otherwise it falls through to the legacy
-        // checks at the bottom of the loop.  Note: scan.sh's
-        // `@`-prefix regex is `@P\d+...\b` — the trailing `\b` is
-        // enforced by our digit-then-non-alpha consume, but the
-        // LEADING `@` has no boundary constraint.  So
-        // `user@P259.com` matches by design.
+        // `@`-prefixed tags enter the BYTE_AT dispatch below; unprefixed
+        // `P<n>` and `plan-<n>` forms fall through to the bottom of the loop.
+        // Leading `@` has no word-boundary constraint (matching `scan.sh`),
+        // while trailing `\b` is enforced per family.
         if b == BYTE_AT {
-        // Try @PLAN first.
+        // Match `@` + `PLAN<digits>(-<segment>)*` before `@P<digits>`.
         if i + 6 <= n && line.byte_at(i + 1) == BYTE_P_UPPER
             && line.byte_at(i + 2) == BYTE_L
             && line.byte_at(i + 3) == BYTE_A
             && line.byte_at(i + 4) == BYTE_N
             && is_digit_b(line.byte_at(i + 5)) {
-            // Consume @PLAN<digits>(-<segment>)*
+            // Consume digits and optional `-<segment>` suffixes.
             j = i + 5;
             while j < n && is_digit_b(line.byte_at(j)) { j = j + 1; }
             // Optional `-<segment>` repeats.
@@ -484,10 +415,8 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
                 j = j + 1;
                 while j < n && is_segment_char_b(line.byte_at(j)) { j = j + 1; }
             }
-            // Trailing `\b` check: the next byte (if any) must
-            // be a non-word byte.  `@PLAN37foo` has `f` (word)
-            // after the digits with no `-` separator → no
-            // boundary, no match.
+            // Trailing `\b` check: the next byte (if any) must be a non-word
+            // byte; an immediate word char after the digits fails the match.
             if j == n || !is_word_char_b(line.byte_at(j)) {
                 tag = line[i..j];
                 if !ctx_escaped { ctx_esc = json_escape(line); ctx_escaped = true; }
@@ -495,41 +424,21 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
                 i = j;
                 continue;
             }
-            // Trailing boundary failed; skip past `@PLAN` and resume.
+            // Trailing boundary failed; skip the 5-byte prefix and resume.
             i = i + 5;
             continue;
         }
-        // @PLN<digits> — a `loft-lang/plans` issue, and CLAUDE.md § Tracker tags
-        // makes it the CANONICAL plan tag ("plan id = issue number"), with
-        // `@PLAN<n>` marked legacy and migrating to it.  Without this arm the
-        // family was migrated and the scanner was not, so `idx tag:@PLN157`
-        // answered `[]` at exit 0 — indistinguishable from "referenced nowhere",
-        // for a tag with 976 references (loft#1544).
+        // `@PLN<digits>` — canonical `loft-lang/plans` issue tag (loft#1544).
         //
-        // Unambiguous with both neighbours, which is why the order here is not
-        // load-bearing: `@PLAN` needs `A` at i+3 where this has `N`, and the
-        // `@P<digits>` fallback below needs a DIGIT at i+2 where this has `L` —
-        // so `@PLN` never entered that arm at all, not even its failure path.
+        // Unambiguous with both neighbours: the 5-byte PLAN prefix needs `A`
+        // at i+3 where this has `N`, and `@P<digits>` below needs a digit at
+        // i+2 where this has `L`.
         //
-        // NO `-<segment>` loop, deliberately, and this is the one design choice
-        // in the arm.  `@PLAN` consumes segments (`@PLAN22-04-iii.a`), but the
-        // hyphenated `@PLN` forms in the tree are 26 against 12226 plain, and
-        // most of them are ENGLISH — `@PLN85-style`, `@PLN99-specific`,
-        // `@PLN25-adjacent`.  Consuming the hyphen would mint `@PLN85-style` as a
-        // tag of its own and, worse, split the handful of real sub-refs
-        // (`@PLN25-F2`, `@PLN54-S3`) away from their parent plan, so `tag:@PLN25`
-        // would silently miss them — the same empty-answer failure this arm
-        // exists to close.  Stopping at the digits makes every hyphenated mention
-        // resolve to the plan: `-` is not in `is_word_char_b`, so the trailing
-        // boundary is already satisfied where the digits end.
-        //
-        // Not validated, like `@GH<n>` and `@F<n>`/`@I<n>`: the id lives in a
-        // SEPARATE tracker, so validating it would put the network into
-        // `make index`, which today needs none.  `tag_is_valid` and
-        // `tag_is_broken` both fall through to "valid"/"not broken" for it
-        // already — their `@P` arms require a digit after `@P` and stop at the
-        // `L` — so the dangling-tag guarantee is exactly as strong as before:
-        // it never covered remote families.
+        // Deliberately stops at the digits with no `-<segment>` loop: hyphenated
+        // prose forms (`-style`, `-specific`) and sub-item suffixes (`-F2`) both
+        // resolve to the parent plan because `-` is non-word and satisfies the
+        // trailing boundary.  Not validated locally (like `@GH<n>` and `@F<n>` /
+        // `@I<n>`), since the IDs live in an external tracker.
         if i + 5 <= n && line.byte_at(i + 1) == BYTE_P_UPPER
             && line.byte_at(i + 2) == BYTE_L
             && line.byte_at(i + 3) == BYTE_N
@@ -543,7 +452,7 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
                 i = j;
                 continue;
             }
-            // Trailing boundary failed (`@PLN157x`); skip past `@PLN` and resume.
+            // Trailing boundary failed; skip past the 4-byte prefix and resume.
             i = i + 4;
             continue;
         }
@@ -557,7 +466,7 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
             //   1. Next byte is non-word → match `@P<digits>`.
             //   2. Next byte is `[a-z]` and the byte AFTER that
             //      is non-word → match `@P<digits><letter>`.
-            //   3. Otherwise → no match (`@P229bing` and `@P229_x`
+            //   3. Otherwise → no match (`@P<n>ing` and `@P<n>_x`
             //      both fail because `\b` can't be satisfied).
             matched = false;
             if j == n {
@@ -599,7 +508,7 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
             i = i + 3;
             continue;
         }
-        // @C<digits>[.<Upper>] — a DESIGN-DECISION citation (@PLN175): a code, doc or
+        // @C<digits>[.<Upper>] — a DESIGN-DECISION citation: a code, doc or
         // test site that keeps a decision of the register cites it, so
         // `idx tag:@C98` answers "where does loft hold this decision?".  Boundary-exact  <!--noindex-->
         // like the others: `@C3` never matches inside `@C38`.  The dotted form exists for  <!--noindex-->
@@ -668,10 +577,10 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
             i = i + 2;
             continue;
         }
-        // @AAA-### — worked-example tag (@PLN141): three uppercase letters, a
+        // @AAA-### — worked-example tag: three uppercase letters, a
         // hyphen, then three digits (e.g. `@STD-011`), so `idx tag:@STD-011`
         // resolves the demonstrating fn.  The interior hyphen makes it
-        // unambiguous with @P / @PLAN / @F / @GH (none of which carries one),
+        // unambiguous with @P / @PLN / @F / @GH (none of which carries one),
         // and it is checked AFTER them so `@FTR-001` is not eaten by the @F
         // branch (that needs a DIGIT at i+2, here `T`).  Same trailing-`\b` rule.
         if i + 8 <= n
@@ -695,18 +604,9 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
             continue;
         }
         }  // end if b == BYTE_AT
-        // Legacy bare-name `P<digits>[a-z]?\b` — the pre-`@`-tag
-        // form that scan.sh keeps indexing under `legacy:P<n>`.
-        // Combined leading + trailing boundary check matches the
-        // bash GREP filter regex
-        //     \bP[0-9]+[a-z]?\b
-        // (the awk extraction is lazier — uses
-        // `(^|[^@a-zA-Z0-9])P[0-9]+[a-z]?` without trailing
-        // `\b` — but anything not surviving grep never reaches
-        // awk anyway, so the effective semantics is the strict
-        // `\b...\b` form).  Without the trailing boundary we'd
-        // incorrectly emit `legacy:P204` for `P204_S` (struct
-        // names follow that shape in the loft suite).
+        // Unprefixed `P<digits>[a-z]?\b` — indexed under `legacy:P<n>`.
+        // Leading + trailing boundary checks match `\bP[0-9]+[a-z]?\b` so
+        // identifiers like `P204_S` (suite struct names) do not match.
         if b == BYTE_P_UPPER && i + 1 < n && is_digit_b(line.byte_at(i + 1)) {
             // Leading boundary: position 0, or previous byte is
             // not in `[@a-zA-Z0-9_]`.  Specifically reject `@`
@@ -727,9 +627,8 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
                     j = j + 1;
                     end_with_letter = true;
                 }
-                // Trailing `\b`: next byte (if any) must be
-                // non-word.  Without this, `P204_S` slips
-                // through as `legacy:P204`.
+                // Trailing `\b`: next byte (if any) must be non-word so
+                // `P204_S` does not match.
                 trailing_ok = j == n || !is_word_char_b(line.byte_at(j));
                 // If the trailing-letter branch already moved j
                 // past a known non-word boundary, trailing_ok
@@ -745,11 +644,9 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
                 }
             }
         }
-        // Legacy bare-name `plan-<digits>` — the pre-`@PLAN`
-        // form, indexed under `legacy:plan-<n>`.  Bash regex:
-        //     \bplan-[0-9]+
-        // Word boundary on the leading `p`; no trailing
-        // boundary (greedy digits to first non-digit).
+        // Unprefixed `plan-<digits>` — indexed under `legacy:plan-<n>`.
+        // Matches `\bplan-[0-9]+`: word boundary on the leading `p`, greedy
+        // digits to the first non-digit.
         if b == BYTE_P_LOWER && i + 6 <= n
             && line.byte_at(i + 1) == BYTE_L_LOWER
             && line.byte_at(i + 2) == BYTE_A_LOWER
@@ -772,14 +669,6 @@ fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>)
     }
 }
 
-// Build one JSON-Lines record.  `ctx_escaped` is already passed
-// through `json_escape`; tag and file_path can't contain JSON-
-// hostile chars (tags are alphanumeric + `.-`; paths in this
-// repo are ASCII without quotes/backslashes), so they go in
-// raw.  The `valid` field is the broken-tag validator's verdict
-// (true = resolves to a real PROBLEMS row or plan dir; false
-// = `broken:` material).  Default-true for legacy refs (the
-// migration index doesn't gate them).
 // Build one JSON Lines record for a markdown link.  Same
 // shape as `emit_row` for tag refs, but keyed on `link`
 // (the resolved target path) instead of `tag`.  `anchor` is
@@ -806,23 +695,9 @@ fn link_target_exists(target: text) -> boolean {
     file(target).format != Format.NotExists
 }
 
-// `dir_of` and `resolve_link_path` removed in @PLAN37 phase 10.16.
-// Replaced by the stdlib `text.dir()` and `text.resolve()` methods
-// added in phase 10.9.  Call sites below use `file_path.dir()` and
-// `base_dir.resolve(target_raw)`.
-
-// Scan one line of a markdown source for `[text](target.md)` or
-// `[text](target.md#anchor)` patterns.  Skips http:// / https://
-// / mailto: / `#`-only / leading-slash absolute-from-root paths
-// (those last get a special treatment below).  Limitations of
-// this single-pass walker (deferred to a follow-up commit):
-//
-//   - No fenced-code-block state tracking.  Example links
-//     inside ```...``` blocks WILL pollute the output.  Bash
-//     scanner suppresses these by tracking ``` opens/closes
-//     per file; loft port stays single-line for now.
-//   - Only `.md` targets are matched (matches scan.sh's
-//     `\.md(#…)?` regex).
+// Scan one non-fenced markdown line for `[text](target.md)` or
+// `[text](target.md#anchor)` links (`scan_file` tracks ``` / ~~~ fences).
+// Skips http://, https://, mailto:, `#`-only anchors, and non-`.md` targets.
 // ASCII byte constants for scan_link_line.  See scan_line for
 // the rationale on going byte-level instead of per-codepoint.
 const BYTE_RBRACKET = 93;   // ']'
@@ -927,12 +802,8 @@ fn emit_row(tag: text, file_path: text, line_no: integer, ctx_escaped: text, val
 
 // Replace `\` separators with `/` so JSON `path` / `file` /
 // `target` fields stay cross-platform.  On Windows MSYS bash,
-// `file().path` returns native paths with `\`; the resulting
-// tags.json would differ from Linux/macOS byte-for-byte and
-// break the parity assertion downstream.  Called at every
-// `path` / `file` / `target` emit site to keep loft output
-// identical on all three platforms.  See @PLAN37 phase 07's
-// "Pre-flight problems P2" for the analysis.
+// `file().path` returns native paths with `\`; normalizing at every
+// emit site keeps `tags.json` identical across Linux, macOS, and Windows.
 fn normalize_path(p: text) -> text {
     out = "";
     i = 0;
@@ -954,12 +825,7 @@ fn normalize_path(p: text) -> text {
 // position with `s[i]`: loft's byte-indexed `s[i]` returns the
 // codepoint of the multibyte sequence containing byte `i`, so
 // a byte loop sees the same codepoint N times for an N-byte
-// UTF-8 char and emits it N times.  The pre-fix code did that
-// — every em-dash / ellipsis in context strings appeared 3×
-// in tags.json.  The bug was latent (no test compared the
-// context field byte-for-byte against the bash scanner) until
-// `emit_problems_open` (sub-commit B) surfaced it via the
-// `jq -S` parity check.
+// UTF-8 char and emits it N times.
 fn json_escape(s: text) -> text {
     out = "";
     for c in s {
@@ -1009,8 +875,7 @@ fn hex_digit(n: integer) -> text {
     "f"
 }
 
-// Segment-char class for `@PLAN-<segment>` continuations.  Bash
-// scanner uses `[a-zA-Z0-9._]+`.
+// Segment-char class (`[a-zA-Z0-9._]`) for hyphenated plan-tag continuations.
 fn is_segment_char(c: character) -> boolean {
     if is_word_char(c) { return true; }
     c == '.'
@@ -1058,7 +923,7 @@ fn scan_file(file_path: text, out: vector<RawRef>, links_out: vector<LinkRef>,
     // ~~~, closes on a matching marker, and absorbs every
     // intermediate line.  Tag scanning (`scan_line`) is NOT
     // gated on fence state — code-block tag refs like
-    // `// @P259 fix lands here` inside a Rust snippet ARE
+    // `// @GH42 fix lands here` inside a Rust snippet ARE
     // intentional indices.
     is_md = file_path.ends_with(".md");
     base_dir = "";
@@ -1131,7 +996,7 @@ fn is_fence_marker(stripped: text) -> text {
     ""
 }
 
-// Counter struct for the trailing summary stats line (sub-commit G).
+// Counter struct for the trailing summary stats line.
 // Each `emit_*` function takes one and increments as it emits, so
 // the summary at end-of-main can report exact counts without a
 // separate re-walk pass.  Mirrors the count fields scan.sh's tail
@@ -1182,12 +1047,8 @@ fn emit_summary(s: Summary) {
 // N = total rows (~5200) and M = distinct keys (~370 tags +
 // ~250 link targets) — sub-second on the warm-cache path.
 //
-// Schema: matches scan.sh's tags.json shape for the buckets
-// loft already produces — per-tag arrays for `@P*` / `@PLAN*` /
-// `legacy:*`, plus a `links` map of `{target: [...]}`.  Other
-// buckets (broken / broken_links / problems_open / plans_*)
-// stay in the bash post-processor for now and merge over
-// the loft output via `jq +` when the full pipeline is wired.
+// Schema: matches `scan.sh`'s `tags.json` — per-tag arrays, `links`,
+// `broken`, `broken_links`, `problems_open`, `problems_recent`, and `plans_*`.
 fn emit_bucketed(rows: vector<RawRef>, links: vector<LinkRef>,
                  valid_pids: vector<text>, valid_plans: vector<text>,
                  valid_decisions: vector<text>, s: Summary) {
@@ -1332,15 +1193,11 @@ fn emit_link_bucket(target: text, links: vector<LinkRef>) {
     print("]");
 }
 
-// True when the tag's underlying P-issue / plan ID is not present
-// in the valid sets.  Handles both `@P*` / `@PLAN*` (the canonical
-// form) AND `legacy:P*` / `legacy:plan-*` (the transition-metering
-// bare-name form).  `tag_is_valid` above defaults legacy refs to
-// `true` because the per-row `valid` field in JSON Lines is for
-// the canonical `@`-tag form only; the `broken` bucket below
-// treats both symmetrically (mirrors scan.sh's REF_PIDS / REF_PLANS
-// extraction, which strips the optional `legacy:` prefix before
-// the set-diff against VALID_PIDS / VALID_PLANS).
+// True when the tag's underlying issue, plan, or decision ID is missing
+// from the valid sets.  Checks both `@`-prefixed tags (`@P*`, `@C*`, and
+// `@` + `PLAN*`) and `legacy:`-prefixed bare tags (`P*`, `plan-*`); unlike
+// `tag_is_valid`, which treats `legacy:` rows as valid in JSON-Lines mode,
+// this helper strips `legacy:` before checking `valid_pids` / `valid_plans`.
 fn tag_is_broken(tag: text, valid_pids: vector<text>, valid_plans: vector<text>,
                  valid_decisions: vector<text>) -> boolean {
     tlen = tag.size();
@@ -1383,12 +1240,8 @@ fn emit_broken_array(rows: vector<RawRef>, valid_pids: vector<text>,
     distinct = DistinctSets {};
     for r in rows {
         if !tag_is_broken(r.tag, valid_pids, valid_plans, valid_decisions) { continue; }
-        // scan.sh's broken bucket lists only the canonical `@P*` /
-        // `@PLAN*` keys.  Legacy `legacy:P*` / `legacy:plan-*` refs
-        // are tracked in their own buckets and the migration metering
-        // (`make problems` summary) doesn't surface them as broken
-        // even when their underlying ID isn't in the valid set.
-        // Mirror that — filter out tags with the `legacy:` prefix.
+        // The `broken` bucket lists only `@`-prefixed tags; `legacy:` entries
+        // live in their own buckets and are skipped here (matching `scan.sh`).
         if r.tag.starts_with("legacy:") { continue; }
         if distinct.tags[r.tag] == null {
             distinct.tags += [TagSlot{name: r.tag}];
@@ -1456,9 +1309,7 @@ fn severity_is_open(sev: text) -> boolean {
     false
 }
 
-// Strip leading whitespace and the literal `**@P<id>** — ` prefix
-// added by the 2026-05-14 self-tagging migration.  No-op if the
-// prefix isn't present (older rows).
+// Strip leading whitespace and an optional literal `**@P<id>** — ` prefix.
 fn strip_tag_prefix(body: text, id: text) -> text {
     s = body.trim();
     prefix = "**@P{id}** — ";
@@ -1537,9 +1388,8 @@ fn slug_starts_with_digit(slug: text) -> boolean {
 }
 
 // Walk `dir_path` and add a PlanEntry for every numeric-prefixed
-// subdir with a README.md.  Sub-commit F extends with a
-// date-window variant (`collect_plans_dir_recent`); this one
-// has no date filter and is used by the four no-date buckets.
+// subdir with a README.md (no mtime filter; see `collect_plans_dir_recent`
+// for the date-windowed variant).
 fn collect_plans_dir(dir_path: text, set: PlanSet) {
     d = file(dir_path);
     if d.format != Format.Directory { return; }
@@ -1621,7 +1471,7 @@ fn emit_plans_recent_bucket(dir_path: text, window_secs: integer) -> integer {
 
 // True when severity matches the bash regex
 // `[(]closed[)]|closed$` (closed-state row) AND DOES NOT match
-// `[(]open|[(]partial` (excludes partial-state rows like @P229).
+// `[(]open|[(]partial` (excludes partial-state rows).
 // Same case-insensitive semantics as severity_is_open.
 fn severity_is_closed(sev: text) -> boolean {
     lower = sev.to_lowercase();
@@ -1821,8 +1671,8 @@ fn main() {
     t_start = ticks();
     t_prev = t_start;
 
-    // Phase 03 broken-tag validator: load valid PROBLEMS row IDs
-    // and plan-dir number prefixes upfront, then check each scanned
+    // Broken-tag validator: load valid PROBLEMS row IDs, plan-dir number
+    // prefixes, and design-decision IDs upfront, then check each scanned
     // ref against them.  Sets are passed to emit-time so each
     // JSON-Lines record carries a `valid` boolean — downstream
     // tooling (`./scripts/idx broken`, the viewer's red-banner
@@ -1836,9 +1686,7 @@ fn main() {
     rows: vector<RawRef> = [];
     links: vector<LinkRef> = [];
     timings = ScanTimings {};
-    // One enumeration, repository-relative and already pruned — git
-    // knows what it carries, including the top-level files that used
-    // to need a special case of their own.
+    // Enumerate every indexable repo-relative path git carries.
     for fp in indexable_files() {
         scan_file(fp, rows, links, timings);
     }

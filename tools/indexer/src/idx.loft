@@ -2,32 +2,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I80 — Tracker indexer
 //
-// @PLAN37 phase 07 — loft port of `scripts/idx`.
+// Loft query CLI for `index/tags.json` (companion to `scripts/idx`).
 //
-// Reads `index/tags.json` (refresh via `make index`) and answers
-// query subcommands.  This MVP covers the `broken` and
-// `broken-links` queries — the two used by
-// `tests/index_hygiene.rs::index_hygiene_clean`.  The bash
-// `scripts/idx` stays as the bootstrap path; this binary is the
-// cross-platform replacement for the CI gate (bash's BSD-awk /
-// MSYS-argv / PE-format gotchas drove the rewrite — see the
-// six-commit portability sweep on commit history).
+// Reads `index/tags.json` (refresh via `make index`) and answers the
+// `broken` and `broken-links` subcommands asserted by
+// `tests/index_hygiene.rs::index_hygiene_clean`.  `scripts/idx` handles
+// interactive queries (`tag:`, `prefix:`, `file:`, `incoming:`, `all`, `help`).
 //
-// Output shape — empty buckets print bare `[]` (matches `jq`'s
-// pretty-print of the empty array); non-empty buckets print one
-// JSON object per entry, comma-separated, surrounded by `[` `]`.
-// The CI gate only asserts `.trim() == "[]"` on the success
-// path, so the formatting choice on the non-empty path is for
-// developer eyeballing (not test-pinned).
+// Output shape: empty buckets print bare `[]` (matching `jq`); non-empty
+// buckets print one JSON object per entry, comma-separated, inside `[` `]`.
 //
-// Queries deferred to follow-up commits (kept in `scripts/idx`):
-//   tag:X, prefix:X, file:X, incoming:X, all, help, plus the
-//   `--before` / `--after` / `--para` / `--max-bytes` excerpt
-//   flags.  The MVP only needs the CI-gate set; the rest port
-//   when a consumer asks.
-//
-// @PLN9: cwd-relative repo-root tool — reads index/tags.json from the working
-// directory; #cwd opts out of the program-relative default.
+// Runs against the caller's working directory (repo root); `#cwd` opts out
+// of the program-relative default.
 #cwd
 
 // @FTR-066 — the tracker index itself: built from the tree and queried by tag, written in

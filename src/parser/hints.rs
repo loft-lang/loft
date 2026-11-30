@@ -51,27 +51,19 @@ impl Parser {
         self.database.vector(resolved)
     }
 
-    /// @P314 — the element STORAGE type id to pass as the `OpAppendVector` /
-    /// `vector_add` `tp` arg for a vector whose element type is `content`.
-    /// Routes through `vector_of` (which consults `narrow_vector_content`) so a
-    /// NARROW element (`u8`/`i16`/`i32`) resolves to its narrow storage type
-    /// rather than the wide `integer`.  Using `def(type_def_nr(content))
-    /// .known_type` instead loses the narrowness for integer aliases, so
-    /// `vector_add` strides by 8 over a 1-/2-/4-byte-packed vector and corrupts
-    /// (zeroes) the appended elements.  `single` (a distinct base type) is
-    /// unaffected either way; this only matters for narrow integer aliases.
+    /// Element storage type id passed as the `tp` argument to `OpAppendVector` /
+    /// `vector_add` for a vector whose element type is `content`.
+    ///
+    /// Routes through `Data::vector_element_type` (falling back to `vector_of`) so narrow
+    /// integer aliases (`u8`/`i16`/`i32`) keep their packed 1-/2-/4-byte stride instead of
+    /// widening to 8-byte `integer`.
     pub(crate) fn append_elem_tp(&mut self, content: &Type) -> i32 {
-        // One derivation for every element shape — `Data::vector_element_type`.
-        // A NESTED element (`content` is itself a vector) resolves to the inner
-        // vector's OWN database type, the 4-byte handle row `record_new` writes;
-        // it used to be spelled `vector_of(content)`, which was the same id only
-        // while a nested element registered level-COLLAPSED.  Now that
-        // `vector<vector<T>>` registers honestly, `vector_of` is the CONTAINER
-        // and passing it strode `vector_add` one level too deep.
-        // An element with no row answers `u16::MAX`, the "no such type" sentinel, rather than
-        // indexing the schema with it.  A template's type variable is one: `a + b` over a
-        // `vector<T>` was an internal compiler error here while its concrete twin got the
-        // refusal it earns.  A monomorph asks again with the concrete element.
+        // `Data::vector_element_type` derives every element shape uniformly: a nested
+        // vector (`content` is itself a vector) resolves to the inner vector's 4-byte
+        // handle database type rather than the outer container's `vector_of(content)`.
+        // Unresolved elements such as template type variables return `u16::MAX` ("no such
+        // type") instead of indexing the schema; monomorphisation re-queries with the
+        // concrete element type.
         i32::from(
             self.data
                 .vector_element_type(content, &mut self.database)
@@ -385,29 +377,12 @@ impl Parser {
         }
     }
 
-    /// Does this declared tuple MEMBER type say anything the element's own parse needs
-    /// to hear on the `⇐` channel?
+    /// Whether a declared tuple member type seeds the expected-type (`⇐`) channel when
+    /// parsing the corresponding tuple literal element (loft#1069, loft#1073).
     ///
-    /// LOFT.md states the rule as *the expected type wherever there is one*, and a tuple
-    /// member is one of those places: the element is checked against the member type, so
-    /// it should be PARSED against it too.  A member with a known type therefore seeds,
-    /// and only an `Unknown` — which has nothing to say — does not.
-    ///
-    /// The channel used to carry `fn(…)` alone, held back until loft#1069 because a
-    /// `fn(…)` in a tuple could not be called back out of one whatever spelling put it
-    /// there.  That bound is what made three shapes fail in a DECLARED tuple local while
-    /// every other position accepted them: a bare variant name (`(Dot, 9)`) had no enum
-    /// context to resolve against, and an empty collection literal (`([], 9)`) had no
-    /// element type, which reached codegen as *"Incorrect var `__ret_1[32]` versus 24"*
-    /// rather than as a diagnostic.  Seeding is what gives each of them the type the
-    /// declaration already named.
-    ///
-    /// A `Type::Tuple` member recurses so a NESTED literal is reached as well: seeding
-    /// only the outer step made it per top-level member, and
-    /// `((fn(integer) -> integer, integer), text)` left the inner `|x|` untyped
-    /// (loft#1073).  With every member seeding, the recursion is what the caller's
-    /// `tuple_members` walk does anyway; the arm stays because the predicate is also
-    /// asked about a member in isolation.
+    /// Any known member type seeds — giving bare enum variants (`(Dot, 9)`), empty
+    /// collection literals (`([], 9)`), and lambdas (`(|x| x + 1, 9)`) their expected
+    /// context; only `Type::Unknown` has nothing to propagate.
     pub(crate) fn seeds_tuple_member_hint(tp: &Type) -> bool {
         !matches!(tp.base(), Type::Unknown(_))
     }

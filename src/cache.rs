@@ -12,18 +12,14 @@
 //! (`Data`) keyed on the stdlib content, restore it, and re-run the
 //! cheap codegen fresh — rather than serialise bytecode/stores.
 //!
-//! This module currently provides the **cache key** — the correctness
-//! foundation.  The retired Phase D cache (removed in the integer-i64
-//! migration) keyed only on the user source and therefore served stale
-//! bytecode after a `default/*.loft` edit; the key here folds in the
-//! stdlib content, the loft version, the build id, and the active
-//! feature set so no such staleness is possible.
+//! This module provides the **cache key** and eviction policies: the key folds
+//! in the stdlib content, the loft version, the build id, and the active
+//! feature set so a stdlib or compiler change invalidates stale bundles.
 //!
 //! ## No serde
 //!
 //! The `Data`/bytecode snapshot is serialised by hand (length-prefixed
-//! little-endian, the same approach as the retired Phase D
-//! `src/cache.rs`), **not** via `serde`.  serde-derive cannot express
+//! little-endian), **not** via `serde`.  serde-derive cannot express
 //! the IR cleanly — `&'static str` fields (`Block.name`,
 //! `Definition.synthetic`) make the derive inject a `'de: 'static`
 //! bound that poisons the whole recursive `Value`/`Type`/`Data` graph,
@@ -38,12 +34,10 @@ use sha2::{Digest, Sha256};
 /// Format-version byte.  Bump whenever the on-disk snapshot layout
 /// changes so old caches are rejected rather than misread.
 ///
-/// 2 — @PLN127 arc D grew `DbField` by a `nullable` byte (stride 28 → 29). The
+/// 2 — `DbField` gained a `nullable` byte (stride 28 → 29). The
 /// stdlib key does NOT fold in the binary's mtime the way a program bundle does
 /// (`BUILD_ID` is the git HEAD hash, unchanged across uncommitted edits), so a
-/// cache written at the old stride was read at the new one and panicked in
-/// `ir_read` on a shifted discriminant. A layout change is exactly what this
-/// byte is for.
+/// layout change requires bumping this byte to avoid reading an old stride.
 ///
 /// 3 — `NdBlock` / `NdLoop` hold their sub-record BY REFERENCE (a
 /// box-of-one vector) instead of inlining it, which moved every offset in a
@@ -54,30 +48,27 @@ use sha2::{Digest, Sha256};
 /// 20 bytes (loft#1359).
 ///
 /// 6 — `Variable` carries `view_elided`, the eleventh codegen-read field
-/// (stride 37 → 38): a warm load at the old stride emitted the copy the
-/// elision removes (@PLN157 § V-g).
+/// (stride 37 → 38).
 ///
-/// 7 — `Variable` carries `lazy_buffer` (stride 38 → 39): a warm load at the old stride
-/// would mint a buffer at entry AND leave its guarded mint inert (@PLN164 A0).
+/// 7 — `Variable` carries `lazy_buffer` (stride 38 → 39).
 ///
-/// 8 — `Variable` carries `deferred_first_bind` (stride 39 → 40): a warm load at the old
-/// stride would copy at a bind the scope pass paired for an adopt (@PLN164 B1b).
+/// 8 — `Variable` carries `deferred_first_bind` (stride 39 → 40).
 ///
-/// 9 — `DefType::TypeTemplate` (code 11), a generic struct or enum (@PLN165 D2): an older
+/// 9 — `DefType::TypeTemplate` (code 11), a generic struct or enum: an older
 /// reader panics on the code, so an image carrying one must not be read by it.
 ///
 /// 10 — `Definition` carries `type_params`, `instance_of` and `instance_args` (stride
-/// 167 → 183, @PLN165 D2/D3): an older image lays the record out differently.
+/// 167 → 183): an older image lays the record out differently.
 ///
-/// 11 — `Definition` carries `builtin` (stride 183 → 184, @PLN165 arc E).
+/// 11 — `Definition` carries `builtin` (stride 183 → 184).
 ///
-/// 12 — `Variable` carries `linked_narrow` and `store_text_link` (@PLN167): a warm load
+/// 12 — `Variable` carries `linked_narrow` and `store_text_link`: a warm load
 /// without `linked_narrow` read a linked narrow local's field encoding as its value.
 ///
 /// 13 — `Attribute` carries `work_buffer` (`@FR-R-WorkBuffer`): a warm load without it
 /// reads a promoted local's hidden parameter as the function's return buffer.
 ///
-/// 14 — `Data` carries `type_var_bounds` (@PLN166 B1): a parse continuing a loaded stdlib
+/// 14 — `Data` carries `type_var_bounds`: a parse continuing a loaded stdlib
 /// without them mints a second placeholder for a `<T>` the stdlib already has.
 ///
 /// 15 — `Variable` carries `user_named` (stride 42 → 43, loft#1834): a warm load without it
@@ -87,7 +78,7 @@ use sha2::{Digest, Sha256};
 /// warm load without them reads a copy the program appended to as unwritten, and loses its
 /// `lost-write`.
 ///
-/// 17 — `Definition` carries `operator` (stride 184 → 185, @PLN182): a warm stdlib without it
+/// 17 — `Definition` carries `operator` (stride 184 → 185): a warm stdlib without it
 /// reads an `operator` definition as a plain method, which no operator form reaches.
 ///
 /// 18 — `Variable` carries `buffer_witnessed`, `rebind_orig` and `scope` (stride 45 → 62), and
@@ -142,7 +133,7 @@ pub fn feature_signature() -> String {
     feats.join(",")
 }
 
-/// @PLN11 G2/M6 — a stable string identifying THIS binary build, for the
+/// A stable string identifying THIS binary build, for the
 /// whole-program cache **manifest**.  Mirrors the version inputs of
 /// [`stdlib_cache_key`] (format / version / rebuild-id / target / features) so a
 /// binary upgrade invalidates a stale program bundle: a bundle written by one
@@ -151,8 +142,7 @@ pub fn feature_signature() -> String {
 ///
 /// Also folds in the build's source content ([`build_identity_tag`]) so an **uncommitted**
 /// compiler rebuild invalidates bundles too — [`BUILD_ID`] is the git HEAD hash, which does
-/// not change across uncommitted edits, leaving a parser/scopes fix under development at
-/// risk of a stale warm-load (see the plan's "Debugging-iteration cost + dev-safety caveat").
+/// not change across uncommitted edits.
 #[must_use]
 pub fn build_signature() -> String {
     format!(
@@ -221,7 +211,7 @@ pub fn release_bundle() -> bool {
 /// A release bundle's binary is named by what it was built from instead — the version, the
 /// target, the features and [`build_identity_tag`], all baked in — because its file's time is
 /// the unpacking machine's: the release builds library artifacts with this binary, and the
-/// copy a user unpacks must answer the same (@PLN199 G2c).
+/// copy a user unpacks must answer the same.
 #[must_use]
 pub fn loft_exe_identity() -> u64 {
     use std::sync::OnceLock;
@@ -246,7 +236,7 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
     h.finish()
 }
 
-/// @PLN11 G2 / track 1 — whether the whole-program startup cache is active for
+/// Whether the whole-program startup cache is active for
 /// this run: **on**, for an installed `loft` and a development build alike, unless
 /// `LOFT_NO_CACHE` is set — see [`cache_decision`] for the policy.
 #[must_use]
@@ -450,9 +440,8 @@ pub fn env_counts(name: &str) -> bool {
 }
 
 /// Every `LOFT_*` variable counting for `key`, with its value, sorted by name: two runs that
-/// differ in any of them must never share what `key` caches.  A switch-ON sweep otherwise
-/// poisons a later switch-OFF run of the same file (observed: the @PLN85 54-cell over-free map
-/// read 0/54 switch-OFF right after a switch-ON run — the real count was 6/54).
+/// differ in any of them must never share what `key` caches, or a switch-ON sweep would
+/// poison a later switch-OFF run of the same file.
 #[must_use]
 pub fn env_signature(key: EnvKey) -> String {
     let mut vars: Vec<(String, String)> = std::env::vars_os()
@@ -492,7 +481,7 @@ fn target_triple() -> String {
     )
 }
 
-/// @PLN21 Phase 1 — the FULL target triple this loft binary was built for
+/// The FULL target triple this loft binary was built for
 /// (e.g. `x86_64-unknown-linux-gnu`), stamped by `build.rs` from cargo's
 /// `TARGET`.  Authoritative for selecting a `prebuilt/<triple>/` cdylib: unlike
 /// [`target_triple`] (the `env::consts` `<arch>-<os>-<family>` form) it captures
@@ -563,9 +552,9 @@ pub fn collect_stdlib_sources(default_dir: &str) -> Vec<(String, String)> {
 /// and the standard library's source hash (the key of its C unit, `compiled_stdlib`) — WITHOUT reading
 /// its sources when nothing has moved.
 ///
-/// A warm start read and hashed every `default/*.loft` twice: once for the program bundle's
-/// key, once for the compiled stdlib's dispatch check — 240 kB through SHA-256 and a second
-/// hash, about 4.5 ms of a 21 ms `hello` (@PLN179 finding 001).  The answer cannot change
+/// Without this sidecar a warm start would read and hash every `default/*.loft` twice — once
+/// for the program bundle's key and once for the compiled stdlib's dispatch check (~240 kB
+/// through SHA-256 plus a second hash).  The answer cannot change
 /// while the files have not, so it is kept in a STAMP beside the cache: the size and the
 /// nanosecond mtime of each file, the directory as the parse was given it, and the build
 /// inputs the key folds in.  A run whose stamp matches takes the two hashes from it (eight
@@ -692,7 +681,7 @@ fn unhex32(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// The on-disk path for the stdlib bundle keyed by `key` (@PLN11 D2b — the
+/// The on-disk path for the stdlib bundle keyed by `key` (the
 /// store-format `.store` bundle written by `ir_store::save_bundle`).
 ///
 /// Uses `$XDG_CACHE_HOME/loft/` (or `$HOME/.cache/loft/`), falling back to
@@ -751,8 +740,8 @@ fn hex32(key: &[u8; 32]) -> String {
     hex
 }
 
-/// @PLN11 arc E — SHA-256 of a file's bytes, or `None` if unreadable.  Used to
-/// hash every parsed source for the whole-program bundle's drift manifest.
+/// SHA-256 of a file's bytes, or `None` if unreadable; hashes every parsed source
+/// for the whole-program bundle's drift manifest.
 #[must_use]
 pub fn file_hash(path: &str) -> Option<[u8; 32]> {
     let bytes = crate::file_access::read(path).ok()?;
@@ -909,16 +898,12 @@ fn rustflags_fp_of(flags: &str) -> u64 {
 /// are its own sources (`native_crate_newer_than`, loft#965), loft-ffi and RUSTFLAGS: no
 /// crate in the tree or in the registry depends on the `loft` crate, and loft's codegen
 /// writes nothing into them (every `native/Cargo.toml` names loft-ffi, loft-ffi-macros
-/// and loft-ffi-build only — measured 2026-09-08).  The artifact a codegen change DOES
+/// and loft-ffi-build only).  The artifact a codegen change DOES
 /// invalidate is the generated `loft_auto_*` cdylib, and that one carries
 /// [`loft_build_fingerprint`] — the rlib's content hash — in its file NAME
 /// (`cached_or_build_shared_cdylib`, loft#715), so it moves on every rebuild, committed
-/// or not.  Folding `BUILD_ID` (the git HEAD) here, #433's fix from before loft#715,
-/// bought nothing that name does not, and cost a rebuild of every package cdylib on
-/// every commit: each CI run's `cdylibstale` events, a cold `cache warm` after every
-/// local commit, and a stamp ping-pong between checkouts sharing `~/.loft/build-cache`.
-/// Nor could a HEAD-keyed stamp see an uncommitted edit, so had a crate depended on
-/// loft it would have answered green on a stale one.  @PLN159 phase C.
+/// or not.  Leaving `BUILD_ID` out avoids rebuilding every package cdylib on every commit
+/// and prevents stamp ping-pong across checkouts sharing `~/.loft/build-cache`.
 #[must_use]
 pub fn native_artifact_cache_key() -> u64 {
     // An empty recipe leaves the key as it was, so a platform with nothing extra is not
@@ -962,12 +947,12 @@ fn combine_native_cache_key(ffi_fp: u64, rustflags_fp: u64) -> u64 {
     h.finish().max(1)
 }
 
-/// @PLN11 Arc N / N0 — path of a native artifact's build-fingerprint sidecar.
+/// Path of a native artifact's build-fingerprint sidecar.
 fn fp_sidecar(profile_dir: &std::path::Path) -> std::path::PathBuf {
     profile_dir.join(".loft-build-fp")
 }
 
-/// @PLN11 Arc N / N0 — true iff `profile_dir` carries a build-fingerprint sidecar
+/// True iff `profile_dir` carries a build-fingerprint sidecar
 /// equal to `fp`.  A missing / stale / unreadable sidecar returns `false`, so the
 /// caller rebuilds — this is what makes a loft change (new fingerprint) invalidate
 /// an already-built package rlib / cdylib instead of silently linking the stale
@@ -984,7 +969,7 @@ pub fn native_artifact_fingerprint_matches(profile_dir: &std::path::Path, fp: u6
         .is_some_and(|stored| stored == fp)
 }
 
-/// @PLN11 Arc N / N0 — stamp `profile_dir` with `fp` after building an artifact
+/// Stamp `profile_dir` with `fp` after building an artifact
 /// there (best-effort; no-op when `fp == 0`).
 pub fn write_native_artifact_fingerprint(profile_dir: &std::path::Path, fp: u64) {
     if fp != 0 {
@@ -1053,15 +1038,13 @@ pub fn native_artifact_stamped_fp(profile_dir: &std::path::Path) -> Option<u64> 
         .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
-/// @PLN11 Arc N / N0 — clear a native build target whose existing artifact
+/// Clear a native build target whose existing artifact
 /// was produced by ANOTHER loft build (fingerprint mismatch), so the
 /// follow-up `cargo build` cannot no-op over it.  cargo is structurally
 /// blind to a loft upgrade here: the package crate's sources and the
 /// captured RUSTFLAGS can be byte-identical across loft builds while the
 /// generated ABI changed — and the post-build stamp would then launder the
-/// stale artifact with the NEW fingerprint (probed 2026-06-12 on
-/// graphics-0.1.0: a real loft rebuild left the cdylib at the old ABI —
-/// the store-65535 sentinel-deref class).  Returns whether it cleared.
+/// stale artifact with the NEW fingerprint.  Returns whether it cleared.
 /// Clears ONLY on a present-and-mismatched sidecar (proof of another loft
 /// build); an absent sidecar is unknown provenance — commonly a legitimate
 /// hand-built artifact — and keeps the build-and-stamp path.  `fp == 0`
@@ -1095,7 +1078,7 @@ pub fn clear_stale_native_target(
     false
 }
 
-/// @PLN11 Arc N / N3 (Step 4) — path of a library's *last-run source-hash* sidecar.
+/// Path of a library's *last-run source-hash* sidecar.
 /// Dev-interpret-on-edit compares this run's source hash against the one recorded
 /// here to decide "still being edited (changed since last run → interpret)" vs
 /// "stable (unchanged → build the cdylib)".
@@ -1119,21 +1102,16 @@ pub fn write_run_source_hash(profile_dir: &std::path::Path, hash: u64) {
     let _ = crate::file_access::write(run_hash_sidecar(profile_dir), hash.to_string());
 }
 
-/// @PLN11 arc E — the `(bundle, manifest)` paths for the whole-program cache of
+/// The `(bundle, manifest)` paths for the whole-program cache of
 /// the script at `script_abspath`, resolved against the `--lib` search path
 /// `lib_dirs`.  The manifest (every parsed source + its content hash) detects drift
 /// in any input — stdlib, lazily-loaded libs, or the script.
 ///
 /// **The search path is part of the key, not just of what it resolved to** (loft#930).
 /// One script run against two library trees is two programs, and keying on the script
-/// alone made the second silently reuse the first's build.  Nothing downstream could
-/// catch it: the manifest re-validates the files the FIRST run resolved, and those are
-/// still unchanged, so the drift check passes and hands back the wrong library's code.
-/// It looked responsive — an in-place edit of the bound library did rebuild — while
-/// ignoring the flag that selects WHICH library is edited, which is what made it hard
-/// to notice.  A consumer's A/B harness compared an arm against itself and read the
-/// byte-identical output as the strongest possible pass.  The environment is part of it
-/// for the same reason: a lowering switch parses another program (`env_counts`, loft#1697).
+/// alone would reuse the first tree's build because the manifest only re-validates the
+/// files that the cached build resolved.  The environment is part of the key for the
+/// same reason: a lowering switch parses another program (`env_counts`, loft#1697).
 ///
 /// @C70 — one cached image per program, never one per library.
 #[must_use]
@@ -1165,7 +1143,7 @@ pub fn program_cache_paths(
     )
 }
 
-/// @PLN166 B3 — the sidecar beside a program's manifest that names the NATIVE binary
+/// The sidecar beside a program's manifest that names the NATIVE binary
 /// built from the program the manifest validates (`program-<key>.native`).  It lives
 /// with the manifest because its validity is the manifest's: a native run that finds
 /// both current execs the binary without parsing, and one evicts with the other.
@@ -1174,7 +1152,7 @@ pub fn native_sidecar_path(manifest: &std::path::Path) -> std::path::PathBuf {
     crate::file_access::with_extension(manifest, "native")
 }
 
-/// @PLN11 G2 / track 1 — default budget (MiB) for the program-cache directory
+/// Default budget (MiB) for the program-cache directory
 /// before eviction kicks in.  ~512 MiB ≈ 70 bundles at the measured ~7 MiB each;
 /// overridable via `LOFT_CACHE_MAX_MB`.
 const DEFAULT_CACHE_MAX_MB: u64 = 512;
@@ -1190,7 +1168,7 @@ fn program_cache_budget_bytes() -> u64 {
         .saturating_mul(1024 * 1024)
 }
 
-/// @PLN11 Arc N / N1 — the idle-TTL after which an *unused* cached artifact is
+/// The idle-TTL after which an *unused* cached artifact is
 /// evicted (`LOFT_CACHE_TTL_HOURS`, default 24 h).  A re-use ([`touch_now`]) or a
 /// re-save refreshes the entry's mtime, so an actively-used "library set" persists
 /// indefinitely while a one-off ages out — "store common sets longer, clear when
@@ -1204,7 +1182,7 @@ fn cache_ttl() -> std::time::Duration {
     std::time::Duration::from_secs(hours.saturating_mul(3600))
 }
 
-/// @PLN11 Arc N / N1 — mark a cached file as used *now* (touch-on-use): bumps its
+/// Mark a cached file as used *now* (touch-on-use): bumps its
 /// modification time so the idle-TTL GC keeps it.  Best-effort (no-op if the file
 /// is missing / unopenable).
 /// The per-platform handle rule is `file_access::set_modified`'s.
@@ -1215,7 +1193,7 @@ pub fn touch_now(path: &std::path::Path) {
     );
 }
 
-/// @PLN11 G2 / track 1 + Arc N / N1 — bound cache growth.  With the cache
+/// Bound program-cache growth.  With the cache
 /// default-on each distinct script gets its own `program-<hash>.store` bundle
 /// (~7 MiB) and nothing removes them.  Eviction is **idle-TTL primary**
 /// ([`cache_ttl`]) — drop any bundle not used within the TTL — with the size-cap
@@ -1228,8 +1206,8 @@ pub fn prune_program_cache() {
 /// The eviction core, factored out of [`prune_program_cache`] so it is testable
 /// against a temp dir with an explicit budget + TTL (no env, no global cache dir).
 /// Only `program-*.store` files (and their sibling `.manifest` / `.native`) are considered;
-/// any other cache file (e.g. the stdlib bundle) is left untouched.  Phase 1 drops
-/// every bundle idle longer than `ttl` (the primary policy); phase 2 is the
+/// any other cache file (e.g. the stdlib bundle) is left untouched.  Pass 1 drops
+/// every bundle idle longer than `ttl` (the primary policy); pass 2 is the
 /// oldest-first size-cap backstop on what remains.
 fn prune_dir(base: &std::path::Path, budget_bytes: u64, ttl: std::time::Duration) {
     let Ok(entries) = crate::file_access::read_dir(base) else {
@@ -1267,7 +1245,7 @@ fn prune_dir(base: &std::path::Path, budget_bytes: u64, ttl: std::time::Duration
         let _ = crate::file_access::remove_file(native_sidecar_path(&manifest));
         let _ = crate::file_access::remove_file(manifest);
     };
-    // Phase 1 — idle-TTL: drop any bundle not used within `ttl`.
+    // Pass 1 — idle-TTL: drop any bundle not used within `ttl`.
     bundles.retain(|b| {
         if now.duration_since(b.mtime).unwrap_or_default() > ttl {
             remove_pair(&b.store);
@@ -1276,7 +1254,7 @@ fn prune_dir(base: &std::path::Path, budget_bytes: u64, ttl: std::time::Duration
             true
         }
     });
-    // Phase 2 — size-cap backstop on the survivors.
+    // Pass 2 — size-cap backstop on the survivors.
     let mut total: u64 = bundles.iter().map(|b| b.size).sum();
     if total <= budget_bytes {
         return;
@@ -1398,7 +1376,7 @@ fn newest_first(paths: Vec<crate::file_access::PathText>) -> Vec<crate::file_acc
 
 #[cfg(test)]
 mod tests {
-    /// @PLN199 G2c — a release bundle's binary is named by what it was built from, so the copy
+    /// A release bundle's binary is named by what it was built from, so the copy
     /// a user unpacks, with that machine's file times, is the binary the release built library
     /// artifacts with; any other binary keeps its file's time in its name (loft#1776).
     #[test]
@@ -1614,13 +1592,11 @@ mod tests {
 
     #[test]
     fn native_cache_key_is_independent_of_the_loft_build() {
-        // @PLN159 phase C — the key stamps hand-written package crates, which do not
+        // The key stamps hand-written package crates, which do not
         // depend on the loft crate; the generated `loft_auto_*` cdylib is content-
         // addressed by its NAME (loft#715).  So the loft build — committed or not — must
-        // NOT move this key: when #433 folded BUILD_ID in, every commit rebuilt every
-        // package cdylib for nothing.  The N0 framework's
-        // `stale_fingerprint_forces_rebuild_and_restamp` still proves the sidecar
-        // MECHANISM (a clobbered sidecar → rebuild); this pins the KEY's inputs.
+        // NOT move this key.  `stale_fingerprint_forces_rebuild_and_restamp` proves the
+        // sidecar mechanism; this pins the key's inputs.
         let abi = combine_native_cache_key(0xABCD_1234, 0x5678_9ABC);
         let base = native_artifact_cache_key_of(abi, "1.0.0");
         assert_eq!(

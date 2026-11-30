@@ -1342,8 +1342,10 @@ _libraries_watermarks() {
 }
 
 # The trees this repo reviews itself: the stdlib, each packaged lib, each single-file lib.
-# A file with no `pub fn` has no public surface to review and is not a library — that is
-# what keeps `lib/docs.loft` and `lib/logger.loft` out of the population without a list.
+# A candidate with no `pub fn` (filtered below when building `$pop`) has no public surface
+# to review and is skipped without a list; single-file helpers with `pub fn`s (`lib/docs.loft`,
+# `lib/logger.loft`, `lib/testlib.loft`) enter the population and record their verdict in
+# `examples-exempt.tsv`.
 _libraries_in_tree() {
   local d f
   [ -d default ] && echo "default"
@@ -1483,7 +1485,7 @@ check_libraries_progress() {
   g_new=$(mktemp); g_todo=$(mktemp); g_stale=$(mktemp); reread=$(mktemp)
   local n_rev=0 n_new=0 n_stale=0 n_exempt=0 n_deferred=0 n_todo=0 n_blindpath=0
   local n_api_pub=0 n_api_tree=0 n_undoc=0 n_undoc_ty=0
-  local kind group dir cur api undoc row wmrev wmcom tree cites verdict reason
+  local kind group dir cur api undoc row wmrev wmcom tree cites verdict reason repo_dir
 
   while IFS=$'\t' read -r k kind group dir cur api undoc undoc_ty; do
     if [ "$kind" = "published" ]; then n_api_pub=$((n_api_pub + api)); n_undoc=$((n_undoc + undoc))
@@ -1497,13 +1499,26 @@ check_libraries_progress() {
          printf '%s\t%s\t%s\t%s\t%s\n' "$k" "$kind" "$group" "$dir" "$wmcom|$cur" >> "$reread" ;;
     esac
     # Worked-example verdict — needs the library's own source, so it needs a checkout.
-    if [ "$kind" = "in-tree" ]; then tree="$dir"; row="$EXAMPLES_EXEMPT_FILE"
-    else tree="$LIBRARIES_SIBLINGS/$group/$dir"; row="$LIBRARIES_SIBLINGS/$group/$EXAMPLES_EXEMPT_FILE"; fi
-    if [ ! -e "$tree" ]; then n_blindpath=$((n_blindpath + 1)); continue; fi
-    if [ "$kind" = "in-tree" ]; then cites=$(_libraries_citations "$tree")
-    else cites=$(_libraries_citations "$tree" "$LIBRARIES_SIBLINGS/$group"); fi
-    [ "${cites:-0}" -gt 0 ] && continue
-    row=$(awk -F'\t' -v p="$dir" '$1 !~ /^#/ && $1 == p {print; exit}' "$row" 2>/dev/null)
+    if [ "$kind" = "in-tree" ]; then
+      tree="$dir"; row="$EXAMPLES_EXEMPT_FILE"
+      if [ ! -e "$tree" ]; then n_blindpath=$((n_blindpath + 1)); continue; fi
+      cites=$(_libraries_citations "$tree")
+      [ "${cites:-0}" -gt 0 ] && continue
+      row=$(awk -F'\t' -v p="$dir" '$1 !~ /^#/ && $1 == p {print; exit}' "$row" 2>/dev/null)
+    else
+      repo_dir="$LIBRARIES_SIBLINGS/$group"; tree="$repo_dir/$dir"; row="$repo_dir/$EXAMPLES_EXEMPT_FILE"
+      if [ ! -e "$tree" ] && ! git -C "$repo_dir" cat-file -e "origin/main:$dir" 2>/dev/null; then
+        n_blindpath=$((n_blindpath + 1)); continue
+      fi
+      cites=$(_libraries_citations "$tree" "$repo_dir")
+      [ "${cites:-0}" -gt 0 ] && continue
+      if git -C "$repo_dir" cat-file -e "origin/main:$EXAMPLES_EXEMPT_FILE" 2>/dev/null; then
+        row=$(git -C "$repo_dir" show "origin/main:$EXAMPLES_EXEMPT_FILE" 2>/dev/null \
+              | awk -F'\t' -v p="$dir" '$1 !~ /^#/ && $1 == p {print; exit}')
+      else
+        row=$(awk -F'\t' -v p="$dir" '$1 !~ /^#/ && $1 == p {print; exit}' "$row" 2>/dev/null)
+      fi
+    fi
     if [ -z "$row" ]; then
       printf '%s\t%s\n' "$group" "$k" >> "$g_todo"; n_todo=$((n_todo + 1)); continue
     fi
@@ -1647,7 +1662,7 @@ scripts/refresh-unreleased.py backfills it (they are NOT counted as owing one)"
 
   say ""
   say "  -- to re-read (its source moved since its watermark) --"
-  local n_moved=0 n_blind=0 commits sigs repo_dir
+  local n_moved=0 n_blind=0 commits sigs loft_spec
   while IFS=$'\t' read -r k kind group dir row; do
     wmcom="${row%|*}"; cur="${row#*|}"
     if [ "$kind" = "in-tree" ]; then repo_dir="."; else repo_dir="$LIBRARIES_SIBLINGS/$group"; fi
@@ -1665,8 +1680,12 @@ scripts/refresh-unreleased.py backfills it (they are NOT counted as owing one)"
     [ "${commits:-0}" -eq 0 ] && continue
     # -a on the grep: a binary file in the diff otherwise TRUNCATES the scan and the
     # count reads wonderfully low (the same trap features-progress hit).
-    sigs=$(git -C "$repo_dir" diff --unified=0 "$wmcom..$cur" -- "$dir" 2>/dev/null \
-           | grep -acE '^[+-][^+-].*pub fn ')
+    case "$dir" in
+      *.loft) loft_spec="$dir" ;;
+      *)      loft_spec=":(glob)$dir/**/*.loft" ;;
+    esac
+    sigs=$(git -C "$repo_dir" diff --unified=0 "$wmcom..$cur" -- "$loft_spec" 2>/dev/null \
+           | grep -acE '^[+-][[:space:]]*pub fn ')
     yellow "    $(printf '%-22s' "$k") ${wmcom:0:8} → ${cur:0:8} — $commits commit(s), \
 ${sigs:-0} pub fn line(s) changed"
     n_moved=$((n_moved + 1))

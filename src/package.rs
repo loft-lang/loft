@@ -322,10 +322,9 @@ pub fn package_create(pkg_dir: &Path, out_dir: Option<&Path>) -> io::Result<Pack
 ///
 /// The ONE home for that derivation: `loft publish` reads it for the release
 /// lookup and the homepage, and [`release_url`] reads it as the fallback when
-/// `[package] repository` is undeclared.  They used to derive the release url
-/// independently and disagreed for every package in a monorepo that declares no
-/// `repository` — `loft package` guessed a `loft-<name>` repo that does not
-/// exist (loft#1083).
+/// `[package] repository` is undeclared so monorepo packages without an explicit
+/// `repository` resolve to the actual remote rather than a guessed `loft-<name>`
+/// URL (loft#1083).
 #[must_use]
 pub fn git_remote_org_repo(pkg_path: &Path) -> Option<(String, String)> {
     let out = Spawn::new(Program::search("git"))
@@ -908,14 +907,8 @@ mod tests {
     }
 
     /// loft#667 — a local `loft install <dir>` must carry EXACTLY what the published
-    /// tarball carries.
-    ///
-    /// The two used to answer "what does a package consist of" separately, and drifted
-    /// twice: `native/` (a local install of an FFI library lost its `n_*` symbols) and then
-    /// `wasm/` + the `[wasm.bridge] host_js` file (a local install of a browser library lost
-    /// its bridge, and because `~/.loft/lib` is searched before the registry cache, the
-    /// incomplete copy shadowed a complete registry one).  Both now read `is_excluded_entry`,
-    /// so this diffs the two trees rather than trusting that they agree.
+    /// tarball carries (`native/`, `wasm/`, `[wasm.bridge] host_js`, `src/`, `loft.toml`).
+    /// Both paths share `is_excluded_entry`; this test diffs the two output trees directly.
     #[test]
     fn local_install_matches_the_tarball() {
         let dir = tmpdir("install_parity");

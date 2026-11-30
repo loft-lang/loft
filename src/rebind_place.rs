@@ -25,7 +25,7 @@
 //! compiler temp, a view, a witnessed or view-elided local, nor a `τ?`), x is exactly one
 //! by-value argument of the call and no other argument reaches its store, and the callee
 //! is a loft-bodied function that is not this one.  The callee's half is read off ITS
-//! IR, since the parser lowered it before this pass runs (`Parser::rebind_safe_literal`):
+//! lowered IR (`Parser::rebind_safe_literal`):
 //! every exit answers the parameter that receives x or is a literal built into the
 //! unpromoted `__retbuf` whose writes consult the parameter only through the staged temps
 //! that precede them or the self-view replace of the same vector field, and no vector

@@ -281,7 +281,7 @@ def build_package(pkg_dir, lanes, loft, ref_flags, times, reserve_gb):
             # sources compiled with the unit under link-time optimisation, not its archive.
             lto = []
             if lane == "cship" and os.environ.get("LOFT_NO_SHIM_LTO", "0") == "0":
-                links, lto = shims_as_sources(unit, links)
+                links, lto = shims_as_sources(unit, links, out)
             run_checked([*C_CMD, *lto, "-o", exe, csrc, *links, "-lm", "-ldl", "-pthread"],
                         f"{pkg_dir}: {C_CMD[0]} ({lane} lane)", times, f"{lane}-cc", reserve_gb)
             cmds[lane] = [exe]
@@ -297,10 +297,31 @@ def build_package(pkg_dir, lanes, loft, ref_flags, times, reserve_gb):
     return cmds
 
 
-def shims_as_sources(unit, links):
+def _pkg_name_of_shim(src):
+    """The `[package] name` of the package owning shim source `src` (`@C165`)."""
+    d = os.path.dirname(os.path.abspath(src))
+    while True:
+        manifest = os.path.join(d, "loft.toml")
+        if os.path.isfile(manifest):
+            try:
+                with open(manifest, encoding="utf-8", errors="replace") as fh:
+                    m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', fh.read())
+                if m:
+                    return m.group(1)
+            except OSError:
+                pass
+            return None
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def shims_as_sources(unit, links, out_dir):
     """`links` with each `[c] shim` archive the unit names (`/* shim-archive: */`) replaced by
     the sources it names after it (`/* shim-source: */`), and the flags that compile them with
-    the unit — `c_driver::shims_as_sources`, the release tier's form."""
+    the unit — `c_driver::shims_as_sources` + `c_shim::put_shim_includes` (`@C165`), the release
+    tier's form."""
     of, cur = {}, None
     for line in unit.splitlines():
         m = re.match(r"/\* shim-archive: (.*) \*/$", line)
@@ -312,15 +333,31 @@ def shims_as_sources(unit, links):
             of.setdefault(cur, []).append(m.group(1))
         elif not line.startswith("/* link: "):
             cur = None
-    out, used = [], False
+    out, shim_srcs = [], []
     for l in links:
         srcs = of.get(l)
         if srcs and all(x.endswith(".c") for x in srcs):
             out.extend(srcs)
-            used = True
+            shim_srcs.extend(srcs)
         else:
             out.append(l)
-    return out, (["-flto"] if used else [])
+    if not shim_srcs:
+        return out, []
+    inc = os.path.join(out_dir, "shim_inc")
+    shutil.rmtree(inc, ignore_errors=True)
+    os.makedirs(inc, exist_ok=True)
+    shutil.copyfile(os.path.join(ROOT, "src", "c", "loft_width.h"),
+                    os.path.join(inc, "loft_width.h"))
+    for s in shim_srcs:
+        pkg = _pkg_name_of_shim(s)
+        sdir = os.path.dirname(s)
+        if pkg and os.path.isdir(sdir):
+            dest = os.path.join(inc, pkg)
+            os.makedirs(dest, exist_ok=True)
+            for fn in sorted(os.listdir(sdir)):
+                if fn.endswith(".h") and not os.path.exists(os.path.join(dest, fn)):
+                    shutil.copyfile(os.path.join(sdir, fn), os.path.join(dest, fn))
+    return out, ["-flto", "-I", inc]
 
 
 # ── running ──────────────────────────────────────────────────────────────────────────────

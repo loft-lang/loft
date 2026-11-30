@@ -104,6 +104,9 @@ struct DeferredPar {
     /// not a count — passing `0` here made the lowering initialise and increment variable
     /// zero, which is the input vector.
     count: u16,
+    /// Template-time types of any extra context arguments (`worker(e, ex0, ex1)`), substituted
+    /// with the monomorph's `bindings` in `expand_deferred_par` before instantiating `worker`.
+    extra_types: Vec<Type>,
 }
 
 /// A `&<operand>` that may be one side of `&a == &b` (`@FR-E-Eq`): its source span, and whether
@@ -1107,6 +1110,13 @@ pub struct Parser {
     /// yet (`parse_call`); `None` after a call to a known one.  Taken by the assignment whose
     /// value it was (`note_late_call_join`).
     pub(crate) last_forward_call: Option<String>,
+    /// Pass 1: forward callee name from `reduce`'s `init` argument, handed to the short lambda
+    /// at argument 2 so `between_passes` can settle its accumulator/return type before
+    /// `reserve_late_return_buffers`.
+    pub(crate) pending_reduce_fwd_init: Option<String>,
+    /// Pass 1: `(lambda_def, forward_callee, also_sets_param_0)` recorded when a short lambda's
+    /// return (or `reduce` accumulator) comes from a forward-called function.
+    pub(crate) late_lambda_returns: Vec<(u32, String, bool)>,
     /// The scratch buffer `parse_call` builds a callee's definition name in on pass 1.
     call_def_name: String,
     /// loft#945 — every short `|x|` lambda whose return type is to be read off its own
@@ -2311,6 +2321,8 @@ impl Parser {
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),
             last_forward_call: None,
+            pending_reduce_fwd_init: None,
+            late_lambda_returns: Vec::new(),
             call_def_name: String::new(),
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
@@ -3534,6 +3546,8 @@ pub(crate) fn op_writes_first_arg(name: &str) -> bool {
         // A span appended in one block (`r += src[a..b]`, `(R-ByteCopy)`) and a range kept in
         // place (`r = r[a..b]`) write their first argument as the append and clear above do.
         || name == "OpSliceVector"
+        || name == "OpKeepVectorRange"
+        || name == "OpPrependVector"
         || name == "OpAppendTextBytes"
         || name == "OpKeepRange"
         || name == "OpAppendText"
@@ -3541,6 +3555,7 @@ pub(crate) fn op_writes_first_arg(name: &str) -> bool {
         || name == "OpClearVector"
         || name == "OpClearText"
         || name == "OpClearKeyed"
+        || name == "OpFillKeyed"
         // @P320: keyed-remove `coll[key] = null` lowers to `OpHashRemove(coll, …)`
         // (collections.rs::towards_set_hash_remove), so it mutates its first arg just like
         // OpSetKeyed / OpClearKeyed.  Without this a `&` param whose only mutation is a
@@ -3569,6 +3584,15 @@ pub(crate) fn op_writes_first_arg(name: &str) -> bool {
         || name == "OpFinishRecord"
 }
 
+/// Operators whose SECOND argument (`args[1]`) is the destination record/collection mutated in
+/// place: `OpCopyRecord(src, dst, tp)`, `OpRemove(state_var, data, on, tp)`,
+/// `OpReplaceKeyed(src, dest, tp)`, and `OpIndexGroup(primary, view, ...)`.
+pub(crate) fn op_writes_second_arg(name: &str) -> bool {
+    matches!(
+        name,
+        "OpCopyRecord" | "OpRemove" | "OpReplaceKeyed" | "OpIndexGroup"
+    )
+}
 /// Recursively walk a Value IR tree and collect all variable indices that are written.
 /// A variable is considered written if:
 /// - It appears as the target of `Value::Set(v, ...)`,
@@ -3599,12 +3623,8 @@ pub(crate) fn find_written_vars(
             // collect_vars_in.  Previously the OpAppend*/OpClear* family only checked for
             // a bare `Value::Var` arg, missing the field-access shape.
             let first_arg_write = op_writes_first_arg(def.name());
-            // OpCopyRecord(src, dst, type) writes through `dst` (arg[1]).
-            // Used by struct field whole-replacement (`s.i = fresh`) where the
-            // destination is `OpGetField(s, …)`.
-            // OpRemove(state_var, data, on, tp) — a walk's `x#remove` — removes from the walked
-            // collection `data` (arg[1]), as OpCopyRecord writes its destination.
-            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
+            // OpCopyRecord / OpRemove / OpReplaceKeyed / OpIndexGroup write `args[1]`.
+            let second_arg_write = op_writes_second_arg(def.name());
             for (i, arg) in args.iter().enumerate() {
                 if i < attrs.len()
                     && matches!(attrs[i].typedef, Type::RefVar(_))

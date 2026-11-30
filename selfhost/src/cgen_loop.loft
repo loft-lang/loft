@@ -1691,7 +1691,7 @@ fn char_walk_loop(x: Cx, w: W, lp: ir::Block, walk: char_walk::CharWalk, ind: in
       next = w.names[walk.next]!;
       index = w.names[walk.index]!;
       c = w.names[walk.loop_var]!;
-      line(w, ind + 1, "if ({next} >= 0 && {next} < (int64_t) ({src}).len && (unsigned) (unsigned char) ({src}).p[{next}] - 1u < 0x7Fu) {{");
+      line(w, ind + 1, "if (LOFT_LIKELY((uint64_t) {next} < ({src}).len && (unsigned) (unsigned char) ({src}).p[{next}] - 1u < 0x7Fu)) {{");
       line(w, ind + 2, "{index} = {next};");
       line(w, ind + 2, "{c} = (uint32_t) (unsigned char) ({src}).p[{next}];");
       line(w, ind + 2, "{next} = {next} + 1;");

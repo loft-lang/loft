@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I75 — Diagnostics collector
 
-//! Plan-07 phase 2 — pretty diagnostic renderer.
+//! Pretty and compact diagnostic renderer.
 //!
 //! Two output formats live side-by-side:
 //!
@@ -15,10 +15,6 @@
 //!
 //! `LOFT_ERRORS=compact|pretty` and `--errors=compact|pretty` switch
 //! between the two; pretty is the default for interactive runs.
-//!
-//! Plan-07 phase 4 will wire runtime errors through the same
-//! renderer; phase 5 adds suggestions; phase 6 adds typed-mismatch
-//! detail.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -180,7 +176,7 @@ fn level_color(level: Level) -> &'static str {
     }
 }
 
-/// Number of decimal digits in `n` (used to size the gutter).
+/// Number of decimal digits in `n` (for sizing the line-number gutter).
 fn digit_width(n: u32) -> usize {
     let mut n = n.max(1);
     let mut w = 0;
@@ -193,8 +189,7 @@ fn digit_width(n: u32) -> usize {
 
 /// Display column for byte position `byte_col_0based` inside `line`.
 /// Tabs render as 4 spaces.  Multi-byte UTF-8 characters count as one
-/// column (display width approximation; good enough for the caret —
-/// full unicode-width handling deferred to phase 4 if needed).
+/// column (display-width approximation for placing the caret).
 fn display_column(line: &str, byte_col_0based: usize) -> usize {
     let mut col = 0;
     for (i, ch) in line.char_indices() {
@@ -253,8 +248,7 @@ pub fn render_entry_pretty(
 
     let mut out = String::with_capacity(128);
     // Header: `error[code]: message` (with optional bold + colour).
-    // @PLN102 arc-E E1 — the `[code]` names the frozen-identity diagnostic;
-    // omitted when the site carries no code yet.
+    // `[code]` names the frozen-identity diagnostic; omitted when the site has no code.
     let code_tag = entry.code.map_or(String::new(), |c| format!("[{c}]"));
     let _ = writeln!(
         out,
@@ -292,7 +286,7 @@ pub fn render_entry_pretty(
     out
 }
 
-/// @PLN131 — append the fix lines under a rendered diagnostic, when `--explain` asked for
+/// Append the fix lines under a rendered diagnostic when `--explain` asked for
 /// them and the site carries any.
 ///
 /// The layout puts the CONDITION in its own column rather than inside a sentence, because a
@@ -413,13 +407,12 @@ pub fn render_pretty_all(
         }
     }
 
-    // @PLN131 — ONCE per run, never per diagnostic.
+    // Emit the `--explain` hint once per run, never per diagnostic.
     //
-    // The messages hand "what to write instead" to the fix lines, which are opt-in — so
-    // without this a reader who does not already know about `--explain` is simply told less
-    // than before. A per-diagnostic pointer would pay for that with a doubled line count on
-    // a file with fifty copy notices, which is the noise the opt-in exists to avoid. One
-    // line naming the count is the whole cost.
+    // Messages delegate "what to write instead" to the opt-in fix lines, so without this
+    // hint a reader unfamiliar with `--explain` misses those suggestions. A per-diagnostic
+    // pointer would double the line count on a file with fifty copy notices; one summary
+    // line naming the count avoids that noise.
     if fixable > 0 && !crate::keys::explain_enabled() {
         let bold_open = if color.resolved() { ANSI_BOLD } else { "" };
         let reset = if color.resolved() { ANSI_RESET } else { "" };

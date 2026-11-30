@@ -429,19 +429,26 @@ disk-headroom:  ## Make room for a gate: sweep scratch, incremental caches, this
 	@scripts/disk_headroom.sh --scratch $(TEST_SCRATCH)
 	@df -h / | tail -1
 
-janitor-install:  ## Run scripts/disk_janitor.sh beside every agent build on this box (a user-level Claude Code hook)
+janitor-install:  ## Install box-wide disk janitor: Claude + Antigravity (agy) hooks and 15-min systemd timer
+	@mkdir -p $$HOME/.local/bin
 	@install -m 755 scripts/disk_janitor.sh $$HOME/.local/bin/loft-disk-janitor
-	@f=$$HOME/.claude/settings.json; [ -f $$f ] || echo '{}' > $$f; \
-	if jq -e '[.hooks.PreToolUse[]?.hooks[]?.command] | index("loft-disk-janitor --hook")' $$f >/dev/null; then \
-	  echo "hook already in $$f"; \
+	@install -m 755 scripts/sweep_target.py $$HOME/.local/bin/loft-sweep-target
+	@f=$$HOME/.claude/settings.json; mkdir -p "$$(dirname "$$f")"; [ -f "$$f" ] || echo '{}' > "$$f"; \
+	if jq -e '[.hooks.PreToolUse[]?.hooks[]?.command] | index("loft-disk-janitor --hook")' "$$f" >/dev/null; then \
+	  echo "Claude hook already in $$f"; \
 	else \
-	  jq '.hooks.PreToolUse += [{"matcher": "Bash", "hooks": [{"type": "command", "command": "loft-disk-janitor --hook", "timeout": 10}]}]' $$f > $$f.tmp && mv $$f.tmp $$f && echo "hook added to $$f"; \
+	  jq '.hooks.PreToolUse += [{"matcher": "Bash", "hooks": [{"type": "command", "command": "loft-disk-janitor --hook", "timeout": 10}]}]' "$$f" > "$$f.tmp" && mv "$$f.tmp" "$$f" && echo "Claude hook added to $$f"; \
 	fi
-sweep-target:  ## Drop cargo artefacts no build in two weeks has used (stale-hash test binaries)
-	@# `target/debug/deps` keeps every test binary of every dependency hash it ever built
-	@# (76-110 GB per checkout measured); cargo-sweep removes the ones no recent build
-	@# touched.  Installs the tool on first use, exactly as `make ci` does for nextest.
-	@(cargo sweep --version >/dev/null 2>&1 || cargo install cargo-sweep --locked) && cargo sweep --time 14
+	@g=$$HOME/.gemini/config/hooks.json; mkdir -p "$$(dirname "$$g")"; [ -f "$$g" ] || echo '{}' > "$$g"; \
+	jq '.["loft-disk-janitor"] = {"PreInvocation": [{"type": "command", "command": "~/.local/bin/loft-disk-janitor --hook", "timeout": 30}], "PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "~/.local/bin/loft-disk-janitor --hook", "timeout": 10}]}]}' "$$g" > "$$g.tmp" && mv "$$g.tmp" "$$g" && echo "Antigravity (agy) hook configured in $$g"
+	@if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then \
+	  mkdir -p $$HOME/.config/systemd/user; \
+	  printf '%s\n' '[Unit]' 'Description=Reclaim regenerable build and test scratch (loft-disk-janitor)' '' '[Service]' 'Type=oneshot' 'ExecStart=%h/.local/bin/loft-disk-janitor' 'Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin' 'Environment=TMPDIR=%h/.cache/tmp' 'Nice=15' 'IOSchedulingClass=idle' > $$HOME/.config/systemd/user/disk-sweep.service; \
+	  printf '%s\n' '[Unit]' 'Description=Run loft-disk-janitor every 15 minutes' '' '[Timer]' 'OnCalendar=*:0/15' 'OnBootSec=5min' 'Persistent=true' '' '[Install]' 'WantedBy=timers.target' > $$HOME/.config/systemd/user/disk-sweep.timer; \
+	  systemctl --user daemon-reload && systemctl --user enable --now disk-sweep.timer >/dev/null && echo "systemd user timer disk-sweep.timer enabled (every 15 min)"; \
+	fi
+sweep-target:  ## Drop superseded, idle, and aged Cargo 1.100+ target/ artefacts
+	@python3 scripts/sweep_target.py --days 3 --idle-hours 24 --max-gb 95 .
 	@du -sh target 2>/dev/null
 profile:  ## Sampling profile of a loft run: make profile ARGS="--interpret p.loft"
 	@scripts/profile.sh $(PROFILE_FLAGS) -- $(ARGS)

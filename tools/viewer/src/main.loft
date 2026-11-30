@@ -4,22 +4,23 @@
 // loft-view: branch-aware doc + code review viewer.
 //
 // Frozen binary built deliberately via `make view-build` from the
-// loft repo root.  See doc/claude/plans/35-branch-review-viewer/
-// for the full design + per-phase plans.
+// loft repo root.
 //
-// Phase 01: HTTP server + project tree + raw file serving.
 // Routes:
-//   GET /                   landing page (entry-point links)
+//   GET /                   branch dashboard
+//   GET /welcome            project status overview
 //   GET /tree/<path>        directory listing
-//   GET /raw/<path>         raw file bytes (text/plain)
-//   GET /static/style.css   minimal stylesheet
+//   GET /file/<path>        rendered code / markdown / image view
+//   GET /diff/<path>        per-file unified diff vs main
+//   GET /commit/<sha>       commit detail + hunk-coloured diff
+//   GET /tags, /tag/<name>  tracker-tag index and reference pages
+//   GET /raw/<path>         raw file bytes
+//   GET /static/style.css   stylesheet
 //   GET *                   404
 //
-// Project root = current working directory when the binary runs;
-// loft sandboxes file I/O via valid_path() so paths can't escape.
-//
-// @PLN9: the project root IS the cwd (above) — #cwd opts out of the
-// program-relative default so served file paths resolve against the launch dir.
+// Project root = current working directory when the binary runs (`#cwd`
+// opts out of the program-relative default); loft sandboxes file I/O via
+// valid_path() so paths cannot escape.
 #cwd
 
 use server;
@@ -66,12 +67,8 @@ fn main() {
     // has sshd connect from the remote's own loopback, which is exactly this.
     srv = server::listen_on("127.0.0.1", port);
 
-    // The startup line is what tells a remote user which port won and how to
-    // reach it.  ⚠ The comment here used to say println at startup tripped a
-    // native-codegen dispatch-table bug and to revisit "when P262 is closed" —
-    // P262 closed 2026-05-13 in the @P262-@P266 arc, so the note outlived its
-    // cause by three months.  Verified by running the built binary, not by
-    // reading the archive.
+    // Print the bound loopback URL and SSH tunnel hint at startup so remote
+    // users see which port is active and how to reach it.
     println("loft-view: http://127.0.0.1:{port}/  (loopback only)");
     println("  remote:  ssh -N -L {port}:127.0.0.1:{port} <host>   then open the URL locally");
 
@@ -88,18 +85,13 @@ fn route(req: server::Request) {
         body = page_landing();
         req.respond_html(body);
     } else if p == "/welcome" {
-        // @PLAN37 phase 04b — bucketed status view for visitors
-        // arriving at the project for the first time.  Reads the
-        // index/tags.json buckets (problems_open, problems_recent,
-        // plans_*) and renders a guided path: vision → recent
-        // wins → active work → interest areas.  Distinct from /
-        // (the branch dashboard, the working surface for the user
-        // reviewing their in-flight work).
+        // Bucketed status view for visitors arriving at the project:
+        // reads index/tags.json buckets (problems_open, problems_recent,
+        // plans_*) and renders vision → recent wins → active work →
+        // interest areas, distinct from the `/` branch dashboard.
         body = page_welcome();
         req.respond_html(body);
     } else if p == "/static/style.css" {
-        // Bind to local — works around a native codegen quirk that
-        // takes &<call-result> when a text constant is passed inline.
         css = BASE_CSS;
         req.respond_css(css);
     } else if p == "/favicon.ico" {
@@ -171,13 +163,9 @@ fn page_landing() -> text {
     // navigationally-useful surface is first on screen.
     body += quick_nav();
     // ── Recent activity (commits + per-commit file lists) ──
-    // Promoted above the all-changes list (2026-05-14):
-    // the activity feed is the real "what changed?" answer
-    // for someone reviewing a branch.  Each commit is a
-    // card with sha · date · subject + per-file numstat
-    // (+adds / −dels) for the files it touched.  Long file
-    // lists collapse to the first 4 entries with a "+ N more"
-    // toggle.
+    // Each commit renders as a card with sha · date · subject plus
+    // per-file numstat (+adds / −dels); file lists longer than 4 entries
+    // collapse behind a "+ N more" toggle.
     kf = file("{state_dir()}/commits.json");
     if kf.format != Format.NotExists {
         kv = json_parse(kf.content() ?? "");
@@ -202,16 +190,9 @@ fn page_landing() -> text {
         body += "</section>";
     }
     // ── Open problems ─────────────────────────────────────
-    // P-issue rows whose severity column contains "open" or
-    // "(partial)".  Sourced from the indexer's `problems_open`
-    // bucket (built by tools/indexer/scan.sh post-2026-05-14)
-    // — that bucket holds per-issue {tag, line, ...} entries
-    // BUT the actual rendering goes through render_problems_row()
-    // so the layout stays identical to the Definition card on
-    // /tag/P* pages.  Single source of truth: parse + render
-    // PROBLEMS.md table rows the same way everywhere they
-    // appear in the viewer.
-    // Section is suppressed when there are zero open issues.
+    // P-issue rows whose severity column contains "open" or "(partial)",
+    // sourced from the indexer's `problems_open` bucket and rendered as
+    // table-row cards matching `/tag/P*` pages.  Suppressed when empty.
     if file("index/tags.json").format != Format.NotExists {
         idx_root = json_parse(file("index/tags.json").content() ?? "");
         po = idx_root.field("problems_open");
@@ -257,12 +238,8 @@ fn page_landing() -> text {
         }
     }
     // ── All changes vs main ────────────────────────────────
-    // Moved below the activity feed and collapsed by default
-    // (2026-05-14): with grouping, filtering, and the activity
-    // feed answering "what changed?" inline, the flat 392-row
-    // dump becomes a deep-dive surface for the rare audit case.
-    // Wrapped in <details class="changes-section"> instead of
-    // <section> so it stays one click away.
+    // Collapsed by default inside `<details class="changes-section">`:
+    // grouped and filterable full file list for branch-wide audits.
     cf = file("{state_dir()}/changed.json");
     if cf.format != Format.NotExists {
         cv = json_parse(cf.content() ?? "");
@@ -334,7 +311,7 @@ fn page_landing() -> text {
     page("loft-view", body)
 }
 
-// ── /welcome — bucketed status view (@PLAN37 phase 04b) ──
+// ── /welcome — bucketed status view ──
 //
 // Sourced from `index/tags.json` buckets that the indexer
 // produces alongside the tag references:
@@ -605,7 +582,7 @@ fn respond_raw(req: server::Request, rel: text) {
     req.respond_typed(200, body, "text/plain; charset=utf-8");
 }
 
-// ── /file/<path> — phase 02: rendered code with line numbers ──
+// ── /file/<path> — rendered file view ──
 
 fn respond_file(req: server::Request, rel: text) {
     f = file(rel);
@@ -619,9 +596,6 @@ fn respond_file(req: server::Request, rel: text) {
         req.respond_html(body);
         return;
     }
-    // For now: every file is rendered as code (HTML-escaped + line
-    // numbers).  Markdown gets a stub link to phase 03's renderer
-    // when it lands; binary detection is a v1.5 polish.
     body = page_file(rel, f);
     req.respond_html(body);
 }
@@ -699,7 +673,7 @@ fn page_file(rel: text, f: File) -> text {
     }
     article += "</article>";
 
-    // ── Sidebars (plan-37 phase 04b) — inbound links + tag list.
+    // ── Sidebars — inbound links + tag list ──
     // Built into a separate <aside class="rail"> so they form a
     // sticky right column at viewport widths >= 1100px.  Both
     // render to "" when index/tags.json is missing, so an empty
@@ -713,20 +687,6 @@ fn page_file(rel: text, f: File) -> text {
 
     page(rel, article + rail)
 }
-
-// ── Markdown renderer (plan-35 phase 03) ─────────────────────
-//
-// Minimal subset: headings, paragraphs, fenced code blocks,
-// inline code, bold/italic, links with relative-path rewriting.
-// Lists / tables / block quotes deferred to a follow-up phase.
-//
-// Walks source line-by-line; tracks fenced-code context as the
-// only stateful block.  Inline rendering iterates per character
-// and accumulates output, slicing the source only at known-safe
-// boundaries (after a `\n` split) — avoids the "Invalid index
-// on string" failure mode the original attempt hit on
-// substring-position arithmetic.
-
 
 // Render a text blob as line-numbered, HTML-escaped <pre><code>.
 // Each line wrapped in <a id="L<n>"> so #L42 fragment scrolls.
@@ -763,11 +723,10 @@ fn escape_with_tabs(s: text) -> text {
 
 // ── /tags — every tracker tag in the index ──
 //
-// Lists each canonical `@`-tag in index/tags.json with its reference
-// count, grouped by family (the letters after `@`: `P`, `PLN`, `FR`,
-// …), each linking to its /tag/<bare> page.  The legacy bare-name
-// buckets and the meta keys are left out; /tag/<bare> shows both
-// forms of one tag together.
+// Lists each `@`-tag in index/tags.json with its reference count,
+// grouped by family (the letters after `@`: `P`, `PLN`, `FR`, …), each
+// linking to its `/tag/<bare>` page.  Unprefixed `legacy:` buckets and
+// metadata keys are omitted here; `/tag/<bare>` renders both forms together.
 
 fn tag_family(key: text) -> text {
     fam = "";
@@ -810,13 +769,11 @@ fn page_tags() -> text {
     page("tags", body)
 }
 
-// ── /tag/<bare_name> — phase 04a: tracker-tag references ──
+// ── /tag/<bare_name> — tracker-tag references ──
 //
-// Reads index/tags.json (produced by `make index`) and lists every
-// reference to a tag.  URL form is `/tag/P259` or `/tag/PLAN35-01`
-// (bare name); the page surfaces BOTH the `@P259` and the legacy
-// `legacy:P259` buckets together so the user sees the full footprint
-// during the migration.
+// Reads `index/tags.json` (produced by `make index`) and lists every
+// reference to a tag.  URLs use the bare tag name (e.g. `/tag/GH42`);
+// the page renders both `@<tag>` and `legacy:<tag>` buckets together.
 
 fn page_tag(tag: text) -> text {
     f = file("index/tags.json");
@@ -832,9 +789,7 @@ fn page_tag(tag: text) -> text {
     raw = f.content() ?? "";
     root = json_parse(raw);
 
-    // Two buckets: @-prefixed (canonical) + legacy (bare-name).  Both
-    // get rendered together so the page is the full reference list
-    // regardless of which form authors used in any given file.
+    // Combine `@`-prefixed and unprefixed buckets into one reference page.
     at_key = "@{tag}";
     legacy_key = "legacy:{tag}";
     at_arr = root.field(at_key);
@@ -855,14 +810,11 @@ fn page_tag(tag: text) -> text {
         return page(title, body);
     }
 
-    // ── Definition (plan-37 phase 04b follow-up) ──────────────
-    // Surface the canonical source line at the top of the page.
-    // For @P-ids: the row in `doc/claude/PROBLEMS.md` whose body
-    //   starts with `**@P<n>**` (added by the migration).
-    // For @PLAN-ids: the README of the matching plan dir, where
-    //   the heading mentions @PLAN<n>.
-    // Detection: scan the canonical-home arr for the ref with the
-    // LOWEST line number whose file matches the home pattern.
+    // ── Definition ────────────────────────────────────────────
+    // Surface the canonical home reference at the top of the page:
+    //   - `P<n>`: the defining row in `doc/claude/PROBLEMS.md`.
+    //   - `PLAN<n>`: the `README.md` of the matching plan directory.
+    // Scans `at_arr` for the lowest-line match in the home file.
     body += render_definition(tag, at_arr);
 
     if at_count > 0 {
@@ -879,36 +831,26 @@ fn page_tag(tag: text) -> text {
     page(title, body)
 }
 
-// ── Tag definition surface (plan-37 phase 04b follow-up) ────
+// ── Tag definition surface ──────────────────────────────────
 //
-// Find the canonical "definition" line for a tag — the ref that
-// lives in the tag's HOME file:
-//   - `@P<n>` → `doc/claude/PROBLEMS.md` (the row whose body
-//     starts with `**@P<n>**` post-migration).
-//   - `@PLAN<n>` → any `…/plans/.../README.md` in the matching
-//     plan dir.
+// Find the canonical "definition" line for a tag in its home file:
+//   - `P<n>` → `doc/claude/PROBLEMS.md`
+//   - `PLAN<n>` → `…/plans/<n>-.../README.md`
 //
-// Returns "" when no canonical home ref is present (rendering
-// degrades gracefully).  Otherwise emits a "Definition" section
-// at the top of the tag page, before the full references list.
+// Returns "" when no canonical home ref is present; otherwise emits
+// a "Definition" section above the full reference list.
 
 fn tag_home_pattern(tag: text) -> text {
     if tag.starts_with("PLAN") {
-        // @PLAN22 → match `/plans/...22-` substring
+        // `PLAN<n>` → match `/plans/...<n>-` substring.
         return "/plans/";
     }
-    // @P259 → match the global PROBLEMS.md
+    // `P<n>` → match `doc/claude/PROBLEMS.md`.
     "doc/claude/PROBLEMS.md"
 }
 
 // Strip the `**@P<id>** — ` tag prefix from a PROBLEMS.md row
-// body and trim to the first sentence.  Extracted here because
-// @P278 (parser rejects method call on a self-slice-reassigned
-// text in the same scope) is still open — inlining the body
-// into `render_problems_row` raises "Expect token ;" at the
-// first `.method()` after the self-slice.  Reproducer kept in
-// `tests/p278_*` (when filed).  Removal: re-attempt after @P278
-// closes.
+// body and trim to the first sentence.
 fn problem_row_summary(body: text, id: text) -> text {
     out = body;
     full_pref = "**@P" + id + "** — ";
@@ -1045,7 +987,7 @@ fn n_to_text(n: integer) -> text { "{n}" }
 // and the Definition section on /tag/P* pages.  Both call this
 // instead of duplicating the parse/render logic.
 //
-// PROBLEMS.md row shape (post-2026-05-14 self-tagging):
+// PROBLEMS.md row shape:
 //   | <id> | **@P<id>** — <body> | <severity> | <fix path> |
 //
 // Returns "" when the file or line isn't a real table row.
@@ -1069,14 +1011,7 @@ fn render_problems_row(line_n: integer) -> text {
     fx = "";
     if len(segs) >= 5 { fx = trim_str(segs[4]); }
 
-    // Strip the leading `**@P<id>** — ` tag-prefix and trim
-    // to the first sentence.  Computed via the
-    // problem_row_summary helper — @P278 (parser rejects
-    // method call on a self-slice-reassigned text in the same
-    // scope) still open, so the slicing must live in its own
-    // function.  @P283 (codegen crash from the format-string
-    // return) closed 2026-05-18; the helper is no longer
-    // crashing, just structurally needed to dodge @P278.
+    // Strip the leading `**@P<id>** — ` prefix and trim to the first sentence.
     summary = problem_row_summary(rb, id);
 
     esc_id = id.escape_html();
@@ -1105,16 +1040,15 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
     if n == 0 { return ""; }
     pattern = tag_home_pattern(tag);
 
-    // Find the ref whose .file CONTAINS the pattern (and for
-    // @PLAN tags, also matches the plan number) AND has the
-    // lowest line number.  That's the canonical definition.
+    // Find the ref whose .file contains `pattern` (and for `PLAN*` tags,
+    // also matches the plan number) and has the lowest line number.
     best_idx: integer = -1;
     best_line: integer = 9999999;
     is_plan = tag.starts_with("PLAN");
     plan_num = "";
     if is_plan {
         plan_num = tag[4..len(tag)];
-        // Strip any sub-phase suffix (`-01`, `-2d-iii.a`) — the
+        // Strip any sub-item suffix (`-01`, `-2d-iii.a`) — the
         // home dir is keyed on just the leading digits.
         i = 0;
         bare = "";
@@ -1126,9 +1060,8 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
         plan_num = bare;
     }
 
-    // For @PLAN tags, do TWO passes: first prefer the plan dir's
-    // own `README.md` (the canonical plan home).  Fall back to any
-    // file under `/plans/<num>-` if no README ref exists.
+    // For `PLAN*` tags, run two passes: first prefer the plan dir's own
+    // `README.md`, then fall back to any file under `/plans/<num>-`.
     i = 0;
     while i < n {
         ref_v = arr.item(i);
@@ -1182,7 +1115,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
             i = i + 1;
         }
     }
-    // Fallback for @PLAN: any file under the plan dir, lowest line.
+    // Fallback for `PLAN*`: any file under the plan dir, lowest line.
     if is_plan && best_idx < 0 {
         i = 0;
         while i < n {
@@ -1227,20 +1160,17 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
     out
 }
 
-// ── Per-doc sidebars (plan-37 phase 04b) ────────────────────
+// ── Per-doc sidebars ────────────────────────────────────────
 //
-// Two surfaces injected at the bottom of `/file/<path>` pages:
+// Two surfaces rendered in the `/file/<path>` rail:
 //
-// 1. Referenced by — read `index/tags.json`'s `links[<rel>]`
-//    bucket (phase 09 backlinks).  Lists every doc that links
-//    INBOUND to the current file.
-// 2. Tags on this page — walk the tag buckets, emit any tag
-//    whose ref list contains a file matching the current path.
-//    Click → `/tag/<bare>` (phase 04a's tag detail page).
+// 1. Referenced by — reads `index/tags.json`'s `links[<rel>]`
+//    bucket and lists every doc that links inbound to this file.
+// 2. Tags on this page — walks the tag buckets and emits any tag
+//    whose ref list includes the current path, linking to `/tag/<bare>`.
 //
-// Both render to an empty string when index/tags.json is
-// missing or the file has no associated entries — the page
-// degrades gracefully.
+// Both render to an empty string when `index/tags.json` is
+// missing or the file has no associated entries.
 
 fn sidebar_referenced_by(rel: text) -> text {
     f = file("index/tags.json");
@@ -1277,11 +1207,9 @@ fn sidebar_tags_on_page(rel: text) -> text {
     raw = f.content() ?? "";
     root = json_parse(raw);
 
-    // Walk every tag key, emit those whose ref list contains
-    // the current file.  Skip the meta keys (`links`, `broken`,
-    // `broken_links`) and the legacy-form bucket (we want the
-    // canonical `@`-tag for the /tag/<bare> route — duplicate
-    // entries would be confusing).
+    // Walk every tag key and emit those whose ref list mentions `rel`.
+    // Skip metadata keys (`links`, `broken`, `broken_links`) and
+    // `legacy:` buckets so each `/tag/<bare>` link appears at most once.
     out = "";
     count = 0;
     for key in root.keys() {
@@ -1317,9 +1245,8 @@ fn sidebar_tags_on_page(rel: text) -> text {
     out
 }
 
-// Render a JArray of {file, line, context} entries as <ul>.  Each
-// entry links to /file/<path>#L<line> so the line viewer scrolls
-// directly to the cited line (phase 02 emits the L<n> anchors).
+// Render a JArray of `{file, line, context}` entries as `<ul>`, linking
+// each entry to `/file/<path>#L<line>`.
 fn render_refs(arr: JsonValue) -> text {
     out = "<ul class=\"refs\">";
     n = arr.len();
@@ -1334,9 +1261,7 @@ fn render_refs(arr: JsonValue) -> text {
         // If the context line is a markdown table row, render
         // it as a labeled-paragraph card (one paragraph per
         // table column with the column header as label).
-        // Otherwise fall back to the previous one-line code
-        // preview.  Generic for any markdown table — the
-        // helper reads the column header from the file itself.
+        // Otherwise render a one-line code preview.
         if ctx.starts_with("| ") {
             table_card = render_md_table_row(file_path, line_n);
             if table_card != "" {
@@ -1356,14 +1281,12 @@ fn render_refs(arr: JsonValue) -> text {
     out
 }
 
-// ── /commit/<sha> — phase 05: commit detail with hunk-coloured diff ──
+// ── /commit/<sha> — commit detail with hunk-coloured diff ──
 //
-// Reads tools/viewer/state/commits/<sha>.diff (built by
-// refresh.sh) and renders it via render_diff() so added /
-// removed lines + hunk headers + per-file headers are
-// styled.  The commit's own header (sha / Author / Date /
-// message) shows up as the leading non-diff lines in the
-// `git show` output and renders inline with the rest.
+// Reads `{state_dir()}/commits/<sha>.diff` (written by `refresh.loft`)
+// and renders it via `render_diff()` so added/removed lines, hunk
+// headers, and per-file headers are styled inline with the `git show`
+// commit header.
 fn page_commit(sha: text) -> text {
     esc_sha = sha.escape_html();
     body = "<h1>commit <code>{esc_sha}</code></h1>";
@@ -1588,10 +1511,9 @@ fn breadcrumbs(rel: text, kind: text) -> text {
 
 // ── Path utilities ───────────────────────────────────────────
 
-// Top-level directory of a repo-relative path.  Used to group the
-// dashboard's changed-files list.  Returns the first path segment
-// for nested paths; returns "(root)" for files at the repo root
-// (CLAUDE.md, README.md, Makefile, etc.).
+// Top-level directory of a repo-relative path; groups the dashboard's
+// changed-files list.  Returns the first path segment for nested paths
+// and "(root)" for files at the repository root.
 fn top_level_dir(path: text) -> text {
     slash = path.find("/");
     if slash < 0 { return "(root)"; }

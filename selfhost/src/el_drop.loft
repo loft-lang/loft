@@ -672,9 +672,7 @@ fn cascade_captures(e: el::El, t: integer) -> vector<integer> {
   r
 }
 
-// A vector type's element, answered as a value of its own.  The match binding taken in place
-// (`inner = match base(at.typedef[0]) { TyVector { inner: i } => i, … }`) left the variable
-// typed with it reading null once stored (2026-11-04, not reduced yet: the handoff has it).
+// Return the element type of a `TyVector`, or `TyVoid` otherwise.
 fn vector_element(t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
     TyVector { inner } => inner,

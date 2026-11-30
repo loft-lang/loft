@@ -122,10 +122,8 @@ PAGE_BLOB = "page/atlas";
 
 // The sprite atlas, read from the pack the `atlas` build step wrote.
 //
-// It used to be DRAWN here, 180 lines of fill_rect re-run on every launch of
-// every target.  A missing pack is fatal and says so on the way out: a game
-// that draws nothing because its art never arrived is exactly the silent
-// failure this replaces.
+// A missing pack prints an explicit diagnostic and returns a 1×1 placeholder
+// canvas rather than failing silently.
 fn load_atlas() -> graphics::Canvas {
   pk = assets::new_pack();
   if !assets::pack_read(pk, PACK_BASE) {
@@ -196,19 +194,19 @@ fn image(self: Pen, w: graphics::Window, t: const graphics::Texture?,
 
 SFX_RATE = 22050;
 
-// Square wave sample: phase 0.0-1.0, duty 0.0-1.0.
+// Square wave sample: cycle position `sq_phase` in 0.0..1.0, duty in 0.0..1.0.
 fn sfx_sq(sq_phase: single, sq_duty: single) -> single {
   if sq_phase < sq_duty { return 1.0f; }
   -1.0f
 }
 
-// Triangle wave sample: phase 0.0-1.0.
+// Triangle wave sample: cycle position `tri_p` in 0.0..1.0.
 fn sfx_tri(tri_p: single) -> single {
   if tri_p < 0.5f { return tri_p * 4.0f - 1.0f; }
   3.0f - tri_p * 4.0f
 }
 
-// Sawtooth wave sample: phase 0.0-1.0.
+// Sawtooth wave sample: cycle position `saw_p` in 0.0..1.0.
 fn sfx_saw(saw_p: single) -> single {
   saw_p * 2.0f - 1.0f
 }
@@ -1042,9 +1040,8 @@ fn main() {
 
         // Circle hitbox derived from the top-left position + visible
         // size.  All collision checks below use (cx, cy, BALL_RADIUS)
-        // so the rebound only fires when the ball's drawn circle
-        // actually touches a surface — corners of the sprite no longer
-        // trigger false hits.
+        // so rebounds fire only when the ball's drawn circle touches a
+        // surface, ignoring empty sprite corners.
         br_cx = br_ball_x[br_bi] + BALL_SIZE / 2.0;
         br_cy = br_ball_y[br_bi] + BALL_SIZE / 2.0;
 
@@ -1785,7 +1782,7 @@ fn main() {
         if br_vmag < 1.0 { br_vmag = 1.0; }
         br_vxf = br_dvx / br_vmag ?? 0.0;  // 0=vertical motion, 1=horizontal
         br_vyf = br_dvy / br_vmag ?? 0.0;
-        // Strength triangle: 0 at phase 0/1, peaks at phase 0.5.
+        // Strength triangle: 0 at cycle ends (0 and 1), peaks at midpoint (0.5).
         br_str = br_phase * 2.0;
         if br_phase > 0.5 { br_str = (1.0 - br_phase) * 2.0; }
         // Pick the sprite frame for the cel-shaded "flavour" — we

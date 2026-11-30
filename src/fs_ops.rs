@@ -149,7 +149,7 @@ pub fn fs_rmdir(path: &str) -> i64 {
 pub fn fs_delete(path: &str) -> i64 {
     // The host reports one failure code: a path that is not there is `NotFound`, as the OS
     // error classifies it on the other targets (`@FR-Path-Refuse` keeps `Other` for a refused
-    // path, answered before this by `fs_delete_at`).
+    // path, handled upstream by `fs_delete_at`).
     #[cfg(host_fs)]
     {
         if crate::wasm::host_fs_delete(path) == 0 {

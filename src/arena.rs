@@ -3,11 +3,11 @@
 // @I69 — Word-addressed store: the chunked entry arena keyed collections allocate from.
 
 //! A chunked arena of fixed-stride slots inside a [`Store`], addressed by a 1-based
-//! index (@PLN135 arc H).
+//! index.
 //!
 //! ## Why an arena and not a record per entry
 //!
-//! A keyed collection used to claim one store record per entry. A record carries an
+//! Claiming one store record per entry carries an
 //! 8-byte word of its own — the size header, plus the owning-collection back-pointer —
 //! and `Store::claim` takes a whole free block rather than split when the remainder is
 //! under a third. For a `{integer, integer}` entry that is 24 bytes of store for 16 bytes
@@ -314,9 +314,9 @@ pub fn slot(store: &Store, table: u32, index: u32, stride: u32) -> Option<(u32, 
 pub fn index_of(store: &Store, table: u32, rec: u32, off: u32, stride: u32) -> u32 {
     let dir = store.get_u32_raw(table, DIR_FLD);
     let cap = dir_capacity(store, dir);
-    // Newest chunk first: the one caller maps an entry it was JUST handed, and a fill
-    // hands them out of the last chunk — so the scan ends on its first compare where it
-    // used to walk every chunk before it (5 % of an insert, `analysis/keyed.md`).  The
+    // Newest chunk first: the caller maps an entry it was just handed, and allocation
+    // hands slots out of the last chunk — so scanning from the top matches on the first
+    // compare rather than walking every earlier chunk.  The
     // chunks past the cursor do not exist yet and are skipped, not compared.
     // `NEXT_FLD` is the next 1-based index to hand out, so the newest slot is 0-based
     // `next - 2`.
@@ -635,9 +635,8 @@ mod tests {
         }
     }
 
-    /// Teardown must name every chunk AND the directory — a missed chunk is a leak of the
-    /// entries it holds, which is exactly the class @PLN135 already fixed once for the
-    /// abandoned bucket tables.
+    /// Teardown must name every chunk AND the directory — a missed chunk leaks every entry
+    /// it holds.
     #[test]
     fn all_records_names_every_chunk_and_the_directory() {
         let mut s = Store::new_in_use(64);

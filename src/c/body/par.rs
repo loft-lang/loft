@@ -203,6 +203,7 @@ impl FnWriter<'_> {
                 || matches!(
                     result_shape,
                     CType::Int
+                        | CType::Int32
                         | CType::Bool
                         | CType::Enum
                         | CType::Char
@@ -215,6 +216,7 @@ impl FnWriter<'_> {
                 matches!(
                     c,
                     CType::Int
+                        | CType::Int32
                         | CType::Bool
                         | CType::Enum
                         | CType::Char

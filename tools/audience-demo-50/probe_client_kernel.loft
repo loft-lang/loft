@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN18 phase 04 — the NATIVE probe client (the connector role): joins the
-// probe server's world through `run_client` with zero transport code and
-// measures the UDP fast path under load:
+// Native engine-host probe client (`run_client`): joins `probe_server_kernel`
+// with zero transport code and measures the UDP fast path under load:
 //
 //   - pose receive count (sync class, datagrams once the path binds)
-//   - the 00(c) stamp chain natively: echo `4:t0` rides WS (event class),
+//   - echo latency chain natively: echo `4:t0` rides WS (event class),
 //     the `5:t0,t1,t5` reply rides sync — total = t6−t0 on ONE clock
 //     (both stamps client-side), server hold = t5−t1 (server clock, exact)
 //

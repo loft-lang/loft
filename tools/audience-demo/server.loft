@@ -1,27 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN6 phase 1 MVP — minimal multi-client audience server.
+// Multi-client audience hex-painting server.
 //
-// Holds a world of painted hexes, accepts seed/clear/color_select events
-// from any number of clients, broadcasts every change to all clients
+// Holds a world of painted hexes, accepts seed/clear/color_select/snapshot
+// events from any number of clients, broadcasts every change to all clients
 // (including the sender as confirmation), and replays the current world
 // to each new connection.
-//
-// Scope vs the full phase 1 spec (doc/claude/plans/6-audience-generative-art/
-// 01-server-state.md):
-//   ✅ 1.1 simplified — single-hash world; chunk model deferred
-//   ✅ 1.2 event dispatch by msg_id (not JSON yet — spec wants JSON
-//          in / binary out; MVP uses lib/server's native <msg_id>:<payload>
-//          text framing for both directions)
-//   ✅ 1.3 minimal player state (cid → color)
-//   ❌ 1.4 tick loop + decay — deferred to phase 1 step 2
-//   ✅ 1.5 deltas emitted per event (event-driven, not tick-driven yet)
-//   ✅ 1.6 broadcast helpers — lib/server provides
-//   ✅ 1.7 active-player signal — emitted on color_select for now
-//   ❌ 1.8 multi-client load test — deferred
-//   ❌ 1.9 crash-resistance — deferred (lib/server absorbs disconnects;
-//          malformed frames logged by lib/server's run() and dropped)
 //
 // Wire schema (lib/server's `<msg_id>:<payload>` text frames both ways):
 //
@@ -44,7 +29,7 @@
 
 use server::*;
 
-// ── Leaf helpers — TOP of file per @P281 (pass-1 fn return type) ─────────────
+// ── Leaf helpers ─────────────────────────────────────────────────────────────
 
 // Hex cell — stored under key "q,r" in a hash on the World struct.
 struct Cell {
@@ -93,8 +78,7 @@ fn parse_qr(payload: text) -> (integer, integer) {
   }
 }
 
-// Split "q,r,color" into three integers.  Same defensive default +
-// same expression-shaped workaround for the tuple-early-return issue.
+// Split "q,r,color" into three integers, returning (0, 0, 0) if malformed.
 fn parse_qrc(payload: text) -> (integer, integer, integer) {
   i = payload.find(",");
   if i == null {

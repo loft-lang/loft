@@ -454,3 +454,54 @@ have to be order independent") — [record](DESIGN_DECISIONS-history.md#c168--wh
 `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and, for a compound assignment to a local bound from a later function,
 `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
+
+## C174 — No syntax or AST macros; compile-time metaprogramming uses types, reflection and generics
+
+**Decision.** Loft has no token, AST or attribute macro facility (`macro_rules!`, procedural
+macros, `#[derive]`).  Code that inspects or operates generically across program types uses loft's
+own typed mechanisms instead: schema and value reflection (`type_of`, `type_named`, `field_value`
+in `default/07_reflect.loft`), compile-time struct-field unrolling (`for f in x#fields`), typed
+string-interpolation receivers (`fn lit` + `fn hole_<kind>`), monomorphised generics and interfaces
+(`formal/interfaces.md`), and plain `.loft` generator programs (`lib/parser.loft`) when source
+files are emitted.  Expanding compile-time capabilities (such as specialising reflection, `#fields`
+or `:j` inside generic bodies, or widening compile-time constant folding) stays in scope; only
+macro syntax expansion is declined.  **Why.** Macros add a second compile-time language that
+hides generated code and types from the reader, `loft debug`, LSP and the formatter, while providing
+little benefit once structural `==` (`@C91`, `@C134`), `"{x}"`, `:j` / `Type.parse`, schema-upgrading
+stores (`store_load`), `#fields` and `LayoutDesc` reflection are built into every type (owner).
+
+**Revisit when.** Multiple real consumers accumulate repetitive declaration boilerplate that
+generics, interfaces (including default `fn` bodies), `#fields`, reflection and plain `.loft`
+generators cannot express cleanly.  Decided 2026-11-29 (owner: "I do not want macros because they
+do not aid us a lot… during compile time we can go further than today") —
+[record](DESIGN_DECISIONS-history.md#c174--no-syntax-or-ast-macros-compile-time-metaprogramming-uses-types-reflection-and-generics).
+**Holds at:** `@C174` — `src/lexer.rs` (`keywords()` defines no macro or `derive` keywords);
+guard `c174_macro_and_derive_syntax_are_not_part_of_loft` in `tests/parse_errors.rs`.
+**Catalogue:** @F107 (type reflection), @F111 (`#fields` iteration).
+
+## C175 — Interfaces have no runtime vtable representation; compile-time generics may grow onto existing structures
+
+**Decision.** An `interface` is a compile-time contract (`@FR-G-Scope`), never a runtime value
+type (`x: Sizable = …` and `fn f(x: Sizable)` are refused): loft introduces no vtable, fat pointer
+or FFI-like type-erased existential object at runtime (`@C125`).  Closed runtime polymorphism uses
+`enum` variants with per-variant functions; open runtime callbacks use ordinary structs pairing data
+fields with `fn(...)` fields (or closure fields, `@C75`).  By contrast, generalising generics and
+interfaces **at compile time** — wherever specialisation lowers onto loft's existing concrete
+`Store`/`DbRef` records, `LayoutDesc` descriptors, enums and `fn`-refs (`@FR-G-Mono`, e.g.
+specialising `type_of`/`field_value`/`#fields`/`:j` inside `<T>`, interface composition, or naming
+companion types in generic headers) — remains welcome.  **Why.** Every `Store` and `vector` in loft
+has one known record layout (`@C116`, `@C117`), which structural `==`, `:j` and `store_load`
+upgrades rely on; runtime vtable/FFI-like trait objects would add a second kind of runtime object,
+whereas compile-time specialisation pays zero structural or ABI cost (owner).
+
+**Revisit when.** Real consumers or libraries repeatedly hand-build multi-method vtable structs to
+pass open-set implementations across package boundaries and no compile-time bound or enum fits.
+Decided 2026-11-29 (owner: "generalizing our generics further, as long as that can be done within
+the structures we already have in loft… prevent runtime ffi like structures, but during compile
+time we can go further than today") —
+[record](DESIGN_DECISIONS-history.md#c175--interfaces-have-no-runtime-vtable-representation-compile-time-generics-may-grow-onto-existing-structures).
+**Holds at:** `@C175` — `src/parser/definitions.rs` (`@FR-G-Scope` interface-as-type refusal);
+`formal/interfaces.md` `(G-Scope)`, `(G-Mono)`; guards
+`an_interface_as_a_local_type_names_the_bound` in `tests/parse_errors.rs` and
+`loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft`.
+**Catalogue:** @F25 (generics), @F26 (interfaces & bounds).

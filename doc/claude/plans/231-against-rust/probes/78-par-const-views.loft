@@ -1,0 +1,165 @@
+// @PLN231 probe — PASSES (Pass 3, W0c)
+// W0c Probe 78 — `par` typed context arguments × `-> const &T` views (and `-> &vector` copy rule)
+struct Item {
+  code: integer,
+  label: text
+}
+
+struct Rule {
+  scale: integer,
+  tag: text,
+  weights: vector<integer>
+}
+
+struct Holder {
+  primary: Rule,
+  fallback: Rule,
+  pool: vector<Item>
+}
+
+interface RuleView {
+  type Val: Printable
+  fn get_val(self: const Self) -> const &Self.Val
+  fn describe_val(self: const Self, x: integer) -> text {
+    "{self.get_val()}:{x}"
+  }
+}
+
+fn get_val(self: const Rule) -> const &text {
+  self.tag
+}
+
+fn view_rule(self: const Holder, use_primary: boolean) -> const &Rule {
+  if use_primary {
+    self.primary
+  } else {
+    self.fallback
+  }
+}
+
+fn view_primary(self: const Holder) -> const &Rule {
+  self.primary
+}
+
+fn view_tag(self: const Rule) -> const &text {
+  self.tag
+}
+
+fn view_scale(self: const Rule) -> const &integer {
+  self.scale
+}
+
+fn view_weights(self: const Rule) -> const &vector<integer> {
+  self.weights
+}
+
+fn view_pool(self: const Holder) -> const &vector<Item> {
+  self.pool
+}
+
+fn mut_pool(self: Holder) -> &vector<Item> {
+  self.pool
+}
+
+fn make_holder() -> Holder {
+  Holder {
+    primary: Rule { scale: 10, tag: "pri", weights: [1, 2, 3] },
+    fallback: Rule { scale: 3, tag: "fb", weights: [4, 5] },
+    pool: [
+      Item { code: 11, label: "p0" },
+      Item { code: 22, label: "p1" },
+      Item { code: 33, label: "p2" }
+    ]
+  }
+}
+
+fn w_chained_views(x: integer, h: Holder) -> text {
+  const r = &h.view_rule(x % 2 == 0);
+  sc = r.view_scale();
+  sc += 0;
+  tg = r.view_tag();
+  const ws = &r.view_weights();
+  wsum = 0;
+  for w in ws {
+    wsum += w;
+  }
+  "{r.describe_val(x)}={x * sc + wsum}:{tg}"
+}
+
+fn w_from_rule(x: integer, r: Rule, pfx: text, k: integer, ws: vector<integer>) -> text {
+  total = 0;
+  for w in ws {
+    total += w;
+  }
+  "{pfx}/{r.tag}:{x * k + r.scale + total}"
+}
+
+fn w_pick_item(i: integer, pool: vector<Item>) -> Item {
+  pool[i]!
+}
+
+fn main() {
+  h = make_holder();
+  xs = [1, 2, 3, 4];
+
+  // Plain local bind to `make_holder().view_pool()` must view lifted temp without re-free,
+  // and plain local bind to `h.mut_pool()` must copy before `+=` (`@FR-B-Copy`).
+  vp = make_holder().view_pool();
+  assert_eq(len(vp), 3, "lifted temporary view_pool len");
+  mp = h.mut_pool();
+  mp += [Item { code: 99, label: "extra" }];
+  assert_eq(len(mp), 4, "copied mut_pool len");
+  assert_eq(len(h.pool), 3, "holder pool untouched by mut_pool copy");
+
+  for n in [1, 4] {
+    seq = "";
+    got = "";
+    for x in xs { seq += "{w_chained_views(x, h)}|"; }
+    for x in xs par(s = w_chained_views(x, h), n) { got += "{s}|"; }
+    assert_eq(got, seq, "chained views N={n} vs seq");
+    assert_eq(
+      got,
+      "fb:1=12:fb|pri:2=26:pri|fb:3=18:fb|pri:4=46:pri|",
+      "chained views N={n}"
+    );
+  }
+
+  // Call-site `-> const &T` expressions forwarded as par context arguments
+  got_cs = "";
+  for x in [1, 2, 3] par(
+    s = w_from_rule(
+      x,
+      h.view_primary(),
+      h.view_primary().view_tag(),
+      h.view_primary().view_scale(),
+      h.view_primary().view_weights()
+    ),
+    3
+  ) {
+    got_cs += "{s}|";
+  }
+  assert_eq(got_cs, "pri/pri:26|pri/pri:36|pri/pri:46|", "call-site const views on local holder");
+
+  // Temporary root + `-> const &Rule` at par call site
+  got_tmp = "";
+  for x in [2, 5] par(
+    s = w_from_rule(x, make_holder().view_rule(false), "t", 2, [7, 8]),
+    2
+  ) {
+    got_tmp += "{s}|";
+  }
+  assert_eq(got_tmp, "t/fb:22|t/fb:28|", "call-site const view on temporary holder");
+
+  // Borrowed struct return from `h.view_pool()` and `make_holder().view_pool()`
+  got_pool1 = "";
+  for i in [2, 0, 1] par(it = w_pick_item(i, h.view_pool()), 2) {
+    got_pool1 += "{it.label}:{it.code},";
+  }
+  assert_eq(got_pool1, "p2:33,p0:11,p1:22,", "borrowed return from local view_pool()");
+
+  got_pool2 = "";
+  for i in [1, 2] par(it = w_pick_item(i, make_holder().view_pool()), 2) {
+    got_pool2 += "{it.label}:{it.code},";
+  }
+  assert_eq(got_pool2, "p1:22,p2:33,", "borrowed return from temporary view_pool()");
+}

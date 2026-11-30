@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I77 — Registry / manifest / lockfile resolution
 
-//! @PLAN12 Phase 6.7 — security advisory channel.
+//! Security advisory channel.
 //!
 //! Sibling to `index.json` in the registry, signed by the same
 //! Ed25519 key.  Small + fast-refresh (24 h TTL) — surfaces
@@ -14,7 +14,7 @@
 //! ```json
 //! {
 //!   "schema_version": 1,
-//!   "updated": "2026-05-31T12:00:00Z",
+//!   "updated": "YYYY-MM-DDTHH:MM:SSZ",
 //!   "retention_days": 90,
 //!   "advisories": [
 //!     {
@@ -22,7 +22,7 @@
 //!       "packages": [{"name": "web", "affected": ">=0.1.0, <0.1.2", "fixed_in": "0.1.2"}],
 //!       "severity": "security_critical",
 //!       "summary": "TLS bypass in ws_client_connect",
-//!       "published": "2026-05-30T08:00:00Z",
+//!       "published": "YYYY-MM-DDTHH:MM:SSZ",
 //!       "references": ["https://github.com/loft-lang/loft-libs-net/security/advisories/..."]
 //!     }
 //!   ]

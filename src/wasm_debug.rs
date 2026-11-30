@@ -642,26 +642,10 @@ mod tests {
         }
     }
 
-    /// A text- or vector-valued expression evaluates, and answers the value (loft#1187).
-    ///
-    /// Those two used to answer `<unavailable>`, and it was the SAFE answer: `(expr).to_json()`
-    /// does not compile for either — `.to_json()` is a parser intercept for struct instances —
-    /// and each of the three ways round it corrupted the store, because a text returned
-    /// directly rides a work buffer freed at the callee's teardown.  Boxing the value in a
-    /// generated one-field record puts every non-scalar back on the STRUCT path, which was
-    /// working throughout.
-    ///
-    /// The scalar and struct rows are here as the controls: this rewrote how every non-scalar
-    /// eval is compiled, so the shape that already worked has to still work, and the shape that
-    /// never went near the box has to be untouched.
-    // One expression that does not evaluate must not end the session.  It did: a failed
-    // `build_run` left its half-parsed definition in `data` AND did not advance the
-    // counter, so the next eval built the same name over the wreck and every eval after
-    // the first failure answered `<unavailable>` — including ones that had just worked.
-    //
-    // The failing input is an unknown FUNCTION, because that is what `<unavailable>` means
-    // now that every value shape evaluates (loft#1187); any non-evaluating expression
-    // exercises the same path.
+    // A single expression that fails to compile (`<unavailable>`) leaves `data` and
+    // the synthetic-eval counter clean so subsequent `eval` calls still succeed
+    // (loft#1187).  Uses an unknown function name so the expression genuinely fails
+    // to compile even though every value shape (scalar, struct, text, vector) evaluates.
     #[test]
     fn a_failed_eval_does_not_end_the_session() {
         let mut session: Session = open(
@@ -676,10 +660,7 @@ mod tests {
             let _ = apply(sess, "run");
             // Works before.
             let before = apply(sess, "eval fib(10)");
-            // Does not evaluate — and must not be fatal.  The expression has to be one
-            // that genuinely fails to COMPILE: this was `"a" + "b"`, chosen when a
-            // text-valued eval could not answer at all, and loft#1187 made that shape
-            // succeed — so the test would have gone on passing while measuring nothing.
+            // Fails to compile — and must not poison later evals.
             let bad = apply(sess, "eval nosuchfunction(1)");
             // Still works after, which is the whole assertion.
             let after = apply(sess, "eval fib(10)");
@@ -696,14 +677,8 @@ mod tests {
         assert_eq!(s.3, vec!["D:eval n + 2=42"]);
     }
 
-    // The program's OWN functions are callable from `eval`, which is the whole point of a
-    // REPL over a paused program: a reader types `fib(10)`, not `n + 2`.  They were not.
-    // `eval` compiles its synthetic fn through `parse_str`, which resolves under
-    // `STD_SOURCE`, while the program had been registered under its own source — so a
-    // stdlib call worked and a call to the program answered `<unavailable>`.
-    //
-    // Both sides are asserted together on purpose: a guard on the program call alone would
-    // also pass on a build where nothing resolves at all.
+    // Both the paused program's own functions and stdlib functions resolve inside
+    // `eval` expressions over a paused frame.
     #[test]
     fn eval_calls_the_programs_own_functions_and_the_stdlib() {
         let mut session: Session = open(
@@ -723,7 +698,7 @@ mod tests {
                 apply(sess, "eval fib(n - 30)"),
                 vec!["D:eval fib(n - 30)=55"]
             );
-            // The stdlib side of the split, which never broke and must not start.
+            // Stdlib call alongside user-defined calls.
             assert_eq!(
                 apply(sess, "eval len(\"abc\")"),
                 vec!["D:eval len(\"abc\")=3"]
@@ -731,6 +706,10 @@ mod tests {
         }
     }
 
+    /// Text- and vector-valued expressions evaluate by boxing non-scalars into a
+    /// generated one-field wrapper struct so `.to_json()` serialises them without
+    /// dangling over a torn-down callee work buffer; scalar and struct controls
+    /// continue to evaluate alongside them (loft#1187).
     #[test]
     fn a_text_or_vector_valued_eval_answers_its_value() {
         let mut session: Session = open(
@@ -744,9 +723,7 @@ mod tests {
             assert!(hit[0].starts_with("D:hit compute"), "paused: {hit:?}");
             for (expr, want) in [
                 ("n + 2", "42"),
-                // A bare `text` local, read off the frame rather than re-entered: the
-                // other half of the same question, and the one `eval_expr`'s own doc
-                // comment used to name as unavailable.
+                // A bare `text` local, read directly off the paused frame.
                 ("t", r#""abc""#),
                 ("stats(1, 9)", r#"{"lo":1,"hi":9}"#),
                 ("shout(\"hi\")", "\"HI\""),

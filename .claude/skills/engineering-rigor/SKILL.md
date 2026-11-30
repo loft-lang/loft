@@ -304,8 +304,8 @@ debugging policy and test layout.
 - **DEBUG mechanics (loft)** — the `loft-debug` skill: `LOFT_LOG` presets, dump
   files, `--interpret`-first seeing loop, native-env traps that fake failures.
 - **The build outputs that lag independently** (calibration) — the debug and release
-  binaries and the fixture cdylibs; the `code-quality-validator` agent names the rebuild for
-  each.
+  `loft` binaries (including embedded `src/c/*.h` / `*.c` runtime headers) and cached
+  `native-auto/` C library units (`loft-debug` § Native-backend env gotchas).
 - **DESIGN reference** — `doc/claude/DESIGN_VERIFICATION.md` § C1: the six
   verification questions (name-the-invariant, consequence/cause ratio,
   cost-of-next-case, one-home-per-fact, subtraction-not-a-guard, matched-to-domain)
@@ -315,8 +315,8 @@ debugging policy and test layout.
   *subtraction* — remove the mechanism rather than guard it; the reason the short version is
   usually the robust one.  § Don't tolerate re-derivation patterns there is the "own the
   medium" step: one explicit home for shared state, and the second derivation deleted.
-- **The cheapest probe in loft** — `loft introspect prog.loft` (IR, bytecode and the native
-  Rust in one capture), `--emit-c out.c` for the C backend's source, `--native-emit`, a
+- **The cheapest probe in loft** — `loft introspect prog.loft` (IR and bytecode in one
+  capture), `loft --native-emit out.c prog.loft` for the C backend's source, and a
   `LOFT_LOG` preset; the `loft-debug` skill has the
   question-to-instrument table.
 - **When the special case wants to become the normal case** — `doc/claude/STABILITY_METHOD.md`

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I90 — Shared utilities & data structures (test/fuzz harness support; @PLN53).
+// @I90 — Shared utilities & data structures (test/fuzz harness support).
 //
-//! @PLN53 F2 — keyed-container program generator (F2.1).
+//! Keyed-container program generator for property and fuzz testing.
 //!
 //! Generates valid-by-construction, self-checking loft programs that exercise
 //! the schema-coupled keyed collections (`hash` / `sorted` / `index`), the way
@@ -275,8 +275,8 @@ pub fn check_generated_with(src: &str, poison: bool) -> Result<(), String> {
 
     let rejected = !p.diagnostics.is_empty()
         && p.diagnostics.lines().iter().any(|l| {
-            // "not a warning" means "an error" here, so a coded diagnostic that no
-            // prefix match recognised used to read as a REJECTION (@PLN131).
+            // Parse the compact header level (`Warning [code]:` as well as `Warning:`) so
+            // coded warnings are not misread as rejections.
             !matches!(
                 crate::diagnostics::compact_level(l),
                 Some(crate::diagnostics::Level::Warning | crate::diagnostics::Level::Debug)

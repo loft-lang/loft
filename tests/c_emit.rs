@@ -9587,3 +9587,164 @@ fn a_part_reaches_the_closure_release_and_the_context_a_macro_names() {
         );
     }
 }
+
+/// `@FR-R-Destination` — early-exit guard loops (`if !sub.ok { aok = false; break; }` for 1-call
+/// list and 2-call map chains, including failure on the second call after the first placed heap
+/// text into the unfinished element, plus `continue` guards) are admitted by destination passing
+/// and release every partial or completed store cleanly across `--interpret`, `--native`, and
+/// `LOFT_NO_DESTINATION=1`.  Also verifies `LOFT_RELEASE_PASS_PROBE=1` writes shipped C units
+/// without `#define LOFT_MAX_CALL_DEPTH`.
+#[test]
+fn destination_admits_early_exit_guard_loops_and_release_probe_omits_call_depth_cap() {
+    if !have_cc() {
+        return;
+    }
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("dest-early-exit");
+    let file = dir.join("dest_guard.loft");
+    let src = r#"
+enum Item {
+  INone,
+  IInt { n: integer },
+  IText { s: text },
+  IList { xs: vector<Item> },
+  IMap { pairs: vector<Pair> },
+}
+struct Pair { k: Item, v: Item }
+struct Res { value: Item, next: integer, ok: boolean }
+
+fn dec_one(b: vector<u8>, pos: integer) -> Res {
+  if pos + 1 >= len(b) { return Res { value: INone, next: pos, ok: false }; }
+  tag = b[pos] ?? 0;
+  arg = b[pos + 1] ?? 0;
+  at = pos + 2;
+  if tag == 1 {
+    if at + arg > len(b) { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IText { s: text_from_byte_range(b, at, at + arg) }, next: at + arg, ok: true };
+  }
+  if tag == 2 {
+    xs: vector<Item> = [];
+    p = at;
+    aok = true;
+    for _ in 0..arg {
+      sub = dec_one(b, p);
+      if !sub.ok { aok = false; break; }
+      xs += [sub.value];
+      p = sub.next;
+    }
+    if !aok { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IList { xs: xs }, next: p, ok: true };
+  }
+  if tag == 3 {
+    pairs: vector<Pair> = [];
+    p = at;
+    mok = true;
+    for _ in 0..arg {
+      kd = dec_one(b, p);
+      if !kd.ok { mok = false; break; }
+      vd = dec_one(b, kd.next);
+      if !vd.ok { mok = false; break; }
+      pairs += [Pair { k: kd.value, v: vd.value }];
+      p = vd.next;
+    }
+    if !mok { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IMap { pairs: pairs }, next: p, ok: true };
+  }
+  return Res { value: INone, next: pos, ok: false };
+}
+
+fn summary(r: Res) -> text {
+  if !r.ok { return "err"; }
+  match r.value {
+    IList { xs } => { return "list:{len(xs)}"; },
+    IMap { pairs } => { return "map:{len(pairs)}"; },
+    IText { s } => { return "txt:{s}"; },
+    IInt { n } => { return "int:{n}"; },
+    INone => { return "none"; }
+  }
+}
+
+fn main() {
+  ok_list: vector<u8> = [2, 2, 1, 3, 97 as u8, 98 as u8, 99 as u8, 1, 2, 120 as u8, 121 as u8];
+  bad_list: vector<u8> = [2, 3, 1, 2, 97 as u8, 98 as u8, 1, 9, 99 as u8];
+  ok_map: vector<u8> = [3, 2, 1, 1, 107 as u8, 1, 2, 118 as u8, 49 as u8, 1, 1, 113 as u8, 1, 2, 118 as u8, 50 as u8];
+  // Fails on the SECOND call (`vd`) of entry 2 after `kd` placed heap text "key2" into the element:
+  bad_map_vd: vector<u8> = [3, 2, 1, 1, 107 as u8, 1, 1, 118 as u8, 1, 4, 107 as u8, 101 as u8, 121 as u8, 50 as u8, 1, 9, 120 as u8];
+  println("{summary(dec_one(ok_list, 0))} {summary(dec_one(bad_list, 0))} {summary(dec_one(ok_map, 0))} {summary(dec_one(bad_map_vd, 0))}");
+}
+"#;
+    fa::write(&file, src).expect("write program");
+
+    let dev_c = dir.join("dev.c");
+    let ship_c = dir.join("ship.c");
+    let emit_dev = loft::platform::process::harness_command(loft)
+        .env("LOFT_TRACE_DESTINATION", "1")
+        .env("LOFT_NO_TRANSIENT", "1")
+        .arg("--emit-c")
+        .arg(&dev_c)
+        .arg(&file)
+        .output()
+        .expect("emit dev C");
+    assert!(
+        emit_dev.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit_dev.stderr)
+    );
+    let trace = String::from_utf8_lossy(&emit_dev.stderr);
+    assert!(
+        trace.contains("destination: n_dec_one builds 1 call(s) of n_dec_one")
+            && trace.contains("destination: n_dec_one builds 2 call(s) of n_dec_one"),
+        "expected both 1-call list and 2-call map early-exit loops admitted by R-Destination, got:\n{trace}"
+    );
+    let dev_unit = fa::read_to_string(&dev_c).expect("read dev C");
+    assert!(
+        dev_unit.contains("#define LOFT_MAX_CALL_DEPTH"),
+        "checked --emit-c unit must keep LOFT_MAX_CALL_DEPTH"
+    );
+
+    let emit_ship = loft::platform::process::harness_command(loft)
+        .env("LOFT_RELEASE_PASS_PROBE", "1")
+        .arg("--emit-c")
+        .arg(&ship_c)
+        .arg(&file)
+        .output()
+        .expect("emit ship C");
+    assert!(
+        emit_ship.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit_ship.stderr)
+    );
+    let ship_unit = fa::read_to_string(&ship_c).expect("read ship C");
+    assert!(
+        !ship_unit.contains("#define LOFT_MAX_CALL_DEPTH"),
+        "LOFT_RELEASE_PASS_PROBE=1 --emit-c must emit shipped unit without LOFT_MAX_CALL_DEPTH"
+    );
+
+    let want = "list:2 err map:2 err\n";
+    for (label, args, no_tr, no_dest) in [
+        ("interpret", &["--interpret"][..], false, false),
+        ("native-default", &["--native-c"][..], false, false),
+        ("native-dest-on", &["--native-c"][..], true, false),
+        ("native-dest-off", &["--native-c"][..], true, true),
+    ] {
+        let mut cmd = loft::platform::process::harness_command(loft);
+        cmd.env("LOFT_NO_CACHE", "1")
+            .env("LOFT_NATIVE_LEAK_CHECK", "1")
+            .env("LOFT_STRICT_STORES", "1");
+        if no_tr {
+            cmd.env("LOFT_NO_TRANSIENT", "1");
+        }
+        if no_dest {
+            cmd.env("LOFT_NO_DESTINATION", "1");
+        }
+        let out = cmd.args(args).arg(&file).output().expect("run loft");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout == want && !stderr.contains("[strict-store]"),
+            "{label} failed (exit {:?}): stdout={stdout:?}\nstderr={stderr}",
+            out.status
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

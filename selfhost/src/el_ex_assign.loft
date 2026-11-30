@@ -2301,15 +2301,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vec_link = vars.vec_links.contains(v) && el_types::base(el_vars::tp(vars, v)) is TyVector;
   if (link && linked_vec || vec_link) && !declaring && e.p.nodes[rhs!] is SVecLit && !el_ex_closure::mentions_name(e, rhs!, el_vars::name_of(vars, v)) {
     el_vars::drop_use(vars, v);
-    // (Rust reads the literal as a value first, so its backing `__vdb_N` is minted — declared at
-    // the head, never filled — and the link's type takes that backing's borrow.)
-    if vec_link {
-      lt = el_types::base(el_vars::tp(vars, v));
-      lin = match lt { TyVector { inner: li } => li, _ => ir::TyVoid };
-      ldb = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, lin)}>"), dep: [] });
-      lnt = el_types::with_deps(el_types::without_deps(lt), [ldb]);
-      el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: lnt } } else { lnt });
-    }
     app = el_ex_pattern::vector_append(e, vars, v, rhs!);
     if e.first_pass {
       return app;
@@ -3090,8 +3081,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     ] }), ir::TyVoid);
   }
   // A local bound by `&` of a vector is that vector's link (`vec_links`).
-  if match e.p.nodes[rhs!] { SUnary { op: vo } => vo == "&", _ => false } && el_types::base(x.tp) is TyVector && !(x.tp is TyRefVar) && !vars.vec_links.contains(v) {
-    vars.vec_links += [v];
+  if match e.p.nodes[rhs!] { SUnary { op: vo } => vo == "&", _ => false } && el_types::base(x.tp) is TyVector && !(x.tp is TyRefVar) {
+    if !vars.vec_links.contains(v) {
+      vars.vec_links += [v];
+    }
+    match el_ir::unspan(x.code) {
+      NdVar { n: vl_src } => {
+        vars.vec_link_pairs += [el_vars::VecLink { a: v, b: vl_src }, el_vars::VecLink { a: vl_src, b: v }];
+      },
+      _ => {}
+    }
   }
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
   // a text field or element, the variable kind for a text local's slot.

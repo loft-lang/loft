@@ -95,7 +95,7 @@ impl Builder {
     }
 
     /// Does `v` contain a control transfer (`Break`/`Continue`/`Return`) targeting THIS or an
-    /// enclosing loop/function — i.e. not one consumed by a nested `Loop`? Used to decide
+    /// enclosing loop/function — i.e. not one consumed by a nested `Loop`? Decides
     /// whether a `Set` RHS (or a value-context `If`) must split the CFG. A nested `Loop`'s own
     /// `Break(0)` targets itself, so we do not descend into nested loops (labeled `Break(n>0)`
     /// escaping an inner loop is a known-deferred edge case — see IMPL.md 1.3).
@@ -468,10 +468,8 @@ enum OFact {
 impl OFact {
     fn from_own(o: Own) -> OFact {
         match o {
-            // @PLN155 phase 2 — the shadow lattice has no "no answer" element, and giving it
-            // one is a change to the fixpoint rather than a transcription.  `Owned` keeps the
-            // answer this shadow read before `Unknown` existed, so the two derivations still
-            // disagree in exactly the places the `own` dump's shadow-diff already reports.
+            // The shadow lattice has no separate inconclusive element; mapping `Unknown` to
+            // `Owned` keeps shadow-diff focused on genuine `Borrowed`/`Join` disagreements.
             Own::Owned | Own::Unknown => OFact::Owned,
             Own::Borrowed { base } => OFact::Borrowed(base),
             Own::Join { base } => OFact::Join(base),
@@ -525,9 +523,7 @@ type OState = BTreeMap<u16, OFact>;
 /// Mirrors `use_analysis::call_ownership` so it agrees where the shipped fact is right.
 fn call_own(data: &Data, d_nr: u32, callee_d: u32, args: &[Value]) -> OFact {
     match return_ownership(data, callee_d) {
-        // @PLN155 phase 2 — as in `from_own`: the shadow keeps its pre-`Unknown` answer, so a
-        // disagreement it reports stays a disagreement about the FACT and not about this
-        // refactor.
+        // Map `Unknown` to `Owned`, matching `from_own` above.
         Own::Owned | Own::Unknown => OFact::Owned,
         Own::Borrowed { base } => {
             OFact::Borrowed(caller_arg_base(data, d_nr, callee_d, base, args))
@@ -548,9 +544,7 @@ fn caller_arg_base(data: &Data, d_nr: u32, callee_d: u32, callee_base: u16, args
         Ok(base) => base,
         Err(arg) => match ownership_of(data, d_nr, arg) {
             Own::Borrowed { base } | Own::Join { base } => base,
-            // @PLN155 phase 2 — `u16::MAX` is already this function's "no nameable base", and
-            // that is precisely what `Unknown` means, so the two share the arm honestly rather
-            // than by omission.
+            // `u16::MAX` represents "no nameable base", which covers both `Owned` and `Unknown`.
             Own::Owned | Own::Unknown => u16::MAX,
         },
     }
@@ -651,13 +645,11 @@ fn assign(
         }
         _ => OFact::from_own(ownership_of(data, d_nr, rhs)),
     };
-    // A self-borrow `Borrowed(v)` for var `v` is NOT a real borrow — it is the @P302
-    // self-dep `[v]` a keyed-collection local carries so a later `s += …` re-inits in
-    // place: an OWNERSHIP marker, freed at scope exit. Normalise to `Owned` (matching
-    // the shipped `get_free_vars` @P302 carve-out; you cannot borrow from yourself).
-    // (A flow-INSENSITIVE db_var→Owned rule was tried and REVERTED: it forces the A1b
-    // return work-ref — `OpDatabase`'d for its Cell then returned as a borrowing view —
-    // to `Owned`, matching B's wrong-under-`LOFT_NO_A1B` fact and LOSING the catch.)
+    // A self-borrow `Borrowed(v)` on a keyed-collection local `v` comes from the
+    // self-dep `[v]` added by `s = []` so `s += …` re-inits in place: an ownership
+    // marker freed at scope exit.  Normalise it to `Owned` to match `get_free_vars`
+    // (keeping `OpDatabase` flow-sensitive so a return work-ref later rebound to a
+    // borrowing view still reads `Borrowed`).
     // Only a KEYED local carries that marker: a link re-pointed at its own child
     // (`l = l.next`) is a real projection of itself, and stays the borrow it is.
     let f = if f == OFact::Borrowed(var)
@@ -883,36 +875,23 @@ pub fn oracle_free_checks(data: &Data) {
     }
 }
 
-/// @PLN155 phase 0 — the LICENCE census: which FACT licensed each emitted free?
+/// Licence census: tally which ownership fact licensed each emitted free.
 ///
-/// The plan's kill probe.  `Scopes::owns_freeable_store` licenses a free from the deps PROXY
-/// (`depend().is_empty()`) plus the `is_skip_free` veto and the parameter carve-out; the
-/// ORACLE (@FR-O-Oracle, `use_analysis::ownership_of`) derives the same fact independently and
-/// never consults `deps`, "which is why they can disagree".  This counts, over every free the
-/// compiler actually emits, how many rest on a positively-derived owner fact and how many on
-/// the proxy alone.
-///
-/// **If proxy-alone is a handful, @PLN155's phases 2-4 are not worth their cost** and the plan
-/// closes with this number as its product — the census staying as the guard that says when
-/// that changes.  So the categories are chosen to be a partition of the frees, not a list of
-/// suspicions:
+/// `Scopes::owns_freeable_store` licenses a free from the deps proxy (`depend().is_empty()`)
+/// plus the `is_skip_free` veto and the parameter carve-out; the oracle (@FR-O-Oracle,
+/// `use_analysis::ownership_of`) derives ownership independently without consulting `deps`.
+/// Over every emitted free, this partitions sites into:
 ///
 ///  * `oracle-derived` — the oracle read this binding's own definitions and answered `Owned`.
-///    A positive fact; the proxy agreeing with it is the healthy case.
-///  * `minted` — `OpDatabase` minted a store into this var.  Also a positive fact, and the
-///    strongest one: no `Set` is needed for it.
-///  * `proxy-alone` — the proxy said "empty deps, therefore owned" and the oracle had NOTHING
-///    to read: no definition, no mint, not a parameter, so its `Owned` is the permissive
-///    default rather than a derivation.  **The category the plan is about.**
-///  * `oracle-disagrees` — the oracle answers `Borrowed`/`Join` and a free was emitted anyway.
-///    Not necessarily wrong (a transition free reads the `owned_refs` memo, which this cannot
-///    see), but it is the population where the two derivations differ.
+///  * `minted` — `OpDatabase` minted a store into this var.
+///  * `proxy-alone` — the proxy answered owned from empty deps while the oracle had nothing
+///    to read (no definition, no mint, not a parameter), defaulting to `Owned`.
+///  * `oracle-disagrees` — the oracle answers `Borrowed`/`Join` and a free was emitted anyway
+///    (for example a transition free reading the `owned_refs` memo).
 ///  * `no-answer` — the oracle answers `Own::Unknown`: a `CallRef` whose target it cannot
-///    resolve, or a callee returning a borrow whose base the caller cannot name (@PLN155
-///    phase 2).  Sharper than `proxy-alone`, which it is carved out of: there the oracle had
-///    nothing to READ about the binding, here it read and could not conclude.
-///  * `veto` — the binding is `skip_free`, whose contract is *no ownership-derived free in any
-///    spelling*; it should be empty of live spellings (`@FR-O-Override`).
+///    resolve, or a callee returning a borrow whose base the caller cannot name.
+///  * `veto` — the binding is `skip_free`, whose contract forbids ownership-derived frees
+///    (`@FR-O-Override`).
 ///
 /// ⚠ **A category reading 0 is a claim to check, not a result.**  The control is
 /// `LOFT_OWN_INJECT_FREE_BORROWED=<var>`, which forces an unconditional free of a borrowed
@@ -955,10 +934,8 @@ fn run_licence_census(
         let bucket = if func.is_skip_free(v) {
             "veto"
         } else if matches!(own, Own::Unknown) {
-            // @PLN155 phase 2 — kept OUT of `oracle-disagrees`, whose documented meaning is
-            // "the oracle answers Borrowed/Join".  `Unknown` is not a disagreement, it is the
-            // absence of an answer, and folding it in would make this census say something
-            // false about its own largest categories.
+            // Keep `Unknown` separate from `oracle-disagrees` (which means the oracle
+            // derived `Borrowed` or `Join`): `Unknown` is inconclusive, not a disagreement.
             "no-answer"
         } else if !matches!(own, Own::Owned) {
             "oracle-disagrees"
@@ -966,8 +943,8 @@ fn run_licence_census(
             match evidence {
                 crate::use_analysis::OwnEvidence::Derived => "oracle-derived",
                 crate::use_analysis::OwnEvidence::Minted => "minted",
-                // A delivery buffer the callee mints into — a positive owner fact the caller's
-                // frame has no `Set` for, and two-thirds of what `proxy-alone` used to hold.
+                // A delivery buffer the callee mints into — a positive owner fact without a
+                // caller-frame `Set`.
                 crate::use_analysis::OwnEvidence::SynthBuffer => "delivery-buffer",
                 // A parameter answering `Owned` cannot happen (the arm returns `Borrowed` of
                 // itself), so this is the promoted-retbuf carve-out reached another way; kept

@@ -680,6 +680,8 @@ fn pool_tests_declare_their_lanes_to_nextest() {
         "the_census_names_the_copy_each_cell_makes",
         "a_refused_cell_is_a_compile_error_and_a_once_cell_is_not",
         "every_emitted_copy_of_a_droppable_has_a_lease_verdict",
+        "records_lifetime_ratchet",
+        "records_clean_on_generated_fuzz_corpus",
         "the_zero_on_claim_census_only_shrinks",
         "features_examples_interpret",
     ] {

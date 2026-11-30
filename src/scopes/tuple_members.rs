@@ -113,9 +113,8 @@ pub(super) fn tuple_owned_elem_frees(
         //
         // ⚠ NOT [`crate::variables::Function::proxy_says_owned`], and it cannot be: the proxy
         // is read off a tuple ELEMENT's type and the veto off the CONTAINER binding `v`, so
-        // the question has TWO subjects where that predicate has one (@PLN155 phase 1).
-        // Folding it would have to invent a dep list for the element, which is the very thing
-        // a tuple does not have.
+        // the question has TWO subjects where that predicate has one.  Folding it would have
+        // to invent a dep list for the element, which a tuple does not have.
         //
         // A member the tuple's LATEST assignment minted is owned whatever the tuple's type
         // says: that type is one per binding and names the deps of whichever assignment parsed

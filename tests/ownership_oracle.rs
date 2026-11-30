@@ -214,6 +214,18 @@ fn oracle_fact_is_backend_identical_si2() {
     );
 }
 
+/// Worker count for parallel `loft --emit-image` sweeps (`common::lanes` under nextest, overridable
+/// via `LOFT_LIFETIME_THREADS`).
+fn lifetime_worker_lanes() -> usize {
+    if let Some(n) = std::env::var("LOFT_LIFETIME_THREADS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        return n.max(1);
+    }
+    common::lanes::lanes(common::lanes::UNDER_NEXTEST)
+}
+
 /// No crying wolf at generative scale: every `program_ownership` case the @PLN85 fuzz grammar
 /// generates (9 shapes × 2 values × 3 churn = 54) reads clean.
 // @speed 3.6
@@ -234,23 +246,46 @@ fn records_clean_on_generated_fuzz_corpus() {
         "grammar_gen failed: {}",
         String::from_utf8_lossy(&generated.stderr)
     );
-    let mut offenders = Vec::new();
-    let mut count = 0usize;
-    for entry in fa::read_dir(&cells).expect("read cells") {
-        let path = entry.os_spelling();
-        if !fa::has_extension(&path, "loft") {
-            continue;
+    let mut cell_paths: Vec<PathBuf> = fa::read_dir(&cells)
+        .expect("read cells")
+        .into_iter()
+        .map(|e| e.os_spelling())
+        .filter(|p| fa::has_extension(p, "loft"))
+        .collect();
+    cell_paths.sort();
+    let count = cell_paths.len();
+    let workers = lifetime_worker_lanes().min(count.max(1));
+    let next_idx = AtomicUsize::new(0);
+    let mut per_worker: Vec<Vec<(usize, String)>> = (0..workers).map(|_| Vec::new()).collect();
+    std::thread::scope(|s| {
+        for slot in &mut per_worker {
+            let paths_ref = &cell_paths;
+            let cursor = &next_idx;
+            s.spawn(move || {
+                loop {
+                    let i = cursor.fetch_add(1, Ordering::Relaxed);
+                    if i >= paths_ref.len() {
+                        break;
+                    }
+                    let path = &paths_ref[i];
+                    let problems = lifetime_report(path, &[]);
+                    if !problems.is_empty() {
+                        slot.push((
+                            i,
+                            format!(
+                                "{}:\n{}",
+                                fa::file_name(path).unwrap(),
+                                problems.into_iter().collect::<Vec<_>>().join("\n")
+                            ),
+                        ));
+                    }
+                }
+            });
         }
-        count += 1;
-        let problems = lifetime_report(&path, &[]);
-        if !problems.is_empty() {
-            offenders.push(format!(
-                "{}:\n{}",
-                fa::file_name(&path).unwrap(),
-                problems.into_iter().collect::<Vec<_>>().join("\n")
-            ));
-        }
-    }
+    });
+    let mut indexed: Vec<(usize, String)> = per_worker.into_iter().flatten().collect();
+    indexed.sort_by_key(|(i, _)| *i);
+    let offenders: Vec<String> = indexed.into_iter().map(|(_, msg)| msg).collect();
     let _ = fa::remove_dir_all(&cells);
     assert!(count >= 54, "expected ≥54 generated cells, got {count}");
     assert!(
@@ -289,22 +324,46 @@ fn records_lifetime_ratchet() {
     paths.extend(cell_paths);
     paths.extend(common::corpus::suite_programs());
     let tests_lib = root().join("tests/lib").to_string_lossy().to_string();
-    let mut found = Vec::new();
-    let mut reports = 0usize;
-    for path in paths {
-        let source = fa::read_to_string(&path).unwrap_or_default();
-        let mut libs = common::corpus::args_lib_dirs(&source, &path);
-        if path.starts_with(&dir) {
-            libs.push(tests_lib.clone());
+    let workers = lifetime_worker_lanes().min(paths.len().max(1));
+    let next_idx = AtomicUsize::new(0);
+    let total_reports = AtomicUsize::new(0);
+    let mut per_worker: Vec<Vec<(usize, String)>> = (0..workers).map(|_| Vec::new()).collect();
+    std::thread::scope(|s| {
+        for slot in &mut per_worker {
+            let paths_ref = &paths;
+            let dir_ref = &dir;
+            let lib_ref = &tests_lib;
+            let cursor = &next_idx;
+            let reports_ref = &total_reports;
+            s.spawn(move || {
+                let mut local_reports = 0usize;
+                loop {
+                    let i = cursor.fetch_add(1, Ordering::Relaxed);
+                    if i >= paths_ref.len() {
+                        break;
+                    }
+                    let path = &paths_ref[i];
+                    let source = fa::read_to_string(path).unwrap_or_default();
+                    let mut libs = common::corpus::args_lib_dirs(&source, path);
+                    if path.starts_with(dir_ref) {
+                        libs.push(lib_ref.clone());
+                    }
+                    let Some(problems) = lifetime_report_of(path, &libs, &[]) else {
+                        continue;
+                    };
+                    local_reports += 1;
+                    for p in problems {
+                        slot.push((i, format!("{}: {p}", path.display())));
+                    }
+                }
+                reports_ref.fetch_add(local_reports, Ordering::Relaxed);
+            });
         }
-        let Some(problems) = lifetime_report_of(&path, &libs, &[]) else {
-            continue;
-        };
-        reports += 1;
-        for p in problems {
-            found.push(format!("{}: {p}", path.display()));
-        }
-    }
+    });
+    let reports = total_reports.load(Ordering::Relaxed);
+    let mut indexed: Vec<(usize, String)> = per_worker.into_iter().flatten().collect();
+    indexed.sort_by_key(|(i, _)| *i);
+    let found: Vec<String> = indexed.into_iter().map(|(_, line)| line).collect();
     assert!(
         reports >= LIFETIME_REPORTS_FLOOR,
         "the ratchet read only {reports} lifetime reports (floor {LIFETIME_REPORTS_FLOOR}): \
@@ -319,7 +378,7 @@ fn records_lifetime_ratchet() {
         found.join("\n")
     );
     eprintln!(
-        "lifetime ratchet: {} problem(s) over {reports} report(s)",
+        "lifetime ratchet: {} problem(s) over {reports} report(s) ({workers} lane(s))",
         found.len()
     );
 }

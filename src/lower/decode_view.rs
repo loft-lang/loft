@@ -442,33 +442,17 @@ pub(crate) fn int_of(x: &Value) -> Option<i64> {
     }
 }
 
-/// A text run's guarded read, as `(R-TextRun)` writes it: the value of a text field set
-/// `{ if g { w = text_from_byte_range(b, lo, hi) } else { w = … }; w }`.  Answers
-/// `(g, b, lo, hi)`.
+/// A text run over a frame, either guarded as `(R-TextRun)` writes it
+/// (`{ if g { w = text_from_byte_range(b, lo, hi) } else { w = … }; w }`) or direct
+/// (`{ w = text_from_byte_range(b, lo, hi); w }` / `text_from_byte_range(b, lo, hi)`).
 pub struct TextRun<'a> {
-    pub guard: &'a Value,
+    pub guard: Option<&'a Value>,
     pub frame: u16,
     pub lo: &'a Value,
     pub hi: &'a Value,
 }
 
-#[must_use]
-pub fn text_run<'a>(data: &Data, val: &'a Value) -> Option<TextRun<'a>> {
-    let Value::Block(bl) = val.unspan() else {
-        return None;
-    };
-    let [first, last] = bl.operators.as_slice() else {
-        return None;
-    };
-    let (Value::If(guard, then, _), Value::Var(w)) = (first.unspan(), last.unspan()) else {
-        return None;
-    };
-    let Value::Set(tw, rhs) = only_op(then) else {
-        return None;
-    };
-    if tw != w {
-        return None;
-    }
+fn byte_range_call<'a>(data: &Data, rhs: &'a Value) -> Option<(u16, &'a Value, &'a Value)> {
     let Value::Call(d, args) = rhs.unspan() else {
         return None;
     };
@@ -481,12 +465,55 @@ pub fn text_run<'a>(data: &Data, val: &'a Value) -> Option<TextRun<'a>> {
     let Value::Var(frame) = b.unspan() else {
         return None;
     };
-    Some(TextRun {
-        guard,
-        frame: *frame,
-        lo,
-        hi,
-    })
+    Some((*frame, lo, hi))
+}
+
+#[must_use]
+pub fn text_run<'a>(data: &Data, val: &'a Value) -> Option<TextRun<'a>> {
+    if let Some((frame, lo, hi)) = byte_range_call(data, val) {
+        return Some(TextRun {
+            guard: None,
+            frame,
+            lo,
+            hi,
+        });
+    }
+    let Value::Block(bl) = val.unspan() else {
+        return None;
+    };
+    let [first, last] = bl.operators.as_slice() else {
+        return None;
+    };
+    let Value::Var(w) = last.unspan() else {
+        return None;
+    };
+    match first.unspan() {
+        Value::If(guard, then, _) => {
+            let Value::Set(tw, rhs) = only_op(then) else {
+                return None;
+            };
+            if tw != w {
+                return None;
+            }
+            let (frame, lo, hi) = byte_range_call(data, rhs)?;
+            Some(TextRun {
+                guard: Some(guard),
+                frame,
+                lo,
+                hi,
+            })
+        }
+        Value::Set(tw, rhs) if tw == w => {
+            let (frame, lo, hi) = byte_range_call(data, rhs)?;
+            Some(TextRun {
+                guard: None,
+                frame,
+                lo,
+                hi,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The one operator of an arm written as a block or an insert of one, or the arm itself.
@@ -614,7 +641,17 @@ impl<'a> Scan<'a> {
             }
             ("OpSliceVector", [dst, b, lo, hi, _]) if self.is_frame(b) => {
                 self.sites += 1;
-                self.walk(dst);
+                // As in `OpMoveVector`, `dst` may be a byte-string field written directly
+                // (`@FR-R-SliceInto`, `CBytes { value: bytes[lo..hi] }`): walk its record,
+                // not the field read.
+                if let Value::Call(g, gargs) = dst.unspan()
+                    && op_name(data, *g) == "OpGetField"
+                    && let [rec, _, _] = gargs.as_slice()
+                {
+                    self.walk(rec);
+                } else {
+                    self.walk(dst);
+                }
                 self.walk(lo);
                 self.walk(hi);
             }
@@ -692,7 +729,9 @@ impl<'a> Scan<'a> {
             self.sites += 1;
             self.walk(rec);
             self.walk(off);
-            self.walk(run.guard);
+            if let Some(guard) = run.guard {
+                self.walk(guard);
+            }
             self.walk(run.lo);
             self.walk(run.hi);
             // The run's fallback arm reads its own vector, not the frame.

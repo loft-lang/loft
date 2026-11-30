@@ -4,25 +4,18 @@
 
 //! `LOFT_STACK_CENSUS=1` — which code actually writes the interpreter stack?
 //!
-//! @PLN154 phase 0.  The plan's shadow keys its tag on the two typed accessors,
-//! [`State::put_stack`](crate::state::State::put_stack) and
-//! [`State::get_stack`](crate::state::State::get_stack).  That is sound only if those
-//! accessors are where the bytes actually arrive, and the repo already knows of one
-//! route that goes around them: the return-value slide in
-//! `State::return_value` is a raw `copy_block`, which `LOFT_UAF_GEN` had to be taught
-//! by hand after an untracked slide produced its residual false positive.  A shadow
-//! built on an incomplete list of writers reports the language's own code as a defect.
+//! Measures which paths write bytes into the interpreter stack store, rather than
+//! trusting a hand-kept list of callers (such as [`State::put_stack`](crate::state::State::put_stack)
+//! vs raw `copy_block` slides in `State::return_value`).
 //!
-//! So this measures the question instead of assuming an answer, and it takes no list of
-//! sites on trust.  After every operator it **diffs** the stack store's live bytes
-//! against a snapshot, subtracts the spans `put_stack` says it wrote, and attributes
-//! what is left to the opcode that ran.  A route nobody knows about is therefore
-//! counted, because the ground truth is the memory rather than an inventory of callers.
+//! After every operator, the census **diffs** the stack store's live bytes against a
+//! snapshot, subtracts the spans `put_stack` reported writing, and attributes what is
+//! left to the opcode that ran.  Ground truth is the memory itself, so any uninstrumented
+//! write route shows up automatically.
 //!
 //! Two numbers come out: the share of stack bytes that arrive through `put_stack`, and
-//! the opcodes responsible for the rest.  The second is the actionable one — each
-//! opcode names an implementation in `fill.rs` or `state/`, which is the site list the
-//! phase owes.
+//! the opcodes responsible for the rest — each opcode naming an implementation in
+//! `fill.rs` or `state/`.
 //!
 //! Off by default and off in every release path: one `OnceLock` read per op when armed,
 //! nothing when not.
@@ -76,7 +69,7 @@ pub fn budget_spent(c: &Census) -> bool {
 /// system and cannot silently disagree.
 type Claim = (u32, u32);
 
-/// `@PLN226` — one interpreter's census (`State::stack_census`).
+/// One interpreter's stack-write census (`State::stack_census`).
 #[derive(Default)]
 pub struct Census {
     /// The stack store's bytes as they stood before the current op, from `origin`.

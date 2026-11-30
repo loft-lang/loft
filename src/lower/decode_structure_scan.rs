@@ -17,7 +17,7 @@
 //! - (6) in instance 1: no position made outside a loop or walk is read inside it, and no
 //!   consumer reaches itself.
 use super::decode_structure::{
-    Producer, PsPlan, addr, op_name, record_tp, unit_literal, unit_return,
+    Producer, PsPlan, addr, null_position, op_name, record_tp, unit_literal, unit_return,
 };
 use super::decode_view::{DvPlan, int_of};
 use crate::data::{Block, Data, Type, Value};
@@ -43,12 +43,15 @@ pub enum Rep {
     V(u16),
 }
 
-/// A walk of a vector field: the `for` block's element variable and its owner.
+/// A walk of a vector field: the `for` block's element variable (or `u16::MAX` when walked by
+/// `for i in 0..len(vec)`) and its owner.
 #[derive(Clone, Debug)]
 pub struct Walk {
     pub elem: u16,
-    /// The vector variable the loop reads (`_vector_1`).
+    /// The vector variable the loop reads (`_vector_1`, or `entries` for `0..len(entries)`).
     pub vec: u16,
+    /// The index variable `i` of an in-order `for i in 0..len(vec)` walk.
+    pub indexed_at: Option<u16>,
     /// The walk twin's key: the field's offset and vector store type.
     pub field: (i64, u16),
     /// Index of the first body statement in the loop block.
@@ -87,6 +90,10 @@ struct CScan<'a> {
     depth: usize,
     /// The variants the enclosing arms proved: `(value expression, tag)`.
     arms: Vec<(&'a Value, u8)>,
+    /// Alias locals (`_is_subj_N`) bound in an `is` arm's prelude to a proven subject.
+    arm_vars: Vec<(u16, u8)>,
+    /// Enclosing `for i in 0..len(vv)` walks: `(vv, i, vtp)`.
+    active_walks: Vec<(u16, u16, u16)>,
     /// Consumers this one hands a position to.
     callees: Vec<u32>,
     why: Option<String>,
@@ -129,23 +136,49 @@ impl<'a> CScan<'a> {
         let key = match expr.unspan() {
             Value::Var(var) => (*var, -1),
             Value::Call(op, args) if op_name(self.data, *op) == "OpGetField" && args.len() == 3 => {
-                let (Value::Var(var), Some(off)) = (args[0].unspan(), int_of(&args[1])) else {
+                if let (Value::Var(var), Some(off)) = (args[0].unspan(), int_of(&args[1])) {
+                    (*var, off)
+                } else if let Some(off) = int_of(&args[1])
+                    && self
+                        .active_walks
+                        .iter()
+                        .rev()
+                        .any(|&(vv, at, _)| indexed_elem(self.data, &args[0], vv, at))
+                {
+                    (u16::MAX, off)
+                } else {
                     return;
-                };
-                (*var, off)
+                }
+            }
+            _ if self.active_walks.iter().rev().any(|&(vv, at, vtp)| {
+                self.p.elem.get(&vtp).is_some_and(|(_, whole)| *whole)
+                    && indexed_elem(self.data, expr, vv, at)
+            }) =>
+            {
+                (u16::MAX, -1)
             }
             _ => return,
         };
         let count = self.uses.entry(key).or_default();
         *count += 1;
         if *count > 1 {
-            let n = self.name(key.0);
+            let n = if key.0 == u16::MAX {
+                "element".to_string()
+            } else {
+                self.name(key.0)
+            };
             self.fail(|| format!("`{n}` is handed on twice: read once (6) does not hold"));
         }
     }
 
     /// A position expression: answers its kind.
     fn t_expr(&mut self, v: &'a Value) -> Option<Rep> {
+        if self.active_walks.iter().rev().any(|&(vv, at, vtp)| {
+            self.p.elem.get(&vtp).is_some_and(|(_, whole)| *whole)
+                && indexed_elem(self.data, v, vv, at)
+        }) {
+            return Some(Rep::T);
+        }
         match v.unspan() {
             Value::Var(expr) => {
                 let r = self.rep(*expr)?;
@@ -153,12 +186,36 @@ impl<'a> CScan<'a> {
                 Some(r)
             }
             Value::Call(callee, args)
+                if !op_name(self.data, *callee).starts_with("Op")
+                    && *callee != self.pd
+                    && !self.plan.producers.contains_key(callee) =>
+            {
+                let r = self.rep_type(self.data.def(*callee).returned())?;
+                self.consumer_call(*callee, args, true);
+                Some(r)
+            }
+            Value::Call(callee, args)
                 if op_name(self.data, *callee) == "OpGetField" && args.len() == 3 =>
             {
-                let Value::Var(expr) = args[0].unspan() else {
-                    return None;
-                };
                 let off = int_of(&args[1])?;
+                let Value::Var(expr) = args[0].unspan() else {
+                    if off == self.p.vo && self.t_expr(&args[0]) == Some(Rep::D) {
+                        return Some(Rep::T);
+                    }
+                    let &(_, _, vtp) = self
+                        .active_walks
+                        .iter()
+                        .rev()
+                        .find(|&&(vv, at, _)| indexed_elem(self.data, &args[0], vv, at))?;
+                    let &(etp, false) = self.p.elem.get(&vtp)? else {
+                        return None;
+                    };
+                    let fs = elem_fields(self.stores, etp)?;
+                    return fs
+                        .iter()
+                        .any(|f| i64::from(f.position) == off)
+                        .then_some(Rep::T);
+                };
                 match self.rep(*expr)? {
                     Rep::D if off == self.p.vo => {
                         self.read(*expr);
@@ -196,12 +253,22 @@ impl<'a> CScan<'a> {
 
     /// The enclosing arm proved `x`'s variant, and that variant's fields pass `test`.
     fn proven(&self, expr: &Value, test: impl Fn(&Stores, &[(i64, u16)]) -> bool) -> Option<()> {
-        let (_, tag) = self
+        let tag = self
             .arms
             .iter()
             .rev()
-            .find(|(e, _)| e.unspan() == expr.unspan())?;
-        let fs = variant_fields(self.stores, self.p.t_tp, *tag)?;
+            .find(|(e, _)| e.unspan() == expr.unspan())
+            .map(|(_, t)| *t)
+            .or_else(|| match expr.unspan() {
+                Value::Var(v) => self
+                    .arm_vars
+                    .iter()
+                    .rev()
+                    .find(|(av, _)| av == v)
+                    .map(|(_, t)| *t),
+                _ => None,
+            })?;
+        let fs = variant_fields(self.stores, self.p.t_tp, tag)?;
         test(self.stores, &fs).then_some(())
     }
 
@@ -280,8 +347,13 @@ impl<'a> CScan<'a> {
         let def = self.data.def(callee);
         let hands = args.iter().any(|expr| self.mentions_rep(expr));
         let answers = self.rep_type(def.returned()).is_some();
-        if hands || answers {
-            self.consumer_call(callee, args, answers);
+        if answers {
+            let n = def.name().to_string();
+            self.fail(|| format!("`{n}`'s position answer is used whole"));
+            return;
+        }
+        if hands {
+            self.consumer_call(callee, args, false);
             return;
         }
         for expr in args {
@@ -332,6 +404,9 @@ impl<'a> CScan<'a> {
                 if proven.is_none() {
                     self.fail(|| "a field read outside the arm that proved its variant".into());
                 }
+                true
+            }
+            ("OpRefIsNull" | "OpConvBoolFromRef", [expr]) if self.t_expr(expr) == Some(Rep::T) => {
                 true
             }
             // Releases, clears and buffer mints of positions: nothing to release.
@@ -455,8 +530,8 @@ impl<'a> CScan<'a> {
                 self.c.skip.insert(addr(v));
                 return;
             }
-            Value::Call(callee, _) if *callee == self.pd => {
-                self.expr(rhs);
+            Value::Call(callee, args) if *callee == self.pd => {
+                self.producer_call(args);
                 Some(Rep::D)
             }
             Value::Call(callee, args)
@@ -466,9 +541,10 @@ impl<'a> CScan<'a> {
                 self.c.skip.insert(addr(v));
                 return;
             }
-            Value::Call(callee, _) if !op_name(self.data, *callee).starts_with("Op") => {
-                self.expr(rhs);
-                self.rep_type(self.data.def(*callee).returned())
+            Value::Call(callee, args) if !op_name(self.data, *callee).starts_with("Op") => {
+                let ret = self.rep_type(self.data.def(*callee).returned());
+                self.consumer_call(*callee, args, ret.is_some());
+                ret
             }
             Value::Block(bl) if unit_literal(self.data, rhs).is_some() => {
                 let _ = bl;
@@ -543,6 +619,46 @@ impl<'a> CScan<'a> {
             self.expr(r);
             return;
         };
+        match r.unspan() {
+            Value::If(cond, then_v, else_v) => {
+                self.expr(cond);
+                if let Some((_, alias, _, subject, tag)) = tag_test_with_prelude(self.data, cond) {
+                    let vars = vars_of(subject);
+                    if vars.iter().any(|var| {
+                        then_v.any_node(&mut |n| matches!(n, Value::Set(set, _) if set == var))
+                    }) || alias.is_some_and(|av| {
+                        then_v.any_node(&mut |n| matches!(n, Value::Set(set, _) if *set == av))
+                    }) {
+                        self.fail(|| "a matched value is assigned inside its arm".into());
+                    }
+                    self.arms.push((subject, tag));
+                    if let Some(av) = alias {
+                        self.arm_vars.push((av, tag));
+                    }
+                    self.ret(then_v);
+                    if alias.is_some() {
+                        self.arm_vars.pop();
+                    }
+                    self.arms.pop();
+                } else {
+                    self.ret(then_v);
+                }
+                self.ret(else_v);
+                return;
+            }
+            Value::Block(bl) if unit_literal(self.data, r).is_none() => {
+                let Some((last, init)) = bl.operators.split_last() else {
+                    self.fail(|| "a return of an empty block".into());
+                    return;
+                };
+                for o in init {
+                    self.stmt(o);
+                }
+                self.ret(last);
+                return;
+            }
+            _ => {}
+        }
         self.hand_on(r);
         let got = match r.unspan() {
             Value::Var(expr) if self.rep(*expr).is_some() => {
@@ -550,6 +666,18 @@ impl<'a> CScan<'a> {
                 self.rep(*expr)
             }
             Value::Block(_) if unit_literal(self.data, r).is_some() => Some(Rep::T),
+            Value::Call(callee, args) if !op_name(self.data, *callee).starts_with("Op") => {
+                let ret = self.rep_type(self.data.def(*callee).returned());
+                self.consumer_call(*callee, args, ret.is_some());
+                ret
+            }
+            _ if null_position(self.data, r)
+                && (self.data.def(self.d).returned().peel_optional().1
+                    || self.data.def(self.d).returned().link_nullable()
+                    || self.data.def(self.d).returned_ref) =>
+            {
+                Some(Rep::T)
+            }
             _ => self.t_expr(r),
         };
         if got != Some(want) {
@@ -573,9 +701,17 @@ impl<'a> CScan<'a> {
             self.depth += 1;
             self.in_walk += 1;
             let saved_depth = self.depth;
-            self.depth_of.insert(walk.elem, self.depth);
+            if let Some(at) = walk.indexed_at {
+                self.active_walks.push((walk.vec, at, walk.field.1));
+            } else {
+                self.depth_of.insert(walk.elem, self.depth);
+            }
             for o in &lb.operators[walk.body_from..] {
                 self.expr(o);
+            }
+            if walk.indexed_at.is_some() {
+                self.active_walks.pop();
+                self.uses.retain(|(var, _), _| *var != u16::MAX);
             }
             self.depth = saved_depth - 1;
             self.in_walk -= 1;
@@ -687,17 +823,26 @@ impl<'a> CScan<'a> {
             return;
         }
         self.expr(cond);
-        if let Some((subject, tag)) = tag_test(self.data, cond) {
+        if let Some((_, alias, _, subject, tag)) = tag_test_with_prelude(self.data, cond) {
             // The arm's value may not change inside the arm.
             let vars: Vec<u16> = vars_of(subject);
             if vars
                 .iter()
                 .any(|var| then.any_node(&mut |n| matches!(n, Value::Set(set, _) if set == var)))
+                || alias.is_some_and(|av| {
+                    then.any_node(&mut |n| matches!(n, Value::Set(set, _) if *set == av))
+                })
             {
                 self.fail(|| "a matched value is assigned inside its arm".into());
             }
             self.arms.push((subject, tag));
+            if let Some(av) = alias {
+                self.arm_vars.push((av, tag));
+            }
             self.expr(then);
+            if alias.is_some() {
+                self.arm_vars.pop();
+            }
             self.arms.pop();
         } else {
             self.expr(then);
@@ -705,9 +850,7 @@ impl<'a> CScan<'a> {
         self.expr(otherwise);
     }
 
-    /// `for e in v { body }` over a position vector, in either form the parser writes:
-    /// `{#For block _vector = v; e#index = -1; loop { e = {#iter next …}; exits; body… } }`,
-    /// or with the length taken once before the loop.
+    /// `for e in v { body }` or `for i in 0..len(v) { … v[i] … }` over a position vector.
     fn walk(&mut self, bl: &'a Block) -> Option<Walk> {
         let ops: Vec<&Value> = bl
             .operators
@@ -715,6 +858,20 @@ impl<'a> CScan<'a> {
             .map(Value::unspan)
             .filter(|op| !matches!(op, Value::Line(_)))
             .collect();
+        if let [
+            Value::Set(len, len_rhs),
+            Value::Set(idx, init),
+            Value::Loop(lb),
+        ] = ops.as_slice()
+            && let Value::Call(op, args) = len_rhs.unspan()
+            && op_name(self.data, *op) == "OpLengthVector"
+            && args.len() == 1
+            && let Value::Var(vv) = args[0].unspan()
+            && let Some(Rep::V(vtp)) = self.rep(*vv)
+            && int_of(init) == Some(-1)
+        {
+            return self.indexed_walk(lb, *vv, *idx, *len, vtp);
+        }
         let (vv, src, idx, init, lb, len) = match ops.as_slice() {
             [Value::Set(vv, src), Value::Set(idx, init), Value::Loop(lb)] => {
                 (*vv, src, *idx, init, lb, None)
@@ -922,13 +1079,80 @@ impl<'a> CScan<'a> {
         Some(Walk {
             elem,
             vec: head.vv,
+            indexed_at: None,
             field: head.field,
             body_from,
         })
     }
 
+    /// `for i in 0..len(vv) { … vv[i] … }`: an in-order walk where `vv` and `i` appear in the
+    /// body only as `vv[i]`.
+    fn indexed_walk(
+        &mut self,
+        lb: &'a Block,
+        vv: u16,
+        idx: u16,
+        len: u16,
+        vtp: u16,
+    ) -> Option<Walk> {
+        let loop_ops: Vec<(usize, &Value)> = lb
+            .operators
+            .iter()
+            .enumerate()
+            .map(|(i, op)| (i, op.unspan()))
+            .filter(|(_, op)| !matches!(op, Value::Line(_)))
+            .collect();
+        let [(at_idx, Value::Set(at, iter)), rest @ ..] = loop_ops.as_slice() else {
+            return None;
+        };
+        let Value::Block(iter_block) = iter.unspan() else {
+            return None;
+        };
+        let range_ops: Vec<&Value> = iter_block
+            .operators
+            .iter()
+            .map(Value::unspan)
+            .filter(|op| !matches!(op, Value::Line(_)))
+            .collect();
+        let [
+            Value::Set(stepped, step),
+            Value::If(cond, _, _),
+            Value::Var(last),
+        ] = range_ops.as_slice()
+        else {
+            return None;
+        };
+        if *stepped != idx
+            || *last != idx
+            || !self.steps(step, idx)
+            || !cond.any_node(&mut |n| matches!(n, Value::Var(var) if *var == len))
+            || cond.any_node(&mut |n| matches!(n, Value::Var(var) if *var != len && *var != idx))
+        {
+            return None;
+        }
+        if !self.p.elem.contains_key(&vtp) {
+            return None;
+        }
+        for (_, op) in rest {
+            if !valid_indexed_body(op, self.data, vv, *at, idx, len) {
+                return None;
+            }
+        }
+        let field = self.vector_field(&Value::Var(vv), vtp)?;
+        self.read(vv);
+        self.hand_on(&Value::Var(vv));
+        let body_from = rest.first().map_or(at_idx + 1, |(i, _)| *i);
+        Some(Walk {
+            elem: u16::MAX,
+            vec: vv,
+            indexed_at: Some(*at),
+            field,
+            body_from,
+        })
+    }
+
     /// The `(offset, vector type)` a vector position names: its `OpGetField`, through
-    /// copies of position locals.
+    /// copies of position locals, or the unique walked vector field of `vtp` for a parameter.
     fn vector_field(&self, src: &Value, vtp: u16) -> Option<(i64, u16)> {
         match src.unspan() {
             Value::Call(op, args) if op_name(self.data, *op) == "OpGetField" => {
@@ -947,6 +1171,19 @@ impl<'a> CScan<'a> {
                     }
                     false
                 });
+                if found.is_none() {
+                    let mut offs = self
+                        .p
+                        .walked
+                        .keys()
+                        .filter(|(_, vt)| *vt == vtp)
+                        .map(|(o, _)| *o);
+                    if let Some(only) = offs.next()
+                        && offs.next().is_none()
+                    {
+                        found = Some(only);
+                    }
+                }
                 Some((found?, vtp))
             }
             _ => None,
@@ -994,9 +1231,61 @@ fn vars_of(node: &Value) -> Vec<u16> {
     out
 }
 
-/// `OpEqInt(OpConvIntFromEnum(OpGetEnum(x, 0)), tag)`: answers `(x, tag)`.
+/// `vv[at]` inside an in-order `for at in 0..len(vv)` walk, seen through `OpGetField(…, 0, T)`.
+pub(crate) fn indexed_elem(data: &Data, node: &Value, vv: u16, at: u16) -> bool {
+    matches!(element_read(data, node).unspan(), Value::Call(op, args)
+        if matches!(op_name(data, *op), "OpGetVector" | "OpGetVectorNullable")
+            && args.len() == 3 && is_var(&args[0], vv) && is_var(&args[2], at))
+}
+
+/// Every mention of `vv` and `at` in `node` is `vv[at]`, and `idx`/`len` are not mentioned.
+fn valid_indexed_body(node: &Value, data: &Data, vv: u16, at: u16, idx: u16, len: u16) -> bool {
+    let n = node.unspan();
+    match n {
+        Value::Set(w, _) if *w == vv || *w == at || *w == idx || *w == len => return false,
+        Value::Var(w) if *w == vv || *w == at || *w == idx || *w == len => return false,
+        Value::Call(op, args)
+            if matches!(op_name(data, *op), "OpGetVector" | "OpGetVectorNullable")
+                && args.len() == 3
+                && is_var(&args[0], vv)
+                && is_var(&args[2], at) =>
+        {
+            return valid_indexed_body(&args[1], data, vv, at, idx, len);
+        }
+        _ => {}
+    }
+    let mut ok = true;
+    n.for_each_child(&mut |c| {
+        if ok {
+            ok = valid_indexed_body(c, data, vv, at, idx, len);
+        }
+    });
+    ok
+}
+
+/// `OpEqInt(OpConvIntFromEnum(OpGetEnum(x, 0)), tag)` (optionally guarded by a non-null test of
+/// `x`): answers `(x, tag)`.
 pub(crate) fn tag_test<'a>(data: &Data, cond: &'a Value) -> Option<(&'a Value, u8)> {
-    let Value::Call(eq, eq_args) = cond.unspan() else {
+    let is_non_null_guard = |g: &Value, subj: &Value| match g.unspan() {
+        Value::Call(op, a) if op_name(data, *op) == "OpConvBoolFromRef" && a.len() == 1 => {
+            a[0].unspan() == subj.unspan()
+        }
+        Value::Call(not, na) if op_name(data, *not) == "OpNot" && na.len() == 1 => {
+            matches!(na[0].unspan(), Value::Call(op, a)
+                if op_name(data, *op) == "OpRefIsNull" && a.len() == 1 && a[0].unspan() == subj.unspan())
+        }
+        _ => false,
+    };
+    let (guard, inner) = match cond.unspan() {
+        Value::Call(and, a) if op_name(data, *and) == "OpAnd" && a.len() == 2 => {
+            (Some(&a[0]), &a[1])
+        }
+        Value::If(g, t, e) if matches!(e.unspan(), Value::Boolean(false)) => {
+            (Some(g.as_ref()), t.as_ref())
+        }
+        _ => (None, cond),
+    };
+    let Value::Call(eq, eq_args) = inner.unspan() else {
         return None;
     };
     if op_name(data, *eq) != "OpEqInt" || eq_args.len() != 2 {
@@ -1014,8 +1303,33 @@ pub(crate) fn tag_test<'a>(data: &Data, cond: &'a Value) -> Option<(&'a Value, u
     if op_name(data, *get) != "OpGetEnum" || int_of(get_args.get(1)?) != Some(0) {
         return None;
     }
+    if let Some(g) = guard
+        && !is_non_null_guard(g, &get_args[0])
+    {
+        return None;
+    }
     let tag = u8::try_from(int_of(&eq_args[1])?).ok()?;
     Some((&get_args[0], tag))
+}
+
+/// A tag test, possibly preceded by an `Insert` binding `_is_subj_N = <subject>` (`if x is V`).
+/// Answers `(prelude, alias_var, tail_cond, subject, tag)`.
+pub(crate) fn tag_test_with_prelude<'a>(
+    data: &Data,
+    cond: &'a Value,
+) -> Option<(&'a [Value], Option<u16>, &'a Value, &'a Value, u8)> {
+    if let Value::Insert(items) = cond.unspan()
+        && let Some((last, prelude)) = items.split_last()
+    {
+        let (subject, tag) = tag_test(data, last)?;
+        let alias = prelude.iter().find_map(|item| match item.unspan() {
+            Value::Set(sv, rhs) if rhs.unspan() == subject.unspan() => Some(*sv),
+            _ => None,
+        });
+        return Some((prelude, alias, last, subject, tag));
+    }
+    let (subject, tag) = tag_test(data, cond)?;
+    Some((&[], None, cond, subject, tag))
 }
 
 /// The view return the scope pass writes for `return e.value` into the caller's buffer.
@@ -1108,9 +1422,13 @@ fn consumer(
         return Err("the root answers a decoded value".into());
     }
     if c.returns.is_some() {
-        let rb =
-            crate::opt::attrs::ret_buffer_attr(def).ok_or("answers a position without a buffer")?;
-        c.retbuf = Some(vars.var(&def.attributes()[rb].name));
+        if def.returned_ref {
+            c.retbuf = None;
+        } else {
+            let rb = crate::opt::attrs::ret_buffer_attr(def)
+                .ok_or("answers a position without a buffer")?;
+            c.retbuf = Some(vars.var(&def.attributes()[rb].name));
+        }
     }
     for v in 0..vars.count() {
         if let Some(r) = rep_of(data, p, vars.tp(v)) {
@@ -1141,6 +1459,8 @@ fn consumer(
         depth_of: HashMap::default(),
         depth: 0,
         arms: Vec::new(),
+        arm_vars: Vec::new(),
+        active_walks: Vec::new(),
         callees: Vec::new(),
         why: None,
         in_walk: 0,

@@ -78,9 +78,9 @@ pub struct LayoutField {
     pub name: String,
     pub position: u16,
     pub content: u16,
-    /// @PLN127 arc D — was this field DECLARED nullable?
+    /// Whether this field was DECLARED nullable.
     ///
-    /// Carried, never RENDERED: `render_dump` is the @PLN97 layout identity and
+    /// Carried, never RENDERED: `render_dump` is the layout identity and
     /// nullability is not a layout fact — `text?` occupies the same bytes as
     /// `text` and spells absence with a sentinel. So this rides along for a
     /// reader that wants the declaration without moving the hash a store was
@@ -189,21 +189,18 @@ pub enum LayoutNode {
     Vector(u16),
     /// By-reference element vector — `Parts::Array(elem)`.
     Array(u16),
-    /// @PLN105 Phase 3 — a BROWSER-SYNTHETIC node: a keyed collection PRE-FLATTENED at deliver
+    /// A BROWSER-SYNTHETIC node: a keyed collection PRE-FLATTENED at deliver
     /// time to an element array. The array's DATA record is NOT in the node (a type node is shared
     /// by every instance of that type — e.g. every element of a `vector<Bag>`); instead the reader
     /// looks it up in the delivery's `flat` redirect map by the current `(rec, pos)`, which
     /// `deliver_browser` materialised there. `data`'s offset-4 word is the element count, offset-8
     /// onwards the elements, each read as `elem`. Never appears in a REAL type descriptor — only
-    /// injected at deliver time, so the loopback/@PLN97-hash paths never see it.
+    /// injected at deliver time, so the loopback and layout-hash paths never see it.
     ///
-    /// `stride` says what an element IS, because that now depends on which kind was flattened:
-    /// **4** for a record number whose payload starts at byte 8 (`build_rec_scratch` — radix,
-    /// trie, index), **8** for a `(record, offset)` PAIR (`build_ref_scratch` — a hash, whose
-    /// entries are slots in a chunked arena and have no record of their own, @PLN135 arc H).
-    /// Carried rather than assumed: the reader had the 4 hard-coded, and a hash delivered through
-    /// it read every second word as a record number — the entries came back shifted, with a
-    /// `null` where the last one should be, and only `deliver_wasm` saw it.
+    /// `stride` encodes what each element slot holds: **4** for a record number whose payload
+    /// starts at byte 8 (`build_rec_scratch` — radix, trie, index), or **8** for a
+    /// `(record, offset)` PAIR (`build_ref_scratch` — a hash, whose entries are slots in a
+    /// chunked arena and have no record of their own).
     FlatArray {
         elem: u16,
         stride: u32,

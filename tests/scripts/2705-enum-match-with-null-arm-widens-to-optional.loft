@@ -52,6 +52,30 @@ fn struct_enum_hash_append(s: Subj) -> text {
   got
 }
 
+fn take_hash_arg(x: integer, h: hash<KeyRec[k]>?, y: integer) -> text {
+  got = if h != null && h[1] != null { "{x}:{y}:{len(h!)}:{h![1].w}" } else { "{x}:{y}:miss" };
+  got
+}
+
+fn struct_enum_hash_in_call_args(s: Subj) -> text {
+  fp = fn(x: integer, h: hash<KeyRec[k]>?, y: integer) -> text { take_hash_arg(x, h, y) };
+  c1 = take_hash_arg(42, match s {
+    SA { k } => {
+      m: hash<KeyRec[k]> = [KeyRec { k: k, w: "a" }];
+      m
+    },
+    _ => null
+  }, 99);
+  c2 = fp(10, match s {
+    SA { k } => {
+      m: hash<KeyRec[k]> = [KeyRec { k: k, w: "b" }];
+      m
+    },
+    _ => null
+  }, 20);
+  "{c1}|{c2}"
+}
+
 fn struct_enum_rec_coalesce(s: Subj) -> text {
   r = match s {
     SA { k } => Rec { v: k * 10, s: "s{k}" },
@@ -134,6 +158,10 @@ fn main() {
   assert(sh_sa == "2:z", "struct-enum hash sa: {sh_sa}");
   sh_sc = struct_enum_hash_append(SC);
   assert(sh_sc == "1:z", "struct-enum hash sc: {sh_sc}");
+  sh_arg_sa = struct_enum_hash_in_call_args(SA { k: 1 });
+  assert(sh_arg_sa == "42:99:1:a|10:20:1:b", "struct-enum hash arg sa: {sh_arg_sa}");
+  sh_arg_sc = struct_enum_hash_in_call_args(SC);
+  assert(sh_arg_sc == "42:99:miss|10:20:miss", "struct-enum hash arg sc: {sh_arg_sc}");
 
   sr_sa = struct_enum_rec_coalesce(SA { k: 3 });
   assert(sr_sa == "30:s3", "struct-enum rec sa: {sr_sa}");

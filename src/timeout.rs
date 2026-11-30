@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F48 — loft CLI (--timeout execution watchdog)
 
-//! @PLAN49 T1+T3 — process-wide execution timeout with a watchdog
-//! thread and a shared breadcrumb.
+//! Process-wide execution timeout with a watchdog thread and a shared breadcrumb.
 //!
 //! The watchdog is the **guaranteed-termination** layer: a background
 //! thread sleeps until `T + grace` and then `process::abort()`s.  It
@@ -231,7 +230,7 @@ pub fn publish_stop_flag(flag: &std::sync::atomic::AtomicBool) -> StopFlag {
         return StopFlag { published: false };
     }
     *slot = std::ptr::from_ref(flag) as usize;
-    // A deadline that passed before this loop started is a request already.
+    // Set the stop flag immediately when the deadline has already expired.
     if deadline_reached() {
         flag.store(true, Ordering::Relaxed);
     }
@@ -280,7 +279,7 @@ pub fn deadline_reached() -> bool {
     deadline().is_some_and(|d| Instant::now() >= d)
 }
 
-/// @PLAN49 T2 — cooperative graceful exit.  A `checkpoint_*` on the
+/// Cooperative graceful exit.  A `checkpoint_*` on the
 /// executing thread observed the deadline has passed: print the current
 /// breadcrumb and exit cleanly with `124` (the GNU
 /// `timeout` convention) — *before* the watchdog's `T + grace` hard-kill, so
@@ -381,7 +380,7 @@ pub type LockFile = std::fs::File;
 pub fn lock_within_budget(f: &LockFile, what: &str) -> Result<(), std::time::Duration> {
     let started = Instant::now();
     let Some(budget) = remaining() else {
-        // Unarmed: the historical behaviour, and the right one — nothing is counting.
+        // Unarmed: record what we are waiting on and acquire the lock directly.
         blocked_on(what);
         let _ = f.lock();
         unblocked();
@@ -529,23 +528,15 @@ pub fn checkpoint_fn(phase: &'static str, name: &'static str, file: &'static str
     }
 }
 
-/// loft#952 — give the interpreter the per-function breadcrumb `--native` has had all
-/// along, so a watchdog hard-kill names the loft function it died in.
+/// Record the interpreter's per-function breadcrumb so a timeout or watchdog abort
+/// names the active loft function rather than a generic entry placeholder (loft#952).
 ///
-/// Before this, the interpreter checkpointed ONCE, with the literal `"<entry>"`, so
-/// every interpreted hang reported `fn=<entry> file=?:0` — a placeholder, not a
-/// location.  A slow test therefore became an undebuggable `SIGABRT`, and the only way
-/// to find the culprit was grepping the raw output for repeating text.
+/// Uses two relaxed atomic stores instead of [`checkpoint_fn`]'s mutex `try_lock`.
+/// Disarmed, it costs the same single relaxed load and branch as every other checkpoint.
 ///
-/// Cheaper than [`checkpoint_fn`] rather than more expensive: two relaxed stores
-/// instead of a mutex `try_lock`.  Disarmed it is the same single load and branch every
-/// other checkpoint costs.
-///
-/// Also the interpreter's cooperative deadline check.  `--native` exits gracefully at
-/// `T` because its fn-entry checkpoint tests the deadline; the interpreter had nowhere
-/// to test it and so could only ever be hard-killed at `T + grace`.  Now the common
-/// case is a clean `124` naming the function, and the watchdog stays the guarantee for
-/// a hang with no loft call in it.
+/// Also performs the interpreter's cooperative deadline check (throttled per call count),
+/// exiting cleanly with status `124` at `T` while leaving the watchdog as the hard-kill
+/// guarantee at `T + grace` when execution hangs without making loft calls.
 #[inline]
 pub fn checkpoint_interp_call(d_nr: u32) {
     if !ARMED.load(Ordering::Relaxed) {

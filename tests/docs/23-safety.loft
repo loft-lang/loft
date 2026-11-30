@@ -275,13 +275,16 @@ fn main() {
   //
   // `&` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` inside
   // a plain parameter gives that function a different vector and leaves the
-  // caller's alone; through a `&vector<T>` the caller sees the new vector.
-  // So `&` means "I may replace this", not "I may add to it".
+  // caller's alone (when neither the incoming nor the replacement value is read,
+  // loft flags `warning[never-read]` and `warning[dead-assignment]`); through a
+  // `&vector<T>` the caller sees the new vector. So `&` means "I may replace
+  // this", not "I may add to it".
   //
   // A plain BIND is the opposite, and the pair is what catches people:
   // `d = self.data` COPIES, so `d += [x]` leaves `self.data` at its old
-  // length. Identical-looking lines, opposite outcomes, decided by whether the
-  // name came from a parameter or from an assignment.
+  // length (and mutating that copy without reading it back triggers
+  // `warning[lost-write]`). Identical-looking lines, opposite outcomes, decided
+  // by whether the name came from a parameter or from an assignment.
   shared = [1, 2, 3];
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
@@ -329,17 +332,6 @@ fn main() {
   // loft warns (`warning[variant-field-unchecked]`); bind the field in a
   // `match` arm or an `is` test, which is per-variant and cannot reach the
   // wrong one.
-
-  // ## A yield inside an expression runs eagerly on --native
-  // A generator is suspended at each `yield` on both backends when the `yield`
-  // is a statement — in any loop, `if`, `match`, nested loop or beside a
-  // `continue`, for any yielded type.  A `yield` inside an expression is
-  // different when an operand before it could change while the generator is
-  // suspended, as in `s = s + { yield x; "b" }` with `s` a text.  On --native
-  // that loop runs to its end before the first value is handed out.  The
-  // values agree, the side effects do not, and an endless loop of that shape
-  // never hands out a value on --native: it runs until memory runs out.  Make
-  // the `yield` a statement of its own: `yield x; s = s + "b";`.
 
   // ## XOR is `^`, not exponentiation
   // Unlike some languages where `^` means "power", in loft `^` is bitwise

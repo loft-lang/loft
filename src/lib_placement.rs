@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I116 — Library placement — in-process, a worker, or another machine
-// @PLN119 arc A — out-of-process libraries: placement as policy, the store as the wire.
 
 //! Where a library RUNS, declared as deployment policy rather than written into
 //! the source that calls it.
@@ -20,9 +19,9 @@
 //!
 //! The obvious wire is "write the request, `FUTEX_WAKE` the worker, sleep until
 //! it answers". Measured, that costs ~4 µs a call — 77× a native in-process
-//! call and 246× an interpreted one (@PLN119 Q4). At that price placement is
-//! *not* policy, because moving a library would change the shape of the code
-//! calling it: callers would have to batch.
+//! call and 246× an interpreted one. At that price placement is *not* policy,
+//! because moving a library would change the shape of the code calling it:
+//! callers would have to batch.
 //!
 //! So each side spins briefly before sleeping, and — the load-bearing half —
 //! publishes a **sleeper count** so the other side pays the `FUTEX_WAKE`
@@ -31,19 +30,15 @@
 //! worker still gives its core back. The naive version is a performance bug,
 //! not a simpler variant of this one.
 //!
-//! # What arc A carries, and what it does not
+//! # What crosses the boundary
 //!
-//! Arc A ships the declaration, the attach handshake, and calls whose arguments
-//! and return are **scalars or text** — the subset [`crate::host::Value`]
-//! already marshals, reused deliberately so the boundary has one vocabulary
-//! rather than two. A signature outside that subset is refused at load time with
-//! a message naming arc B, and the function stays in-process; it never becomes a
-//! call that fails later.
-//!
-//! Structs, vectors and references crossing the boundary need the arena marshal
-//! and the ownership rules (@PLN119 arcs B and C) and are not implemented here.
-//! The handshake already exchanges the store-numbering base those arcs translate
-//! against, so attaching does not have to change when they land.
+//! Scalars and small text cross inline in the wire frame via [`crate::host::Value`],
+//! so the boundary shares one scalar vocabulary with the host call API. Structs,
+//! vectors, and oversized text cross as records in the shared [`arena`] stores
+//! rather than being re-encoded into a second wire format. A signature outside
+//! what [`dispatch`] can route (such as an unpromoted text return or a `View`
+//! compound return) is left unmarked at load time and runs in-process; it never
+//! becomes a call that fails later.
 //!
 //! # Platform
 //!
@@ -57,7 +52,7 @@
 pub use crate::manifest::Placement;
 
 /// The call arena — the shared store a struct or a vector crosses in, rather
-/// than being re-encoded into a second wire vocabulary (@PLN119 arc B).
+/// than being re-encoded into a second wire vocabulary.
 // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
 #[cfg(unix)]
 pub mod arena;

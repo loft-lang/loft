@@ -168,8 +168,8 @@ pub fn scalar_tuple(t: ir::TypeT) -> boolean {
   }
 }
 
-// `@FR-T-Ref-Rep`: a member of a `&(…)` parameter that links the `__tuple<…>` record
-// (`p.0 = p.1`) — a field of that record, written as a record's field is.
+// `@FR-T-Ref-Rep` / `@FR-B-View`: a member of a `&(…)` parameter or borrowed `__tuple<…>` view
+// (`p.0 = p.1`, `p.0 = [9, 9]`) — a field of that record, written as a record's field is.
 pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
   match e.p.nodes[target] {
     STupleGet { e: tpe } => {
@@ -177,10 +177,12 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
         return false;
       }
       v = match e.p.nodes[tpe!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
-      v >= 0 && match el_vars::tp(vars, v) {
-        TyRefVar { inner } => match el_types::base(inner) { TyReference { n } => starts_with(el::def(e, n).name, "__tuple<"), _ => false },
-        _ => false
+      if v < 0 {
+        return false;
       }
+      vt = el_vars::tp(vars, v);
+      inner = match vt { TyRefVar { inner: rv } => rv, _ => vt };
+      match el_types::base(inner) { TyReference { n } => starts_with(el::def(e, n).name, "__tuple<"), _ => false }
     },
     _ => false
   }

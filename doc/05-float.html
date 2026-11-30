@@ -58,8 +58,9 @@
 <h2 id="math-functions">Math Functions</h2>
 <p><code>PI</code> is a built-in constant (approximately 3.14159265358979). Multiplying it by 1000 and rounding gives 3142, which confirms the value is correct.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">round</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span> * <span class="nm">1000.0</span>) == <span class="nm">3142.0</span>, <span class="st">"PI constant"</span>);</code></pre>
-<p><code>pow(base, exponent)</code> raises a number to a power — this is exponentiation. Note: <code>^</code> in Loft is bitwise XOR, NOT exponentiation. Always use pow() for powers. <code>log(value, base)</code> is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4^5 = 1024, and log(1024, 2) = 10 because 2^10 = 1024.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">log</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">4.0</span>, <span class="nm">5</span>), <span class="nm">2</span>) == <span class="nm">10.0</span>, <span class="st">"log base 2 of 4^5"</span>);</code></pre>
+<p><code>base ** exponent</code> and <code>pow(base, exponent)</code> raise a number to a power. Note: <code>^</code> in Loft is bitwise XOR, NOT exponentiation — use <code>**</code> or <code>pow()</code> for powers. <code>log(value, base)</code> is the inverse: log(x, b) answers "b to the what power equals x?" Here: 4.0 <strong> 5.0 = 1024.0, and log(1024, 2) = 10 because 2 </strong> 10 = 1024.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">4.0</span> ** <span class="nm">5.0</span> == <span class="nm">1024.0</span>, <span class="st">"** operator for float powers"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">log</a></span>(<span class="fn-call"><a href="stdlib-math.html">pow</a></span>(<span class="nm">4.0</span>, <span class="nm">5</span>), <span class="nm">2</span>) == <span class="nm">10.0</span>, <span class="st">"log base 2 of 4 ** 5"</span>);</code></pre>
 <p><code>sin</code> and <code>cos</code> work in radians, not degrees. A full circle is 2*PI radians; a half circle (180 degrees) is PI radians. sin(PI) should be exactly zero but computers use approximations for decimal numbers, so you may get something like 0.0000000001 instead. We use ceil() to round it up to 0. cos(PI) is exactly -1, so the whole expression ceil(~0 + -1 * 1000) lands at -1000.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-math.html">ceil</a></span>(<span class="bi"><a href="stdlib-math.html">sin</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span>) + <span class="bi"><a href="stdlib-math.html">cos</a></span>(<span class="en"><a href="stdlib-math.html">PI</a></span>) * <span class="nm">1000</span>) == -<span class="nm">1000.0</span>, <span class="st">"sin and cos"</span>);</code></pre>
 <p><code>abs()</code> returns the absolute value — the distance from zero, always non-negative. Useful any time you care about magnitude but not direction.</p>
@@ -155,11 +156,12 @@ fn main() {
   // 'PI' is a built-in constant (approximately 3.14159265358979).
   // Multiplying it by 1000 and rounding gives 3142, which confirms the value is correct.
   assert(round(PI * 1000.0) == 3142.0, "PI constant");
-  // 'pow(base, exponent)' raises a number to a power — this is exponentiation.
-  // Note: '^' in Loft is bitwise XOR, NOT exponentiation. Always use pow() for powers.
+  // 'base ** exponent' and 'pow(base, exponent)' raise a number to a power.
+  // Note: '^' in Loft is bitwise XOR, NOT exponentiation — use '**' or 'pow()' for powers.
   // 'log(value, base)' is the inverse: log(x, b) answers "b to the what power equals x?"
-  // Here: 4^5 = 1024, and log(1024, 2) = 10 because 2^10 = 1024.
-  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4^5");
+  // Here: 4.0 ** 5.0 = 1024.0, and log(1024, 2) = 10 because 2 ** 10 = 1024.
+  assert(4.0 ** 5.0 == 1024.0, "** operator for float powers");
+  assert(log(pow(4.0, 5), 2) == 10.0, "log base 2 of 4 ** 5");
   // 'sin' and 'cos' work in radians, not degrees.
   // A full circle is 2*PI radians; a half circle (180 degrees) is PI radians.
   // sin(PI) should be exactly zero but computers use approximations for decimal

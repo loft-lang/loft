@@ -163,10 +163,9 @@ pub struct LogConfig {
     pub trace_type_timeline: Option<String>,
 }
 
-/// Plan-22 phase 02d-vii follow-up — central check for the
-/// `LOFT_LOG=locks` mode.  Inlined at every lock/unlock site.
-/// Reads the env var on each call; fast-fail (Err return) when
-/// the variable is unset or doesn't equal "locks".
+/// Central check for the `LOFT_LOG=locks` mode.  Inlined at every lock/unlock
+/// site.  Reads the env var on each call; fast-fail (`Err` return) when the
+/// variable is unset or doesn't equal `"locks"`.
 #[must_use]
 pub fn lock_trace_enabled() -> bool {
     // One cached read: this is asked on EVERY free-protect bracket — every call with a
@@ -408,16 +407,13 @@ impl LogConfig {
         }
     }
 
-    /// Plan-22 02d-vii follow-up — IR-only dump for ONE function.
-    /// `LOFT_LOG=ir:<fn_name>` builds this preset.
+    /// IR-only dump for ONE function (`LOFT_LOG=ir:<fn_name>`).
     ///
-    /// Strips bytecode + execution trace down to just the parsed IR
-    /// tree for the named function.  Used to verify "did the parser
-    /// emit the IR shape I expected?" without the noise of bytecode
-    /// or runtime trace from `LOFT_LOG=full`.  The function name is
-    /// matched as a substring against fn names as parsed; e.g.
-    /// `LOFT_LOG=ir:test` matches `n_test` and any sibling fns
-    /// containing "test".  Use the full `n_<name>` form to disambiguate.
+    /// Emits only the parsed IR tree for the named function without bytecode or
+    /// execution trace output.  The function name is matched as a substring
+    /// against fn names as parsed; e.g. `LOFT_LOG=ir:test` matches `n_test` and
+    /// any sibling fns containing `"test"`.  Pass the full `n_<name>` form to
+    /// disambiguate.
     #[must_use]
     pub fn ir_only(fn_name: &str) -> Self {
         Self {

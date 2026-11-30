@@ -88,7 +88,7 @@ pub CONNECT_TICKS = 600;
 pub DEFAULT_AGE = 0.85;
 
 // Per-cell Y height — monotonic with filled-neighbour count + tiny
-// deterministic jitter.  Per the plan-36 § Visual model spec.
+// deterministic jitter.
 pub HEIGHT_BASE = 0.18;
 pub HEIGHT_PER_NBR = 0.04;
 pub HEIGHT_JITTER = 0.10;
@@ -220,10 +220,10 @@ pub fn age_factor(birth: integer, tick: integer) -> float {
   age as float / GROWTH_TICKS as float
 }
 
-// @PLN6 two-phase growth — CONNECTION phase: 0.0 (just born) → 1.0 over
-// CONNECT_TICKS, used to extend a main from the existing crystal toward the
-// new point.  A missing birth record (caller not driving the animation)
-// renders as fully connected.
+// Two-phase growth — CONNECTION factor: ramps 0.0 (just born) → 1.0 over
+// CONNECT_TICKS to extend a main from the existing crystal toward the new
+// point.  A missing birth record (caller not driving the animation) renders
+// as fully connected.
 pub fn connect_factor(birth: integer, tick: integer) -> float {
   if birth < 0 { return 1.0; }
   conn_age = tick - birth;
@@ -534,7 +534,7 @@ pub fn find_furthest_on_axis(snap: CellSnap, a_ix: integer, d: integer) -> integ
   best_ix
 }
 
-// ── Per-segment palette mosaic (plan-36 § 3.4b) ─────────────────────
+// ── Per-segment palette mosaic ───────────────────────────────────────────
 //
 // Each segment picks a single solid colour from the set
 // {self, 1-away neighbours, 2-away tiles} with dominance
@@ -772,8 +772,8 @@ pub fn crystal_segments_aged(snap: CellSnap, state: CrystalState, tick: integer)
 
 // Full build, chunk-driven, with the chunk/halo dials exposed (the bench
 // sweeps these).  Builds the field once, runs the rule per chunk, concats
-// into one SegMesh.  Segment ORDER is grouped by chunk (vs the legacy
-// placement order) — immaterial to consumers, which key by `cell_ix`.
+// into one SegMesh.  Segments are ordered by chunk — immaterial to
+// consumers, which key by `cell_ix`.
 pub fn crystal_segments_aged_tuned(
   snap: CellSnap,
   state: CrystalState,
@@ -922,9 +922,8 @@ pub fn crystal_incr_full_mesh(c: CrystalIncr) -> SegMesh {
   out
 }
 
-// Legacy float `CrystalMesh` full build — kept as the gridmesh-C1
-// SET-equivalence golden (tests/scripts/130).  Removable once the SegMesh
-// path is battle-tested in the projector.
+// Float `CrystalMesh` reference full build — serves as the set-equivalence
+// golden in `02-gridmesh-equiv.loft` against the chunked `SegMesh` builder.
 pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: integer) -> CrystalMesh {
   mesh = CrystalMesh {
     kinds: [],

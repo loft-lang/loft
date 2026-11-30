@@ -751,7 +751,7 @@ and the library-extraction arc.  The finished rows are in
 ---
 
 
-# Package Registry
+## Package Registry
 
 The package registry has its own document: **[PKG_REGISTRY.md](PKG_REGISTRY.md)**
 — the file-based `registry.json` MVP that backs `loft install <name>` (phases
@@ -761,7 +761,7 @@ R1–R9). For authoring and submitting a library see
 
 ---
 
-# External Library Support
+## External Library Support
 
 The package format, the native binding model, discovery and
 loading, the `loft-ffi` helper crate, store allocation from native code,

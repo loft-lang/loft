@@ -1,8 +1,8 @@
-diff --git b/src/parser/collections.rs a/src/parser/collections.rs
-index b904713df..856308d48 100644
---- b/src/parser/collections.rs
-+++ a/src/parser/collections.rs
-@@ -7242,7 +7242,6 @@ use #count instead"
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 630f1138d6..7260a33871 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -7304,7 +7304,6 @@ use #count instead"
              self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
          };
  
@@ -10,7 +10,7 @@ index b904713df..856308d48 100644
          self.data.vector_def(&mut self.lexer, &out_elem);
  
          let tp = result_type.clone();
-@@ -7425,9 +7424,6 @@ use #count instead"
+@@ -7486,9 +7485,6 @@ use #count instead"
          // different points of the loop — the collect runs only when the predicate passed.
          let (body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
  
@@ -20,24 +20,11 @@ index b904713df..856308d48 100644
          self.data.vector_def(&mut self.lexer, &out_elem);
  
          let tp = result_type.clone();
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 1402b9c29..c5beb1e08 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -17806,8 +17806,6 @@ impl Parser {
-         } else {
-             fn_param_types[0].without_deps()
-         };
--        // @FR-D-iter-19 (loft#2712) — non-vector `reduce` does not yet fold into a non-`text`
--        // heap accumulator (`reduce<T, U>` in `default/01_code.loft` is declared over `vector<T>`).
-         if !matches!(types[0], Type::Vector(_, _))
-             && Self::is_heap_storage(&acc_named)
-             && !matches!(acc_named.base(), Type::Text(_))
-diff --git b/src/parser/definitions.rs a/src/parser/definitions.rs
-index dbe82d416..235a33b25 100644
---- b/src/parser/definitions.rs
-+++ a/src/parser/definitions.rs
-@@ -5553,18 +5553,17 @@ impl Parser {
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 53686796f7..793fd60388 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -5568,18 +5568,17 @@ impl Parser {
              self.own_fact = Some(AliasFact::vector(std::mem::take(&mut self.type_fact)));
          }
          let tp = tp?;
@@ -67,7 +54,7 @@ index dbe82d416..235a33b25 100644
              diagnostic!(
                  self.lexer,
                  Level::Error,
-@@ -5574,28 +5573,7 @@ impl Parser {
+@@ -5589,28 +5588,7 @@ impl Parser {
                   them down as arguments"
              );
          }
@@ -97,11 +84,11 @@ index dbe82d416..235a33b25 100644
      }
  
      #[expect(clippy::too_many_lines, reason = "inherited")]
-diff --git b/src/parser/monomorph.rs a/src/parser/monomorph.rs
-index 1f401c65b..f3bd930de 100644
---- b/src/parser/monomorph.rs
-+++ a/src/parser/monomorph.rs
-@@ -1094,7 +1094,6 @@ impl Parser {
+diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
+index 14819645b0..8d3c25ead8 100644
+--- a/src/parser/monomorph.rs
++++ b/src/parser/monomorph.rs
+@@ -1159,7 +1159,6 @@ impl Parser {
              return None;
          }
          let elem = Self::substitute_all((**elem).clone(), bindings);
@@ -109,11 +96,11 @@ index 1f401c65b..f3bd930de 100644
          let fresh = self.data.vector_def(&mut self.lexer, &elem);
          self.vector_wrapper_known_type(fresh);
          let fresh = Type::Reference(fresh, deps.clone());
-diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
-index 841a56773..e24f3bb5a 100644
---- b/src/parser/vectors.rs
-+++ a/src/parser/vectors.rs
-@@ -4255,16 +4255,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+index 3019e8c970..e6bb9f52aa 100644
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -4287,16 +4287,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
          self.in_loop = in_loop;
          self.vars.finish_loop(loop_nr);
          // Finalise vector element type (same as parse_vector post-loop)
@@ -130,7 +117,7 @@ index 841a56773..e24f3bb5a 100644
          let tp = Type::Vector(Box::new(in_t.clone()), Deps::frame(parent_tp.depend()));
          if self.first_pass {
              return tp;
-@@ -5074,16 +5070,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+@@ -5175,16 +5171,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
              *val = Value::Insert(Vec::new());
              return Type::Unknown(0);
          }

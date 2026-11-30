@@ -210,16 +210,8 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 1.**  The record of the others is in the companion
+**OPEN: 0.**  The record of the closed entries is in the companion
 [iteration-history.md](iteration-history.md).
-
-- **D-iter-19** (loft#2712) — `(I-Reduce)`: over a source that is not a vector, `reduce` <!-- doc-lint: ok -->
-  folds into a scalar or a `text` only; a collection or struct accumulator is refused, naming the loop.  A
-  vector's collection fold is the declaration `reduce<T, U>`, declared over `vector<T>`, and the
-  special form (`Parser::parse_reduce`) still refuses a non-`text` heap accumulator.  **Fix.**  Either the special form folds a
-  heap accumulator (lifting that refusal), or the declaration is reached for
-  any source.  Measured: `s.reduce(init, |a, e| { a + [e.v] })` over a `sorted` is refused
-  (`loft-suite/rules/iteration/D-iter-19/non-vector-reduce-collection-accumulator-refused.loft`).
 
 ## Conformance
 

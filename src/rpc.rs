@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I83 — Dev server (--serve / --rpc)
 
-//! @PLN16 M5d phase 2 — the **`--rpc` debug server**: an NDJSON request/response + event
+//! The **`--rpc` debug server**: an NDJSON request/response + event
 //! stream over the [wire protocol](../../doc/claude/plans/16-debugger/PROTOCOL.md) that
 //! drives the debug engine non-interactively.  One JSON object per line: the client
 //! sends `{ "id", "req", … }` requests, the server replies `{ "id", "ok", … }` and emits
@@ -471,9 +471,9 @@ fn frame_field(session: &ReplSession) -> String {
     }
 }
 
-/// A `stackTrace` body: the legacy single `frame` (the top frame, kept additively for
-/// compatibility) plus a `frames` array — one `{function, line, locals}` per runtime call
-/// frame, innermost first (@PLN63 SF, the multi-frame stack).
+/// A `stackTrace` body: the top-frame `frame` field (kept for single-frame callers)
+/// plus a `frames` array — one `{function, line, locals}` per runtime call frame,
+/// innermost first.
 fn stack_field(session: &ReplSession) -> String {
     let frames: Vec<String> = session
         .paused_stack()
@@ -523,12 +523,11 @@ fn text<'a>(p: &'a Parsed, key: &str) -> Option<&'a str> {
     field(p, key).and_then(as_str)
 }
 fn num(p: &Parsed, key: &str) -> Option<i64> {
-    // @PLN109 — an integer field now arrives as `Parsed::Int` (exact); `as_i64`
-    // also accepts a `Number` (truncated) for backward compatibility.
+    // Integer fields parse as `Parsed::Int` (exact); `as_i64` also accepts integral `Number`s.
     field(p, key).and_then(Parsed::as_i64)
 }
-/// `launch`: load the request's `file`, with the program's own functions compiled when it asks
-/// `"native": true` (`@PLN206 P7`).
+/// `launch`: load the request's `file`, compiling the program's own functions when it passes
+/// `"native": true`.
 fn launch(
     session: &mut ReplSession,
     parsed: &Parsed,

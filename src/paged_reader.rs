@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //
-//! @PLN97 arc G Phase 2 — a read-only, transient PAGED view over a store image.
+//! A read-only, transient PAGED view over a store image.
 //!
 //! A [`Store`](crate::store::Store) reads through one contiguous buffer
 //! (`*(ptr + rec·8 + fld)`). A remote or very large store has no such buffer —
-//! bytes arrive a page at a time. This module is the P0 `b-builtin` result: a
-//! self-contained Rust reader that resolves any `(offset, len)` by fetching
-//! only the pages it touches, so a `find`/range traversal over a 0.5 GB block
-//! pulls a handful of pages, not the whole file. The paged reader is **read
-//! only and transient** — it resolves + copies out; the *result* of a
+//! bytes arrive a page at a time. This module resolves any `(offset, len)` by
+//! fetching only the pages it touches, so a `find`/range traversal over a
+//! 0.5 GB block pulls a handful of pages, not the whole file. The paged reader
+//! is **read only and transient** — it resolves + copies out; the *result* of a
 //! `store_load_*` is a normal heap [`Store`](crate::store::Store).
 //!
-//! Two invariants shape it (see `plans/97-layout-contract/REMOTE_STORE_LOADER.md`):
+//! Two invariants shape it:
 //! - **byte-identical working set** — because a store file IS its serialization
 //!   (`byte = rec·8`, native-endian, per `formal/layout.md`), reading a record
 //!   is copying its bytes; [`PagedReader::u32_at`] etc. mirror the
@@ -23,7 +22,7 @@
 //!
 //! The page provider is swappable: [`LocalFileProvider`] is the deterministic
 //! test harness (it logs every range fetched, making "bytes fetched ≪ file" a
-//! countable assertion); #517 HTTP swaps in at Phase 5 behind the same trait.
+//! countable assertion), and the HTTP provider shares the same trait (#517).
 
 /// Page granularity (bytes) — the unit of a fetch. 64 KiB matches the design's
 /// recommendation for the small-word index traversal.
@@ -142,14 +141,11 @@ impl LocalFileProvider {
             // answer that target can give, so the host filesystem is asked next.
             Err(no_file) => return Self::open_host(path, &no_file),
         };
-        // Reading the METADATA is not reading the format.  A path that opens and is not
-        // a store image — an empty file, a truncated download, a directory, an HTTP 200
-        // serving an error page — used to get all the way past here and fail deep inside
-        // the load, which has only `false` to answer with; the binding then reported no
-        // fault and no error, so an unusable source was indistinguishable from an image
-        // that simply lacks the key (loft#994).  Four bytes settle it, and refusing HERE
-        // is what gives every `refuse_paged` call site the report it already words
-        // correctly.
+        // Reading the METADATA is not reading the format: verify the 4-byte store
+        // signature up front so a path that opens but is not a store image (an empty
+        // file, a truncated download, a directory) fails here and reports through
+        // `refuse_paged` instead of answering `false` inside the load as if the key
+        // were merely absent (loft#994).
         let mut head = [0u8; 4];
         let n = file.read(&mut head)?;
         if !crate::store::Store::has_signature(&head[..n]) {
@@ -290,12 +286,10 @@ impl HttpRangeProvider {
     pub fn open(url: &str) -> Result<Self, String> {
         note_plain_http(url);
         let size = crate::net::fetch_size(url)?;
-        // A size is not a format.  A host answering `200` with its own error page — a
-        // stale CDN path, a bucket's 404 document, a half-finished upload — has a size
-        // like any other source, and binding to it used to succeed and answer `null` for
-        // every key with the channel reporting healthy.  A genuine 404 and a refused
-        // connection were both reported, so this is exactly the "reachable, wrong bytes"
-        // case (loft#994).  One four-byte range read, once per bind.
+        // A size is not a format: verify the 4-byte store signature via one range
+        // read per bind so a host answering `200` with non-store bytes (a stale CDN
+        // path, a bucket's error page, a truncated upload) is refused up front
+        // rather than answering `null` for every key as if healthy (loft#994).
         let head = crate::net::fetch_range(url, 0, 4)?;
         if !crate::store::Store::has_signature(&head) {
             return Err(format!(
@@ -601,12 +595,8 @@ pub struct PagedReader<P: PageProvider> {
     /// separate fact from what the provider FETCHES, and only the first says
     /// whether a span-shaped optimisation has anything to bite on.
     reads: [(u64, u64); 32],
-    /// loft#787 — operations on the page map, which is the other per-READ cost besides
-    /// the allocation `read_into` removed. Every one of them hashes a `u64` key and probes
-    /// a table, and the hot path used to do TWO for a single four-byte read: `ensure_page`
-    /// asked `contains_key`, then the read indexed the map again for the same key. Counted
-    /// rather than reasoned about, because "how many times do we hash" is exactly the kind
-    /// of claim that reads as obvious and measures otherwise (see `page_ops`).
+    /// loft#787 — count of operations on the page map (each hashing a `u64` key
+    /// and probing the table), tracked so tests can verify single-probe reads.
     page_ops: u64,
 }
 
@@ -733,24 +723,13 @@ impl<P: PageProvider> PagedReader<P> {
         self.evict_to_capacity();
     }
 
-    /// Make page `pidx` resident and hand it back — hashing the key **once**.
+    /// Make page `pidx` resident and hand it back — hashing the key **once** in
+    /// uncapped mode via the `entry` API (loft#787).
     ///
-    /// ⚠ **THE READ PATH USED TO HASH THE SAME KEY TWICE.** `ensure_page` asked
-    /// `contains_key(&pidx)`, returned nothing, and the caller then wrote
-    /// `&self.pages[&pidx]` — a second hash and a second probe for the page it
-    /// had just confirmed. Two map operations to read four bytes, on the path
-    /// that runs ~800 000 times per viewport in the consumer of loft#787.
-    ///
-    /// This is the sibling of the allocation that `read_into` removed, and it is
-    /// the same shape of mistake: a cost that is per-READ, invisible in a
-    /// profile that attributes by function, and obvious only once counted. The
-    /// `entry` API answers "is it there, and if not put it there" with one hash,
-    /// which is exactly the question the read path is asking.
-    ///
-    /// The bounded mode keeps the old two-op route deliberately. Its LRU
-    /// bookkeeping needs the membership answer *before* the read in order to
-    /// mark recency, and it is opt-in (`LOFT_PAGE_CACHE_BYTES`), so the caller
-    /// who asked for a memory bound is the only one who pays for maintaining it.
+    /// Bounded mode (`LOFT_PAGE_CACHE_BYTES`) takes a two-probe route deliberately:
+    /// its LRU bookkeeping needs the membership answer *before* the read in order
+    /// to mark recency, so only callers opting into a memory bound pay for
+    /// maintaining it.
     fn page(&mut self, pidx: u64) -> &[u8] {
         if self.capped {
             self.ensure_page(pidx);
@@ -816,51 +795,25 @@ impl<P: PageProvider> PagedReader<P> {
         }
     }
 
-    /// Fetch the pages a read needs in as few provider calls as possible: each
-    /// maximal run of CONSECUTIVE absent pages becomes one request (loft#729).
+    /// loft#782 — fetch every non-resident page these ranges touch in ONE batched
+    /// provider call, coalescing consecutive absent pages into single range
+    /// requests (loft#729).
     ///
-    /// Byte-neutral by construction — the same pages arrive, and one request for
-    /// a run of them carries exactly what N requests would have. What it removes
-    /// is round-trips, which is the cost that does not show up in
-    /// `bytes_fetched` and is the one an HTTP source actually pays. It matters
-    /// now because record bodies are read whole: a 256 KB body is four
-    /// consecutive 64 KiB pages, and it used to ask for them one at a time.
+    /// The caller knows these addresses ahead of the walk: warming them together
+    /// turns N round trips into one, and every later `resolve` over the same bytes
+    /// is a page-table hit. Resident pages are skipped so straddling reads pay
+    /// nothing for already-cached parts.
     ///
-    /// A run is fetched only where pages are ABSENT, so a read straddling
-    /// resident pages still costs nothing for the parts already held.
-    /// loft#782 — fetch every page these ranges touch that is not resident, in ONE batched
-    /// provider call.
+    /// **Cache sizing (loft#785)** — warming more pages than fit the LRU evicts
+    /// pages the walk is about to read, causing re-fetch amplification:
     ///
-    /// The caller knows these addresses ahead of the walk, so the reads only LOOK
-    /// sequential. Warming them together turns N round trips into one, and every later
-    /// `resolve` over the same bytes is a page-table hit.
-    ///
-    /// Adjacent pages coalesce into runs first, so a clustered selection costs one range
-    /// rather than one per page.
-    ///
-    /// **It must not evict what it just fetched — loft#785.** This once claimed it "cannot
-    /// make a load fetch more", and that was false the moment the warmed set did not fit
-    /// the cache: the pages land at the LRU back, push out the pages the walk is about to
-    /// read, and the walk fetches them a second time. That is strictly worse than no
-    /// prefetch at all — plain demand paging at least has locality on its side, which is
-    /// why the binary BEFORE batching did not amplify on the same 64-page cache. Measured
-    /// on 162 scattered keys over an 87 MB store: 88.6 MB fetched for a 19.9 MB working
-    /// set, 3.6× amplification, gone the moment the set fits.
-    ///
-    /// So the cache is sized to the WORK, two ways:
-    ///
-    /// - **Uncapped** (the default): grow to hold what is warmed. The bound is the working
-    ///   set the caller asked for, which it is already materialising a local copy of — you
-    ///   cannot load 162 map cells while holding fewer bytes than those cells occupy.
-    /// - **Capped** (a caller named a size): warm only what fits, and let the rest demand
-    ///   page. The bound is honoured, and the prefetch stops paying for pages it is about to
-    ///   drop — the same 162 keys under an explicit 4 MB cap went 88.6 MB → 58.3 MB. Some
-    ///   re-fetching remains, and must: a working set larger than the cache you asked for
-    ///   cannot be held, and that is the cost of naming the bound.
+    /// - **Uncapped** (the default): grow to hold what is warmed, bounded by the
+    ///   working set the caller is materialising.
+    /// - **Capped** (explicit cache bound): warm only what fits and let the
+    ///   remainder demand-page so prefetched pages are not immediately evicted.
     pub fn warm(&mut self, ranges: &[(u64, usize)]) {
-        // loft#787 — a transport that cannot batch gains nothing here and pays for
-        // the whole computation. Demand paging then fetches exactly the same pages,
-        // which is what it did before batching existed.
+        // loft#787 — a transport that cannot batch gains nothing here; let
+        // demand paging fetch the pages on access instead.
         if !self.provider.batches() {
             return;
         }

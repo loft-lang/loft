@@ -35,10 +35,10 @@ pub enum Parsed {
     Null,
     Bool(bool),
     Number(f64),
-    /// @PLN109 — an integer-shaped JSON number (no `.`, no exponent) that fits
-    /// `i64`.  Preserves the exact integer through deserialize (fixes @PLN102 H5:
-    /// values > 2⁵³ used to round through `f64`).  A number with a fraction or
-    /// exponent, or one that overflows `i64`, stays [`Number`](Self::Number).
+    /// An integer-shaped JSON number (no `.`, no exponent) that fits `i64`,
+    /// preserving exact 64-bit integers beyond `f64`'s 2⁵³ precision limit
+    /// through deserialize.  A number with a fraction or exponent, or one that
+    /// overflows `i64`, stays [`Number`](Self::Number).
     Int(i64),
     Str(String),
     Ident(String),
@@ -89,9 +89,8 @@ impl Parsed {
 ///   strings, no extensions.  This is what `json_parse(text)`
 ///   uses and is the public surface for user-supplied JSON.
 /// * `Lenient` — accepts the same grammar as `Strict` *plus*
-///   loft's bare-identifier object keys (`{val: 7}`) that the
-///   legacy `vector<T>.parse(text)` path has supported since
-///   day one.  This keeps loft-authored data literals compiling
+///   loft's bare-identifier object keys (`{val: 7}`) supported by
+///   `vector<T>.parse(text)`, so loft-authored data literals compile
 ///   through the unified parser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dialect {
@@ -1012,10 +1011,9 @@ mod offset_tests {
 
     // ⚠⚠ THE PERFORMANCE GUARD, and it guards a CLASS rather than a number.
     //
-    // `byte()` used to walk from the line start on every call.  On a single-line document
-    // — what a serialiser emits by default, ours included — the char column IS the offset,
-    // so that is O(n) per token and O(n²) over the parse: the 1 MB single-line stdlib
-    // snapshot took **124 s**, about 8 KB/s.  It is now ~120 ms.
+    // `byte()` tracks the current byte offset incrementally rather than rescanning from
+    // the start of the line on every token, keeping single-line JSON parsing O(n) rather
+    // than O(n²).
     //
     // The bound is deliberately loose (10 s for ~1 MB).  It is not a benchmark and must not
     // flake on a loaded machine; it only has to separate "linear" from "quadratic", and the
@@ -1305,9 +1303,8 @@ mod tests {
         assert_eq!(s, "\u{fffd}A");
     }
 
-    /// P285 — a single leading UTF-8 BOM (`EF BB BF`) is ignored at parse
-    /// entry (RFC 8259 permits this).  A BOM-prefixed document used to fail
-    /// to parse.
+    /// A single leading UTF-8 BOM (`EF BB BF`) is ignored at parse entry
+    /// (RFC 8259 §8.1).
     #[test]
     fn p285_leading_bom_skipped() {
         let bom = "\u{feff}";
@@ -1579,8 +1576,7 @@ mod tests {
 
     #[test]
     fn parse_with_lenient_mixed_example_from_data_structures_test() {
-        // This input comes from tests/data_structures.rs::record —
-        // the legacy parser's canonical round-trip shape.
+        // Canonical round-trip record literal from `tests/data_structures.rs::record`.
         let input = r#"{ name: "Hello World!", category: Hourly, size: 12345, percentage: 0.15 }"#;
         let Parsed::Object(fields) = parse_with(input, Dialect::Lenient).unwrap() else {
             panic!("expected object");

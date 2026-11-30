@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLAN50 phase 0a — minimum-viable echo server for protocol probing.
+// Echo and sight-cutoff server for protocol probing.
 //
 // Receives INPUT frames from synthetic clients (carrying each client's
 // position directly; no physics in the probe — see § Protocol below).
@@ -9,13 +9,9 @@
 // frames for OTHER planes within `SIGHT_RANGE`.  When a peer crosses
 // out of sight, sends a one-shot EXIT.
 //
-// MVP scope: sight-range cutoff + EXIT signaling.  Rate-LOD bands and
-// projector unfiltered-broadcast are deferred to v2 of the probe.
-//
-// Wire format (text, per @PLN6 framing convention "msg_id:payload"):
+// Wire format (`msg_id:payload` text frames):
 //   client → server   1:cid,x,y,z         INPUT (probe carries position)
-//   client → server   4:t0                ECHO request (@PLN18 00c stamp chain;
-//                                         t0 = client clock µs)
+//   client → server   4:t0                ECHO request (t0 = client clock µs)
 //   server → client   5:t0,t1,t5          ECHO reply, sent AT THE NEXT TICK so it
 //                                         rides the same tick-wait as game data
 //                                         (t1 = server clock at drain, t5 = at send)
@@ -42,10 +38,9 @@ struct Plane {
   seq: integer,   // pose-frame sequence number for this plane
 }
 
-// Per-recipient visibility ledger: for each (recipient, peer) pair, was
-// the peer in range last tick?  Used to fire EXIT exactly once on the
-// transition out, and to fire fade-in implicitly on the transition in
-// (the first POSE-frame is the trigger).
+// Per-recipient visibility ledger: records whether each (recipient, peer)
+// pair was in range on the preceding tick so EXIT fires once on the
+// transition out and fade-in triggers on the first POSE frame in.
 //
 // For ≤30 clients × ≤30 peers, the inner vector linear-scan is
 // fine — the probe isn't measuring iteration cost.

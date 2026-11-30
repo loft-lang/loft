@@ -87,8 +87,9 @@ milestones below were the plan before that switch; the two numbered ones have sh
 <li><strong>Error recovery</strong> — the parser continues after a token-level failure and reports multiple errors in a single pass — <strong>shipped</strong> (a two-error program reports both in one pass).</li>
 <li><strong>REPL</strong> — running <code>loft</code> with no arguments starts an interactive session; definitions persist across lines — <strong>shipped</strong> (bare <code>loft</code> starts one and restores the last session).</li>
 <li><strong>Developer warnings</strong> — Clippy-inspired lints for common mistakes — <strong>shipped</strong> (a two-tier warning/advice set with <code>--explain</code> fix lines).</li>
-<li><strong>AOT library compilation</strong> — automatically compile libraries to native shared libs for faster startup — <strong>shipped</strong> (a <code>use</code>d library builds its own native library when a Rust toolchain is present).</li>
+<li><strong>AOT library compilation</strong> — automatically compile libraries to native shared libs for faster startup — <strong>shipped</strong>: a <code>use</code>d library builds its own native library when a C compiler is present (shipped as hosted C units).</li>
 <li><strong>Stdlib hygiene</strong> — a <code>std::</code> prefix for shadowed builtins; library enums in <code>match</code> arms without qualification — <strong>shipped</strong>.</li>
+<li><strong>Place returns, interface defaults, and parallel context</strong> — <code>-&gt; &amp;T</code> place-returning functions, default <code>fn</code> bodies on <code>interface</code> declarations, and read-only struct/collection context arguments in <code>par(...)</code> — <strong>shipped</strong> (2026.12).</li>
 </ul>
 
 <h3 id="const-store">Compilation cache</h3>
@@ -105,7 +106,7 @@ milestones below were the plan before that switch; the two numbered ones have sh
 <h3 id="packaging">Packaging and FFI</h3>
 <ul>
 <li><strong>Lock file</strong> (<code>loft.lock</code>) for reproducible builds — <strong>shipped</strong> (<code>loft install</code> writes it).</li>
-<li><strong>Generic FFI marshaller</strong> — zero-boilerplate native functions from a <code>#native</code> signature; generic <code>cdylib</code> loader scans exports into a hash map — <strong>shipped</strong> (<code>loft generate</code> writes the stubs).</li>
+<li><strong>Direct C bindings</strong> — C functions bound directly from loft via <code>#c</code> declarations and a <code>[c] shim</code> entry in <code>loft.toml</code>, compiled into the package's native unit — <strong>shipped</strong> (scaffolded by <code>loft new --native</code>).</li>
 </ul>
 
 <!-- ── 1.0.0 ────────────────────────────────────────────────────────────── -->
@@ -143,7 +144,7 @@ milestones below were the plan before that switch; the two numbered ones have sh
 <!-- ── Backlog ──────────────────────────────────────────────────────────── -->
 
 <h2 id="backlog">1.1 and beyond</h2>
-<p>Post-1.0 items include route decorators (<code>@get</code> / <code>@post</code> / <code>@ws</code>), iterator protocol (<code>for msg in ws</code>), interface factory methods, lazy work-variable initialisation, stack raw-pointer cache, and additional native codegen optimisations. Browser-side <code>par()</code> on Web Workers (<code>loft --html --threads</code>) and the <code>spatial&lt;T&gt;</code> collection have already shipped.</p>
+<p>Post-1.0 items include route decorators (<code>@get</code> / <code>@post</code> / <code>@ws</code>), interface factory methods, lazy work-variable initialisation, stack raw-pointer cache, and additional native codegen optimisations. Browser-side <code>par()</code> on Web Workers (<code>loft --html</code>, enabled automatically when <code>par</code> is used; <code>--threads</code> / <code>--no-threads</code> override), custom iterators, and the <code>spatial&lt;T&gt;</code> collection have already shipped.</p>
 
 <!-- ── Following ────────────────────────────────────────────────────────── -->
 

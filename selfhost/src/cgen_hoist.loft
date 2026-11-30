@@ -877,7 +877,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    return E { code: "{h}.len", kind: K_INT };
+    return E { code: "((loft_int) {h}.len)", kind: K_INT };
   }
   if (name == "OpGetInt" || name == "OpGetFloat") && count == 2 {
     el = elem_of(x, args[0]);

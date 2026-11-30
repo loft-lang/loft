@@ -329,7 +329,9 @@
       },
       random_get(p, l) {
         const b = new Uint8Array(l);
-        crypto.getRandomValues(b);
+        for (let i = 0; i < l; i += 65536) {
+          crypto.getRandomValues(b.subarray(i, Math.min(i + 65536, l)));
+        }
         bytes(p, l).set(b);
         return 0;
       },

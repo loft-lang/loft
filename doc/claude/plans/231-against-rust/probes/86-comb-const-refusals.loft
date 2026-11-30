@@ -1,0 +1,64 @@
+// @PLN231 probe — REFUSED (Pass 4, W0d)
+// W0d Probe 86 — `const` view, `@FR-L-Escape` (`#318`), and nullable-source refusals across non-vector `map`/`filter`/`reduce`
+// @EXPECT_ERROR: Cannot modify const parameter 'e'
+// @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `map`'s callback
+// @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `filter`'s callback
+// @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `reduce`'s callback
+// @EXPECT_ERROR: collection of a struct type that holds a capturing closure is not supported
+// @EXPECT_ERROR: cannot call `.map` on sorted<E[k]>? because it is NULLABLE
+struct E {
+  k: text,
+  v: integer
+}
+
+struct Db {
+  by_sorted: sorted<E[k]>,
+  by_hash: hash<E[k]>
+}
+
+struct BadHolder {
+  f: fn(integer) -> integer
+}
+
+fn view_sorted(self: const Db) -> const &sorted<E[k]> { self.by_sorted }
+fn view_hash(self: const Db) -> const &hash<E[k]> { self.by_hash }
+
+fn mut_elem(e: E) -> integer {
+  e.v = 99;
+  e.v
+}
+
+fn mut_pred(e: E) -> boolean {
+  e.v = 99;
+  true
+}
+
+fn mut_fold(acc: integer, e: E) -> integer {
+  e.v = 99;
+  acc + e.v
+}
+
+fn test_const_view_inline_lambda(db: const Db) {
+  _ = db.view_sorted().map(|e| {
+    e.v = 99;
+    e.v
+  });
+}
+
+fn test_const_view_named_fn(db: const Db) {
+  _ = db.view_sorted().map(mut_elem);
+  _ = db.view_hash().filter(mut_pred);
+  _ = db.view_sorted().reduce(0, mut_fold);
+}
+
+fn test_closure_carrying_map(s: const sorted<E[k]>) {
+  k = 10;
+  _ = s.map(|e| {
+    bias = e.v + k;
+    BadHolder { f: fn(x: integer) -> integer { x + bias } }
+  });
+}
+
+fn test_nullable_sorted(s: sorted<E[k]>?) {
+  _ = s.map(fn(e: const E) -> integer { e.v });
+}

@@ -713,6 +713,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
     e.b.data.definitions[d].variables = f;
   }
+  code = el_ex_base::reconcile_monomorph_call_abis(e, f, code);
   e.b.data.definitions[d].code = [code];
   if !join_bind && (textual || record) {
     derive_monomorph_deps(e, d, g);
@@ -4341,6 +4342,9 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
+    if !(el_ir::unspan(x.code) is NdVar) {
+      el_vars::create_unique(vars, "ncr", b);
+    }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
   }
   code = if record || senum { nullable_getter(e, x.code) } else if vec || txt { x.code } else { nullable_arith(e, x.code, true) };

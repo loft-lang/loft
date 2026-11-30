@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN18 phase 01 — probe_server.loft's meaning on the engine-host kernel.
-// Same wire protocol + port as the original (tools/audience-demo-50/
-// probe_server.loft), so the unchanged probe.loft client drives both; the
-// 00(c) stamp chain (4:t0 → 5:t0,t1,t5) measures the kernel against the
-// lib/server baseline.  The acceptance: the server-hold residual above the
-// half-tick wait (the interp-harness pump/drain term, ~40 ms at baseline)
-// must collapse — the kernel pump is the Rust peek loop.
+// `probe_server.loft` protocol running on the engine-host kernel (`lib/engine_host`).
+// Exposes the same wire protocol and port as `probe_server.loft` so `probe.loft`
+// drives both unchanged; the `4:t0` → `5:t0,t1,t5` echo timestamps measure
+// server-hold latency on the Rust kernel peek loop against the `lib/server` loop.
 //
 // Run:
 //   ./target/release/loft --interpret --no-warnings --lib lib \

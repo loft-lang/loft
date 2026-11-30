@@ -262,7 +262,7 @@ pub fn fast_lane_keyed(msg_id: integer) {
 }
 
 pub fn slow_lane(msg_id: integer) {
-  // Reserved: the bulk machinery is phase 05c; normal delivery until then.
+  // Reserved for bulk-lane delivery; currently routes over normal delivery.
 }
 
 // Drain the inbound conflation slots: each call loads the NEWEST unread state
@@ -290,7 +290,7 @@ pub fn sync_payload() -> text {
 
 // ── The turn surface: one call per FRAME, shaped for a boundary ────────────
 //
-// @PLN119 arc F.  `run` below is the closure form, and closures do not cross a
+// `run` below is the closure form, and closures do not cross a
 // process boundary — so a library that can only be driven that way can only be
 // driven in-process.  These functions are the same loop turned inside out: the
 // caller owns the `while`, and one call hands back everything a frame needs.

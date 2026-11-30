@@ -30,3 +30,7 @@ Audited at `70f4cdc` (`jurjen/loft-perf-handoff`, packages `loft_planet` and `lo
 ## 4 — `reinvented`
 
 - Retire local `clamp` workarounds (`loft_planet/src/stats.loft:85`, `w0_interior_wetting.loft:63`) in favor of stdlib `clamp`.
+
+## Outcome
+
+- Delivered branch `loft-2026-12-upgrade` and opened <https://github.com/hstellingwerff-jpg/Moros-Economy-Development/pull/16> for separate maintainer approval (migrating `--native-release` → `--ship`, updating `graphics >= 0.14.5` / `imaging >= 0.5.6`, enabling native PNG rendering `#907`, unwinding closed `#1393`/`#1194`/`#1184`/`#940` workarounds, and verifying `loft_planet`, `loft_eval`, and `probes/loft_bugs`).

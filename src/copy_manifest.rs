@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I75 — Diagnostics collector
 
-//! @PLN130 — the compile-time manifest of every deep copy the EMITTERS write.
+//! Compile-time manifest of every deep copy the EMITTERS write.
 //!
 //! The copy diagnostic classifies copies it finds in the **IR**, during `scopes::check`.
 //! Both code generators invent more copies *after* that — a whole-record bind `b = a` and a
 //! call-return bind are minted at emission time and appear in no IR the analysis ever walks
 //! — so they reach no diagnostic even in principle. Measured: with every copy flag on, a
 //! program that provably deep-copies reports `none — every structure copy is a move, a
-//! literal, or already borrowed` (loft#774, @PLN130 probes 10 and 11).
+//! literal, or already borrowed` (loft#774).
 //!
 //! This module closes that by recording what was actually EMITTED, so the guard can prove
 //! the diagnostic covers it. The manifest is written where the copy is written, which is the
@@ -99,15 +99,15 @@ struct ViewNote {
     line: u32,
 }
 
-/// `@PLN226` — the copy manifest of ONE compilation, kept in its `Data` (`Data::copies`) rather
-/// than in thread-locals that outlived it: the copies emitted, the views copied or written back,
-/// the binds the parser erased or the elision deleted, the census's move verdicts.
+/// The copy manifest of ONE compilation, kept in its `Data` (`Data::copies`) rather
+/// than in thread-locals: the copies emitted, the views copied or written back,
+/// the binds the parser erased or the elision deleted, and the census's move verdicts.
 #[derive(Default)]
 pub(crate) struct Manifest {
     /// Emitted-copy sites for the current compilation. A `Vec` (not a set): two emitters
     /// legitimately write two copies for one binding, and collapsing them would hide one.
     sites: Vec<CopySite>,
-    /// @PLN130 F2/F4/F8 — bindings whose alias was taken away because the container they view
+    /// Bindings whose alias was taken away because the container they view
     /// changed under them. Recorded by `scopes`, handed to the author's diagnostics by
     /// [`drain_materialised_views`].
     ///
@@ -119,14 +119,14 @@ pub(crate) struct Manifest {
     /// author's diagnostics by [`drain_materialised_views`].
     written_back: Vec<WriteBackNote>,
     /// `x = x` statements the parser erased (#330), by function, variable and line: no IR is left
-    /// for the census to find, and the copy-lease rules judge the line all the same (@PLN163).
+    /// for the census to find, and the copy-lease rules judge the line all the same.
     self_binds: std::collections::BTreeSet<(u32, u16, u32)>,
     /// Whole-value binds `var = src` that the borrow elision deleted before the census ran
     /// (`scopes::elide_borrows`), by function: `(function, destination, source)`.  The elision is
     /// `(H-Elide)`'s optimisation, and `(H-Copy-Refuse)` reads a copy off the line that WRITES it —
     /// so a copy the compiler later decides it can skip is judged all the same.
     elided_copies: std::collections::BTreeSet<(u32, u16, u16)>,
-    /// @PLN163 P2b — the copies the copy census gave an `(H-Move)` verdict, by
+    /// Copies the copy census gave an `(H-Move)` verdict, by
     /// `(function, destination variable)`.  Filled before code generation and never drained by
     /// [`report`], so the interpreter's and the native generator's manifests are both checked
     /// against it.
@@ -155,7 +155,7 @@ fn note(data: &crate::data::Data, row: (String, String, String), file: &str, lin
 /// Note that `var`'s element view was materialised because `container` is reshaped.
 ///
 /// The author asked for an alias and is getting a copy, so this is not an internal detail —
-/// a write through `var` no longer reaches the container. Reported unconditionally: a silent
+/// writes through `var` target the copy rather than the container. Reported unconditionally: a silent
 /// copy is the one thing the model does not allow.
 pub fn note_materialised_view(
     data: &crate::data::Data,
@@ -177,7 +177,7 @@ pub fn note_materialised_view(
     );
 }
 
-/// Append the CALLEE a disturbance travelled through to a row's first field (@PLN164 C3).
+/// Append the CALLEE a disturbance travelled through to a row's first field.
 ///
 /// Encoded into the row rather than carried as a fourth column because the three sentences
 /// already discriminate on suffixes of that field, so one reader peels all of it — and the
@@ -199,7 +199,7 @@ fn peel_via(var: &str) -> (&str, String) {
 }
 
 /// Note that `var` was copied out of keyed collection `coll` because a write to its KEY field
-/// `field` would otherwise leave the element unreachable (@PLN130 F4).
+/// `field` would otherwise leave the element unreachable.
 ///
 /// Separate message from [`note_materialised_view`]: the cause is different (a key write, not
 /// a removal) and so is the way out — re-insert with `coll[key] = value` rather than
@@ -225,7 +225,7 @@ pub fn note_rekeyed_view(
 }
 
 /// Note that `var` was copied out of `owner` because `owner` is REASSIGNED while `var` is
-/// live (@PLN130 F8).
+/// live.
 ///
 /// Separate message from [`note_materialised_view`] because the cause is a different one and
 /// so is the remedy: nothing about the container's shape changed — the NAME stopped meaning
@@ -366,7 +366,7 @@ pub fn note_written_back_view(
 ///
 /// Through `Diagnostics` like every other lint, so it is rendered, cached for a warm start
 /// and addressed (`reaches_author`) as they are: a dependency's copied views are its own
-/// author's to read, not its consumer's (loft#2364).  Not a gate — constraint 2 of @PLN130:
+/// author's to read, not its consumer's (loft#2364).  Not a gate:
 /// where rustc errors on a use-after-move, loft copies and says so.  The copy keeps the
 /// program correct; this is what keeps it honest.
 pub fn drain_materialised_views(
@@ -603,14 +603,11 @@ pub fn clear(data: &crate::data::Data) {
 /// Forget EVERYTHING this module holds: a new compilation is about a new program.  Called by
 /// `Parser::new`.
 ///
-/// Every record here is keyed by definition and variable NUMBER, so one kept across
-/// compilations in one process names another program's function: the corpus runner, the LSP
-/// and `loft test` compile many programs in one thread.  [`clear`] was documented as the reset
-/// "between compilations" but is the between-GENERATORS one, and nothing reset between
-/// programs, so the elided copies and self-binds the lease refusal judges accumulated across
-/// every program a process compiled: a program was refused for a copy another program wrote
-/// (`lease_refuse::a_compilation_is_judged_on_its_own_lease_records`) — the same defect as
-/// `non_sentinel`'s uncleared memo (2026-09-25).
+/// Every record here is keyed by definition and variable NUMBER, so keeping records across
+/// compilations in one process (the corpus runner, the LSP, `loft test`) would attribute them
+/// to another program's functions (`lease_refuse::a_compilation_is_judged_on_its_own_lease_records`).
+/// [`clear`] resets between generators within one compilation; [`begin_compilation`] resets all
+/// state between programs.
 pub fn begin_compilation(data: &crate::data::Data) {
     clear(data);
     data.copies.with(|copies: &mut Manifest| {
@@ -704,7 +701,7 @@ pub fn clear_lease(data: &crate::data::Data) {
 }
 
 /// The emitted copies of a droppable that the copy census gave no lease verdict — the
-/// completeness half of the refusal (@PLN163 P2b, `(H-Copy-Refuse)`): a copy a generator mints
+/// completeness half of the refusal (`(H-Copy-Refuse)`): a copy a generator mints
 /// that no verdict covers is a copy the refusal would let through.
 ///
 /// A copy is covered when the census judged the same destination in the same function.  A bind
@@ -713,8 +710,8 @@ pub fn clear_lease(data: &crate::data::Data) {
 ///
 /// A [`Origin::ParserMaterialise`] record is written while the IR is BUILT, and the scope pass
 /// may rewrite its destination afterwards — a return's work variable merged into the return
-/// buffer.  A record whose destination no longer occurs in the function's body names no copy that
-/// is emitted, so it is not counted; the copy that is emitted is judged where it now writes.
+/// buffer.  A record whose destination is absent from the settled function body names no emitted
+/// copy and is skipped; the emitted copy is judged at its rewritten destination.
 #[must_use]
 pub fn lease_uncovered(data: &crate::data::Data) -> (usize, Vec<CopySite>) {
     let mut total = 0;

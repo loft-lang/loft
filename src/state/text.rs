@@ -261,35 +261,19 @@ impl State {
         self.put_stack(new_value);
     }
 
-    /// Append `src` to `dst` where `src` may be BORROWED FROM `dst` itself.
-    ///
-    /// loft#1062 — `s = s + s` and `s += s` hand the append a [`Str`](crate::keys::Str)
-    /// over the destination's own bytes.  `String::push_str` reserves first and copies
-    /// second, so the moment the reserve has to MOVE the allocation, the copy reads the
-    /// block it just freed: SIGSEGV on `--interpret` from 128 KiB up, where `--native`
-    /// answers.  Below that there is spare capacity, nothing moves, and the same program
-    /// is fine — which is why it took a size to show at all.
-    ///
-    /// The borrow checker cannot see it: `Str` carries a raw pointer, so `&mut String`
-    /// and a `&str` into it coexist happily at compile time.  The overlap test is one
-    /// address compare on the append path; the copy happens only when the two really are
-    /// one buffer.
     /// Materialise the append SOURCE when it lies inside the destination's allocation, and
-    /// answer `None` when it does not.
+    /// answer `None` when it does not (loft#1062, loft#1216).
     ///
-    /// `s = s + s` reaches the interpreter as `OpAppendText(s, s)`: the source `Str` and the
-    /// destination slot name ONE buffer, and growing the destination frees the bytes the
-    /// source still points at.  Copying is the cure, but WHEN it happens is the rule — the
-    /// copy has to be taken while the only live handle on those bytes is the shared one.
-    /// Taking `&mut String` to the destination first and copying through it hands the same
-    /// bytes to a `&mut` and a `&str` at once, which is exactly what `&mut` promises cannot
-    /// happen; a release build is entitled to act on the promise, and does (loft#1216 —
-    /// 30/30 SIGSEGV in `--release` against loft#1062's own fixture, clean in `--debug`, and
-    /// clean again the moment an added `eprintln` moved the allocations).
+    /// `s = s + s` and `s += s` reach the interpreter as `OpAppendText(s, s)`: the source
+    /// [`Str`](crate::keys::Str) and the destination slot name ONE buffer, and growing the
+    /// destination frees the bytes the source still points at.  Because `Str` carries a raw
+    /// pointer, the borrow checker cannot reject the overlap, and taking `&mut String` to
+    /// the destination while a `&str` aliases its bytes is immediate UB in release builds.
     ///
-    /// So the caller asks with the destination's raw address and capacity, taken and dropped
-    /// before this runs, and only re-borrows once the answer is owned.  Sized on CAPACITY, not
-    /// length: the source can point into the destination's spare tail.
+    /// Callers pass the destination's raw address and capacity from a short borrow that has
+    /// already ended, then re-borrow `&mut String` only after any overlapping source has
+    /// been copied out.  Sized on CAPACITY rather than length because the source slice can
+    /// point into the destination's spare tail.
     fn aliased_source(dst_at: usize, dst_cap: usize, src: &str) -> Option<String> {
         let src_at = src.as_ptr() as usize;
         (src_at >= dst_at && src_at < dst_at + dst_cap).then(|| src.to_owned())
@@ -307,9 +291,9 @@ impl State {
         let off = pos - size_ptr() as u16;
         // The destination's address and capacity, taken through a borrow that ENDS here — see
         // `aliased_source` for why the copy must not be taken through a live `&mut`.
-        // @PLN25 slice (c): a null `text?` accumulator IGNORES the append, so `s += x` on a
-        // null `s` stays null (`@FR-E-NullArg`).  DN1-gated so gate-OFF (the legacy nullable
-        // model, where a plain text can still be null) keeps its append behaviour.
+        // A null `text?` accumulator ignores the append, so `s += x` on a null `s` stays
+        // null (`@FR-E-NullArg`); gated on `pln25_dn1_enabled` so gate-off keeps its
+        // plain-text append behaviour.
         let (dst_at, dst_cap, is_null) = {
             let d = self.string_mut(off);
             (
@@ -489,8 +473,7 @@ impl State {
         let pos = self.code::<u16>();
         let c = self.get_stack::<char>();
         if c as u32 != 0 {
-            // @PLAN53 cluster 2 / S4: the char pop occupies a stepped span
-            // (4 off, 8 aligned) — N = bytes the op's get_stack popped.
+            // The char pop occupies a stepped span (4 unaligned, 8 aligned).
             let off = pos - self.stack_step(4) as u16;
             self.string_ref_mut(off).push(c);
         }
@@ -506,7 +489,7 @@ impl State {
     pub fn append_character(&mut self) {
         let pos = self.code::<u16>();
         let c = self.get_stack::<char>();
-        // @PLAN53 cluster 2 / S4: stepped char-pop span (4 off, 8 aligned).
+        // Stepped char-pop span (4 unaligned, 8 aligned).
         let n = self.stack_step(4) as u16;
         // A null character renders as NOTHING — `@FR-F-Render` states that exception for
         // every position, and states why: iterating text past its end must append no
@@ -664,16 +647,10 @@ impl State {
     */
     pub fn free_text(&mut self) {
         let pos = self.code::<u16>();
-        // @PLAN53 cluster 5: deallocate the String's heap buffer.  `clear()` sets
-        // len=0 so the following `shrink_to(0)` drops capacity to 0 and frees the
-        // buffer.  Previously `clear()` ran ONLY under debug-assertions, so in
-        // release — and under Miri, where the lib disables debug-assertions — a
-        // non-empty String reached `shrink_to(0)`, which shrinks capacity only down
-        // to `len` (never below), leaving the buffer allocated and LEAKED (the store
-        // holds the String as raw bytes and never runs its Drop; `free_text` is the
-        // sole deallocation point).  Miri's leak checker caught it (cluster 5).
-        // (The old debug-only `for _ in 0..s.len()` poison loop was dead code — it
-        // ran after `clear()`, so `s.len()` was already 0 and it never executed.)
+        // Deallocate the `String`'s heap buffer.  `clear()` sets `len = 0` so the
+        // following `shrink_to(0)` drops capacity to 0 and frees the allocation
+        // (`shrink_to` never shrinks below `len`, and the store holds the `String` as raw
+        // bytes without running `Drop`, making `free_text` the sole deallocation point).
         let tl_fn = text_tl_on().then(|| self.call_stack.last().map(|f| f.d_nr));
         let s = self.string_mut(pos);
         if let Some(fn_nr) = tl_fn {
@@ -713,12 +690,9 @@ impl State {
             .addr_mut::<String>(r.rec, r.pos)
     }
 
-    /// Plan-04 Phase 2h: positional variant of the removed `text()`.  Writes a
-    /// fresh empty `String` at the frame slot reached by
-    /// `self.stack_pos - pos` (matches the addressing convention of
-    /// `clear_text`, `append_text`, and the other `_text` ops).
-    /// Does NOT advance `stack_pos` — the frame is assumed to be
-    /// already reserved.
+    /// Write a fresh empty `String` at the frame slot reached by `self.stack_pos - pos`
+    /// (matching the addressing convention of `clear_text`, `append_text`, and the other
+    /// `_text` ops).  Does NOT advance `stack_pos` — the frame is already reserved.
     ///
     /// `pos` is read from the bytecode stream as a `const u16`.
     pub fn init_text(&mut self) {
@@ -890,8 +864,8 @@ impl State {
         let precision = self.get_stack::<i64>();
         let width = self.get_stack::<i64>();
         let val = self.get_stack::<f32>();
-        // @PLAN53 cluster 2 / S4: N = stepped span of the popped i64+i64+f32
-        // (20 off; 24 aligned — the f32 rounds 4->8).
+        // Stepped span of the popped `i64 + i64 + f32` (20 unaligned; 24 aligned, where
+        // `f32` rounds up from 4 to 8).
         let n = (self.stack_step(8) + self.stack_step(8) + self.stack_step(4)) as u16;
         let tl_fn = text_tl_on().then(|| self.call_stack.last().map(|f| f.d_nr));
         let s = self.string_mut(pos - n);
@@ -908,7 +882,7 @@ impl State {
         let precision = self.get_stack::<i64>();
         let width = self.get_stack::<i64>();
         let val = self.get_stack::<f32>();
-        // @PLAN53 cluster 2 / S4: stepped span of popped i64+i64+f32 (20/24).
+        // Stepped span of the popped `i64 + i64 + f32` (20 unaligned, 24 aligned).
         let n = (self.stack_step(8) + self.stack_step(8) + self.stack_step(4)) as u16;
         let tl_fn = text_tl_on().then(|| self.call_stack.last().map(|f| f.d_nr));
         let s = self.string_ref_mut(pos - n);

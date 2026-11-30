@@ -1,7 +1,8 @@
+#package
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/args.rs` `scan_args` transcribed: a call's arguments, each scanned, and
+// `src/scopes/args.rs` `scan_args` transcribed: a call's arguments, each scanned, and
 // the preamble a lifted argument leaves before the call — the lifts of an inline record or
 // collection a call answers (`scope_inline_returns`), the hoisted preambles, `@FR-E-Left`'s
 // operand order, the text copy of a by-value operand a later operand writes, the borrow sources
@@ -22,6 +23,7 @@ use scope_move_elide;
 use opt_names;
 use scope_handoff;
 use scope_backings;
+use ir_fill_loop;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -116,55 +118,246 @@ pub fn arm_tails_need_binding(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node,
       k = len(items);
       k > 0 && arm_tails_need_binding(s, b, items[k - 1]!, bound, f)
     },
-    NdCallRef => {
-      if !scope_fn::is_plain(value_type(b, n, f)) {
-        scope_scan::refuse(s, "arm_lift::arm_callref_lift_type: a fn-ref call's value as a branch arm");
-      }
-      false
-    },
+    NdCallRef => arm_bind(s, b, n, bound, f).kind != 0,
     NdCall => arm_bind(s, b, n, bound, f).kind != 0,
     NdVar => arm_bind(s, b, n, bound, f).kind != 0,
     _ => false
   }
 }
 
-// What a value-branch arm tail is rewritten into (`ArmBind`): `kind` 0 none, 1 `Bind(tp)`.
+// What a value-branch arm tail is rewritten into (`ArmBind`): `kind` 0 none, 1 `Bind(tp)`,
+// 2 `CopyVector { tp, elem }`.
 pub struct ArmBind {
   kind: integer,
-  tp: ir::TypeT
+  tp: ir::TypeT,
+  elem: integer
 }
 
 fn no_bind() -> ArmBind {
-  ArmBind { kind: 0, tp: ir::TyVoid }
+  ArmBind { kind: 0, tp: ir::TyVoid, elem: 0 }
 }
 
-// port: arm_lift.rs fn arm_bind — the binding an arm tail takes, if it needs one.  The
-// projection arm and the discharge-hoist exception read `views_to_materialise`, which is empty
-// for every function the phase does not refuse.  A vector variable's `CopyVector` refuses.
+// port: data.rs fn vector_wrapper_name + name_type != u16::MAX — does the image have a
+// `main_vector<T>` wrapper definition for `inner`?
+pub fn has_vector_wrapper(b: ir::Bundle, inner: ir::TypeT) -> boolean {
+  key = vector_type_key(b, inner);
+  if key == null {
+    return false;
+  }
+  nm = "main_vector<{key!}>";
+  for d in b.data.definitions {
+    if d.name == nm {
+      return true;
+    }
+  }
+  false
+}
+
+fn vector_type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "{k!}?" }
+    },
+    TyRewritten { inner } => vector_type_key(b, inner),
+    TyRefVar { inner } => {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "&{k!}" }
+    },
+    TyEnum { n } => b.data.definitions[n]?.name,
+    TyReference { n } => b.data.definitions[n]?.name,
+    TyText => "text",
+    TyVector { inner } => if inner is TyUnknown {
+      "vector"
+    } else {
+      k = vector_type_key(b, inner);
+      if k == null { null } else { "vector<{k!}>" }
+    },
+    TyInteger { spec } => if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
+      "integer"
+    } else if spec.min == 0 && spec.max == 256 {
+      "byte"
+    } else {
+      "integer({spec.min}, {spec.max})"
+    },
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyKeys => "keys",
+    TyIterator { step } => {
+      k = vector_type_key(b, step);
+      if k == null { null } else { "iterator<{k!}>" }
+    },
+    TyTuple { elems } => {
+      r = "";
+      for e in elems {
+        k = vector_type_key(b, e);
+        if k == null {
+          return null;
+        }
+        r += if e#index > 0 { ", {k!}" } else { k! };
+      }
+      "({r})"
+    },
+    _ => null
+  }
+}
+
+// port: use_analysis.rs fn callref_declared_borrow_base — the caller variable a fn-ref call's
+// declared return borrows, or -1 where the type names none.
+pub fn callref_declared_borrow_base(s: scope_scan::Scopes, b: ir::Bundle, call: ir::Node, f: ir::Function) -> integer {
+  v_nr = -1;
+  args: vector<ir::Node> = [];
+  match scope_fn::unspan(call) {
+    NdCallRef { var, args: a } => {
+      v_nr = var;
+      args = a;
+    },
+    _ => return -1
+  }
+  defs = scope_scan::defs(s, b);
+  callee = own::fnref_target(defs, v_nr);
+  if callee == null || callee! == own::UMAX {
+    return -1;
+  }
+  scope_scan::oracle_guard(s, call);
+  def = b.data.definitions[callee!]!;
+  if !own::returns_borrowed_view(def) {
+    return -1;
+  }
+  dep = -1;
+  for d in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+    if d >= 0 && d < len(def.attributes) && !def.attributes[d]!.hidden {
+      dep = d;
+      break;
+    }
+  }
+  if dep < 0 {
+    return -1;
+  }
+  base = own::caller_arg_base(b, own::new_state(s.own_ops), callee!, dep, args, f, defs);
+  if base == scope_fn::NONE || base == own::MAX { -1 } else { base }
+}
+
+// port: arm_lift.rs fn arm_callref_lift_type
+fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ArmBind {
+  v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return no_bind() };
+  callee = own::fnref_target(scope_scan::defs(s, b), v_nr);
+  if callee == null || callee! == own::UMAX {
+    return no_bind();
+  }
+  def = b.data.definitions[callee!]!;
+  if !binds::has_code(def) || def.returned_ref || scope_inline_returns::callref_capture_blocks(s, b, val) {
+    return no_bind();
+  }
+  ret = def.returned[0] ?? ir::TyVoid;
+  opt = ret is TyOptional;
+  returned = scope_fn::base(ret);
+  record = match returned { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+  witness: vector<integer> = [];
+  match scope_scan::ownership(s, b, val) {
+    Join { base } => {
+      if base == scope_fn::NONE || base == own::MAX {
+        return no_bind();
+      }
+      if !record {
+        witness = [base];
+      }
+    },
+    Borrowed => {
+      if !record && own::returns_borrowed_view(def) {
+        return no_bind();
+      }
+    },
+    _ => {
+      if own::returns_borrowed_view(def) {
+        base = callref_declared_borrow_base(s, b, val, f);
+        if base < 0 || scope_fn::has(s.multi_assigned, base) {
+          return no_bind();
+        }
+        if !record {
+          witness = [base];
+        }
+      }
+    }
+  }
+  ok = match returned {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true,
+    TyHash => true,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    _ => false
+  };
+  if !ok {
+    return no_bind();
+  }
+  tp = scope_inline_returns::with_deps(returned, witness);
+  ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, tp), elem: 0 }
+}
+
+// port: arm_lift.rs fn arm_bind — the binding an arm tail takes, if it needs one.
 fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
   match scope_fn::unspan(tail) {
-    NdCall { def_nr } => return call_arm_bind(s, b, def_nr, tail, bound),
+    NdCallRef => return arm_callref_lift_type(s, b, tail, f),
+    NdCall { def_nr } => {
+      if own::is_projection_op(b, def_nr) && bound != scope_fn::NONE && bound >= 0 && scope_scan::get(s.views_to_materialise, bound) >= 0 {
+        bt = scope_fn::tp(f, bound);
+        opt = bt is TyOptional;
+        match scope_fn::base(bt) {
+          TyReference { n: r } => return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyReference { n: r, dep: [] }), elem: 0 },
+          TyEnum { n: r, is_ref } => if is_ref {
+            return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyEnum { n: r, is_ref: true, dep: [] }), elem: 0 };
+          },
+          TyVector { inner } => {
+            if !has_vector_wrapper(b, inner) {
+              return no_bind();
+            }
+            elem = ir_fill_loop::vector_element_type(b, inner);
+            if elem < 0 || elem == 65535 {
+              return no_bind();
+            }
+            return ArmBind { kind: 2, tp: ir::TyVector { inner: inner, dep: [] }, elem: elem };
+          },
+          _ => return no_bind()
+        }
+        return no_bind();
+      }
+      return call_arm_bind(s, b, def_nr, tail, bound);
+    },
     NdVar { n: x } => {
       if bound == scope_fn::NONE || bound < 0 || x == bound {
         return no_bind();
       }
       if scope_fn::is_compiler_generated(f, x) && !scope_fn::has(s.whole_value_hoists, x) {
-        return no_bind();
+        if !((is_discharge_hoist(f, x) || scope_fn::has(s.arm_projection_temps, x)) && scope_scan::get(s.views_to_materialise, bound) >= 0) {
+          return no_bind();
+        }
       }
       whole_into_view = (scope_fn::has(s.whole_value_hoists, x) || !scope_fn::is_compiler_generated(f, x)) && len(scope_fn::deps(f, bound)) > 0;
-      if scope_fn::has(s.multi_assigned, bound) && !whole_into_view && (s.first_set != bound || scope_scan::get(s.owner_witness, bound) >= 0) {
+      if scope_fn::has(s.multi_assigned, bound) && scope_scan::get(s.views_to_materialise, bound) < 0 && !whole_into_view && (s.first_set != bound || scope_scan::get(s.owner_witness, bound) >= 0) {
         return no_bind();
       }
       t = scope_fn::tp(f, x);
       opt = t is TyOptional;
       match scope_fn::base(t) {
-        TyReference { n: r } => return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyReference { n: r, dep: [] }) },
+        TyReference { n: r } => return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyReference { n: r, dep: [] }), elem: 0 },
         TyEnum { n: r, is_ref } => if is_ref {
-          return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyEnum { n: r, is_ref: true, dep: [] }) };
+          return ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, ir::TyEnum { n: r, is_ref: true, dep: [] }), elem: 0 };
         },
-        TyVector => {
-          scope_scan::refuse(s, "arm_lift::arm_bind: a vector local as a branch arm (CopyVector)");
-          return no_bind();
+        TyVector { inner } => {
+          if !has_vector_wrapper(b, inner) {
+            return no_bind();
+          }
+          elem = ir_fill_loop::vector_element_type(b, inner);
+          if elem < 0 || elem == 65535 {
+            return no_bind();
+          }
+          return ArmBind { kind: 2, tp: ir::TyVector { inner: inner, dep: [] }, elem: elem };
         },
         _ => {}
       }
@@ -192,14 +385,14 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
     return no_bind();
   }
   match scope_scan::ownership(s, b, tail) {
-    Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t) } } else { no_bind() },
+    Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 } } else { no_bind() },
     Unknown => no_bind(),
-    _ => ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t) }
+    _ => ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 }
   }
 }
 
 // port: arm_lift.rs fn is_discharge_hoist
-fn is_discharge_hoist(f: ir::Function, v: integer) -> boolean {
+pub fn is_discharge_hoist(f: ir::Function, v: integer) -> boolean {
   nm = scope_fn::name(f, v);
   nm.starts_with("__ncc_") || nm.starts_with("_ncr_")
 }
@@ -396,7 +589,19 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
   if src >= 0 && is_discharge_hoist(f, src) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, src))) {
     lf.viewed += [src];
   }
-  ab = if n is NdCallRef { no_bind() } else { arm_bind(s, b, n, bound, f) };
+  ab = arm_bind(s, b, n, bound, f);
+  if ab.kind == 2 {
+    tmp = if bound != scope_fn::NONE && bound >= 0 && env_variable("LOFT_ARM_COPY_FRESH_BUFFER") == null {
+      scope_scan::materialise_buffer(s, f, ab.tp, bound)
+    } else {
+      scope_scan::new_buffer_var(s, f, ab.tp)
+    };
+    if src >= 0 {
+      lf.copied_src += [src];
+      lf.copied_tmp += [tmp];
+    }
+    return ir::NdInsert { items: [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpReplaceVector"), args: [ir::NdVar { n: tmp }, n, ir::NdInt { n: ab.elem }] }, ir::NdVar { n: tmp }] };
+  }
   if ab.kind != 1 {
     return n;
   }
@@ -645,8 +850,8 @@ fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Functi
   len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f))
 }
 
-// port: args.rs fn mark_lift_handoff — what the lift temp `tmp` of argument `arg_idx` no longer
-// owns, because the call takes it over.
+// port: args.rs fn mark_lift_handoff — record the drop and free transfers on lift temp `tmp`
+// when the call takes over argument `arg_idx`.
 fn mark_lift_handoff(s: scope_scan::Scopes, tmp: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer) {
   if (transfer_copy && arg_idx == 0) || moved_arg == arg_idx {
     scope_scan::set_add(s.drop_transferred, tmp);
@@ -725,8 +930,8 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
   }
 }
 
-// port: args.rs fn unnameable_borrow_source — loft#1105, the type to bind an argument the @P290
-// bracket cannot NAME to: the callee's parameter shape carrying the deps the value borrows.
+// port: args.rs fn unnameable_borrow_source — loft#1105, the type to bind an argument the
+// store-lock bracket cannot NAME to: the callee's parameter shape carrying the deps borrowed.
 fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition?, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
   if !borrows {
     return null;
@@ -1473,7 +1678,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         _ => {}
       }
     }
-    keep_viewed_displaced(s, b, outer_call, ls, f);
+    keep_viewed_displaced(s, b, outer_call, ls, preamble, postamble, f);
   }
   // loft#2319 — a lift whose store this call consumes is read back as null after it.
   if len(s.consumed_lifts) > consumed_from {
@@ -1619,23 +1824,36 @@ fn writes_var(b: ir::Bundle, v: ir::Node, x: integer) -> boolean {
 }
 
 // port: args.rs fn keep_viewed_displaced — one owned local handed to a `&` heap parameter and to
-// a by-value heap parameter of the same call takes a snapshot; refused here.
-fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integer, ls: vector<ir::Node>, f: ir::Function) {
+// a by-value heap parameter of the same call takes a protected snapshot released if rebound.
+fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integer, ls: vector<ir::Node>, preamble: vector<ir::Node>, postamble: vector<ir::Node>, f: ir::Function) {
   d = b.data.definitions[outer_call];
   if d == null {
     return;
   }
+  kept: vector<integer> = [];
   for arg in ls {
     match scope_fn::unspan(arg) {
       NdCall { def_nr: cs, args: cargs } => if cs == s.ops.create_stack {
         match scope_fn::unspan(cargs[0] ?? ir::NdNull) {
           NdVar { n: v } => {
             at = d!.attributes[arg#index];
-            if at != null && amp_rebindable_heap(at!.typedef[0] ?? ir::TyVoid) && !scope_fn::is_argument(f, v) && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) {
+            if at != null && !scope_fn::has(kept, v) && amp_rebindable_heap(at!.typedef[0] ?? ir::TyVoid)
+              && !scope_fn::is_argument(f, v) && scope_fn::rebind_orig(f, v) < 0
+              && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) {
+              viewed = false;
               for other in ls {
                 if other#index != arg#index && root_var(b, other) == v {
-                  scope_scan::refuse(s, "args::keep_viewed_displaced: a local handed to a `&` and a by-value parameter");
+                  oat = d!.attributes[other#index];
+                  if oat != null {
+                    otp = oat!.typedef[0] ?? ir::TyVoid;
+                    if !(scope_fn::base(otp) is TyRefVar) && amp_rebindable_heap(ir::TyRefVar { inner: otp }) {
+                      viewed = true;
+                    }
+                  }
                 }
+              }
+              if viewed {
+                kept += [v];
               }
             }
           },
@@ -1644,6 +1862,20 @@ fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integ
       },
       _ => {}
     }
+  }
+  protect_nr = scope_fn::def_nr(b, "n_protect_store_frees");
+  unprotect_nr = scope_fn::def_nr(b, "n_unprotect_store_frees");
+  for v in kept {
+    snap = scope_scan::new_lift_var(s, f, scope_fn::tp(f, v));
+    f.variables[snap].skip_free = true;
+    preamble += [
+      scope_fn::v_set(snap, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] }),
+      ir::NdCall { def_nr: protect_nr, args: [ir::NdVar { n: snap }] }
+    ];
+    postamble += [
+      ir::NdCall { def_nr: unprotect_nr, args: [ir::NdVar { n: snap }] },
+      ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: snap }, ir::NdVar { n: v }] }
+    ];
   }
 }
 

@@ -1265,8 +1265,8 @@ pub(crate) fn value_body(
 
 /// Every mention of the return buffer `rb` in `v` is one the value form drops: inside a
 /// converted `Object` block, as the buffer argument of an admitted callee, or as the
-/// subject of a free.  Anything else — a write through it, a read of it, a rebind — needs
-/// the parameter the value form no longer has.
+/// subject of a free.  Anything else — a write through it, a read of it, a rebind —
+/// requires the buffer parameter that the value form omits.
 pub(crate) fn retbuf_uses_ok(v: &Value, rb: u16, c: &ShapeCtx, objects: &HashSet<usize>) -> bool {
     match v.unspan() {
         Value::Var(w) => *w != rb,
@@ -1421,11 +1421,10 @@ pub fn value_locals_in(
     let rb = own_retbuf(data, own);
     // Fixed for the body: the reads whose value is dropped.
     let dropped = dropped_reads(body);
-    // Every local is eligible, a `__lift_` temp bound from a CALL included (since
-    // `(R-ValueLocal)`, 2026-09-25): its bind from an ADMITTED callee takes the plain
-    // assignment (the adopt-or-copy arm asks `value_records.fns` first), so nothing reads
-    // `.store_nr` off it.  A nested call argument (`vertex(vec3(…), …)`) is exactly such a
-    // lift, and a tuple parameter is served only by a lift that is a value local.
+    // Every local is eligible, including a `__lift_` temp bound from a call (`(R-ValueLocal)`):
+    // its bind from an admitted callee takes plain assignment (the adopt-or-copy arm checks
+    // `value_records.fns` first), so nothing reads `.store_nr` off it.  Nested call arguments
+    // (`vertex(vec3(…), …)`) lower to such lifts, and tuple parameters require value-local lifts.
     let eligible = |v: u16| !vars.is_argument(v) || Some(v) == rb;
     // Per local, GIVEN a locals set: the tuple its assignments carry, or `None` once ANY
     // assignment is not a value shape (the declaration's `null` aside).

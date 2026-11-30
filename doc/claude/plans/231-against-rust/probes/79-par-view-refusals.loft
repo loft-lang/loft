@@ -1,0 +1,116 @@
+// @PLN231 probe — REFUSED (Pass 3, W0c)
+// W0c Probe 79 — `par` `@FR-C-Shared` / `@C93` soundness across `-> &T`, local `&`, tuples with closures, and generic par
+// @EXPECT_ERROR: par() worker w1_place_int writes captured `bag`
+// @EXPECT_ERROR: par() worker w2_place_vec writes captured `bag`
+// @EXPECT_ERROR: par() worker w3_place_text writes captured `bag`
+// @EXPECT_ERROR: par() worker w4_place_struct writes captured `h`
+// @EXPECT_ERROR: par() worker w4b_copy_struct writes captured `h`
+// @EXPECT_ERROR: par() worker w5_local_amp_field writes captured `bag`
+// @EXPECT_ERROR: par() worker w6_local_amp_place writes captured `bag`
+// @EXPECT_ERROR: par() worker w7_local_amp_vec writes captured `bag`
+// @EXPECT_ERROR: par() worker w8_helper_amp_place → bump_int writes captured `n`
+// @EXPECT_ERROR: function argument for 'tf' must be a named function or non-capturing fn(...)
+// @EXPECT_ERROR: function argument for 'tf' must be a named function or non-capturing fn(...)
+// @EXPECT_ERROR: par() worker w11_gen_mut writes captured `bag`
+struct Bag {
+  n: integer,
+  items: vector<integer>,
+  tag: text
+}
+
+struct Holder {
+  bag: Bag
+}
+
+fn slot_n(b: Bag) -> &integer { b.n }
+fn slot_items(b: Bag) -> &vector<integer> { b.items }
+fn slot_tag(b: Bag) -> &text { b.tag }
+fn slot_bag(h: Holder) -> &Bag { h.bag }
+fn bump_int(n: &integer, dx: integer) { n += dx; }
+fn id_int(v: integer) -> integer { v }
+
+fn w1_place_int(x: integer, bag: Bag) -> integer {
+  slot_n(bag) += x;
+  x
+}
+
+fn w2_place_vec(x: integer, bag: Bag) -> integer {
+  slot_items(bag) += [x];
+  x
+}
+
+fn w3_place_text(x: integer, bag: Bag) -> integer {
+  slot_tag(bag) += "!";
+  x
+}
+
+fn w4_place_struct(x: integer, h: Holder) -> integer {
+  slot_bag(h).n = x;
+  x
+}
+
+fn w4b_copy_struct(x: integer, h: Holder) -> integer {
+  slot_bag(h) = Bag { n: x, items: [], tag: "new" };
+  x
+}
+
+fn w5_local_amp_field(x: integer, bag: Bag) -> integer {
+  p = &bag.n;
+  p += x;
+  x
+}
+
+fn w6_local_amp_place(x: integer, bag: Bag) -> integer {
+  q = &slot_n(bag);
+  q = x;
+  x
+}
+
+fn w7_local_amp_vec(x: integer, bag: Bag) -> integer {
+  v = &bag.items;
+  v += [x];
+  x
+}
+
+fn w8_helper_amp_place(x: integer, bag: Bag) -> integer {
+  bump_int(slot_n(bag), x);
+  x
+}
+
+fn w_tup_fn(x: integer, tf: (fn(integer) -> integer, integer)) -> integer {
+  f = tf.0;
+  f(x) + tf.1
+}
+
+fn w11_gen_mut<T>(x: T, bag: Bag) -> T {
+  bag.n += 1;
+  x
+}
+
+fn run_deferred_bad<T>(xs: vector<T>, bag: Bag) -> integer {
+  cnt = 0;
+  for x in xs par(_ = w11_gen_mut(x, bag), 2) {
+    cnt += 1;
+  }
+  cnt
+}
+
+fn main() {
+  bag = Bag { n: 10, items: [1], tag: "ok" };
+  h = Holder { bag: Bag { n: 5, items: [], tag: "h" } };
+  cap = 99;
+  tf_var = (id_int, 3);
+
+  for x in [1, 2] par(r = w1_place_int(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w2_place_vec(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w3_place_text(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w4_place_struct(x, h), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w4b_copy_struct(x, h), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w5_local_amp_field(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w6_local_amp_place(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w7_local_amp_vec(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w8_helper_amp_place(x, bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w_tup_fn(x, (fn(y: integer) -> integer { y + cap }, 3)), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w_tup_fn(x, tf_var), 2) { println("{r}"); }
+  println("{run_deferred_bad([1, 2], bag)}");
+}

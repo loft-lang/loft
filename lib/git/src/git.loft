@@ -1,17 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN119 arc F — git, as the typed interface loft already has rather than as a
-// second one.
+// Typed repository-inspection interface backed by `src/git_query.rs`.
 //
-// When this was written loft had no way to run a program and declined one
-// (@PLN119 § Why not a subprocess primitive): a `{stdout, stderr, code}` triple
-// hands back bytes every caller re-parses.  So the external command lives in
-// here, behind `log()` and `changed()`, and the `execve` is an implementation
-// detail.  @PLN179 strand 4 adds `run` over a typed `Command`; this library is
-// its first twin subject, and keeps its closed vocabulary either way.  The
-// mechanics are in the loft binary (`src/git_query.rs`); this file is the
-// meaning.
+// Exposes git operations as structured loft types (`Commit`, `Change`,
+// `Counts`, `Stat`) behind `log()`, `changed()`, `ahead_behind()`, and
+// `tracked_files()`, rather than returning raw subprocess byte streams that
+// every caller has to re-parse.
 //
 //   use git;
 //   for c in git::log(20) { println("{c.sha} {c.date} {c.subject}"); }
@@ -133,8 +128,8 @@ fn to_int(s: text) -> integer {
 // The files that differ from `base`.
 //
 // A rename arrives as three tab-separated fields (`R100  <old>  <new>`) and the
-// path a reader wants is the NEW one — a consumer that takes field two links at
-// a path that no longer exists.
+// path a reader wants is the NEW one — taking field two would link at the old,
+// absent path instead of the current file.
 // Example: @GIT-004
 pub fn changed(base: text) -> vector<Change> {
   out: vector<Change> = [];

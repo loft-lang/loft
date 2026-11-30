@@ -370,10 +370,6 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         _ => {}
       }
     }
-    if own_child >= 0 && len(other_reads) == 0 {
-      el::refuse(e, "an out-of-line field given the record it lies in (the demote)");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
     if own_child >= 0 {
       am = vars.work_ref;
       ap = vars.work_ref_p2;
@@ -397,8 +393,10 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           // (`__ref_N: ref(T)["v"] = v`, bound where it is made), the child set from the view.
           if el::def(e, def_nr).name == "OpSetChildRec" && len(args) == 3 && el_ir::unspan(args[1]) == ir::NdVar { n: v } && place_root(e, el_ir::unspan(args[0])) == v {
             // (A plain struct's old record is snapshot by a COPY into a work ref of its own —
-            // `staged_heap_copy` — and the child set from the copy.)
-            if el_types::struct_enum_def(el_vars::tp(vars, v)) < 0 {
+            // `staged_heap_copy` — and the child set from the copy; a struct-enum or variant
+            // local stages a view instead.)
+            v_is_variant = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: rvd } => el::def(e, rvd).def_type == el::DT_ENUM_VALUE, _ => false };
+            if el_types::struct_enum_def(el_vars::tp(vars, v)) < 0 && !v_is_variant {
               sd0 = struct_ref(e, el_types::base(el_vars::tp(vars, v)));
               skt = if sd0 >= 0 { el::def(e, sd0).known_type } else { el_schema::NO_TYPE };
               if sd0 < 0 || skt == el_schema::NO_TYPE {
@@ -1289,9 +1287,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           // A pointer field names the record given, or nothing.
           if x.tp is TyNull {
             fc = el_ir::cl(e, "OpNullRefSentinel", []);
-          } else if struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(at)) && (!(x.tp is TyOptional) || at is TyOptional) {
-            // A nullable pointer field takes a nullable record: its null is the reference
-            // sentinel either way (`@FR-L-Null`).
+          } else if struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(at)) {
+            // A pointer field takes a nullable or dense record: its null is the reference
+            // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
             // `@FR-H-RefHome`: a fresh record (a call's result, a literal) whose home is assigned
             // in a loop body lasts one pass, so Rust builds it in the holder's store

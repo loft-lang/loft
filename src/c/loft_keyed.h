@@ -603,8 +603,8 @@ static void loft_keyed_place_finish(loft_cx *cx, const loft_tdesc *T, uint16_t e
  * parts written.  Where that walk cannot serve (a walk over `c` is live, no table yet) the entry
  * is claimed, keyed and filed through `loft_keyed_place_begin` / `_finish` first, and the filed
  * place answered: an inline table moves the staged entry into itself. */
-static loft_ref loft_keyed_entry_ints(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_ref c, const loft_key *keys, int nk,
-                                      const int64_t *ks) {
+LOFT_HOT_INLINE loft_ref loft_keyed_entry_ints(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_ref c, const loft_key *keys, int nk,
+                                               const int64_t *ks) {
     if (c.store_nr == 0xFFFF || c.rec == 0) return loft_ref_null(cx);
     /* A locked collection files nothing: the entry is the one already there, or the null record
      * whose writes are skipped (`@FR-H-WriteLocked`). */

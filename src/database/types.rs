@@ -16,17 +16,6 @@ pub(crate) const DBREF_OWNED: &str = "dbref";
 /// but the target belongs to someone else, so the cascade leaves it alone.
 pub(crate) const DBREF_BORROW: &str = "dbref_borrow";
 
-/// Compute the `Key::type_nr` discriminator for a struct field's `content`
-/// type.  Built-in base types (0..=5: integer/long/single/float/boolean/text)
-/// map to `1 + content` (1..=6) so the legacy 8-byte-int hash paths
-/// continue to work.  Narrow integer storage (`Parts::Int` / `Short` /
-/// `ShortRaw` / `Byte`) gets its own discriminator (8..=11) so the hash
-/// and compare callsites read the right byte width instead of the
-/// catch-all 1-byte fallback that silently broke `hash<Row[i32_field]>`
-/// and `hash<Row[u32_field]>` lookups.  Non-integer custom types
-/// (Struct, Hash, etc.) fall through to 7 (the historical catch-all,
-/// reads 1 byte — unchanged behaviour for nested-ref hash keys, which
-/// are unusual and unlikely to round-trip correctly anyway).
 /// `LOFT_TRACE_SCHEMA=1` — narrate every schema type registration and rollback
 /// to stderr as `[schema] <event> <name> -> <nr>`.
 ///
@@ -403,12 +392,10 @@ impl Stores {
                     // everything that walks this list skips it.
                     others.push(u16::MAX);
                 }
-                // Link BOTH ways. Only the earlier-declared field used to point at
-                // the later one, so which collection maintained the others depended
-                // on DECLARATION ORDER: an insert spelled through the second field
-                // reached only that field, and said nothing. Two keyed collections
-                // over one element type are two VIEWS of one set — neither spelling
-                // is the privileged one (loft#843).
+                // Link BOTH ways so neither field's declaration order is privileged:
+                // two keyed collections over one element type are two VIEWS of one
+                // set, and an insert spelled through either field maintains the other
+                // (loft#843).
                 others.push(f_nr as u16);
                 matched.push(f_nr as u16);
                 linked
@@ -473,7 +460,7 @@ impl Stores {
         }
     }
 
-    /// @PLN127 arc D — mark a field as DECLARED nullable.
+    /// Mark a field as DECLARED nullable.
     ///
     /// Separate from [`Self::field`] because only one caller knows: the parser,
     /// which peels `Optional(τ)` before laying the field out (the storage is
@@ -484,9 +471,7 @@ impl Stores {
     ///
     /// Keyed by NAME rather than index because `--native` REPLAYS the schema from
     /// generated `init()` code, and the generator emits this call beside the
-    /// `db.field` it belongs to. One spelling for both backends is what keeps
-    /// them from disagreeing — they did, the first time, and the parity probe is
-    /// what caught it.
+    /// `db.field` it belongs to, keeping both backends on one spelling.
     ///
     /// Deposited, not derived: `text?` and `text` share a content type and spell
     /// absence with a SENTINEL, so nothing in the store implies this.
@@ -730,22 +715,11 @@ impl Stores {
         // id: a hash slot encodes `rec.rec` (`hash::SLOT_RECORD`), an `array` /
         // `ordered` slot stores it raw and reads it back at a hard-coded payload
         // start, and an `index` node holds the record number beside a key part.
-        // None of them can express a position INSIDE a record, so an element that
-        // does not own one is unaddressable through its siblings.  Two shapes made
-        // elements that do not:
-        //
-        //   * a hash packs its entries into a shared chunk (@PLN135 arc H), so the
-        //     siblings of `hash<E[k]>` + `index<E[k]>` saw two elements at one
-        //     record id — the index kept the first and dropped the rest, a sibling
-        //     hash held the right NUMBER of slots all naming the first;
-        //   * a `sorted` stores its elements inline, so as a view it had no record
-        //     to name at all and `sorted<E[k]>` + `sorted<E[k]>` stayed empty.
-        //
-        // Both disappear once the group's element type is record-backed, which is
-        // what `linked` means: it makes `record_new` claim one record per entry
-        // instead of an arena slot, and `finish_type` below promote `vector` →
-        // `array` and `sorted` → `ordered`.  It was only ever set as a SIDE EFFECT
-        // of that promotion, so a group whose members are all keyed never set it.
+        // None of them can express a position INSIDE a record (such as a packed
+        // hash-arena slot or an inline `sorted` row), so every grouped element type
+        // must be record-backed (`linked`): `record_new` then claims one record per
+        // entry instead of an arena slot, and `finish_type` promotes `vector` →
+        // `array` and `sorted` → `ordered`.
         for c in grouped {
             let elem = self.content(c);
             if elem != u16::MAX {
@@ -1098,8 +1072,8 @@ impl Stores {
     /// enum itself is `Parts::Enum`, which carries a variant list and no fields at all.
     /// Resolving a field against it therefore misses, and the two resolvers answer their
     /// not-found sentinels: `field_nr` says `0`, which is a real field number, and
-    /// `field_type` says `u16::MAX`, which is then used to index the type table
-    /// (loft#977 — a panic for a collection field, and the wrong field for the rest).
+    /// `field_type` says `u16::MAX`, which out-of-bounds-indexes the type table
+    /// (loft#977).
     ///
     /// Keyed on the field's byte `position` AND its `content` type, because the offset alone
     /// names several fields: every collection is one 4-byte handle laid down straight after
@@ -2215,16 +2189,12 @@ impl Stores {
     /// `Data::rollback_to` (#618).
     ///
     /// A REPL value-capture parses a synthetic program into the session's
-    /// `Data` **and** its `Stores`, then rolls the `Data` back.  Rolling back
-    /// only half left the schema holding names whose definitions no longer
-    /// exist, so the next capture that needed the same synthetic wrapper
-    /// re-registered the name and `structure` aborted with "Double structure
-    /// type" — reachable whenever a capture's return type has no pre-existing
-    /// `main_vector<…>` wrapper (e.g. an element type wide enough to carry a
-    /// range: `vector<integer(-2147483647, 4294967295)>`).
+    /// `Data` **and** its `Stores`, then rolls both back together so synthetic
+    /// wrapper names (`main_vector<…>`) do not collide with a later capture's
+    /// `structure` registration.
     ///
-    /// Sound only because the two rollbacks are paired: a type registered by
-    /// that parse is referenced only by definitions the same parse added.
+    /// Sound because the two rollbacks are paired: a type registered by that
+    /// parse is referenced only by definitions the same parse added.
     pub fn rollback_types_to(&mut self, keep: u16) {
         if usize::from(keep) >= self.types.len() {
             return;
@@ -2263,12 +2233,12 @@ impl Stores {
         }
     }
 
-    /// 2-byte narrow vector-element field type, used for
+    /// 2-byte narrow vector-element field type, for
     /// `vector<u16>` / `vector<i16>` / `vector<integer limit(...) size(2)>`.
     /// Stored raw (no `+1` shift) so `vector_add`'s raw-byte copy works
-    /// unchanged.  `i16::MIN` reserved as the null sentinel.  Struct
-    /// fields with `u16` / `i16` continue to use `Parts::Short` (the
-    /// legacy `+1` encoding with raw=0 null sentinel).
+    /// unchanged.  `i16::MIN` is reserved as the null sentinel; struct
+    /// fields with `u16` / `i16` use `Parts::Short` (`+1` encoding with
+    /// raw=0 null sentinel).
     pub fn short_raw(&mut self, min: i32, nullable: bool) -> u16 {
         let name = narrow_part_name(crate::narrow::NarrowIntKind::ShortRaw, min, nullable);
         if let Some(nr) = self.names.get(&name) {
@@ -2318,18 +2288,13 @@ impl Stores {
         }
     }
 
-    /// Plan-06 phase 4d.C step 2 — register the 12-byte raw `DbRef` storage
-    /// shape (store_nr u32 + rec u32 + pos u32). Used for the closure half of
-    /// `Type::Function = (u32, DbRef)` slots stored in vectors / fields.
+    /// Register the 12-byte raw `DbRef` storage shape (`store_nr` u32 + `rec`
+    /// u32 + `pos` u32) for the closure half of `Type::Function = (u32, DbRef)`
+    /// slots stored in vectors or fields.
     ///
-    /// Plan-22 phase 02c (2026-05-12): override the alignment from the
-    /// default (= size = 12) to 4.  The DbRef is 3 contiguous u32
-    /// words; natural alignment is 4 bytes.  `calc::calculate_positions`
-    /// only knows about alignments {8, 4, 2, 1} — a field with align=12
-    /// gets silently skipped, leaving its position at u16::MAX and
-    /// the containing struct's size/align both 0.  Symptom: phase 02c's
-    /// auto-Reference closure record fails with `field 's' has no
-    /// position (u16::MAX)` until align=4.
+    /// Overrides alignment from the default (`size = 12`) to 4: a `DbRef` is
+    /// three contiguous `u32` words (natural alignment 4), and
+    /// `calc::calculate_positions` only places alignments in `{8, 4, 2, 1}`.
     pub fn dbref(&mut self) -> u16 {
         self.dbref_shapes().0
     }
@@ -2607,23 +2572,12 @@ impl Stores {
                 | Parts::Index(_, _)
                 | Parts::Radix(_, _)
         ) {
-            // @P375's rule still holds and is the first half: zero is the EMPTY
-            // collection, so an unset handle must serialise as `[]` rather than be
-            // dropped — that is what keeps a save→load round-trip whole.
-            //
-            // Its premise — *"a collection field carries no nullable flag, so it is
-            // always at least the empty list, never null"* — expired.  @PLN25 gave a
-            // collection field a declared `?`, and `mark_collection_absent` writes
-            // `DbRef::ABSENT_REC` into the handle for it (loft#917), which is a THIRD
-            // state beside "empty" and "populated".  Answering `false` for it put the
-            // renderer one step behind every other reader: `xs == null` answered true
-            // while `{x:j}` wrote `[]` for a vector (so the null did not survive its own
-            // round trip) and PANICKED for a keyed kind, dereferencing `4294967295` as a
-            // record number.
-            //
-            // `vector::is_absent_collection` is the one home for that test; the raw read
-            // here is its slot-addressed half, and it cannot confuse the two zeros
-            // because ABSENT_REC is neither.
+            // A collection handle has three states: `0` is the EMPTY collection
+            // (serialised as `[]` so save→load round-trips stay whole), a record
+            // number names a populated collection, and `DbRef::ABSENT_REC` marks a
+            // nullable (`?`) collection field explicitly absent via
+            // `mark_collection_absent` (loft#917).  `vector::is_absent_collection`
+            // tests the reference form; this raw read is its slot-addressed twin.
             store.get_u32_raw(rec, pos) == crate::keys::DbRef::ABSENT_REC
         } else {
             // A narrow integer answers from its own home; anything else is not nullable
@@ -2935,9 +2889,9 @@ impl Stores {
         }
     }
 
-    /// Plan-06 phase 2 — true iff `tp` (a struct or struct-enum-variant)
-    /// contains any field that owns out-of-line data: text, references,
-    /// vectors, hashes, sorted/index/spatial, or nested struct-enums.
+    /// True iff `tp` (a struct or struct-enum-variant) contains any field that
+    /// owns out-of-line data: text, references, vectors, hashes,
+    /// sorted/index/spatial, or nested struct-enums.
     ///
     /// When this returns false, a struct of type `tp` can be safely
     /// `copy_block`-copied across stores without further deep-copy
@@ -2974,8 +2928,7 @@ impl Stores {
         }
     }
 
-    /// Plan-06 phase 2b refinement — per-variant ownership for
-    /// struct-enums (DESIGN.md D11c).
+    /// Per-variant ownership check for struct-enums.
     ///
     /// Given a struct-enum's parent type `enum_tp` and a discriminant
     /// byte read from the value, returns whether THAT specific variant

@@ -25,7 +25,7 @@ pub struct VsOps {
 
 // port: value_struct.rs fn value_struct_copy — returns, per definition, the refusal met ("" for
 // none).
-pub fn value_struct_copy(b: ir::Bundle, own_ops: own::Ops, blocked: vector<integer>) -> vector<text> {
+pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocked: vector<integer>) -> vector<text> {
   out: vector<text> = [];
   any = false;
   for d in b.data.definitions {
@@ -45,7 +45,7 @@ pub fn value_struct_copy(b: ir::Bundle, own_ops: own::Ops, blocked: vector<integ
   };
   for d in b.data.definitions {
     d_nr = d#index;
-    if d.def_type != 1 || len(d.code) == 0 || d.source == 0 {
+    if d.def_type != 1 || len(d.code) == 0 || d_nr < from {
       continue;
     }
     body = d.code[0]!;

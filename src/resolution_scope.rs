@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I77 — Registry / manifest / lockfile resolution
 
-//! Which declaration governs a program's dependency versions — @PLN143 arc B.
+//! Which declaration governs a program's dependency versions.
 //!
 //! A `use <pkg>` picks a registry version, and exactly one file decides which: the
 //! project's `loft.lock`, a `<script>.loft.lock` beside the script, or — where neither
@@ -14,14 +14,11 @@
 //! | [`ResolutionScope::Package`] | nearest ancestor `loft.toml` | that root's `loft.lock` |
 //! | [`ResolutionScope::Bare`] | neither | nothing — newest release, every run |
 //!
-//! **The cwd plays no part.** It used to, and that was the defect: the same script run
-//! from two directories resolved two different ways, and the file that pinned it was
-//! written by an earlier RUN rather than by anyone's decision.
+//! **The cwd plays no part:** the same script run from any working directory resolves the
+//! same way, governed only by files next to or above the script itself.
 //!
-//! The scope is a property of the PROGRAM, so it is answered once, here. Before this the
-//! policy WAS the parser's probe order, and three probes each re-derived their own
-//! lockfile path independently — a disagreement between them is silent: a different
-//! version loads and nothing errors.
+//! The scope is a property of the PROGRAM and is computed once here so every version probe
+//! consults a single lockfile decision rather than re-deriving paths independently.
 //!
 //! Not to be confused with [`crate::resolution`], which is the LSP's name-resolution
 //! index. This module resolves *versions*, not identifiers.
@@ -229,9 +226,8 @@ mod tests {
         let _ = crate::file_access::remove_dir_all(&root);
     }
 
-    /// The cwd is not an input. The same script answers the same scope from anywhere —
-    /// which is the whole point of the type: resolution used to read `cwd/loft.lock`, so
-    /// where you stood decided which version you got.
+    /// The cwd is not an input: the same script answers the same scope regardless of
+    /// the caller's working directory, ignoring any `cwd/loft.lock`.
     #[test]
     fn the_scope_does_not_depend_on_the_cwd() {
         let root = tmp("cwd");

@@ -233,19 +233,25 @@ impl FnWriter<'_> {
         let r = self.dv_record(rec, ind)?;
         if let Some(run) = run {
             crate::rewrite_census::fired("R-DecodeView", 1);
-            let g = self.expr(run.guard, ind)?;
-            let g = as_cond(g)?;
+            let g = match run.guard {
+                Some(guard) => {
+                    let g = self.expr(guard, ind)?;
+                    Some(as_cond(g)?)
+                }
+                None => None,
+            };
             let frame = self.var(run.frame);
             let lo = self.expr(run.lo, ind)?;
             let lo = as_int(lo)?;
             let hi = self.expr(run.hi, ind)?;
             let hi = as_int(hi)?;
-            self.line(
-                ind,
-                &format!(
-                    "if (!({g} && loft_dv_span_text(cx, {r}, {off}, {spare}, {frame}, {lo}, {hi}))) {{ /* @FR-R-DecodeView */"
+            let cond = match g {
+                Some(g) => format!(
+                    "({g} && loft_dv_span_text(cx, {r}, {off}, {spare}, {frame}, {lo}, {hi}))"
                 ),
-            );
+                None => format!("loft_dv_span_text(cx, {r}, {off}, {spare}, {frame}, {lo}, {hi})"),
+            };
+            self.line(ind, &format!("if (!{cond}) {{ /* @FR-R-DecodeView */"));
         } else {
             self.line(ind, "{");
         }
@@ -287,8 +293,8 @@ impl FnWriter<'_> {
         Ok(Some(E::new("(void) 0", K::Void)))
     }
 
-    /// A slice of a frame parameter into a span byte local: its span word, or the slice when
-    /// the bounds fit none.
+    /// A slice of a frame parameter into a span byte local or directly into a span byte-string
+    /// field: its span word, or the slice when the bounds fit none.
     fn dv_bytes_slice(
         &mut self,
         d: u32,
@@ -296,6 +302,38 @@ impl FnWriter<'_> {
         (dst, frame, lo, hi): (&Value, &Value, &Value, &Value),
         ind: usize,
     ) -> Result<Option<E>, String> {
+        if let Some((rec, off, spare)) = self.dv_bytes_field(dst) {
+            let r = self.dv_record(rec, ind)?;
+            if matches!(frame.unspan(), Value::Var(v) if self.dv_frame_param(*v)) {
+                crate::rewrite_census::fired("R-DecodeView", 1);
+                let f = self.expr(frame, ind)?;
+                let f = as_ref(f)?;
+                let lo = self.expr(lo, ind)?;
+                let lo = as_int(lo)?;
+                let hi = self.expr(hi, ind)?;
+                let hi = as_int(hi)?;
+                self.line(
+                    ind,
+                    &format!("{{ loft_dvs loft_dvs_w = loft_dv_span(cx, {f}, {lo}, {hi});"),
+                );
+                self.line(
+                    ind + 1,
+                    &format!(
+                        "if (loft_dvs_w.at != 0) {{ /* @FR-R-DecodeView */ loft_dv_put(cx, {r}, {off}, {spare}, loft_dvs_w); }} else {{"
+                    ),
+                );
+                self.dv_plain(d, args, ind + 2)?;
+                self.line(ind + 2, &format!("loft_dv_clear(cx, {r}, {spare});"));
+                self.line(ind + 1, "}");
+                self.line(ind, "}");
+            } else {
+                self.line(ind, "{");
+                self.dv_plain(d, args, ind + 1)?;
+                self.line(ind + 1, &format!("loft_dv_clear(cx, {r}, {spare});"));
+                self.line(ind, "}");
+            }
+            return Ok(Some(E::new("(void) 0", K::Void)));
+        }
         let Value::Var(bs) = dst.unspan() else {
             return Ok(None);
         };

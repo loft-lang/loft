@@ -4,7 +4,7 @@
 
 //! @I60 — Scope & dependency/lifetime tracker (deps): the copy-lease half.
 //!
-//! The copy-lease verdicts on a copy of a droppable (@PLN163): what `formal/heap.md` makes of the
+//! The copy-lease verdicts on a copy of a droppable: what `formal/heap.md` makes of the
 //! line that writes the copy, and — separately — whether the copied value is used afterwards.
 //!
 //! **The rule read off the line** (`(H-Move)`, `(H-Copy-Refuse)`, @FR-H-Copy-Refuse).  A copy is
@@ -17,9 +17,9 @@
 //! through, a `return` of a variable the function owns, and the result of a block that declares
 //! the variable are moves; any other existing value placed is a copy the rule refuses.
 //!
-//! **The liveness answer** (@FR-H-Move) — is the copied value used after the copy? — was the first
-//! version's move rule and no longer decides validity.  It is kept for `(H-Elide)`, where liveness
-//! may decide an optimisation, and the census prints it beside the verdict so it stays tested.  The
+//! **The liveness answer** (@FR-H-Move) — is the copied value used after the copy? — feeds
+//! `(H-Elide)` rather than deciding validity, and the census prints it beside the verdict so it
+//! stays tested.  The
 //! pass is per path: both arms of every `if`, a `loop` to its fixed point, `break` and `continue` to
 //! their targets, and a `return` that ends the path.  A use is a read of a variable that holds the
 //! value or VIEWS it, decided from its assignments (a projection, a `&` link, a join arm its type
@@ -441,9 +441,8 @@ impl<'a> Frame<'a> {
     ///
     /// A refusal's variable is not always one a reader can see.  [`Self::member_owner`] answers
     /// `Container(root)` with whatever root [`Self::member_container`] found, and for a lifted
-    /// join arm or a call-result projection that root is a `__lift_N` — measured on the corpus
-    /// 2026-09-17, four sites in `1506-a-call-result-projection-releases-once.loft` read
-    /// `refuse:container:__lift_2`.  [`Self::resolve_view`] walks the view temps back to what
+    /// join arm or a call-result projection that root is a `__lift_N` compiler temp.
+    /// [`Self::resolve_view`] walks the view temps back to what
     /// they stand for; when the answer is still generated, the caller has no name to print and
     /// says so instead of printing that one.
     ///
@@ -521,10 +520,8 @@ impl<'a> Frame<'a> {
         // moves it wherever it is placed — its lifetime ENDS in the new structure, which releases
         // it, and the name is SPENT from the end of that statement `(H-Spent)`.
         //
-        // The rule's `return` and block-result clauses need no test of their own any more: both
-        // name a value the function owns, so both are this answer.  That is why `declared_in` and
-        // the assignment count behind it went with the owner's 2026-09-17 ruling — a block yielding
-        // its own variable was only ever a narrower way of saying what this line now says.
+        // Both `return` and block-result placements of a function-owned variable fall under
+        // this single case without needing separate per-block declaration tracking.
         //
         // Placing it TWICE, and reading the name afterwards, are the two errors `(H-Spent)` asks
         // for; both are one check, `crate::spent`, which reads this verdict through

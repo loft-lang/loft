@@ -1,0 +1,126 @@
+// @PLN231 probe — PASSES (Pass 4, W0d)
+// W0d Probe 88 — generics, `@FR-G-Default` interface default methods, and late-declared callbacks × non-vector `map`/`filter`/`reduce`
+struct E {
+  k: text,
+  v: integer
+}
+
+struct Acc {
+  sum: integer,
+  log: text
+}
+
+interface Catalog {
+  fn entries(self: const Self) -> const &sorted<E[k]>
+  fn bonus(self: const Self) -> integer
+
+  fn boosted_values(self: const Self) -> vector<integer> {
+    b = self.bonus();
+    self.entries().filter(|e| { e.v > 1 }).map(|e| { e.v + b })
+  }
+
+  fn fold_catalog(self: const Self) -> Acc {
+    b = self.bonus();
+    self.entries().reduce(Acc { sum: 0, log: "" }, |a, e| {
+      Acc { sum: a.sum + e.v + b, log: "{a.log}{e.k}" }
+    })
+  }
+}
+
+struct Shop {
+  extra: integer,
+  items: sorted<E[k]>
+}
+
+fn entries(self: const Shop) -> const &sorted<E[k]> { self.items }
+fn bonus(self: const Shop) -> integer { self.extra }
+
+fn fold_sorted<U>(s: const sorted<E[k]>, init: U, f: fn(U, const E) -> U) -> U {
+  s.reduce(init, f)
+}
+
+fn fold_sorted_local<U>(s: const sorted<E[k]>, init: U, f: fn(U, const E) -> U) -> U {
+  res = fold_sorted(s, init, f);
+  res
+}
+
+fn map_iter<T, U>(it: iterator<T>, f: fn(T) -> U) -> vector<U> {
+  it.map(f)
+}
+
+fn filter_iter<T>(it: iterator<T>, p: fn(T) -> boolean) -> vector<T> {
+  it.filter(p)
+}
+
+fn gen_nums(n: integer) -> iterator<integer> {
+  for i in 1..(n + 1) { yield i; }
+}
+
+fn call_shop<C: Catalog>(c: const C) -> text {
+  bv = c.boosted_values();
+  fc = c.fold_catalog();
+  "{bv}|{fc.sum}:{fc.log}"
+}
+
+fn main() {
+  sh = Shop {
+    extra: 10,
+    items: [E { k: "b", v: 2 }, E { k: "a", v: 1 }, E { k: "c", v: 3 }]
+  };
+
+  // 1. Concrete and bounded calls to interface default methods using non-vector filter/map/reduce + captures + `-> const &sorted`:
+  assert_eq("{sh.boosted_values()}", "[12,13]", "concrete default filter+map");
+  fc = sh.fold_catalog();
+  assert_eq(fc.sum, 36, "concrete default reduce sum");
+  assert_eq(fc.log, "abc", "concrete default reduce log");
+  assert_eq(call_shop(sh), "[12,13]|36:abc", "bounded generic default combinators");
+
+  // 2. Generic `fold_sorted<U>` (and NRVO `fold_sorted_local<U>`) instantiated at scalar, text, vector, and struct `U`:
+  gi = fold_sorted(sh.items, 0, fn(a: integer, e: const E) -> integer { a + e.v });
+  gt = fold_sorted(sh.items, "", fn(a: text, e: const E) -> text { "{a}{e.k}" });
+  gv = fold_sorted_local(sh.items, [99], fn(a: vector<integer>, e: const E) -> vector<integer> { a + [e.v] });
+  ga = fold_sorted(sh.items, Acc { sum: 5, log: ":" }, fn(a: Acc, e: const E) -> Acc {
+    Acc { sum: a.sum + e.v, log: "{a.log}{e.k}" }
+  });
+  assert_eq(gi, 6, "fold_sorted int");
+  assert_eq(gt, "abc", "fold_sorted text");
+  assert_eq("{gv}", "[99,1,2,3]", "fold_sorted vec");
+  assert_eq("{ga.sum}{ga.log}", "11:abc", "fold_sorted struct");
+
+  // 3. Generic `map_iter` / `filter_iter`:
+  mi = map_iter(gen_nums(3), fn(x: integer) -> text { "n{x}" });
+  fi = filter_iter(gen_nums(4), fn(x: integer) -> boolean { x % 2 == 0 });
+  assert_eq("{mi}", "[\"n1\",\"n2\",\"n3\"]", "map_iter");
+  assert_eq("{fi}", "[2,4]", "filter_iter");
+
+  // 4. Late-declared callbacks, init calls & return types (declared below `main`):
+  lm = sh.items.map(make_late_box);
+  lf = sh.items.filter(keep_late);
+  lr = sh.items.reduce(LateBox { title: "start", total: 0 }, fold_late);
+  lv = sh.items.reduce(late_seed_vec(), |a, e| { a + [e.v] });
+  assert_eq(lm[0].title + "," + lm[2].title, "a!,c!", "late map");
+  assert_eq(len(lf), 2, "late filter");
+  assert_eq("{lr.title}:{lr.total}", "start/a/b/c:60", "late reduce");
+  assert_eq("{lv}", "[9,1,2,3]", "late init short-lambda reduce");
+}
+
+struct LateBox {
+  title: text,
+  total: integer
+}
+
+fn late_seed_vec() -> vector<integer> {
+  [9]
+}
+
+fn make_late_box(e: const E) -> LateBox {
+  LateBox { title: "{e.k}!", total: e.v * 10 }
+}
+
+fn keep_late(e: const E) -> boolean {
+  e.v >= 2
+}
+
+fn fold_late(a: LateBox, e: const E) -> LateBox {
+  LateBox { title: "{a.title}/{e.k}", total: a.total + e.v * 10 }
+}

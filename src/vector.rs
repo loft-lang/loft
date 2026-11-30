@@ -33,7 +33,7 @@ fn vec_pos_overflow(index: u32, size: u32) -> ! {
 /// words less the one header word (claim size + length), in bytes, over the element
 /// size — the inverse of `checked_vec_cap`.  The one home for the formula: the growth
 /// step in `vector_append` and the store reset's re-establishment
-/// (`Stores::clear_vector_release`, @PLN157 § V-ai) both read it.
+/// (`Stores::clear_vector_release`) both read it.
 #[inline]
 pub fn vector_capacity(claimed_words: u32, elem_size: u32) -> u32 {
     claimed_words.saturating_mul(8).saturating_sub(8) / elem_size
@@ -42,7 +42,7 @@ pub fn vector_capacity(claimed_words: u32, elem_size: u32) -> u32 {
 /// The capacity a vector has reached, in elements — 0 when the handle is absent, the
 /// vector was never allocated, or its record is not claimed.  Read BEFORE a store reset
 /// drops the record, so the re-established vector can start where the previous fill
-/// ended (@PLN157 § V-ai).
+/// ended.
 pub fn reached_capacity(db: &DbRef, elem_size: u32, stores: &[Store]) -> u32 {
     if db.is_null() || db.rec == 0 || db.pos == 0 {
         return 0;
@@ -99,13 +99,9 @@ pub fn insert_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         index
     };
     if real < 0 || real > i64::from(len) {
-        // An index outside `0..=len` inserts nothing, so the answer names no element — and a
-        // reference naming no record leaves as `DbRef::NULL` and nothing else (@FR-L-Null),
-        // which every store accessor already ignores.  It answered `{store, rec 0}` instead:
-        // a real store with no record, so the caller's element write (an in-place literal's
-        // field sets) landed in the store's reserved record — 'Freed record 1 (size=0)
-        // accessed at fld 8' under debug assertions (1670-…'s o1/o2), silent in release, on
-        // both backends.
+        // An index outside `0..=len` inserts nothing, so return `DbRef::NULL` (@FR-L-Null)
+        // rather than `{store_nr, rec: 0, pos: 0}`, which would direct caller field writes
+        // into the store's header word.
         return DbRef::NULL;
     }
     let real = real as i32;
@@ -153,9 +149,9 @@ Claim more space in a vector to allow for new records. Return the next reference
 records though do not increase the length yet as we might want to iterate the vector before the
 actual change.
 */
-/// @P321(c): bulk-allocate a vector record and copy raw bytes into it
-/// in one shot.  Returns the new record number; the caller stores it into the
-/// owning struct field via `Store::set_u32_raw`.
+/// Bulk-allocate a vector record and copy raw bytes into it in one shot.
+/// Returns the new record number; the caller stores it into the owning struct
+/// field via `Store::set_u32_raw`.
 ///
 /// `data.len()` must equal `count * elem_size`.  Mirrors
 /// `loft_ffi::LoftStore::alloc_vector_from_bytes` so per-library wasm
@@ -182,7 +178,7 @@ pub fn alloc_vector_from_bytes(store: &mut Store, elem_size: u32, count: u32, da
     rec
 }
 
-/// O8.1a: Pre-allocate a vector record with capacity for `count` elements.
+/// Pre-allocate a vector record with capacity for `count` elements.
 /// Sets the vector pointer and length=0.  Subsequent `vector_append` calls
 /// will find enough space and never call `store.resize`.
 #[inline]
@@ -256,10 +252,10 @@ pub fn reserve_vector(db: &DbRef, count: i64, elem_size: u32, stores: &mut [Stor
     }
 }
 
-/// @PLN157 § V-am (`@FR-R-PushFill`) — reserve room for `extra` MORE elements beyond the
-/// vector's current length: the reservation a counted push loop makes once before it runs
-/// instead of growing per push.  A non-positive `extra` reserves nothing; an absent owner
-/// slot reserves nothing (the pushes' own growth handles it, as before).
+/// `@FR-R-PushFill` — reserve room for `extra` MORE elements beyond the vector's
+/// current length: the reservation a counted push loop makes once ahead of the
+/// loop instead of growing per push.  A non-positive `extra` or an absent owner
+/// slot reserves nothing (the pushes' own growth handles it).
 pub fn reserve_more(db: &DbRef, extra: i64, elem_size: u32, stores: &mut [Store]) {
     if extra <= 0 {
         return;
@@ -285,9 +281,8 @@ pub fn reserve_more(db: &DbRef, extra: i64, elem_size: u32, stores: &mut [Store]
 
 /// `@FR-R-ByteCopy` — append `bytes` to a byte vector as ONE copy, growing it the way the
 /// per-element push grows (`vector_append`: to twice what is needed once the room runs
-/// out, so a run of appends stays O(1) amortised and the store does not fragment).  A
-/// reservation to the exact length instead (`reserve_more`) reallocated on every chunk and
-/// copied the whole vector each time — measured at 2 ns a byte, against 0.05 for the copy.
+/// out, so a run of appends stays O(1) amortised and the store does not fragment;
+/// exact-length reservation via `reserve_more` would reallocate and copy on every chunk).
 /// The vector's element is one byte stored raw, so the bytes are the elements.  A vector
 /// with no record takes nothing, as the per-element push takes nothing.
 pub fn append_bytes(db: &DbRef, bytes: &[u8], stores: &mut [Store]) {
@@ -417,9 +412,8 @@ fn append_handle_names_no_record(db: &DbRef, vec_rec: u32, cur_words_signed: i32
 /// from that word would wrap, and the append would then copy an unbounded length
 /// (loft#810); the message names the owner slot and the target record.
 pub fn vector_append(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
-    // Appending to a null (absent) vector is a no-op for now — it must never
-    // index stores[u16::MAX].  Plan-25 Q4: make this a loud error once null is
-    // a first-class vector value (P2/P3); P1 only guarantees no OOB.
+    // Appending to a null (absent) vector is a no-op and never indexes
+    // `stores[u16::MAX]`.
     if db.is_null() {
         return DbRef::NULL;
     }
@@ -441,7 +435,7 @@ pub fn vector_append(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
     } else {
         let length = store.get_u32_raw(vec_rec, 4);
         let needed = length + 1;
-        // P5 — amortised (~2x) growth.  Current capacity in elements:
+        // Amortised (~2x) growth.  Current capacity in elements:
         // claimed words -> bytes -> minus the 8-byte header (claim:i32 +
         // length:u32) -> / element size.  When out of room grow to ~2x so
         // appends are O(1) amortised and the store doesn't fragment into
@@ -475,10 +469,8 @@ pub fn vector_append(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
         // is right for the type the caller thinks it is holding.  `LOFT_NO_SLOT_REUSE=1`
         // settles it in one run — if the fault vanishes, the slot had two owners.
         let cur_cap = append_capacity(store, db, vec_rec, size);
-        // An element that fits needs no `resize`: that call re-read the header, bumped
-        // the store generation and answered the same record on every append that was
-        // not a growth step (@PLN157 § V-k — 2 % of the `lock` row).  The growth step
-        // keeps the ~2x ladder.
+        // An element that fits needs no `resize`, avoiding a redundant header read and
+        // store-generation bump; growth steps keep the ~2x ladder.
         if needed > cur_cap {
             let new_vec = store.resize(vec_rec, checked_vec_cap(grown_elems(needed, size), size));
             // `@FR-H-LongRef` — the content moved, the field holding it did not: rewrite the
@@ -507,7 +499,7 @@ pub fn vector_finish(db: &DbRef, stores: &mut [Store]) {
     store.set_u32_raw(vec_rec, 4, length + 1);
 }
 
-/// @PLN157 § V-al (`@FR-R-LoopBuffer`) — reset a vector BUFFER record (the one-field shape
+/// `@FR-R-LoopBuffer` — reset a vector BUFFER record (the one-field shape
 /// `OpDatabase` mints to back a vector local) to EMPTY without clearing its store: the
 /// vector keeps its record and its capacity, and its length becomes 0.  Only for elements
 /// that own no heap — the emitter's gate reads that off the layout — because a length reset
@@ -517,7 +509,7 @@ pub fn vector_buffer_reset(db: &DbRef, stores: &mut [Store]) {
         return;
     }
     let store = keys::mut_store(db, stores);
-    // @PLN174 F5 — a buffer that VIEWS foreign bytes (bound from a bridge's answer or a
+    // A buffer that VIEWS foreign bytes (bound from a bridge's answer or a
     // slice of a mapping on the previous pass) has no length to reset: the reset drops
     // the view, and the buffer is the ordinary empty one the next pass fills.
     if store.is_foreign() {
@@ -564,16 +556,10 @@ pub fn sorted_new(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
             store.set_u32_raw(db.rec, db.pos, new_sorted);
             sorted_rec = new_sorted;
         }
-        // The scratch slot the constructor writes into is the one `sorted_finish` /
-        // `ordered_finish` will read the new record back out of, and at length 0 they
-        // take the "first record needs no reordering" path and read slot 0 — not
-        // `length + 1`.  Both branches only ever meet at length 0 through a
-        // collection that was EMPTIED and still holds its allocation, which
-        // `coll[key] = null` produces and `coll = []` does not (it drops the
-        // record, so the branch above claims a fresh one).  The append then landed
-        // in slot 1 while `sorted_finish` published slot 0 — the bytes of the last
-        // element removed, with its text already freed, so `x.a += [E{k:9,…}]` read
-        // back as the removed `2:null` and the new element was simply lost.
+        // When an existing allocation has `length == 0` (after `coll[key] = null`
+        // emptied it without dropping the record), `sorted_finish` / `ordered_finish`
+        // publish slot 0 directly without reordering, so write into slot 0 rather
+        // than `length + 1`.
         let slot = if length == 0 { 0 } else { length + 1 };
         // return the last record inside the allocation
         DbRef {
@@ -600,12 +586,12 @@ pub fn sorted_finish(sorted: &DbRef, size: u32, keys: &[Key], stores: &mut [Stor
     };
     let (pos, found) = sorted_find_record(sorted, true, size as u16, stores, keys, &rec);
     let store = keys::mut_store(sorted, stores);
-    // @P306 — a record with this key already exists: replace it in place
-    // (latest insert wins) and do NOT grow.  The just-appended record at
-    // `latest_pos` overwrites the existing slot; length stays the same so
-    // the spare end slot is discarded.  (Any nested heap in the overwritten
-    // record orphans within the store — consistent with the other in-place
-    // keyed replaces; reclaimed when the collection is freed.)
+    // A record with this key already exists: replace it in place (latest insert
+    // wins) and do NOT grow.  The just-appended record at `latest_pos`
+    // overwrites the existing slot; length stays the same so the spare end slot
+    // is discarded.  (Any nested heap in the overwritten record orphans within
+    // the store — consistent with the other in-place keyed replaces; reclaimed
+    // when the collection is freed.)
     if found {
         store.copy_block(
             sorted_rec,
@@ -669,16 +655,9 @@ pub fn ordered_finish(sorted: &DbRef, rec: &DbRef, keys: &[Key], stores: &mut [S
         keys::mut_store(sorted, stores).set_u32_raw(sorted_rec, slot, rec.rec);
         return if displaced == rec.rec { 0 } else { displaced };
     }
-    // Shift the tail up one slot to open a gap at `pos` — the same three lines
-    // `sorted_finish` runs for the by-value case, with the element size fixed at
-    // the 4-byte rec-id an `ordered` array holds.
-    //
-    // Both halves used to be wrong, in units (loft#719).  The guard read
-    // `8 + length * 4 > pos`, comparing a BYTE OFFSET against an ELEMENT INDEX,
-    // so it was true even when appending at the end (`pos == length`) where
-    // there is nothing to shift.  And the size read `8 + length * 4 - pos * 4`,
-    // which is `(length - pos) * 4` PLUS EIGHT — so every insert copied eight
-    // bytes too many, running past the array on the last slot.
+    // Shift the tail `[pos .. length)` up one 4-byte slot (`(length - pos) * 4`
+    // bytes starting at byte offset `8 + pos * 4`) to open a gap at element
+    // index `pos` when inserting ahead of the end (loft#719).
     if pos < length {
         keys::mut_store(sorted, stores).copy_block(
             sorted_rec,
@@ -795,7 +774,7 @@ pub fn clear_vector(db: &DbRef, stores: &mut [Store]) {
         return;
     }
     let store = keys::mut_store(db, stores);
-    // @PLN174 F4b — a view of foreign bytes is dropped by its clear, never written.
+    // A view of foreign bytes is dropped by its clear, never written.
     if store.is_foreign() {
         store.release_foreign();
         return;
@@ -887,7 +866,7 @@ pub fn elem_index(from: i64, len: u32) -> Option<u32> {
     }
 }
 
-/// The indices a fill covers (@PLN157 § V-ae, `@FR-R-Fill`): `base + lo` through `base + hi`,
+/// The indices a fill covers (`@FR-R-Fill`): `base + lo` through `base + hi`,
 /// the end included when the range is `..=` and excluded when it is `..`.
 #[derive(Clone, Copy, Debug)]
 pub struct FillSpan {
@@ -948,13 +927,13 @@ impl VecHeader {
     }
 }
 
-/// The scalar types a fused element WRITE stores (@PLN157 P4b), with the typed
-/// `Store` setter its fallback path uses — so the off-fast-path write is the same
-/// call the `#rust` template made, not a second spelling of it.
+/// The scalar types a fused element WRITE stores, with the typed `Store` setter
+/// its fallback path uses — so the off-fast-path write is the same call the
+/// `#rust` template makes, not a second spelling of it.
 pub trait HoistScalar: Copy + 'static {
     fn set_in(store: &mut crate::store::Store, rec: u32, fld: u32, val: Self);
-    /// The runtime's own append of this kind — the growth step of a hoisted push
-    /// (@PLN157 § V-q), so the capacity ladder has one definition.
+    /// The runtime's own append of this kind — the growth step of a hoisted push,
+    /// so the capacity ladder has one definition.
     fn append_in(stores: &mut crate::database::Stores, db: &DbRef, val: Self);
 }
 
@@ -1026,7 +1005,7 @@ impl HoistScalar for u8 {
     }
 }
 
-/// A vector header a loop PUSHES through (@PLN157 § V-q, `@FR-R-Push`): the header plus the
+/// A vector header a loop PUSHES through (`@FR-R-Push`): the header plus the
 /// record's capacity in elements, so a push that fits is a bounds test, one store and a
 /// length bump, and only the growth step re-enters the runtime's append and re-derives.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1155,8 +1134,8 @@ pub fn vec_header(db: &DbRef, stores: &[Store]) -> VecHeader {
 ///
 /// # Panics
 ///
-/// Under `VERIFY`, when the header no longer describes `db` — that is the whole point of
-/// the switch. Never in the emitted default (`VERIFY == false`).
+/// Under `VERIFY`, when `h` differs from `vec_header(db, stores)`. Never when
+/// `VERIFY == false`.
 #[must_use]
 #[inline]
 pub fn get_vector_hoisted<const VERIFY: bool>(
@@ -1193,7 +1172,7 @@ fn get_vector_cold(db: &DbRef, size: u32, from: i64, stores: &[Store]) -> DbRef 
     get_vector(db, size, from, stores)
 }
 
-/// @PLN157 § V-ak (`@FR-R-Base`) — the address of element 0 of the vector `h` describes,
+/// `@FR-R-Base` — the address of element 0 of the vector `h` describes,
 /// or null for an absent vector.  Bound once beside a header in a loop the emitter proved
 /// GROWS NO STORE, so the buffer the address points into cannot be reallocated while the
 /// loop runs; [`get_elem_at`] and `Stores::vec_set_at` then reach an element with one
@@ -1225,9 +1204,8 @@ pub fn rec_ptr(db: &DbRef, stores: &[Store]) -> *const u8 {
         std::ptr::null()
     } else {
         // Counted from the record's byte 8, which `elem_base` answers for an owned record
-        // and for a FOREIGN store's record alike (@PLN174: its elements sit at `pos` 8
-        // onward in the span, as an owned vector's do in its record).  Taken from
-        // `base_ptr` alone, an element of a foreign vector read bytes of the empty store.
+        // and for a FOREIGN store's record alike (foreign elements also sit at `pos` 8
+        // onward in their span, whereas `base_ptr` points at the empty backing store).
         stores[db.store_nr as usize]
             .elem_base(db.rec)
             .wrapping_add(db.pos as usize)
@@ -1254,8 +1232,8 @@ pub fn rec_locked(db: &DbRef, stores: &[Store]) -> bool {
 ///
 /// # Panics
 ///
-/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the address or the value no longer agrees
-/// with a fresh store read.  Never in the emitted default.
+/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when `ptr` or the loaded value disagrees
+/// with a fresh store read.  Never when `verify == false`.
 #[must_use]
 #[inline]
 pub unsafe fn rec_get<T: Copy + PartialEq + std::fmt::Debug>(
@@ -1297,7 +1275,7 @@ pub unsafe fn rec_get<T: Copy + PartialEq + std::fmt::Debug>(
 ///
 /// # Panics
 ///
-/// Under `VERIFY`, when the address no longer agrees with a fresh derivation.
+/// Under `VERIFY`, when `ptr` disagrees with a fresh `rec_ptr(db, stores)`.
 #[inline]
 pub unsafe fn rec_set<T: Copy>(
     ptr: *const u8,
@@ -1361,8 +1339,8 @@ fn rec_set_refused(null: bool, store_nr: u16, rec: u32, at: u32, stores: &[Store
 ///
 /// # Panics
 ///
-/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header or the base no longer matches
-/// a fresh derivation — a store grew or moved under the loop.  Never in the emitted default.
+/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when `h` or `base` disagrees with
+/// a fresh derivation (a store grew or moved under the loop).  Never when `VERIFY == false`.
 // The eight arguments are `get_elem_hoisted`'s seven plus the base, and the emitter spells
 // both calls from one site; a struct would name nothing.
 #[allow(clippy::too_many_arguments)]
@@ -1518,8 +1496,8 @@ pub const SUM_BOUND: i64 = 1 << 40;
 ///
 /// # Panics
 ///
-/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header or the base no longer matches a
-/// fresh derivation.  Never in the emitted default.
+/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when `h` or `base` disagrees with a
+/// fresh derivation.  Never when `VERIFY == false`.
 #[allow(clippy::inline_always)] // an `Option` that is not inlined is a real return slot
 #[must_use]
 #[inline(always)]
@@ -1578,21 +1556,19 @@ pub fn field_of<T: Copy>(db: &DbRef, fld: u32, absent: T, stores: &[Store]) -> T
 /// One indexed element read against an already-derived [`VecHeader`]: the bounds test and
 /// the typed load, with no `DbRef` built between them (loft#885 stage 2).
 ///
-/// [`get_vector_hoisted`] removes the store resolution and the length load; this removes what
-/// was left — building the element `DbRef`, testing its `rec` for the null element, resolving
-/// the store a second time from it, and the `rec != 0 && valid(..)` guard inside the typed
-/// getter, which had already been decided by the bounds test. What remains is one comparison
-/// and one load.
+/// [`get_vector_hoisted`] skips the store resolution and the length load; this also skips
+/// building an intermediate element `DbRef`, re-resolving the store from it, and repeating
+/// the bounds test inside the typed getter, leaving one comparison and one load.
 ///
 /// `absent` is the getter's own null sentinel (`f32::NAN`, `i64::MIN`, …), so an index that
-/// addresses nothing answers exactly what the unfused pair answered.  The index is resolved
+/// addresses nothing answers what the unfused pair answers.  The index is resolved
 /// by [`elem_index`], the definition [`get_vector`] uses, so a negative index addresses from
 /// the end here too — inline, with no call on any path (`@FR-R-Cold`'s fold clause).
 ///
 /// # Panics
 ///
-/// Under `VERIFY`, when the header no longer describes `db`, or when the answer differs from
-/// a fresh read through [`get_vector`]. Never in the emitted default.
+/// Under `VERIFY`, when `h` disagrees with `vec_header(db, stores)` or when the result
+/// differs from a fresh read through [`get_vector`]. Never when `VERIFY == false`.
 #[must_use]
 #[inline]
 pub fn get_elem_hoisted<T: Copy, const VERIFY: bool>(
@@ -1722,8 +1698,8 @@ pub fn text_span_of(h: &VecHeader, stores: &[Store]) -> (*const u8, u32) {
 /// `(ptr, size)` is that store's span, unchanged since it was derived for the same reason.
 ///
 /// # Panics
-/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when the header, the base or the span no longer
-/// matches a fresh derivation — a store grew or moved under the loop.
+/// Under `VERIFY` (`LOFT_HOIST_VERIFY=1`), when `h`, `base`, or `(ptr, size)` disagrees
+/// with a fresh derivation (a store grew or moved under the loop).
 #[inline]
 pub unsafe fn text_elem_at<const VERIFY: bool>(
     h: &VecHeader,
@@ -1827,7 +1803,7 @@ fn text_elem_cold(db: &DbRef, from: i64, stores: &[Store]) -> &'static str {
     }
 }
 
-/// Equality for the checking form of a hoisted scalar (@PLN157 P4c): a float compares
+/// Equality for the checking form of a hoisted scalar: a float compares
 /// NaN-equal, because the getters answer `NAN` at an absent record and two such reads must
 /// agree.
 pub trait HoistEq: Copy + std::fmt::Debug {
@@ -1857,7 +1833,7 @@ impl HoistEq for f32 {
 /// @FR-Col-RemoveDense — a vector stays DENSE: removing index `i` shifts every later
 /// element down one, so there are no holes and no tombstones and index `j > i` now names what
 /// was at `j+1`.  That renumbering is what ends the place a view names (@FR-B-Disturb), so it
-/// is a contract rather than an implementation choice (@PLN130 F3 declined hole-punching).
+/// is a contract rather than an implementation choice.
 pub fn remove_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) -> bool {
     if db.is_null() {
         return false; // nothing to remove from a null (absent) vector
@@ -1888,8 +1864,8 @@ pub fn remove_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
 }
 
 /**
-With before this returns index+1 before any matching element.
-Otherwise, return the index of the element after.
+With `before == true`, return `index + 1` ahead of any matching element;
+otherwise return the index of the element after.
 */
 #[must_use]
 pub fn sorted_find(
@@ -2104,11 +2080,7 @@ pub fn vector_next(data: &DbRef, pos: &mut i32, size: u16, stores: &[Store]) {
 /// The byte-offset mirror of [`vector_step_rev`], which does the same walk in
 /// element indices for an inline `sorted`.  `pos == i32::MAX` or any position past
 /// the last slot is the not-yet-started sentinel and begins at the last element;
-/// `i32::MAX` is answered once the walk has passed the first.
-///
-/// Its absence is why `rev()` over an `ordered` collection walked FORWARDS: the
-/// stepper had only [`vector_next`], so the reverse bit had nothing to select
-/// (loft#904).
+/// `i32::MAX` is answered once the walk has passed the first (loft#904).
 pub fn vector_prev(data: &DbRef, pos: &mut i32, size: u16, stores: &[Store]) {
     let rec = keys::store(data, stores).collection_rec(data.rec, data.pos);
     if rec == 0 {
@@ -2134,23 +2106,17 @@ pub fn vector_prev(data: &DbRef, pos: &mut i32, size: u16, stores: &[Store]) {
 /// The slot stride of an `ordered` collection: it holds 4-byte record ids.
 ///
 /// A hash's iteration scratch can stride 8 (`(record, offset)` pairs for arena
-/// entries, @PLN135 arc H) and reads its width out of its own header — but that
-/// scratch is only ever walked UNBOUNDED, so it never reaches the cursor
-/// arithmetic below.
+/// entries) and reads its width out of its own header — but that scratch is
+/// only ever walked UNBOUNDED, so it never reaches the cursor arithmetic below.
 const ORDERED_STRIDE: u32 = 4;
 
 /// The `(start, finish)` cursor pair for iterating an `ordered` collection over a
 /// key range — the shared derivation both backends call, the way `btree::range_cursors`
 /// is shared for an `index`.
 ///
-/// Both cursors are BYTE OFFSETS into the slot vector, which is the unit
-/// [`vector_next`] / [`vector_prev`] walk in and [`step_ordered`] returns. Deriving
-/// them as slot INDICES is what loft#904 was: `State::iterate` produced indices,
-/// the stepper read them as byte offsets, and a bounded range therefore walked from
-/// somewhere inside the vector's header — every element reading zero going forwards,
-/// a SIGSEGV going backwards. Each backend had its own copy of the derivation and
-/// they had already drifted apart, which nothing noticed because neither was ever
-/// consumed.
+/// Both cursors are BYTE OFFSETS (`8 + slot * ORDERED_STRIDE`) into the slot vector,
+/// matching the unit [`vector_next`], [`vector_prev`], and [`step_ordered`] advance by
+/// (loft#904).
 ///
 /// The index arithmetic mirrors the `sorted` arm (`State::iterate`, `on = 2`), which
 /// is correct and whose bound semantics loft#691 settled — a collection's kind must
@@ -2281,13 +2247,11 @@ pub fn step_ordered(
     reverse: bool,
 ) -> (DbRef, u32) {
     let store = keys::store(data, stores);
-    // @PLN135 arc H — a hash's entries are SLOTS in a chunked arena, so an element is
-    // `(record, offset)` and no longer a record number whose body starts at 8.  Its
-    // scratch therefore strides 8 bytes and says so in the header word the builder
-    // writes; every other producer (radix, index, the co-located on=3 path) leaves
-    // that word 0 and keeps the 4-byte rec-number form.  Reading the width from the
-    // scratch is what lets one stepper serve both without the caller having to know
-    // which kind built it.
+    // A hash's entries are `(record, offset)` slots in a chunked arena rather than
+    // standalone records whose payload starts at byte 8.  Its scratch therefore
+    // strides 8 bytes and records that width in `SCRATCH_TAG_FLD`; every other
+    // producer (radix, index, and the co-located `on=3` path) leaves that word 0
+    // for 4-byte record numbers, letting one stepper serve both layouts.
     let tag = if sourced {
         store.get_u32_raw(data.rec, data.pos + SCRATCH_TAG_FLD - 4)
     } else {
@@ -2377,9 +2341,6 @@ pub fn vector_step_rev(data: &DbRef, pos: &mut i32, stores: &[Store]) {
 /// in the same store.  We sort the OFFSETS by what they point
 /// at — the string data stays in place; only the offset order
 /// changes.
-///
-/// Added in @PLAN37 phase 10.8 to extend `sort()` from
-/// numeric-only to also cover `vector<text>`.
 pub fn sort_text_vector(db: &DbRef, stores: &mut [Store]) {
     let len = length_vector(db, stores) as usize;
     if len < 2 {
@@ -2604,10 +2565,10 @@ mod elem_index_tests {
 
 #[cfg(test)]
 mod plan25_null_vector_tests {
-    //! @PLN25 Phase 1: a null vector (`DbRef::NULL`, `store_nr == u16::MAX`) must
-    //! flow through every store accessor WITHOUT indexing `stores[u16::MAX]`.
-    //! Passing an empty `stores` slice proves the `is_null()` guard returns
-    //! before any dereference — a missed guard would panic on the empty slice.
+    //! A null vector (`DbRef::NULL`, `store_nr == u16::MAX`) must flow through
+    //! every store accessor WITHOUT indexing `stores[u16::MAX]`.  Passing an
+    //! empty `stores` slice proves the `is_null()` guard returns ahead of any
+    //! dereference — a missed guard would panic on the empty slice.
     use super::{
         clear_vector, get_vector, insert_vector, length_vector, remove_vector, reverse_vector,
         sort_vector, vector_append,

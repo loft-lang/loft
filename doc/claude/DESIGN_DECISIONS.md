@@ -93,6 +93,8 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C162](DESIGN_DECISIONS_SYNTAX.md#c162--a-guard-on-a-multi-pattern-arm-is-asked-of-each-listed-pattern-that-matches) — a guard on a multi-pattern arm is asked of each listed pattern that matches
 - [C163](DESIGN_DECISIONS_SYNTAX.md#c163--a-null-written-into-a-dense-slot-is-the-slot-types-default) — a null written into a dense slot is the slot type's default
 - [C168](DESIGN_DECISIONS_SYNTAX.md#c168--where-a-function-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ) — where a function is declared changes nothing a program can observe; its internal numbers may differ
+- [C174](DESIGN_DECISIONS_SYNTAX.md#c174--no-syntax-or-ast-macros-compile-time-metaprogramming-uses-types-reflection-and-generics) — no syntax or AST macros; compile-time metaprogramming uses types, reflection and generics
+- [C175](DESIGN_DECISIONS_SYNTAX.md#c175--interfaces-have-no-runtime-vtable-representation-compile-time-generics-may-grow-onto-existing-structures) — interfaces have no runtime vtable representation; compile-time generics may grow onto existing structures
 
 ## Collections — [DESIGN_DECISIONS_COLLECTIONS.md](DESIGN_DECISIONS_COLLECTIONS.md)
 

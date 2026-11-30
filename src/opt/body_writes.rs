@@ -71,10 +71,9 @@ pub(crate) fn link_targets(vars: &crate::variables::Function, v: u16) -> Vec<u16
 }
 
 /// Add to `rebound` every link whose target — or whose target's target — is in it.  A
-/// header, a base, an address or a memo hoisted off `g.tags` with `g = &e` describes the
-/// record `e` named on the way in; once the body rebinds `e`, `g` reads another record
-/// while the hoisted fact still describes the first (measured 2026-09-22: `link_view`
-/// answered 15 for 16 on native, with every switch on or off).
+/// header, a base, an address, or a memo hoisted off `g.tags` with `g = &e` describes the
+/// record `e` named on entry; if the body rebinds `e`, `g` reads the new record while the
+/// hoisted fact still describes the original one.
 pub(crate) fn close_over_links(rebound: &mut HashSet<u16>, vars: &crate::variables::Function) {
     loop {
         let mut grew = false;

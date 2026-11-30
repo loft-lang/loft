@@ -680,6 +680,7 @@ impl Parser {
         // buffers below and before the H5 snapshot.
         self.refresh_bound_method_stubs();
         self.promote_late_text_buffers();
+        self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.widen_late_call_joins();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on
@@ -869,10 +870,45 @@ impl Parser {
         }
     }
 
+    pub(super) fn resolve_late_lambda_returns(&mut self) {
+        for (lambda_d, callee, set_param0) in std::mem::take(&mut self.late_lambda_returns) {
+            let callee_d = self.data.def_nr(&callee);
+            if callee_d == u32::MAX || (lambda_d as usize) >= self.data.definitions.len() {
+                continue;
+            }
+            let raw = self
+                .data
+                .def(callee_d)
+                .returned()
+                .unrewritten()
+                .without_deps();
+            if raw.is_unknown() || matches!(raw.base(), Type::Void | Type::Never) {
+                continue;
+            }
+            if set_param0
+                && !self.data.definitions[lambda_d as usize]
+                    .attributes
+                    .is_empty()
+                && self.data.definitions[lambda_d as usize].attributes[0]
+                    .typedef
+                    .is_unknown()
+            {
+                self.data.definitions[lambda_d as usize].attributes[0].typedef = raw.clone();
+            }
+            if matches!(self.data.def(lambda_d).returned().base(), Type::Void) {
+                let boxed = self.boxed_tuple_return(raw);
+                self.data.definitions[lambda_d as usize].returned = boxed;
+                self.adopted_ret_defs.insert(lambda_d);
+            }
+        }
+    }
+
     pub(super) fn reserve_late_return_buffers(&mut self) {
         for d in 0..self.data.definitions.len() as u32 {
             let def = self.data.def(d);
-            if !matches!(self.data.def_type(d), DefType::Function)
+            let is_promotable_generic = self.data.def_type(d) == DefType::Generic
+                && !self.return_shape_depends_on_type_var_of(d, def.returned());
+            if (!matches!(self.data.def_type(d), DefType::Function) && !is_promotable_generic)
                 || *def.code() == Value::Null
                 || def.returned_ref
                 || def.is_operator()
@@ -1069,8 +1105,11 @@ impl Parser {
             // and appended at the end.  Unrecognised, every `for (a, b) in v par(…)` stopped
             // the compiler with this assertion on both backends, while the `code!` harness,
             // which does not run H5, kept its tests green (loft#1802's matrix).
-            let lazy_par_wrapper =
-                matches!(dt, DefType::Function) && name.starts_with("__par_destructure_w_");
+            let lazy_par_wrapper = matches!(dt, DefType::Function)
+                && (name.starts_with("__par_destructure_w_")
+                    || name.starts_with("__par_nullable_w_")
+                    || name.starts_with("__par_linked_w_")
+                    || name.starts_with("__par_narrow_w_"));
             assert!(
                 lazy_wrapper
                     || lazy_instantiation

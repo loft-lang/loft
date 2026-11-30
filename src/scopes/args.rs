@@ -645,7 +645,12 @@ impl Scopes<'_> {
                         ops[..n - 1]
                             .iter()
                             .filter_map(|op| match op {
-                                Value::Set(v, _) => Some(*v),
+                                Value::Set(v, val)
+                                    if matches!(val.as_ref(), Value::Null)
+                                        && function.tp(*v).is_heap_owned() =>
+                                {
+                                    Some(*v)
+                                }
                                 _ => None,
                             })
                             .collect()
@@ -656,11 +661,15 @@ impl Scopes<'_> {
                     for _ in 0..n - 1 {
                         preamble.push(it.next().unwrap());
                     }
+                    let final_val = it.next().unwrap();
+                    let mut tail_vars = Vec::new();
+                    super::scan::tail_vars_through_arms(&final_val, &mut tail_vars);
                     for v in a56_owned {
                         self.var_scope.insert(v, self.scope);
-                        self.mark_lift_handoff(v, arg_idx, transfer_copy, moved_arg);
+                        if tail_vars.contains(&v) {
+                            self.mark_lift_handoff(v, arg_idx, transfer_copy, moved_arg);
+                        }
                     }
-                    let final_val = it.next().unwrap();
                     // the remaining Call may also be struct-returning
                     // (e.g. normalize3(__lift_1) inside add_dir).  Lift it too.
                     if let Some(tp) =
@@ -1497,11 +1506,13 @@ impl Scopes<'_> {
             .is_some_and(|sc| *sc == self.scope || self.stack.contains(sc))
     }
 
-    /// The A5.6 hoistable preamble: `Insert([Set(v₁, Null), …, Set(vₙ, Null), value])` where
-    /// every `vᵢ` OWNS a heap store.  One `Set` is the shape the `Value::Block` arm returns
+    /// The A5.6 hoistable preamble: `Insert([Set(v₁, …), …, Set(vₙ, …), value])` where
+    /// every `Set` is a pre-init (`Null`, or `""` for a text local) and at least one `vᵢ`
+    /// OWNS a heap store.  One `Set` is the shape the `Value::Block` arm returns
     /// for a value block that yields an owned temp — a `#reading file` read, a `??` join;
-    /// several are the pre-inits `scan_if` emits for the owned temps an `if` arm defines (a
-    /// value-struct `==` in an `&&` arm binds one `__veq` per operand).  [`Self::scan_args`]
+    /// several are the pre-inits `scan_if` emits for the locals an `if` arm defines (an
+    /// owned keyed literal `m` alongside its borrowed element cursor `_elm_1`, or a
+    /// value-struct `==` in an `&&` arm binding one `__veq` per operand).  [`Self::scan_args`]
     /// lifts every `Set` into the enclosing statement list so each slot's `first_def` lives
     /// OUTSIDE the argument expression; a `Set` left inside it puts `ConvRefFromNull` on the
     /// eval stack between two arguments (`leak_check::check_arg_ref_allocs`).
@@ -1515,8 +1526,16 @@ impl Scopes<'_> {
     /// literally as a `let` statement inside an argument list — rustc "expected
     /// expression, found `let` statement" — and which nothing then freed (loft#899).
     pub(super) fn is_null_init_preamble(ops: &[Value], function: &Function) -> bool {
+        let is_pre_init = |op: &Value| match op {
+            Value::Set(_, val) => {
+                matches!(val.as_ref(), Value::Null)
+                    || matches!(val.as_ref(), Value::Text(s) if s.is_empty())
+            }
+            _ => false,
+        };
         ops.len() >= 2
-            && ops[..ops.len() - 1].iter().all(|op| {
+            && ops[..ops.len() - 1].iter().all(is_pre_init)
+            && ops[..ops.len() - 1].iter().any(|op| {
                 matches!(op, Value::Set(v, val)
                     if matches!(val.as_ref(), Value::Null) && function.tp(*v).is_heap_owned())
             })

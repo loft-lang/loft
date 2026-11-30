@@ -9,10 +9,6 @@
 use super::{Level, Parser, Position, Type, Value, diagnostic_format};
 
 impl Parser {
-    /// @PLAN48 P2: true when converting `src` → `dst` narrows a loft integer to a
-    /// smaller explicit width (e.g. `integer` → `i32`, or `i32` → `u8`), which
-    /// loses data.  Widening (`i32` → `integer`) and same-width are not narrowing.
-    /// A plain `integer`/`wide`/`u32` has no `forced_size` and is treated as 8 bytes.
     /// The noun a const-modification diagnostic should use — "const parameter" for one the
     /// author declared, "const variable" for a local.  The one place that joins the two facts
     /// the answer needs, because they live apart: the variable table knows the variable
@@ -209,17 +205,14 @@ impl Parser {
         self.data.integer_name(t)
     }
 
-    /// @PLAN48 P2: literal exemption — true when `code` is a constant integer that
-    /// provably fits `dst`'s full declared range, so `x: i32 = 5` / `f(5)` /
-    /// `f(65535)` to a `u16` param stay legal without `as`.  This is the TYPE-fit
-    /// question (a full-width register value); the narrower nullable-narrow-FIELD
-    /// sentinel reservation is a separate, store-only check
-    /// (`nullable_narrow_constant_refusal`) applied at the store face.
+    /// Literal exemption: true when `code` is a constant integer that provably fits `dst`'s
+    /// full declared range, so `x: i32 = 5`, `f(5)`, and `f(65535)` to a `u16` parameter need
+    /// no `as`. Checks full-width register range fit; nullable-narrow sentinel reservation is
+    /// checked separately at the store face (`nullable_narrow_constant_refusal`).
     ///
-    /// `@FR-I-Lit` — a literal checks at the width EXPECTED of it, and a value `if` or `match`
-    /// passes that expectation to each arm (`@FR-T-Chk`), so one whose every arm is a fitting
-    /// constant fits: `x: u8 = if c { 200 } else { 3 }` was refused while each arm alone was
-    /// accepted.  A value block's answer is its last operator.
+    /// `@FR-I-Lit` — a literal checks at its expected width, and a value `if` or `match`
+    /// forwards that expectation to each arm (`@FR-T-Chk`), so a branch expression whose every
+    /// arm is a fitting constant also fits. A value block's answer is its last operator.
     pub(super) fn int_value_fits(&self, code: &Value, dst: &Type) -> bool {
         let Type::Integer(spec) = dst else {
             return false;
@@ -498,18 +491,9 @@ impl Parser {
         }
     }
 
-    /// @PLN25 slice (c) — the `(N-Store)` teeth at a STORE site (typed assignment, field
-    /// construction, an index, a return). An un-discharged nullable `τ?` cannot be committed
-    /// to a non-nullable target — discharge it first with `?? <default>` or `match` (both
-    /// yield the non-null base). UNLIKE `convert`, this runs ONLY at store sites, so null-CHECK
-    /// comparisons (`x == null`) stay legal. Gated on `LOFT_PLN25_DN3`; returns `true` (and
-    /// emits the diagnostic) on a violation. A no-op (returns `false`) off / first pass.
-    /// @PLN102 (N-Store) — emit an N-Store diagnostic at the STORED VALUE's own span
-    /// (`at`) when the caller supplies one, else at the lexer cursor (the historical
-    /// position).  `None` is byte-identical to the old `diagnostic!(self.lexer, …)` path
-    /// (`lexer.diagnostic` == `pos_diagnostic` at the current position); a `Some` anchor
-    /// is used by the block-finalization callers whose cursor has advanced to the block's
-    /// `}`.  See doc/claude/plans/102-stability-contract/nstore-position-fix.md.
+    /// Emit an `(N-Store)` diagnostic at the stored value's own span (`at`) when supplied,
+    /// or at the current lexer cursor (`None`, used when the cursor is still on the value).
+    /// Block-finalization callers pass `Some` because their cursor has already advanced to `}`.
     pub(super) fn nstore_diag(&mut self, at: Option<&Position>, level: Level, message: &str) {
         match at {
             Some(p) => self.lexer.pos_diagnostic(level, p, message),
@@ -753,9 +737,8 @@ impl Parser {
     /// its null distinctly (the store proceeds and the slot holds the sentinel), an ERROR for a
     /// narrow width (`nstore_narrow`).  Answers whether the store was REFUSED.
     ///
-    /// Two askers and no third: [`Parser::convert`]'s `τ? ⤳ τ` arm, which every peel passes
-    /// (measured over the whole corpus, @PLN153 phase 3), and [`Parser::n_store_violation`]
-    /// for the few lowerings that store without converting.
+    /// Two callers: [`Parser::convert`]'s `τ? ⤳ τ` arm (which every peel passes) and
+    /// [`Parser::n_store_violation`] for lowerings that store without converting.
     pub(super) fn nstore_unwrap_report(
         &mut self,
         inner: &Type,
@@ -1139,11 +1122,7 @@ impl Parser {
     /// / `assert` condition, and the `!x` null test — three places that must agree about
     /// which values `rec` speaks for.
     ///
-    /// The list itself now lives in [`crate::data::is_dbref`], which asks the layout rather
-    /// than restating the variants; this keeps the name and the `.base()` peel the null-check
-    /// callers rely on.  Two homes for one predicate is what this collapses: `is_dbref` was
-    /// added on 2026-08-24 without checking whether the FULL list already had a home — the
-    /// search was made for the SHORT one and stopped there.
+    /// Delegates to [`crate::data::is_dbref`], peeling `.base()` for null-check callers.
     pub(crate) fn is_heap_handle(tp: &Type) -> bool {
         crate::data::is_dbref(tp.base())
     }

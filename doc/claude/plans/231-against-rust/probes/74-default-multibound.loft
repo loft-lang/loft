@@ -1,0 +1,96 @@
+// @PLN231 probe — PASSES (Pass 2, W0b)
+// Probe 74 — Multi-bound `<T: Short + Long>` diamond override disambiguation, two-hop
+// associated-type default chain (`TreeHolder.Leaf: LeafFmt`), and `operator compare` + `Self` join.
+interface LeafFmt {
+  fn raw_leaf(self: const Self) -> text
+  fn pretty_leaf(self: const Self) -> text {
+    "<{self.raw_leaf()}>"
+  }
+}
+
+struct LeafNode { s: text }
+fn raw_leaf(self: const LeafNode) -> text { self.s }
+
+struct CustomLeaf { s: text }
+fn raw_leaf(self: const CustomLeaf) -> text { self.s }
+fn pretty_leaf(self: const CustomLeaf) -> text { "[{self.s}]" }
+
+interface TreeHolder {
+  type Leaf: LeafFmt
+  fn root_leaf(self: const Self) -> Self.Leaf
+  fn describe_root(self: const Self) -> text {
+    lf: Self.Leaf = self.root_leaf();
+    lf.pretty_leaf()
+  }
+}
+
+struct PlainTree { v: text }
+fn root_leaf(self: const PlainTree) -> LeafNode { LeafNode { s: self.v } }
+
+struct FancyTree { v: text }
+fn root_leaf(self: const FancyTree) -> CustomLeaf { CustomLeaf { s: self.v } }
+
+fn check_tree<T: TreeHolder>(t: const T) -> text {
+  "{t.describe_root()}|{describe_root(t)}"
+}
+
+interface Short {
+  fn title_str(self: const Self) -> text
+  fn summary(self: const Self) -> text { "S:{self.title_str()}" }
+  fn short_only(self: const Self) -> text { "so:{self.title_str()}" }
+}
+
+interface Long {
+  fn title_str(self: const Self) -> text
+  fn summary(self: const Self) -> text { "L:{self.title_str()}" }
+  fn long_only(self: const Self) -> text { "lo:{self.title_str()}" }
+}
+
+struct OverriddenDoc { t: text }
+fn title_str(self: const OverriddenDoc) -> text { self.t }
+fn summary(self: const OverriddenDoc) -> text { "OVR:{self.t}" }
+
+fn both_bounds<T: Short + Long>(x: const T) -> text {
+  "{x.short_only()}|{x.long_only()}|{x.summary()}"
+}
+
+interface Clampable {
+  operator compare(self: Self, other: Self) -> Ordering
+  fn clamp_to(self: Self, lo: Self, hi: Self) -> Self {
+    if self < lo { lo } else if self > hi { hi } else { self }
+  }
+}
+
+struct Score { pts: integer, label: text }
+operator compare(self: Score, other: Score) -> Ordering {
+  if self.pts < other.pts { Less } else if self.pts > other.pts { Greater } else { Equal }
+}
+
+fn generic_clamp<T: Clampable>(x: T, lo: T, hi: T) -> T {
+  x.clamp_to(lo, hi)
+}
+
+fn main() {
+  pt = PlainTree { v: "oak" };
+  ft = FancyTree { v: "pine" };
+  assert_eq(pt.describe_root(), "<oak>", "concrete two-hop un-overridden default");
+  assert_eq(ft.describe_root(), "[pine]", "concrete two-hop overridden default");
+  assert_eq(check_tree(pt), "<oak>|<oak>", "bounded two-hop un-overridden");
+  assert_eq(check_tree(ft), "[pine]|[pine]", "bounded two-hop overridden");
+
+  doc = OverriddenDoc { t: "spec" };
+  assert_eq(both_bounds(doc), "so:spec|lo:spec|OVR:spec", "diamond override disambiguates");
+
+  assert_eq(generic_clamp(15, 0, 10), 10, "clamp int hi");
+  assert_eq((-3).clamp_to(0, 10), 0, "clamp int lo");
+  assert_eq("m".clamp_to("b", "t"), "m", "clamp text mid");
+
+  for r in 0..8 {
+    s_in = Score { pts: r * 5, label: "in{r}" };
+    s_lo = Score { pts: 10, label: "lo" };
+    s_hi = Score { pts: 25, label: "hi" };
+    c1 = generic_clamp(s_in, s_lo, s_hi);
+    c2 = s_in.clamp_to(s_lo, s_hi);
+    assert(c1.pts == c2.pts && c1.pts >= 10 && c1.pts <= 25, "clamp struct loop {r}");
+  }
+}

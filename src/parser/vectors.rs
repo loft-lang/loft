@@ -1105,6 +1105,9 @@ impl Parser {
                         }
                     }
                     for (i, v) in values.iter_mut().enumerate() {
+                        if !self.first_pass {
+                            crate::parser::widen_bare_fn_ref(v, &types[i]);
+                        }
                         if let Some(owned) = self.tuple_member_owned_copy(v, &types[i]) {
                             types[i] = owned;
                         }
@@ -1254,6 +1257,7 @@ impl Parser {
             } else {
                 orig_lhs
             };
+            let lhs_before = orig_lhs.map(|lhs| self.vars.tp(lhs).clone());
             let seeded;
             let unseeded = Type::Unknown(0);
             let link_tp;
@@ -1331,7 +1335,8 @@ impl Parser {
                 // nothing, and `b: vector<integer> = []; b = [1, 2][0..1]` reached the
                 // scopes pass with the slice unmaterialised (loft#1923).
                 if !self.author_declared(lhs) {
-                    self.vars.set_type(lhs, Type::Unknown(0));
+                    self.vars
+                        .set_type(lhs, lhs_before.unwrap_or(Type::Unknown(0)));
                 }
                 let build = std::mem::replace(val, Value::Null);
                 *val = v_block(vec![build, Value::Var(recv)], recv_tp.clone(), "Vector");
@@ -1846,11 +1851,19 @@ or build a local and use that."
         name
     }
 
-    /// loft#2188 — a lambda's body is a return position of its own, not the bind around it.
+    /// loft#2188 — a lambda's body is a return position of its own, not the bind around it;
+    /// neither does the outer assignment's destination slot refer to a variable in the
+    /// lambda's own frame (`assign_target` / `assign_replaces` / `append_dest`).
     pub(crate) fn parse_lambda(&mut self, code: &mut Value) -> Type {
         let outer_bind_rhs = std::mem::replace(&mut self.in_bind_rhs, false);
+        let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
+        let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
+        let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         let tp = self.parse_lambda_body(code);
         self.in_bind_rhs = outer_bind_rhs;
+        self.assign_target = outer_assign_target;
+        self.assign_replaces = outer_assign_replaces;
+        self.append_dest = outer_append_dest;
         tp
     }
 
@@ -1900,6 +1913,7 @@ or build a local and use that."
             return Type::Unknown(0);
         }
         let d_nr = self.context;
+        self.pending_reduce_fwd_init = None;
         self.mark_lambda_sandboxed(outer_context, d_nr);
         self.mark_template_lambda(outer_context, d_nr);
 
@@ -2173,11 +2187,19 @@ or build a local and use that."
     // false when `||` was consumed (zero params, no closing `|`).
     // Types are inferred from `lambda_hint` (set by the call-site parser) when omitted.
     // Produces Type::Function; runtime representation is d_nr as i32, same as fn-ref.
-    /// loft#2188 — a lambda's body is a return position of its own, not the bind around it.
+    /// loft#2188 — a lambda's body is a return position of its own, not the bind around it;
+    /// neither does the outer assignment's destination slot refer to a variable in the
+    /// lambda's own frame (`assign_target` / `assign_replaces` / `append_dest`).
     pub(crate) fn parse_lambda_short(&mut self, code: &mut Value, expect_close: bool) -> Type {
         let outer_bind_rhs = std::mem::replace(&mut self.in_bind_rhs, false);
+        let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
+        let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
+        let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         let tp = self.parse_lambda_short_body(code, expect_close);
         self.in_bind_rhs = outer_bind_rhs;
+        self.assign_target = outer_assign_target;
+        self.assign_replaces = outer_assign_replaces;
+        self.append_dest = outer_append_dest;
         tp
     }
 
@@ -2328,6 +2350,11 @@ or build a local and use that."
             return Type::Unknown(0);
         }
         let d_nr = self.context;
+        if self.first_pass
+            && let Some(callee) = self.pending_reduce_fwd_init.take()
+        {
+            self.late_lambda_returns.push((d_nr, callee, true));
+        }
         self.mark_lambda_sandboxed(outer_context, d_nr);
         self.mark_template_lambda(outer_context, d_nr);
 
@@ -4691,6 +4718,40 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 in_place_snapshot = snapshot;
             }
         }
+        // `@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Comp`, `@FR-O-Detach` — a block-valued build
+        // (`vals = s.map(|e| e.v + vals[0])`, `vals = vals.map(…)`) allocates ONE per-site
+        // `__vdb` at the head of its block (`if block` below).  On the second pass of an
+        // enclosing loop, `vals` still points at that `__vdb` store, so `OpDatabase(__vdb)`
+        // clears it before `fill` / `body` reads `vals`.  Snapshot `vals` ahead of `vector_db`
+        // and redirect every read of `vals` in the parts onto the snapshot.
+        let mut block_self_snapshot: Vec<Value> = Vec::new();
+        if block
+            && !self.first_pass
+            && self.assign_target != u16::MAX
+            && self.assign_replaces
+            && self.assign_target < self.vars.count()
+            && let Type::Vector(target_elem, _) = self.vars.tp(self.assign_target).base().clone()
+        {
+            let target = self.assign_target;
+            let mut parts = [
+                &mut fill,
+                &mut create_iter,
+                &mut for_next,
+                &mut if_step,
+                &mut body,
+            ];
+            if let Some(snapshot) = self.snapshot_read_destination(
+                target,
+                &Value::Var(target),
+                true,
+                false,
+                &target_elem,
+                &mut parts,
+                false,
+            ) {
+                block_self_snapshot = snapshot;
+            }
+        }
         // The container the loop appends through: the deferred store's own handle, or the
         // destination itself when nothing reads it back.
         let vec_expr = &match &deferred {
@@ -4887,6 +4948,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         let mut ls: Vec<Value> = Vec::new();
         if block {
+            ls.extend(block_self_snapshot);
             ls.extend(self.vector_db(in_t, vec));
             // After vector_db, vec's type carries the db dependency.  Propagate that
             // into tp so that (a) the block's result type keeps the db alive until the

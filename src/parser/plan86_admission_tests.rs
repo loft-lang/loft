@@ -334,7 +334,7 @@ fn stdlib_fs_env_caps_gate_real_functions() {
         "parse errors: {:?}",
         p.diagnostics.lines()
     );
-    // the fs/env surface is no longer flagged by the coverage lint
+    // Every function on the fs/env surface carries a capability tag.
     let untagged = p.untagged_public_symbols();
     for n in [
         "n_content",
@@ -612,9 +612,9 @@ fn totality_excludes_abort_ops_admits_total_arithmetic() {
     );
 }
 
-/// @PLN86 — any designated def flags the program as carrying sandboxed code (which
+/// Any designated def flags the program as carrying sandboxed code (which
 /// gates the load-time admission walk); a program with no sandboxed defs does not.
-/// The flag is backend-agnostic — it no longer forces interpret-only.
+/// The flag is backend-agnostic and applies equally to interpreted and native builds.
 #[test]
 fn has_sandboxed_defs_on_any_designation() {
     let p = parse_admit_libs(
@@ -1254,10 +1254,9 @@ fn admission_escape_suite_rejects_every_breakout() {
             ),
         ),
         (
-            // @PLN86 D-cap-2 — a lambda whose body touches ONLY script-owned data is
-            // now usable in sandboxed code: the admission walk descends into the
-            // lambda def and finds no host reach, so it admits (previously EVERY
-            // lambda was rejected wholesale as an untagged `__lambda_N` leaf).
+            // D-cap-2: a lambda whose body touches only script-owned data is
+            // admitted in sandboxed code because the admission walk descends into
+            // the lambda definition and verifies it has no host reach.
             "script-only lambda is usable (D-cap-2)",
             adm(
                 &["fn:ok"],

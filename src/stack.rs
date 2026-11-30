@@ -69,10 +69,9 @@ impl<'a> Stack<'a> {
         }
     }
 
-    /// @PLAN53 cluster 2 / S4 — codegen mirror of `State::stack_step`: one
-    /// eval-stack advance, always 8-rounded so the emitted `pos` operands
-    /// match the aligned runtime `stack_pos` (compile-time and runtime move
-    /// in lockstep, S1).
+    /// Codegen mirror of `State::stack_step`: one eval-stack advance, always
+    /// 8-rounded so the emitted `pos` operands match the aligned runtime
+    /// `stack_pos` (compile-time and runtime move in lockstep).
     #[inline]
     #[must_use]
     #[allow(clippy::unused_self)]
@@ -80,8 +79,8 @@ impl<'a> Stack<'a> {
         variables::aligned_stack_step(u32::from(size)) as u16
     }
 
-    /// @PLAN53 S4 — the gap between what a fn-ref op MOVES and what its stdlib
-    /// signature DECLARES.
+    /// The gap between what a fn-ref op MOVES and what its stdlib signature
+    /// DECLARES.
     ///
     /// `OpVarFnRef` / `OpPutFnRef` move a whole [`FN_REF_SLOT`]-byte fn-ref blob
     /// (`[d_nr i64][closure DbRef]`), but loft's type system cannot express a
@@ -90,9 +89,8 @@ impl<'a> Stack<'a> {
     ///
     /// The difference is **not a constant**: a `text` argument is a host-sized
     /// slot (`Str` = pointer + length), so it is 16 bytes where a pointer is 8
-    /// wide and 8 bytes on wasm32 where it is 4.  Hardcoding the 64-bit number
-    /// left every fn-ref bind 8 bytes out on wasm — native was correct, the
-    /// browser corrupted its operand stack on `f = some_fn`.
+    /// wide and 8 bytes on wasm32 where it is 4.  Hardcoding a 64-bit delta
+    /// would misalign every fn-ref bind (`f = some_fn`) by 8 bytes on wasm32.
     #[inline]
     #[must_use]
     pub fn fnref_signature_gap(&self) -> u16 {
@@ -135,9 +133,9 @@ impl<'a> Stack<'a> {
     /// Compile-time distance from the current eval-stack top down to
     /// variable `v`'s frame slot — the `pos` operand emitted for every
     /// positional var op (`OpPutInt`, `OpVarRef`, `OpFreeText`, …).
-    /// Both terms are `size()`-derived (see @PLAN53 cluster 2 / S1):
-    /// `position` is advanced by `variables::size` as codegen tracks the
-    /// eval stack, and `function.stack(v)` is the slot the allocator gave.
+    /// Both terms are `size()`-derived: `position` is advanced by
+    /// `variables::size` as codegen tracks the eval stack, and
+    /// `function.stack(v)` is the slot the allocator gave.
     ///
     /// # Panics
     /// When `v`'s slot exceeds the current eval position — which means
@@ -163,11 +161,11 @@ impl<'a> Stack<'a> {
 
     pub fn operator(&mut self, d_nr: u32) {
         let d = self.data.def(d_nr);
-        // @PLAN53 cluster 2 / S4: a mutable param / the return value each
-        // occupies one stepped eval-stack slot (`put_stack`/`get_stack`
-        // round to 8 in aligned mode), so sum the STEPPED sizes — Σ step,
-        // never step(Σ) — to stay in lockstep with the per-value pushes.
-        // `step` is identity when LOFT_ALIGN is off → V1 unchanged.
+        // A mutable param and the return value each occupy one stepped
+        // eval-stack slot (`put_stack`/`get_stack` round to 8 in aligned mode),
+        // so sum the STEPPED sizes — Σ step, never step(Σ) — to stay in
+        // lockstep with the per-value pushes.  `step` is identity when
+        // `LOFT_ALIGN` is off → V1 unchanged.
         let mut parameters = 0;
         for p in &d.attributes {
             if p.mutable {

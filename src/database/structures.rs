@@ -492,39 +492,29 @@ impl Stores {
             }
             Parts::Vector(c) => {
                 // The outer slot strides by the element type's own size — for a
-                // nested vector that is the 4-byte rec-id handle.  #475 used to
-                // special-case this to the INNER scalar width (min 4) because the
-                // element type registered as the level-collapsed inner scalar, so
-                // `size(c)` read the wrong thing; now that `vector_element_type`
-                // registers a real `vector<inner>`, `size(c)` IS the handle and
-                // the special case would re-introduce the very mismatch it fixed.
+                // nested vector (`vector_element_type` registers a real
+                // `vector<inner>`), `size(c)` is its 4-byte rec-id handle.
                 vector::vector_append(&d, u32::from(self.size(c)), &mut self.allocations)
             }
-            // @PLN135 arc H — a hash's entries live packed in a chunked arena instead
-            // of one store record each: no per-entry header word, no `Store::claim`
-            // rounding, and — what the measurement was actually about — entries dense
-            // enough that a random lookup reads one cache line instead of walking a
-            // working set 2–3x the payload.  The owning-collection back-pointer moves
-            // with them, to byte 4 of the CHUNK, because every slot in a chunk shares
-            // an owner and `database::search` reads that offset to decide a record is
-            // live.  Allocation happens here, before the constructor writes any field,
-            // exactly as the per-entry claim did.
+            // A hash's entries live packed in a chunked arena instead of one store
+            // record each: no per-entry header word, no `Store::claim` rounding, and
+            // entries dense enough that a random lookup reads one cache line.  The
+            // owning-collection back-pointer lives at byte 4 of the CHUNK, because
+            // every slot in a chunk shares an owner and `database::search` reads that
+            // offset to decide a record is live.  Allocation happens here, before the
+            // constructor writes any field.
             // ...EXCEPT when a sibling collection VIEWS these same records through
             // a 4-byte record id.  A `vector` / `sorted` over an element type that
             // another keyed field also holds becomes an `array` / `ordered`, whose
             // slots store `rec.rec` alone and are read back at a hard-coded
             // `pos = 8` (`vector::ordered_find`) — an address that only names an
             // element OWNING its record.  A packed entry lives at a stride INSIDE a
-            // shared record, so its position is not recoverable from the id and
-            // every entry in one chunk reads back as that chunk's first: right
-            // length, wrong rows, silently (loft#843).
+            // shared record, so its position is not recoverable from the id (loft#843).
             //
-            // `linked` is set exactly where that conversion happens
-            // (`types.rs::finish_type`), so it IS the condition — and such a hash
-            // allocates one record per entry, the way every hash did before the
-            // arena.  `hash::add` then finds no table of its own and builds one
-            // with stride 0, which is already how it records "these records are
-            // somebody else's": it borrows them and frees nothing.
+            // `linked` is set where that conversion happens (`types.rs::finish_type`),
+            // so a linked hash allocates one record per entry instead.  `hash::add`
+            // then finds no arena of its own and builds a table with stride 0, which
+            // records that it borrows the entries and frees nothing.
             Parts::Hash(c, _) => self.hash_entry(&d, c, data.rec),
             Parts::Array(c)
             | Parts::Ordered(c, _)
@@ -875,9 +865,8 @@ impl Stores {
     /// `OpLinkRecord` is the op that reaches this, emitted by the parser beside the write.
     pub fn link_record_siblings(&mut self, data: &DbRef, rec: &DbRef, parent_tp: u16, field: u16) {
         // A record that is not there links nowhere: the element place of an out-of-range
-        // index reads null, and the write before this was already dropped on it.  Tested
-        // BEFORE any store is resolved — an absent read answers `DbRef::NULL`, whose store
-        // number names no store.
+        // index reads null, and its write is a no-op.  Tested BEFORE any store is
+        // resolved — an absent read answers `DbRef::NULL`, whose store number names no store.
         if rec.rec == 0 || data.rec == 0 {
             return;
         }
@@ -1024,12 +1013,12 @@ impl Stores {
         }
     }
 
-    /// @P305 — true when the keyed field at byte offset `byte_off` in
-    /// struct / enum-value type `struct_tp` is cross-linked with a sibling
-    /// index (the multi-index case: two-or-more keyed fields sharing an
-    /// element type are auto-linked in `types.rs`).  `OpSetKeyed` lacks the
-    /// struct + field context to maintain the sibling indexes, so the parser
-    /// falls back to the (non-corrupting) update-only path for these.
+    /// True when the keyed field at byte offset `byte_off` in struct /
+    /// enum-value type `struct_tp` is cross-linked with a sibling index (the
+    /// multi-index case: two or more keyed fields sharing an element type are
+    /// auto-linked in `types.rs`).  `OpSetKeyed` lacks the struct + field
+    /// context to maintain the sibling indexes, so the parser falls back to the
+    /// update-only path for these.
     #[must_use]
     pub fn keyed_field_is_linked(&self, struct_tp: u16, byte_off: u16) -> bool {
         if (struct_tp as usize) >= self.types.len() {
@@ -1467,7 +1456,7 @@ impl Stores {
     }
 
     /// Back `reserve(h, n)` on a hash: size its bucket table for `n` entries up front
-    /// so filling it does not rebuild the table on the way (@PLN135 arc C).
+    /// so filling it does not rebuild the table along the way.
     ///
     /// Capacity only — the collection's contents and its `len` are untouched, and a
     /// count the table already covers does nothing.  A non-hash `tp` cannot reach here
@@ -1569,10 +1558,10 @@ impl Stores {
                 vector::vector_finish(data, &mut self.allocations);
             }
             InsertKind::Hash(c) => {
-                // @P306, @FR-Col-Insert — replace any existing record with this key
-                // (dedup), then file the new one.  ONE walk answers both where it can
-                // (`hash::probe_for_insert`); the two-walk form below is what it falls
-                // back to, and what `LOFT_NO_ONE_PROBE_INSERT=1` restores.
+                // @FR-Col-Insert — replace any existing record with this key (dedup),
+                // then file the new one.  ONE walk answers both where it can
+                // (`hash::probe_for_insert`); the two-walk form below is its fallback
+                // and what `LOFT_NO_ONE_PROBE_INSERT=1` selects.
                 let probed = if keys::one_probe_insert_enabled() {
                     hash::probe_for_insert(
                         data,
@@ -1652,8 +1641,8 @@ impl Stores {
                 }
             }
             InsertKind::Index(c) => {
-                // @P306, @FR-Col-Insert — replace any existing record with this key
-                // (dedup); `btree::add` otherwise refuses the duplicate and keeps the old.
+                // @FR-Col-Insert — replace any existing record with this key (dedup);
+                // `btree::add` otherwise refuses the duplicate and keeps the existing one.
                 debug_assert_eq!(
                     rec.store_nr, data.store_nr,
                     "an index's records live in its store"
@@ -1668,10 +1657,9 @@ impl Stores {
                     );
                     return if secondary { gone } else { None };
                 }
-                // The insert's OWN descent finds the duplicate: a refused `btree::add`
-                // names it and leaves the tree as it was, so the lookup that used to run
-                // first — a second full descent per insert — is only ever the rare
-                // displacement's.
+                // The insert's OWN descent finds any duplicate: a refused `btree::add`
+                // names it and leaves the tree intact, so only a displacement pays a
+                // second descent.
                 if keys::keyed_verify() {
                     self.verify_tree_duplicate(data, rec, tp);
                 }
@@ -1698,7 +1686,7 @@ impl Stores {
                 }
             }
             InsertKind::Ordered(c) => {
-                // @P306, @FR-Col-Insert — the insert's own search finds the record this key
+                // @FR-Col-Insert — the insert's own search finds the record this key
                 // already held and puts the new one in its slot; releasing it is the part
                 // `dedup_keyed` does for a hash / index.  An `ordered` element is a record of
                 // its own, so it owns its block as well as its claims — except in a linked
@@ -1744,14 +1732,11 @@ impl Stores {
         if secondary { displaced } else { None }
     }
 
-    /// @PLAN53 cluster 3: sound cross-store byte copy.  Copies `len` bytes from
-    /// `src_idx`'s record (`src_rec` @ `from_pos`) into `dst_idx`'s record
-    /// (`dst_rec` @ `to_pos`).  `get_disjoint_mut` produces the two store borrows
-    /// from disjoint sub-ranges of `allocations`, so neither overlaps the whole
-    /// slice — the old `from_ref`/`from_mut` reborrow pair formed a `&[Store]`
-    /// and a `&mut [Store]` over the same slice simultaneously, which Miri's
-    /// Stacked Borrows (correctly) rejects as UB.  Behaviour is identical (same
-    /// bytes copied).  Caller guarantees `src_idx != dst_idx`.
+    /// Sound cross-store byte copy.  Copies `len` bytes from `src_idx`'s record
+    /// (`src_rec` @ `from_pos`) into `dst_idx`'s record (`dst_rec` @ `to_pos`).
+    /// `get_disjoint_mut` produces the two store borrows from disjoint
+    /// sub-ranges of `allocations`, avoiding simultaneous aliasing borrows over
+    /// the whole slice under Stacked Borrows.  Caller guarantees `src_idx != dst_idx`.
     #[allow(clippy::too_many_arguments)] // low-level (idx, rec, pos) src+dst+len copy descriptor
     pub(crate) fn copy_block_cross_store(
         &mut self,
@@ -1771,11 +1756,10 @@ impl Stores {
         src_store.copy_block_between(src_rec, from_pos, dst_store, dst_rec, to_pos, len);
     }
 
-    /// P213: read the rec-id u32 at `host_field` and construct a `DbRef`
-    /// pointing at element [0]'s standard struct payload start (`pos=8`)
-    /// in the same Store as the host.  Returns the null sentinel
-    /// (`store_nr=u16::MAX, rec=0, pos=0`) when the rec-id is 0
-    /// (non-capturing / default-init case).
+    /// Read the rec-id u32 at `host_field` and construct a `DbRef` pointing at
+    /// element `[0]`'s standard struct payload start (`pos=8`) in the same
+    /// Store as the host.  Returns the null sentinel (`store_nr=u16::MAX, rec=0,
+    /// pos=0`) when the rec-id is 0 (non-capturing / default-init case).
     ///
     /// # Panics
     /// Under `LOFT_STRICT_STORES=1`, when the field names a record that is not live in the
@@ -2458,15 +2442,13 @@ impl Stores {
         self.vector_slice(db, o_db, lo, hi, known);
     }
 
-    /// @PLN174 F5 — a local bound to a `#native` call's vector answer takes it as its own
-    /// (`OpAdoptVector`, emitted where the #409 wrapper delivery and the #410 direct bind
-    /// used to copy every element into the local's `__vdb_N` store): when the answer is a
-    /// FOREIGN store (a library's buffer handed over with no copy) the local's store becomes
-    /// a VIEW of the whole — [`Stores::vector_slice_view`] for the full span, the same
-    /// contract — and otherwise the elements are copied exactly as before, so an owned
-    /// answer keeps the in-place `+=` those two fixes guaranteed.  A foreign answer's `+=`
-    /// meets the read-only refusal instead of the silent drop #410 closed.
-    /// `LOFT_NO_FOREIGN_VIEW=1` copies everywhere — the A/B.
+    /// Adopt a `#native` call's vector answer into a local (`OpAdoptVector`):
+    /// when the answer is a FOREIGN store (a library's buffer handed over with
+    /// no copy) the local's store becomes a VIEW of the whole —
+    /// [`Stores::vector_slice_view`] for the full span — and its `+=` meets the
+    /// read-only refusal; otherwise the elements are copied into the local's
+    /// store so an owned answer supports in-place `+=`.
+    /// `LOFT_NO_FOREIGN_VIEW=1` copies everywhere.
     pub fn vector_adopt(&mut self, db: &DbRef, o_db: &DbRef, known: u16) {
         self.deliver_vector_parse_errors(o_db, db, true);
         let view = crate::env_once!(std::env::var_os("LOFT_NO_FOREIGN_VIEW").is_none());
@@ -2964,24 +2946,21 @@ impl Stores {
             // The other vector has no data
             return;
         }
-        // @PLN90 phase 1 — make the copy visible. A non-empty source means `vector_add`
-        // deep-copies `o_length` elements into the destination store: a real structure
-        // copy. `LOFT_COPY_DUMP` reports it with the element count (the runtime size — the
-        // "hundreds of MB just to be sure" the user cannot see today). No source line here:
-        // `Stores` has no `State`; the source location is the compile-time decision's job
-        // (COPY_DIAGNOSTICS.md phase 2).
+        // Make the copy visible: a non-empty source means `vector_add`
+        // deep-copies `o_length` elements into the destination store.
+        // `LOFT_COPY_DUMP` reports it with the runtime element count (`Stores`
+        // carries no `State`, so source location is reported at compile time).
         if keys::copy_dump_enabled() {
             crate::loft_eprintln!("[copy] vector-append elements={o_length}  tp={known}");
         }
-        // @P376 — when `known` is "linked" (multiple containers share this
-        // content type), `vector<known>` was promoted to `Array(known)` in
+        // When `known` is `linked` (multiple containers share this content
+        // type), `vector<known>` was promoted to `Array(known)` in
         // `Stores::finish_type`: storage is a u32 rec-id per element pointing
         // to a separate record of type `known`, not an inline `size(known)`
-        // payload.  The inline byte-copy below would read garbage past the
-        // 4-byte source pointer slots; route Array→Array appends through a
-        // dedicated path that mirrors `out += [elem]` (claim fresh element
-        // record in dest store, byte-copy from source's element record,
-        // deep-copy nested heap, append u32 rec-id to dest's array).
+        // payload.  Route `Array`→`Array` appends through `vector_add_array`,
+        // mirroring `out += [elem]` (claim fresh element record in dest store,
+        // byte-copy from source's element record, deep-copy nested heap, append
+        // u32 rec-id to dest's array).
         if self.is_linked(known) {
             self.vector_add_array(db, o_db, known, o_length);
             return;
@@ -3077,8 +3056,8 @@ impl Stores {
                 o_length as isize * size as isize,
             );
         } else {
-            // @PLAN53 cluster 3: two different data structures in distinct stores —
-            // copy via the sound disjoint-borrow helper instead of an aliasing reborrow.
+            // Two different data structures in distinct stores — copy via the
+            // sound disjoint-borrow helper instead of an aliasing reborrow.
             self.copy_block_cross_store(
                 o_db.store_nr,
                 o_rec,
@@ -3130,7 +3109,7 @@ impl Stores {
         }
     }
 
-    /// @P376 — Array(content) → Array(content) append.  When the content
+    /// `Array(content)` → `Array(content)` append.  When the content
     /// type is "linked" the vector storage is a u32-per-element rec-id
     /// table pointing to separately-claimed element records (see
     /// `Stores::finish_type` for the Vector→Array promotion).  Mirror what
@@ -3164,7 +3143,7 @@ impl Stores {
                     self.store_mut(db)
                         .copy_block(src_rec, 8, new_rec, 8, elem_size as isize);
                 } else {
-                    // @PLAN53 cluster 3: sound disjoint-borrow cross-store copy.
+                    // Sound disjoint-borrow cross-store copy.
                     self.copy_block_cross_store(
                         o_db.store_nr,
                         src_rec,
@@ -3332,8 +3311,8 @@ impl Stores {
             // their positions: a leaf holds null — what the `JsonValue` walk writes for
             // it — and a record keeps the fields that fit beside the defaults of those
             // that did not (its own `read_struct` wrote them).
-            // The element ITSELF did not fit when an error's path is empty before this
-            // index is put in front of it; an error deeper down left the element written.
+            // The element ITSELF failed to fit when an error arrives with an empty path
+            // (not yet prefixed with `[index]`); an error deeper down left the element written.
             let misfit = failed[seen..].iter().any(|e| e.path.is_empty());
             for e in &mut failed[seen..] {
                 e.path.insert(0, format!("[{idx}]"));
@@ -3662,16 +3641,13 @@ impl Stores {
     /// `at` is the byte offset in the source text where this value
     /// was parsed (for struct fields, the field's key offset; for
     /// array elements / top-level, 0 — `Parsed::Array` doesn't carry
-    /// per-element offsets).  Used to populate the `at` field of
-    /// `WalkErr` when a leaf hits a type mismatch, so users see the
-    /// real "line N:M path:X" instead of "line 1:1 path:X".
+    /// per-element offsets).  Populates the `at` field of `WalkErr`
+    /// when a leaf hits a type mismatch, so diagnostics report the
+    /// field's `line N:M path:X` position.
     ///
     /// Schema-driven counterpart to the parser-side
     /// [`crate::json::parse_with(text, Dialect::Lenient)`] — the
     /// parser stays schema-free; all type dispatch lives here.
-    /// Together they form the only `text → struct` path in the
-    /// crate; the legacy hand-rolled scanner was removed when
-    /// every Parts arm gained walker coverage.
     ///
     /// `@FR-H-Claim` — a claimed block holds whatever it held last, so a record this walk
     /// makes reachable has every field written before a member can fail to fit: the root
@@ -3690,8 +3666,8 @@ impl Stores {
         path: &mut Vec<String>,
         at: usize,
     ) -> Result<(), WalkErr> {
-        // `null` at any target position resets to the target's default — mirrors the
-        // legacy scanner's first-line behaviour and keeps round-tripping correct.  Which
+        // `null` at any target position resets to the target's default and keeps
+        // round-tripping consistent.  Which
         // default is the FIELD's question, not the type's, and
         // [`Self::write_absent_value`] is where that question is answered.
         if matches!(parsed, crate::json::Parsed::Null) {
@@ -3724,17 +3700,11 @@ impl Stores {
                 // 0xDEADBEEF), and an empty array read back a phantom length.  The
                 // `Parts::Null` arm above writes the same default for the same reason.
                 {
-                    // @P373: write the default to the COLLECTION FIELD's slot,
-                    // not to `to` — which for a struct field is the struct base
-                    // (field 0), so `set_default_value(tp, to)` zeroed the FIRST
-                    // field's bytes and corrupted it (e.g. `{"name":"b","items":[]}`
-                    // read `name` back as "").  A collection field reaches here
-                    // via walk_parsed_struct's `else` branch with `to` = base +
-                    // `field` = its index, exactly as the non-empty path below
-                    // feeds `record_new(to, rec_tp, field)`.  `field_ref` maps
-                    // (to, rec_tp, field) → the field slot, and returns `*to`
-                    // unchanged when `field == u16::MAX` (top-level `json_parse("[]")`,
-                    // the @P357 case), so that path is preserved.
+                    // Write the default to the COLLECTION FIELD's slot, not to
+                    // `to` — which for a struct field is the struct base (field 0).
+                    // `field_ref` maps `(to, rec_tp, field)` → the field slot, and
+                    // returns `*to` unchanged when `field == u16::MAX` (top-level
+                    // `json_parse("[]")`).
                     let slot = self.field_ref(to, rec_tp, field);
                     self.set_default_value(tp, &slot);
                 }
@@ -3778,17 +3748,15 @@ impl Stores {
                 //   - `Str("Tag")` / `Ident("Tag")` / `Ident("Enum.Tag")` — unit
                 //   - `Constructor("Tag", _, body)` — variant with payload (the
                 //     `Tag { … }` shape from the Lenient parser)
-                //   - `Object([("Tag", _, body)])` — the legacy collapsed shape,
-                //     still accepted so older `{"Tag":{…}}` dumps keep loading
-                // @PLN25 E2 (A4): a synthetic `__nullable<S>` enum (a `vector<S>`
-                // element rewritten so it can be null — see `Data::nullable_enum_for`)
+                //   - `Object([("Tag", _, body)])` — single-key `{"Tag":{…}}`
+                //     object shape
+                // A synthetic `__nullable<S>` enum (a `vector<S>` element
+                // rewritten so it can be null — see `Data::nullable_enum_for`)
                 // deserialises a bare JSON object as the PRESENT case: the object
                 // holds S's fields directly, not a variant tag.  Route it to the
                 // `Some` variant with the whole object as the payload.  `null` is
-                // already handled above (Parsed::Null → `set_default_value` → the
-                // absent disc 0).  Without this a present struct object falls to the
-                // `_` mismatch arm and the `?` in the array loop aborts the whole
-                // parse, dropping every present element (`[{…},null]` → len 0).
+                // already handled above (`Parsed::Null` → `set_default_value` →
+                // the absent disc 0).
                 let synth_nullable = self.types[tp as usize].name.starts_with("__nullable<");
                 let (name, payload) = match parsed {
                     crate::json::Parsed::Object(_) | crate::json::Parsed::Constructor(..)
@@ -3900,9 +3868,8 @@ impl Stores {
                 self.write_narrow_value(tp, n, to);
                 Ok(())
             }
-            // Plan-06 phase 4d.C step 2: stored DbRef pointer has no
-            // JSON-representable form — closures don't survive a JSON
-            // round-trip.  Surface as a clean error.
+            // Stored DbRef pointer has no JSON-representable form — closures
+            // don't survive a JSON round-trip.  Surface as a clean error.
             Parts::DbRef => Err(mismatch()),
             // `@FR-L-OutOfLine` — an out-of-line field reads its value into a fresh child
             // record of the host's store, through the content's own walk.
@@ -3939,8 +3906,7 @@ impl Stores {
     /// Matches fields by name, recurses into the walker for each
     /// value (passing the field's key byte offset as the recursion's
     /// `at` hint so a leaf type-mismatch reports the field's position),
-    /// default-fills any unmentioned field (mirroring the legacy
-    /// scanner's "missing field → default" behaviour).
+    /// and default-fills any unmentioned field.
     #[allow(clippy::ptr_arg)] // `path` is the walk's error path, built as an error unwinds
     fn walk_parsed_struct(
         &mut self,
@@ -4117,18 +4083,10 @@ impl Stores {
                 Ok(())
             }
             6 => {
-                // `character` is FOUR bytes.  It shared type 0's arm — an 8-byte
-                // `set_int` — because the doc comment above called type 6 "Reference";
-                // the extra word ran into whatever field the layout put next, so
-                // `{"tail":5,"c3":99,"c2":98,"c1":97}` into
-                // `T { c1, c2, c3: character, tail: integer }` answered `a`, NUL, NUL, 5.
-                // Only the LAST character written survived, which is why document order
-                // decided whether the corruption showed. Same spill loft#1014 fixed in
-                // `emit_typed_null`, at a site that pre-dated the shared width rule.
-                //
-                // On the wire a character is the one-character STRING `to_json` writes;
-                // a NUMBER is also accepted as its codepoint, which is the only form
-                // this arm used to take.
+                // `character` is FOUR bytes (`set_char`, not 8-byte `set_int` — writing
+                // 8 bytes spills into the next field, loft#1014).  On the wire a
+                // character is the one-character STRING `to_json` writes, or a NUMBER
+                // giving its Unicode scalar value.
                 let cp = if let crate::json::Parsed::Str(t) = parsed {
                     let mut cs = t.chars();
                     match (cs.next(), cs.next()) {
@@ -4176,9 +4134,8 @@ impl Stores {
                 Ok(())
             }
             5 => {
-                // Text accepts only a quoted string — bare
-                // identifiers (`Parsed::Ident`) are NOT promoted to
-                // text, matching the legacy `match_text` behaviour.
+                // Text accepts only a quoted string — bare identifiers
+                // (`Parsed::Ident`) are NOT promoted to text.
                 let crate::json::Parsed::Str(s) = parsed else {
                     return Err(mismatch());
                 };
@@ -4488,7 +4445,7 @@ impl Stores {
 
     /// `@FR-R-Prefill` — prefill `rec` from the type's image, capturing the image from
     /// the walk's first run when there is none yet.  `false` leaves the walk to the
-    /// caller: an image whose length no longer matches the layout, or a type with a
+    /// caller: an image whose length disagrees with the layout, or a type with a
     /// field not laid out yet (`u16::MAX` content — the walk writes nothing for it now
     /// and its sentinel once it is laid out, so an image captured now would freeze the
     /// wrong bytes).
@@ -4797,12 +4754,8 @@ impl Stores {
                 };
                 self.store_mut(rec).set_u32_raw(rec.rec, rec.pos, v);
             }
-            // Plan-06 phase 4d.C step 2: default for a 12-byte
-            // stored DbRef = the null-DbRef bytes (store_nr=u16::MAX,
-            // rec=0, pos=0 — three u32 zeros works since u16::MAX as
-            // u32 is 0xFFFF, BUT for "not initialised" we want the
-            // sentinel pattern; write all zeros and let the read
-            // path treat rec=0 as null).
+            // Default for a 12-byte stored DbRef = three zero u32 words;
+            // the read path treats `rec == 0` as null.
             Shape::DbRef => {
                 let s = self.store_mut(rec);
                 s.set_u32_raw(rec.rec, rec.pos, 0);
@@ -4842,8 +4795,9 @@ impl Stores {
     }
 
     /// The 12-byte stored reference at field `fld` of `db` (`OpGetDbRef`): null when the
-    /// holder has no record, and null when the record it names was removed
-    /// (`@FR-H-Removed`) — the position is no record any more, whatever claim came after.
+    /// holder has no record, and null when [`Self::reference_removed`] holds for the
+    /// record it names (`@FR-H-Removed`) — the position is not a live record, whatever
+    /// claim came after.
     #[must_use]
     pub fn get_db_ref(&self, db: &DbRef, fld: u32) -> DbRef {
         if db.rec == 0 {
@@ -5202,8 +5156,7 @@ mod tests {
         let mut stores = Stores::new();
         let (enum_tp, _, _) = shape_enum(&mut stores);
         let rec = stores.database(8);
-        // The enum type itself holds no fields at all, which is exactly what the parser
-        // used to hand `record_new` for `c.limbs += [x]`.
+        // The enum type itself holds no fields at all (`Parts::Enum`).
         stores.record_new(&rec, enum_tp, 0);
     }
 }

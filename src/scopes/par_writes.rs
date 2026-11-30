@@ -6,7 +6,9 @@
 //! the functions it calls (`@FR-C-Shared`, `@FR-C-Impure`, @C93).
 
 use crate::data::{Data, Definition, ImpureCategory, Purity, Type, Value};
-use crate::fxhash::FxHashSet as HashSet;
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
+
+type RefVarLinks = HashMap<u16, Vec<u16>>;
 
 /// Deep parent-write check for `par()` workers (`@FR-C-Shared`, @C93).
 ///
@@ -26,6 +28,7 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     // and `#318`) already prohibits capturing closures and structs carrying them; standalone
     // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
     let closure_taint = visible_param_bits(def, 1);
+    let links = collect_refvar_links(def, data);
     let mut visited = HashSet::default();
     let worker_name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();
     walk_deep_parent_write(
@@ -33,15 +36,48 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
         data,
         worker_d_nr,
         (write_taint, closure_taint),
+        &links,
         &mut visited,
     )
     .map(|chain| {
-        if chain == worker_name {
+        if worker_name.starts_with("__par_") {
+            chain.strip_prefix(" → ").unwrap_or(&chain).to_string()
+        } else if chain == worker_name {
             chain
         } else {
             format!("{worker_name}{chain}")
         }
     })
+}
+
+/// Map each local `Type::RefVar(_)` binding (`p = &bag.n`, `_plink_1 = slot_n(bag)`, …) in `def`
+/// to the variables its link-install / repoint statements (`@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint`)
+/// point at, so scalar/text place links carry provenance even when the pointee type has no `Deps`.
+fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
+    let mut links: RefVarLinks = HashMap::default();
+    def.code.walk(&mut |node| {
+        if let Value::Set(v, rhs) = node.unspan()
+            && *v < def.variables.count()
+            && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
+            && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
+        {
+            let entry = links.entry(*v).or_default();
+            if let Some(root) = accessor_root_var(rhs, data) {
+                if !entry.contains(&root) {
+                    entry.push(root);
+                }
+            } else {
+                rhs.walk(&mut |n| {
+                    if let Value::Var(u) | Value::TupleGet(u, _) = n
+                        && !entry.contains(u)
+                    {
+                        entry.push(*u);
+                    }
+                });
+            }
+        }
+    });
+    links
 }
 
 /// Bitmask with bit `i.min(63)` set for every non-hidden attribute `i` (skipping the first
@@ -64,7 +100,7 @@ fn visible_param_bits(def: &Definition, skip_visible: usize) -> u64 {
         vis_idx += 1;
         if include
             && param_can_alias_store(&a.typedef)
-            && !matches!(a.typedef.base(), Type::Function(..))
+            && !matches!(a.typedef.base(), Type::Function(..) | Type::RefVar(_))
         {
             mask |= 1u64 << i.min(63);
         }
@@ -100,21 +136,26 @@ fn walk_deep_parent_write(
     data: &Data,
     current_fn: u32,
     taint: (u64, u64),
+    links: &RefVarLinks,
     visited: &mut HashSet<(u32, u64, u64)>,
 ) -> Option<String> {
-    let (write_taint, closure_taint) = taint;
+    let (write_taint, _) = taint;
     match value {
         Value::Call(callee, args) => {
-            if let Some(var) = raw_write_to_captured(*callee, args, current_fn, data, write_taint) {
+            if let Some(var) =
+                raw_write_to_captured(*callee, args, current_fn, links, data, write_taint)
+            {
                 return Some(format!(" writes captured `{var}`"));
             }
             if let Some(chain) =
-                call_deep_parent_write(*callee, args, data, current_fn, taint, visited)
+                call_deep_parent_write(*callee, args, data, current_fn, taint, links, visited)
             {
                 return Some(chain);
             }
             for a in args {
-                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, taint, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(a, data, current_fn, taint, links, visited)
+                {
                     return Some(chain);
                 }
             }
@@ -123,29 +164,15 @@ fn walk_deep_parent_write(
         // `CallRef` target is unknown at compile time: if any argument aliases tainted parent
         // state, refuse conservatively because the runtime callee could mutate through it.
         Value::CallRef(target, args) => {
-            if current_fn != u32::MAX && (current_fn as usize) < data.definitions.len() {
-                let def = &data.definitions[current_fn as usize];
-                let param_tps = if *target < def.variables.count()
-                    && let Type::Function(ps, ..) = def.variables.tp(*target).base()
-                {
-                    Some(ps.as_slice())
-                } else {
-                    None
-                };
-                for (i, a) in args.iter().enumerate() {
-                    let can_alias = param_tps
-                        .and_then(|ps| ps.get(i))
-                        .is_none_or(param_can_alias_store);
-                    if can_alias && arg_may_alias_tainted(a, def, data, write_taint) {
-                        return Some(" calls a function value with captured state".to_string());
-                    }
-                }
-                if captured_param_viewed_by(def, *target, closure_taint).is_some() {
-                    return Some(" calls a captured function value".to_string());
-                }
+            if let Some(reason) =
+                callref_parent_write(*target, args, data, current_fn, taint, links)
+            {
+                return Some(reason);
             }
             for a in args {
-                if let Some(chain) = walk_deep_parent_write(a, data, current_fn, taint, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(a, data, current_fn, taint, links, visited)
+                {
                     return Some(chain);
                 }
             }
@@ -153,7 +180,9 @@ fn walk_deep_parent_write(
         }
         Value::Block(b) => {
             for v in &b.operators {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, taint, links, visited)
+                {
                     return Some(chain);
                 }
             }
@@ -161,35 +190,89 @@ fn walk_deep_parent_write(
         }
         Value::Insert(vs) => {
             for v in vs {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, taint, links, visited)
+                {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, taint, visited)
-            .or_else(|| walk_deep_parent_write(t, data, current_fn, taint, visited))
-            .or_else(|| walk_deep_parent_write(e, data, current_fn, taint, visited)),
+        Value::If(c, t, e) => walk_deep_parent_write(c, data, current_fn, taint, links, visited)
+            .or_else(|| walk_deep_parent_write(t, data, current_fn, taint, links, visited))
+            .or_else(|| walk_deep_parent_write(e, data, current_fn, taint, links, visited)),
         Value::Loop(body) => {
             for v in &body.operators {
-                if let Some(chain) = walk_deep_parent_write(v, data, current_fn, taint, visited) {
+                if let Some(chain) =
+                    walk_deep_parent_write(v, data, current_fn, taint, links, visited)
+                {
                     return Some(chain);
                 }
             }
             None
         }
-        Value::Set(_, rhs) => walk_deep_parent_write(rhs, data, current_fn, taint, visited),
-        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, taint, visited),
+        Value::Set(v, rhs) => {
+            // `@FR-B-Ref-Write` — a `Set` on a `&T` parameter or local link that does NOT
+            // re-point the link writes through the place it names.
+            if write_taint != 0
+                && current_fn != u32::MAX
+                && (current_fn as usize) < data.definitions.len()
+            {
+                let def = &data.definitions[current_fn as usize];
+                if *v < def.variables.count()
+                    && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
+                    && !crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
+                    && let Some(var) = captured_param_viewed_by(def, links, *v, write_taint)
+                {
+                    return Some(format!(" writes captured `{var}`"));
+                }
+            }
+            walk_deep_parent_write(rhs, data, current_fn, taint, links, visited)
+        }
+        Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, taint, links, visited),
         other => {
             let mut found = None;
             other.for_each_child(&mut |c| {
                 if found.is_none() {
-                    found = walk_deep_parent_write(c, data, current_fn, taint, visited);
+                    found = walk_deep_parent_write(c, data, current_fn, taint, links, visited);
                 }
             });
             found
         }
     }
+}
+
+fn callref_parent_write(
+    target: u16,
+    args: &[Value],
+    data: &Data,
+    current_fn: u32,
+    (write_taint, closure_taint): (u64, u64),
+    links: &RefVarLinks,
+) -> Option<String> {
+    if current_fn == u32::MAX || (current_fn as usize) >= data.definitions.len() {
+        return None;
+    }
+    let def = &data.definitions[current_fn as usize];
+    let param_tps = if target < def.variables.count()
+        && let Type::Function(ps, ..) = def.variables.tp(target).base()
+    {
+        Some(ps.as_slice())
+    } else {
+        None
+    };
+    for (i, a) in args.iter().enumerate() {
+        let can_alias = param_tps
+            .and_then(|ps| ps.get(i))
+            .is_none_or(param_can_alias_store);
+        if can_alias && arg_may_alias_tainted(a, def, links, data, write_taint) {
+            return Some(" calls a function value with captured state".to_string());
+        }
+    }
+    if captured_param_viewed_by(def, links, target, closure_taint).is_some() {
+        return Some(" calls a captured function value".to_string());
+    }
+    None
 }
 
 /// True when the first argument of a `ParentWrite` op/builtin (`OpAppendVector`, `OpPushInt`,
@@ -199,6 +282,7 @@ fn walk_deep_parent_write(
 fn first_arg_is_untainted(
     args: &[Value],
     current_fn: u32,
+    links: &RefVarLinks,
     data: &Data,
     tainted_attrs: u64,
 ) -> bool {
@@ -209,22 +293,35 @@ fn first_arg_is_untainted(
         return false;
     }
     let def = &data.definitions[current_fn as usize];
-    captured_param_viewed_by(def, v, tainted_attrs).is_none()
+    captured_param_viewed_by(def, links, v, tainted_attrs).is_none()
 }
 
 /// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `OpSlotTag` / `OpRefFromChildRec` /
-/// `TupleGet` / `Var`, span-transparent) down to its root variable.  Fallback `None` means the
-/// expression is not a direct projection from a single variable, which every caller treats
-/// conservatively (`first_arg_is_untainted` answers `false`; `arg_may_alias_tainted` scans all
-/// mentioned variables).
+/// `OpVarRef` / `OpCreateStack` / `-> &T` `returned_ref` calls / `TupleGet` / `Var`,
+/// span-transparent) down to its root variable.  Fallback `None` means the expression is not a
+/// direct projection from a single variable, which every caller treats conservatively
+/// (`first_arg_is_untainted` answers `false`; `expr_tainted_param` scans all mentioned variables).
 pub(super) fn accessor_root_var(v: &Value, data: &Data) -> Option<u16> {
     match v {
         Value::Var(n) | Value::TupleGet(n, _) => Some(*n),
         Value::Span(b) => accessor_root_var(&b.1, data),
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
-            let name = &data.definitions[*d as usize].name;
-            if name.starts_with("OpGet") || name == "OpSlotTag" || name == "OpRefFromChildRec" {
+            let callee = &data.definitions[*d as usize];
+            let name = callee.name.as_str();
+            if name.starts_with("OpGet")
+                || matches!(
+                    name,
+                    "OpSlotTag" | "OpRefFromChildRec" | "OpVarRef" | "OpCreateStack"
+                )
+            {
                 args.first().and_then(|a| accessor_root_var(a, data))
+            } else if callee.returned_ref {
+                let idx = if callee.returned_ref_param == u16::MAX {
+                    0
+                } else {
+                    usize::from(callee.returned_ref_param)
+                };
+                args.get(idx).and_then(|a| accessor_root_var(a, data))
             } else {
                 None
             }
@@ -233,67 +330,97 @@ pub(super) fn accessor_root_var(v: &Value, data: &Data) -> Option<u16> {
     }
 }
 
-/// Conservative taint test for an argument `arg` passed from `def` to a callee parameter:
-/// follows projections, `Block`/`Insert` tails (so a fresh struct literal `Insert([Database(r),
-/// …, Var(r)])` reads `r`, which has empty deps and is untainted), and `If` branches; for any
-/// other expression (such as a nested call returning a borrowed place), falls back to whether ANY
-/// variable mentioned anywhere in `arg` views a tainted parameter — an over-approximation can
-/// only REFUSE a write, never license one.
-fn arg_may_alias_tainted(arg: &Value, def: &Definition, data: &Data, tainted_attrs: u64) -> bool {
+/// Conservative taint lookup for an expression `expr` in `def`: follows projections,
+/// `Block`/`Insert` tails (so a fresh struct literal `Insert([Database(r), …, Var(r)])` reads `r`,
+/// which has empty deps and is untainted), and `If` branches; for any other expression, falls back
+/// to whether ANY variable mentioned anywhere in `expr` views a tainted parameter — an
+/// over-approximation can only REFUSE a write, never license one.
+fn expr_tainted_param(
+    expr: &Value,
+    def: &Definition,
+    links: &RefVarLinks,
+    data: &Data,
+    tainted_attrs: u64,
+) -> Option<String> {
     if tainted_attrs == 0 {
-        return false;
+        return None;
     }
-    if let Some(root) = accessor_root_var(arg, data) {
-        return captured_param_viewed_by(def, root, tainted_attrs).is_some();
+    if let Some(root) = accessor_root_var(expr, data) {
+        return captured_param_viewed_by(def, links, root, tainted_attrs);
     }
-    match arg {
-        Value::Span(b) => arg_may_alias_tainted(&b.1, def, data, tainted_attrs),
+    match expr {
+        Value::Span(b) => expr_tainted_param(&b.1, def, links, data, tainted_attrs),
         Value::Block(bl) => bl
             .operators
             .last()
-            .is_some_and(|tail| arg_may_alias_tainted(tail, def, data, tainted_attrs)),
+            .and_then(|tail| expr_tainted_param(tail, def, links, data, tainted_attrs)),
         Value::Insert(ops) => ops
             .last()
-            .is_some_and(|tail| arg_may_alias_tainted(tail, def, data, tainted_attrs)),
-        Value::If(_, t, f) => {
-            arg_may_alias_tainted(t, def, data, tainted_attrs)
-                || arg_may_alias_tainted(f, def, data, tainted_attrs)
+            .and_then(|tail| expr_tainted_param(tail, def, links, data, tainted_attrs)),
+        Value::If(_, t, f) => expr_tainted_param(t, def, links, data, tainted_attrs)
+            .or_else(|| expr_tainted_param(f, def, links, data, tainted_attrs)),
+        other => {
+            let mut found = None;
+            other.walk(&mut |n| {
+                if found.is_none()
+                    && let Value::Var(v) | Value::TupleGet(v, _) = n
+                {
+                    found = captured_param_viewed_by(def, links, *v, tainted_attrs);
+                }
+            });
+            found
         }
-        other => other.any_node(&mut |n| match n {
-            Value::Var(v) | Value::TupleGet(v, _) => {
-                captured_param_viewed_by(def, *v, tainted_attrs).is_some()
-            }
-            _ => false,
-        }),
     }
 }
 
-/// @PLN102 @C93 — is this call a RAW field/element write (`OpSet*`) whose accessor root views a
-/// tainted parameter of `current_fn`?
+fn arg_may_alias_tainted(
+    arg: &Value,
+    def: &Definition,
+    links: &RefVarLinks,
+    data: &Data,
+    tainted_attrs: u64,
+) -> bool {
+    expr_tainted_param(arg, def, links, data, tainted_attrs).is_some()
+}
+
+/// @PLN102 @C93 — is this call a RAW field/element/collection/text write (`op_writes_first_arg`
+/// or `op_writes_second_arg`) whose target aliases a tainted parameter of `current_fn`?
 fn raw_write_to_captured(
     callee: u32,
     args: &[Value],
     current_fn: u32,
+    links: &RefVarLinks,
     data: &Data,
     tainted_attrs: u64,
 ) -> Option<String> {
     if tainted_attrs == 0
         || (callee as usize) >= data.definitions.len()
-        || !data.definitions[callee as usize].name.starts_with("OpSet")
+        || current_fn == u32::MAX
+        || (current_fn as usize) >= data.definitions.len()
     {
         return None;
     }
-    let root = args.first().and_then(|a| accessor_root_var(a, data))?;
-    if current_fn == u32::MAX || (current_fn as usize) >= data.definitions.len() {
+    let name = &data.definitions[callee as usize].name;
+    let target = if crate::parser::op_writes_first_arg(name) {
+        args.first()?
+    } else if crate::parser::op_writes_second_arg(name) {
+        args.get(1)?
+    } else {
         return None;
-    }
+    };
     let def = &data.definitions[current_fn as usize];
-    captured_param_viewed_by(def, root, tainted_attrs)
+    expr_tainted_param(target, def, links, data, tainted_attrs)
 }
 
-/// The tainted parameter `root` is, or VIEWS through its dep chain, naming it — `None` when the
-/// chain reaches only untainted parameters, worker-local allocations, or a hidden return buffer.
-fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) -> Option<String> {
+/// The tainted parameter `root` is, or VIEWS through its dep / `&`-link chain, naming it — `None`
+/// when the chain reaches only untainted parameters, worker-local allocations, or a hidden return
+/// buffer.
+fn captured_param_viewed_by(
+    def: &Definition,
+    links: &RefVarLinks,
+    root: u16,
+    tainted_attrs: u64,
+) -> Option<String> {
     if tainted_attrs == 0 {
         return None;
     }
@@ -311,15 +438,21 @@ fn captured_param_viewed_by(def: &Definition, root: u16, tainted_attrs: u64) -> 
                 .enumerate()
                 .find(|(_, a)| a.name == name)
             {
-                if !a.hidden && (tainted_attrs & (1u64 << idx.min(63))) != 0 {
+                if !a.hidden
+                    && !a.name.starts_with("__")
+                    && (tainted_attrs & (1u64 << idx.min(63))) != 0
+                {
                     return Some(name.to_string());
                 }
-            } else if tainted_attrs != 0 {
+            } else if !name.starts_with("__") && tainted_attrs != 0 {
                 return Some(name.to_string());
             }
             continue;
         }
         stack.extend(def.variables.tp(v).depend());
+        if let Some(linked) = links.get(&v) {
+            stack.extend(linked.iter().copied());
+        }
     }
     None
 }
@@ -330,6 +463,7 @@ fn call_deep_parent_write(
     data: &Data,
     current_fn: u32,
     taint: (u64, u64),
+    links: &RefVarLinks,
     visited: &mut HashSet<(u32, u64, u64)>,
 ) -> Option<String> {
     let (write_taint, closure_taint) = taint;
@@ -346,13 +480,15 @@ fn call_deep_parent_write(
             | ImpureCategory::ParCall,
         ) => None,
         Purity::Impure(ImpureCategory::ParentWrite) => {
-            if first_arg_is_untainted(args, current_fn, data, write_taint) {
+            if first_arg_is_untainted(args, current_fn, links, data, write_taint) {
                 None
             } else if callee_def.name.starts_with("Op")
                 && current_fn != u32::MAX
                 && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
             {
-                let name = data.definitions[current_fn as usize].variables.name(root);
+                let def = &data.definitions[current_fn as usize];
+                let name = captured_param_viewed_by(def, links, root, write_taint)
+                    .unwrap_or_else(|| def.variables.name(root).to_string());
                 Some(format!(" writes captured `{name}`"))
             } else {
                 Some(format!(
@@ -376,14 +512,17 @@ fn call_deep_parent_write(
                     let mut w_mask = 0u64;
                     let mut c_mask = 0u64;
                     for (i, attr) in callee_def.attributes.iter().enumerate() {
-                        if !attr.hidden && param_can_alias_store(&attr.typedef) {
+                        if !attr.hidden
+                            && !attr.name.starts_with("__")
+                            && param_can_alias_store(&attr.typedef)
+                        {
                             if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, data, write_taint)
+                                arg_may_alias_tainted(a, from_def, links, data, write_taint)
                             }) {
                                 w_mask |= 1u64 << i.min(63);
                             }
                             if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, data, closure_taint)
+                                arg_may_alias_tainted(a, from_def, links, data, closure_taint)
                             }) {
                                 c_mask |= 1u64 << i.min(63);
                             }
@@ -397,18 +536,25 @@ fn call_deep_parent_write(
                     (0, 0)
                 };
                 if visited.insert((callee, next_taint.0, next_taint.1)) {
-                    walk_deep_parent_write(&callee_def.code, data, callee, next_taint, visited).map(
-                        |chain| {
-                            format!(
-                                " → {}{}",
-                                callee_def
-                                    .name
-                                    .strip_prefix("n_")
-                                    .unwrap_or(&callee_def.name),
-                                chain
-                            )
-                        },
+                    let callee_links = collect_refvar_links(callee_def, data);
+                    walk_deep_parent_write(
+                        &callee_def.code,
+                        data,
+                        callee,
+                        next_taint,
+                        &callee_links,
+                        visited,
                     )
+                    .map(|chain| {
+                        format!(
+                            " → {}{}",
+                            callee_def
+                                .name
+                                .strip_prefix("n_")
+                                .unwrap_or(&callee_def.name),
+                            chain
+                        )
+                    })
                 } else {
                     None
                 }

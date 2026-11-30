@@ -285,7 +285,9 @@ self.onmessage = async (e) => {
     clock_res_get(id, r) { view().setBigUint64(r, 1000n, true); return 0; },
     random_get(p, l) {
       const b = new Uint8Array(l);
-      crypto.getRandomValues(b);
+      for (let i = 0; i < l; i += 65536) {
+        crypto.getRandomValues(b.subarray(i, Math.min(i + 65536, l)));
+      }
       new Uint8Array(memory.buffer, p, l).set(b);
       return 0;
     },

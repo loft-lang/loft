@@ -1,8 +1,8 @@
 diff --git a/src/data.rs b/src/data.rs
-index 9ee89dda35..b738f55de3 100644
+index 9bd6b2d47b..825e4ee5f2 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -9549,40 +9549,6 @@ impl Data {
+@@ -9552,40 +9552,6 @@ impl Data {
      }
  
      /// The parameter types a caller writes for `d_nr` — its hidden buffers left out.
@@ -44,10 +44,10 @@ index 9ee89dda35..b738f55de3 100644
          self.def(d_nr)
              .attributes
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 24f78fb691..b467a4e250 100644
+index fdec1ac87e..9fc10819fd 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -16766,18 +16766,7 @@ impl Parser {
+@@ -16812,16 +16812,6 @@ impl Parser {
                              if self.data.def(*t).name().starts_with("__tuple<")))
              });
              self.prepare_lambda_argument(name, arg_idx, &arg_aliases); // @PLN187
@@ -61,12 +61,18 @@ index 24f78fb691..b467a4e250 100644
 -            } else {
 -                self.unhinted_set_names(name, types.first())
 -            };
-             let mut t = self.expression(&mut p);
+             let prev_fwd_init = std::mem::replace(
+                 &mut self.pending_reduce_fwd_init,
+                 if self.first_pass && name == "reduce" && arg_idx == 2 {
+@@ -16835,7 +16825,6 @@ impl Parser {
+             if self.first_pass && name == "reduce" && arg_idx == 1 && t.is_unknown() {
+                 reduce_fwd_init = self.last_forward_call.take();
+             }
 -            self.unhinted_set = None;
              self.tuple_place_wanted = prev_place;
              // A member of a call result handed on as an argument is read where it lives
              // (`call_member_view`): the argument binds without copying, so the copy the terminal
-@@ -16836,10 +16825,6 @@ impl Parser {
+@@ -16894,10 +16883,6 @@ impl Parser {
              self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
              self.call_def_name = def;
          }
@@ -77,7 +83,7 @@ index 24f78fb691..b467a4e250 100644
          let ret = self.dispatch_call(
              val,
              source,
-@@ -18567,9 +18552,6 @@ impl Parser {
+@@ -18791,9 +18776,6 @@ impl Parser {
          let Some(receiver) = types.first().filter(|t| !t.is_unknown()) else {
              return u32::MAX;
          };
@@ -87,7 +93,7 @@ index 24f78fb691..b467a4e250 100644
          match self.data.candidates(u16::MAX, name, receiver).as_slice() {
              [one] if self.data.def(*one).name().starts_with("t_") => *one,
              _ => u32::MAX,
-@@ -18710,12 +18692,9 @@ impl Parser {
+@@ -18936,12 +18918,9 @@ impl Parser {
                          // The slot holds the SET itself (a `self` set that dispatches past its
                          // receiver, with no enum-level definition): there is no routine to
                          // fall back to, and the answer is the bare spelling's refusal.
@@ -101,7 +107,7 @@ index 24f78fb691..b467a4e250 100644
                          {
                              if !self.first_pass {
                                  self.report_selection(name, &routed, &sel, None);
-@@ -18973,17 +18952,7 @@ impl Parser {
+@@ -19200,15 +19179,6 @@ impl Parser {
              arg_pos.push(*self.lexer.peek_pos());
              let before = self.method_facts.0.clone();
              self.prepare_lambda_argument(method, list.len(), &before); // @PLN187
@@ -114,12 +120,18 @@ index 24f78fb691..b467a4e250 100644
 -                }
 -                _ => None,
 -            };
-             let t = self.expression(&mut p);
+             let is_reduce_method = match select {
+                 MethodSelect::ByName { name, .. } => name == "reduce",
+                 MethodSelect::Fixed(d) => {
+@@ -19228,7 +19198,6 @@ impl Parser {
+             if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
+                 reduce_fwd_init = self.last_forward_call.take();
+             }
 -            self.unhinted_set = None;
              self.expected = Type::Unknown(0);
              let fact = std::mem::take(&mut self.operand_fact);
              self.method_facts.0.push(fact);
-@@ -18996,10 +18965,6 @@ impl Parser {
+@@ -19241,10 +19210,6 @@ impl Parser {
          self.lexer.token(")");
          // @PLN187 — what the arguments called is not this call (a special form records none)
          self.last_called = u32::MAX;
@@ -131,7 +143,7 @@ index 24f78fb691..b467a4e250 100644
          self.refuse_unpublished_method(selected, false);
          // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
 diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
-index 5dbb51930b..fbfc1e2d9e 100644
+index 7659b46614..ba3c999d83 100644
 --- a/src/parser/dispatch.rs
 +++ b/src/parser/dispatch.rs
 @@ -773,41 +773,6 @@ impl Parser {
@@ -177,7 +189,7 @@ index 5dbb51930b..fbfc1e2d9e 100644
      pub(crate) fn report_selection(
          &mut self,
 diff --git a/src/parser/fields.rs b/src/parser/fields.rs
-index 7440dbe4c6..b948456800 100644
+index 89d977c05b..3027512d51 100644
 --- a/src/parser/fields.rs
 +++ b/src/parser/fields.rs
 @@ -931,11 +931,7 @@ impl Parser {
@@ -193,10 +205,10 @@ index 7440dbe4c6..b948456800 100644
                  _ => r_nr,
              };
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index 0e161b3c94..75461fd632 100644
+index bd30d34488..dfee76be28 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -1443,13 +1443,6 @@ pub struct Parser {
+@@ -1453,13 +1453,6 @@ pub struct Parser {
      /// Whether the function whose annotations are being read was written with a body: a
      /// `#c` binding has none, a `#c_twin` must have one.
      pub(crate) fn_has_body: bool,
@@ -210,7 +222,7 @@ index 0e161b3c94..75461fd632 100644
      /// A call refused because two parameters bind one type variable to two types (@PLN165
      /// C1, F9): the refusal names both, and `call` answers nothing further for it.
      pub(crate) reported_binding_clash: bool,
-@@ -2416,8 +2409,6 @@ impl Parser {
+@@ -2428,8 +2421,6 @@ impl Parser {
              expected: Type::Unknown(0),
              reported_dynamic_refusal: false,
              fn_has_body: false,
@@ -220,10 +232,10 @@ index 0e161b3c94..75461fd632 100644
              declared_fn_names: HashMap::new(),
              positionless_loops: HashSet::new(),
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index e9339bf7d7..3d29c3cf5b 100644
+index 3019e8c970..c37c3b6ce6 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -2193,10 +2193,7 @@ or build a local and use that."
+@@ -2215,10 +2215,7 @@ or build a local and use that."
          let lambda_name = self.next_lambda_name();
          let stored_name = format!("n_{lambda_name}");
  
@@ -235,7 +247,7 @@ index e9339bf7d7..3d29c3cf5b 100644
          let hint_params_ret = self.lambda_hint();
          let (hint_params, hint_consts): (Vec<Type>, crate::data::ConstParams) =
              if let Type::Function(pts, _, _, consts) = &hint_params_ret {
-@@ -2261,35 +2258,7 @@ or build a local and use that."
+@@ -2283,35 +2280,7 @@ or build a local and use that."
          // Error on second pass for any parameter whose type is still Unknown.
          if !self.first_pass {
              for a in &arguments {

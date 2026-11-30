@@ -72,21 +72,10 @@ pub(super) fn mixed_ownership_locals(
     ) {
         if let Value::Set(t, val) = node.unspan() {
             match crate::use_analysis::ownership_of(data, d_nr, val) {
-                // @PLN155 phase 2 — membership of `owned` licenses a free downstream, so this
-                // IS a reader where declining on `Unknown` is the conservative direction.
-                // Kept joined for 2a; a candidate for 2b, with the leak it would trade for.
-                // @PLN155 phase 2b — DECLINE withholds membership, and membership licenses a
-                // free downstream, so this is the conservative direction and the trade is a
-                // leak.  `Owned` is unaffected: only the verdict with no derivation behind it
-                // stops licensing.
-                //
-                // Measured, and NOT landable on that measurement: it moves the emit of three
-                // corpus files (1183, 1332, 1333) while every channel — value, exit and leak,
-                // both backends, under `LOFT_STRICT_STORES` — reads identically.  That is
-                // unverified rather than safe, and it is the shape `introspect_diff.sh`'s own
-                // doc warns about: a changed emission that happens to compute the same values
-                // is still a change nobody asked for.  Landing it needs the three files shown
-                // individually right, not a green suite.
+                // Membership in `owned` licenses a free downstream.  Under
+                // `LOFT_OWN_DECLINES=owned-slot`, decline on `Unknown` (trading potential
+                // leaks for withholding inconclusive frees); by default `Unknown` joins
+                // `Owned` to preserve verified emission.
                 crate::use_analysis::Own::Unknown if crate::keys::own_declines("owned-slot") => {}
                 crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown => {
                     owned.insert(*t);
@@ -110,12 +99,9 @@ pub(super) fn mixed_ownership_locals(
         node.unspan()
             .for_each_child(&mut |c| walk(c, data, d_nr, function, viewed, owned));
     }
-    // The fact is read at ONE site — `callref_delivers_collection`'s strip — so a body with no
-    // fn-ref call cannot need it, and the oracle walk below is not free: it asks
-    // `ownership_of` per assignment, and a big vector literal is thousands of them
-    // (`issue854_a_vector_literal_compiles_in_linear_time` went from seconds to over a minute
-    // before this gate).  The structural pre-check is what keeps the cost on the bodies that
-    // can actually be wrong.
+    // Only `callref_delivers_collection`'s strip reads this fact, so a body without a
+    // fn-ref call never needs it; gate upfront to avoid running per-assignment
+    // `ownership_of` queries across large vector literals (loft#854).
     if !contains_callref(code) {
         return Vec::new();
     }
@@ -679,10 +665,9 @@ pub(super) fn witness_set_kind(
                     data.def(fn_nr).is_loft_defined()
                         && !data.def(fn_nr).return_adopts_fresh_store()
                 });
-            // @PLN155 phase 2 — `Unknown` keeps `Owned`'s answer at all three `mints` tests
-            // below, and it must be SPELLED: a bare `Own::Owned` silently answers "does not
-            // mint" for a value the oracle could not read, which is a different decision from
-            // the one this site has been making.
+            // Spell `Unknown` alongside `Owned` at all three `mints` tests below so an
+            // inconclusive oracle result still counts as potentially minting rather than
+            // silently answering "does not mint".
             copied_by_both
                 || matches!(
                     own(value),

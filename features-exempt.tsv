@@ -18,10 +18,9 @@
 # deferred — a runnable example is possible and wanted; nobody has written it yet.
 #            A deferred row is a debt with a name, and the release gate reports it.
 #
-F47	deferred	The module system is demonstrable — it needs a multi-file fixture (two packages, a shadowed module name), which the single-file `tests/docs/features/` shape cannot hold. `tests/module_name_clash.rs` proves the semantics today; the example wants a fixture tree the generator can run.
 F48	exempt	The CLI is observed by INVOKING it. `--help`, `--interpret`/`--native` and `--timeout` are proven by `tests/cli_*.rs` and the `--help` golden; a `.loft` file cannot run the binary that runs it.
 F49	exempt	The REPL is an interactive session. Demonstrated by `tests/repl*.rs` driving stdin/stdout; a `.loft` program has no REPL to enter.
-F50	exempt	`loft introspect` PRINTS the bytecode and generated Rust for a program. The artefact is the tool's output, checked by `tests/introspect*.rs`, not a value a program can assert.
+F50	exempt	`loft introspect` PRINTS the bytecode, slot tables and resolved types for a program (and `--native-emit` writes its generated C). The artefact is the tool's output, checked by `tests/introspect*.rs`, not a value a program can assert.
 F51	exempt	The debugger STOPS a program and reads its frame. Proven by the scripted-RPC tests (`tests/debugger.rs`); a program cannot single-step itself.
 F52	exempt	The formatter rewrites source. Its demonstration is a before/after pair of files (`tests/formatter*.rs`), not a program that runs.
 F53	exempt	`--native` is a BACKEND, not a construct. Every `.loft` example in this directory already demonstrates it: the suite runs each one on both backends and requires identical answers.
@@ -33,5 +32,5 @@ F101	exempt	`loft build` produces artefacts for declared targets. The demonstrat
 F102	exempt	The Android target produces a signed APK. Proven by `tests/android_target.rs`; a `.loft` file cannot package itself.
 F103	exempt	`deliver` / `expose` hand a value to JAVASCRIPT. The other half of the demonstration is JS, so it lives in the browser-interop suites rather than in a loft file that has no host to hand anything to.
 F43	exempt	The example needs a REGISTRY package (`use random`), and a `use` that has to resolve one cannot run inside the catalogue's per-example timeout on a cold cache — so the entry shows a fragment on purpose and says so. The functions themselves are covered by the stdlib random tests.
-F100	deferred	A lint is demonstrated by a program that must WARN, and the single-file `tests/docs/features/` runner carries no expected-warning cell yet; the entry's own warning text is its example until it does (F47 carries the same deferral for the module system).
 F127	exempt	A store upgrade is observed ACROSS program versions: one program writes the store, a changed definition reads it back (or `loft layout upgrade` rewrites it), and a refused change leaves the file untouched.  A single `.loft` file has one definition of each struct, so it cannot be both writer and reader.  `tests/store_upgrade.rs` drives the version pairs, the defaults over `$`, the refusals and the in-place upgrade.
+F128	exempt	Compiled library units require a separate library package built to a hosted C unit and loaded by the interpreter — whereas `tests/docs/features/` holds single-file scripts, and `tests/features.rs` runs with `LOFT_NO_NATIVE_LIBS=1`.  `tests/hosted_unit.rs` proves hosted C units on the interpreter's stores under `LOFT_REQUIRE_NATIVE=1`, and `tests/hosted_coverage.rs` guards which public library functions stay compiled.

@@ -33,14 +33,14 @@
 // - **@F9** — `index<T[keys]>` B-tree index (asc/desc, multi-key)
 // - **@F10** — `iterator<T>` values
 // - **@F11** — Tuples — anonymous fixed-arity `(T1, T2, …)`
-// - **@F12** — Struct records — fields, `= default`, `computed`, `limit`/`not null`/`assert`
+// - **@F12** — Struct records — fields, `= default`, `computed`, `limit` / `assert`
 // - **@F13** — Simple enums (ordered value types)
 // - **@F14** — Polymorphic struct-enums (per-variant fields)
 // - **@F15** — Enum-scoped variant names + context inference
 // - **@F16** — Functions & declarations (`pub`, parameters, return)
 // - **@F17** — Named arguments + default parameter values
 // - **@F18** — `const` parameters
-// - **@F19** — Method dispatch via `self` / `both`
+// - **@F19** — Method dispatch via `self`
 // - **@F20** — Variant-based dynamic dispatch
 // - **@F21** — References `&T` — parameters, bindings + place returns
 // - **@F22** — Closures & lambdas (value capture, cross-scope)
@@ -61,7 +61,7 @@
 // - **@F37** — Operator set — arithmetic/comparison/logical/bitwise/unary, `**`
 // - **@F38** — Arithmetic safety — integer overflow/÷0 → null; null propagates through arithmetic
 // - **@F39** — Math & trigonometry library
-// - **@F40** — File & directory I/O (+ durable-store binding)
+// - **@F40** — File & directory I/O
 // - **@F41** — Environment & arguments (env vars, arguments(), program dirs, path resolution)
 // - **@F42** — JSON — json_parse, JsonValue, Type.parse, to_json
 // - **@F43** — Random numbers (rand_seed / rand / rand_indices)
@@ -71,10 +71,10 @@
 // - **@F47** — Library imports / module system (`use` forms, `pub`)
 // - **@F48** — The `loft` CLI — run a program, `--interpret` / `--native`, `--timeout`, `--help`
 // - **@F49** — REPL — interactive sessions
-// - **@F50** — Introspection — `loft introspect` (bytecode / native Rust / slot tables)
+// - **@F50** — Introspection — `loft introspect` (bytecode / slot & type tables) + `--native-emit`
 // - **@F51** — Debugger — breakpoints, frame capture, scripted RPC
 // - **@F52** — Source formatter — canonical `.loft` output
-// - **@F53** — Native-binary backend (`--native` → rustc)
+// - **@F53** — Native-binary backend (`--native` → C)
 // - **@F54** — Browser / WASM target (`--html` / `--native-wasm`)
 // - **@F55** — Package management (`loft install`, `loft.toml`, lockfile)
 // - **@F56** — Live code reload — patch a running program
@@ -128,7 +128,7 @@
 // - **@I65** — Bytecode code generator
 // - **@I66** — Bytecode VM / executor
 // - **@I67** — Opcode implementations
-// - **@I68** — Native Rust generator
+// - **@I68** — Native C99 generator
 // - **@I69** — Word-addressed store
 // - **@I70** — Database — alloc / persistence / journal / snapshot / schema
 // - **@I71** — DbRef pointers & collection keys

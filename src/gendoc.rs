@@ -5,7 +5,7 @@
 // Generate standard library HTML pages from the documented default/*.loft files.
 // Run with: cargo run --bin gendoc
 
-// @PLN184 A1: compiler code reaches the file system only through `file_access` (clippy.toml).
+// Compiler code reaches the file system only through `file_access` (clippy.toml).
 #![warn(clippy::disallowed_methods, clippy::disallowed_types)]
 use loft::documentation::typst_escape;
 use loft::documentation::{
@@ -531,7 +531,7 @@ fn generate_stdlib_section(
             }
             body.push_str("</div>\n");
         } else {
-            // @PLN183 — the one item renderer: spans as code, the signature highlighted and
+            // Shared item renderer: spans as code, the signature highlighted and
             // linked, as the library API pages show theirs.
             body.push_str(&loft::doc_render::item_html(
                 &loft::doc_render::Item {
@@ -969,7 +969,7 @@ fn package_links(
         .join(" \u{b7} ")
 }
 
-/// `2026-08-21T10:48:14Z` \u{2192} `2026-08-21`. A reader wants the day, not the second.
+/// Strip the time suffix from an ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ` -> `YYYY-MM-DD`).
 fn short_date(stamp: &str) -> String {
     stamp.split('T').next().unwrap_or(stamp).to_string()
 }
@@ -1033,8 +1033,8 @@ fn generate_library_api_pages<S: std::hash::BuildHasher>(
                 v.api.len()
             );
             for item in &v.api {
-                // @PLN183 — the one renderer the REPL and the language server show an item
-                // through, so the three cannot drift.
+                // Shared renderer used by the REPL and the language server so the three
+                // surfaces cannot drift.
                 body.push_str(&loft::doc_render::item_html(
                     &loft::doc_render::Item {
                         sig: &item.sig,
@@ -1210,7 +1210,7 @@ type Site = (String, usize);
 /// it is the code that version actually ships. Returns `(rendered, uncached)`.
 ///
 /// **Two signals, labelled apart.** A *worked example* is a `// Example: @AAA-###` citation
-/// an author chose as the thing to read first (@PLN141); *call sites* are every line that
+/// an author chose as the thing to read first; *call sites* are every line that
 /// names the item, found mechanically. Showing only the first would make an untagged
 /// function look unused, which is false — the convention deliberately refuses a retroactive
 /// sweep, so most functions carry no citation and never will.
@@ -1341,7 +1341,7 @@ fn collect_loft_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) 
 
 /// Where each worked-example tag is DEFINED.
 ///
-/// The convention (@PLN141, LIBRARY_AUTHORING § 2a): a comment block above a `fn` defines the
+/// The convention (LIBRARY_AUTHORING § 2a): a comment block above a `fn` defines the
 /// first tag it names — unless the block carries an `// Example:` line, which makes the whole
 /// block a citation that defines nothing. Both halves matter; keying on the tag alone would
 /// make every citation define the tag it cites.

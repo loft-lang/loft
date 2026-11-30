@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F54 — Browser / WASM target (--html / --native-wasm)
 
-//! @lib_plan-29 W1d — generic browser-WASM asset table accessor.
+//! Generic browser-WASM asset table accessor.
 //!
 //! Holds ONLY library-agnostic helpers that any wasm-asset consumer
 //! might need (today: `asset_exists`, called by

@@ -37,7 +37,7 @@ struct Me {
 
 // port: host_store.rs fn rewrite_program — every admitted write-back in the settled functions;
 // the functions refused because a decision read a refused callee's body.
-pub fn rewrite_program(b: ir::Bundle, settled: vector<boolean>) -> vector<integer> {
+pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<integer> {
   refused: vector<integer> = [];
   if (env_variable("LOFT_NO_HOST_STORE") ?? "0") != "0" {
     return refused;
@@ -56,7 +56,7 @@ pub fn rewrite_program(b: ir::Bundle, settled: vector<boolean>) -> vector<intege
   }
   for d in b.data.definitions {
     d_nr = d#index;
-    if d.source == 0 || !(settled[d_nr] ?? false) || d.def_type != 1 || len(d.code) == 0 || !calls(d.code[0]!, ids.set_child) {
+    if d_nr < from || !(settled[d_nr] ?? false) || d.def_type != 1 || len(d.code) == 0 || !calls(d.code[0]!, ids.set_child) {
       continue;
     }
     me = Me { d_nr: d_nr, code: d.code[0]!, settled: settled };
@@ -91,7 +91,7 @@ fn code_of(b: ir::Bundle, me: Me, f: integer) -> ir::Node? {
     return me.code;
   }
   d = b.data.definitions[f]!;
-  if d.source != 0 && !(me.settled[f] ?? false) {
+  if !(me.settled[f] ?? false) {
     me.stale = true;
     return null;
   }

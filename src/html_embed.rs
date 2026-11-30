@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F54 — Browser / WASM target (--html / --native-wasm)
 
-//! @PLN146 F4 — turn `[[embed]]` declarations into the page's own filesystem, so a
-//! `--html` page carries the pack it reads.
+//! Turn `[[embed]]` declarations into the page's own filesystem, so a `--html`
+//! page carries the pack it reads.
 //!
-//! The store loader already reads a page's tree (`store::image_bytes` falls back to
-//! the `loft_host_fs_*` bridge that `doc/loft-fs.js` serves `globalThis.loftBaseFS`
-//! through). What was missing is the other half: nothing PUT anything there, so a
-//! page could only carry a pack if someone spliced the bytes in by hand.
+//! `store::image_bytes` falls back to the `loft_host_fs_*` bridge that
+//! `doc/loft-fs.js` serves `globalThis.loftBaseFS` through; this module validates
+//! `[[embed]]` entries and emits the startup JS that populates `loftBaseFS`.
 //!
 //! One invariant carries the module:
 //!
@@ -27,19 +26,16 @@
 //! manifest that root is the PROGRAM's directory, not the manifest's.** loft resolves
 //! a path a program passes relative to the program file, so `assets/game.pack` in
 //! `src/game.loft` is `src/assets/game.pack`; rooting at the manifest would put a
-//! different file in the page under the key the program asks for. Measured before the
-//! fix: the desktop run answered `load=false` while its own page answered `load=true`.
+//! different file in the page under the key the program asks for.
 //! A library's declarations keep the library's own root — a library's file is the
 //! library's to locate, and no desktop-parity claim is made for it.
 //!
-//! The failure this removes is silent in F5's way: a page that carries the file
-//! under a key nothing asks for answers `store_load` → `false`, the game draws no
-//! art, and nothing on stderr says why.
+//! A page carrying a file under a key nothing asks for would answer `store_load` →
+//! `false` with nothing on stderr.
 //!
-//! This is the exception `plans/146-content-delivery/ASSETS.md` names, not the
-//! pipeline: assets travel as a store on a dumb file server, read by HTTP range
-//! (F2/F3). Embedding is for the bytes a page needs before its first fetch, and for
-//! a gallery page that has to be a single self-contained file.
+//! Assets normally travel as a store on a static file server read by HTTP range;
+//! embedding is for the bytes a page needs ahead of its first fetch, and for a
+//! gallery page that has to be a single self-contained file.
 
 use crate::manifest::EmbedDecl;
 use std::path::{Path, PathBuf};
@@ -190,8 +186,8 @@ pub fn validate(decls: &[EmbedDecl]) -> Result<Vec<PageFile>, String> {
 
 /// The statement that seeds the page's filesystem, run before anything reads it.
 ///
-/// Empty when nothing is declared, so a page that embeds nothing is byte-identical
-/// to one built before this existed. It ADDS to `globalThis.loftBaseFS` rather than
+/// Empty when nothing is declared, so a page with no `[[embed]]` entries emits no
+/// extra script. It ADDS to `globalThis.loftBaseFS` rather than
 /// replacing it: a page may hand-seed its own tree, and a library's `host_js` may
 /// too, and the declaration is not entitled to throw either away.
 ///
@@ -337,7 +333,7 @@ mod tests {
 
     #[test]
     fn nothing_declared_emits_nothing() {
-        // C5: a page that embeds nothing must be what it was before this existed.
+        // A page that embeds nothing produces an empty file list and an empty JS snippet.
         assert_eq!(validate(&[]).expect("no decls").len(), 0);
         assert_eq!(base_fs_js(&[]).expect("no files"), "");
     }

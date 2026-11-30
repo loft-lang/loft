@@ -2,16 +2,18 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/byte_copy.rs` transcribed: `@FR-R-ByteCopy`, a text copied into a byte vector
-// one byte at a time is ONE append.  A counted loop whose body is the one push of `t`'s byte at
-// the loop index (masked with 255 or not) into a raw-byte vector becomes `if 0 <= lo && lo <=
-// hi && hi <= size(t) { OpAppendTextBytes(buf, t, lo, hi) } else { the loop as written }`.  The
-// vector clause (`v[off + i] ?? d` as the source) needs the store registry's element type
-// (`vec_copy::shared_element_type`) and runs `text_run::rewrite` after it: refused by name.
+// @PLN91 — `src/byte_copy.rs` transcribed: `@FR-R-ByteCopy`, a text or byte vector copied into a
+// byte vector one byte at a time is ONE append.  A counted loop whose body is the one push of
+// `t`'s byte at the loop index (masked with 255 or not) into a raw-byte vector becomes `if 0 <=
+// lo && lo <= hi && hi <= size(t) { OpAppendTextBytes(buf, t, lo, hi) } else { the loop as
+// written }`; the vector clause (`v[off + i] ?? d`) uses `scope_vec_copy::shared_element_type`
+// for `OpSliceVector` and runs `scope_text_run::rewrite` after it.
 // The loop matcher is `compact::match_loop`'s.  Run by `check` on the settled body.
 
 use ir;
 use scope_fn;
+use scope_vec_copy;
+use scope_text_run;
 
 pub struct Ops {
   pre_alloc: integer,
@@ -25,7 +27,10 @@ pub struct Ops {
   size_text: integer,
   append: integer,
   get_byte: integer,
-  get_nullable: integer
+  get_nullable: integer,
+  length_vector: integer,
+  min_int: integer,
+  slice: integer
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {
@@ -41,7 +46,10 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     size_text: scope_fn::def_nr(b, "t_4text_size"),
     append: scope_fn::def_nr(b, "OpAppendTextBytes"),
     get_byte: scope_fn::def_nr(b, "OpGetByte"),
-    get_nullable: scope_fn::def_nr(b, "OpGetVectorNullable")
+    get_nullable: scope_fn::def_nr(b, "OpGetVectorNullable"),
+    length_vector: scope_fn::def_nr(b, "OpLengthVector"),
+    min_int: scope_fn::def_nr(b, "OpMinInt"),
+    slice: scope_fn::def_nr(b, "OpSliceVector")
   }
 }
 
@@ -286,12 +294,26 @@ fn computed_start(s: vector<ir::Node>, o: Ops) -> Counted? {
 
 // ── byte_copy.rs ──
 
-// One admitted copy: the byte vector, the source text (-1 for a vector source), the bounds.
+struct VecSrc {
+  v: integer,
+  off: vector<ir::Node>
+}
+
+// One admitted copy: the byte vector, the source text (-1 for a vector source) or vector (-1 for
+// a text source), any vector offset (`[o]` when present), and the bounds.
 struct Copy {
   buf: integer,
   text: integer,
+  vec: integer,
+  off: vector<ir::Node>,
   lo: ir::Node,
   hi: ir::Node
+}
+
+struct VecTp {
+  buf: integer,
+  src: integer,
+  tp: integer
 }
 
 // port: byte_copy.rs fn pure_bound — a literal, a variable, or `size(t)`.
@@ -329,8 +351,12 @@ fn match_copy(v: ir::Node, o: Ops) -> Copy? {
   }
   i = lp!.i;
   text = -1;
-  if is_vector_read(args![2]!, i, o) {
-    text = -1;
+  vec = -1;
+  off: vector<ir::Node> = [];
+  vs = vector_read(args![2]!, i, o);
+  if vs != null {
+    vec = vs!.v;
+    off = vs!.off;
   } else {
     read = args![2]!;
     m = call(read, o.land_int);
@@ -352,7 +378,7 @@ fn match_copy(v: ir::Node, o: Ops) -> Copy? {
   if !pure_bound(lp!.lo, o) || !pure_bound(lp!.hi, o) {
     return null;
   }
-  Copy { buf: buf, text: text, lo: lp!.lo, hi: lp!.hi }
+  Copy { buf: buf, text: text, vec: vec, off: off, lo: lp!.lo, hi: lp!.hi }
 }
 
 // port: byte_copy.rs fn block_ops — the significant statements of a block named `name`.
@@ -364,71 +390,77 @@ fn block_ops(v: ir::Node, name: text) -> vector<ir::Node>? {
   [for x in significant(ops!) { scope_fn::unspan(x) }]
 }
 
-// port: byte_copy.rs fn vector_read, as a question: a raw byte element of a vector variable at
-// the loop index, discharged with a literal.
-fn is_vector_read(v: ir::Node, i: integer, o: Ops) -> boolean {
+// port: byte_copy.rs fn vector_read — a raw byte element of a vector variable at the loop index,
+// discharged with a literal (`v[i] ?? d` or `v[off + i] ?? d`).
+fn vector_read(v: ir::Node, i: integer, o: Ops) -> VecSrc? {
   ncc = block_ops(v, "ncc");
   if ncc == null || len(ncc!) != 2 {
-    return false;
+    return null;
   }
   nv = -1;
   checked = ir::NdNull;
-  match ncc![0]! { NdSet { var: x, inner } => { nv = x; checked = inner; }, _ => { return false; } }
+  match ncc![0]! { NdSet { var: x, inner } => { nv = x; checked = inner; }, _ => { return null; } }
   match ncc![1]! {
     NdIf { cond, t: th, f: els } => {
       t = call(cond, o.conv_bool_from_int);
       if t == null || len(t!) == 0 || var(t![0]!) != nv || var(th) != nv || int(els) == null {
-        return false;
+        return null;
       }
     },
-    _ => { return false; }
+    _ => { return null; }
   }
   dn4 = block_ops(checked, "dn4cast");
   if dn4 == null || len(dn4!) != 2 {
-    return false;
+    return null;
   }
   dv = -1;
   get = ir::NdNull;
-  match dn4![0]! { NdSet { var: x, inner } => { dv = x; get = inner; }, _ => { return false; } }
+  match dn4![0]! { NdSet { var: x, inner } => { dv = x; get = inner; }, _ => { return null; } }
   match dn4![1]! {
     NdIf { cond: lo_ok, t: inner, f: null_a } => {
       lo = call(lo_ok, o.le_int);
       if lo == null {
-        return false;
+        return null;
       }
       match scope_fn::unspan(inner) {
         NdIf { cond: hi_ok, t: keep, f: null_b } => {
           hi = call(hi_ok, o.le_int);
           if hi == null || !is_int(lo![0]!, 0) || var(lo![1]!) != dv || var(hi![0]!) != dv || !is_int(hi![1]!, 255)
             || var(keep) != dv || call(null_a, o.conv_int_from_null) == null || call(null_b, o.conv_int_from_null) == null {
-            return false;
+            return null;
           }
         },
-        _ => { return false; }
+        _ => { return null; }
       }
     },
-    _ => { return false; }
+    _ => { return null; }
   }
   gb = call(get, o.get_byte);
   if gb == null || len(gb!) != 3 || !is_int(gb![1]!, 0) || !is_int(gb![2]!, 0) {
-    return false;
+    return null;
   }
   elm = call(gb![0]!, o.get_nullable);
   if elm == null || len(elm!) != 3 || !is_int(elm![1]!, 1) {
-    return false;
+    return null;
   }
   src = var(elm![0]!);
   if src < 0 || src == i {
-    return false;
+    return null;
   }
   if var(elm![2]!) == i {
-    return true;
+    return VecSrc { v: src, off: [] };
   }
   add = call(elm![2]!, o.add_int);
-  if add == null {
-    return false;
+  if add == null || len(add!) != 2 {
+    return null;
   }
-  (var(add![1]!) == i && pure_off(add![0]!, i, src)) || (var(add![0]!) == i && pure_off(add![1]!, i, src))
+  if var(add![1]!) == i && pure_off(add![0]!, i, src) {
+    return VecSrc { v: src, off: [scope_fn::unspan(add![0]!)] };
+  }
+  if var(add![0]!) == i && pure_off(add![1]!, i, src) {
+    return VecSrc { v: src, off: [scope_fn::unspan(add![1]!)] };
+  }
+  null
 }
 
 fn pure_off(v: ir::Node, i: integer, src: integer) -> boolean {
@@ -439,8 +471,34 @@ fn pure_off(v: ir::Node, i: integer, src: integer) -> boolean {
   }
 }
 
-// port: byte_copy.rs fn guarded, the text clause.
-fn guarded(c: Copy, original: ir::Node, o: Ops) -> ir::Node {
+// port: byte_copy.rs fn collect_vector_types
+fn collect_vector_types(v: ir::Node, b: ir::Bundle, f: ir::Function, o: Ops, out: vector<VecTp>) {
+  c = match_copy(v, o);
+  if c != null {
+    if c!.vec >= 0 && vec_tp_of(out, c!.buf, c!.vec) < 0 {
+      tp = scope_vec_copy::shared_element_type(b, f, c!.buf, c!.vec);
+      if tp >= 0 {
+        out += [VecTp { buf: c!.buf, src: c!.vec, tp: tp }];
+      }
+    }
+    return;
+  }
+  for ch in scope_fn::children(v) {
+    collect_vector_types(ch, b, f, o, out);
+  }
+}
+
+fn vec_tp_of(tps: vector<VecTp>, buf: integer, src: integer) -> integer {
+  for e in tps {
+    if e.buf == buf && e.src == src {
+      return e.tp;
+    }
+  }
+  -1
+}
+
+// port: byte_copy.rs fn guarded
+fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   tests: vector<ir::Node> = [];
   if scope_fn::unspan(c.lo) is NdVar {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [c.lo] }];
@@ -448,9 +506,32 @@ fn guarded(c: Copy, original: ir::Node, o: Ops) -> ir::Node {
   if scope_fn::unspan(c.hi) is NdVar {
     tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [c.hi] }];
   }
-  tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, c.lo] }];
-  tests += [ir::NdCall { def_nr: o.le_int, args: [c.lo, c.hi] }];
-  tests += [ir::NdCall { def_nr: o.le_int, args: [c.hi, ir::NdCall { def_nr: o.size_text, args: [ir::NdVar { n: c.text }] }] }];
+  append = ir::NdNull;
+  if c.text >= 0 {
+    tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, c.lo] }];
+    tests += [ir::NdCall { def_nr: o.le_int, args: [c.lo, c.hi] }];
+    tests += [ir::NdCall { def_nr: o.le_int, args: [c.hi, ir::NdCall { def_nr: o.size_text, args: [ir::NdVar { n: c.text }] }] }];
+    append = ir::NdCall { def_nr: o.append, args: [ir::NdVar { n: c.buf }, ir::NdVar { n: c.text }, c.lo, c.hi] };
+  } else {
+    vlen = ir::NdCall { def_nr: o.length_vector, args: [ir::NdVar { n: c.vec }] };
+    room = vlen;
+    slo = c.lo;
+    shi = c.hi;
+    if len(c.off) > 0 {
+      off = c.off[0]!;
+      if scope_fn::unspan(off) is NdVar {
+        tests += [ir::NdCall { def_nr: o.conv_bool_from_int, args: [off] }];
+      }
+      tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, off] }];
+      room = ir::NdCall { def_nr: o.min_int, args: [vlen, off] };
+      slo = ir::NdCall { def_nr: o.add_int, args: [off, c.lo] };
+      shi = ir::NdCall { def_nr: o.add_int, args: [off, c.hi] };
+    }
+    tests += [ir::NdCall { def_nr: o.le_int, args: [ir::NdInt { n: 0 }, c.lo] }];
+    tests += [ir::NdCall { def_nr: o.le_int, args: [c.lo, c.hi] }];
+    tests += [ir::NdCall { def_nr: o.le_int, args: [c.hi, room] }];
+    append = ir::NdCall { def_nr: o.slice, args: [ir::NdVar { n: c.buf }, ir::NdVar { n: c.vec }, slo, shi, ir::NdInt { n: tp }] };
+  }
   // `if t0 { if t1 { … tN } else false } else false` — the tests folded from the last.
   cond = tests[len(tests) - 1]!;
   k = len(tests) - 2;
@@ -458,38 +539,44 @@ fn guarded(c: Copy, original: ir::Node, o: Ops) -> ir::Node {
     cond = ir::NdIf { cond: tests[k]!, t: cond, f: ir::NdBoolean { b: false } };
     k -= 1;
   }
-  append = ir::NdCall { def_nr: o.append, args: [ir::NdVar { n: c.buf }, ir::NdVar { n: c.text }, c.lo, c.hi] };
   ir::NdIf { cond: cond, t: ir::NdInsert { items: [append] }, f: ir::NdInsert { items: [original] } }
 }
 
 // port: byte_copy.rs fn visit
-fn visit(v: ir::Node, o: Ops) -> ir::Node {
+fn visit(v: ir::Node, o: Ops, tps: vector<VecTp>) -> ir::Node {
   c = match_copy(v, o);
   if c != null {
-    return guarded(c!, v, o);
+    if c!.text >= 0 {
+      return guarded(c!, v, 0, o);
+    }
+    tp = vec_tp_of(tps, c!.buf, c!.vec);
+    if tp >= 0 {
+      return guarded(c!, v, tp, o);
+    }
+    return v;
   }
   match v {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(inner, o) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(inner, o, tps) },
     NdBlock { block: bl } => {
       b0 = bl[0];
-      ir::NdBlock { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { visit(x, o) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+      ir::NdBlock { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { visit(x, o, tps) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
     },
     NdLoop { block: bl } => {
       b0 = bl[0];
-      ir::NdLoop { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { visit(x, o) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
+      ir::NdLoop { block: [ir::Block { name: b0.name, operators: [for x in b0.operators { visit(x, o, tps) }], result: [for t in b0.result { t }], scope: b0.scope, var_size: b0.var_size }] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { visit(x, o) }] },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { visit(x, o) }] },
-    NdCallRef { var: r, args } => ir::NdCallRef { var: r, args: [for x in args { visit(x, o) }] },
-    NdTuple { items } => ir::NdTuple { items: [for x in items { visit(x, o) }] },
-    NdSet { var: x, inner } => ir::NdSet { var: x, inner: visit(inner, o) },
-    NdReturn { inner } => ir::NdReturn { inner: visit(inner, o) },
-    NdDrop { inner } => ir::NdDrop { inner: visit(inner, o) },
-    NdYield { inner } => ir::NdYield { inner: visit(inner, o) },
-    NdIf { cond, t, f } => ir::NdIf { cond: visit(cond, o), t: visit(t, o), f: visit(f, o) },
-    NdIter { var: x, create, next, init } => ir::NdIter { var: x, create: visit(create, o), next: visit(next, o), init: visit(init, o) },
-    NdTuplePut { var: x, idx, inner } => ir::NdTuplePut { var: x, idx: idx, inner: visit(inner, o) },
-    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { visit(x, o) }] },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { visit(x, o, tps) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { visit(x, o, tps) }] },
+    NdCallRef { var: r, args } => ir::NdCallRef { var: r, args: [for x in args { visit(x, o, tps) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { visit(x, o, tps) }] },
+    NdSet { var: x, inner } => ir::NdSet { var: x, inner: visit(inner, o, tps) },
+    NdReturn { inner } => ir::NdReturn { inner: visit(inner, o, tps) },
+    NdDrop { inner } => ir::NdDrop { inner: visit(inner, o, tps) },
+    NdYield { inner } => ir::NdYield { inner: visit(inner, o, tps) },
+    NdIf { cond, t, f } => ir::NdIf { cond: visit(cond, o, tps), t: visit(t, o, tps), f: visit(f, o, tps) },
+    NdIter { var: x, create, next, init } => ir::NdIter { var: x, create: visit(create, o, tps), next: visit(next, o, tps), init: visit(init, o, tps) },
+    NdTuplePut { var: x, idx, inner } => ir::NdTuplePut { var: x, idx: idx, inner: visit(inner, o, tps) },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { visit(x, o, tps) }] },
     _ => v
   }
 }
@@ -508,45 +595,21 @@ fn pushes_byte(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-// A copy whose source is a byte vector: its clause needs the store registry's element type
-// and `text_run` after it, neither transcribed.
-fn has_vector_copy(n: ir::Node, o: Ops) -> boolean {
-  c = match_copy(n, o);
-  if c != null {
-    return c!.text < 0;
-  }
-  for x in scope_fn::children(n) {
-    if has_vector_copy(x, o) {
-      return true;
-    }
-  }
-  false
-}
-
-// The refusal of a body this rewrite cannot carry, "" for none.
-pub fn refusal(b: ir::Bundle, code: ir::Node) -> text {
-  if (env_variable("LOFT_NO_BYTE_COPY") ?? "") != "" {
-    return "";
-  }
-  o = ops_of(b);
-  if o.push_byte < 0 || !pushes_byte(code, o.push_byte) {
-    return "";
-  }
-  if has_vector_copy(code, o) {
-    return "byte_copy::rewrite: a byte vector copied one element at a time (vec_copy::shared_element_type, text_run)";
-  }
-  ""
-}
-
-// port: byte_copy.rs fn rewrite, the text clause — every admitted byte-wise copy of a settled
-// body.
-pub fn rewrite(b: ir::Bundle, code: ir::Node) -> ir::Node {
-  if (env_variable("LOFT_NO_BYTE_COPY") ?? "") != "" {
+// port: byte_copy.rs fn rewrite — every admitted byte-wise copy of a settled body, followed by
+// `@FR-R-TextRun` when at least one vector clause was typed.
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, f: ir::Function, code: ir::Node) -> ir::Node {
+  if (env_variable("LOFT_NO_BYTE_COPY") ?? "") != "" || d.def_type != 1 {
     return code;
   }
   o = ops_of(b);
   if o.push_byte < 0 || !pushes_byte(code, o.push_byte) {
     return code;
   }
-  visit(code, o)
+  tps: vector<VecTp> = [];
+  collect_vector_types(code, b, f, o, tps);
+  out = visit(code, o, tps);
+  if len(tps) > 0 {
+    out = scope_text_run::rewrite(b, d, f, out);
+  }
+  out
 }

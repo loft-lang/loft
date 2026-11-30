@@ -430,7 +430,7 @@ fn print_help() {
     );
     println!(
         "  --check                       parse and compile only; report errors without running
-                                can be combined with --native to also verify rustc compilation"
+                                can be combined with --native to also verify C compilation"
     );
     println!();
     println!("Subcommands:");
@@ -563,13 +563,8 @@ fn print_help() {
     println!(
         "                                                 — build what a run will need, first"
     );
-    println!("                                     [--runtime html,wasi | --no-runtime]");
-    println!(
-        "                                                 — only these wasm runtime rlibs, or none"
-    );
     println!("                                a rerun reuses its parse, a dev build included;");
     println!("                                LOFT_NO_CACHE=1 parses fresh and caches nothing");
-    println!("                                writes native/src/generated.rs in the package");
     println!("  package [path]                build a publishable <pkg>-<version>.tar.gz");
     println!(
         "    --tarball-only              build the tarball only — no registry entry, and none"
@@ -857,10 +852,6 @@ fn run_dep_tests(
                 // and the project's OWN tests still honour `LOFT_DENY_WARNINGS`.
                 // `--strict-deps` opts back in, for the one who DOES own them.
                 // (Errors surface through the exit code either way.)
-                //
-                // This comment used to promise a `LOFT_DENY_WARNINGS_DEPS=1`
-                // opt-in that was read nowhere — the flag is the opt-in, and now
-                // it exists.
                 if !strict_deps {
                     cmd.push_arg("--no-warnings");
                     // `--no-warnings` only silences the PRINTING; whether a
@@ -970,17 +961,11 @@ fn install_package(pkg_path: &std::path::Path) {
     );
 }
 
-/// loft#966 — bare `loft install`: resolve what the manifest DECLARES.
+/// Bare `loft install`: resolve and install every registry dependency declared in `loft.toml`
+/// (loft#966). `loft install .` installs this package directory into `~/.loft/lib/<name>`.
 ///
-/// The npm/cargo reading of the verb, and the one `loft api` names when it reports a
-/// dependency unresolved. Bare install used to install the PROJECT into
-/// `~/.loft/lib/<name>`, so the tool's only hint pointed at the one command that does
-/// not fetch a dependency — and the copy it leaves behind shadows the registry copy of
-/// the same name (loft#667). `loft install .` still installs this package; that spelling
-/// always meant it.
-///
-/// A path dependency is resolved BY ITS PATH and needs no install, so it is reported only
-/// when the path does not lead to a package — which is the one thing a reader can act on.
+/// A path dependency resolves directly from its declared path and needs no install, so it is
+/// reported only when the path does not lead to a package.
 #[cfg(feature = "registry")]
 fn install_manifest_dependencies(opts: &loft::install::InstallOptions) {
     use loft::install::{InstallReport, format_report, install_one};
@@ -1063,8 +1048,8 @@ fn install_manifest_dependencies(opts: &loft::install::InstallOptions) {
     write_api_stubs(&cwd.join("loft.lock"), &cwd);
 }
 
-/// @PLN143 arc D — write the minimal `loft.toml` that makes `dir` a package, so the lock
-/// `loft install` is about to write has a root that governs it.
+/// Write the minimal `loft.toml` that makes `dir` a package, so the lock `loft install`
+/// writes has a package root that governs it.
 ///
 /// Minimal on purpose: a `[package]` name and version, and nothing else. This directory
 /// is where someone installed a dependency, not a library being authored — `loft new`
@@ -1149,11 +1134,9 @@ fn install_from_registry_with_opts(args: &[String], opts: &loft::install::Instal
                 );
                 let cwd = std::env::current_dir().unwrap_or_default();
                 let manifest = cwd.join("loft.toml");
-                // @PLN143 arc D — install into a directory that is not a package, and the
-                // verb CREATES the declaration it needs. Without a `loft.toml` the walk-up
-                // finds no root, so the lock this install writes governs nothing: an
-                // explicit `loft install <pkg>@<version>` would be silently ignored on the
-                // next run, which is worse than the stray-lockfile defect it replaces.
+                // Installing into a directory that is not yet a package creates the
+                // `loft.toml` declaration it needs. Without a `loft.toml`, the walk-up finds
+                // no package root and the lockfile `loft install` writes governs nothing.
                 if !fa::exists(&manifest) {
                     if let Some(pkg) = manifest_for_new_package(&cwd, &manifest) {
                         println!("  created loft.toml (package `{pkg}`)");
@@ -1487,9 +1470,8 @@ fn loft_home() -> std::path::PathBuf {
 /// Where `loft doc <installed-library>` writes: `~/.loft/doc/<name>-<version>`.
 ///
 /// An installed package lives in the immutable registry cache, so its generated docs
-/// cannot go beside its source; and the current working directory is not loft's to
-/// write to — `loft doc graphics` used to leave a `graphics/` tree in whatever repo
-/// the user was standing in, which a later `git add -A` then swept up (loft#911).
+/// cannot go beside its source, and writing into the caller's working directory would
+/// pollute unrelated repositories (loft#911).
 fn doc_cache_dir() -> std::path::PathBuf {
     loft_home().join("doc")
 }
@@ -1540,17 +1522,9 @@ fn api_command(target: Option<&str>) {
         for (name, constraint) in &manifest.dependencies {
             match api_resolve_pkg_dir(name) {
                 Some(dir) => println!("  {name}  {}", dir.display()),
-                // loft#966 — name a command that resolves THIS dependency.  This used to
-                // say `run \`loft install\`` for every unresolved dep, and bare
-                // `loft install` installs the PROJECT into `~/.loft/lib`; it does not
-                // fetch anything the manifest declares.  So the one hint the tool gave
-                // was for the one case it does not address — and following it leaves a
-                // copy in `~/.loft/lib/<name>` that shadows the registry, which is
-                // loft#667.
-                //
-                // A path dep needs no install at all: it resolves from the path it names
-                // (loft#963).  Unresolved means the path is wrong, so say that instead of
-                // sending the reader to the registry for a package that is not there.
+                // Name the exact command or fix for this unresolved dependency (loft#966).
+                // A path dep needs no registry install: it resolves directly from the path it
+                // names (loft#963), so an unresolved path dep means the path itself is wrong.
                 None => {
                     if let Some(rel) = loft::manifest::extract_path_dep(constraint) {
                         println!("  {name}  NOT FOUND at `{rel}` — check the path");
@@ -2068,35 +2042,23 @@ fn published_manifest_digest() -> Result<Option<String>, String> {
     Err("built without registry support".to_string())
 }
 
-/// @PLN78 step 2 — `loft verify-self`: is this installation the one that was released?
-/// Read-only.
+/// `verify-self`'s third exit: the checks could not run at all (loft#1012).
 ///
-/// Three exits, because *verified intact* and *could not verify anything* are the two
-/// answers a caller most needs to tell apart and they used to be the same answer
-/// (loft#1012).  `loft verify-self && deploy` was green on an install the command could
-/// not examine — a check that silently did not run, which is the same shape as the
-/// install-that-is-not-what-you-think this command exists to catch, one level up.
-///
-/// | `0` | verified against the shipped manifests — intact |
-/// | `1` | verified, and something does not match |
-/// | `2` | could not verify: not a release bundle, so there was nothing to check against |
-///
-/// `loft audit` already grades its exits this way (`0` clean, `1` low, `2` high,
-/// `3` security_critical), so the CLI has the precedent; the message was always honest
-/// and it is the exit code that gets read.
-///
-/// Three questions, in `verify_self`'s terms: every listed file still matches, no
-/// unlisted `*.loft` sits in `default/`, and the manifest itself matches the signed
-/// registry index.  The first two ship inside the bundle they describe, so they can
-/// only establish INTACT; the third is what makes the answer AUTHENTIC.  The output
-/// keeps them apart, because a check that sounds like more than it did is exactly what
-/// @PLN78 step 0 removed from the catalogue.
-/// `verify-self`'s third exit: the checks could not run at all.
-///
-/// Distinct from `1` (ran and something is wrong) and from `0` (ran and everything
-/// matched), so `loft verify-self && …` no longer proceeds on an unverifiable install.
+/// Distinct from `1` (ran and something does not match) and from `0` (ran and everything
+/// matched), so `loft verify-self && …` does not proceed on an unverifiable install.
 const NOTHING_TO_VERIFY: i32 = 2;
 
+/// `loft verify-self`: verify that this installation matches the released bundle. Read-only.
+///
+/// Exit codes (loft#1012):
+/// - `0`: verified against the shipped manifests — intact.
+/// - `1`: verified, and something does not match.
+/// - `2`: could not verify (not a release bundle, so there is nothing to check against).
+///
+/// Checks three properties: every listed file matches its digest, no unlisted `*.loft` sits in
+/// `default/`, and the manifest itself matches the signed registry index. The first two ship
+/// inside the bundle they describe, so they establish INTACT; the third establishes AUTHENTIC,
+/// and the output reports them separately.
 fn verify_self_cmd() -> i32 {
     use loft::verify_self::{Check, bundle_root, check_anchor, local_checks};
     let Ok(exe) = std::env::current_exe() else {
@@ -2202,13 +2164,10 @@ fn verify_self_cmd() -> i32 {
     0
 }
 
-/// @PLAN12 Phase 6.6 — `loft list-installed` enumerates packages
-/// in `~/.loft/registry/` and annotates each with its sha256 +
-/// size + index status (active / yanked / orphan-from-index).
+/// `loft list-installed` enumerates packages in `~/.loft/registry/` and annotates each
+/// with its sha256, size, and index status (active / yanked / orphan-from-index).
 ///
-/// Pure query — touches no network, writes nothing.  Useful for
-/// "what's in my cache?" investigations + as a starting point for
-/// `loft audit` once Phase 6.7's advisory channel ships.
+/// Pure query — touches no network and writes nothing.
 #[cfg(feature = "registry")]
 fn list_installed() {
     use loft::install::InstallOptions;
@@ -2278,7 +2237,7 @@ fn list_installed() {
     println!("{} package(s) total", entries.len());
 }
 
-/// @PLAN12 Phase 6.8 — knob set for the `loft update` command.
+/// Options for the `loft update` command.
 #[cfg(feature = "registry")]
 #[derive(Debug, Default, Clone)]
 struct UpdateOpts {
@@ -2294,19 +2253,14 @@ struct UpdateOpts {
     allow_unsigned: bool,
 }
 
-/// @PLAN12 Phase 6.8 — `loft update` driver.
+/// `loft update` driver.
 ///
 /// Resolves every package the project depends on — the union of `loft.lock`'s
-/// entries and `loft.toml`'s declared (non-path) dependencies — looks each up
-/// in the registry index, picks the highest active non-yanked version that
+/// entries and `loft.toml`'s declared (non-path) dependencies (loft#830) — looks
+/// each up in the registry index, picks the highest active non-yanked version that
 /// satisfies the declared range (a lock entry with no matching declaration is
 /// treated as exact and never updated), and — unless in dry-run/check mode —
-/// calls `install_one` to fetch + extract + merge into the lockfile.
-///
-/// The union is the point (loft#830): starting from the lock alone made a
-/// dependency added to `loft.toml` invisible to the one command whose job is
-/// to make the lock describe the manifest, and the summary counted lock
-/// entries, so the omission reported itself as `all N packages up-to-date`.
+/// calls `install_one` to fetch, extract, and merge into the lockfile.
 ///
 /// Exit codes:
 /// - 0  → up-to-date (no updates needed or all updates applied
@@ -2565,10 +2519,9 @@ fn update_packages(opts: &UpdateOpts) -> i32 {
     0
 }
 
-/// @PLAN12 Phase 6.11 — `loft bundle export <outdir>` writes a
-/// self-contained directory of registry artifacts (index +
-/// advisories + tarballs) that can be carried via USB / scp and
-/// imported on an air-gapped machine via `loft bundle import`.
+/// `loft bundle export <outdir>` writes a self-contained directory of
+/// registry artifacts (index + advisories + tarballs) that can be carried
+/// via USB / scp and imported on an air-gapped machine via `loft bundle import`.
 ///
 /// Layout:
 /// ```
@@ -2584,8 +2537,7 @@ fn update_packages(opts: &UpdateOpts) -> i32 {
 ///
 /// Selection:
 /// - `--all` (or omit both flags) → every package in index.
-/// - `--packages X,Y,Z` → just those (transitive deps not yet
-///   auto-resolved; transitive harvest is a follow-up if useful).
+/// - `--packages X,Y,Z` → only the named packages (without transitive expansion).
 #[cfg(feature = "registry")]
 fn bundle_export(
     outdir: &str,
@@ -2731,8 +2683,7 @@ fn bundle_copy_feeds(out: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// @PLAN12 Phase 6.11 — `loft bundle import <indir>` installs a
-/// previously-exported bundle into `~/.loft/registry/`.
+/// `loft bundle import <indir>` installs an exported bundle into `~/.loft/registry/`.
 ///
 /// A bundle travels by hand (a USB stick, a mirror, a CI artefact), so nothing in it is
 /// trusted for having arrived:
@@ -3041,7 +2992,7 @@ fn chrono_iso8601_utc() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // Days since 1970-01-01 (Unix epoch).
+    // Days since the Unix epoch (1 Jan 1970).
     let day = secs / 86_400;
     let sod = secs % 86_400;
     let hour = sod / 3600;
@@ -3070,24 +3021,11 @@ fn chrono_iso8601_utc() -> String {
     )
 }
 
-/// @PLAN12 Phase 6.7a — `loft yank` author helper.
+/// `loft yank` author helper: emit the two registry edits needed to file an advisory:
 ///
-/// Closes the security loop on the author side.  Phase 6.7
-/// ships the consumer-side classifier (loft binary checks
-/// `~/.loft/registry/advisories.json` against installed
-/// versions and refuses/warns per severity); 6.7a provides
-/// the CLI an author runs to FILE an advisory.
-///
-/// Emits the two edits the registry PR needs:
-///
-/// 1. `index.json` — adds the typed `status` field to the
-///    affected version entry.
+/// 1. `index.json` — adds the typed `status` field to the affected version entry.
 /// 2. `advisories.json` — appends a row with cross-referenced
 ///    `id`, `packages[]`, `severity`, `summary`, `published`.
-///
-/// Auto-PR-open (clone registry + splice in the edits +
-/// `gh pr create`) is the next iteration; MVP emits the two
-/// blocks ready for paste into a manual PR.
 #[cfg(feature = "registry")]
 fn yank_package(
     target: &str,
@@ -3194,8 +3132,8 @@ fn escape_json_string(s: &str) -> String {
     out
 }
 
-/// @PLAN12 — `loft new <name>` scaffolds a fresh loft library
-/// package, ready for development + `loft publish`.
+/// `loft new <name>` scaffolds a fresh loft library package, ready for
+/// development and `loft publish`.
 ///
 /// Layout produced:
 ///
@@ -3211,7 +3149,7 @@ fn escape_json_string(s: &str) -> String {
 ///
 /// With `--native`: the library gets a native part in C — `c/<name>.c`, listed under
 /// `[c] shim` and bound by a `#c` declaration in the entry file, with a test calling it
-/// (PACKAGES_C_BINDING.md).  loft builds it with `cc`; no Rust crate (@PLN225).
+/// (`PACKAGES_C_BINDING.md`). loft builds it with `cc`; no Rust crate.
 ///
 /// With `--chunk`: also creates `.github/workflows/library-ci.yml`
 /// using the canonical template from
@@ -3496,28 +3434,6 @@ echo "  external lib         -> loft publish + open a registry PR."
     0
 }
 
-/// @PLAN12 Phase 6.16 — `loft publish` author helper.
-///
-/// Closes the publish-by-hand friction.  After the author has
-/// tagged + released their library on GitHub (`<pkg>-v<ver>` tag
-/// and `gh release create` with the `loft package` tarball as an
-/// asset), `loft publish` from the package dir:
-///
-/// 1. Re-packages locally via `package::package_create` — gets
-///    the deterministic sha256 + size + name + version.
-/// 2. Detects the chunk repo from `git remote get-url origin`.
-/// 3. Verifies the GitHub release exists at `<pkg>-v<ver>` and
-///    carries the expected tarball asset (via `gh release view`).
-/// 4. Emits the `index.json` entry block, ready to paste into
-///    the registry PR.  Includes the auto-generated `url`,
-///    `sha256`, `size`, `subpath`, `deps` from the loft.toml.
-///
-/// `--dry-run` skips the GitHub-release verification (the rest
-/// of the flow runs).
-///
-/// Auto-PR open via `gh pr create` against `loft-lang/registry`
-/// is a follow-up; today the author copies the emitted block
-/// into a manual PR.
 /// Author-side pre-check for `loft publish`: warn when any trigger the package
 /// is about to claim is already owned by a DIFFERENT package in the locally
 /// cached registry catalog.  The registry CI (`validate.py` gate 4) enforces the
@@ -3550,6 +3466,15 @@ fn warn_trigger_collisions(pkg_name: &str, triggers: &[String]) {
     }
 }
 
+/// `loft publish` author helper: after the author has tagged and released the library on
+/// GitHub (`<pkg>-v<ver>` tag with the `loft package` tarball asset):
+///
+/// 1. Re-packages locally via `package::package_create` for deterministic sha256, size, name, and version.
+/// 2. Detects the chunk repo from `git remote get-url origin`.
+/// 3. Verifies the GitHub release exists at `<pkg>-v<ver>` with the expected tarball asset (`gh release view`).
+/// 4. Emits the `index.json` entry block (`url`, `sha256`, `size`, `subpath`, `deps`) ready for the registry PR.
+///
+/// `--dry-run` skips GitHub-release verification and runs the rest of the flow.
 #[cfg(feature = "registry")]
 #[expect(clippy::too_many_lines, reason = "inherited")]
 fn publish_package(pkg_path: &std::path::Path, dry_run: bool) -> i32 {
@@ -3778,9 +3703,8 @@ fn github_release_has_asset(org: &str, repo: &str, tag: &str, asset: &str) -> bo
     body.contains(&format!("\"name\":\"{asset}\""))
 }
 
-/// @PLAN12 Phase 6.7 — `loft audit` walks every installed package
-/// in `~/.loft/registry/` and classifies each against the cached
-/// advisory feed.  Exit code reflects worst severity found:
+/// `loft audit` walks every installed package in `~/.loft/registry/` and classifies each
+/// against the cached advisory feed.  Exit code reflects worst severity found:
 /// - 0 → clean (no matches)
 /// - 1 → at least one low / bug / deprecated match
 /// - 2 → at least one security_high match
@@ -3953,8 +3877,8 @@ fn dir_size_bytes(dir: &std::path::Path) -> Option<u64> {
     Some(total)
 }
 
-/// @PLAN12 Phase 6.6 — `loft pin <script>` writes a sidecar
-/// `<script>.loft.lock` next to the script.  Subsequent runs of
+/// `loft pin <script>` writes a sidecar `<script>.loft.lock` next to the script.
+/// Subsequent runs of that script resolve registry libraries via the sidecar (see
 /// that script resolve registry libraries via the sidecar (see
 /// `src/parser/mod.rs::probe_sidecar_lockfile`), so the script
 /// becomes reproducible regardless of cwd or registry drift.
@@ -4196,22 +4120,20 @@ fn report_parse_diagnostics(
     error_mode_arg: Option<&str>,
 ) {
     if !diags.is_empty() {
-        // @P282 fix: when `--no-warnings` is set, suppress
-        // Warning-level diagnostics entirely so the program's
-        // stdout stays free of warning preambles for piped
-        // consumers (the loft-native scanner, viewer state
-        // emission, anything machine-readable).  Errors still
-        // print and still exit non-zero.
+        // When `--no-warnings` is set, suppress Warning-level diagnostics
+        // entirely so the program's stdout stays free of warning preambles for
+        // piped consumers (the loft-native scanner, viewer state emission,
+        // anything machine-readable).  Errors still print and still exit non-zero.
         let print_warnings = !no_warnings;
         let has_errors = diags.level() >= Level::Error;
         if print_warnings || has_errors {
             let mode = loft::diagnostic_render::ErrorMode::from_cli_and_env(error_mode_arg);
             match mode {
                 loft::diagnostic_render::ErrorMode::Pretty => {
-                    // @P282 — diagnostics (warnings + errors) go to STDERR,
-                    // matching the rustc / clang convention.  This keeps the
-                    // program's STDOUT free for piped consumers (the loft
-                    // scanner, viewer state, any machine-readable output).
+                    // Diagnostics (warnings and errors) go to STDERR, matching the
+                    // rustc / clang convention.  This keeps the program's STDOUT
+                    // free for piped consumers (the loft scanner, viewer state,
+                    // any machine-readable output).
                     let loader = loft::diagnostic_render::FileSourceLoader::new();
                     if print_warnings {
                         let out = loft::diagnostic_render::render_pretty_all(
@@ -4284,9 +4206,8 @@ fn exec_native_binary(
     user_args: &[String],
     data: Option<&data::Data>,
 ) {
-    // @PLN26 phase 4 — Windows has no RPATH, so a C-ABI-linked native-package
-    // DLL must sit beside the binary that loads it; stage it there before the
-    // spawn (no-op off Windows / on the rlib path).
+    // Windows has no RPATH, so a C-ABI-linked native-package DLL must sit beside
+    // the binary that loads it; stage it there before spawning (no-op off Windows).
     if let (Some(dir), Some(data)) = (binary.parent(), data) {
         native_utils::stage_native_dlls(dir, data);
     }
@@ -4328,10 +4249,10 @@ fn exec_native_binary(
             |n| data.expect("checked").def(n).position().file.to_string(),
         );
     cmd.push_env("LOFT_NATIVE_MAIN_FILE", &main_file);
-    // The run bound is the whole run's, the compile included: the program gets what is left of
-    // it, so its own watchdog stops it gracefully (`deadline reached`, exit 124) before this
-    // driver — blocked in the wait below, with no checkpoint to stop at — reaches its hard kill
-    // and aborts with a crash report.  At least a second, because 0 disarms it.
+    // The run bound covers the whole run, compile included: pass the remaining budget so
+    // the child's own watchdog stops it gracefully (`deadline reached`, exit 124) ahead of
+    // the driver process — blocked in `status()` below with no checkpoint — hitting its hard
+    // kill and aborting with a crash report.  Clamp to at least 1s because `0` disarms it.
     if let Some(left) = loft::timeout::remaining() {
         cmd.push_env("LOFT_TIMEOUT", left.as_secs().max(1).to_string());
     }
@@ -4387,19 +4308,10 @@ fn exec_native_binary(
     });
     loft::timeout::unblocked();
     loft::platform::phase("run", t_run.elapsed().as_secs_f64());
-    // Clean up temp binary (not the cached copy).
-    //
-    // ⚠ And its DEBUG-SYMBOL companion.  The MSVC linker writes `<binary>.pdb` beside the
-    // executable, so removing only the binary leaves the .pdb behind — and the sweep
-    // cannot reclaim it either, because `runtime_scratch_pid` requires everything after
-    // `loft_native_bin_` to be all digits and `1644.pdb` is not, so the name falls to the
-    // age rule and survives the hour.  Invisible on unix, which emits no such file:
-    // `pdb` appeared NOWHERE in `src/` before this.  Measured on the Windows daily —
-    // `native_scratch_hygiene` failed with `a run that ends normally leaves no artefact
-    // of its own, found ["loft_native_bin_1644.pdb"]`.
-    //
-    // Written as "remove the companion whatever it is called" rather than `#[cfg(windows)]`
-    // so a toolchain that emits one on another host is covered by the same line.
+    // Clean up temp binary (not the cached copy) and its `.pdb` debug-symbol
+    // companion.  The MSVC linker writes `<binary>.pdb` beside the executable, and
+    // `runtime_scratch_pid` only reclaims `loft_native_bin_<digits>` (not `<digits>.pdb`),
+    // so removing the companion explicitly across all hosts leaves no stray artefact.
     if binary != cached_binary {
         let _ = fa::remove_file(binary);
         let _ = fa::remove_file(fa::with_extension(binary, "pdb"));
@@ -4789,23 +4701,14 @@ fn handle_registry(argv: &[String], i: &mut usize) {
     }
 }
 
-/// REG.3: Refresh the local registry so the next `install` / `search` sees what was published.
+/// Refresh the local registry so the next `install` / `search` sees published releases
+/// (loft#1137).
 ///
-/// loft#1137 — this used to fetch `registry.txt`, the flat-text format `registry.rs` parses,
-/// and the live registry has not served that file for a long time: it holds `index.json`.  So
-/// the obviously-named refresh 404'd and signed off with *"local registry is unchanged"*,
-/// which reads as *nothing to do* rather than *this command cannot work*.  The next pinned
-/// install then failed with *"no version satisfies constraint"* against a stale local index —
-/// two misleading messages in a row, and neither naming the real state.
+/// Calls `install::load_index` with `refresh = true` — the same signature-verified
+/// `index.json` loader behind `loft install` and `loft search`.
 ///
-/// It now refreshes what every other command reads: `install::load_index` with `refresh`, the
-/// same signature-verified loader behind `loft install`, `loft search` and
-/// `loft api --registry --refresh` (the workaround users had to find).  One home, so the
-/// command that is NAMED for the job cannot drift from the one that does it.
-///
-/// The flat-text path stays reachable for an explicitly configured source — `LOFT_REGISTRY_URL`
-/// or a `source:` header in a local `registry.txt` — because that is the only case where such
-/// a file exists to fetch.
+/// When an explicit flat-text source is configured (`LOFT_REGISTRY_URL` or a `source:`
+/// header in a local `registry.txt`), delegates to [`registry_sync_flat_file`] instead.
 #[cfg(feature = "registry")]
 fn registry_sync(allow_unsigned: bool) {
     use loft::registry;
@@ -4848,7 +4751,7 @@ fn registry_sync(_allow_unsigned: bool) {
     std::process::exit(1);
 }
 
-/// The legacy flat-text sync, for an explicitly configured `registry.txt` source.
+/// Sync a flat-text `registry.txt` from an explicitly configured source URL.
 #[cfg(feature = "registry")]
 fn registry_sync_flat_file(existing_source: Option<&str>) {
     use loft::registry;
@@ -5122,13 +5025,13 @@ fn registry_age_str(path: &std::path::Path) -> String {
 // package's `#native` crate identically to the standalone + WASM native
 // compiles (LibCI native library gate).
 
-/// @PLN12 phase 04 — resolve the stdlib dir and run the interactive REPL, then
-/// exit.  Used by `loft repl` and by a bare `loft` with no file/subcommand.
+/// Resolve the stdlib dir and run the interactive REPL, then exit.
+/// Used by `loft repl` and by a bare `loft` with no file/subcommand.
 fn start_repl() -> ! {
-    // `--fresh` (anywhere on the command line): discard the saved session so
-    // this launch starts clean.  Handled here by an env scan so the flag needs
-    // no thread-through the arg loop, and works for both `loft repl --fresh` and
-    // a bare `loft --fresh`.  @PLN12 REPL.S — text-replay auto-resume.
+    // `--fresh` (anywhere on the command line): discard the saved text-replay session
+    // so this launch starts clean.  Handled here by an env scan so the flag needs no
+    // thread-through the arg loop, and works for both `loft repl --fresh` and a bare
+    // `loft --fresh`.
     if std::env::args().any(|a| a == "--fresh") {
         if let Some(path) = loft::repl::session_file_path() {
             loft::repl::ReplSession::clear_session(&path);
@@ -5141,11 +5044,9 @@ fn start_repl() -> ! {
     } else {
         "default".to_string()
     };
-    // `--lib <dir>` reaches the REPL too.  It did not before: this was the FOURTH
-    // entry point of the @PLN120 E.1 defect, so `loft repl --lib d` answered
-    // "Library 'x' not found" for a library every other surface could load.  One
-    // `ResolutionContext` now carries both inputs, and `:reset` re-opens with it
-    // instead of degrading to stdlib-only.
+    // Pass both `stdlib_dir` and `--lib <dir>` paths through one `ResolutionContext`,
+    // so `use` in the REPL resolves libraries identically to `loft <file>` and `:reset`
+    // re-opens with the same search paths.
     let ctx = loft::repl::ResolutionContext {
         stdlib_dir: stdlib.clone(),
         lib_dirs: collect_lib_dirs(&std::env::args().collect::<Vec<_>>()),
@@ -5184,10 +5085,10 @@ fn collect_lib_dirs(args: &[String]) -> Vec<String> {
     dirs
 }
 
-/// @PLN16 M5a — `loft debug <file>:<line>`: load the file, break at `file:line`, run
-/// `main()` to the breakpoint, and drop into the interactive `(dbg)` prompt.  Reads its
-/// `<file>:<line>` argument by scanning the command line (so it needs no thread-through
-/// the arg loop), the same way `start_repl` reads `--fresh`.
+/// `loft debug <file>:<line>`: load the file, break at `file:line`, run `main()` to the
+/// breakpoint, and drop into the interactive `(dbg)` prompt.  Reads its `<file>:<line>`
+/// argument by scanning the command line (so it needs no thread-through the arg loop),
+/// the same way `start_repl` reads `--fresh`.
 fn run_file_debugger() -> ! {
     let args: Vec<String> = std::env::args().collect();
     let base = project_dir();
@@ -5200,7 +5101,7 @@ fn run_file_debugger() -> ! {
     // Explicit `--lib <dir>` import paths so the debugged file can `use` libraries (not
     // just the stdlib) — the same `use`-resolution the normal run path has.
     let lib_dirs = collect_lib_dirs(&args);
-    // @PLN16 M5d phase 2 — `loft debug --rpc`: the NDJSON wire-protocol server on stdio.
+    // `loft debug --rpc`: run the NDJSON wire-protocol server on stdio.
     // The file is supplied by the `launch` request, so no `<file>:<line>` target is
     // needed; the protocol owns stdout, program output rides `output` events.
     if args.iter().any(|a| a == "--rpc") {
@@ -5215,9 +5116,9 @@ fn run_file_debugger() -> ! {
         };
         std::process::exit(code);
     }
-    // @PLN16 M5e slice 1 — `loft debug <file> --serve [--port <n>]`: the browser IDE
-    // foundation (HTTP shell + WebSocket protocol).  The file is the `debug` target;
-    // default port 8770 (distinct from the plan-35 viewer's 8765).
+    // `loft debug <file> --serve [--port <n>]`: start the browser debugger
+    // (HTTP shell + WebSocket protocol).  The file is the `debug` target;
+    // default port 8770 (distinct from the viewer's 8765).
     if args.iter().any(|a| a == "--serve") {
         let port = args
             .iter()
@@ -5243,11 +5144,10 @@ fn run_file_debugger() -> ! {
         };
         std::process::exit(code);
     }
-    // Find the target after `debug`, skipping flags AND the value of a flag that
-    // takes one.  `loft debug --lib dir prog.loft:12` used to take `--lib` as the
-    // target and then complain that `:<line>` was missing — a message about a token
-    // the user never meant as the target (@PLN120 E2).  Skipping only `-`-prefixed
-    // tokens is not enough: it would then take `dir`, which is just as wrong.
+    // Find the target after `debug`, skipping flags AND the value of any flag that
+    // takes a separate argument (`--lib`, `--path`, `--port`), so neither the flag
+    // nor its value (`dir` in `loft debug --lib dir prog.loft:12`) is mistaken for
+    // the `<file>:<line>` target.
     let target = args.iter().position(|a| a == "debug").and_then(|p| {
         let rest = &args[p + 1..];
         let mut i = 0;
@@ -6372,27 +6272,26 @@ fn compat_check(name: &str, own_version: Option<&str>, floors: Floors, full: boo
 /// separates the two. Without it the first language change turns every library's history red,
 /// everyone learns the check lies, and it gets switched off — failure path F4 in the design.
 ///
-/// Advisory in this step: reports, exits 0 unless it could not run.
 /// What a published release's own test suite says about the working tree.
 ///
-/// Separate from the CLI's exit code because the two answer different questions. `loft compat
-/// test` is advisory and exits 0 whatever it finds; a CALLER deciding a compatibility floor has
-/// to tell the three verdicts apart, and collapsing them into one exit code is how the
-/// `--with-tests` axis silently checked nothing.
+/// Separate from the CLI's exit code because `loft compat test` is advisory and exits 0
+/// whenever it runs, whereas a caller deciding a compatibility floor must distinguish the
+/// three outcomes.
 #[cfg(feature = "registry")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TestVerdict {
-    /// The release's tests still pass against the working tree.
+    /// The release's tests pass against the working tree.
     DropIn,
     /// They pass against their own source and FAIL here — released behaviour changed.
     Break,
-    /// They no longer pass against their OWN source on this loft, so they judge nothing.
+    /// They fail against their OWN source on this loft, so they cannot judge compatibility.
     /// A floor must treat this as unverified, never as a pass.
     Unverifiable,
     /// The comparison could not be set up (no `tests/`, staging failed).
     CouldNotRun,
 }
 
+/// Run `loft compat test`: advisory report exiting 0 unless setup failed (`2`).
 #[cfg(feature = "registry")]
 fn compat_test(name: &str, version: &str, published: &std::path::Path) -> i32 {
     // Advisory by contract: report the verdict, always exit 0 unless it could not run.
@@ -7146,29 +7045,17 @@ fn run_fmt_command(args: &[String]) -> i32 {
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
-/// Resolve the stdlib `default/` dir (binary-relative, else the source tree —
-/// the resolution `run_fmt_command` uses) AND enable the startup cache, so a
-/// query warm-loads the precompiled stdlib `Data` (~10×) instead of cold-parsing.
-/// The stdlib `default/` directory, asked of the SAME resolver the loader uses.
-///
-/// Every caller of this used to try `<exe-dir>/../default` first and fall back to
-/// [`project_dir`].  That preference is inverted relative to the runtime:
-/// `native_utils::project_root_for` prefers `<prefix>/share/loft/` whenever that directory
-/// exists, so on a prefix holding BOTH trees — what a `self-update` over an older source
-/// install leaves — `loft fmt`, `loft fix`, `loft layout` and the LSP parsed
-/// `<prefix>/default` while `loft run` parsed `<prefix>/share/loft/default`.  Two stdlibs,
-/// one installation, chosen by which subcommand you typed (loft#1499, found while fixing
-/// loft#1497's verification half).
-///
-/// One resolver answers every layout, which is why the first guess is not needed rather than
-/// merely wrong: a dev tree (`target/<profile>` stripped), an installed prefix with
-/// `share/loft`, and an unpacked release bundle all come out of [`project_dir`].  Where
-/// `current_exe` fails it yields an empty root, so this degrades to the relative `default`
-/// the two literal-fallback sites used to name.
+/// Return the stdlib `default/` directory using [`project_dir`], matching the runtime
+/// loader's resolution across a dev tree (`target/<profile>` stripped), an installed
+/// prefix (`<prefix>/share/loft/default` preferred over `<prefix>/default`), and an
+/// unpacked release bundle (loft#1499). Degrades to relative `"default"` when
+/// `current_exe` is unavailable.
 fn stdlib_default_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(project_dir()).join("default")
 }
 
+/// Resolve the stdlib `default/` dir and enable `LOFT_STDLIB_CACHE` so queries
+/// warm-load the precompiled stdlib `Data` (~10× faster) instead of cold-parsing.
 fn lsp_default_dir() -> String {
     if std::env::var_os("LOFT_STDLIB_CACHE").is_none() {
         // SAFETY: single-threaded CLI startup, before any program runs.
@@ -7430,15 +7317,13 @@ fn main() {
     // A `#c` binding and a library's C unit write through the C runtime: the bytes they write
     // are a compiled program's, with no `\r\n` for `\n` (`platform::c_stdio_binary`).
     loft::platform::c_stdio_binary();
-    // @PLN119 arc A — this process is the worker holding one process-placed
-    // library. Internal: spawned by `lib_placement::Worker::spawn`, never typed
-    // by a user, so it is deliberately absent from `--help`. It takes over the
-    // process and never returns.
+    // `--lib-worker`: internal worker holding one process-placed library, spawned by
+    // `lib_placement::Worker::spawn` (absent from `--help`). Takes over the process and
+    // never returns.
     //
-    // FIRST, before the execution-timeout watchdog below: a worker is idle
-    // between calls by design, and the caller's `LOFT_TIMEOUT` is a bound on the
-    // caller's work, not on how long a library is allowed to sit waiting to be
-    // asked. Arming it here would kill a healthy worker mid-run.
+    // Handled FIRST, ahead of the execution-timeout watchdog below: a worker is idle
+    // between calls by design, and the caller's `LOFT_TIMEOUT` bounds the caller's work,
+    // not how long a library worker may wait between calls.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-worker") {
@@ -7462,13 +7347,12 @@ fn main() {
             }
         }
     }
-    // @PLN119 arc E — this process SERVES one library over a socket, so a
-    // consumer elsewhere can declare `placement = "remote"` and reach it.
+    // `--lib-server`: serves one library over a socket so a consumer elsewhere can
+    // declare `placement = "remote"` and reach it.
     //
-    // Unlike `--lib-worker` this one is typed by a person: an operator starts it
-    // where the library should run. It takes over the process and never returns,
-    // and it is armed before the watchdog for the same reason a worker is —
-    // sitting idle waiting to be asked is what it is FOR.
+    // Started by an operator where the library should run; takes over the process and
+    // never returns. Handled ahead of the watchdog for the same reason as `--lib-worker`:
+    // sitting idle waiting for requests is its normal state.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-server") {
@@ -7509,16 +7393,11 @@ fn main() {
     // loft#665 piece 3 — render an internal panic as a loft diagnostic pointing at
     // the user's source, then fall through to the normal Rust report.
     loft::crash_report::install_panic_hook();
-    // @PLAN49 T1+T3 — arm the execution-timeout watchdog from the env
-    // (`LOFT_TIMEOUT=<secs>`) BEFORE we parse argv.  An explicit
-    // `--timeout` later in argv re-arms (no-op — `arm` is idempotent)
-    // but the env value is the floor.  MUST be `loft::timeout` (this
-    // binary's module instance), not `loft::timeout` (the lib crate's
-    // separate copy) — the binary runs its own `crate::` modules
-    // (`loft::interp::state::State` etc.), and the `checkpoint_*` call sites in
-    // them resolve to `loft::timeout`, so the watchdog + breadcrumb must
-    // share that same instance.  Arming `loft::timeout` set a different
-    // set of statics the running code never reads.
+    // Arm the execution-timeout watchdog from `LOFT_TIMEOUT=<secs>` BEFORE parsing
+    // argv.  An explicit `--timeout` later in argv re-arms (idempotent), with the env
+    // value as the floor.  Must call this binary's `loft::timeout` module so the
+    // watchdog and the `checkpoint_*` sites in `loft::interp::state::State` share the
+    // same statics.
     loft::timeout::arm(
         loft::timeout::env_timeout_secs(),
         loft::timeout::env_grace_secs(),
@@ -7593,8 +7472,8 @@ fn main() {
     // program and its data name (esp_app.rs `named_assets`).
     let mut esp_assets: Vec<String> = Vec::new();
     let mut native_android: Option<String> = None;
-    // Plan-07 phase 2: --errors=compact|pretty CLI flag (overrides
-    // LOFT_ERRORS env var).  None = use env-or-default (Pretty).
+    // `--errors=compact|pretty` CLI flag (overrides `LOFT_ERRORS` env var).
+    // `None` uses env-or-default (`Pretty`).
     let mut error_mode_arg: Option<String> = None;
     let mut html_out: Option<String> = None;
     // @PLN117 — `--threads` / `--no-threads`; `None` = decide from whether the
@@ -7615,13 +7494,12 @@ fn main() {
     let mut test_target_given = false;
     // The `--tests` FLAG spelling of the same runner, for the leftover-positional rule below.
     let mut tests_flag = false;
-    // Plan-08 phase 01: --introspect mode collects per-section
-    // selectors, output paths, and filters into one Options bundle.
-    // The flag itself only toggles the mode; sub-flags accumulate
-    // into `introspect_opts` and are flushed into a real
+    // `--introspect` mode collects per-section selectors, output paths, and
+    // filters into one `Options` bundle.  The flag itself only toggles the mode;
+    // sub-flags accumulate into `introspect_opts` and are flushed into a real
     // `introspect::Options` after argv parsing.
     let mut introspect_mode = false;
-    // @PLN200 B5 — `--emit-c <out.c>`: write the program as C (the C backend) and exit.
+    // `--emit-c <out.c>`: write the program as C (the C backend) and exit.
     let mut emit_c: Option<String> = None;
     // @PLN91 — `--emit-c-bodies <out.c>`: the compiled standard-library bodies the loft runner's
     // C runtime shim includes (`c::bodies`).
@@ -7784,9 +7662,8 @@ fn main() {
         } else if a == "--script" {
             script_mode = true;
         } else if let Some(rest) = a.strip_prefix("--errors=") {
-            // Plan-07 phase 2: --errors=compact|pretty selects the
-            // diagnostic renderer.  Pretty is default; compact is
-            // single-line for harnesses + CI.
+            // `--errors=compact|pretty` selects the diagnostic renderer.
+            // `pretty` is the default; `compact` emits one line per diagnostic for harnesses and CI.
             error_mode_arg = Some(rest.to_string());
         } else if a == "--errors" {
             // Two-arg form: `--errors compact`.
@@ -7827,7 +7704,7 @@ fn main() {
             i += 1;
             native_mode = false;
         } else if a == "--introspect" || a == "introspect" {
-            // @PLN12 phase 01: introspection mode (flag or bare subcommand).
+            // Introspection mode (flag or bare subcommand).
             // Default = emit bytecode + Rust + slots + types to stdout.
             // Sub-flags below narrow the section list, redirect per-section
             // output to files, and filter by function name.
@@ -7941,11 +7818,10 @@ fn main() {
             // debug name (`--debug=alice`; bare `--debug` → "").
             debug_name = Some(a.strip_prefix("--debug=").unwrap_or("").to_string());
         } else if a == "--dev-soft-halt" {
-            // Plan-07 phase 4g.3 — demote dev-mode raises to
-            // log-and-continue so a single run surfaces every
-            // fault site.  Useful for porting / first-pass
-            // scripts where the full pattern of breakage
-            // matters more than fast loop-back on one site.
+            // Demote dev-mode raises to log-and-continue so a single run
+            // surfaces every fault site.  Useful for porting or first-pass
+            // scripts where seeing all fault sites at once matters more than
+            // halting on the first one.
             //
             // SAFETY: set_var is unsafe in Rust 2024.  We set
             // the env var BEFORE any State is created (the
@@ -8173,10 +8049,9 @@ fn main() {
                 std::env::remove_var("LOFT_WIDTH_IMPLIED_BY");
             }
         } else if a == "--timeout" {
-            // @PLAN49 T3 — `--timeout <secs>` arms the watchdog.  The
-            // graceful T2 fault (when shipped) fires at `<secs>`; the
-            // hard T1 kill at `<secs> + grace` (default 2s, overridable
-            // via `LOFT_TIMEOUT_GRACE`).  `0` disables.
+            // `--timeout <secs>` arms the watchdog.  The graceful fault fires
+            // at `<secs>`; the hard kill fires at `<secs> + grace` (default 2s,
+            // overridable via `LOFT_TIMEOUT_GRACE`).  `0` disables.
             let secs: u64 = argv.get(i).and_then(|s| s.parse().ok()).unwrap_or_else(|| {
                 eprintln!("--timeout requires a non-negative integer (seconds)");
                 std::process::exit(2);
@@ -8229,9 +8104,9 @@ fn main() {
             print_target_surface(argv.get(i).map(String::as_str));
             return;
         } else if a == "repl" || a == "--repl" {
-            // @PLN12 phase 04 — interactive `loft>` prompt.  Prompts + errors go
-            // to stderr; evaluated results print to stdout (so a terminal sees
-            // them and a pipe can capture them).
+            // Interactive `loft>` prompt.  Prompts and errors go to stderr;
+            // evaluated results print to stdout (so a terminal sees them and
+            // a pipe can capture them).
             start_repl();
         } else if a == "debug" {
             // @PLN16 M5a — `loft debug <file>:<line>` — interpreter-mode debugger on a
@@ -8302,19 +8177,11 @@ fn main() {
                 test_target = resolve_test_target(&argv[i]);
                 test_target_given = true;
                 i += 1;
-                // loft#916 — everything after the first target used to be dropped in
-                // silence: `loft test good.loft alsogood.loft` ran the first, printed
-                // `ok … 1 file`, and exited 0 even when the second file FAILED.  A
-                // green reported for a file that did not run is the one failure mode a
-                // test runner must not have, and the file count is the only place it
-                // showed — which nobody re-reads when the point of naming two files was
-                // that the whole run is slow.
-                //
-                // One target per run: the summary line is a single verdict over one
-                // scope, and looping would print a partial one per file, which
-                // misleads in a new way rather than fixing this one.  Only the
-                // CONSECUTIVE leading positionals are examined, so a later flag's value
-                // (`--lib <dir>`) is never mistaken for a second target.
+                // Accept at most ONE positional target per `loft test` run (loft#916):
+                // the summary line is a single verdict over one scope, and extra targets
+                // must never be ignored silently.  Examine only CONSECUTIVE leading
+                // positionals so a later flag's value (`--lib <dir>`) is not mistaken
+                // for a second target.
                 let extra: Vec<String> = argv[i..]
                     .iter()
                     .take_while(|s| !s.starts_with('-'))
@@ -8559,7 +8426,7 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "bundle" {
-            // @PLAN12 Phase 6.11 — offline bundle export/import.
+            // Offline bundle export/import.
             #[cfg(feature = "registry")]
             {
                 let Some(sub) = argv.get(i) else {
@@ -8638,8 +8505,8 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "update" {
-            // @PLAN12 Phase 6.8 — refresh lockfile entries to latest
-            // active version within each dep's loft.toml range.
+            // Refresh lockfile entries to the latest active version within
+            // each dependency's `loft.toml` range.
             #[cfg(feature = "registry")]
             {
                 let mut update_opts = UpdateOpts::default();
@@ -8679,9 +8546,8 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "yank" {
-            // @PLAN12 Phase 6.7a — author-side yank workflow.
-            // Emits the index.json + advisories.json edits ready
-            // for the registry PR.
+            // Author-side yank workflow: emit the `index.json` and
+            // `advisories.json` edits ready for the registry PR.
             #[cfg(feature = "registry")]
             {
                 let mut target: Option<String> = None;
@@ -8746,9 +8612,8 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "new" {
-            // @PLAN12 — `loft new <name>` scaffolds a fresh library
-            // package: loft.toml + src/<name>.loft stub + tests/ +
-            // canonical library-ci.yml (when --chunk is set).
+            // `loft new <name>` scaffolds a fresh library package: `loft.toml`,
+            // `src/<name>.loft` stub, `tests/`, and `library-ci.yml` (when `--chunk` is set).
             let mut native = false;
             let mut chunk = false;
             let mut name: Option<String> = None;
@@ -8833,10 +8698,9 @@ fn main() {
         } else if a == "refs" {
             std::process::exit(run_refs_command(&argv[i..]));
         } else if a == "publish" {
-            // @PLAN12 Phase 6.16 — author-side publish helper.
-            // Repackages locally (deterministic), verifies the
-            // GitHub release exists with the expected tag + asset,
-            // emits the index.json entry ready for the registry PR.
+            // Author-side publish helper: repackage locally (deterministic),
+            // verify the GitHub release exists with the expected tag and asset,
+            // and emit the `index.json` entry ready for the registry PR.
             #[cfg(feature = "registry")]
             {
                 let mut dry_run = false;
@@ -8866,9 +8730,8 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "audit" {
-            // @PLAN12 Phase 6.7 — explicit deep scan: every cached
-            // package vs the advisory feed.  Exit code reflects
-            // worst severity.
+            // Deep scan: classify every cached package against the advisory
+            // feed; exit code reflects worst severity.
             #[cfg(feature = "registry")]
             {
                 let code = audit_installed();
@@ -8910,8 +8773,8 @@ fn main() {
             // the release bundle ships, and say what that does and does not prove.
             std::process::exit(verify_self_cmd());
         } else if a == "list-installed" {
-            // @PLAN12 Phase 6.6 — enumerate ~/.loft/registry/<pkg>-<ver>/
-            // dirs, annotate with sha256 + size from the cached index.
+            // Enumerate `~/.loft/registry/<pkg>-<ver>/` dirs and annotate each
+            // with sha256 and size from the cached index.
             #[cfg(feature = "registry")]
             {
                 list_installed();
@@ -8928,9 +8791,8 @@ fn main() {
             // `@C173` — a library the project uses, switched to an editable copy and back.
             std::process::exit(loft::develop::run(&argv[i..]));
         } else if a == "pin" {
-            // @PLAN12 Phase 6.6 — write a sidecar lockfile next to
-            // a script so subsequent runs use pinned versions
-            // regardless of cwd or registry drift.
+            // Write a sidecar lockfile next to a script so subsequent runs
+            // use pinned versions regardless of cwd or registry drift.
             #[cfg(feature = "registry")]
             {
                 let allow_unsigned = argv[i..].iter().any(|a| a == "--allow-unsigned");
@@ -9197,16 +9059,11 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "doc" {
-            // PKG.8: `loft doc [path | library] [-o <dir>]` — HTML docs for a package.
-            //
-            // loft#911 — the argument used to be a PATH only, but the command reads as
-            // (and is used as) `loft doc <library>`.  A library name is not a directory,
-            // so `loft doc graphics` took the default-manifest branch, created
-            // `./graphics/doc/` out of nothing wherever the user happened to stand, found
-            // no `src/`, and reported "0 API sections" for a package with 119 documented
-            // `pub fn`s.  Two rules close that: a name that resolves to nothing produces
-            // an ERROR and no directory, and an installed package's docs go to loft's own
-            // doc cache rather than the CWD or the immutable registry copy.
+            // `loft doc [path | library] [-o <dir>]` — HTML docs for a package (loft#911).
+            // A target that resolves to neither a package directory nor an installed library
+            // errors without creating any directory; an installed library's docs write to
+            // loft's doc cache (`~/.loft/doc/<name>-<version>`) rather than the cwd or the
+            // immutable registry copy.
             let mut target: Option<String> = None;
             let mut out_override: Option<std::path::PathBuf> = None;
             let mut j = i;
@@ -9442,14 +9299,11 @@ fn main() {
                 std::process::exit(2);
             }
         }
-        // @PLAN49 T3 — default the timeout ON under `loft test` / `--tests`.
-        // This is the auto-mode case the watchdog exists for: a hung test or a
-        // looping compile in the suite can't be killed interactively, so a
-        // generous deadline self-kills it with a breadcrumb.  `arm` is
-        // idempotent, so an explicit positive `--timeout <secs>` or
-        // `LOFT_TIMEOUT=<secs>` (armed earlier in `main`) overrides this
-        // default.  300s is far longer than any single test's compile+run,
-        // short enough to catch a true infinite loop.
+        // Default the timeout ON under `loft test` / `--tests`: a hung test or a
+        // looping compile in the suite cannot be killed interactively, so a generous
+        // deadline self-kills it with a breadcrumb.  `arm` is idempotent, so an
+        // explicit positive `--timeout <secs>` or `LOFT_TIMEOUT=<secs>` (armed
+        // earlier in `main`) overrides this 300s default.
         loft::timeout::arm(300, loft::timeout::env_grace_secs());
         // loft#2010 — the `--tests <dir>` flag gets the package paths the `loft test`
         // subcommand set up above from the working directory, found from the TARGET, the
@@ -9520,24 +9374,19 @@ fn main() {
     }
 
     if file_name.is_empty() {
-        // @PLN12 phase 04 — no file and no subcommand: drop into the interactive
-        // REPL (like `python` / `node` / `irb`).  Works for a terminal and for
-        // piped input; the banner advertises `:help`.
+        // No file and no subcommand: drop into the interactive REPL (like `python`
+        // or `node`).  Works for a terminal and for piped input; the banner
+        // advertises `:help`.
         start_repl();
     }
     // Resolve the script path to absolute before potentially changing directory.
     let abs_file = file_access::plain_canonical(std::path::Path::new(&file_name));
     let abs_file = abs_file.to_str().unwrap().to_string();
-    // @P296-sibling (Windows-only): `canonicalize()` returns an
-    // extended-length `\\?\D:\…` verbatim path, but library `use`
-    // resolution (`lib_path` / `probe_*`) builds plain paths.  When the
-    // entry file carries the verbatim prefix, a `lib::Name` reference in
-    // it registers the module under a source derived from the verbatim
-    // path while the same module loaded via `use` uses the plain form —
-    // the two sources don't dedup → "Dual definition of <lib>" on
-    // Windows (crystal_gold CI).  Strip the verbatim-disk prefix so every
-    // path shares one representation (`file_access::plain_canonical`, which already
-    // shed the prefix above; this line is the documented reason it does).
+    // Windows-only: `std::fs::canonicalize()` returns an extended-length `\\?\D:\…`
+    // verbatim path, whereas library `use` resolution (`lib_path` / `probe_*`) builds
+    // plain paths.  `file_access::plain_canonical` strips the verbatim-disk prefix above
+    // so both paths share one representation and module deduplication does not report
+    // `"Dual definition of <lib>"`.
     // --project: change working directory so file I/O is sandboxed to the project root.
     if let Some(ref proj) = project {
         if let Err(e) = fa::set_current_dir(proj) {
@@ -9587,42 +9436,27 @@ fn main() {
     }
     p.library_bridges =
         !native_mode && html_out.is_none() && std::env::var_os("LOFT_NO_NATIVE_LIBS").is_none();
-    // @P363: join with a path separator (Path::join) instead of string
-    // concat.  `project_dir()` returns a trailing-separator path, but
-    // `--path <dir>` sets `dir` to the raw CLI argument with no trailing
-    // separator — `dir + "default"` then yielded `<dir>default` and the
-    // stdlib `default/` dir was never found.  A missing stdlib is a
-    // recoverable CLI fault (wrong `--path`, not a corrupt install), so
-    // emit a clean actionable diagnostic and exit non-zero rather than
-    // unwrapping the NotFound into a panic.
-    // Step 0 (startup-cache plan): env-gated parse timing (LOFT_TIMING).
+    // Join with `Path::join` rather than string concatenation: `project_dir()`
+    // ends with a separator, whereas `--path <dir>` supplies a raw CLI path without
+    // one.  A missing stdlib is a recoverable CLI fault (bad `--path`), reported
+    // below as a clean diagnostic rather than panicking.
     let t_parse_default = std::time::Instant::now();
     let default_dir = std::path::Path::new(&dir).join("default");
     let default_str = default_dir.to_string_lossy().to_string();
-    // @PLN11 arc E / D2b / track 1 — the whole-program startup cache mmaps the
-    // ENTIRE parsed program (stdlib + lazily-loaded libs + user file) on a
-    // repeated unchanged run, skipping all parsing (~3–3.6× faster).  It is now
-    // **default-on everywhere** (`cache::program_cache_enabled`): off only under
-    // `LOFT_NO_CACHE`, the explicit slow path.  It used to switch itself off inside
-    // Cargo and for any `target/` binary — which covered the whole test suite and every
-    // compiler-development run — as a proxy for invalidation that was incomplete: the
-    // program bundle folded in the binary's mtime and the STDLIB key did not.  Both do
-    // now, so a rebuild invalidates on the fact itself (measured: `touch target/debug/loft`
-    // makes the next run cold) and the proxy is gone.  The narrower stdlib cache
-    // (`LOFT_STDLIB_CACHE`, D2b) caches `default/` only and engages just when the program
-    // cache is off.
-    // @PLN13 step 3 — AUTO-DETECT a beginner script (loose top-level statements, no
-    // `fn main`) and desugar it to one run-once `fn main`, once, here; the parse below
-    // uses this transformed source. `is_script` classifies every file the compiler
-    // accepts (all-defs library / `fn main` program) as NOT a script, so this changes
-    // nothing for existing programs — only a source loft rejects today becomes runnable.
-    // `--script` remains an explicit request but is now redundant with auto-detect.
-    // A desugared source (auto or `--script`) bypasses the whole-program cache, which is
-    // keyed by the file on disk, not the transformed source.
-    // T0.2 — keep the desugar's line map beside the generated source: the desugar
-    // hoists defs and inserts lines, so a diagnostic carries GENERATED coordinates
-    // until it is mapped back (which also restores the source snippet, since the
-    // renderer then looks up a line the user's file actually has).
+    // Whole-program startup cache: mmaps the parsed program (stdlib + lazily-loaded
+    // libs + user file) on an unchanged repeat run (~3–3.6× faster).  Default-on
+    // everywhere (`cache::program_cache_enabled`, off only under `LOFT_NO_CACHE`),
+    // because both the program bundle and the stdlib cache key fold in the loft
+    // binary's mtime so any compiler rebuild invalidates them automatically.  The
+    // narrower stdlib cache (`LOFT_STDLIB_CACHE`) caches `default/` only and engages
+    // when the whole-program cache is off.
+    //
+    // Auto-detect a beginner script (loose top-level statements, no `fn main`) and
+    // desugar it to one run-once `fn main` here; `is_script` classifies every valid
+    // library or `fn main` program as non-script.  A desugared source (auto or
+    // `--script`) bypasses the whole-program cache, which is keyed by the file on
+    // disk, and keeps its line map alongside so diagnostics map back from generated
+    // coordinates to the user's file lines and source snippets.
     let (script_desugared, script_line_map): (Option<String>, Option<Vec<u32>>) =
         if abs_file.is_empty() {
             (None, None)
@@ -9635,13 +9469,11 @@ fn main() {
                 None => (None, None),
             }
         };
-    // `introspect` reports what the PARSER emits for this program, so it always parses: a
-    // warm bundle carries no variable table, and the dump then rendered every variable as
-    // `name(65535)` with `-` in the slot table — two runs of one binary read as two
-    // compilers (measured 2026-09-05 on the released 2026.8.0, `LOFT_NO_CACHE=1` was the
-    // only way to compare emissions).
-    // `--emit-image` always parses cold and leaves the user's cache as it was: its image is
-    // a fresh parse, written where the caller names.
+    // `introspect` reports what the PARSER emits for this program, so it always parses
+    // cold: a warm bundle carries no variable table and would render every variable as
+    // `name(65535)` with `-` in the slot table.
+    // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
+    // fresh parse to the caller's path.
     let program_cache_on = loft::cache::program_cache_enabled()
         && script_desugared.is_none()
         && !script_mode
@@ -9831,8 +9663,8 @@ fn main() {
             let _ = stores.release.set(release);
         }
     }
-    // The image is a CLOSED program (`compile::close_program`): its rewrites ran before it was
-    // taken, and must not run again over a table that no longer carries what they read.
+    // The warm image is already a CLOSED program (`compile::close_program`): its rewrites
+    // ran when the image was built and must not run a second time over a stripped table.
     if program_warm {
         p.data.program_closed = true;
     }
@@ -9905,10 +9737,10 @@ fn main() {
     if introspect_mode && introspect_trace {
         p.trace_types = true;
     }
-    // @PLN11 arc E — a whole-program warm load already holds every definition;
-    // skip parsing the user file (and its lib loads) entirely.  (The `[sandbox]`
-    // policy was loaded above, before the warm-load gate, so designations form
-    // during this parse — and a sandboxed program is never warm-loaded.)
+    // A whole-program warm load already holds every definition; skip parsing the
+    // user file and its library loads.  (The `[sandbox]` policy was loaded above,
+    // ahead of the warm-load gate, so designations form during parsing and a
+    // sandboxed program is never warm-loaded.)
     let t_parse_user = std::time::Instant::now();
     if !program_warm {
         // @PLN13 — parse the desugared script (auto-detected above), or for a normal
@@ -9928,17 +9760,9 @@ fn main() {
     if let Some(map) = script_line_map.as_deref() {
         p.diagnostics.remap_lines(&abs_file, map);
     }
-    // @PLN24 arc B — the interpreter calls `#c` bindings for real now; what
-    // remains gated is the ONE shape the contract does not cover.
-    //
-    // @PLN128 arc C — NOT gated on the backend any more. While this ran only
-    // under `!native_mode`, `#c` was two languages: an over-ceiling binding
-    // compiled and ran on `--native`, shipped, and failed for whoever
-    // interpreted it — including `loft debug`, which IS the interpreter, so the
-    // shapes you could not debug were exactly the ones you had no other way to
-    // inspect. The ceiling moved to 32 (`MAX_C_ARITY`) so that unifying meant
-    // raising the interpreter to meet rustc rather than narrowing what already
-    // compiles.
+    // Reject `#c` binding calls that exceed the supported contract (such as arity past
+    // `MAX_C_ARITY = 32`) unconditionally across both `--interpret` (`loft debug`
+    // included) and `--native`, so both backends accept the exact same `#c` surface.
     loft::use_analysis::c_binding_call_unsupported(&p.data, &mut p.diagnostics, &abs_file);
     // loft#985 — the post-scope-check lint family lives in ONE place, so the program path
     // here and `loft test` run the same set; the error gate (loft#883) travels with it.
@@ -10126,10 +9950,10 @@ fn main() {
     } else {
         std::mem::take(&mut p.pending_native_compile)
     };
-    // @PLN119 arc A — a library that declared `placement = "process"` runs in a
-    // worker, so building it a cdylib here would compile code this process never
-    // dispatches to. Drop it from the native candidates before that work starts;
-    // its functions are marked for the placement route just below.
+    // A library that declared `placement = "process"` runs in a worker, so building
+    // it a cdylib here would compile code this process never dispatches to. Drop it
+    // from the native candidates ahead of native library builds; its functions are
+    // marked for the placement route just below.
     let placed_libs: Vec<(String, String, loft::lib_placement::Placement)> =
         std::mem::take(&mut p.pending_placed_libs);
     pending_native.retain(|d| !placed_libs.iter().any(|(_, pkg, _)| pkg == d));
@@ -10404,11 +10228,11 @@ fn main() {
             auto_native_libs.push(so.to_string_lossy().into_owned());
         }
     }
-    // @PLN119 arc A — mark each process-placed library's routable functions
-    // BEFORE `byte_code`, so their calls compile to `OpStaticCall` and get a
-    // stub the worker dispatcher can take over. A function whose signature the
-    // wire cannot carry yet is left unmarked and runs in-process, which is the
-    // same silent, byte-identical fallback an uncompilable native library takes.
+    // Mark each process-placed library's routable functions BEFORE `byte_code`,
+    // so their calls compile to `OpStaticCall` and get a stub the worker dispatcher
+    // can take over. A function whose signature the wire cannot carry is left
+    // unmarked and runs in-process, matching the silent, byte-identical fallback
+    // an uncompilable native library takes.
     //
     // Not under `--native`: that backend compiles the library's own body into
     // the whole-program binary, so its calls never reach a worker however they
@@ -10441,17 +10265,15 @@ fn main() {
             );
         }
     }
-    // @PLN11 arc E — on a cold run with the program cache enabled, write the
-    // whole-program bundle + drift manifest (post-`scopes::check`, so loaded
-    // functions carry `done=true` and the baked free-ops).
-    // An auto-native program is cached too (loft#1684): the bundle carries the functions'
-    // native marks, and the manifest the cdylibs they dispatch to plus the context that
-    // marked them, so a warm load wires the same artifacts without re-parsing.  Before it,
-    // every run of a program that `use`d a library with a native build (graphics, and
-    // through it mesh3d and glb) cold-parsed the whole program and its libraries.
-    // Skipped when a library took the dev-interpret-on-edit path (Step 4): caching the
-    // interpreted image would pin it, so the "rebuild once editing settles" check would
-    // never run on a warm load; and when a cdylib served only part of its exports.
+    // On a cold run with the program cache enabled, write the whole-program bundle
+    // and drift manifest (post-`scopes::check`, so loaded functions carry `done=true`
+    // and baked free-ops).
+    // Auto-native programs are cached too (loft#1684): the bundle carries the
+    // functions' native marks and the manifest records the cdylibs and marking
+    // context, so a warm load wires the same artifacts without re-parsing.
+    // Skipped when a library took the dev-interpret-on-edit path (caching the
+    // interpreted image would pin it and suppress the post-edit rebuild check)
+    // and when a cdylib served only part of its exports.
     if program_cache_on && !program_warm && !any_dev_interpret && !any_partial_native {
         if loft::keys::env_set("LOFT_TRACE_WARM") && p.lib_dirs != cache_key_dirs {
             eprintln!(
@@ -10491,12 +10313,9 @@ fn main() {
     {
         emit_program_image(&mut p.data, &mut p.database, ships_live_tier, false, out);
     }
-    // @PLAN28 debug/validation hook — when `LOFT_DUMP_SNAPSHOT=<path>` is set,
-    // write the parsed `Data` as the startup-cache JSON snapshot and exit.
-    // This is the manual validation path for the quick-loading work: dump the
-    // post-parse image, then (later) load it back and diff.  The JSON is the
-    // machine format (compact); format it externally if you need to eyeball.
-    // No effect unless the env var is set.
+    // When `LOFT_DUMP_SNAPSHOT=<path>` is set, write the parsed `Data` as a
+    // compact startup-cache JSON snapshot and exit, allowing post-parse images
+    // to be reloaded and diffed externally.  No effect unless the env var is set.
     if let Ok(path) = std::env::var("LOFT_DUMP_SNAPSHOT") {
         let json = loft::ir_schema::data_to_json(&p.data);
         if let Err(e) = fa::write(&path, &json) {
@@ -10556,17 +10375,12 @@ fn main() {
     if c_writer_image && let Some(out) = &emit_image {
         emit_program_image(&mut p.data, &mut state.database, ships_live_tier, true, out);
     }
-    // @PLN119 arc A — a platform without the placement transport runs a placed
-    // library in-process. By the plan's invariant that is the same PROGRAM, so
-    // it is silent by default; but it is not the same ISOLATION, and a
-    // deployment that asked for a worker to contain a crash should be able to
-    // insist. `LOFT_REQUIRE_PLACEMENT=1` turns the quiet fallback into a refusal
-    // — the same shape as `LOFT_REQUIRE_NATIVE` for native dispatch.
-    //
-    // Two things withdraw it, and a deployment that asked for a worker should
-    // hear about either: a platform without the transport, and `--native`, whose
-    // backend compiles the library into the whole-program binary so its calls
-    // never leave the process.
+    // A platform without the placement transport runs a placed library in-process.
+    // Semantically that is the same program, so fallback is silent by default, but
+    // it does not provide process isolation; `LOFT_REQUIRE_PLACEMENT=1` turns the
+    // fallback into a hard refusal (matching `LOFT_REQUIRE_NATIVE` for native dispatch)
+    // both on platforms without the transport and under `--native`, which compiles the
+    // library directly into the whole-program binary.
     let no_placement_because = if placed_libs.is_empty() {
         None
     } else if !platform::placement_transport_available() {
@@ -11138,12 +10952,11 @@ fn main() {
             let _ = fa::remove_file(&wasm_path);
             opt_path
         } else {
-            // @P337: a missing wasm-opt is NOT a cosmetic "larger output"
-            // problem — without the `--asyncify` pass the bundle cannot
-            // frame-yield, so the HTML driver runs loft_start() synchronously
-            // and any render loop (`for _ in 0..N`) blocks the browser main
-            // thread forever ("page times out").  Warn loudly so a hung
-            // bundle is never shipped unknowingly.
+            // A missing `wasm-opt` is not merely a larger-output issue: without
+            // the `--asyncify` pass the bundle cannot frame-yield, so the HTML
+            // driver runs `loft_start()` synchronously and any render loop
+            // (`for _ in 0..N`) blocks the browser main thread indefinitely.
+            // Warn loudly so a hung bundle is never shipped unknowingly.
             eprintln!(
                 "WARNING: a required tool ('wasm-opt', from the 'binaryen' \
                  package) is not installed.\n  \
@@ -11193,11 +11006,10 @@ fn main() {
         }
         let wasm_b64 = crate::base64::encode(&wasm_bytes);
         let title = fa::file_stem(&file_name).unwrap_or_else(|| "Loft Program".to_string());
-        // @P321(c) Phase 3a: auto-discover *.png siblings of the entry .loft
-        // and embed each as a base64 string under `ctrl.assets[basename]`.
-        // Phase 3b's JS preamble decodes them to RGB bytes before
-        // `loft_start()` runs; the imaging bridge then looks up by basename.
-        // Stays a no-op when no PNGs are adjacent (most --html programs).
+        // Auto-discover `*.png` siblings of the entry `.loft` and embed each as
+        // a base64 string under `ctrl.assets[basename]`.  The JS preamble decodes
+        // them to RGBA bytes ahead of `loft_start()`, and the imaging bridge looks
+        // them up synchronously by basename.  No-op when no PNGs sit adjacent.
         let assets_js = {
             let entry_dir = std::path::Path::new(&abs_file)
                 .parent()
@@ -11275,14 +11087,12 @@ fn main() {
             "export { startLoftWorkers, loftInstantiate, loftTextDecoder, loftSharedMemory, loftMemoryImportLimits, loftCPool };",
             "",
         );
-        // @lib_plan-29 W2: concatenate every used library's
-        // `[wasm.bridge].host_js` file into the HTML preamble.  Each
-        // file pushes a registration callback onto
-        // `globalThis.LOFT_WASM_EXTENSIONS`; the dispatch loop below
-        // applies each callback to the imports object after
-        // `buildLoftImports` returns, so library-specific JS handlers
-        // (e.g. `imaging_query`) become part of the wasm imports
-        // without the compiler/tooling crate naming them.
+        // Concatenate every used library's `[wasm.bridge].host_js` file into the
+        // HTML preamble.  Each file pushes a registration callback onto
+        // `globalThis.LOFT_WASM_EXTENSIONS`; the dispatch loop below applies each
+        // callback to the imports object after `buildLoftImports` returns, so
+        // library-specific JS handlers (e.g. `imaging_query`) join the wasm
+        // imports without the compiler crate naming them.
         let host_js_extensions = {
             let mut s = String::new();
             for path in &p.data.wasm_bridge_host_js_files {
@@ -11331,20 +11141,17 @@ fn main() {
         // loft#709: what a call that this target cannot serve does at RUNTIME.
         // Placed after the shim and every library bridge have had their say, so
         // it fills only names still free.
-        // loft#1059 — what a page does when the module TRAPS.
+        // Report wasm traps consistently on both page shells (loft#1059).
         //
-        // A trap is not a Rust panic, so the hook loft#950 installs never runs and
-        // the page's only symptom is a thrown `RuntimeError`. Deep recursion is the
-        // shape that reaches it: the engine's stack dies well before loft's own
-        // frame cap can report, and one shell used to print the bare exception
-        // while the other had no catch at all and lost it entirely.
+        // A wasm trap (such as host call-stack exhaustion during deep recursion) is
+        // not a Rust panic, so the panic hook (loft#950) never runs and the engine
+        // throws a `RuntimeError` directly.
         //
-        // Nothing here calls back into the module for loft's own frames. A trap
-        // leaves the shadow-stack pointer wherever it died — the epilogues that
-        // would restore it never ran — so a second entry would run off the end of
-        // the stack it just exhausted. The browser's OWN wasm backtrace rides on
-        // the error and is the evidence to read; `--names` (loft#954) is what
-        // makes its frame numbers resolve to loft function names.
+        // Never call back into the wasm module for loft frames after a trap: the
+        // epilogues that restore the shadow-stack pointer never ran, so re-entering
+        // would read an inconsistent stack.  Read the browser's own wasm backtrace
+        // on the error instead (`--names`, loft#954, resolves frame numbers to loft
+        // function names).
         let trap_js = r#"
 function loftReportTrap(e){
   const msg=(e&&e.message)?e.message:String(e);
@@ -11972,8 +11779,8 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         }
     }
     let main_nr = p.data.def_nr("n_main");
-    // Plan-08 phase 01: --introspect short-circuits everything.
-    // Bypass execution; emit bytecode + Rust + slots and exit.
+    // `--introspect` short-circuits execution: emit the requested IR,
+    // bytecode, C/Rust, slots, or types sections and exit.
     if introspect_mode {
         let trace_lines = std::mem::take(&mut p.trace_types_lines);
         let opts = loft::interp::introspect::Options {
@@ -12045,27 +11852,13 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     let mut data = std::sync::Arc::new(p.data);
     let mut failed_tests = 0_usize;
     if main_nr == u32::MAX && !dump_only {
-        // No main() — execute each zero-parameter user `test_*()` function
-        // INDIVIDUALLY with a fresh `state.database` per call.  This
-        // mirrors `src/test_runner.rs`'s per-fn isolation (line 997's
-        // `clean_data.clone() + State::new(clean_db.clone())` pattern) and
-        // is what prevents shared-State accumulation of leaked stores
-        // from one test compounding into a SIGSEGV in a later test.
+        // No `main()` — execute each zero-parameter user `test_*()` function
+        // individually with a fresh `state.database` per call, matching
+        // `src/test_runner.rs` (`loft --tests <file>`) so stores allocated in one
+        // test are isolated from subsequent tests.
         //
-        // History: the prior wrapper-synthesis approach (a synthetic
-        // `fn main() { test_a(); test_b(); ... }`) ran every test in the
-        // SAME `State`, so per-call store-lifetime leaks (the @P377
-        // family — `map_get_hex(m: Map, …) -> Hex { return chunk.ck_hexes[idx]; }`
-        // shape, deep-slice-borrows the dep-inference can't track) accumulated
-        // until `cast_vector_from_text` SIGSEGV'd inside the next JSON cast
-        // (@P382).  That synthesis also tripped a CONST_STORE re-lock by
-        // calling `compile::byte_code` a second time (@P381, fixed by
-        // `compile::byte_code_from`).  Both issues vanish with per-test
-        // fresh-State isolation, which also matches the canonical
-        // `loft --tests <file>` invocation.
-        //
-        // `--dump` skips this path — it wants the bytecode of the user
-        // functions as parsed, not a synthetic execution.
+        // `--dump` skips this path — it dumps the bytecode of the user functions
+        // as parsed, without executing them.
         let mut test_names: Vec<String> = Vec::new();
         for d_nr in start_def..data.definitions() {
             let def = data.def(d_nr);
@@ -12180,10 +11973,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             std::process::exit(1);
         }
     } else {
-        // @PLN18 phase 02 — tier-0 live reload (opt-in): watch the program
-        // file and hot-swap edited fns into the running State.  The shadow
-        // session inherits the RESOLVED stdlib dir — a relative "default"
-        // only exists when the cwd happens to be a loft checkout (#346).
+        // Tier-0 live reload (opt-in): watch the program file and hot-swap
+        // edited fns into the running `State`.  The shadow session inherits the
+        // RESOLVED stdlib dir — a relative `"default"` only exists when the cwd
+        // happens to be a loft checkout (#346).
         if std::env::var_os("LOFT_LIVE_RELOAD").is_some() {
             state.reload =
                 loft::interp::live_reload::install(&abs_file, &default_str, &p.lib_dirs, &data);
@@ -12195,8 +11988,8 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         if let Ok(me) = std::env::current_exe() {
             loft::live_rebuild::set_interp_host(&me.to_string_lossy(), &abs_file, &p.lib_dirs);
         }
-        // @PLN140 arc B/C — arm the loft-level sampler before the program starts, so
-        // the interval the first sample credits is the program's, not start-up's.
+        // Arm the loft-level sampler right ahead of program start, so the first
+        // sample's interval credits program execution rather than CLI startup.
         state.arm_profiler();
         let t_run = std::time::Instant::now();
         state.execute_argv("main", &data, &user_args);
@@ -12212,17 +12005,15 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // ctx must survive).
         state.database.parallel_ctx = None;
     }
-    // Plan-07 phase 4 — render typed runtime errors through the
-    // phase-2 pretty renderer.  `panic("msg")`, failed `assert`, and
-    // every fault-site opcode populate `state.database.runtime_error`;
-    // pulling it out here avoids a borrow conflict with the renderer's
-    // loader and keeps the existing `had_fatal` exit path intact.
+    // Render typed runtime errors through the pretty diagnostic renderer.
+    // `panic("msg")`, failed `assert`, and every fault-site opcode populate
+    // `state.database.runtime_error`; taking it out here avoids a borrow
+    // conflict with the renderer's loader and preserves the `had_fatal` exit path.
     //
     // Skip `check_store_leaks` when a runtime error halted execution:
     // the abrupt halt skips scope-exit cleanup so owned vectors / texts
-    // remain held, but those leaks are EXPECTED and the warning would
-    // bury the error message users actually care about.  Keep the
-    // leak check for clean exits where it still surfaces real bugs.
+    // remain held, and reporting those expected leaks would bury the error
+    // message.  Run the leak check on clean exits to surface real bugs.
     let runtime_err = state.database.runtime_error.take();
     if runtime_err.is_none() {
         state.check_store_leaks_in(Some(&data));
@@ -12242,14 +12033,13 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             function: &|d_nr| data.def(d_nr).name().to_string(),
         },
     );
-    // @PLN154 phase 0 — the stack-write census, on the same terms: it measured the run
-    // that happened, fault or not.  Silent unless `LOFT_STACK_CENSUS` armed it.
+    // Stack-write census: reports what ran, fault or not.  Silent unless
+    // `LOFT_STACK_CENSUS` armed it.
     if loft::stack_census::enabled() {
         loft::stack_census::report(&state.stack_census, Some(&data));
     }
-    // @PLN154 phase 1 — the stack shadow's verdict.  It prints on a CLEAN run too: silence
-    // is the result this instrument exists to make trustworthy, and a detector that says
-    // nothing when it found nothing reads exactly like one that never ran.
+    // Stack shadow verdict: prints on a clean run too, so an enabled detector
+    // is visibly distinguished from one that never ran.
     if loft::stack_verify::enabled() {
         loft::stack_verify::report();
     }
@@ -12258,11 +12048,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     // prints per event) produced output at all.  Beside the other two because it is the
     // third instrument that reports on a RUNNING program.
     loft::net_profile::report();
-    // @PLN119 arc A — say goodbye to each placed library's worker rather than
-    // leaving the kernel to do it. the parent-death watch (`wire::die_with_parent`) is the backstop that
-    // covers every `exit` path below and an outright kill; this is the graceful
-    // one, and it runs after the leak check so a worker teardown can never be
-    // what a leak report is describing.
+    // Shut down each placed library's worker gracefully rather than leaving it to
+    // the kernel.  The parent-death watch (`wire::die_with_parent`) is the backstop
+    // covering `exit` paths below and outright kills; running graceful shutdown
+    // after the leak check ensures worker teardown is never conflated with a leak.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
     #[cfg(unix)]
     loft::lib_placement::dispatch::shutdown();
@@ -12285,10 +12074,8 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         eprintln!("[text-timeline] FAILED: {text_leaks} orphaned text buffer(s)");
         std::process::exit(1);
     }
-    // @PLN154 phase 5 — the same reason, one lever over: every finding is reported at its
-    // own site during the run, and the count becomes a non-zero exit here so the shadow can
-    // be a GATE rather than something someone has to read the output of.  A sweep that has
-    // to grep stderr is a sweep that goes green when the format changes.
+    // Turn any stack-shadow violation reported during the run into a non-zero exit
+    // so `LOFT_STACK_VERIFY` acts as an exit-code gate without grepping stderr.
     if loft::stack_verify::enabled() {
         let n = loft::stack_verify::violations();
         if n > 0 {
@@ -12327,27 +12114,14 @@ const TESTS_DIR: &str = "tests";
 
 /// Resolve the `[target]` of `loft test [target]` to a `--tests` argument.
 ///
-/// The target names a test FILE, optionally with a `::selector` suffix
-/// (`::name`, `::{a,b}`), and every spelling of that file is accepted: bare
-/// (`draw`), with the extension (`draw.loft`), and — loft#913 — **as printed**
-/// (`tests/draw.loft`). `loft test` reports its files with the `tests/` prefix,
-/// so pasting a failing line back is the obvious way to iterate on one file; it
-/// used to be joined onto `tests/` a second time and rejected as
-/// `tests/tests/draw.loft`. Since that doubled path can never exist, accepting
-/// the prefix cannot change what any working invocation resolves to.
-///
-/// The `.loft` extension is supplied on the PATH half, not the whole argument —
-/// `draw::test_foo` used to become `tests/draw::test_foo`, whose path half
-/// (`tests/draw`) has no extension and does not exist, so the documented
-/// selector form only worked when the caller also wrote `.loft`.
-///
-/// A target that IS a directory keeps its name (loft#925). `loft test` already
-/// runs a whole directory — that is what the no-argument form does — but naming
-/// one had `.loft` appended to it, so `loft test tests` asked for `tests.loft`
-/// and `loft test tests/unit` for `tests/unit.loft`, neither of which exists.
-/// The subset-of-a-suite invocation therefore looked unsupported, and the
-/// consumer who tried to cut a standalone reproducer for the per-file library
-/// recompile could not get one to run at all.
+/// Accepts three target shapes:
+/// - A test file — bare (`draw`), with extension (`draw.loft`), or prefixed with `tests/`
+///   as printed by `loft test` (`tests/draw.loft`, loft#913) — optionally followed by a
+///   `::selector` suffix (`::name`, `::{a,b}`).
+/// - When a `::selector` suffix is present, `.loft` is appended to the path half before
+///   re-attaching `::selector` (`draw::test_foo` → `tests/draw.loft::test_foo`).
+/// - An existing directory (`tests`, `tests/unit`) keeps its path unchanged without
+///   appending `.loft` (loft#925).
 fn resolve_test_target(arg: &str) -> String {
     let (path, selector) = match arg.split_once("::") {
         Some((p, s)) => (p, Some(s)),
@@ -12567,15 +12341,13 @@ mod tests {
 
     use super::*;
 
-    /// loft#925 — a target that IS a directory names itself; only a test FILE
-    /// gets `.loft` appended.  `loft test tests` used to ask for `tests.loft`, so
-    /// running a subset of a suite looked unsupported even though the no-argument
-    /// form runs a directory already.
+    /// A target that IS an existing directory keeps its name without `.loft` appended
+    /// (loft#925); only a non-directory test target gets `.loft` appended.
     ///
     /// Anchored on real directories of THIS repo (`cargo test` runs at the repo
     /// root), so the cell exercises the filesystem probe rather than a mock of it —
-    /// and on a name that is deliberately NOT a directory, which is what keeps the
-    /// probe from swallowing the ordinary file case.
+    /// and on a name that is deliberately NOT a directory, which keeps the probe
+    /// from swallowing the ordinary file case.
     #[test]
     fn a_directory_target_keeps_its_name() {
         assert_eq!(resolve_test_target("tests/scripts"), "tests/scripts");
@@ -12593,10 +12365,8 @@ mod tests {
         );
     }
 
-    /// loft#913 — every spelling of the same test file resolves to the same
-    /// `--tests` argument, INCLUDING the `tests/…` form `loft test` itself prints.
-    /// The doubled path it used to produce (`tests/tests/good.loft`) can never
-    /// exist, so these are all additions, not changes.
+    /// Every spelling of the same test file — bare, `.loft`, and the `tests/…` form
+    /// `loft test` prints — resolves to the same `--tests` argument (loft#913).
     #[test]
     fn a_test_target_resolves_the_same_however_it_is_spelled() {
         for spelling in ["good", "good.loft", "tests/good.loft", "tests/good"] {
@@ -12614,9 +12384,8 @@ mod tests {
         );
     }
 
-    /// The `::selector` suffix survives, and the extension is supplied on the PATH
-    /// half — `draw::test_foo` used to resolve to `tests/draw::test_foo`, whose path
-    /// half has no extension and matches no file.
+    /// The `::selector` suffix survives, and `.loft` is appended to the path half
+    /// ahead of `::` (`draw::test_foo` → `tests/draw.loft::test_foo`).
     #[test]
     fn a_selector_keeps_its_suffix_and_still_gets_the_extension() {
         assert_eq!(

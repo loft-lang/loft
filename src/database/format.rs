@@ -651,22 +651,11 @@ impl Stores {
 
     /// Parse `text` into `result` AND file the outcome on both error surfaces.
     ///
-    /// A text parse is the one-stage spelling (`Type.parse(text)`), and it used to file
-    /// its diagnostics only under `#errors` (`Store::parse_errors`).  `json_errors()` reads
-    /// the OTHER register, so the documented JSON pairing —
-    /// `Cfg.parse(text)` then `json_errors()` — reported nothing at all on malformed input
-    /// and on a schema mismatch: the program read a struct of zeros and was told the parse
-    /// was fine.
-    ///
-    /// Worse, nothing CLEARED the json register here, so a `json_errors()` after a
-    /// successful one-stage parse still returned the error from some earlier call: a
-    /// program that validates by checking `json_errors()` reported failure on correct
-    /// data, and a `vector<T>.parse` reported an error naming a different type entirely.
-    ///
-    /// One entry point, both registers: cleared on entry, written on failure.  The two
-    /// surfaces stay separate by design (`#errors` is a `vector<text>`, `json_errors()` one
-    /// text; the suite and `STDLIB.md` both rely on that) — what they must not do is DISAGREE about
-    /// whether the last parse succeeded.
+    /// One-stage `Type.parse(text)` clears both `Store::parse_errors` (`#errors`) and
+    /// `last_json_errors` (`json_errors()`) on entry and writes to both on failure.  The
+    /// two surfaces stay separate by design (`#errors` is a `vector<text>`, `json_errors()`
+    /// one text; the suite and `STDLIB.md` both rely on that), and updating them together
+    /// keeps them in agreement about whether the last parse succeeded.
     fn record_text_parse(&mut self, text: &str, tp: u16, result: &DbRef) -> Option<String> {
         self.last_json_errors.clear();
         let err = self.try_parse_unified(text, tp, result).err();
@@ -1012,14 +1001,9 @@ impl Stores {
     */
     #[must_use]
     pub fn os_variables(&mut self) -> DbRef {
-        // The stdlib type is `EnvVariable` (`default/02_files.loft`).  This asked for
-        // `Variable`, which no longer exists, and `Data::name` answers `u16::MAX` for
-        // a name it does not know — a sentinel, not a type.  That sentinel sized the
-        // element at 0, so the vector's first `claim(0)` raised `Incomplete record`
-        // from `Store::claim` and `env_variables()` was unusable on every backend
-        // (loft#961).  The rename is the fix; the assert is so the NEXT rename says
-        // which type went missing instead of surfacing as a store fault three frames
-        // away.
+        // Look up the stdlib `EnvVariable` type (`default/02_files.loft`) and assert
+        // it is registered (`Data::name` returns `u16::MAX` for an unknown name, which
+        // would size elements at 0 and fault inside `Store::claim`, loft#961).
         let elm = self.name("EnvVariable");
         assert!(
             elm != u16::MAX,
@@ -1495,12 +1479,8 @@ impl Stores {
     /// Native-codegen variant of `os_executable` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
     ///
-    /// The DIRECTORY containing the executable, which is what the builtin is
-    /// named for and documented as.  On this side it used to be
-    /// `current_exe()` whole — the binary's own path — so
-    /// `program_directory("assets")` would have read
-    /// `/usr/local/bin/loft/assets`, a path that cannot exist.  The wasm host
-    /// already answered with a directory, so the two targets also disagreed.
+    /// Returns the DIRECTORY containing `current_exe()` (optionally joined with
+    /// `sub`), matching `program_directory` and the wasm host.
     ///
     /// # Panics
     /// Panics if the executable path contains non-UTF-8 characters.
@@ -1807,19 +1787,14 @@ impl ShowDb<'_> {
                 }
             }
         } else if self.known_type == 6 {
-            // `character`.  Its in-band null is CODEPOINT 0 (`formal/types.md`), which is
-            // what `Stores::is_null` answers on now; the `i != u32::MAX` this used to test
-            // was a fourth spelling of the sentinel, so a null character element rendered
-            // as the NUL character rather than as `null` (`['a',null,'c']` printed
-            // `['a',' ','c']`, while reading the element answered null).
+            // `character`: its in-band null is CODEPOINT 0 (`formal/types.md`), matching
+            // `Stores::is_null`.
             let i = self.store().get_u32_raw(self.rec, self.pos);
             let ch = if i == 0 { None } else { char::from_u32(i) };
             match ch {
-                // JSON has no character literal, so a character goes on the wire as a
-                // one-character STRING.  It used to emit the loft spelling `'q'` in JSON
-                // mode too, which is not JSON at all: `to_json()` on any struct with a
-                // character field produced a document loft's OWN parser rejected, losing
-                // every other field with it.  The loft render keeps `'q'`.
+                // JSON has no character literal, so JSON mode emits a one-character
+                // STRING (keeping `to_json()` round-trippable through loft's JSON parser)
+                // while loft render emits `'q'`.
                 Some(c) if self.json => {
                     let mut one = String::new();
                     one.push(c);
@@ -2072,18 +2047,17 @@ impl ShowDb<'_> {
                         write!(s, "{}", self.store().get_u32_raw(self.rec, self.pos)).unwrap();
                     }
                 }
-                // Plan-06 phase 4d.C step 2: format a stored DbRef
-                // pointer as the three u32 components.  Closures don't
-                // round-trip through textual format anyway; this just
+                // Format a stored DbRef pointer as the three u32 components.
+                // Closures don't round-trip through textual format anyway; this
                 // gives a recognisable shape for debug output.
                 Parts::DbRef => {
                     let store = self.store();
                     let store_nr = store.get_u32_raw(self.rec, self.pos) as u16;
                     let rec = store.get_u32_raw(self.rec, self.pos + 4);
                     let pos = store.get_u32_raw(self.rec, self.pos + 8);
-                    // `@FR-H-Removed` — a reference whose record was removed reads null.
-                    // Record 0 is no record: a reference holding it is null, whatever store
-                    // number the slot's default left beside it.
+                    // `@FR-H-Removed` — a reference whose target fails `reference_removed`
+                    // reads null.  Record 0 is no record: a reference holding it is null,
+                    // whatever store number the slot's default left beside it.
                     if rec == 0 || self.stores.reference_removed(store_nr, rec) {
                         s.push_str("null");
                     } else if is_generator_handle(store_nr) {
@@ -2309,17 +2283,9 @@ impl ShowDb<'_> {
     }
 
     /// The format walk's element step.  `Stores::next` strides a vector by its
-    /// element type's own size, which is right for every element shape —
-    /// including a NESTED vector, whose row is the inner vector's 4-byte handle.
-    ///
-    /// #477 used to override that here with `element_size(inner).max(4)`,
-    /// because a `vector<vector<T>>` registered its element as the collapsed
-    /// INNER scalar and `next` therefore stepped by the row size *inside* the
-    /// first element, rendering every later element empty (and, under a shifted
-    /// type table, reading a null sentinel as a record id — the #483 SIGSEGV).
-    /// `Data::vector_element_type` registers the real `vector<inner>` now, so
-    /// the plain rule is the correct one and the override would put the walk
-    /// back out of step with the writer.
+    /// element type's own size, which holds for every element shape — including
+    /// a NESTED vector (`Data::vector_element_type` registers a real
+    /// `vector<inner>` whose row is the inner vector's 4-byte handle).
     fn next_element(&self, data: &DbRef, pos: &mut i32) -> DbRef {
         self.stores.next(data, pos, self.known_type)
     }
@@ -2428,15 +2394,9 @@ impl ShowDb<'_> {
     /// The elements `recs` of a hash, a spatial or a trie, in the order their owning
     /// module's walk gives them.
     ///
-    /// A hash's walk is [`crate::hash::records_sorted`] rather than a bucket loop of its own.
-    /// This method used to carry one, and it decayed: @PLN135 arc H moved entries into an
-    /// ARENA, where several share one record and `(rec, pos)` identifies an entry, while
-    /// the loop here still read every bucket slot as a bare record number at `pos: 8`.
-    /// Nothing caught it because nothing reached it — a BARE hash is refused at compile
-    /// time (`Cannot format type hash<…>`), so the only way in is a hash FIELD of a
-    /// struct, which is exactly the report: `{r_f}` segfaulted the interpreter and exited
-    /// silently on native while `{r_f.cells[1, 2]}` and every scalar field were fine
-    /// (loft#873). One walk, in the module that owns the layout, cannot drift from it.
+    /// For a hash, [`crate::hash::records_sorted`] walks the packed arena `(rec, pos)`
+    /// entries directly so struct fields holding a `hash<…>` format through the same
+    /// layout rules as lookups (loft#873).
     fn write_records(
         &self,
         s: &mut String,

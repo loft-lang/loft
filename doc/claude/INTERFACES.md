@@ -4,12 +4,9 @@
 
 # Interfaces — Design and Implementation Plan
 
-> **Status: implemented (I1–I9).**  P136 (use-after-free in a bounded for-loop over a
-> struct vector) is fixed — re-verified clean on both backends, poison-clean, 2026-07-05.
-> `loft-suite/attic/scripts/86-interfaces.loft` is the guard suite; note its
-> `test_bounded_for_loop_struct` is still **commented out** behind a now-stale "crashes"
-> note and should be re-enabled (the case it guards passes). Strict spec:
-> [formal/interfaces.md](formal/interfaces.md).
+> Guard suites: `loft-suite/rules/interfaces/` and `loft-suite/attic/scripts/86-interfaces.loft`.
+> Strict spec: [formal/interfaces.md](formal/interfaces.md). Implementation record:
+> [INTERFACES-history.md](INTERFACES-history.md).
 
 Structural interfaces for loft: implicit satisfaction, static dispatch only.
 Primarily motivated by enabling bounded generic functions (`<T: Ordered>`).
@@ -62,8 +59,9 @@ the call site.
    wrapper without any explicit declaration).
 
 2. **Static dispatch only** — interfaces are constraints on generic type
-   parameters, not first-class values. `x: Ordered` as a variable type is
-   a compile error. There are no vtables, no heap-allocated interface values.
+   parameters, not first-class values ([@C175](DESIGN_DECISIONS_SYNTAX.md)). `x: Ordered` as a
+   variable type is a compile error. There are no vtables, no heap-allocated interface values;
+   compile-time extensions that monomorphise onto existing store and value layouts stay in scope.
 
 3. **`Self` in interface bodies** — within an interface declaration, `Self`
    is a placeholder for the concrete type that will satisfy the interface.
@@ -399,8 +397,9 @@ A unary member is checked exactly as a binary one is: a program's type meets it 
 
 ## What is out of scope
 
-- **Dynamic dispatch / interface values** — `x: Ordered = my_priority` is not
-  supported. Interfaces are constraint annotations, not types.
+- **Dynamic dispatch / interface values** — `x: Ordered = my_priority` is refused
+  ([@C175](DESIGN_DECISIONS_SYNTAX.md), `@FR-G-Scope`): loft keeps runtime values on its concrete
+  store and enum representations rather than introducing vtables or fat pointers.
 - **Composite interfaces / interface inheritance** — `interface A extends B` is
   not supported; declare the methods directly in the interface that needs them.
 - **Naming a companion type outside its interface** — an associated type is in scope

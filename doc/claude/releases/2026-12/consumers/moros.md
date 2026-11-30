@@ -27,3 +27,7 @@ Audited at `425f2c5` (`plan/7-hex-editor`, 2026-09-08; also covers snapshot chec
 ## 4 — `reinvented`
 
 - Deduplicate `moros_map`'s `hex_distance` against `hex_grid`, un-yank/republish `lavition_ui` (`0.1.2` with `char_slice` cleanup) so `moros` and `stage` share one UI rect package, and evaluate migrating `editor_client.loft` / `hex_mesh` onto `gpu` + `scene3d` + `screen` + `input 0.3.1`.
+
+## Outcome
+
+- Merged in <https://github.com/jjstwerff/moros/pull/30> (`loft-2026-12-upgrade`, updating dependencies across `lib/moros_*` onto C-shim `graphics 0.14.5` / `server 0.8.0` / `web 0.5.0` / `crypto 0.5.2`, re-enabling `#950` `--html` part thumbnails, cleaning `lavition_ui` `char_slice`, and unwinding closed `#774`/`#775` session copy-backs).

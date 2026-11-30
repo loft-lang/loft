@@ -260,11 +260,10 @@ fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
                         ],
                     ));
                 }
-                // loft#2597 — an evacuated record MOVES to the holder, whose end releases it
-                // (its cascade runs a stored reference's hooks for a record in its own store),
-                // so the owner's `OpDrop` just before this free runs only where no holder took
-                // the record: run twice, the value was released before the holder read it and
-                // again at the holder's end.
+                // loft#2597 — an evacuated record moves to the holder, whose scope-exit
+                // cascade runs its hooks and releases it; guard the owner's preceding
+                // `OpDrop` with `not_evacuated` so the drop runs only when no holder
+                // took the record.
                 if !mine.is_empty() && i > 0 && drops_var(&operators[i - 1], owner, &ops.drops) {
                     let drop = std::mem::replace(&mut operators[i - 1], Value::Null);
                     operators[i - 1] = mine.iter().fold(drop, |stmt, [holder, fld, o, _]| {

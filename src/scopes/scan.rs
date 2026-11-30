@@ -292,9 +292,9 @@ impl Scopes<'_> {
             Value::Var(ov) => Value::Var(*self.var_mapping.get(ov).unwrap_or(ov)),
             // @FR-B-View with @FR-Col-Group — a write through a group-member binding is spelled
             // against the origin field so it reaches the group's siblings; where the binding is
-            // MATERIALISED that field is no longer the binding's, so the write is spelled back
-            // to the binding's own copy (loft#1664).  Recognised by its element, whose type
-            // records the binding, so an author's own `e.f += [r]` is never touched.
+            // MATERIALISED, that field belongs to the origin rather than the binding, so rewrite
+            // the mutation onto the binding's own copy (loft#1664).  Recognised by its element,
+            // whose type records the binding, so an author's own `e.f += [r]` is untouched.
             Value::Set(elm, value)
                 if let Some(rewritten) =
                     self.respelled_group_write(Some(*elm), value, function, data) =>
@@ -998,15 +998,12 @@ impl Scopes<'_> {
                 let value = self.scan(inner, function, data);
                 self.member_write(v, *idx, value, function, data)
             }
-            // @PLAN53 cluster 2: remap the var-numbers these IR nodes carry through
-            // `var_mapping` — exactly like `Var`/`TupleGet`/`TuplePut` above.  They
-            // were missing, so when a sibling scope reuses a name (`copy_variable`),
-            // a fn-ref loop break-test (`FnRefDnr`) or a copied closure capture
-            // (`FnRef.clos_var`) kept pointing at the ORIGINAL var.  V1 masked it (the
-            // original + copy share a slot); V2 gives them distinct slots, so the
-            // stale read hit the wrong slot (repro_p352: 2nd reused-name fn-ref loop
-            // read loop-1's exhausted sentinel → 0).  `clos_var == u16::MAX`
-            // (non-capturing) is left untouched — `var_mapping` never holds u16::MAX.
+            // Remap the var numbers carried by `FnRefDnr` and `FnRef` through
+            // `var_mapping` just like `Var`/`TupleGet`/`TuplePut` above, so a sibling
+            // scope's renamed variable (`copy_variable`) reads its own slot for fn-ref
+            // loop break-tests and closure captures (`clos_var == u16::MAX` for
+            // non-capturing closures stays untouched since `var_mapping` never holds
+            // `u16::MAX`).
             Value::FnRefDnr(var) => Value::FnRefDnr(*self.var_mapping.get(var).unwrap_or(var)),
             Value::FnRef(d_nr, clos_var, fn_type) => Value::FnRef(
                 *d_nr,
@@ -1016,26 +1013,18 @@ impl Scopes<'_> {
             Value::Yield(inner) => Value::Yield(Box::new(self.scan(inner, function, data))),
             Value::Span(b) => {
                 let scanned = self.scan(&b.1, function, data);
-                // When scanning lifted an inline struct-returning-call argument
-                // (@P297), the result is `Insert([Set(__lift_N, …), final])` — a
-                // statement sequence, not a positioned expression.  Re-wrapping
-                // it in a Span hides the lift preamble from the consumers that
-                // hoist it to statement level (`scan_set`'s flatten and
-                // `scan_args`'s `is_p135_hoisted` bubbling, both `if let
-                // Value::Insert`).  The interpreter tolerates the hidden Insert;
-                // the native backend would emit `Set(__lift_N, …)` inside an
-                // enclosing expression and fail to compile.  Inner ops keep
-                // their own positions, so dropping the outer span is safe.
+                // When scanning lifts an inline struct-returning-call argument, the
+                // result is `Insert([Set(__lift_N, …), final])` — a statement sequence
+                // whose inner ops carry their own positions.  Unwrapping the outer `Span`
+                // exposes the `Value::Insert` directly to `scan_set` and `scan_args` so
+                // native codegen hoists `Set(__lift_N, …)` to statement level instead of
+                // emitting it inside an expression.
                 //
-                // SURGICAL: only unwrap when the Insert's leading op is a lift
-                // `Set(__lift_N, …)`.  Other span-wrapped Inserts (closure-record
-                // construction, etc.) MUST keep their span — unwrapping them
-                // broadly breaks closure-in-struct-field construction (`invalid
-                // fn-ref` in native codegen, @P258/@P259 territory).
-                //
-                // The A5.6 null-init preamble ([`Self::is_null_init_preamble`]) is the
-                // second shape that must survive to `scan_args`, and it is just as
-                // narrow: exactly two ops, led by an owned-heap `Set(v, Null)`.
+                // Only unwrap when `Insert` starts with a lift `Set(__lift_N, …)` or a
+                // pre-init `Set` sequence containing at least one owned-heap `Set(v, Null)`
+                // ([`Self::is_null_init_preamble`]); other span-wrapped `Insert`s (such as
+                // closure-record construction in struct fields) must keep their outer span
+                // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
                     if ops.first().is_some_and(|op| matches!(op,
                         Value::Set(v, _) if function.name(*v).starts_with("__lift_")))
@@ -1073,11 +1062,9 @@ impl Scopes<'_> {
         }
     }
 
-    /// Register `v`'s scope.  Normally the current scope, but on the gated
-    /// phase-2 re-scan a confined `__vdb`/local registers at its block scope
-    /// (plan-57 cluster I) so the block-exit `free_vars` sweep frees its store
-    /// there instead of at function exit.  `confined` is empty on phase 1, so
-    /// this is identical to `var_scope.insert(v, self.scope)` in the common case.
+    /// Register `v`'s scope: normally `self.scope`, or `v`'s block scope when
+    /// `self.confined` records block-level confinement so the block-exit
+    /// `free_vars` sweep frees its store there rather than at function exit.
     pub(super) fn put_scope(&mut self, v: u16) {
         let scope = self.confined.get(&v).copied().unwrap_or(self.scope);
         self.var_scope.insert(v, scope);
@@ -1516,7 +1503,7 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
 /// Every local a value tail hands out: [`tail_var_through_blocks`] through both arms of an
 /// `if` as well.  An arm that is not a local — a literal, a leaving `return`, a call — adds
 /// nothing: what it delivers is not a local this block owns.
-fn tail_vars_through_arms(v: &Value, out: &mut Vec<u16>) {
+pub(super) fn tail_vars_through_arms(v: &Value, out: &mut Vec<u16>) {
     match v.unspan() {
         Value::Var(x) => {
             if !out.contains(x) {

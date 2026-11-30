@@ -3,401 +3,82 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# Windows support — verified state, known gaps, and a VM-validation runbook
+# Windows support — verified state, standing rules, and open gaps
 
-> **Looking for "what to do when you finally get Windows access for a day"?**
-> See [WINDOWS_SESSION.md](WINDOWS_SESSION.md) — priority-ordered checklist,
-> time budget, pre-flight steps.  This doc is the reference; the session
-> doc is the action plan.
+> **Running an interactive Windows validation session?**
+> See [WINDOWS_SESSION.md](WINDOWS_SESSION.md) for the session checklist and pre-flight steps, and [WINDOWS-history.md](WINDOWS-history.md) for closed gaps and probe logs.
 
-## Honest compatibility statement
+## Compatibility state
 
-The CI matrix runs the full test suite on `windows-latest`
-(`.github/workflows/ci.yml`) **daily (03:00 UTC schedule) and on every
-push-to-main — NOT on every PR**: the Windows leg costs ~30 min and almost
-never regresses independently of the Linux/macOS legs that DO run per-PR.  On
-a PR the required `Test (windows-latest)` context is a non-blocking placeholder
-and the non-required **`Windows (daily)`** job mirrors the latest daily result
-(green = last daily passed, red = it failed) so the state is visible without
-re-validating — a red there never blocks the merge, it is a nudge to open a
-focused Windows-fix session.  A set of tests are also **skipped or
-`#[ignore]`d on Windows** because they hit failures no contributor has been
-able to reproduce or diagnose without a real Windows machine.  So the
-accurate claim today is:
+The CI matrix runs the full test suite on `windows-latest` (`.github/workflows/ci.yml`) **daily (03:00 UTC schedule) and on every push to `main`**, rather than on every PR: the full Windows leg takes ~30 minutes and rarely diverges independently of the per-PR Linux and macOS legs. On a PR, the required `Test (windows-latest)` context is a non-blocking placeholder and the informational **`Windows (daily)`** check mirrors the latest scheduled run.
 
-| Path | Windows status |
+`make windows-parity` (`scripts/windows_parity.py`) measures every platform gate across `src/`, `tests/`, `scripts/`, and `.github/workflows/`, requiring every gate in `src/` and `tests/` to carry an approved exemption and substitute (`@PLN184`).
+
+| Surface | Windows state |
 |---|---|
-| **`--interpret`** (single program, no native libs) | ✅ **Verified** — the bulk of the suite runs + passes on Windows CI |
-| **`--interpret`** with a `#native` library (dlopen the cdylib) | ⚠️ **Mostly** — imaging etc. pass; multi-lib + networking caveated below |
-| **`--native`** with a library's `[c] shim` | the shim and the program's C compiled by the C compiler (§ The C compiler on a Windows runner) and linked into one binary; a package's own Rust native library is refused on every host (@PLN225) |
-| **Server networking** (`server` bind/accept) | ✅ **Verified 2026-05-29 (CI), re-verified 2026-05-30 (local host)** — the v2 probe (PR #228) un-ignored `v2_single_client_completes_game` on Windows and it PASSED; the other 9 P229b ignores were dropped in the follow-up.  `@P229b` closed without code change (incidental fix in a recent Rust toolchain or transitive dep update).  Independently re-confirmed on a real Windows host (rustc 1.96.0 MSVC): all 10 P229b tests across `multiplayer_v{2,3,5}.rs` pass (v2: 3, v3: 2, v5: 5) when each suite runs in isolation. |
-| **`parallel { … }`** (`--interpret`) | ✅ **Verified 2026-05-30 (local host)** — `loft-suite/attic/scripts/80-parallel-block.loft` + `81-parallel-outer-vars.loft` (the @P245 outer-var snapshot guard) both exit 0; `tests/threading.rs` 47/47 pass incl. the `par_ref_buffer_stack_*` worker-stack-snapshot cells. |
-| **`parallel { … }`** (`--native`) | ✅ **Verified 2026-05-30 (CI, windows-latest)** — `80-parallel-block.loft` + `81-parallel-outer-vars.loft` compiled + executed under `--native`, exit 0 (CI run 26689698213).  G4 fully closed. |
+| **`--interpret`** | Verified across the test suite on `windows-latest` |
+| **`--native`** (including `[c] shim` libraries) | C source and shims compile via the host C compiler (§ The C compiler on a Windows runner) and link into one executable |
+| **Server networking** (`server` bind/accept) | Verified across `multiplayer_v{2,3,5}.rs` |
+| **`parallel { … }`** (`--interpret` and `--native`) | Verified across `tests/threading.rs` and worker-stack-snapshot guards |
+| **Placed libraries** (`lib_placement`) | Shared-memory worker transport is Unix-only; Windows runs placed libraries in-process |
 
-RELEASE.md *intends* to ship a `x86_64-pc-windows-msvc` binary with a
-"hands-on smoke test before publishing."  The `--native` and server paths
-are CI-verified.
+## Windows VM and local-host prerequisites
 
-This doc is the runbook to close that gap.  The user can spin up a Windows
-VM and work each gap → reproduce → capture the real error → fix → un-skip.
-
-## Why these can't be closed from Linux/macOS
-
-Every gap is a *Windows-toolchain* or *Windows-OS-semantics* issue
-(the C compiler a runner provides, MSVC linker search paths,
-`TIME_WAIT`/exclusive-port semantics).  They do not reproduce on Linux or macOS,
-and CI gives only a post-mortem log — not an interactive shell.  A VM with
-the MSVC toolchain is the missing piece.
-
-## Windows VM prerequisites
-
-- Rust stable with the **`x86_64-pc-windows-msvc`** target (the default on a
-  Windows host) + the **MSVC build tools** (`link.exe`).
-- `cargo-nextest` (the suite uses it) and `gh` if validating against CI.
-- **No `mold`** — the repo forces `-fuse-ld=mold` only on Linux; confirm the
-  Windows build uses the default MSVC linker (check `.cargo/config.toml`
-  guards by target).
-- Clone, then `cargo build --release`.  If both `-gnu` and `-msvc` toolchains
-  are installed, `rustup run stable-x86_64-pc-windows-msvc cargo build --release`
-  builds loft for MSVC explicitly.
-- A C compiler for `--native`: MSVC `cl` or gcc 16+ (§ The C compiler on a
-  Windows runner).
-- **Native execution needs a runnable, policy-permitted `loft.exe`.**  On a
-  host with WDAC / Smart App Control in Enforce, a freshly-built unsigned
-  `loft.exe` is blocked at load (CodeIntegrity 3077).  `cargo test` still
-  works (cached verdict), but standalone `loft --native …` requires the
-  binary to be code-signed with a trusted cert after each build.
+- Rust stable with the **`x86_64-pc-windows-msvc`** target and **MSVC build tools** (`link.exe`), plus `cargo-nextest` (and `gh` when dispatching CI probes).
+- **Default MSVC linker** — `.cargo/config.toml` applies `-fuse-ld=mold` on Linux only. If both `-gnu` and `-msvc` toolchains are installed locally, invoke `rustup run stable-x86_64-pc-windows-msvc cargo build --release` explicitly.
+- A C compiler for `--native`: MSVC `cl` or MSYS2 UCRT `gcc` 16+ (§ The C compiler on a Windows runner).
+- **CodeIntegrity / Smart App Control:** On hosts enforcing WDAC or Smart App Control, freshly built unsigned executables (`loft.exe` and `--native` outputs) are blocked at load (`CodeIntegrity` event 3077) until signed with a trusted certificate. GitHub's `windows-latest` runners do not enforce WDAC.
 
 ## The C compiler on a Windows runner
 
-The C backend compiles with `LOFT_CC`, else `CC`, else the `cc` on `PATH`
-(`platform::c_unit_compiler`).  On `windows-latest` that `cc` is MinGW-Builds
-gcc 15.2 (`C:\mingw64\bin`), which miscompiles loft's C at `-O2` and above.  Its
-modref pass rates a function that reads a record as reading no memory, so two
-calls on a record that was reused in between merge into one, and the second
-returns the first one's stale answer.  `tests/ctor_literal.rs` case 157 (`c8`,
-`c13`) catches it under `--ship`.  It is a compiler defect: the source runs
-clean under `-fsanitize=undefined`, `-fno-strict-aliasing` and `-fwrapv` do not
-cure it, and MSYS2 gcc 16.2 and MSVC `cl` compile the same source right.
+The C backend selects `LOFT_CC`, else `CC`, else `cc` on `PATH` (`platform::c_unit_compiler`). On `windows-latest`, bare `cc` resolves to MinGW-Builds `gcc` 15.2 (`C:\mingw64\bin`), whose IPA-modref pass miscompiles reused-record reads at `-O2` and above (caught by `tests/ctor_literal.rs` case 157 under `--ship`). MSYS2 `gcc` 16.2+ and MSVC `cl` compile the same output cleanly.
 
-Every Windows job that builds C runs `.github/actions/windows-gcc` first.  That
-step sets `LOFT_CC=C:/msys64/ucrt64/bin/gcc.exe` (MSYS2's UCRT gcc, preinstalled
-on the runner; installed with `pacman` if missing) and fails if that gcc is
-older than 16.  It puts nothing on `PATH`: MSYS2's `bin` would hide the runner's
-python and other tools.  The MSVC sweep leg still sets `LOFT_CC=cl` itself.  On
-your own machine, use gcc 16 or newer, or MSVC; with gcc 15.2, add
-`-fno-ipa-modref`.
+Every Windows workflow job that compiles C runs `.github/actions/windows-gcc` first, setting `LOFT_CC=C:/msys64/ucrt64/bin/gcc.exe` without adding MSYS2 `bin` to `PATH` (which would shadow Python and runner tools) and refusing `gcc` older than 16; the MSVC sweep leg sets `LOFT_CC=cl`. On a local machine with `gcc` 15.2, pass `-fno-ipa-modref`.
+
+## Standing Windows portability invariants
+
+Each rule below prevents a silent or opaque Windows-only failure in `src/`, `tests/`, or `scripts/`:
+
+- **LSP file URIs (`loft::lsp::path_to_uri` / `uri_to_path`):** Always convert between filesystem paths and `file://` URIs through `src/lsp.rs` — never `format!("file://{}", path.display())` or `strip_prefix("file://")`. Raw Windows backslashes (`file://C:\Users\…`) form invalid JSON escapes (`\U`) and cause `json::parse` to drop LSP messages.
+- **Canonicalized paths (`strip_verbatim_disk`):** `fs::canonicalize` on Windows returns extended-length `\\?\D:\…` (`VerbatimDisk`) paths, which never match plain `D:\…` (`Disk`) paths under `Path::starts_with` or string prefix checks. Every canonicalized path entering shared compiler/package path space goes through `strip_verbatim_disk` (`src/main.rs`), matching `abs_file`.
+- **Bundle / archive path escape check (`verify_self::manifest_path_escapes`):** Check escapes via a `Path::components()` walk (`Prefix | RootDir | ParentDir`), never `Path::is_absolute()`. On Windows, `Path::new("/etc/x").is_absolute()` is `false` (no drive letter), yet `Path::new("C:\\bundle").join("/etc/x")` still replaces the root to `C:\etc\x`.
+- **Atomic DLL + import-library staging:** A PE import library (`--out-implib`) records the DLL basename passed to `-o` at link time (PE ignores `-Wl,--soname`). Building to `<stem>.<pid>.tmp` and renaming leaves `.tmp` baked into the `.lib`, failing at load with `STATUS_DLL_NOT_FOUND` (`0xC0000135`). Build artifacts under their **final basenames inside a per-PID staging directory**, then atomically rename into place (`src/c_shim.rs`, `src/platform.rs`).
+- **Process liveness (`pid_alive`):** Query process liveness on Windows with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess` (`259` = `STILL_ACTIVE`). Do not use `WaitForSingleObject` without `SYNCHRONIZE` access — it returns `WAIT_FAILED` (`0xffffffff`) for every openable PID.
+- **Process-tree termination (`taskkill /T` before `child.kill()`):** `killpg` is Unix-only, and a bare `child.kill()` on Windows leaves grandchild processes holding bound ports. Run `taskkill /T` while the direct child is still alive so Windows can walk its child links, before calling `child.kill()`.
+- **Spawning `bash` from Rust (`platform::bash_program()` / `Program::bash()`):** Never spawn a bare `"bash"` on Windows — `C:\Windows\System32\bash.exe` is the WSL launcher, which exits 1 with UTF-16 stdout when no WSL distribution is installed. `platform::bash_program()` locates Git for Windows' `bash.exe` beside `git.exe`.
+- **Explicit UTF-8 in Python scripts:** Always pass `encoding="utf-8"` to `open()` and `Path.read_text()` / `write_text()`. On Windows runners, `locale.getpreferredencoding(False)` defaults to `cp1252` (`utf8_mode: 0`), corrupting non-ASCII characters (`×`, `—`, `§`) in receipts and docs; `LC_ALL=C` on Linux does not reproduce this.
+- **Guards for Windows-only defects:** A portable assertion that already passes on Unix before a fix is vacuous on Linux/macOS; pair `#[cfg(windows)]` assertions with validation via `.github/workflows/windows-probe.yml` (`gh workflow run windows-probe.yml --ref <branch> -f tests="--test <binary>"`).
 
 ## Known gaps
 
-### Engine-host kernel on Windows — PROBED 2026-06-11 (the focused windows-probe loop)
+### Engine-host live-reload handover on Windows
 
-The `windows-probe` branch + `.github/workflows/windows-probe.yml` (the
-non-PR platform-debug loop, user-directed) answered the @PLN18 questions the
-unix-gated lifecycle suite leaves open.  Warm-cache round time: ~40 s.
+The serve path, WebSocket upgrade, world-state event loop, UDP-beside-TCP binding on one port, and ~72 µs sequential close-then-rebind all pass on `windows-latest` (`tests/windows_probe.rs`). Because Windows does not offer Unix `SO_REUSEPORT` listener overlap (a second bind on a held port returns `AddrInUse`), live-reload port handover requires a two-phase sequence:
+1. New build restores world state and signals *restored* before binding.
+2. Old build closes its listener and signals *go*; new build binds (~72 µs) and serves (on child death after *go*, the old build rebinds and resumes).
 
-**Verified working on `windows-latest`:**
-- **The kernel SERVES**: listen (the std-bind fallback), WS upgrade, event
-  echo over world state, drift-free 10 ms ticks — the whole serve path
-  (`tests/windows_probe.rs::probe_kernel_serves_on_windows`).
-- **Sequential rebind is instant**: close-listener → rebind the same port
-  succeeds after **~72 µs** (no TIME_WAIT penalty for listeners).
-
-**Measured constraints:**
-- **No bind overlap**: a second plain bind on a held port → `AddrInUse`
-  (the first listener unaffected).  The S5 swap's unix shape (SO_REUSEPORT
-  overlap, rollback-by-default because the old build never stops
-  listening) does NOT port as-is.
-- **Windows swap design (from the numbers)**: a TWO-PHASE handover —
-  new build restores the world and signals *restored* (pre-bind READY
-  variant) → old closes its listener + signals GO → new binds (~72 µs)
-  and serves.  Rollback: no *restored* within the deadline → the old
-  build never closed, keeps serving; post-GO child death → the old
-  REBINDS (~72 µs) and resumes.  The freeze window grows only by the
-  close-to-bind gap (negligible); the choreography gains one round-trip.
-
-**New bug found (and FIXED 2026-06-11 — never Windows-specific):**
-- **`parse_str` died on any `use` clause** — resolving a `use` halts the
-  current file and later RESUMES it by re-opening its NAME, which for a
-  virtual source (`<win-probe>`, REPL snippets, live-reload's
-  `"<live-reload>"`) is not an openable path on ANY platform (the Linux
-  cell failed identically — the probe merely found it first).  Fix: the
-  lexer registers `parse_string` sources by name and `switch` re-serves
-  them from memory (mirroring the wasm VIRT_FS branch).  Regression:
-  `tests/parse_str.rs` (cross-platform) + the windows-probe serve test
-  (the Windows leg — VALIDATED on windows-latest 2026-06-11, run
-  27380012429: parse_str + use + serve all green).
-
-**Round 2 — PROBED 2026-08-24** (`tuxedo-windows-probes`; dispatch with
-`gh workflow run windows-probe.yml --ref <branch> -f tests="--test windows_probe"`
-— run 32749933258, 7/7 green in 10.5 s).  Two of the three remaining questions
-are answered, and one of them named a defect:
-
-- **The grandchild IS orphaned — FIXED 2026-08-24.**  `stop_game` reaches a
-  `--native` game's real server through `killpg`, which is `cfg(unix)`; the
-  Windows path had only `child.kill()`.  Measured: after the child is killed the
-  grandchild still holds its port (`probe_child_kill_reaches_the_grandchild`).
-  So a stopped game kept serving, and the next launch met its own port taken.
-- **`taskkill /T` is the cure, and no Job Object is needed** — it walks the
-  parent link and terminates the grandchild (`SUCCESS: The process with PID N
-  (child process of PID M) has been terminated`), releasing the port
-  (`probe_taskkill_tree_reaches_the_grandchild`).  **The ordering is the
-  finding**: it needs the child ALIVE to walk from, so it runs BEFORE
-  `child.kill()`.  Run it after and there is no tree left to walk.
-- **UDP beside TCP on one port: BOUND** — the 05a auto-path's shape works.  A
-  SECOND UDP bind on that port is `AddrInUse`, and the TCP listener keeps
-  accepting throughout (`probe_udp_beside_tcp_on_one_port`).  Different
-  protocols do not contend, so nothing is owed here.
-
-**Remaining unprobed**: the full flip/reload/rebuild lifecycle (its virtual-name
-blocker is fixed, so it is now reachable).  And one NEIGHBOUR of the orphan
-class, deliberately not fixed alongside it because it was not measured: the swap
-ROLLBACK in `engine_host.rs` kills its handover target with a bare
-`child.kill()`, which orphans that target's own grandchild the same way — on
-BOTH platforms, since the target is put in its own process group precisely so a
-group kill cannot reach it.
-
-
-### ~~G5~~ — LSP `file://` URIs built with backslashes are invalid JSON — FIXED 2026-07-25
-
-- **Symptom:** the Windows nightly's 11 `lsp_transport` timeouts (600s), all and
-  only the tests that set a workspace `rootUri`.
-- **Root cause:** `format!("file://{}", path.display())` on Windows yields
-  `file://C:\Users\…` — the backslashes are invalid JSON escapes (`\U`), so loft's
-  strict `json::parse` rejects the whole `initialize` message, the server skips it,
-  never replies, and the client blocks. On POSIX the path is forward-slashed, so it
-  works. The server EMITTED URIs the same broken way, so real Windows editors got
-  malformed `file://C:\…` back — not a test-only bug.
-- **Fix:** the platform-agnostic pair `loft::lsp::path_to_uri` / `uri_to_path`
-  (`src/lsp.rs`). ALWAYS convert a path↔URI through them — never `format!("file://…")`
-  or `strip_prefix("file://")` by hand. `path_to_uri` renders `C:\a\b` as
-  `file:///C:/a/b` (never a backslash → always valid JSON); `uri_to_path` inverts it
-  to native separators. Verified on the `windows-probe` custom CI.
-- **Confirmed on the real leg 2026-07-26:** daily run `30190084089` on `d1a5840c` —
-  `Test (windows-latest)` ran the full 53 minutes and PASSED, whole run green. The
-  preceding daily (`30146048916`, sha `06fb917c`) failed and predates this fix, so
-  the red→green transition is unambiguous rather than inferred. Note the real leg
-  only runs on push-to-main and the daily schedule; a PR's "Windows (daily)" check
-  merely mirrors the last scheduled run, so it stays red on a PR until a new one
-  lands.
-
-### ~~G4~~ — `parallel { … }` worker stack snapshot (`@P229`) — FULLY CLOSED 2026-05-30
-
-- **Interpreter half VERIFIED CLEAN (2026-05-30, local host):** `81-parallel-outer-vars.loft`
-  exits 0 under `--interpret`; `tests/threading.rs` 47/47 pass incl. the
-  `par_ref_buffer_stack_*` worker-stack-snapshot cells.
-- **Native half VERIFIED CLEAN (2026-05-30, windows-latest CI run 26689698213):**
-  `loft-suite/attic/scripts/80-parallel-block.loft` + `81-parallel-outer-vars.loft`
-  compiled + executed under `--native` on the GitHub `windows-latest` runner,
-  exit 0.  The runner does NOT enforce the WDAC code-integrity policy that
-  blocked the local host, so freshly-built unsigned binaries run normally.
-- **`@P229` G4 is fully closed.**  Both interpreter and native parallel paths
-  are verified on Windows.  Details in PROBLEMS.md `@P229`.
-
-## Previously fixed Windows-only issues (for context)
-
-- **The daily's five Windows failures were two code defects, not five test-gating
-  decisions (fixed 2026-09-10, probed via the windows-probe loop).**  `main` had been red
-  on `Test (windows-latest)` with 5 of 4716 failing, each on both attempts.
-
-  **`pid_alive` answered `None` on Windows**, so the dead-only scratch sweep fell back to
-  the age rule and three tests asserting decidability failed.  Its doc said liveness was
-  "unknowable on a non-unix host", but the test's own cfg structure said otherwise: the
-  pid-1/EPERM cell is already `#[cfg(unix)]` while the other three assertions are left
-  general, so the unix-only part had been separated deliberately and the rest was a
-  cross-platform contract Windows never implemented.  It is implementable with no new
-  dependency — `unsafe extern "system"` on kernel32, as `src/android.rs` already declares
-  its imports.
-
-  ⚠ **`WaitForSingleObject` is the obvious spelling and it is INERT here.**  It compiled,
-  it typechecked against `x86_64-pc-windows-msvc`, and the probe reported WAIT_FAILED
-  (`0xffffffff`) for EVERY openable process, live or dead, because
-  `PROCESS_QUERY_LIMITED_INFORMATION` does not grant SYNCHRONIZE — so every openable pid
-  would have answered `None` and all three tests would still be red.  Use
-  `GetExitCodeProcess`, which needs no extra right.  What the runner reported:
-
-  | pid | `GetExitCodeProcess` | `SYNCHRONIZE`+`Wait` |
-  |---|---|---|
-  | own process, pid 4 (System), a live child | `259` (STILL_ACTIVE) | `0x102` WAIT_TIMEOUT |
-  | a child that exited with 7 | `7` — the handle still opens | `0x0` WAIT_OBJECT_0 |
-  | pid 0, `u32::MAX-1`, an unused 999999 | `OpenProcess`=NULL, err 87 | same |
-
-  Both discriminate; `GetExitCodeProcess` wins on least privilege.  Its STILL_ACTIVE
-  ambiguity (a process exiting WITH code 259 reads alive) is accepted because it errs
-  toward not reclaiming, and the sweep DELETES what it calls dead.  pid 0 needs no special
-  case as it does on unix, where 0 addresses a process GROUP: Windows reports it as no
-  process.
-
-  **`verify_self::manifest_path_escapes` asked `is_absolute()`, which is unix-shaped while
-  the rule is not.**  Its own doc states the hazard platform-neutrally — "`root.join
-  ("/etc/x")` REPLACES the root" — but on Windows `Path::new("/etc/x").is_absolute()` is
-  FALSE, because an absolute path there needs a drive prefix, while `join` still keeps only
-  the prefix: `<drive>:\bundle` joined with `/etc/x` is `<drive>:\etc\x`.  So the one home
-  of the bundle escape rule waved through the very escape it exists to refuse, on the one
-  host where the predicate disagreed with the rule — a real hole, not a test fixture.  Asked
-  as a COMPONENT walk now (`Prefix | RootDir | ParentDir`), which also catches the
-  drive-relative `C:x` and the UNC shapes.  Measured: identical to the old predicate on
-  ZERO of 22 shapes on unix, so the whole effect is on Windows.
-
-  ⚠ **A unix-passing guard for a Windows-only defect is VACUOUS and must say so.**  On unix
-  `is_absolute()` already answered `/etc/loft-evil` correctly, so every portable cell of the
-  new guard passes under the pre-fix predicate; only its four `#[cfg(windows)]` cells carry
-  the change, and the falsification happened on windows-probe rather than in the file.
-
-  **The fifth was `bash` not being bash.**  ⚠ On Windows a bare `bash` resolves to
-  `C:\Windows\System32\bash.exe` — the **WSL launcher** — not Git Bash.  With no
-  distribution installed it prints *"Windows Subsystem for Linux has no installed
-  distributions"* to **stdout**, in UTF-16, and exits 1.  So
-  `doc_hygiene::every_test_binary_matches_a_subject` was never load-dependent, which is what
-  I first concluded and wrote here: the probe passed only because a `run:` probe executes
-  INSIDE Git Bash, where `bash` resolves to Git Bash first, while the test process inherits a
-  different PATH order.  The cure is one resolver: `platform::bash_program()` (for a `Spawn`,
-  `Program::bash()`) answers the bash of Git for Windows, found beside the `git.exe` on the
-  search path or under the program directories; never spawn a bare `bash`.
-
-  Two things made the wrong conclusion cheap to reach and the right one cheap to get.  The
-  guard reported only stderr, which was EMPTY — so its message read `scripts/test_subjects.sh
-  failed: ` and named nothing; **the message was what stopped the diagnosis**, and printing
-  the exit code and BOTH streams produced the WSL banner on the next run.  And the other ~20
-  suites here spawn `sh`, which System32 does not provide, so this was the only site exposed
-  — `sh` is not the cure either, since `test_subjects.sh` needs `BASH_SOURCE` and `[[ ]]` and
-  `/bin/sh` on Linux is dash.
-
-  **A sixth, found by the same probe and NOT in the daily's five: a python default encoding.**
-  `every_guard_says_how_to_score_it_again` went red on seven receipts "not stating WITNESS".
-  `scripts/falsify-review.py` read them with `path.read_text(errors="replace")` — no
-  `encoding=` — and the runner reports `locale.getpreferredencoding(False)` as **cp1252**
-  with `utf8_mode: 0`, so `×72` in a receipt decoded as `Ã—72` and the WITNESS pattern `×\d`
-  never matched.  Exactly the seven receipts carrying `×`.  Cure: read with an explicit
-  `encoding="utf-8"`.
-
-  ⚠ **`LC_ALL=C` does not reproduce this on Linux** — Python's preferred encoding stays
-  UTF-8, so the local falsification came back clean and the hypothesis read as disproven.  It
-  took the runner printing `locale-read == utf8-read ? False` to establish it.  Any
-  `read_text` / `open` without an explicit encoding is a latent Windows-only defect here, and
-  it cannot be falsified from Linux.
-
-  ⚠ **And this one was reachable only because a derived baseline had been regenerated on
-  Linux.**  `tests/falsified_docs.baseline` is a ratchet that only shrinks; regenerating it on
-  a Linux tree took it to zero, which encoded a platform-dependent reading as truth and left
-  Windows with seven entries and no grandfather. A derived baseline is a statement about the
-  tree AND the host that measured it.
-
-- **A `[c]` shim published by rename imported a name nobody published
-  (fixed 2026-08-04, probed via the windows-probe loop).**  A program using a
-  package with a `[c] shim` died with `STATUS_DLL_NOT_FOUND` (`0xC0000135`)
-  before `main`, both streams empty.  The class: **a linker records the name it
-  was GIVEN, not the name you rename to.**  loft builds the shim to
-  `<stem>.<pid>.tmp` and renames it over the final name so the publish is
-  atomic; `--out-implib` writes the import library during that build and records
-  the DLL name from `-o`, so the `.lib` said `.tmp`.  The rename moved the file
-  and left the recorded name behind, and every binary linking that `.lib` copied
-  the temporary in as the thing to ask the loader for.  Read straight off the
-  program's PE import table on the runner: it asked for
-  `lcshim_shim_<key>.8496.tmp` while `lcshim_shim_<key>.dll` sat in the same
-  directory.  **The fix is a staging DIRECTORY with the artifacts already
-  carrying their FINAL names**, then a rename into place: the recorded name
-  follows the BASENAME (a staging path does not leak into it), and the rename
-  still lands in the same directory, so it stays atomic.
-  This is the same class as the macOS install-name bug, which is why
-  `platform.rs` already says *every artifact loft publishes by rename needs
-  this* — but the Windows arm is not an install name at all, so
-  `install_name_args` returning empty off macOS left it open.  macOS keeps its
-  explicit `-install_name` regardless: it bakes in the whole `-o` PATH, so the
-  staging directory would otherwise leak into it.
-  **Two hypotheses died on the way, both cheaply**: the shim imports only
-  `KERNEL32` and the UCRT, so the MinGW runtime (`libgcc_s_seh-1`,
-  `libwinpthread-1`) was never involved and `-static-libgcc` had already done
-  its job; and `-Wl,--soname,<final>` fixes nothing because **PE ignores it** —
-  verified side by side with the staging shape (`.tmp`+rename → imports `.tmp`,
-  exit 127 · `--soname` → imports `.tmp`, exit 127 · built under the final name
-  → imports the real DLL and runs).  The lesson worth keeping: **a missing
-  import names no name**, so guessing is unbounded and reading the import table
-  is the only instrument that converges.
-- **#460 skip missed on Windows — verbatim vs plain path representation
-  (fixed 2026-07-02, probed via the windows-probe loop).**  The class: on
-  Windows `fs::canonicalize` returns an extended-length `\\?\D:\…` verbatim
-  path, and a verbatim path never equals or prefix-matches its plain twin
-  (`VerbatimDisk` vs `Disk` prefix components), for `Path::starts_with` and
-  string prefix checks alike.  `abs_file` deliberately sheds the prefix
-  (@P296), but the `lib_dirs` canonicalization in `src/main.rs` re-introduced
-  it, so every path derived from `lib_dirs` (use-candidates, the package dirs
-  recorded into `pending_native_compile`) was verbatim while the entry path
-  was plain — the #460 entry-package skip compared plain vs verbatim,
-  `starts_with=false`, and the entry package auto-native-compiled after all
-  (`entry_package_is_never_auto_native_compiled` red on `windows-latest`
-  since it landed in #464; earlier same-class instance: P244's malformed
-  verbatim concat in `auto_build_native`).  The rule: **one path
-  representation everywhere — every canonicalized path entering the shared
-  path space goes through `strip_verbatim_disk` (src/main.rs)**.  Probe
-  evidence (runs 28602820918 / 28603951574): before,
-  `pkg_dir=\\?\D:\…\selfpkg starts_with=false`; after,
-  `pkg_dir=D:\…\selfpkg starts_with=true`, no `native-auto/`, both entries
-  clean.
-- **`@P229b` — server cannot bind on Windows (closed 2026-05-29; re-verified
-  on a local host 2026-05-30).** The 10
-  `multiplayer_v{2,3,5}.rs` scenarios marked `#[cfg_attr(target_os = "windows",
-  ignore = "P229b…")]` are all un-ignored.  The v2 probe (PR #228 commit
-  `baa9c3e2`) un-ignored `v2_single_client_completes_game` and CI showed it
-  PASSING on `windows-latest` — the 2026-05-21 "bind-then-drop race"
-  hypothesis was incorrect; @P229b incidentally resolved in some recent
-  Rust toolchain or transitive dep update.  Other 9 dropped in the same
-  cycle.  Linux + macOS still pass; Windows now matches.  WINDOWS_SESSION.md
-  Priority 1 was executed on a real Windows host (rustc 1.96.0 MSVC, 2026-05-30):
-  all 10 P229b tests pass (`multiplayer_v2` 3/3, `multiplayer_v3` 2/2,
-  `multiplayer_v5` 5/5), and no `cfg_attr(windows, ignore)` gate remains in
-  those files.  Note: running several `multiplayer_v*` test binaries
-  concurrently (plus a parallel single-test instance) once made
-  `v2_late_join_independent_games` exceed its 60s client timeout (empty
-  stdout, exit `None`) — a CPU/port-contention artifact, not a bind failure
-  (a real @P229b bind error surfaces via `diagnose_listen_failure`, not a
-  silent client timeout); the test passed on isolated re-run.
-- `@P332` — `install::install_one` return on Windows (fixed 2026-05-26).
-- `@P333` — `/tmp/` hard-coded paths in two lib fixtures → CWD-relative
-  (fixed 2026-05-26).
-- Heap-corruption-style failures: TEST_ENVIRONMENTS.md § Occasional valgrind pass (Windows `STATUS_HEAP_CORRUPTION`
-  caught real out-of-bounds that Linux's allocator slack hid — a case where
-  Windows CI was *more* sensitive and *useful*).
-
-## Closing a gap — the loop
-
-1. Reproduce on the VM with the command in the gap's "VM validation".
-2. Capture the *real* error (CI only shows a post-mortem; the VM gives a shell).
-3. Apply the fix; re-run; confirm green on Windows.
-4. **Remove the skip/ignore** (the gate is the lie — deleting it is the proof).
-5. Move the gap to "Previously fixed"; update PROBLEMS.md / TESTING.md.
-
-## See also
-
-- `.github/workflows/ci.yml` — the 3-OS matrix.
-- [WINDOWS-history.md](WINDOWS-history.md) — the gaps of the rustc writer's `--native`
-  route (G2, G3, the native-execution wall).
-- PROBLEMS.md `@P229` · RELEASE.md (Windows binary intent).
+**Still unprobed / open:**
+- End-to-end flip/reload/rebuild lifecycle test on Windows.
+- Swap rollback grandchild cleanup in `src/engine_host.rs`: rollback currently terminates the handover target with bare `child.kill()`, which can orphan a grandchild placed in its own process group on both Unix and Windows.
 
 ## Falsifier: the emulated Windows host
 
-**`LOFT_POISON_HOST=windows`** (@PLN184 Track W, runtime, BOTH backends, Linux and macOS)
-runs a loft program as if on Windows.  It sits in the same family as `LOFT_POISON`: a run
-mode that changes what the program meets, so that a defect a normal run hides shows up.  It
-is real code in every build, and on Windows it changes nothing.
+**`LOFT_POISON_HOST=windows`** (runtime, both backends, Linux and macOS) runs a loft program's file handling under Windows path and naming rules so platform assumptions fail locally without a Windows machine. On Windows itself the switch is a no-op.
 
-Every path a program sees uses the Windows spelling on drive `L:`, which is the real root:
-`temp_dir()` is `L:/tmp`, and a listing hands back `L:/…`.  Every path a program hands
-loft is read under Windows' rules.  `file_access` (`src/file_access/emulated.rs`) applies
-Microsoft's naming rules over the real file system:
-- a reserved character or a device name is refused;
-- a trailing dot or space is stripped;
-- `name:stream` writes a silent alternate data stream;
-- a name matches an existing entry whatever its case.
+Every path a program observes uses Windows spelling on drive `L:` (`temp_dir()` returns `L:/tmp`, directory listings return `L:/…`), and `file_access` (`src/file_access/emulated.rs`) enforces Windows naming rules over the host filesystem:
+- reserved characters and DOS device names are refused;
+- trailing dots and spaces are stripped;
+- `name:stream` routes to an alternate data stream;
+- entry lookup matches case-insensitively.
 
-**Scope.** Only a program's file handling is covered: what `Stores::resolve_path` resolves,
-and the directories `file_access::given` hands out.  The compiler's own paths stay on the
-host's rules until @PLN184 Track A moves them into `file_access`.  Store persistence is
-exempt; the daily windows-latest run proves it.  `MAX_PATH` is not reproduced, because
-`std` hands a long path to Windows in the verbatim form.
+**Scope:** Covers program file operations resolved through `Stores::resolve_path` and `file_access::given`. Compiler-internal paths use host rules; store persistence is verified by the daily `windows-latest` suite.
 
-**The checks:**
-- the unit tests in `src/file_access/emulated.rs` (one per rule, through
-  `file_access::with_program_host`);
-- the platform guard `tests/scripts/a-program-cannot-tell-which-platform-it-runs-on.loft`
-  run under the switch.
+**Checks:**
+- unit tests in `src/file_access/emulated.rs` (`file_access::with_program_host`);
+- `tests/scripts/a-program-cannot-tell-which-platform-it-runs-on.loft` under `LOFT_POISON_HOST=windows`.
+
+## See also
+
+- [WINDOWS_SESSION.md](WINDOWS_SESSION.md) — interactive Windows session checklist.
+- [WINDOWS-history.md](WINDOWS-history.md) — closed Windows gaps, CI run receipts, and retired rustc-writer notes.
+- `.github/workflows/ci.yml` and `.github/workflows/windows-probe.yml` — scheduled Windows CI and on-demand probe workflow.

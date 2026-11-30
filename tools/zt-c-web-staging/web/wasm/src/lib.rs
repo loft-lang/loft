@@ -213,7 +213,7 @@ pub fn pack_take(_stores: &mut Stores) -> String {
 }
 
 /// `n_byte_at(idx, t) -> integer` — byte at `idx` of `t` (regardless of UTF-8
-/// interpretation); -1 if out of range.  Used to decode binary frames.
+/// interpretation); -1 if out of range.  Decodes binary frames.
 pub fn byte_at(_stores: &mut Stores, idx: i32, t: &str) -> i32 {
     let bytes = t.as_bytes();
     if idx < 0 || (idx as usize) >= bytes.len() {

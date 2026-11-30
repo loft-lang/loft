@@ -339,7 +339,7 @@ fn link_target_owns(f: ir::Function, v: integer) -> boolean {
   }
 }
 
-// src/data.rs fn slot_self_step (@PLN219) — the field a whole write through slot parameter `v`
+// src/data.rs fn slot_self_step — the field a whole write through slot parameter `v`
 // MOVES from: `X` for the value `OpRefFromChildRec(X)` with `X = OpGetField(v, pos, kt)`, a
 // child of the node the parameter names (`slot = slot.right`); null for any other value.
 fn slot_self_step(b: ir::Bundle, value: ir::Node, v: integer) -> ir::Node? {
@@ -858,7 +858,7 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
 // unless an entry witness (:2730) guards it.
 // A keyed local whose null init minted nothing and that is only ever bound to a null or a borrow
 // never holds a store of its own, so a reassignment displaces nothing (src/bind_lowering.rs
-// `re_bind`'s `keyed_view`, @PLN220).
+// `re_bind`'s `keyed_view`).
 pub fn owned_ref(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   s1 = s1_substituted(b, v, value);
   keyed_view = owns_keyed_store(tp(f, v)) && !keyed_null_mints(f, v) && only_null_or_borrowed(b, ops, d, v);
@@ -1010,7 +1010,7 @@ fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 }
 
 // src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
-// @P290 bracket can protect, and do they cover every one?  `defs` is the calling function's
+// store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
 // `own::function_defs`.
 fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };

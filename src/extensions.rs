@@ -105,15 +105,10 @@ mod c_lib_naming_tests {
         }
     }
 
-    /// A library file that EXISTS but cannot be mapped answers false.
-    ///
-    /// This is what makes the host-spelling fallback reachable at all. The
-    /// candidate loop used to accept a path on `exists()` alone, so on macOS a
-    /// `liblc_types.so` left behind by a Linux build — the fixture's `.so` is
-    /// git-ignored, but any dev tree that ran `make` on Linux has one — would
-    /// be taken as loaded and the `.dylib` beside it never tried. The symptom
-    /// then names the missing SYMBOL, pointing at the binding rather than at
-    /// the library that never opened.
+    /// A library file that EXISTS on disk yet cannot be mapped by `dlopen` (for
+    /// example, a Linux `.so` sitting beside a macOS `.dylib` in a shared worktree)
+    /// returns `false` so the candidate loop continues to the host's own spelling
+    /// rather than reporting the unmapped file as loaded.
     #[test]
     fn a_file_that_cannot_be_mapped_is_not_reported_as_loaded() {
         let dir = std::env::temp_dir().join(format!("loft_cload_{}", std::process::id()));
@@ -142,8 +137,8 @@ enum ArgT {
     Text,
     Ref, // DbRef — struct reference (rec/pos point to the struct)
     Vec, // DbRef — vector reference (indirect: dereference rec/pos to get data record)
-    /// @PLN199 C1 — a function value: the interpreter's 20-byte slot (`d_nr` as `i64`, then
-    /// the closure `DbRef`), carried in one `LibArg` as `scalar` + `dbref`.
+    /// Function value: the interpreter's 20-byte slot (`d_nr` as `i64`, then the
+    /// closure `DbRef`), carried in one `LibArg` as `scalar` + `dbref`.
     FnRef,
 }
 
@@ -187,7 +182,7 @@ struct NativeSig {
     /// `Definition::native_answer_tp` — what a heap answer pinned to an argument's store is
     /// copied out with (loft#2227).
     answer_tp: u16,
-    /// `@PLN226` — the component the bridge belongs to, whose context it takes first.
+    /// Component the bridge belongs to, whose context it takes first.
     cx: Option<crate::c_libs::CxFns>,
     /// Per heap-typed parameter, in order: the type an argument in another store is copied
     /// into the call's store with (a vector's element type, a record's own; `u16::MAX` when
@@ -199,8 +194,8 @@ struct NativeSig {
 #[cfg(feature = "native-extensions")]
 type NativeSlot = (FnPtr, std::sync::Arc<NativeSig>);
 
-/// `@PLN226` — the natives ONE program wired, by its library index (`State::library`): what
-/// its dispatchers read, one index per call — no lock, no per-thread copy.  Kept in the
+/// Natives ONE program wired, by its library index (`State::library`): what its
+/// dispatchers read, one index per call — no lock, no per-thread copy.  Kept in the
 /// program's `Stores` (`Stores::wired`) and shared read-only with its `par` workers; a library
 /// index is a number in one program's table, so another program's wiring never reaches it.
 #[derive(Default, Clone)]
@@ -275,20 +270,20 @@ struct SharedSig {
     text_workbuf: Option<usize>,
     /// The `pops` index of the hidden `ref_return` destination (the retbuf the
     /// caller pre-allocates and forwards).  Used by the `LOFT_TRACE_SHARED_RET`
-    /// attribution instrument to check the retbuf-vs-return orphan (@PLN118 arc F).
+    /// attribution instrument to check for a retbuf-vs-return orphan.
     hidden_dest: Option<usize>,
     ret: Option<ArgT>,
     /// The function the bridge is for: what `LOFT_HOSTED_VERIFY` runs interpreted beside it.
     d_nr: u32,
-    /// @PLN199 — a returned tuple of scalars: its leaves, in element order, one `ret[i]` each
+    /// Returned tuple of scalars: its leaves, in element order, one `ret[i]` each
     /// (`ret` is then `None`).  Empty for any other return.
     ret_leaves: Vec<ArgT>,
 }
 
-/// @PLN11 Arc N — the **shared-store** bridge's slot
-/// (a hosted unit's `loft_shared_<name>`, `c::hosted`): library index → (bridge fn ptr,
-/// signature).  Written by `wire_shared_native_fns`, read by `shared_store_dispatch`.
-/// Apart from [`NativeSlot`] because the ABI differs (a `*mut Stores` + `LibArg` bridge, not
+/// **Shared-store** bridge's slot (a hosted unit's `loft_shared_<name>`,
+/// `c::hosted`): library index → (bridge fn ptr, signature).  Written by
+/// `wire_shared_native_fns`, read by `shared_store_dispatch`.  Kept apart from
+/// [`NativeSlot`] because the ABI differs (a `*mut Stores` + `LibArg` bridge, not
 /// the `LoftStore`/raw-ptr marshalling).
 #[cfg(feature = "native-extensions")]
 type SharedSlot = (FnPtr, std::sync::Arc<SharedSig>);
@@ -314,17 +309,13 @@ fn compute_sig(
             _ => u16::MAX,
         };
         // Marshal classification is layout-based, and `Optional(τ)` shares τ's
-        // sentinel layout (@PLN25) — classify the peeled type, here and for the
-        // return below.  Without the peel, a `#native` fn declaring `integer?`
-        // silently classified as unmarshallable and was never wired (the call
-        // then hit the stale-cdylib panic stub).
+        // sentinel layout — classify the peeled base type here and for the return
+        // below so nullable parameters (`integer?`, etc.) wire identically.
         let t = match attr.typedef.base() {
-            // @P370: a plain loft `integer` is 64-bit (8-byte slot) — it must
-            // marshal as I64.  Only an EXPLICIT narrow integer (`u8/i8/u16/i16/
-            // i32`, which carry `forced_size`) or a `Character` (4-byte
-            // codepoint) is ≤4 bytes → I32.  Auto-converting `integer` to i32
-            // truncated i64 values (e.g. an `i64::MIN` null sentinel → 0) and
-            // diverged from `--native` (which uses the lib's real i64 ABI).
+            // Plain loft `integer` is 64-bit (8-byte slot) → I64.  Only an
+            // explicit narrow integer (`u8/i8/u16/i16/i32`, which carry
+            // `forced_size`) or `Character` (4-byte codepoint) is ≤4 bytes → I32,
+            // preserving 64-bit values and `i64::MIN` null sentinels across the ABI.
             Type::Integer(s) if s.forced_size.is_none() => ArgT::I64,
             Type::Integer(_) | Type::Character => ArgT::I32,
             Type::Float => ArgT::F64,
@@ -349,8 +340,8 @@ fn compute_sig(
     }
     let ret = match def.returned.base() {
         Type::Void | Type::Null => None,
-        // @P370: plain loft `integer` is 64-bit → I64; only explicit narrow
-        // ints (`forced_size`) and `Character` are ≤4 bytes → I32.
+        // Plain loft `integer` is 64-bit → I64; only explicit narrow ints
+        // (`forced_size`) and `Character` are ≤4 bytes → I32.
         Type::Integer(s) if s.forced_size.is_none() => Some(ArgT::I64),
         Type::Integer(_) | Type::Character => Some(ArgT::I32),
         Type::Float => Some(ArgT::F64),
@@ -382,10 +373,10 @@ fn compute_sig(
 #[cfg(feature = "native-extensions")]
 fn marshal_arg_t(t: &crate::data::Type) -> Option<ArgT> {
     use crate::data::Type;
-    // `Optional(τ)` rides τ's sentinel layout (@PLN25) — marshal as the base type.
+    // `Optional(τ)` shares τ's sentinel layout — marshal as the base type.
     Some(match t.base() {
-        // @P370: plain loft `integer` is 64-bit → I64; only explicit narrow
-        // ints (`forced_size`) and `Character` are ≤4 bytes → I32.
+        // Plain loft `integer` is 64-bit → I64; only explicit narrow ints
+        // (`forced_size`) and `Character` are ≤4 bytes → I32.
         Type::Integer(s) if s.forced_size.is_none() => ArgT::I64,
         Type::Integer(_) | Type::Character => ArgT::I32,
         Type::Float => ArgT::F64,
@@ -401,11 +392,11 @@ fn marshal_arg_t(t: &crate::data::Type) -> Option<ArgT> {
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _) => ArgT::Ref,
         Type::Vector(_, _) => ArgT::Vec,
-        // @PLN199 A4 — a `&T` argument is the `DbRef` of the slot it names.
+        // A `&T` argument is the `DbRef` of the slot it names.
         Type::RefVar(_) => ArgT::Ref,
-        // @PLN199 D1 — a generator crosses as its handle in the host's coroutine table.
+        // A generator crosses as its handle in the host's coroutine table.
         Type::Iterator(_, _) => ArgT::Ref,
-        // @PLN199 C1 — a function value.
+        // A function value.
         Type::Function(..) => ArgT::FnRef,
         _ => return None,
     })
@@ -438,7 +429,7 @@ fn compute_shared_sig(data: &crate::data::Data, d_nr: u32) -> Option<SharedSig> 
     for attr in &def.attributes {
         match classify_bridge_attr(attr, ret_text)? {
             BridgeAttrKind::Marshal => {
-                // @PLN199 A3 — a tuple argument is its elements, contiguous on the stack in
+                // A tuple argument is its elements, contiguous on the stack in
                 // element order: one pop per leaf, which the reverse pop below reads in place.
                 for leaf in tuple_leaves(&attr.typedef) {
                     pops.push(marshal_arg_t(leaf)?);
@@ -543,8 +534,8 @@ pub fn wire_native_fns_for(
                 continue;
             }
             let sym = &def.native;
-            // @PLN11 Arc N: shared-store bridges are wired by
-            // `wire_shared_native_fns` (a different ABI) — skip them here.
+            // Shared-store bridges are wired by `wire_shared_native_fns` (a
+            // different ABI) — skip them here.
             if sym.starts_with("loft_shared_") {
                 continue;
             }
@@ -558,12 +549,10 @@ pub fn wire_native_fns_for(
         }
         drop(reg_guard);
 
-        // Resolve via dlsym (no locks held).  The guard is now keyed on the
-        // *resolving library's* own `uses_v1` flag (returned by `try_dlsym`), not
-        // a global "registry non-empty" proxy — so a zero-registration cdylib
-        // loaded after one that used the protocol no longer false-positives, while
-        // issue #119 (a v1 library's unregistered-but-dlsym-found symbol) still
-        // panics.
+        // Resolve via dlsym (no locks held).  The guard is keyed on the
+        // *resolving library's* own `uses_v1` flag (returned by `try_dlsym`) so a
+        // zero-registration cdylib loaded alongside a v1 library resolves cleanly,
+        // while a v1 library's unregistered-yet-exported symbol panics (#119).
         for sym in to_resolve {
             if let Some((ptr, lib_uses_v1)) = try_dlsym(&sym) {
                 // The resolving library used loft_register_v1 but didn't register
@@ -611,15 +600,13 @@ pub fn wire_native_fns_for(
         }
         let sym = &def.native;
 
-        // @PLN11 Arc N: shared-store bridges use a different dispatcher — skip.
+        // Shared-store bridges use a different dispatcher — skip.
         if sym.starts_with("loft_shared_") {
             continue;
         }
-        // @PLN119 arc A: a process-placed library's symbol is served by a worker
-        // over the placement wire, not by a cdylib in this process. It has
-        // already been wired by `lib_placement::dispatch::install`, so looking
-        // for it here would find nothing and report a missing cdylib that was
-        // never supposed to exist.
+        // A process-placed library's symbol is served by a worker over the
+        // placement wire rather than a cdylib in this process, and is already
+        // wired by `lib_placement::dispatch::install`.
         if sym.starts_with("loft_placed_") {
             continue;
         }
@@ -639,9 +626,9 @@ pub fn wire_native_fns_for(
             if data.wasm_bridge_routes.contains_key(sym) || dest_served(state, data, d_nr) {
                 continue;
             }
-            // Neither the registry nor `try_dlsym` (phase 1) found it: the owning
-            // library's cdylib is missing / stale / failed to rebuild.  The panic
-            // stub stays in place; record the symbol so load-time reporting names it.
+            // Neither the registry nor `try_dlsym` found it: the owning library's
+            // cdylib is missing, stale, or failed to rebuild.  The panic stub
+            // stays in place; record the symbol so load-time reporting names it.
             unresolved.push(sym.clone());
             continue;
         }
@@ -818,8 +805,8 @@ fn report_unresolved_natives(data: &crate::data::Data, unresolved: &[String]) {
             .unwrap_or_else(|| "<unknown library>".to_string());
         by_crate.entry(krate).or_default().push(sym.as_str());
     }
-    // A package whose natives are a component loft ships (@PLN205) has nothing to rebuild:
-    // say what is missing instead.
+    // A package whose natives are a built-in component loft ships has nothing to
+    // rebuild: say what is missing instead.
     let unbuildable = |krate: &str| -> Option<String> {
         let (_, pkg_dir) = data
             .native_packages
@@ -1058,11 +1045,10 @@ mod impl_symbol_tests {
     }
 }
 
-/// @PLN199 C0 — every library cdylib receives the host's table before any of its bridges can
-/// be called.  Idempotent: the cdylib keeps the first table it is handed.
-/// @PLN199 G0b-2 — and the numbers this program gives the types and functions its code names,
-/// by key.  A library that names one this program lacks refuses, and leaves the search: its
-/// functions are not wired (the probe before marking said so, and left them interpreted).
+/// Hand every library cdylib the host's callback table and this program's type and
+/// function numbers (by key) before any of its bridges can be called.  Idempotent
+/// for the host table; a library naming a type or function this program lacks
+/// refuses and leaves its functions unwired (kept interpreted).
 #[cfg(feature = "native-extensions")]
 fn init_library_cdylibs(state: &crate::state::State, data: &crate::data::Data) {
     type InitFn =
@@ -1088,13 +1074,12 @@ fn init_library_cdylibs(state: &crate::state::State, data: &crate::data::Data) {
     }
 }
 
-/// @PLN11 Arc N — wire the **shared-store** bridge dispatchers.  For every
-/// `#native "loft_shared_…"` definition (the marker for an auto-generated
-/// shared-store bridge), resolve the bridge symbol from the loaded cdylibs via
-/// dlsym, record `(bridge_ptr, signature)` in `SHARED_SIGS`, and replace the stub
-/// `OpStaticCall` target with `shared_store_dispatch`.  Call this *after*
-/// `load_all` (and, if also using legacy `#native`, after `wire_native_fns` —
-/// they handle disjoint symbol sets, `wire_native_fns` skips `loft_shared_…`).
+/// Wire the **shared-store** bridge dispatchers.  For every `#native
+/// "loft_shared_…"` definition (an auto-generated shared-store bridge), resolve
+/// the bridge symbol from the loaded cdylibs via dlsym, record `(bridge_ptr,
+/// signature)` in `SHARED_SIGS`, and replace the stub `OpStaticCall` target with
+/// `shared_store_dispatch`.  Call after `load_all` (disjoint from
+/// `wire_native_fns`, which skips `loft_shared_…`).
 #[cfg(feature = "native-extensions")]
 pub fn wire_shared_native_fns(state: &mut crate::state::State, data: &crate::data::Data) {
     init_library_cdylibs(state, data);
@@ -1184,20 +1169,20 @@ pub fn wire_shared_native_fns(state: &mut crate::state::State, data: &crate::dat
 #[cfg(not(feature = "native-extensions"))]
 pub fn wire_shared_native_fns(_state: &mut crate::state::State, _data: &crate::data::Data) {}
 
-/// @PLN11 Arc N — the shared-store bridge dispatcher.  Invoked via `OpStaticCall`
-/// for a function whose `#native` symbol is an auto-generated `loft_shared_…`
-/// bridge.  Reads the call's args off the interpreter stack into `LibArg` slots
-/// (scalars by value; `vector`/`reference` as the **raw** stack `DbRef`, no
-/// deref — the `--native` body expects the same indirect form), passes the
-/// caller's `*mut Stores` directly (zero-marshalling shared store), calls the
-/// bridge, and writes the return back onto the stack.
+/// Shared-store bridge dispatcher.  Invoked via `OpStaticCall` for a function
+/// whose `#native` symbol is an auto-generated `loft_shared_…` bridge.  Reads
+/// the call's args off the interpreter stack into `LibArg` slots (scalars by
+/// value; `vector`/`reference` as the **raw** stack `DbRef`, no deref — the
+/// `--native` body expects the same indirect form), passes the caller's `*mut
+/// Stores` directly (zero-marshalling shared store), calls the bridge, and
+/// writes the return back onto the stack.
 #[cfg(feature = "native-extensions")]
 fn shared_store_dispatch(stores: &mut crate::database::Stores, stack: &mut crate::keys::DbRef) {
     shared_store_dispatch_raw(stores, stack);
 }
 
-/// The raw entry of `call` when it is a shared-bridge dispatcher.  `State::invoke_native`
-/// asks, to enter it with the interpreter reachable for an upcall (@PLN199 C2).
+/// Raw entry of `call` when it is a shared-bridge dispatcher: `State::invoke_native`
+/// enters through it so the interpreter stays reachable for upcalls.
 pub type SharedRaw = fn(*mut crate::database::Stores, &mut crate::keys::DbRef);
 
 #[cfg(feature = "native-extensions")]
@@ -1250,7 +1235,7 @@ fn shared_store_dispatch_dest_raw(
 }
 
 /// [`shared_store_dispatch`] through a raw store pointer, the entry `State::invoke_native`
-/// takes (@PLN199 C2).  No `&mut Stores` stays alive across the bridge call: the bridge may
+/// takes.  No `&mut Stores` stays alive across the bridge call: the bridge may
 /// call back into the interpreter, which reaches the same `Stores` through its `State`.  The
 /// pops reborrow before the call and the pushes after it.
 #[cfg(feature = "native-extensions")]
@@ -1265,11 +1250,9 @@ fn shared_store_dispatch_raw(
 
     crate::state::SHARED_DISPATCH_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let lib_idx = stores.lib_idx;
-    // loft#715 — mark that a bridge call is on the stack.  A fault raised from
-    // here is a BRIDGE fault, and it used to read exactly like a program fault:
-    // `Cannot add to none-structure '<type>'` names a type, never the library
-    // that supplied the index, and the abort takes the whole process with it.
-    // One `Cell` write per call, cleared on the way out.
+    // loft#715 — mark that a bridge call is on the stack (`lib_idx + 1`), cleared
+    // on exit, so any fault raised inside the bridge attributes to the calling
+    // library rather than reporting as an unattributed user-program fault.
     let outer_bridge = std::mem::replace(&mut stores.in_bridge, lib_idx.wrapping_add(1));
     let Some((FnPtr(bridge_ptr), sig)) = wired(stores)
         .shared
@@ -1282,9 +1265,8 @@ fn shared_store_dispatch_raw(
 
     // Pop ONE stack slot per attribute (the call site pushes every attribute,
     // including hidden dests and the text work buffer) — in reverse (stack is
-    // LIFO), each into its declaration-order slot.  On the stack for any signature
-    // of up to `INLINE_ARGS` attributes: two `Vec`s per call were a third of a bare
-    // crossing's cost (@PLN199 perf).
+    // LIFO), each into its declaration-order slot.  Kept inline on the stack up to
+    // `INLINE_ARGS` attributes to avoid per-call heap allocations.
     let n_pops = sig.pops.len();
     let mut popped_inline = [LibArg::ZERO; INLINE_ARGS];
     let mut popped_spill: Vec<LibArg> = Vec::new();
@@ -1363,12 +1345,12 @@ fn shared_store_dispatch_raw(
         &args_spill
     };
 
-    // @PLN10 — dest-mode detection: the interpreter caller routes a text-returning
-    // auto-native call through `gen_cdylib_text_dest_call`, which set a per-call
-    // `bridge_text_dest` before this dispatch.  The bridge consumes it (writes the
+    // Dest-mode detection: the interpreter caller routes a text-returning
+    // auto-native call through `gen_cdylib_text_dest_call`, which sets a per-call
+    // `bridge_text_dest` ahead of dispatch.  The bridge consumes it (writing the
     // result into that caller-owned record) and signals dest-mode by leaving `ret`
-    // text null — so we must push NOTHING here, matching the codegen's dest-mode
-    // stack accounting.  Captured before the call because the bridge `take()`s it.
+    // text null — so nothing is pushed here, matching dest-mode stack accounting.
+    // Captured ahead of the call because the bridge `take()`s it.
     let text_dest_mode = stores.bridge_text_dest.is_some();
     // #303 — expression-context text return: no external dest was stashed, so
     // reuse the call's own work buffer (a caller-cleared CreateStack cell whose
@@ -1409,13 +1391,13 @@ fn shared_store_dispatch_raw(
     } else {
         None
     };
-    // `@PLN206 P4d` — `LOFT_HOSTED_VERIFY`: the compiled call and the interpreted one, compared.
+    // `LOFT_HOSTED_VERIFY`: compare the compiled call against the interpreted one.
     let host = if crate::state::hosted_verify_enabled() {
         unsafe { (*stores_ptr).host_state.cast::<crate::state::State>() }
     } else {
         std::ptr::null_mut()
     };
-    // `@PLN206 P4` — the table a hosted unit reads (`TableView`), as it stands at the call.
+    // Table a hosted unit reads (`TableView`), as it stands at the call.
     unsafe {
         (*stores_ptr).hosted_view = crate::host_abi::TableView::of(&mut *stores_ptr);
     }
@@ -1427,16 +1409,16 @@ fn shared_store_dispatch_raw(
     let ret = unsafe { *ret_ptr };
     // Reborrowed after the call: the bridge may have called back into the interpreter.
     let stores: &mut crate::database::Stores = unsafe { &mut *stores_raw };
-    // `@PLN206 P7` — the routine handed itself over to the interpreter (`State::accept_handover`):
-    // it answers nothing, and the static call continues as the interpreter's frame.
+    // If the routine handed itself over to the interpreter (`State::accept_handover`),
+    // it answers nothing and the static call continues as the interpreter's frame.
     let state = unsafe { (*stores_raw).host_state.cast::<crate::state::State>() };
     if !state.is_null() && unsafe { (*state).pending_handover.is_some() } {
         unsafe { (*stores_raw).in_bridge = outer_bridge };
         return;
     }
-    // `@PLN206` coverage — a hosted C unit answers a text as its bytes (`loft_la_set_text`) and
-    // leaves the destination to the dispatcher, which writes them into it here, before the unit
-    // runs again.
+    // A hosted C unit answers a text as its bytes (`loft_la_set_text`) and leaves
+    // the destination to the dispatcher, which writes them into it here before the
+    // unit runs again.
     // The destination is this call's own, read before the call: a nested call made while it ran
     // (an interpreted body, the verify's twin) sets and takes the shared field for itself.
     if let Some(dest) = text_dest_of_call
@@ -1467,15 +1449,13 @@ fn shared_store_dispatch_raw(
             .push_str(text);
     }
 
-    // @PLN118 arc F — non-perturbing attribution of the shared-return orphan.
+    // Non-perturbing attribution of a shared-return orphan (`LOFT_TRACE_SHARED_RET`).
     // For a struct/vector return the caller pre-allocates a retbuf and forwards
     // it as `popped[hidden_dest]`; the bridge writes into it and returns it.  If
-    // the callee IGNORES the retbuf and returns a fresh store (e.g. a struct
+    // the callee ignores the retbuf and returns a fresh store (e.g. a struct
     // literal that allocates a fresh record), the returned ref differs from the
     // forwarded retbuf and the retbuf is orphaned — one leaked store per call.
-    // Gated.
-    // Asked once: a `getenv` per bridge call was 1.5 % of an interpreted script whose
-    // compiled standard library calls cross here 350,000 times.
+    // Cached in a `OnceLock` so bridge calls pay no `getenv` overhead.
     static TRACE_SHARED_RET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *TRACE_SHARED_RET.get_or_init(|| std::env::var_os("LOFT_TRACE_SHARED_RET").is_some())
         && let Some(hd) = sig.hidden_dest
@@ -1516,7 +1496,7 @@ fn shared_store_dispatch_raw(
         Some(ArgT::Bool) => stores.put(stack, ret.scalar != 0),
         Some(ArgT::Ref | ArgT::Vec) => stores.put::<DbRef>(stack, ret.dbref),
         Some(ArgT::FnRef) => stores.put(stack, write_fn_ref(ret.scalar, ret.dbref)),
-        // @PLN10 — dest-passing: in dest-mode the bridge wrote the result into the
+        // Dest-passing: in dest-mode the bridge wrote the result into the
         // caller-owned `bridge_text_dest` record and left `ret` text null; the value
         // lives in its destination, so push NOTHING (matches the dest-mode codegen).
         Some(ArgT::Text) if text_dest_mode => {}
@@ -1695,7 +1675,7 @@ fn call_bridge(
     ls.ctx._opaque = (ls.ctx._opaque as usize | (stores_ptr as usize) << 16) as *mut ();
 
     let mut ret = LoftValue::VOID;
-    // `@PLN226` — a component's bridge takes this `Stores`' context of that component first.
+    // A component's bridge takes this `Stores`' context of that component first.
     if let Some(c) = cx {
         let ccx = stores
             .hosted_cx
@@ -1739,7 +1719,7 @@ fn dispatch_via_bridge(
     use loft_ffi::{LoftRef as FfiRef, LoftStr as FfiStr, LoftTag, LoftValue};
 
     // Pop the raw arguments (in reverse — LIFO — then restore order), then set the
-    // heap-typed ones up as ONE bridge call (`Stores::bridge_args`, @PLN174 F5): the store
+    // heap-typed ones up as ONE bridge call (`Stores::bridge_args`): the store
     // the bridge is handed is the first argument's, a foreign vector is copied into it,
     // and a vector or record answer with nothing to pin takes a store minted for it.
     #[derive(Clone, Copy)]
@@ -1792,7 +1772,7 @@ fn dispatch_via_bridge(
                 len: s.str().len(),
             }),
             (ArgT::Vec, Raw::Heap(_)) => {
-                // Same indirect-vector deref as the legacy marshal.
+                // Indirect-vector deref: read the vector header record from `r`.
                 let r = handed.next().copied().unwrap_or(crate::keys::DbRef::NULL);
                 let rec = if r.rec == 0 || r.pos == 0 {
                     0
@@ -1873,12 +1853,10 @@ fn bridge_push_str(
 
 /// Materialise a foreign `LoftStr` text return into the interpreter.
 ///
-/// @PLN10 N2b — when `stores.bridge_text_dest` is set (by `n_set_bridge_dest`,
-/// emitted immediately before this cdylib call by `gen_cdylib_text_dest_call`),
-/// write the bytes into that caller-owned work-buffer record and push NOTHING —
-/// the record IS the result (read by the chokepoint's `Var(w)`), so the
-/// never-cleared `stores.scratch` is bypassed.  Otherwise fall back to the legacy
-/// scratch-backed `Str` (the value-position case the chokepoint hasn't wrapped).
+/// When `stores.bridge_text_dest` is set (by `n_set_bridge_dest`, emitted
+/// ahead of the cdylib call by `gen_cdylib_text_dest_call`), writes the bytes
+/// into that caller-owned work-buffer record and pushes NOTHING — the record IS
+/// the result (read by the caller's `Var(w)`).
 #[cfg(feature = "native-extensions")]
 fn bridge_text_result(
     stores: &mut crate::database::Stores,
@@ -1901,12 +1879,9 @@ fn bridge_text_result(
         }
         return;
     }
-    // @PLN10 D/G2 — no dest set ⇒ this cdylib text call was NOT routed through
-    // `n_set_bridge_dest` (an uncovered value position).  Dest-passing covers
-    // every position in the corpus (whole-suite `=panic` == 0), so this is dead;
-    // degrade gracefully to an empty `Str` rather than re-introduce
-    // `stores.scratch` (the field is being retired), and flag the coverage gap
-    // loudly in dev builds.
+    // No `bridge_text_dest` set: every cdylib text call is expected to route
+    // through `n_set_bridge_dest`.  Assert in debug builds and return an empty
+    // `Str` in release builds if an unrouted value position is ever reached.
     debug_assert!(
         false,
         "cdylib text return reached the bridge without a dest (uncovered value \
@@ -1970,7 +1945,7 @@ fn bridge_ref_handle(
         rec: 0,
         pos: 0,
     };
-    // @PLN174 F5 — a foreign answer already has its handle (the slot `foreign_vector`
+    // A foreign answer already has its handle (the slot `foreign_vector`
     // claimed), and its store is locked, so no header is claimed here.
     if crate::store::Store::is_foreign_rec(r.rec)
         && let Some((rec, pos)) = stores.store(&base).foreign_handle()
@@ -2032,7 +2007,7 @@ fn claim_log_note(stores: &mut crate::database::Stores, store_nr: u16, old: Opti
     }
 }
 
-/// `@PLN226` — the `Stores` a bridge call's handle carries above its store number
+/// `Stores` a bridge call's handle carries above its store number
 /// (`call_bridge`), as the C host carries its context (`loft_ffi_handle`).  Bit 16 is
 /// [`CTX_RETURN_STORE`]: the pointer's lowest bit, zero in an aligned `Stores`.
 #[cfg(feature = "native-extensions")]
@@ -2089,9 +2064,9 @@ unsafe extern "C" fn ffi_reload(ctx: LoftStoreCtx, out_ptr: *mut *mut u8, out_si
     }));
 }
 
-/// C-ABI callback: adopt a cdylib's byte block as a read-only `vector<u8>` (@PLN174 F5,
-/// [`adopt_foreign_block`]).  The null ref if the adoption panics: the block stays the
-/// cdylib's, which then copies it.
+/// C-ABI callback: adopt a cdylib's byte block as a read-only `vector<u8>`
+/// ([`adopt_foreign_block`]).  Returns the null ref if adoption panics so the
+/// block stays the cdylib's, which then copies it.
 #[cfg(feature = "native-extensions")]
 unsafe extern "C" fn ffi_foreign(
     ctx: LoftStoreCtx,
@@ -2149,13 +2124,10 @@ fn make_loft_store(stores: &crate::database::Stores, store_nr: u16, minted: bool
 /// Public API for generated native code that needs to call a cdylib
 /// function with a `LoftStore` handle.
 ///
-/// @PLAN12 phase 3.5a (2026-05-24) — added so the `--native` codegen
-/// can drive store-allocating cdylib calls (e.g. `n_rand_indices`,
-/// `n_load_png`).  The interpreter's `dispatch_via_bridge` does the same
-/// thing inline (`make_loft_store`, the `Stores` in the handle); this module
-/// exposes the same machinery as a `pub` API constructing
-/// `loft_ffi::LoftStore` directly (the interpreter still uses the local
-/// `#[repr(C)]` `LoftStore` mirror for its internal dispatch).
+/// Drives store-allocating cdylib calls (e.g. `n_rand_indices`, `n_load_png`)
+/// from `--native` codegen.  Exposes `loft_ffi::LoftStore` construction as a
+/// `pub` API matching the interpreter's internal `dispatch_via_bridge` handle
+/// setup (`make_loft_store`, carrying `Stores` in the handle).
 ///
 /// Usage from generated code:
 /// ```ignore
@@ -2167,24 +2139,23 @@ fn make_loft_store(stores: &crate::database::Stores, store_nr: u16, minted: bool
 ///
 /// Not gated on `native-extensions`, though it sits among the loader's private
 /// helpers: that feature buys `dlopen`, and nothing here opens anything — it
-/// builds a `LoftStore` over a store loft already owns.  The generated code that
-/// calls it links the native crate STATICALLY on `wasm32-wasip2`, where `dlopen`
-/// does not exist, so gating it on the loader made `--native-wasm` refuse every
-/// program using a `[native] crate` package (loft#967).
+/// builds a `LoftStore` over a store loft already owns.  Generated code on
+/// `wasm32-wasip2` links `[native] crate` packages statically without `dlopen`
+/// (loft#967).
 #[allow(dead_code)] // Consumed by generated native code (separate compilation unit),
 // not by the loft binary itself.  Clippy can't see those callers.
 pub mod native_call {
     use crate::database::Stores;
 
-    /// `@PLN226` — a 32-bit target's program stores for its handles ([`handle_word`]): such a
-    /// target runs one program per instance, whose stores [`enter`] publishes in one atomic
+    /// Program stores for 32-bit target handles ([`handle_word`]): a 32-bit target
+    /// runs one program per instance, whose stores [`enter`] publishes in one atomic
     /// word (`@FR-C-Publish`).
     #[cfg(not(target_pointer_width = "64"))]
     static PROGRAM_STORES: std::sync::atomic::AtomicPtr<Stores> =
         std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
-    /// `@PLN226` — the handle word for store `ctx` of `stores`.  On a 64-bit target the
-    /// `Stores` pointer rides above the store number (bit 16 is `CTX_RETURN_STORE`, the
+    /// Handle word for store `ctx` of `stores`.  On a 64-bit target the `Stores`
+    /// pointer rides above the store number (bit 16 is `CTX_RETURN_STORE`, the
     /// pointer's lowest bit, zero in an aligned `Stores`), as the interpreter's bridge calls
     /// carry theirs (`ffi_handle_stores`); a 32-bit target has no room there
     /// ([`PROGRAM_STORES`]).
@@ -2257,8 +2228,8 @@ pub mod native_call {
         }));
     }
 
-    /// The foreign-vector callback for generated code (@PLN174 F5): the same body as
-    /// the interpreter's `ffi_foreign`, over the `Stores` its handle names.
+    /// Foreign-vector callback for generated code: the same body as the
+    /// interpreter's `ffi_foreign`, over the `Stores` its handle names.
     unsafe extern "C" fn ffi_foreign_pub(
         ctx: loft_ffi::LoftStoreCtx,
         ptr: *mut u8,
@@ -2296,8 +2267,8 @@ pub mod native_call {
     }
 
     /// [`build_store`] for the store the generated call MINTED for the bridge's vector
-    /// return (@PLN174 F5): the context word carries [`super::CTX_RETURN_STORE`], so a
-    /// foreign answer is adopted into that store rather than into a second one.
+    /// return: the context word carries [`super::CTX_RETURN_STORE`], so a foreign
+    /// answer is adopted into that store rather than into a second one.
     #[must_use]
     pub fn build_store_for_return(stores: &mut Stores, store_nr: u16) -> loft_ffi::LoftStore {
         build_store_ctx(
@@ -2307,7 +2278,7 @@ pub mod native_call {
         )
     }
 
-    /// @PLN174 F5 — ONE generated cdylib call's heap-typed arguments (`Stores::bridge_args`,
+    /// ONE generated cdylib call's heap-typed arguments (`Stores::bridge_args`,
     /// the same set-up the interpreter's dispatcher does): begun before the call with the
     /// arguments in declaration order, asked for what to hand the bridge and for the store
     /// handle, and ended by its drop — after the answer is computed, since a local drops
@@ -2455,8 +2426,8 @@ pub mod native_call {
     }
 }
 
-// @PLN21 Phase 3 — the dlopen-failure classifier turns raw linker errors into
-// actionable guidance.  Pure string-in/string-out, so unit-testable.
+// `dlopen`-failure classifier tests: turns raw linker errors into actionable
+// guidance (pure string-in/string-out).
 #[cfg(all(test, feature = "native-extensions"))]
 mod dlopen_diag_tests {
     use crate::c_libs::dlopen_diagnostic;

@@ -31,7 +31,7 @@ pub enum Level {
 
 /// Whether applying a [`Fix`] needs a human to affirm something the compiler cannot know.
 ///
-/// @PLN131 — the tiers gate **who may affirm the condition**, not whether a fix is
+/// Tiers gate **who may affirm the condition**, not whether a fix is
 /// clickable. A conditional fix is still one click for a veteran: *"`src` is used again at
 /// line 12 — if you do not need that, this becomes a move"* is something they judge
 /// instantly about their own code, and clicking asserts it. What is forbidden is applying
@@ -51,7 +51,7 @@ pub enum FixKind {
 
 /// A rewrite the compiler can PLACE: replace `len` bytes at `line`:`col` with `text`.
 ///
-/// @PLN131 steps 3–4 — an edit without a span is not applicable, only readable. The
+/// An edit without a span is not applicable, only readable. The
 /// diagnostic's own position cannot stand in for one: by detection time the lexer has often
 /// drifted past the statement terminator (the same drift `diagnostic_at!` exists for), so a
 /// cast reported at column 33 ends at column 31. A site that cannot state where its rewrite
@@ -69,7 +69,7 @@ pub struct Edit {
     pub text: String,
 }
 
-/// What to write instead — the deliverable half of a diagnostic (@PLN131).
+/// What to write instead — the deliverable half of a diagnostic.
 ///
 /// A diagnostic says what is wrong; this says what to write instead; the linked feature
 /// says why. Three homes, no repetition — a fix that re-explains the problem is duplication
@@ -111,11 +111,10 @@ pub struct DiagEntry {
     pub line: u32,
     pub col: u32,
     /// Stable identity of the diagnostic — a kebab-case kind slug, e.g.
-    /// `text-parse-may-fail`.  @PLN102 arc-E E1: the diagnostic's `code`
+    /// `text-parse-may-fail`.  The diagnostic's `code`
     /// (not its `message` prose) is the contractual, frozen-at-1.0 handle —
     /// prose stays freely improvable; a tool keys on the code.  `None` for
-    /// sites not yet assigned a code (their prose is still the only handle
-    /// until one is — assignment is additive, never a breaking change).
+    /// sites without an assigned code (assignment is additive, never a breaking change).
     pub code: Option<&'static str>,
     /// A machine-readable REPLACEMENT for the offending token when the
     /// diagnostic already knows one (a "did you mean 'X'?" — the same `X` a tool
@@ -123,7 +122,7 @@ pub struct DiagEntry {
     /// its structured form, so `codeAction` doesn't parse the message.  Set via
     /// [`Diagnostics::suggest_last`] right after the diagnostic is emitted.
     pub suggestion: Option<String>,
-    /// @PLN131 — what to write instead. Ranked most-teaching first: between "build the
+    /// Suggested rewrites ("what to write instead"), ranked most-teaching first: between "build the
     /// value in place" and "drop the later use", the first introduces an idiom reusable
     /// everywhere and the second is a local deletion, so rank on what a fix opens up rather
     /// than on how short it is. Empty when the compiler knows of no sound rewrite — which
@@ -131,24 +130,11 @@ pub struct DiagEntry {
     /// false. Shown by `--explain`; the LSP renders the same rows as code actions.
     pub fixes: Vec<Fix>,
 }
-/// A decoded string as `&'static str`, allocated once per DISTINCT value.
+/// Intern a decoded string as `&'static str`, allocating once per distinct value.
 ///
 /// `code`, `concept` and `concept_ref` are `&'static str` because every producing site is a
-/// literal; a value read back from the startup cache has to become static somehow. The
-/// obvious `Box::leak` is what this replaces, and it was wrong in two ways that the same
-/// change fixes.
-///
-/// **It leaked per ENTRY, not per code.** `startup_cache` decodes one entry per cached
-/// diagnostic in a loop, and the codes are a small frozen set that entries SHARE — so a warm
-/// load of 200 diagnostics leaked 200 strings, most of them duplicates of each other. The
-/// comment justifying it said "a warm load decodes each at most once per process", which is
-/// true of each ENTRY and was being read as true of each CODE.
-///
-/// **And the memory was unreachable**, so LeakSanitizer was right to report it: the nightly
-/// ASan leak gate went red on both OSes (2026-08-28 and -29) with 10–40 bytes from
-/// `decode_from_cache`. Interning keeps the pointer in a table that outlives the process, so
-/// the allocation is REACHABLE and the gate is quiet without a suppression — which is the
-/// honest difference between "intentional" and "invisible to the tool".
+/// literal; a value read back from `startup_cache` is interned here so entries that share a
+/// code share one allocation, and the pointer remains reachable in `POOL` for LeakSanitizer.
 fn intern(s: String) -> &'static str {
     static POOL: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
         std::sync::OnceLock::new();
@@ -330,9 +316,8 @@ impl DiagEntry {
     /// Format as a single-line string: `Level: message at file:line:col`
     #[must_use]
     pub fn to_string_compact(&self) -> String {
-        // @PLN102 arc-E E1 — `[code]` after the level names the precise,
-        // frozen-identity diagnostic (rustc's `error[E0308]` shape); absent
-        // when the site has no code yet.
+        // `[code]` after the level names the frozen-identity diagnostic
+        // (rustc's `error[E0308]` shape); absent when the site has no code.
         let tag = self.code.map_or(String::new(), |c| format!("[{c}]"));
         if self.file.is_empty() {
             format!("{:?}{tag}: {}", self.level, self.message)
@@ -348,13 +333,10 @@ impl DiagEntry {
 /// The level a [`to_string_compact`](DiagEntry::to_string_compact) line reports — tolerating
 /// the `[code]` tag, which is the whole reason this exists.
 ///
-/// Seven places classified diagnostics by writing `line.starts_with("Advice:")` themselves,
-/// and a coded diagnostic renders `Advice[superseded-call]:` — matching none of them. The
-/// effect was not a mislabel but a REVERSAL: each of those sites treats "not a warning" as
-/// "an error", so giving a diagnostic its stable identity turned it into a build failure in
-/// the test runner, the wrap harness and both fuzz oracles at once. @PLN131 asks for that
-/// identity 35 more times, so the classifier lives next to the renderer that produces the
-/// string, where the two cannot drift.
+/// Classifying compact lines with bare `starts_with("Advice:")` misses coded headers like
+/// `Advice[superseded-call]:` and misclassifies non-error diagnostics as rejections in the
+/// test runner, wrap harness, and fuzz oracles. Keeping the parser beside
+/// `to_string_compact` prevents format drift.
 #[must_use]
 pub fn compact_level(line: &str) -> Option<Level> {
     for (name, level) in [
@@ -583,7 +565,7 @@ impl Diagnostics {
     }
 
     /// Like [`add_at`], but carries a stable `code` (kebab-case kind slug).
-    /// @PLN102 arc-E E1 — the code is the frozen identity; prose is free.
+    /// The code is the frozen identity; prose is freely improvable.
     pub fn add_at_coded(
         &mut self,
         level: Level,
@@ -642,7 +624,7 @@ impl Diagnostics {
         }
     }
 
-    /// @PLN131 — attach "what to write instead" to the most-recently-added diagnostic.
+    /// Attach "what to write instead" to the most-recently-added diagnostic.
     ///
     /// A `Conditional` fix carrying no condition is dropped rather than shown: the
     /// condition is the thing a clicking author affirms, so one that cannot state it is
@@ -687,7 +669,7 @@ impl Diagnostics {
     }
 
     /// Where the entries stand, for [`Self::rewind`].  A construct read once to learn its
-    /// types and then parsed again (@PLN165 D4's literal) reports on the second read; the
+    /// types and then parsed again reports on the second read; the
     /// first read's entries are rewound so nothing is said twice.
     #[must_use]
     pub fn mark(&self) -> (usize, Level) {
@@ -710,7 +692,7 @@ impl Diagnostics {
 
     /// Give the fix at `(entry, fix_at)` the edit its emit site could not yet spell.
     ///
-    /// A no-op when the index no longer names that fix — a diagnostic dropped between the
+    /// A no-op when the index does not name a live fix — a diagnostic dropped between the
     /// notice and the edit costs the edit, never a wrong one written at a stale span.
     pub fn set_fix_edit(&mut self, entry: usize, fix_at: usize, edit: Edit) {
         if let Some(f) = self
@@ -816,7 +798,7 @@ pub fn audit_site(loc: &'static std::panic::Location<'static>) {
 
 #[macro_export]
 macro_rules! diagnostic {
-    // @PLN102 arc-E E1 — coded form: `diagnostic!(lexer, Level::Error, code =
+    // Coded form: `diagnostic!(lexer, Level::Error, code =
     // "kebab-slug", "prose {x}")`.  The code is the frozen identity; prose is
     // freely improvable.  This arm must precede the uncoded one (tried in order).
     ($lexer:expr, $level:expr, code = $code:expr, $($arg:tt)+) => (
@@ -882,23 +864,17 @@ pub fn suggest_similar<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str
         .min_by_key(|c| levenshtein(name, c))
 }
 
-/// Plan-07 phase 5: suggestion with a short-name guard.
+/// Suggestion lookup with a short-name guard.
 /// Names of 1–3 chars never suggest — too short to typo-match without
 /// noise (generic placeholders `T` / `K` / `V`, coin-flip pairs like
 /// `id` / `ok`).  4+ chars get the full Levenshtein-2 ceiling so common
 /// single-char typos AND transpositions (`naem`→`name`, `Bleu`→`Blue`,
-/// `reuslt`→`result`) are caught — the same distance the uncapped
-/// variable-suggestion path uses.  Empty `name` never suggests.
+/// `reuslt`→`result`) are caught — matching the uncapped
+/// variable-suggestion path (`suggest_similar`).  Empty `name` never suggests.
 ///
 /// Distance bounds by name length:
 /// - 1–3 chars → 0 (no suggestion).
 /// - 4+ chars → 2 (single-char typo or transposition).
-///
-/// The earlier `min(2, name_chars / 4)` cap only reached distance 2 at
-/// 8+ chars, so it silently dropped every 4–7-char transposition — the
-/// single most common real typo.  `parser/objects.rs::known_var_or_type`
-/// had already worked around this by using the uncapped `suggest_similar`
-/// for variables; this brings the field / type / function sites in line.
 #[must_use]
 pub fn suggest_similar_capped<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
     if name.chars().count() <= 3 {
@@ -978,16 +954,11 @@ mod cache_roundtrip_tests {
             .expect("a line this encoder wrote must decode");
         assert_same(&back, &original);
     }
-    /// Decoding the same code twice hands back the SAME allocation, which is what makes the
-    /// bound real rather than asserted.
+    /// Decoding the same code twice hands back the SAME allocation, keeping cached diagnostic
+    /// codes deduplicated and reachable in `POOL` under LeakSanitizer.
     ///
-    /// `startup_cache` decodes one entry per cached diagnostic, and entries SHARE codes — so
-    /// before interning, a warm load allocated a fresh copy per entry and dropped the pointer
-    /// on the floor. The nightly ASan leak gate is what noticed (red on both OSes,
-    /// 2026-08-28/29, 10–40 bytes from `decode_from_cache`).
-    ///
-    /// Asserts POINTER identity, not string equality: equality would pass just as well on the
-    /// leaking version and measure nothing.
+    /// Asserts POINTER identity, not string equality: string equality would pass even if each
+    /// decode allocated a fresh copy.
     #[test]
     fn a_repeated_code_is_interned_not_reallocated() {
         let encoded = |c: &'static str| {

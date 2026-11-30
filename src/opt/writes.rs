@@ -667,18 +667,14 @@ pub(crate) fn writes_store(
     )
 }
 
-/// @PLN157 § V-ad — `OpDatabase`/`OpDatabaseNP` into a hidden null-discharge buffer
-/// (`__ref_p2_N`, the record `e = tbl[i]?` mints an ABSENT element into): the allocation
-/// takes a store of its own from a null slot, or clears the buffer's OWN store — a store
-/// only the site's `__ncc_N` temp reaches, and the site rebinds that temp on every run, so
-/// no loop-invariant path names anything in it and no header or base can go stale, whatever
-/// the record holds; a scalar hoist can be reached only through the buffer's own type, which
-/// the caller reads as written whole.  Answers that type.  (Until 2026-09-22 an all-scalar
-/// record was required — the `Chunk { …, hexes: vector<Hex> }` a game's chunk lookup
-/// discharges kept its loop on no header at all; a growth of the buffer's vector field from
-/// the body is a push through a non-pure path, which the gate declines on its own.)  Only
-/// the pass-2 discharge buffers qualify: a `__ref_N` work-ref may be a return buffer, and a
-/// return buffer may be a record the caller offered.
+/// `OpDatabase`/`OpDatabaseNP` into a hidden null-discharge buffer (`__ref_p2_N`, the
+/// record `e = tbl[i]?` mints an absent element into): the allocation claims a fresh store
+/// from a null slot or clears the buffer's own store — reached only via the site's
+/// `__ncc_N` temp, which rebinds on every iteration, so no loop-invariant path names
+/// anything in it and no header or base can go stale regardless of field types (body growth
+/// of a vector field on the buffer is declined independently as a non-pure push).  Answers
+/// the buffer's record type.  Only pass-2 discharge buffers (`__ref_p2_N`) qualify, since a
+/// `__ref_N` work-ref may be a caller-supplied return buffer.
 /// Enforces `@FR-R-InPlace` (the hidden-buffer allowance).
 pub(crate) fn null_buffer_alloc(
     name: &str,

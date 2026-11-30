@@ -3,6 +3,12 @@
 
 The timeline behind [INTERFACES.md](INTERFACES.md): the implementation steps I1–I10 as they were planned and built.
 
+## Verification milestones
+
+- **P136 (2026-07-05):** Fixed the use-after-free in a bounded `for`-loop over a struct vector and re-enabled `test_bounded_for_loop_struct` in `loft-suite/attic/scripts/86-interfaces.loft` across both backends (poison-clean).
+- **Companion associated types (`@PLN125`, `@FR-G-Companion`):** Added `type R` / `type R: Bound` declarations inside `interface` bodies (`Self.R`).
+- **Default `fn` method bodies (`@PLN235`, `@FR-G-Default`):** Added `{ … }` default bodies on `fn` interface members (`loft#2701`–`#2704`) and verified crossing cases with place returns (`-> &T`), polymorphic enums, closures, and late-declared types (`@PLN231` `W0b`).
+
 ## Implementation steps
 
 Each step is independently compilable and testable. Steps I1–I6 are the core;
