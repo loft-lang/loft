@@ -571,6 +571,7 @@ impl Parser {
         // the `&` links registered so far (a whole-value write to one refills the shared
         // store), and the complexity charged so far (one charge per construct and parse).
         self.amp_vector_locals.clear();
+        self.amp_vector_link_partners.clear();
         self.complexity.clear();
         self.cc_deepest.clear();
         // Pass 2's progress, which a parse after it repeats from the start: the referenced

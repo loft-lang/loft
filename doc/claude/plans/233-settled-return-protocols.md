@@ -192,11 +192,16 @@ defects: `text_link_kinds` (every first bind read as a second of the other kind,
 `complexity` (charged twice).  Each is now cleared in `reparse_main` with the other per-parse
 tables; each is written on pass 2 only, so the clear changes nothing before pass 2.  So are
 pass 2's progress tables (`referenced_assigned`, `demote_declined`, `positionless_loops`,
-`field_read_counts`) and pass 2's scope records (`bound_in_block`, pass 1's lookahead entries
-kept).  After them, end states differ in 3 programs and no diagnostic is added: `heal`
-(F-Order structs-below: pass 2 abandons a first construction of `Unit { hp: 99, ..u }` and
-builds it again, leaving an unused `__ref_p2_1`), an `R-Push` cell, and 2702 (pass 3 mints a
-`__ref_1` pass 2 does not).  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
+`field_read_counts`), pass 2's scope records (`bound_in_block`, pass 1's lookahead entries
+kept) and the `&` link partners (`amp_vector_link_partners`).  Corpus after them: pass 3 adds no
+diagnostic and changes no protocol, and end states differ in 2 programs, neither in code:
+
+- `heal` (F-Order structs-below): pass 2 abandons a first construction of `Unit { hp: 99, ..u }`
+  and builds it again, leaving an unused `__ref_p2_1` behind.  Open: the retry reads what pass 1
+  could not type.
+- 2702: the protection of a plain parameter handed to a `&` callee declared below is the same
+  ops on both passes; pass 2 adds it after the body as the late-callee witness `__prb_x`, pass 3
+  during the body as `__ref_1`, because by then the callee is known.  Not a defect.  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
 create again what pass 2 created once (`instantiate_template` returns an existing instance before
 its bound check), so it is no pass-2 defect.
 
