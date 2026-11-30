@@ -1,0 +1,2 @@
+// EXPECT: a, b, c
+fn main() { s = ""; for w in ["a", "b", "c"] { s += w; if !w#last { s += ", "; } } println(s); }

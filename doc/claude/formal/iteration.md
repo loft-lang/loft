@@ -135,6 +135,15 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         so (I-Keep): `p: iterator<T[#break]>` declares it, and
                                         then each of them may.  A type with `operator next`
                                         cannot say it in a parameter.
+  (I-Last)     x#last                   in the body of the loop binding x, true when x is the
+                                        loop's last element: the loop's end test with its
+                                        position stepped once more, computed where it is read —
+                                        a loop that never reads it pays nothing.  Answered for a
+                                        vector (a field's, a slice, reversed), a literal, a range
+                                        (`..`, `..=`, reversed) and a text (the next character's
+                                        byte offset at the text's end).  Refused where the end is
+                                        known only by taking the next element: a filtered loop
+                                        (`for x in v if c`), a keyed collection, a cursor.
   (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
                                         `#count`, `#break`.  `#count` is KEPT by the cursor:
                                         `it#count` is the items taken from it by any holder since

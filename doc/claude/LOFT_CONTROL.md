@@ -91,6 +91,7 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#next`     | For **text** loops only: byte offset immediately **after** the current character.    |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
+| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range or a text.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop, a keyed collection and a cursor, which learn their end only by taking the next element. |
 | `v#remove`   | Remove the current element — in a filtered loop or a plain one (see below).          |
 
 **Collection type support matrix:**

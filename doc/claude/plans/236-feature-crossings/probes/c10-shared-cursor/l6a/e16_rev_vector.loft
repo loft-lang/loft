@@ -1,0 +1,2 @@
+// EXPECT: c b a!
+fn main() { s = ""; for x in rev(["a", "b", "c"]) { s += x; if x#last { s += "!"; } else { s += " "; } } println(s); }

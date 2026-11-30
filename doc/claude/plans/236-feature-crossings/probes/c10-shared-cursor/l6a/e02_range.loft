@@ -1,0 +1,2 @@
+// EXPECT: 2 3 4!
+fn main() { s = ""; for i in 2..5 { s += "{i}"; if i#last { s += "!"; } else { s += " "; } } println(s); }

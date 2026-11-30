@@ -1,0 +1,2 @@
+// EXPECT: a1 a2! | b1 b2! !
+fn main() { s = ""; for x in ["a", "b"] { for i in 1..3 { s += " {x}{i}"; if i#last { s += "!"; } } if x#last { s += " !"; } else { s += " |"; } } println(s.trim()); }

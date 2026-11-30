@@ -1,0 +1,2 @@
+// EXPECT: 0a 1b 2c!
+fn main() { s = ""; for x in ["a", "b", "c"] { s += " {x#count}{x}"; if x#last { s += "!"; } } println(s.trim()); }

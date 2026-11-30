@@ -1,0 +1,3 @@
+// EXPECT: 1 2!
+struct H { v: vector<integer> }
+fn main() { h = H { v: [1, 2] }; s = ""; for x in h.v { s += "{x}"; if x#last { s += "!"; } else { s += " "; } } println(s); }

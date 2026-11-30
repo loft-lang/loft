@@ -1,0 +1,2 @@
+// EXPECT: |
+fn main() { s = ""; for c in "" { if c#last { s += "!"; } } println("{s}|"); }

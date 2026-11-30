@@ -409,8 +409,15 @@ each failing on 5e6c8404b0:
 - Found and fixed: `g#count` on a generator outside a loop was an internal compiler error.
 - Differs from the design text: `#last` in a cursor's TYPE is refused until a cursor can look
   ahead (L3) — a generator cannot tell whether another item follows without taking it.
-- Open: L6a, `x#last` on loops with a known end; L3 peek and with it a cursor's `#last`; L4
-  `x as iterator<T>`, which gives a struct cursor and every other source a count and `#break`.
+- L6a built — `(I-Last)`: `x#last` is the loop's end test with its position stepped once more,
+  read where it is asked, so a loop that never asks pays nothing.  A vector (a field's, a slice,
+  reversed, of records), a literal, a range (`..`, `..=`, reversed) and a text (the next
+  character's byte offset at its size).  Probes `probes/c10-shared-cursor/l6a/` (23 cells);
+  suite `iteration/I-Last/` (2), each failing on 5e6c8404b0.  Refused, saying why: a filtered
+  loop, a keyed collection (its walk takes the next element to find its end) and a cursor.
+- Open: `#last` on a keyed collection (a peek at the B-tree's next key); L3 peek and with it a
+  cursor's `#last`; L4 `x as iterator<T>`, which gives a struct cursor and every other source
+  a count and `#break`.
 
 ## What it touches
 

@@ -1261,6 +1261,9 @@ pub struct Parser {
     /// callee declared later has no number on pass 1.  `between_passes` closes them: a
     /// function handing `c` to one that breaks it breaks it too (`close_cursor_breaks`).
     cursor_param_edges: Vec<(u32, String, String, usize)>,
+    /// `@FR-I-Last` — for each loop whose body is being parsed, innermost last: its element
+    /// variable and what `x#last` reads (`Err` holds why the loop cannot answer it).
+    loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -2386,6 +2389,7 @@ impl Parser {
             whole_enum_range: false,
             break_checks: Vec::new(),
             cursor_param_edges: Vec::new(),
+            loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,

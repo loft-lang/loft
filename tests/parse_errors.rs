@@ -6080,11 +6080,11 @@ fn a_refused_cast_names_the_whole_target_type() {
 
 /// An unknown loop attribute is named as written — the variable and the attribute — and the
 /// list offers only attributes that exist: it once named the variable as the attribute
-/// (`'#x'`) and offered a `#last` no loop has.
+/// (`'#x'`), and `#last` is one of them (`@FR-I-Last`).
 #[test]
 fn an_unknown_loop_attribute_is_named_as_written() {
-    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#last; s += \"{l}\"; } }")
-        .error("Unknown loop attribute 'x#last'; use #index, #count, #first, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of

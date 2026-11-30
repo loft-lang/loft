@@ -212,6 +212,9 @@ call.  A handler that reads ahead can now stop the walk (`--` ends option parsin
 items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
 `pub` function, a lambda or a function value end the caller's loop.
 
+**`x#last` in a loop**: true on the last element of a vector, a slice, a literal, a range or a
+text — `for w in words { s += w; if !w#last { s += ", "; } }`.
+
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
 Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
 and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are

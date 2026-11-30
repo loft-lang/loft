@@ -1,0 +1,2 @@
+// EXPECT: aé€!
+fn main() { s = ""; for c in "aé€" { s += "{c}"; if c#last { s += "!"; } } println(s); }

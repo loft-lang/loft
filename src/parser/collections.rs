@@ -2784,6 +2784,26 @@ use #count instead"
                     *code = Value::Int(0);
                 }
             }
+        } else if self.lexer.has_keyword("last") {
+            // `@FR-I-Last` — the loop's end test with its position stepped once more,
+            // computed where it is read.
+            *t = Type::Boolean;
+            match self.loop_lasts.iter().rev().find(|(v, _)| *v == index_var) {
+                Some((_, Ok(last))) => *code = last.clone(),
+                found => {
+                    if !self.first_pass {
+                        let why = found.map_or("it is not the element of a loop", |(_, w)| {
+                            w.as_ref().err().copied().unwrap_or("")
+                        });
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#last` asks whether another element follows, and {why}"
+                        );
+                    }
+                    *code = Value::Boolean(false);
+                }
+            }
         } else if self.lexer.has_keyword("count") {
             self.iter_op_count_or_first(code, name, t, false, index_var);
         } else if self.lexer.has_keyword("first") {
@@ -3011,7 +3031,7 @@ use #count instead"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #remove, or \
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #remove, or \
                  #break"
             );
             *t = Type::Unknown(0);
@@ -5060,6 +5080,14 @@ use #count instead"
             } else {
                 None
             };
+            let last = self.loop_last_expr(
+                &iter_next,
+                &in_type,
+                text_fetch_coll.as_ref(),
+                &id,
+                &if_step,
+            );
+            self.loop_lasts.push((for_var, last));
             let for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
             let in_loop = self.in_loop;
@@ -5070,6 +5098,7 @@ use #count instead"
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
             self.parse_block("for", &mut block, &Type::Void);
+            self.loop_lasts.pop();
             self.forget_facts(facts);
             if id == "_"
                 && let Some(prev) = outer_discard
@@ -8981,6 +9010,114 @@ pub(crate) fn slice_counter_is_index(create_iter: &mut Value, iter_var: u16, pre
         && counter != iter_var
     {
         rename_var(create_iter, counter, iter_var);
+    }
+}
+
+impl Parser {
+    /// `@FR-I-Last` — what `x#last` reads in the loop stepped by `next`: the loop's end test
+    /// with its position stepped once more, or for a text, the next character's offset at the
+    /// text's end.  A source that learns its end only by taking the next element answers why
+    /// it cannot.
+    fn loop_last_expr(
+        &mut self,
+        next: &Value,
+        in_type: &Type,
+        text: Option<&Value>,
+        id: &str,
+        if_step: &Value,
+    ) -> Result<Value, &'static str> {
+        if *if_step != Value::Null {
+            return Err("a filtered loop knows its last match only by testing the rest");
+        }
+        if matches!(in_type, Type::Text(_)) {
+            let next_var = self.vars.var(&format!("{id}#next"));
+            return match text {
+                Some(t) if next_var != u16::MAX => {
+                    // `c#next` is a BYTE offset: the end is the text's size, not its length.
+                    let len = self.cl("OpSizeText", &[t.clone()]);
+                    Ok(self.cl("OpLeInt", &[len, Value::Var(next_var)]))
+                }
+                _ => Err("this text walk keeps no position"),
+            };
+        }
+        let mut found: Option<(u16, Value, Value)> = None;
+        next.any_node(&mut |n| {
+            // A range walk (`Iter range`) and a literal's (`Iter literal`): the position is
+            // stepped, then the end test leaves the loop.
+            let counter = |bl: &crate::data::Block| match bl.operators.last().map(Value::unspan) {
+                Some(Value::Var(c)) => Some(*c),
+                _ => bl.operators.iter().find_map(|op| match op.unspan() {
+                    Value::Set(c, _) => Some(*c),
+                    _ => None,
+                }),
+            };
+            if let Value::Block(bl) = n
+                && (bl.name == "Iter range" || bl.name == "Iter literal")
+                && let Some(c) = counter(bl)
+                && let c = &c
+            {
+                let step = bl.operators.iter().find_map(|op| match op.unspan() {
+                    Value::Set(v, s) if v == c => Some((**s).clone()),
+                    _ => None,
+                });
+                let end = bl.operators.iter().find_map(|op| match op.unspan() {
+                    Value::If(cond, then, _) if matches!(then.unspan(), Value::Break(_)) => {
+                        Some((**cond).clone())
+                    }
+                    _ => None,
+                });
+                if let (Some(step), Some(end)) = (step, end) {
+                    found = Some((*c, step, end));
+                }
+                return true;
+            }
+            false
+        });
+        if let Some((counter, step, mut end)) = found {
+            replace_var_in_ir(&mut end, counter, &step);
+            return Ok(end);
+        }
+        // A vector walk steps its position and reads the element there, ending when the read
+        // finds none: the next position is outside the vector.
+        let get = [
+            self.data.def_nr("OpGetVectorNullable"),
+            self.data.def_nr("OpVectorRefNullable"),
+        ];
+        let mut walk: Option<(Value, Value)> = None;
+        next.any_node(&mut |n| {
+            if let Value::Block(bl) = n
+                && bl.name == "iter next"
+                && let Some(Value::Set(c, step)) = bl.operators.first().map(Value::unspan)
+            {
+                let mut vec = None;
+                bl.operators[1].any_node(&mut |m| {
+                    if let Value::Call(d, args) = m
+                        && get.contains(d)
+                        && let Some(Value::Var(i)) = args.get(2).map(Value::unspan)
+                        && i == c
+                    {
+                        vec = args.first().cloned();
+                        return true;
+                    }
+                    false
+                });
+                if let Some(v) = vec {
+                    walk = Some(((**step).clone(), v));
+                }
+                return true;
+            }
+            false
+        });
+        if let Some((step, vec)) = walk {
+            let below = self.cl("OpLtInt", &[step.clone(), Value::Int(0)]);
+            let len = self.cl("OpLengthVector", &[vec]);
+            let past = self.cl("OpLeInt", &[len, step]);
+            return Ok(crate::data::v_if(below, Value::Boolean(true), past));
+        }
+        if matches!(in_type.base(), Type::Iterator(..)) {
+            return Err("a cursor cannot tell whether another item follows without taking it");
+        }
+        Err("this walk learns its end only by taking the next element")
     }
 }
 

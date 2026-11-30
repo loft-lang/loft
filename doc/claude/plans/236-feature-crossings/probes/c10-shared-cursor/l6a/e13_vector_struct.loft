@@ -1,0 +1,3 @@
+// EXPECT: p q!
+struct P { n: text }
+fn main() { v = [P { n: "p" }, P { n: "q" }]; s = ""; for e in v { s += e.n; if e#last { s += "!"; } else { s += " "; } } println(s); }
