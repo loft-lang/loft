@@ -115,9 +115,12 @@ reads through `loft_vec_get`, and a store resolve per field write.
   `decode_op` hold a frame in a local, and `decode_op` decodes two local frames (`do_map`,
   `do_arr`) where the model names one frame per root: the clause would need the frame
   switched per call and a proof that each local outlives every span into it — a
-  memory-model extension for one bench whose loop reads only `.next`.  The row moves when
-  the bench decodes the way a program does: a function that takes the frame and reads the
-  decoded value, as `pluginabi`'s roots do.
+  memory-model extension for one bench whose loop reads only `.next`.  The bench now
+  decodes the way a program does (loft-lang/loft-libs-core#68): `read_map(frame)` and
+  `sum_ints(frame)` take the frame and read the decoded value, as `pluginabi`'s roots do,
+  and the twin makes the same reads.  Both are roots under the structure clause as it
+  stands; the row measures 2.72× (it read 2.69× in the old shape): the decoder's own
+  per-call cost, not a refusal.
 - **The instrument gap:** `root_frame`'s `None` should log a reason.
 
 ## `17_consumer_moros_dryopea/slope_path_with_undo` — `(R-RecPtr)`'s `bound null`
@@ -379,4 +382,6 @@ and the command that re-reads it; an item leaves this list when it is explained 
 | `(R-PureReuse)` fires in no bench program: the phase table says the IR pass applies it | `make rewrite-census` at `acb92d7397` (`rewrite applied by other phases`); the decline census at `9b4bfd893d` already listed it among the rules that fire nowhere | `make rewrite-census`; `LOFT_REWRITE_CENSUS` on the program that last fired it |
 | the rewrite census judges 38 of 61 programs as "not judged": their library checkouts moved since the baseline | `make rewrite-census` | `bench/portal/checkout_libs.sh`, then the census, before any `--bless` |
 | `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
+| two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
+| `cbor/decode`'s C SHIP lane is slower than its checked lane: 2.72× against 2.30× (the ship lane drops checks, so it should never be slower) | `bench/stats.py --routine cbor/decode` on the bench of loft-libs-core#68 | the same, then `make c-profile ARGS="cbor --routine decode --lane cship"` against `--lane c` |
 | `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
