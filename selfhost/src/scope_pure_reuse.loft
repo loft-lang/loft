@@ -1557,8 +1557,9 @@ fn deep_without_deps(t: ir::TypeT) -> ir::TypeT {
 }
 
 // port: pure_reuse.rs fn reuse_in_block — one rewrite in the statements `ops` of function `f`;
-// answers whether it rewrote.
-fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
+// answers whether it rewrote.  Reads `b.data.definitions[f]!.variables` by index so `make_variant`
+// growing `b.data.definitions` cannot leave a stale view into an old buffer.
+fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
   fresh: vector<integer> = [];
   fresh_known = false;
   for i in 0..len(ops) {
@@ -1571,10 +1572,10 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: R
         continue;
       }
       if !fresh_known {
-        fresh = fresh_locals(b, ops, vars);
+        fresh = fresh_locals(b, ops, b.data.definitions[f]!.variables);
         fresh_known = true;
       }
-      ap = apart(key, vars);
+      ap = apart(key, b.data.definitions[f]!.variables);
       later: vector<integer> = [];
       any_always = si.alw;
       j = i + 1;
@@ -1626,7 +1627,7 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: R
       if !ok {
         continue;
       }
-      rewrite(b, ops, i, later, key, vars, r, variants);
+      rewrite(b, ops, i, later, key, b.data.definitions[f]!.variables, r, variants);
       done += [key];
       return true;
     }
@@ -1698,7 +1699,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     done: vector<Key> = [];
     why: vector<text> = [];
     changed = false;
-    while reuse_in_block(b, ops, b.data.definitions[f]!.variables, r, variants, done, why) {
+    while reuse_in_block(b, ops, f, r, variants, done, why) {
       changed = true;
     }
     if len(why) > 0 {

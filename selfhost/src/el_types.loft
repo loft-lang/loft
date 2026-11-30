@@ -613,6 +613,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         sub = match inner! {
           TyReference { n } => n,
+          TyUnknown { n } => if e.first_pass && n > 0 { n } else {
+            el::refuse(e, "a keyed collection of this element: {name}");
+            return null;
+          },
           _ => {
             el::refuse(e, "a keyed collection of this element: {name}");
             return null;
@@ -646,6 +650,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         sub = match inner! {
           TyReference { n } => n,
+          TyUnknown { n } => if e.first_pass && n > 0 { n } else {
+            el::refuse(e, "a keyed collection of this element: {name}");
+            return null;
+          },
           _ => {
             el::refuse(e, "a keyed collection of this element: {name}");
             return null;

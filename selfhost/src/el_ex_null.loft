@@ -3164,6 +3164,15 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
             fbuf = vector_buffer(e, vars);
             frow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if fbuf >= 0 && frow >= 0 {
+              fba = attr_nr(el::def(e, e.context), "__retbuf");
+              if fba < 0 {
+                fba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, fbuf));
+              }
+              if fba >= 0 {
+                fret = el::def(e, e.context).returned[0] ?? result;
+                fdel = el_types::with_deps(el_types::without_deps(el_types::base(fret)), [fba]);
+                e.b.data.definitions[e.context].returned = [if fret is TyOptional { ir::TyOptional { inner: fdel } } else { fdel }];
+              }
               fb = ir::NdVar { n: fbuf };
               return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [fb]), el_ir::cl(e, "OpAppendVector", [fb, v.code, ir::NdInt { n: frow }]), ir::NdReturn { inner: fb }] }, ir::TyNever);
             }

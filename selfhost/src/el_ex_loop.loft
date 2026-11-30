@@ -1037,19 +1037,21 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ir::TyReference { n: el_d, dep: [] }, nm, el::pos_at(e, ptok + 1), true);
   }
-  mat = el_vars::create_unique(vars, "__par_mat", ir::TyVector { inner: elem, dep: [] });
+  mat = el_vars::add_variable(vars, "_par_mat_l{loop_nr}", ir::TyVector { inner: elem, dep: [] });
   el_vars::set_defined(vars, mat);
   mx = ex(ir::NdNull, ir::TyVector { inner: elem, dep: [] });
+  vdep = mat;
   if !e.first_pass {
     r = el_ex_base::vector_rows(e, ir::TyReference { n: el_d, dep: [] }, 0, true);
     if r == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r!.main_def, dep: [] });
+    vdep = db;
     el_vars::set_var_type(vars, mat, ir::TyVector { inner: elem, dep: [db] });
-    idx = el_vars::create_unique(vars, "__par_mat_idx", el_ex_base::count_type(e));
+    idx = el_vars::add_variable(vars, "_par_mat_index_l{loop_nr}", el_ex_base::count_type(e));
     el_vars::set_defined(vars, idx);
-    me = el_vars::create_unique(vars, "__par_mat_e", elem);
+    me = el_vars::add_variable(vars, "_par_mat_e_l{loop_nr}", elem);
     el_vars::set_defined(vars, me);
     state = el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", el_ex_base::count_type(e));
     el_vars::set_defined(vars, state);
@@ -1063,25 +1065,23 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
       },
       _ => { on += 4; }
     }
-    tmp = el_vars::create_unique(vars, "__par_mat_t", elem);
-    el_vars::set_defined(vars, tmp);
+    elm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_d, dep: [db] });
+    comp_v = el_vars::create_unique(vars, "comp", ir::TyReference { n: el_d, dep: [me] });
+    el_vars::set_defined(vars, comp_v);
     src = if scratch >= 0 { ir::NdVar { n: scratch } } else { x.code };
     i = ir::NdVar { n: idx };
     w = ir::NdVar { n: mat };
     ck = el::def(e, el_d).known_type;
-    esz = if ck == el_schema::NO_TYPE { 8 } else { e.b.types[ck]!.size };
     vk = ir::NdInt { n: r!.vec_known };
     next = el_ir::v_block([el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])), el_ir::cl(e, "OpStep", [ir::NdVar { n: state }, src, ir::NdInt { n: on }, ir::NdInt { n: arg }])], elem, "sorted iter next");
     brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps = [
       el_ir::v_set(me, next),
-      el_ir::v_if(el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: me }])]), brk, ir::NdNull),
-      ir::NdInsert { items: [
-        el_ir::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: esz }]),
-        el_ir::v_set(tmp, el_ir::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }])),
-        el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: me }, ir::NdVar { n: tmp }, ir::NdInt { n: ck }]),
-        el_ir::cl(e, "OpFinishRecord", [w, ir::NdVar { n: tmp }, vk, ir::NdInt { n: 65535 }])
-      ] }
+      el_ir::v_if(el_ir::cl(e, "OpEqRef", [ir::NdVar { n: me }, el_ir::cl(e, "OpNullRefSentinel", [])]), brk, ir::NdNull),
+      el_ir::v_set(comp_v, ir::NdVar { n: me }),
+      el_ir::v_set(elm_v, el_ir::cl(e, "OpNewRecord", [w, vk, ir::NdInt { n: 65535 }])),
+      el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp_v }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: elm_v }, ir::NdInt { n: 0 }, ir::NdInt { n: ck }]), ir::NdInt { n: ck + 16384 }]),
+      el_ir::cl(e, "OpFinishRecord", [w, ir::NdVar { n: elm_v }, vk, ir::NdInt { n: 65535 }])
     ];
     start = el_ir::cl(e, "OpIterate", [src, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
     items = [
@@ -1089,11 +1089,11 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
       el_ir::v_set(mat, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: el_ex_base::wrapper_row(e, r!) }])),
       el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       ir::NdInsert { items: [el_ir::v_set(state, start), el_ir::v_set(idx, ir::NdInt { n: -1 })] },
-      el_ir::v_loop(steps, "Materialise par input")
+      el_ir::v_loop(steps, "For comprehension")
     ];
     mx = ex(if scratch >= 0 { ir::NdInsert { items: [el_ir::v_set(scratch, el_ir::cl(e, "n_hash_unsorted", [x.code, ir::NdInt { n: known }])), ir::NdInsert { items: items }] } } else { ir::NdInsert { items: items } }, el_vars::tp(vars, mat));
   }
-  el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [mat]), loop_nr: loop_nr }, par, h.body)
+  el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [vdep]), loop_nr: loop_nr }, par, h.body)
 }
 
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {

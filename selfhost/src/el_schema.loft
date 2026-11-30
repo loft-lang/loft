@@ -1093,7 +1093,7 @@ fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integ
 
 // The element store type of a keyed collection, registered first where it is missing.
 fn keyed_content(e: el::El, n: integer) -> integer {
-  if el::def(e, n).def_type != el::DT_STRUCT {
+  if el::def(e, n).def_type != el::DT_STRUCT && el::def(e, n).def_type != el::DT_ENUM_VALUE {
     return -1;
   }
   if el::def(e, n).known_type == NO_TYPE {
