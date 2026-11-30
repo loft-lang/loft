@@ -194,12 +194,12 @@ static loft_ref loft_reflect_field_at(loft_cx *cx, const loft_rlayout *L, const 
     return out;
 }
 
-static int64_t loft_rpath_step(loft_cx *cx, loft_store_t *ps, uint32_t inner, uint32_t stride, int64_t i) {
+static loft_word loft_rpath_step(loft_cx *cx, loft_store_t *ps, uint32_t inner, uint32_t stride, loft_word i) {
     const void *p = loft_at(cx, ps, inner, 8 + (uint32_t) i * stride);
     if (stride == 1) { uint8_t x; memcpy(&x, p, 1); return x; }
     if (stride == 2) { int16_t x; memcpy(&x, p, 2); return x; }
-    if (stride == 4) { int32_t x; memcpy(&x, p, 4); return x == INT32_MIN ? INT64_MIN : (int64_t) x; }
-    int64_t x; memcpy(&x, p, 8); return x;
+    if (stride == 4) { int32_t x; memcpy(&x, p, 4); return x == INT32_MIN ? LOFT_WORD_NULL : (loft_word) x; }
+    loft_word x; memcpy(&x, p, 8); return x;
 }
 
 /* `reflect_field_path_into`: each step but the last descends into an inline record. */
@@ -219,7 +219,7 @@ static loft_ref loft_reflect_field_path_at(loft_cx *cx, const loft_rlayout *L, c
     uint16_t cur = kt;
     uint32_t pos = value.pos;
     for (int64_t i = 0; i + 1 < n; i++) {
-        int64_t step = loft_rpath_step(cx, ps, inner, stride, i);
+        loft_word step = loft_rpath_step(cx, ps, inner, stride, i);
         const loft_rdata *e = 0;
         if (cur < nt && step >= 0 && step <= 0xFFFF)
             for (int j = 0; j < T[cur].nd; j++)
@@ -228,7 +228,7 @@ static loft_ref loft_reflect_field_path_at(loft_cx *cx, const loft_rlayout *L, c
         pos += e->pos;
         cur = e->content;
     }
-    int64_t last = loft_rpath_step(cx, ps, inner, stride, n - 1);
+    loft_word last = loft_rpath_step(cx, ps, inner, stride, n - 1);
     return loft_reflect_field_at(cx, L, T, nt, value, pos, cur, last);
 }
 #endif
