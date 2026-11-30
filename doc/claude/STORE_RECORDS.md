@@ -71,7 +71,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
 over the call graph, so a recursive function gets the same answer whichever order the
-parser reads it in.  A summary comes from the body, never from which parser pass ran.
+parser reads it in.  A summary comes from the body, never from which parser pass ran.  The
+compiler's own return protocol holds the same: every call reads its callee's final return,
+declared above or below (`@FR-O-Borrow-Final`), so the records and the code they check read one
+answer.
 
 ## The checks
 

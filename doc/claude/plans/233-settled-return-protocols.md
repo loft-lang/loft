@@ -7,13 +7,20 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Active ([@PLN233](https://github.com/loft-lang/plans/issues/233), from loft#2660).  The direction
-is the owner's (loft#2660): *settle the analysis in pass 2, not pass 1*.  Phases 0–3 are
-built: pass 2 starts from clean dependency lists, and repeats until no caller read a return its
-callee then changed (`(O-Borrow-Final)`), which cures loft#2660's program with its callee
-declared above or below.  Phase 4 found no repair the settlement made dead: both named ones
-still change what is emitted and a cell fails without each.  Phase 5 (the self-hosted front
-end) is what remains.
+**FINISHED 2026-11-30** ([@PLN233](https://github.com/loft-lang/plans/issues/233), from
+loft#2660).  The direction was the owner's (loft#2660): *settle the analysis in pass 2, not
+pass 1*.  Pass 2 starts from clean dependency lists and repeats until no caller read a return
+its callee then changed, which cures loft#2660's program with its callee declared above or
+below.  Phase 4 found no repair the settlement made dead.  Phase 5, the self-hosted front
+end's half, moved to @PLN91: [1a-parser.md § Open](91-self-host/1a-parser.md#open).
+
+Where it lives now: the rule is `(O-Borrow-Final)` in
+[formal/ownership.md](../formal/ownership.md); the code is `Parser::settle_returns` and
+`begin_final_body` (`src/parser/passes.rs`) and `Function::strip_carried_deps`
+(`src/variables/mod.rs`); the switches `LOFT_NO_PASS2_REPEAT` and `LOFT_RETURN_DRIFT` are in
+[DEBUG_STORES.md](../DEBUG_STORES.md); the census is `scripts/return_drift.py`; the guards are
+loft-suite `ownership/O-Borrow-Final/2660-…` and `2660b-…`.  The rest of this file is the
+closure record.
 
 ## Goal
 
@@ -70,6 +77,7 @@ per-shape repairs while its defect list re-cuts is the sign to stop patching (DE
 | **3** | Stop the union: `Function::append` no longer carries variable dependencies; each of the ~18 shapes computes its own in pass 2 (pattern captures, materialised views) — one shape per step, its cell the gate | phase 1's 18 cells green at each step; loft#2660's cells green; `own_sweep.py` reads CAUGHT on each cell with the cure switched off (the store-records rule: compiler, records and checker together) | M–MH |
 | **4** | Retire the per-shape repairs the settlement makes dead (`adopt_fnref_ret`, 1466's site, the others the census names): each removed only when its cell still passes and the emission is byte-identical without it | per repair: its cell green, `introspect_diff.sh` IDENTICAL | S |
 | **5** | The self-hosted front end follows (`selfhost/src/scope.loft`, `el_*`): the same settled protocol and no carried dependencies | gate E agrees on phase 1's cells; no agreeing program lost; the scope survey's agree count does not fall | S–M |
+| **5** status | **Moved to @PLN91, 2026-11-30** ([1a-parser.md § Open](91-self-host/1a-parser.md#open), "Settled returns").  Phase 3's half is already ported (`el_vars` `strip_carried_deps` / `pass1_deps`, `viewed_in_pass_one`, `par_result_borrows`, the match-subject adopt); phase 2's settling is what the item carries. | — | — |
 
 Each phase keeps the old answer beside the new one where it can (the census, the byte-identical
 emission diff), so a phase that changes more than its census predicts goes red before it lands.
@@ -99,8 +107,7 @@ emission diff), so a phase that changes more than its census predicts goes red b
 ## Cross-arc dependencies
 
 - loft#2660 closes with phase 3, and its cell flips there.
-- The self-host port (@PLN91) owns phase 5.  Its scope pass ports the same analysis, so the
-  stream that owns the scope-pass port is the natural builder of 2–4 too.
+- The self-host port (@PLN91) owns phase 5: [1a-parser.md § Open](91-self-host/1a-parser.md#open).
 - @PLN232 (`-> &T` returns, shipped — `@FR-B-RefType-Return` in
   [formal/binding.md](../formal/binding.md)) reads `returned().depend()` to check that a return
   names one parameter (its Q4), so settling `returned()` removes a class of stale `Deps` its check
@@ -111,12 +118,18 @@ emission diff), so a phase that changes more than its census predicts goes red b
 ## Documentation
 
 - `formal/ownership.md`: the rule (Q2); `OPEN:` and the D-own entry for loft#2660's class.
-- `COMPILER.md` / `INTERNALS.md`: the passes, and when pass 2 repeats.
-- `STORE_RECORDS.md`: what a call's summary reads once returns are settled.
-- `OWNERSHIP_MODEL.md`: the pass-1 union retired.
-- `CHANGELOG.md`: Bug fixes (the leak class).
+  **Done** — `(O-Borrow-Final)`, its list clause in 96e2c8203e and its call clause in
+  fc21830238; no deviation entry was opened, so `OPEN: 0` stands.
+- `COMPILER.md` / `INTERNALS.md`: the passes, and when pass 2 repeats.  **Done** — COMPILER.md's
+  pipeline in fc21830238; INTERNALS.md does not describe the passes, so it has nothing to say.
+- `STORE_RECORDS.md`: what a call's summary reads once returns are settled.  **Done** — § Return
+  summary, in the closing commit.
+- `OWNERSHIP_MODEL.md`: the pass-1 union retired.  **Nothing to change** — it never described
+  the union.
+- `CHANGELOG.md`: Bug fixes (the leak class).  **Done** — phase 3's entry, completed for a
+  callee declared below in fc21830238.
 - The `loft-codegen` skill: "a return protocol is settled; do not repair a caller for a stale
-  one" in § Zeroth.
+  one" in § Zeroth.  **Done** — in the closing commit.
 
 ## See also
 
