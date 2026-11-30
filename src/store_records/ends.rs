@@ -331,7 +331,8 @@ impl Run<'_> {
         uncover_all(st, &value.pts);
         let recs = Self::stores_of(&Self::pts(st, w));
         let strong = recs.len() == 1 && off.is_some();
-        self.pairs_slot_written(st, w, off, src, strong);
+        let null = value.pts.iter().all(|p| *p == Pt::Null);
+        self.pairs_slot_written(st, w, off, src, null);
         // A closure slot keeps the caller's store (`Pt::Param`) beside this frame's own, so the
         // record's cascade can be asked whether it ends one (loft#2504).
         let pts: Pts = value
