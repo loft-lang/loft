@@ -16,9 +16,9 @@ built; what remains is merging and publishing.
 
 | Part | State | Where |
 |---|---|---|
-| F1 hex_field 0.1.13 | built, PR open; publish first (the base) | loft-libs-world#66 |
-| S0–S12 hex_shape 0.1.12, `width32` | built, PR open; red only until 0.1.13 is in the registry | loft-libs-world#65 |
-| E0–E10 hex_edge 0.2.9, `width32` | built, pushed, no PR yet (stacked on #65) | branch `tuxedo-pln224-edge` |
+| F1 hex_field 0.1.13 | merged, published | loft-libs-world#66 |
+| S0–S12 hex_shape 0.1.12, `width32` | merged, published | loft-libs-world#65 |
+| E0–E10 hex_edge 0.2.9, `width32` | PR open, auto-merge armed; publish after the merge | loft-libs-world#67 |
 
 Measured on the branches (interpreter at both widths, native at 64): hex_field 70/70,
 hex_shape 38/38, hex_edge 21/21; hex_fit, hex_way, hex_draw, hex_body, hex_place, hex_roof
@@ -31,17 +31,16 @@ The probes:
 |---|---|
 | P2 | S0 red at 32 bits before S6, green after; the threading test far out red before E3 |
 | P3 | the six-way tie at a hex centre is decided by float noise: `nearest_vertex` at cell (1, 2) gave (3, 9) at 64 bits and (9, 6) at 32; the integer scan gives (9, 6) on both |
-| P4 | not run: the README's "some hundreds of cells" stays an estimate |
+| P4 | at 32 bits a position lands on its own sub-step out to x ≈ 9,460 world units (k = 10,924, about 5,460 cells) and y = 8,192 (m = 16,384, row 5,461) — the float's step doubling at 2¹³; past it about one value in five lands a sub-step off.  Interpreter and C agree; at 64 bits nothing fails to k, m = 200,000.  The design's "680 cells" was eight times too cautious |
 | P5 | the first integer walk cost 463 ns per cell compiled (`--ship`) against 137 for floats; rewritten as six linear sums per cell (design.md § The walk's arithmetic) it is 96 ns, and 4.7 µs per op interpreted against 8.4.  The bench hash agrees across the interpreter, `--ship` and the Rust twin |
 | P6 | `loft compat check --full` passes for hex_shape |
 | P7 | the `box_fill` sweep widened to 1..24 at the origin and at (40, 40) holds at both widths |
 | P8 | `round` is half away from zero and `i64` products hold, at both widths, interpreter and C |
 
-Order of release (LIBRARY_DEPENDENCIES.md § The order of release): #66 merges, hex_field
-0.1.13 is published, #65's failed jobs re-run and it merges, hex_shape 0.1.12 is published,
-then hex_edge's PR and 0.2.9.  Not yet checked: moros's walker against the new sweep — its
-`hex_editor` does not compile on the current loft (`use self::gesture;` refused) with or
-without these changes.
+Left: #67 merges, hex_edge 0.2.9 is published, the hex_shape and hex_edge READMEs' "some
+hundreds of cells" becomes P4's measured bound, and the plan closes.  moros's packages pass
+on the new libraries (branch `tuxedo-loft-2026-12` of moros); its walker has not yet been
+run against the new sweep.
 
 ## Goal
 
