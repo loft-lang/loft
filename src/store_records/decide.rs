@@ -96,7 +96,8 @@ impl Run<'_> {
                 }
             }
             Value::Call(op, a) if *op == self.ops.distinct => {
-                let (distinct, mut same) = self.decide_distinct(a, st);
+                let (distinct, same) = self.decide_distinct(a, st);
+                let (distinct, mut same) = self.pair_arms(a, distinct, same);
                 // Where the two are the SAME, every name set holding one holds the other.
                 if let (Some(x), Some(w)) =
                     (self.operand_var(a.first()), self.operand_var(a.get(1)))
