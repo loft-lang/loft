@@ -7657,14 +7657,15 @@ static int64_t loft_vector_sum_int(loft_cx *cx, loft_ref v, int64_t acc) {
         /* The bound test ORs the biased elements and shifts once at the end: an OR of unsigned
          * values is below 2^41 exactly when every value is, so `high` is non-zero exactly when
          * an element lies outside [-2^40, 2^40) — a null (INT64_MIN) included.  Sums are modulo
-         * 2^64, so any split into lanes folds to the same answer.  Under gcc and clang the
-         * body is two pairs of two-lane accumulators, the shape LLVM gives the twin's sum: four
-         * independent add chains with no shuffles.  Eight scalar lanes made gcc vectorise ACROSS
-         * them, shuffling and spilling.  Elsewhere a plain loop, unrolled where the compiler
-         * takes the hint. */
+         * 2^64, so any split into lanes folds to the same answer.  The body is the form each
+         * compiler runs fastest (bench/portal/analysis/refusals.md § sum, timed): gcc two pairs
+         * of two-lane vector accumulators, four independent add chains with no shuffles (eight
+         * scalar lanes made it vectorise ACROSS them, shuffling and spilling); clang the plain
+         * loop unrolled four times, which it vectorises itself; any other compiler the plain
+         * loop. */
         uint64_t high = 0, sum = 0;
         int64_t i = at;
-#if defined(__GNUC__)
+#if defined(__GNUC__) && !defined(__clang__)
         typedef uint64_t loft_sum_v2 __attribute__((vector_size(16)));
         const loft_sum_v2 bias = { (uint64_t) LOFT_SUM_BOUND, (uint64_t) LOFT_SUM_BOUND };
         loft_sum_v2 h0 = { 0, 0 }, h1 = { 0, 0 }, s0 = { 0, 0 }, s1 = { 0, 0 };
@@ -7679,6 +7680,8 @@ static int64_t loft_vector_sum_int(loft_cx *cx, loft_ref v, int64_t acc) {
         }
         high = h0[0] | h0[1] | h1[0] | h1[1];
         sum = s0[0] + s0[1] + s1[0] + s1[1];
+#elif defined(__clang__)
+        _Pragma("GCC unroll 4")
 #endif
         for (; i < stop; i++) {
             int64_t x;
