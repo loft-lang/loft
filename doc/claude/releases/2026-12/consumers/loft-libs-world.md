@@ -16,7 +16,7 @@ Audited on `origin/main` @ `a18065b` (2026-11-20; 16 packages: `hex_*` family + 
 
 ## 2 — `beliefs`
 
-- `@PLN224` (`hex_edge` / `hex_shape` integer sub-lattice for 32/64-bit float rounding parity) awaits owner approval on its 6 changed 64-bit test answers.
+- `@PLN224` (`hex_edge` / `hex_shape` integer sub-lattice for 32/64-bit float rounding parity) delivered 2026-11-30: hex_field 0.1.13, hex_shape 0.1.12 and hex_edge 0.2.9 published, both declaring `width32` (loft-libs-world#65–#68).
 
 ## 3 — `canon`: `#915` prefixes, `-> &T`, and `par`
 
