@@ -1293,6 +1293,19 @@ fn OpDatabaseNP(pos: const u16, db_tp: const u16);
 fn OpNewRecordNP(data: reference, parent_tp: const u16, fld: const u16) -> reference[data];
 #loft" #arm answer: s.new_record_at(parent_tp, fld, false, data_pos);"
 #impure(parent_write)
+// `@FR-I-Keep` — a generator made to keep its count (`iterator<T[#count]>`): from here each item
+// any holder takes from it is counted.  Answers the handle.  Declared last, so it renumbers no
+// earlier operator.
+fn OpCursorKeepCount(gen: reference) -> reference;
+#cold
+#rust"s.cursor_keep_count(@gen)"
+#loft"s.cursor_keep_count(gen)"
+// `@FR-I-Keep` — `it#count`: the items taken from the generator since it was made to keep its
+// count, by any holder.
+fn OpCursorCount(gen: reference) -> integer;
+#cold
+#rust"s.cursor_count(&@gen)"
+#loft"s.cursor_count(gen)"
 
 // --- Path helpers ---
 

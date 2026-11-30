@@ -746,6 +746,11 @@ pub struct State {
     /// Stamp handed to the next coroutine frame, so a recycled slot is distinguishable
     /// from the frame that held it before — see [`CoroutineFrame::generation`].
     pub(crate) coroutine_generation: u32,
+    /// `@FR-I-Keep` — the generators made to keep their count (`iterator<T[#count]>`), by
+    /// handle: the items taken from each, and its holders.  Kept apart from the frame,
+    /// which is freed when the generator runs dry while its count is still read; the entry
+    /// goes with the last holder's release (`(G-Hold)`).
+    pub(crate) cursor_counts: std::collections::HashMap<(u16, u32, u32), (i64, u32)>,
     /// Indices of currently-running coroutines in `coroutines`.
     pub active_coroutines: Vec<usize>,
     /// Recursion depth counter for `generate`; reset to 0 when code generation starts.
@@ -1122,6 +1127,7 @@ impl State {
             stack_trace_lib_nr: u16::MAX,
             coroutines: vec![None], // index 0 = null sentinel
             coroutine_generation: 1,
+            cursor_counts: std::collections::HashMap::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]
@@ -2667,6 +2673,16 @@ impl State {
     /// interpreter's own advance pushes it; exhaustion answers the same typed null.  The
     /// gate admits only the yields read here (`native_gate::generator_crosses`).
     fn native_coroutine_next(&mut self, gen_ref: DbRef, packed_size: u32) {
+        self.native_coroutine_step(gen_ref, packed_size);
+        // `@FR-I-Keep` — a step that leaves the generator live handed out an item.
+        if !self.cursor_counts.is_empty()
+            && !crate::coroutine_host::coroutine_is_exhausted(gen_ref, &self.database)
+        {
+            self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        }
+    }
+
+    fn native_coroutine_step(&mut self, gen_ref: DbRef, packed_size: u32) {
         use crate::coroutine_host as cr;
         let size = packed_size & 0xFF;
         let tag = packed_size >> 8;
@@ -2728,6 +2744,11 @@ impl State {
     /// loft#1708).  A handle naming no live frame — null, or exhausted and its slot freed —
     /// takes nothing, and its holders' releases are no-ops for the same reason.
     pub fn coroutine_retain(&mut self, gen_ref: DbRef) -> DbRef {
+        if let Some(entry) =
+            self.cursor_counts.get_mut(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+        {
+            entry.1 += 1;
+        }
         if gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE {
             return crate::coroutine_host::coroutine_retain(gen_ref, &mut self.database);
         }
@@ -2737,6 +2758,46 @@ impl State {
             frame.holds += 1;
         }
         gen_ref
+    }
+
+    /// `OpCursorKeepCount` (`@FR-I-Keep`) — the generator `gen_ref` names is made to keep its
+    /// count: from here each item any holder takes from it is counted.  Answers the handle.
+    pub fn cursor_keep_count(&mut self, gen_ref: DbRef) -> DbRef {
+        let is_generator = gen_ref.rec != 0
+            && (gen_ref.store_nr == COROUTINE_STORE
+                || gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE);
+        if is_generator {
+            self.cursor_counts
+                .entry((gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+                .or_insert((0, 1));
+        }
+        gen_ref
+    }
+
+    /// `OpCursorCount` (`@FR-I-Keep`) — `it#count`: the items taken from the generator since
+    /// it was made to keep its count.
+    #[must_use]
+    pub fn cursor_count(&self, gen_ref: &DbRef) -> i64 {
+        self.cursor_counts
+            .get(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+            .map_or(0, |e| e.0)
+    }
+
+    fn count_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
+        if let Some(entry) = self.cursor_counts.get_mut(&(store_nr, rec, generation)) {
+            entry.0 += 1;
+        }
+    }
+
+    /// A holder of a counted generator lets go: the last one takes the count with it.
+    pub(crate) fn release_cursor_count(&mut self, gen_ref: &DbRef) {
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        if let Some(entry) = self.cursor_counts.get_mut(&key) {
+            entry.1 = entry.1.saturating_sub(1);
+            if entry.1 == 0 {
+                self.cursor_counts.remove(&key);
+            }
+        }
     }
 
     pub(crate) fn coroutine_slot_matches(&self, gen_ref: &DbRef) -> bool {
@@ -2876,6 +2937,10 @@ impl State {
             .active_coroutines
             .last()
             .expect("OpYield outside active coroutine");
+        if !self.cursor_counts.is_empty() {
+            let generation = self.coroutine_frame_mut(idx).generation;
+            self.count_cursor_step(COROUTINE_STORE, idx as u32, generation);
+        }
 
         // Compute regions.
         let stack_top = self.stack_pos;
@@ -9521,6 +9586,7 @@ impl State {
             stack_trace_lib_nr: u16::MAX,
             coroutines: vec![None],
             coroutine_generation: 1,
+            cursor_counts: std::collections::HashMap::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]

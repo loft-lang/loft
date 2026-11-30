@@ -391,6 +391,8 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     coroutine_retain::<false>,
     set_child_rec::<false>,
     database_n_p::<false>,
+    cursor_keep_count::<false>,
+    cursor_count::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -764,6 +766,8 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     coroutine_retain::<true>,
     set_child_rec::<true>,
     database_n_p::<true>,
+    cursor_keep_count::<true>,
+    cursor_count::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1137,6 +1141,8 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     coroutine_retain_r,
     set_child_rec_r,
     database_n_p_r,
+    cursor_keep_count_r,
+    cursor_count_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7144,6 +7150,32 @@ fn new_record_n_p<const F: bool>(s: &mut State) {
 fn new_record_n_p_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     new_record_n_p::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_keep_count<const F: bool>(s: &mut State) {
+    let v_gen = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_keep_count(v_gen);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_keep_count_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_keep_count::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_count<const F: bool>(s: &mut State) {
+    let v_gen = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_count(&v_gen);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_count_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_count::<true>(s);
     s.regs_out()
 }
 

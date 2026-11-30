@@ -406,7 +406,41 @@ impl Parser {
     /// caller owns the diagnostic.
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does.  A
+    /// fresh generator is MADE here, so it starts to keep its count from its first item; any
+    /// other cursor cannot make up the items already taken, and is refused.
+    fn convert_cursor_keeps(&mut self, code: &mut Value, is_type: &Type, should: &Type) {
+        let (Type::Iterator(_, _, have), Type::Iterator(_, _, want)) = (is_type.base(), should.base())
+        else {
+            return;
+        };
+        let missing = have.missing_for(*want);
+        if missing.0 == 0 {
+            return;
+        }
+        let fresh = matches!(code.unspan(), Value::Call(d, _)
+            if matches!(self.data.def_type(*d), crate::data::DefType::Function)
+                && matches!(self.data.def(*d).returned().base(), Type::Iterator(..)));
+        if fresh {
+            if missing.has(crate::data::CursorKeeps::COUNT) {
+                let made = std::mem::replace(code, Value::Null);
+                *code = self.cl("OpCursorKeepCount", &[made]);
+            }
+        } else if !self.first_pass {
+            let tp = is_type.source_name(&self.data);
+            let asked = should.source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{asked}` is asked of a `{tp}`, and a count cannot be made up for the items \
+                 already taken — keep it where the cursor is made: on the generator's return type, \
+                 or `gen() as {asked}`"
+            );
+        }
+    }
+
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
         // the conversion is the null LEAF's, and the expression is still evaluated.  Replacing

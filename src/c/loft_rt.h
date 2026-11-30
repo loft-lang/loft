@@ -2421,8 +2421,9 @@ LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) 
  * `cx->gens`: store number 0xFFFE, record slot + 1. */
 typedef struct { int32_t state; int32_t done; } loft_gen_head;
 /* `holds`: the holders that share the frame (`(G-Hold)`) — a release by one of several gives its
- * hold back, and the last one releases the frame. */
-typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; } loft_gen_slot;
+ * hold back, and the last one releases the frame.  `counted` / `taken` (`@FR-I-Keep`): a generator
+ * made to keep its count, and the items any holder took from it since. */
+typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; uint32_t counted; int64_t taken; } loft_gen_slot;
 
 static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *, void *, void *), void (*release)(loft_cx *, void *)) {
     uint32_t i = 0;
@@ -2439,6 +2440,8 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].resume = resume;
     cx->gens[i].release = release;
     cx->gens[i].holds = 1;
+    cx->gens[i].counted = 0;
+    cx->gens[i].taken = 0;
     loft_ref r = {0};
     r.store_nr = 0xFFFE;
     r.rec = i + 1;
@@ -2457,6 +2460,23 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
     loft_gen_slot *s = loft_gen_of(cx, g);
     if (!s || ((loft_gen_head *) s->frame)->done) return;
     s->resume(cx, s->frame, out);
+    /* The resume may make generators and move the table: find the slot again.  A step that
+     * leaves the generator live handed out an item (`@FR-I-Keep`). */
+    s = loft_gen_of(cx, g);
+    if (s && s->counted && !((loft_gen_head *) s->frame)->done) s->taken++;
+}
+
+/* OpCursorKeepCount (`@FR-I-Keep`): the generator keeps its count from here. */
+static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (s) s->counted = 1;
+    return g;
+}
+
+/* OpCursorCount (`@FR-I-Keep`): `it#count`, the items taken since it began counting. */
+static int64_t loft_cursor_count(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    return s ? s->taken : 0;
 }
 
 /* OpCoroutineRetain (State::coroutine_retain): one more holder of the frame. */

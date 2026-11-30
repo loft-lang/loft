@@ -1632,6 +1632,15 @@ impl Parser {
                 }
             }
         }
+        // `@FR-I-Keep` — a generator whose return type keeps its count is made here: count
+        // from its first item.
+        if let Type::Iterator(_, _, keeps) = self.data.def(d_nr).returned().base()
+            && keeps.has(crate::data::CursorKeeps::COUNT)
+            && matches!(self.data.def_type(d_nr), DefType::Function)
+        {
+            let made = std::mem::replace(code, Value::Null);
+            *code = self.cl("OpCursorKeepCount", &[made]);
+        }
         self.wrap_break_checks(code, &tp, break_mark);
         tp
     }

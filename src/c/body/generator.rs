@@ -145,6 +145,21 @@ impl FnWriter<'_> {
                     K::Ref,
                 )))
             }
+            // `@FR-I-Keep` — a generator made to keep its count, and `it#count`.
+            ("OpCursorKeepCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_keep_count(cx, {})", as_ref(g)?),
+                    K::Ref,
+                )))
+            }
+            ("OpCursorCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_count(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
             ("OpCoroutineExhausted", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(

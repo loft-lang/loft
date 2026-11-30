@@ -2748,6 +2748,42 @@ use #count instead"
                 None => self.not_a_loop_variable(name, "continue"),
             };
             *t = Type::Never;
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "count")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Keep` — `g#count` on a CURSOR (not a loop's element): the items taken from
+            // it by any holder, kept by a cursor whose type says `#count`.
+            self.lexer.has_keyword("count");
+            *t = self.count_type();
+            match self.vars.tp(cursor).base() {
+                Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::COUNT) => {
+                    *code = self.cl("OpCursorCount", &[Value::Var(cursor)]);
+                }
+                Type::Iterator(..) => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#count` counts the items taken from `{name}`, and `{tp}` keeps \
+                             no count — make it `iterator<…[#count]>` where it is made"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+                _ => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#count` is the count a cursor keeps, and `{tp}` keeps none — \
+                             give it a field and count in its `operator next`"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+            }
         } else if self.lexer.has_keyword("count") {
             self.iter_op_count_or_first(code, name, t, false, index_var);
         } else if self.lexer.has_keyword("first") {
