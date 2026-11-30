@@ -342,7 +342,9 @@ coroutine, end to end; the limits are a `for` that copies a struct cursor (a sil
 answer), no step form for a program's own cursor or inside a generic, no lookahead, and no
 source that hands out a cursor.  The invariant recommended: **a cursor is a place, not a
 value** — lifted in five steps, the first a measurement of who relies on the copy.  `next(x)`
-for a program's own cursor rests on it (owner): it lands with that rule or not at all.  Design,
+for a program's own cursor rests on it (owner): it lands with that rule or not at all.  The loop
+attributes follow: `#last` free where the end is known, a lazy peek on a cursor (opt-in by
+use), and a position through an opt-in counted cursor (`x#index`).  Design,
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 

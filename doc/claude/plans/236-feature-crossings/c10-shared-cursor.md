@@ -99,6 +99,49 @@ The lifts, in order, each able to fail on its own:
    best.
 5. **L5** follows from 1: once every cursor is a place, the handle-backed and the
    field-backed agree.
+6. **L6 — the loop attributes** (below): `#last` where the end is known (alone, now); `#last`
+   on a cursor, with 4's peek slot; a position through an opt-in counted cursor, after 1.
+
+## Loop attributes on a cursor — `#first`, `#count`, `#last`, a position
+
+Measured (`s14`–`s18`, both backends):
+
+- `#first` and `#count` work on a coroutine and on a struct cursor, and they are attributes of
+  the LOOP: `#count` is the passes before this one (zero-based), `#first` the loop's first
+  pass.  A cursor stepped before the loop makes its second item `#first` (`s17`), and an item a
+  handler takes inside the loop is not counted (`s16`: `--f=a#0 b#1 c#2`).
+- `#last` exists on no loop, a vector's included (`s18`).  The refusal used to offer it.
+
+Two different questions hide in "the count", and the shared cursor needs both:
+
+- **The loop pass** — `#count`, `#first`: what exists, free, right as it is.
+- **The position in the stream** — the items taken from the cursor by anyone, a handler
+  included: "argument 4: `--size` needs two numbers", a scanner's line and column.  It is
+  right only if it lives IN the cursor, because every holder steps it.  **Opt-in (owner):** a
+  counted cursor (a stdlib wrapper, `counted(c)`), one integer per cursor and one increment
+  per step, paid only by the cursors that ask.  Read as `x#index`: `#index` already answers
+  "where this item sits in its source" on a vector, and is refused on a cursor today because
+  a cursor's items have no position; a counted cursor gives them one.  An uncounted cursor's
+  refusal names the wrapper.
+
+**`#last` — yes, everywhere, priced by its source:**
+
+- **A vector, a range, a text, a keyed collection:** the end is known, so `#last` is free (a
+  vector's is `#index == len(v) - 1`).  This part depends on nothing in C10 and can land on
+  its own.
+- **A cursor:** `#last` asks whether the cursor has a next item — a one-item lookahead.  In
+  the shared paradigm the item looked at must stay IN the cursor (a peek slot, L3): a loop
+  that kept it for itself would hide it from a handler, which would then take the item after
+  it.  So `x#last` on a cursor is `peek(c) == null`, read when the body reads it — after a
+  handler has taken its parts, so it answers for the stream as it is then.  **Opt-in by use:**
+  a loop that never reads `#last` never peeks, and one that reads it peeks once per read.  The
+  price, where read: the source runs one step early — a generator's side effects happen
+  sooner, a network stream blocks for the next frame before the body can decide, an OS handle
+  is read ahead.  That price is why it must not be paid by every loop over a cursor.
+
+The lifts this adds: **L6a** `#last` on the sources with a known end (alone, now); **L6b**
+`#last` on a cursor, with L3's peek slot; **L6c** the counted cursor and its `#index`, after
+L1.
 
 ## What it touches
 

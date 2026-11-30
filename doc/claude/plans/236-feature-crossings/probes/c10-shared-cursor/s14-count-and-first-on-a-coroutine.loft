@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Loop attributes.
+// EXPECT: a:0:T b:1:F c:2:F  (count, first) — `#count` is the passes before this one
+fn each(v: vector<text>) -> iterator<text> { for x in v { yield x; } }
+fn main() { s = ""; for x in each(["a", "b", "c"]) { s += " {x}:{x#count}:{if x#first {"T"} else {"F"}}"; } println(s.trim()); }

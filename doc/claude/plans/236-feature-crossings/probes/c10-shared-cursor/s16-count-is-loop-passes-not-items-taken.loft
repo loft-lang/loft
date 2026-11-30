@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Loop attributes.
+// a handler takes one more item inside the loop: #count = loop passes (1 2 3) or items taken (1 3 4)?
+// args: --f a b c  -> passes: --f(take a), b, c
+// MEASURED: --f=a#0 b#1 c#2 — loop passes; the item the handler took is not counted
+fn each(v: vector<text>) -> iterator<text> { for x in v { yield x; } }
+fn main() { it = each(["--f", "a", "b", "c"]); s = ""; for x in it { if x == "--f" { y = next(it) ?? ""; s += " {x}={y}#{x#count}"; } else { s += " {x}#{x#count}"; } } println(s.trim()); }
