@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// P1: built-in next(gen) steps a coroutine; P5: `?? break` reads one step per pass.
+// EXPECT: 1 2 | 3 | done
+fn count(n: integer) -> iterator<integer> { for i in 1..n+1 { yield i; } }
+fn main() {
+  g = count(3);
+  a = next(g); b = next(g);
+  s = "{a} {b} |";
+  while true { x = next(g) ?? break; s += " {x}"; }
+  println("{s} | done");
+}

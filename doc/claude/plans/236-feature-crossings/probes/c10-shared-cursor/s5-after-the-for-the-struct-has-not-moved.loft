@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// MEASURED: 4: 3 2 1 | after for c.n=3 — the loop continues from the step, then leaves `c` unmoved
+// P8: a program's type: steps by its own method, then a `for` — does the for continue (shared state)?
+struct Cd { n: integer }
+fn take(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+operator next(self: Cd) -> integer? { self.take() }
+fn main() { c = Cd { n: 4 }; h = c.take(); s = "{h}:"; for x in c { s += " {x}"; } s += " | after for c.n={c.n}"; println(s); }

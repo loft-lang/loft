@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// The cursor is a coroutine: the loop and every handler step the SAME stream.
+// EXPECT: flags=ab file=in.txt out=out size=3x4 flags+=v out=file pos=rest
+fn each(v: vector<text>) -> iterator<text> { for a in v { yield a; } }
+fn take_one(it: iterator<text>, what: text) -> text { next(it) ?? "<missing {what}>" }
+fn take_size(it: iterator<text>) -> text { w = next(it) ?? "?"; h = next(it) ?? "?"; "{w}x{h}" }
+fn main() {
+  args = ["-ab", "--file", "in.txt", "-o", "out", "--size", "3", "4", "-vofile", "rest"];
+  it = each(args);
+  s = "";
+  for a in it {
+    if a == "--file" { s += " file={take_one(it, "file")}"; }
+    else if a == "--size" { s += " size={take_size(it)}"; }
+    else if a.starts_with("-") {
+      // a cluster: each letter a flag; `o` takes the rest of the cluster, or the next argument
+      flags = "";
+      for i in 1..len(a) {
+        c = a[i..i+1];
+        if c == "o" {
+          rest = a[i+1..];
+          if flags != "" { s += " flags+={flags}"; flags = ""; }
+          s += " out={if rest != "" { rest } else { take_one(it, "out") }}";
+          break;
+        }
+        flags += c;
+      }
+      if flags != "" { s += if s == "" { "flags={flags}" } else { " flags+={flags}" }; }
+    } else { s += " pos={a}"; }
+  }
+  println(s.trim());
+}
