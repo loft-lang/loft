@@ -17126,11 +17126,6 @@ impl Parser {
                 // answer what the author DECLARED where the descriptor can express
                 // it, so those two are named directly; everything else keeps the one
                 // derivation, because a second one would be a second thing to drift.
-                let kt = match &types[0] {
-                    Type::Boolean => self.database.name("boolean"),
-                    Type::Character => self.database.name("character"),
-                    other => self.get_type(&other.clone()),
-                };
                 let d_nr = self.data.def_nr("n_reflect_type");
                 let ti = self.data.def_nr("TypeInfo");
                 if d_nr == u32::MAX || ti == u32::MAX {
@@ -17141,6 +17136,20 @@ impl Parser {
                     );
                     return Type::Unknown(0);
                 }
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            Value::Int(Self::REFLECT_TYPE_PENDING),
+                            list[0].clone(),
+                            Value::Int(idx as i32),
+                        ],
+                    );
+                    return Type::Reference(ti, crate::data::Deps::none());
+                }
+                let kt = self.reflect_type_id(&types[0]);
                 *val = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
                 return Type::Reference(ti, crate::data::Deps::none());
             }
@@ -17171,29 +17180,11 @@ impl Parser {
                     // underneath — the same reason `type_of` does this.
                     return answer;
                 }
-                // Inside a generic the body is parsed ONCE against its type
-                // variable, so there is no concrete type to read positions out
-                // of and every call would answer `OtherKind` — an empty row
-                // rather than an error, which is the silent under-delivery this
-                // API exists to avoid. Say so where the author can see it.
-                if let Some(tv) = self.generic_type_name(&types[0]) {
-                    // The spelling the header wrote, not the placeholder's key (`T#4` where
-                    // a prepared stdlib already holds a `T`).
-                    let tv = crate::data::Data::type_var_spelling(tv).to_string();
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "field_value cannot read a value of the type variable `{tv}` — a generic \
-                         body is parsed once, so the concrete type is not known here. Call it \
-                         where the type is known, and pass the values in."
-                    );
-                    return answer;
-                }
-                // Only a record has fields to read. Refusing here beats
-                // answering `OtherKind` at run time: the author wrote a type
-                // that can never have a field at any position, and that is a
-                // mistake the compiler can see.
-                if !matches!(types[0], Type::Reference(_, _)) {
+                // Only a record (or a type variable / open generic instance that may specialise
+                // to a record under `@FR-G-Mono`) has fields to read. Refusing non-record types
+                // here beats answering `OtherKind` at run time; for a type variable, the check is
+                // repeated per monomorph in `resolve_pending_reflection`.
+                if !matches!(types[0].peel_link(), Type::Reference(_, _)) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -17208,7 +17199,15 @@ impl Parser {
                 // So the two share a name and the argument's type picks the
                 // lowering, which is the same decision `types.len()` already
                 // makes one line up.
-                let path_form = matches!(&types[1], Type::Vector(_, _));
+                let path_stride: u8 = match &types[1] {
+                    Type::Vector(elm, _)
+                        if matches!(elm.base(), Type::Integer(_) | Type::Unknown(_)) =>
+                    {
+                        crate::data::Data::narrow_vector_element(elm).map_or(8, |(_, _, w)| w)
+                    }
+                    _ => 0,
+                };
+                let path_form = path_stride != 0;
                 if !path_form && !matches!(types[1], Type::Integer(_)) {
                     diagnostic!(
                         self.lexer,
@@ -17218,7 +17217,6 @@ impl Parser {
                     );
                     return answer;
                 }
-                let kt = self.get_type(&types[0].clone());
                 let fname = if path_form {
                     "n_reflect_field_path"
                 } else {
@@ -17233,9 +17231,33 @@ impl Parser {
                     );
                     return answer;
                 }
+                let stride_bits = if path_form {
+                    i32::from(path_stride) << 16
+                } else {
+                    0
+                };
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            list[0].clone(),
+                            list[1].clone(),
+                            Value::Int(Self::REFLECT_FIELD_PENDING),
+                            Value::Int((idx as i32) | (i32::from(path_stride) << 24)),
+                        ],
+                    );
+                    return Type::Reference(fv, crate::data::Deps::none());
+                }
+                let kt = self.get_type(&types[0].peel_link().clone());
                 *val = Value::Call(
                     d_nr,
-                    vec![list[0].clone(), list[1].clone(), Value::Int(i32::from(kt))],
+                    vec![
+                        list[0].clone(),
+                        list[1].clone(),
+                        Value::Int(stride_bits | i32::from(kt)),
+                    ],
                 );
                 return Type::Reference(fv, crate::data::Deps::none());
             }
@@ -17362,7 +17384,7 @@ impl Parser {
             "type_name" if types.len() == 1 => {
                 self.state_route("call:type_name");
                 if !self.first_pass {
-                    *val = Value::Text(self.data.display_type_name(&types[0]));
+                    *val = self.type_name_value(&types[0]);
                 }
                 return Type::Text(Deps::none());
             }
@@ -18679,6 +18701,29 @@ impl Parser {
         self.lexer.peek_token("{") || self.lexer.peek_token("::")
     }
 
+    /// `@FR-G-Mono` — the store type id `type_of` resolves a concrete `tp` to.
+    pub(super) fn reflect_type_id(&mut self, tp: &Type) -> u16 {
+        match tp.peel_link() {
+            Type::Boolean => self.database.name("boolean"),
+            Type::Character => self.database.name("character"),
+            other => self.get_type(&other.clone()),
+        }
+    }
+
+    /// `@FR-G-Mono` — the value `type_name(tp)` lowers to: its display name, or a pending marker
+    /// resolved per monomorph when `tp` mentions a type variable.
+    fn type_name_value(&mut self, tp: &Type) -> Value {
+        if self.data.mentions_type_var(tp) {
+            let idx = self.pending_reflect_types.len();
+            self.pending_reflect_types.push(tp.clone());
+            return Value::Call(
+                0,
+                vec![Value::Int(Self::TYPE_NAME_PENDING), Value::Int(idx as i32)],
+            );
+        }
+        Value::Text(self.data.display_type_name(tp))
+    }
+
     pub(crate) fn parse_type_name(&mut self, val: &mut Value) -> Type {
         // The call answers a text on both passes.  Pass 2 writes the name below; pass 1 cannot
         // name every type yet, but left `*val` as the caller passed it, so a bind's place test
@@ -18697,10 +18742,14 @@ impl Parser {
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
                 && !self.first_pass
             {
-                *val = Value::Text(self.data.display_type_name(&tp));
+                *val = self.type_name_value(&tp);
             }
         } else if let Some(id) = self.lexer.has_identifier() {
-            let d_nr = self.data.def_nr(&id);
+            let d_nr = self
+                .cur_type_vars
+                .iter()
+                .find(|(n, _)| *n == id)
+                .map_or_else(|| self.data.def_nr(&id), |(_, h)| *h);
             if d_nr != u32::MAX
                 && self.data.def_type(d_nr) != DefType::EnumValue
                 && !self.type_word_starts_a_value()
@@ -18719,7 +18768,7 @@ impl Parser {
                 } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
                     found = true;
                     if !self.first_pass {
-                        *val = Value::Text(self.data.display_type_name(&tp));
+                        *val = self.type_name_value(&tp);
                     }
                 }
             }
@@ -18729,7 +18778,7 @@ impl Parser {
             self.lexer.revert(lnk);
             let tp = self.expression(&mut drop);
             if !self.first_pass {
-                *val = Value::Text(self.data.display_type_name(&tp));
+                *val = self.type_name_value(&tp);
             }
         }
         self.lexer.token(")");

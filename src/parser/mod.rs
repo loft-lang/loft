@@ -1474,6 +1474,9 @@ pub struct Parser {
     /// Set by `iter_op` when `#fields` is encountered. Holds the struct `def_nr`.
     /// Checked by `parse_for` to take the unrolling path. Reset after use.
     pub(crate) fields_of: u32,
+    /// Template operand types captured for deferred `type_of`, `field_value`, and `type_name`
+    /// inside generic bodies (`@FR-G-Mono`), indexed by the pending marker call's slot id.
+    pub(crate) pending_reflect_types: Vec<Type>,
     /// Outer-scope variable names and types, populated when parsing a lambda body.
     /// When a variable is not found in the lambda's scope but exists here, it is a capture.
     /// Empty when not inside a lambda.
@@ -2434,6 +2437,7 @@ impl Parser {
             declared_fn_names: HashMap::new(),
             positionless_loops: HashSet::new(),
             fields_of: u32::MAX,
+            pending_reflect_types: Vec::new(),
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
@@ -2672,6 +2676,17 @@ impl Parser {
     /// The marker a format hole over a bound type variable carries until its instance lowers
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
+    /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
+    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `(F-Render)`.
+    pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;
+    /// Pending `type_of(e)` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const REFLECT_TYPE_PENDING: i32 = i32::MIN + 3;
+    /// Pending `field_value(e, pos)` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const REFLECT_FIELD_PENDING: i32 = i32::MIN + 4;
+    /// Pending `for f in x#fields` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const FIELDS_PENDING: i32 = i32::MIN + 5;
+    /// Pending `type_name(...)` over a parametric type inside a generic body (`@FR-G-Mono`).
+    pub(crate) const TYPE_NAME_PENDING: i32 = i32::MIN + 6;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);

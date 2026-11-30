@@ -2483,7 +2483,7 @@ impl Parser {
             } else {
                 self.vars.tp(var).clone()
             };
-            if let Type::Reference(d, _) = &var_type {
+            if let Type::Reference(d, _) = var_type.peel_link() {
                 self.fields_of = *d;
             } else if !self.first_pass {
                 diagnostic!(
@@ -2821,7 +2821,7 @@ use #count instead"
     ///
     /// The inverse of [`crate::parser::radix_for`]; `10` is the decimal default, which no
     /// refusal reports, so it has no letter here.
-    fn radix_letter(radix: i32) -> &'static str {
+    pub(super) fn radix_letter(radix: i32) -> &'static str {
         match radix {
             -1 => "j",
             1 => "e",
@@ -7567,6 +7567,46 @@ use #count instead"
         let mut body = Value::Null;
         self.parse_block("fields", &mut body, &Type::Void);
 
+        // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
+        // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete
+        // struct (`resolve_pending_fields`).
+        if self.data.is_type_var_placeholder(struct_def_nr)
+            || self.data.is_open_instance(struct_def_nr)
+        {
+            if self.first_pass {
+                *code = v_block(Vec::new(), Type::Void, "field_iter");
+            } else {
+                *code = v_block(
+                    vec![Value::Call(
+                        0,
+                        vec![
+                            Value::Int(Self::FIELDS_PENDING),
+                            Value::Int(struct_def_nr as i32),
+                            Value::Int(i32::from(loop_var)),
+                            source_expr.clone(),
+                            body,
+                        ],
+                    )],
+                    Type::Void,
+                    "field_iter",
+                );
+            }
+            return;
+        }
+
+        self.unroll_field_iteration_blocks(struct_def_nr, loop_var, source_expr, &body, code);
+    }
+
+    pub(super) fn unroll_field_iteration_blocks(
+        &mut self,
+        struct_def_nr: u32,
+        loop_var: u16,
+        source_expr: &Value,
+        body: &Value,
+        code: &mut Value,
+    ) {
+        let field_def_nr = self.data.def_nr("StructField");
+
         // @PLN85 45-field-iter — OWNED-text locals bound in the body (a text
         // match-payload binding `is FvText { v }`, or a `"{v}"` interpolation
         // `__work`) are PER-ITERATION temporaries.  The body is parsed ONCE and
@@ -7580,7 +7620,7 @@ use #count instead"
         // — an outer accumulator (`r += v`) is an `OpAppendText`, not a `Set`, so it
         // is left shared; a borrow/skip_free binding owns no allocation.
         let mut set_targets: Vec<u16> = Vec::new();
-        Self::collect_set_targets(&body, &mut set_targets);
+        Self::collect_set_targets(body, &mut set_targets);
         let owned_text_locals: Vec<u16> = set_targets
             .into_iter()
             .filter(|&v| {

@@ -1661,15 +1661,30 @@ impl Parser {
         // INTO a struct is always asked: the stdlib declares conversions (`operator
         // to_version`) without setting the flag, and the flag is not in a warm stdlib cache,
         // so a cast must not depend on whether the stdlib was parsed or loaded.
+        let from = &from.unrewritten();
+        let from_tv = match from.base() {
+            Type::Reference(tv, _) if self.data.is_type_var_placeholder(*tv) => Some(*tv),
+            _ => None,
+        };
         if self.default
-            || (!self.data.user_operator_conversions && !matches!(to.base(), Type::Reference(..)))
+            || (!self.data.user_operator_conversions
+                && from_tv.is_none()
+                && !matches!(to.base(), Type::Reference(..)))
         {
             return None;
         }
-        let from = &from.unrewritten();
         let name = self.data.conversion_name(to.base())?;
         let form = format!("to_{name}");
-        let m = self.data.find_op_method(u16::MAX, &form, from.base());
+        if let Some(tv) = from_tv
+            && !self.has_bound_for_method(&form, tv, None)
+        {
+            return None;
+        }
+        let m = if let Some(tv) = from_tv {
+            self.data.def_nr(&self.data.method_key(tv, &form, 1))
+        } else {
+            self.data.find_op_method(u16::MAX, &form, from.base())
+        };
         if m == u32::MAX {
             return None;
         }

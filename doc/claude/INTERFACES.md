@@ -402,9 +402,6 @@ A unary member is checked exactly as a binary one is: a program's type meets it 
   store and enum representations rather than introducing vtables or fat pointers.
 - **Composite interfaces / interface inheritance** — `interface A extends B` is
   not supported; declare the methods directly in the interface that needs them.
-- **Naming a companion type outside its interface** — an associated type is in scope
-  (§ Associated types below), but `Self.<Name>` is spellable only inside the declaring
-  interface's body, so a generic cannot write `S.Rows` in its own signature.
 - **Implementing an interface for a type you didn't define** — satisfaction is
   structural; if the method exists with the right signature, it counts. There is
   no orphan rule.
@@ -553,9 +550,12 @@ byte-identical to the same body written against the concrete types by hand. It i
 not dynamic dispatch and not a trait-object system — it names a type in a
 contract, it does not choose an implementation at run time.
 
-Two rules on the syntax: the name is a type name and is enforced **CamelCase**,
-and `Self.<Name>` is only spellable inside the declaring interface's body —
-elsewhere a `.` after a type is not this construct.
+Two rules on the syntax: the name is a type name and is enforced **CamelCase**;
+`Self.<Name>` is spellable inside the declaring interface's body, and `<T>.<Name>`
+is spellable across any generic `<T: … + I + …>`'s parameters (`x: B.Item`,
+`slot: &B.Item`, `xs: vector<B.Item>`, `opt: B.Item?`), return type (`-> B.Item`),
+and body (`@FR-G-Companion`).  If two bounds on `T` both declare `<Name>`, `<T>.<Name>`
+is refused naming both interfaces.
 
 Shipped as @PLN125 arc A; `tests/scripts/pln125-a2c-companion.loft` is the
 behaviour matrix.
@@ -727,6 +727,11 @@ interfaces are one stub, so the second is taken to agree with the first.
 Every type satisfies `Equatable` (`(G-Sat-Eq)`, @C91): a struct, `value struct`, struct-enum,
 vector or keyed collection with no `op ==` of its own is compared by content in the monomorph,
 exactly as a concrete `a == b` on it is; a tuple element by element, nested tuples included.
+Every type that `(F-Render)` formats out of the box — scalars, `text`, structs without a plain
+`fn to_text`, enums, variants, and `vector<T>` — as well as any type defining
+`operator to_text(self: T) -> text` or `operator to_text(self: T, spec: text) -> text` satisfies
+`Printable` (`(G-Sat-Print)`), formatting structurally or as `:j` JSON in `"{x}"` / `"{x:j}"` /
+`x.to_text()` / `x as text` unless overridden by `operator to_text`.
 
 **Stdlib functions converted from native to bounded-generic loft** (depends on I8):
 

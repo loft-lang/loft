@@ -172,9 +172,9 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   An interface value (`x: Named`) would require a runtime vtable or fat-pointer object holding an
   unknown record layout.  `@C175` declines runtime vtable / FFI-like interface structures while
   keeping compile-time generic and interface generalisations open wherever they lower onto loft's
-  existing concrete store and value layouts — queued in `W6b` (built-in structural/`"{x:j}"`
-  formatting under `<T: Printable>`), `W6c` (`B.Item` companion types in generic parameter
-  position), and `W7c` (`interface Sub: Base` superbounds).
+  existing concrete store and value layouts: `W6b` (`(G-Sat-Print)` built-in structural/`"{x:j}"`
+  formatting under `<T: Printable>`) and `W6c` (`B.Item` companion types in generic parameter
+  position, `@FR-G-Companion`) **shipped**; `W7c` (`interface Sub: Base` superbounds) remains queued.
 
 ### R4 — syntax and AST macros (metaprogramming)
 
@@ -184,10 +184,10 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   compile-time field unrolling (`for f in x#fields`, `@F111`), typed `"{…}"` builders (`lit` +
   `hole_<kind>`, `@PLN124`), `"{x}"`/`:j` formatting, structural `==` (`@C134`), JSON schema parsing,
   and store layout upgrades.
-- **What we could do.** Syntax/AST macros stay out (`@C174`).  Specialising `type_of` (currently
-  returning `"__typevar_T#N"` inside `fn<T>`), `field_value`, and `for f in x#fields` during
-  monomorphisation (`@FR-G-Mono`), along with built-in generic `"{x}"` / `"{x:j}"` formatting, is
-  queued in `W6a`–`W6b`.
+- **What we could do.** Syntax/AST macros stay out (`@C174`).  `W6a`–`W6b` **shipped**: `type_of`,
+  `field_value`, `type_name`, and `for f in x#fields` now specialise per concrete monomorph
+  (`@FR-G-Mono`), and `<T: Printable>` (`@FR-G-Sat-Print`) formats structs, enums, variants, and
+  vectors structurally or via `:j` JSON inside generics.
 
 ### R5 — `map`, `filter` and `reduce` take only a vector
 

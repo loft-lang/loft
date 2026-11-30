@@ -307,8 +307,11 @@ impl Parser {
         if !self.satisfies(r, &bindings) {
             return None;
         }
-        // `Box<T>` ranks as the instance the binding names (@PLN165 D5).
+        // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
+        // `@FR-G-Companion`).
         let mut bindings = bindings;
+        let (assoc, _) = self.infer_associated(r, &bindings);
+        bindings.extend(assoc);
         let open = self.open_instance_bindings(&bindings, r);
         bindings.extend(open);
         let declared: Vec<Type> = self

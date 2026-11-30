@@ -207,6 +207,22 @@ impl Parser {
         }
     }
 
+    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
+    /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
+    /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, or a
+    /// `vector`?
+    pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
+        if self.data.is_type_var_placeholder(concrete_nr) {
+            return false;
+        }
+        let name = self.data.def(concrete_nr).name();
+        match self.data.def_type(concrete_nr) {
+            DefType::Struct => !name.starts_with("__tuple<"),
+            DefType::Enum | DefType::EnumValue => true,
+            _ => name == "vector",
+        }
+    }
+
     /// Is `child_nr` (named `member`) the symbolic alias of an `operator` member of the same
     /// interface — `OpLt` beside `operator compare`, `OpMin` at one operand beside `operator
     /// negate`?  Read from the interface's own members, so it holds for an interface loaded
@@ -452,6 +468,7 @@ impl Parser {
                 found = u32::MAX;
             }
             let want = Self::visible_arity(&self.data, child_nr);
+            let raw_found = found;
             if found != u32::MAX && Self::visible_arity(&self.data, found) != want {
                 found = self
                     .data
@@ -501,15 +518,11 @@ impl Parser {
                     }
                 }
             }
-            // `(G-Sat-Eq)`, @C91 — every type satisfies `==`: one with no `OpEq` of its own is
-            // compared by content, which the monomorph lowers (`content_eq_pending`).  An
-            // `OpEq` that does not take `(Self, Self)` is not its own for this purpose: the
-            // concrete `a == b` compares such a type by content too.
-            if found == u32::MAX
-                && method_suffix == "OpEq"
-                && want == 2
-                && self.content_comparable(concrete_nr)
-            {
+            if self.builtin_bound_satisfied(
+                (child_nr, &method_suffix, want, raw_found, concrete_nr),
+                &mut found,
+                &mut misfit,
+            ) {
                 continue;
             }
             self.record_member_verdict(
@@ -533,6 +546,40 @@ impl Parser {
             ));
         }
         out
+    }
+
+    /// `(G-Sat-Eq)` (`@C91`) and `(G-Sat-Print)` (`@FR-G-Sat-Print`) — built-in structural
+    /// satisfaction for `==` and `Printable`:
+    /// - Every type satisfies `==`: one with no `OpEq` of its own is compared by content in the
+    ///   monomorph (`content_eq_pending`).
+    /// - Every type that `(F-Render)` formats out of the box (structs without a plain
+    ///   `fn to_text`, enums, variants, `vector`) and any type defining
+    ///   `operator to_text(self, spec: text) -> text` satisfies `Printable`; a plain `fn to_text`
+    ///   still reaches `record_member_verdict` so `@FR-Op-Iface` reports that `operator` is needed.
+    fn builtin_bound_satisfied(
+        &self,
+        (child_nr, method_suffix, want, raw_found, concrete_nr): (u32, &str, usize, u32, u32),
+        found: &mut u32,
+        misfit: &mut Option<String>,
+    ) -> bool {
+        if *found != u32::MAX {
+            return false;
+        }
+        if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
+            return true;
+        }
+        if method_suffix != "to_text" || want != 1 || !self.data.def(child_nr).operator_form() {
+            return false;
+        }
+        if raw_found == u32::MAX {
+            self.structurally_printable(concrete_nr)
+        } else if self.data.def(raw_found).operator_form() {
+            true
+        } else {
+            *found = raw_found;
+            *misfit = None;
+            false
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1130,10 +1177,12 @@ impl Parser {
         let Some(bindings) = Self::bind_template(&self.data, d_nr, types) else {
             return declared;
         };
-        let known: Vec<(u32, Type)> = bindings
+        let mut known: Vec<(u32, Type)> = bindings
             .into_iter()
             .filter(|(_, b)| !b.is_unknown())
             .collect();
+        let (assoc, _) = self.infer_associated(d_nr, &known);
+        known.extend(assoc);
         // Closed: `f: fn(Grid<T>) -> integer` at `T = integer` hands the lambda the call's
         // `Grid<integer>`, where a plain substitution left the open `Grid<T>` (@PLN165 D11).
         let hint = self.close_open(&declared, &known);

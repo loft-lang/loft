@@ -74,6 +74,11 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
             No `impl` declaration is written or needed — having the methods IS satisfying.
   (G-Sat-Eq) every type satisfies `Equatable`: one with no `OpEq` of its own is compared by
             (E-Eq)'s content `==` in the monomorph, one with an `OpEq` by that.
+  (G-Sat-Print) every type (F-Render) formats out of the box (a scalar, `text`, a struct with no
+            plain `fn to_text`, an enum, a variant, a `vector`) and any type with
+            `operator to_text(self: C, spec: text) -> text` satisfies `Printable`: one with no
+            `operator to_text` of its own is formatted by (F-Render) in the monomorph (`"{x}"`,
+            `"{x:j}"`, `x.to_text()`, `x as text`), one with `operator to_text` by that.
 ```
 
 **In words.** A type satisfies an interface when every required (bodyless) method exists for it with
@@ -119,8 +124,9 @@ method it is allowed to call on a `T`. Multiple bounds combine with `+`.
 ```
   (G-Mono)   a call f(ā) with concrete argument types C̄ SPECIALISES f: the parser produces a
              per-C̄ copy of f with [T ↦ C] applied throughout (attribute, return, and body types;
-             every CONSTANT derived from a type — a schema row, an element width, the op a
-             builtin lowers to; and every method call re-resolved to C's concrete function).
+             every CONSTANT derived from a type — a schema row, an element width, `type_of`,
+             `field_value`, `type_name`, `for f in x#fields` unrolling, and the op a builtin
+             lowers to; and every method call re-resolved to C's concrete function).
              A method template `x.m()` specialises the same way.  This happens ONCE, in
              the parser, before backend selection — so the interpreter and `--native` receive the
              SAME specialised IR.  There is NO runtime interface value and NO dynamic dispatch.
@@ -179,7 +185,9 @@ of visible functions at different call sites.
 
 ```
   (G-Companion)  an interface may name a companion type: `type R` or `type R: J₁ + … + Jₖ` in its
-             body, spelled `Self.R` in its own signatures and nowhere else.  It is a type
+             body, spelled `Self.R` in its own signatures and `T.R` on any header variable
+             `<T: … + I + …>` in a generic's parameters, return type, and body (refused as
+             ambiguous when two bounds on T both declare `type R`).  It is a type
              variable owned by the interface: inside a generic it dispatches through its bounds
              as `<T: J>` does, and at each instantiation it binds to the ONE concrete type the
              implementor's own signatures write where the interface writes `Self.R` — return and
@@ -258,14 +266,13 @@ kind cannot be half-read.
              (each a decided edge, not a deviation): an interface-typed VALUE / variable
              (`x: I = …` — dynamic dispatch); interface INHERITANCE (`interface A extends B`);
              a GENERIC method inside an interface; a FACTORY method (a `Self` return with no
-             `self` parameter); naming an associated type (G-Companion) outside its interface
-             (`S.Rows` in a generic's own signature).
+             `self` parameter).
 ```
 
 **In words.** You cannot store a value at its interface type and dispatch on it at runtime
 (`x: Sizable = …` is rejected) — an interface only ever appears as a generic *bound*. Inheritance,
-generic interface methods, no-`self` factory methods and a companion type named
-outside its interface are deliberately not in the language (see [INTERFACES.md § out of scope](../INTERFACES.md)); each is a
+generic interface methods, and no-`self` factory methods are deliberately not in the language
+(see [INTERFACES.md § out of scope](../INTERFACES.md)); each is a
 decided boundary, so it belongs here as a scope rule, not as a deviation to close.
 
 ---
@@ -280,6 +287,19 @@ The record, and every closed deviation, are in the companion
 
 - **Declare + structurally satisfy (`G-Iface` / `G-Sat`)** — `interface Sizable { fn size(self:
   Self) -> integer }` with `fn size(self: Box) -> integer` makes `Box ⊨ Sizable` — no `impl`.
+- **Structural `Printable` (`G-Sat-Print`)** — every scalar, `text`, struct without a plain
+  `fn to_text`, enum, variant, `vector`, and 2-parameter `operator to_text(self, spec: text)`
+  satisfies `Printable`, formatting via `(F-Render)` (`"{x}"`, `"{x:j}"`, `x.to_text()`,
+  `x as text`) unless overridden by `operator to_text`
+  (`loft-suite/rules/interfaces/G-Sat-Print/`).
+- **Companion types in generic signatures (`G-Companion`)** — `B.Item` parses and unifies across
+  a generic's parameters (`x: B.Item`, `slot: &B.Item`, `xs: vector<B.Item>`, `opt: B.Item?`,
+  including before `B` and under forward-declared or `+`-combined bounds), return type, overload
+  ranking, and short-lambda hints (`loft-suite/rules/interfaces/G-Companion/`).
+- **Reflection and `#fields` specialise per monomorph (`G-Mono`)** — `type_of`, `field_value`
+  (single-position and path), `type_name`, and `for f in x#fields` inside `<T>` generics resolve
+  against each monomorph's concrete type and refuse non-record / non-struct instantiations at
+  compile time (`loft-suite/rules/interfaces/G-Mono/`).
 - **Default `fn` bodies (`G-Default` / `G-Sat`)** — a defaulted `fn` member is checked at the
   interface declaration, satisfies `(G-Sat)` when omitted, yields to a concrete `fn` on `C` (both
   directly and when called from a sibling default), enters concrete `c.m(…)` / `m(c, …)` selection
