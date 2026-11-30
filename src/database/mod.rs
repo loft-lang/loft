@@ -18,6 +18,7 @@ mod upgrade;
 mod upgrade_map;
 pub use field_groups::{LinkedFieldGroup, LinkedFieldKind};
 mod format;
+pub(crate) use format::fill_display_marks;
 mod io;
 pub mod journal;
 pub mod lazy;

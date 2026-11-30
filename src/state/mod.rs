@@ -751,6 +751,9 @@ pub struct State {
     /// which is freed when the generator runs dry while its count is still read; the entry
     /// goes with the last holder's release (`(G-Hold)`).
     pub(crate) cursor_counts: std::collections::HashMap<(u16, u32, u32), (i64, u32)>,
+    /// `@C177` — the types with their own `operator to_text` (`Data::render_overrides`),
+    /// read once from the program's definitions on the first DISPLAY render of a record.
+    pub(crate) render_table: Option<Vec<(u16, u32)>>,
     /// Indices of currently-running coroutines in `coroutines`.
     pub active_coroutines: Vec<usize>,
     /// Recursion depth counter for `generate`; reset to 0 when code generation starts.
@@ -1128,6 +1131,7 @@ impl State {
             coroutines: vec![None], // index 0 = null sentinel
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
+            render_table: None,
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]
@@ -9588,6 +9592,7 @@ impl State {
             coroutines: vec![None],
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
+            render_table: None,
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]

@@ -859,6 +859,17 @@ impl State {
                 val.pos
             );
         }
+        // `@C177`, `(F-Mode)` — a DISPLAY render (no `:j`) writes a type's own
+        // `operator to_text` at every depth; DATA never does.
+        let table = if format & 2 == 0 {
+            self.display_overrides().to_vec()
+        } else {
+            Vec::new()
+        };
+        let display = !table.is_empty();
+        if display {
+            self.database.begin_display(table);
+        }
         let mut s = String::new();
         let top = ShowDb {
             stores: &self.database,
@@ -876,7 +887,61 @@ impl State {
         };
         // `@FR-F-Render-Ref` — references render as pointers, `$refs` beside them.
         self.database.render_top(&mut s, &top);
+        if display {
+            let met = self.database.end_display();
+            if !met.is_empty() {
+                let texts: Vec<String> = met
+                    .iter()
+                    .map(|&(db, o)| self.call_display_override(o, db))
+                    .collect();
+                s = crate::database::fill_display_marks(&s, &texts);
+            }
+        }
         s
+    }
+
+    /// `@C177` — the program's types with their own `operator to_text`, read once.
+    fn display_overrides(&mut self) -> &[(u16, u32)] {
+        if self.render_table.is_none() {
+            let table = self
+                .data_ptr
+                .get()
+                .map(crate::data::Data::render_overrides)
+                .unwrap_or_default();
+            self.render_table = Some(table);
+        }
+        self.render_table.as_deref().unwrap_or(&[])
+    }
+
+    /// `@C177` — the text the override `o` gives the record at `db`; a nested value receives
+    /// the empty spec, since the hole's spec shapes the rendering as a whole.
+    fn call_display_override(&mut self, o: u32, db: DbRef) -> String {
+        let mut this = crate::host_abi::LibArg::ZERO;
+        this.dbref = db;
+        let mut spec = crate::host_abi::LibArg::ZERO;
+        spec.text_ptr = "".as_ptr();
+        spec.text_len = 0;
+        let visible = self.data_ptr.get().map_or(1, |d| {
+            d.def(o).attributes().iter().filter(|a| !a.hidden).count()
+        });
+        let args: Vec<crate::host_abi::LibArg> = if visible > 1 {
+            vec![this, spec]
+        } else {
+            vec![this]
+        };
+        let none = DbRef {
+            store_nr: 0,
+            rec: 0,
+            pos: 0,
+        };
+        let ret = self.call_back(o, none, &args);
+        if ret.text_ptr.is_null() {
+            return "null".to_string();
+        }
+        // SAFETY: `call_back` answers a text as the bytes of `call_back_text`, valid until the
+        // next call back.
+        let bytes = unsafe { std::slice::from_raw_parts(ret.text_ptr, ret.text_len) };
+        String::from_utf8_lossy(bytes).into_owned()
     }
 
     pub fn database(&mut self) {

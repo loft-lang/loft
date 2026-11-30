@@ -286,6 +286,16 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
         collect_fn_ref_literals(def.code(), data, def.variables(), &mut calls, returns_fn);
         // A reachable lambda's closure record can be released through a fn-ref that no local
         // record names, and `OpDropFnRef` dispatches to its cascade by `d_nr` (loft#1609).
+        // `@C177` — a record rendered for DISPLAY calls the `operator to_text` of each type it
+        // holds that has one (`(F-Mode)`), a call no IR node spells.  Over-approximation, as the
+        // fn-ref rules are: every override, where any record is formatted.
+        let format_ops = [
+            data.def_nr("OpFormatDatabase"),
+            data.def_nr("OpFormatStackDatabase"),
+        ];
+        if calls.iter().any(|c| format_ops.contains(c)) {
+            calls.extend(data.render_overrides().into_iter().map(|(_, o)| o));
+        }
         let record = def.closure_record();
         if record != u32::MAX {
             let cascade = data.drop_cascade_nr(record);

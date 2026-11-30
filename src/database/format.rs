@@ -63,6 +63,49 @@ pub(crate) struct RenderState {
     /// `@FR-F-Render-Ref` — the reference context of the top-level render in progress, or
     /// `None` outside one (and for a value whose type reaches no reference).
     refs: Option<RefRender>,
+    /// `@C177`, `(F-Mode)` — a DISPLAY render: the types with their own `operator to_text`
+    /// (store type, override), and the values the walk met of those types, each left as an
+    /// `OVR_MARK` for the caller to fill with the override's text.  Empty for a DATA render.
+    display: Vec<(u16, u32)>,
+    overridden: Vec<(DbRef, u32)>,
+}
+
+/// The marker an overridden value leaves until its `operator to_text` has answered (`@C177`).
+const OVR_MARK_OPEN: &str = "\u{1}\u{2}O";
+const OVR_MARK_CLOSE: char = '\u{2}';
+
+impl Stores {
+    /// `@C177` — start a DISPLAY render: a value of a type in `overrides` is left as a marker.
+    pub(crate) fn begin_display(&self, overrides: Vec<(u16, u32)>) {
+        self.rendering(|r| {
+            r.display = overrides;
+            r.overridden.clear();
+        });
+    }
+
+    /// `@C177` — end a DISPLAY render: the overridden values it met, marker `k` naming the `k`th.
+    pub(crate) fn end_display(&self) -> Vec<(DbRef, u32)> {
+        self.rendering(|r| {
+            r.display.clear();
+            std::mem::take(&mut r.overridden)
+        })
+    }
+}
+
+/// `@C177` — `text` with each `OVR_MARK` `k` replaced by `texts[k]`.
+pub(crate) fn fill_display_marks(text: &str, texts: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OVR_MARK_OPEN) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + OVR_MARK_OPEN.len()..];
+        let end = after.find(OVR_MARK_CLOSE).unwrap_or(after.len());
+        let k: usize = after[..end].parse().unwrap_or(usize::MAX);
+        out.push_str(texts.get(k).map_or("", String::as_str));
+        rest = after.get(end + OVR_MARK_CLOSE.len_utf8()..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
 }
 
 impl Stores {
@@ -1699,6 +1742,28 @@ impl ShowDb<'_> {
         if self.rec == 0 {
             write!(s, "null").unwrap();
             return;
+        }
+        // `@C177`, `(F-Mode)` — in a DISPLAY render a type's own `operator to_text` renders it,
+        // at any depth: leave a marker, filled once the walk is done (the walk cannot run loft).
+        if !self.json && !self.loft {
+            let db = DbRef {
+                store_nr: self.store,
+                rec: self.rec,
+                pos: self.pos,
+            };
+            let k = self.stores.rendering(|r| {
+                let o = r
+                    .display
+                    .iter()
+                    .find(|(t, _)| *t == self.known_type)
+                    .map(|(_, o)| *o)?;
+                r.overridden.push((db, o));
+                Some(r.overridden.len() - 1)
+            });
+            if let Some(k) = k {
+                write!(s, "{OVR_MARK_OPEN}{k}{OVR_MARK_CLOSE}").unwrap();
+                return;
+            }
         }
         // `@FR-F-Render-Ref` — a record's pointer is the path the walk wrote it at, first one wins.
         if matches!(

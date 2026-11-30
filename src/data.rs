@@ -15344,6 +15344,43 @@ impl Data {
         self.used_attributes.insert((d_nr, a_nr));
     }
 
+    /// `@C177`, `(F-Mode)` — a type's own `operator to_text`, the DISPLAY rendering of every
+    /// value of the type at every depth: the definition, or `u32::MAX`.  A plain `fn to_text`
+    /// is an ordinary function and renders nothing (`@FR-Op-Mark`).
+    #[must_use]
+    pub fn render_override(&self, type_nr: u32) -> u32 {
+        if type_nr == u32::MAX || type_nr >= self.definitions() {
+            return u32::MAX;
+        }
+        let def = self.def(type_nr);
+        if def.name().is_empty() || !matches!(self.def_type(type_nr), DefType::Struct) {
+            return u32::MAX;
+        }
+        let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
+        let mut found = self.def_nr(&mangled);
+        if found == u32::MAX {
+            found = self.source_nr(def.source, &mangled);
+        }
+        if found != u32::MAX && self.def(found).operator_form() {
+            found
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// `@C177` — every type with its own `operator to_text`, as (its store type, the
+    /// override): the table the DISPLAY walk of each runtime consults.
+    #[must_use]
+    pub fn render_overrides(&self) -> Vec<(u16, u32)> {
+        (0..self.definitions())
+            .filter_map(|d| {
+                let o = self.render_override(d);
+                let kt = self.def(d).known_type();
+                (o != u32::MAX && kt != u16::MAX).then_some((kt, o))
+            })
+            .collect()
+    }
+
     pub fn def_used(&mut self, d_nr: u32) {
         self.used_definitions.insert(d_nr);
     }
