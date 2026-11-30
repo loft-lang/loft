@@ -11,23 +11,23 @@ source = "registry"
 
 [[package]]
 name = "server"
-version = "0.8.0"
-url = "https://github.com/loft-lang/loft-libs-net/releases/download/server-v0.8.0/server-0.8.0.tar.gz"
-sha256 = "20b2916d26a7f999f033eb9b401da8874873140641e758d7a43abf76938c2ebe"
+version = "0.8.1"
+url = "https://github.com/loft-lang/loft-libs-net/releases/download/server-v0.8.1/server-0.8.1.tar.gz"
+sha256 = "da1e4ea36467d221e92d8eba6aba4440d2317b66fefa1fe80362936111c5ae51"
 source = "registry"
 deps = ["web"]
 
 [[package]]
 name = "game_protocol"
-version = "0.1.8"
-url = "https://github.com/loft-lang/loft-libs-net/releases/download/game_protocol-v0.1.8/game_protocol-0.1.8.tar.gz"
-sha256 = "22eecffb42c76bb535d3e13d4b83ab57b3b7f0d6907d898fe0eb949b3a3d67fe"
+version = "0.1.9"
+url = "https://github.com/loft-lang/loft-libs-net/releases/download/game_protocol-v0.1.9/game_protocol-0.1.9.tar.gz"
+sha256 = "d489b00193bc372c1721c1dbd523ecd19974bdc72e40ec9f491fba0d28e5f17a"
 source = "registry"
 deps = ["server", "web"]
 
 [[package]]
 name = "hex_world"
-version = "0.2.3"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_world-v0.2.3/hex_world-0.2.3.tar.gz"
-sha256 = "7474ba843669a4b9910464ca0a37a33da328255a3fa2474235274289b3a862a0"
+version = "0.2.4"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_world-v0.2.4/hex_world-0.2.4.tar.gz"
+sha256 = "70dba44b999cdc71bdf7a66c3bef6801de0f9597c4686e82412d5bd98cf57237"
 source = "registry"
