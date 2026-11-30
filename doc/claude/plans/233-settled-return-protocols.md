@@ -205,16 +205,15 @@ diagnostic and changes no protocol, and end states differ in 2 programs, neither
 
 **The self-hosted C generator** (`pass3_check.py --lib selfhost/src --lib selfhost/crt/src
 --mem 8 --timeout 900 selfhost/front/cgen.loft`): pass 3 changes the code of 5 of its 3252
-functions, and nothing else (the rest of the IR diff is bytecode offsets).  The six "borrow-set"
-callers the stale-read report names are no use-after-free: the frees are placed from the final
-protocols, so a caller typed owned on pass 2 frees nothing the callee lends (traced with
-`LOFT_TRACE_DB=1` on a reduction, `pick(x: Cx) -> Cx { x }` above `struct Cx`).  `plans` and
-`before` emit the same code on both passes; `call_writes`, `proven_params`, `hoist_paths` and
-`replace_var` differ by a null-initialised buffer or the order of null-inits.  Open:
-`displaced_owned_slots`, where pass 3 tests a nullable element against null before projecting
-its field and pass 2 does not.  The class behind all of them: pass 1 cannot type a parameter
-whose type is declared in a file it reaches later (`x=unknown(4844)`), so a return that borrows
-it reads as fresh.  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
+functions.  None of the five was a pass-2 defect: pass 3 began each body with
+the variable table, return and attributes pass 2 began it with, but with pass 2's BODY where pass
+2 had read pass 1's, and `parse_code` reads that body as its lookahead (`(N-Index)`'s length
+locals: `k = len(mine); mine[k - 1]` trusted or not).  `BodyStart` now restores the body too,
+and pass 3 changes the code of none of the 3252.  The six "borrow-set" callers the stale-read
+report names are no use-after-free: the frees are placed from the final protocols (traced with
+`LOFT_TRACE_DB=1` on a reduction, `pick(x: Cx) -> Cx { x }` above `struct Cx`).  Pass 1 cannot
+type a parameter whose type is declared in a file it reaches later (`x=unknown(4844)`), so such
+a return reads as fresh on pass 1 and as a borrow on pass 2; no code changes with it.  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
 create again what pass 2 created once (`instantiate_template` returns an existing instance before
 its bound check), so it is no pass-2 defect.
 

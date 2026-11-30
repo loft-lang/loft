@@ -67,27 +67,39 @@ def check(loft, path, libs=(), mem_gb=4, limit=120):
                            check=False)
     except subprocess.TimeoutExpired:
         return path, None
-    p2, p3, diags, gaps, protos, begun = [], [], [], [], [], False
+    # One run can hold several parses (a program with libraries parses them as a unit of
+    # their own first), each its own pass 1, pass 2 and pass 3: a `state 1` line after pass-2
+    # lines starts the next parse, and each parse's pass 2 is compared with its own pass 3.
+    parses, diags, gaps, protos, begun = [], [], [], [], False
+    p2, p3, phase = [], [], 1
     for line in r.stderr.splitlines():
+        if line.startswith("state 1 ") and phase != 1:
+            parses.append((p2, p3))
+            p2, p3, phase = [], [], 1
         if line == "state pass3-begin":
             begun = True
+            phase = 3
         elif line.startswith("state 2 "):
-            (p3 if begun else p2).append(line)
+            if phase == 1:
+                phase = 2
+            (p3 if phase == 3 else p2).append(line)
         elif line.startswith("return-drift\tdiag\t+\t"):
             diags.append(line.split("\t", 3)[3])
         elif line.startswith("return-drift\tdiag\t-\t"):
             gaps.append(line.split("\t", 3)[3])
         elif line.startswith("return-drift\tpass3\t"):
             protos.append(line.split("\t", 2)[2])
+    parses.append((p2, p3))
     if not begun:
         return path, None
-    a, b = end_states(p2), end_states(p3)
     states = []
-    for fn, lines in a.items():
-        if fn in b and lines != b[fn]:
-            gone = [x for x in lines if x not in b[fn]][:2]
-            came = [x for x in b[fn] if x not in lines][:2]
-            states.append(f"{fn}: {' '.join(gone)} => {' '.join(came)}")
+    for p2, p3 in parses:
+        a, b = end_states(p2), end_states(p3)
+        for fn, lines in a.items():
+            if fn in b and lines != b[fn]:
+                gone = [x for x in lines if x not in b[fn]][:2]
+                came = [x for x in b[fn] if x not in lines][:2]
+                states.append(f"{fn}: {' '.join(gone)} => {' '.join(came)}")
     return path, (states, diags, protos, gaps)
 
 
