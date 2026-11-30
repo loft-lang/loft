@@ -809,6 +809,38 @@ impl Parser {
     /// two-pass contract. Idempotent wherever the two passes already agreed, which is what
     /// keeps `bytecode-comparisons/bound-stubs-corpus.loft` byte-identical.
     pub(super) fn refresh_bound_method_stubs(&mut self) {
+        // `@FR-G-Iface` — wire forward-declared superinterfaces recorded on pass 1 before
+        // refreshing and minting any inherited bound-method stubs for type-variable holders.
+        let iface_supers: Vec<(u32, Vec<String>)> = self
+            .iface_super_names
+            .iter()
+            .map(|(&i, names)| (i, names.iter().map(|(n, _)| n.clone()).collect()))
+            .collect();
+        for (iface_nr, names) in iface_supers {
+            let mut resolved = Vec::new();
+            for b in names {
+                let b_nr = self.data.def_nr(&b);
+                if b_nr != u32::MAX
+                    && matches!(self.data.def_type(b_nr), DefType::Interface)
+                    && b_nr != iface_nr
+                    && !self.data.interface_extends(b_nr, iface_nr)
+                    && !resolved.contains(&b_nr)
+                {
+                    resolved.push(b_nr);
+                }
+            }
+            self.data.definitions[iface_nr as usize].bounds = resolved;
+        }
+        let holders: Vec<(u32, Vec<u32>)> = (0..self.data.definitions.len() as u32)
+            .filter(|&d| {
+                self.data.def(d).bound_holder
+                    && !self.data.definitions[d as usize].bounds.is_empty()
+            })
+            .map(|d| (d, self.data.definitions[d as usize].bounds.clone()))
+            .collect();
+        for (holder_nr, bounds) in holders {
+            self.create_bound_method_stubs(holder_nr, &bounds);
+        }
         for (stub_nr, child_nr, holder_nr) in std::mem::take(&mut self.bound_method_stubs) {
             self.set_bound_stub_signature(stub_nr, child_nr, holder_nr);
         }

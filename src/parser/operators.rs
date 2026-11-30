@@ -2514,11 +2514,19 @@ impl Parser {
                 }
             }
             if operator.is_empty() {
-                // `expr is VariantName` — variant check at comparison precedence.
-                // Returns boolean: true if the enum value matches the named variant.
+                // `expr is [not] V₁ | V₂` — variant check at comparison precedence.
+                // Returns boolean: true if (or for `is not`, unless) the enum value matches.
                 if precedence == 3 && self.lexer.has_token("is") {
+                    let save_not = self.lexer.link();
+                    let negated = if self.lexer.has_identifier().as_deref() == Some("not") {
+                        true
+                    } else {
+                        self.lexer.revert(save_not);
+                        false
+                    };
                     if let Some(variant_name) = self.lexer.has_identifier() {
-                        current_type = self.parse_is_variant(code, &current_type, &variant_name);
+                        current_type =
+                            self.parse_is_variant(code, &current_type, &variant_name, negated);
                     } else {
                         // A value after `is` (`x is 3`): read it as the operand the author
                         // wrote, so the condition ends where they ended it and the body that
@@ -6281,10 +6289,9 @@ impl Parser {
                 // as a division by a constant zero does, unless it is checked directly: inside
                 // `if s is Circle { … }`, or spelled `as Circle?` for null on a miss.
                 if !nullable_cast && let Some(disc) = self.variant_cast_disc(ctp, &rt) {
-                    let proven = self
-                        .variant_proven
-                        .iter()
-                        .any(|(s, d)| *d == disc && Self::same_projection(s, &cast_operand));
+                    let proven = self.variant_proven.iter().any(|(s, discs)| {
+                        discs.as_slice() == [disc] && Self::same_projection(s, &cast_operand)
+                    });
                     let no_default = if proven {
                         None
                     } else {

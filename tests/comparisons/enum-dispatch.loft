@@ -87,8 +87,27 @@ fn test_match_is_available_but_not_required() {
   assert(said == "shot 7", "`match` is there when the DECISION is what you want");
 }
 
+// @EXPECT_WARNING: Warning[empty-body-return]
+fn stub_metric(self: Rect) -> float { }
+fn stub_metric(self: Circle) -> float { self.r }
+
+fn shot_or_zero(e: Event) -> integer {
+  if e is not Shot { dmg } {
+    return 0;
+  }
+  dmg
+}
+
+fn test_empty_stub_warns_and_is_not_narrows() {
+  s: Shape = Rect { w: 2.0, h: 3.0 };
+  assert(s.stub_metric() == 0.0, "empty-body stub answers 0.0 and warns [empty-body-return]");
+  assert(shot_or_zero(Shot { dmg: 9 }) == 9, "`is not` guard binds dmg after diverging arm");
+  assert(shot_or_zero(Heal { amt: 4 }) == 0, "`is not` guard takes early return on miss");
+}
+
 // The cells, run in order (a script runs nothing by itself).
 test_dispatch_reads_both_arguments();
 test_a_payload_is_a_named_field_read_directly();
 test_the_checked_read_is_the_one_the_lint_names();
 test_match_is_available_but_not_required();
+test_empty_stub_warns_and_is_not_narrows();

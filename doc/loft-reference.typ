@@ -430,9 +430,9 @@ fn area(s: &Shape) -> f64 {
 }
 ```
 
-Upside Each variant's behaviour lives in its own small function — easy to read and extend. Adding a new type of shape only requires a new fn area(self: NewShape) without modifying the dispatch site. Feels like OOP method overriding without the inheritance.
+Upside Each variant's behaviour lives in its own small function — easy to read and extend. Adding a new type of shape only requires a new fn area(self: NewShape) without modifying the dispatch site. Feels like OOP method overriding without the inheritance, and inline checks support is / is not over variant alternations (if s is not Circle { r } | Sphere { r } { return 0.0; }) as loft's early-exit guard narrowing.
 
-Downside A variant needs its own implementation only once something calls the method on a value held as the enum — that call is refused until every variant has one or the enum has a fallback (fn area(self: Shape)) — so a missing one surfaces at the first such call, not where the variant is declared. An empty-body stub (fn area(self: NewShape) -\> float { }) answers the type's default, 0.0, which a caller cannot tell from a computed one; Rust's match makes that decision visible at every site.
+Downside A variant needs its own implementation only once something calls the method on a value held as the enum — that call is refused until every variant has one or the enum has a fallback (fn area(self: Shape)) — so a missing one surfaces at the first such call, not where the variant is declared. An empty-body non-void stub (fn area(self: NewShape) -\> float { }) answers the type's default (0.0) and emits warning\[empty-body-return\] (denied under LOFT\_DENY\_WARNINGS=1) so an intended default is written explicitly as { 0.0 }.
 
 === Closures — same-scope capture works
 
@@ -501,9 +501,9 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 // One function works for all comparable types.
 ```
 
-Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
+Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box; interface declarations can extend superinterfaces (interface Sub: Base), declare companion types (type Item, usable in parameters and returns as B.Item), and carry default fn method bodies that implementors inherit or override with zero runtime overhead; and \<T: Printable\> formats structs, enums and vectors structurally or as JSON ("{x:j}") without \#\[derive\]. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
 
-Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods and operators (including Self.Item companion types), and there are no trait objects (dyn Trait) or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
+Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods and operators, and there are no runtime trait objects (dyn Trait) or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
 === String formatting — embedded expressions
 
@@ -2782,13 +2782,13 @@ Calling area() on a value held as a 'Shape' works like a match on its variant, a
 fn area(self: Shape) -> float { 0.0 }
 ```
 
-That version is the '\_' arm: a variant with its own area() still runs it, and every other variant runs this one. A method only some variants have is fine as long as nothing calls it on a value held as the enum. An empty-body stub for one variant also covers it:
+That version is the '\_' arm: a variant with its own area() still runs it, and every other variant runs this one. A method only some variants have is fine as long as nothing calls it on a value held as the enum. An explicit default stub for one variant also covers it without warning:
 
 ```
-fn area(self: SomeVariant) -> float { }
+fn area(self: SomeVariant) -> float { 0.0 }
 ```
 
-Give the stub a real body — '{ 0.0 }' — when anything reads its result. An empty body hands back the type's default (0.0 for a float, 0 for an integer, "" for text), which is the same on both backends. That is a real value, not a marker: it is not null, so there is nothing to test for, and a caller cannot tell it from a computed 0.0.
+Leaving a non-void body empty (`fn area(self: SomeVariant) -\> float { }`) still answers the type's default (0.0 for a float, 0 for an integer, "" for text) on both backends, and emits `warning\[empty-body-return\]` so the default return is written on purpose rather than by accident.
 
 === Match expressions on enums
 

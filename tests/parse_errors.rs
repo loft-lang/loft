@@ -876,11 +876,14 @@ fn exhausted_on_a_type_that_declares_none_is_refused() {
 
 #[test]
 fn stub_suppresses_missing_variant_warning() {
-    // Rect has an empty-body stub — no warning should be emitted for either variant.
+    // Rect has an empty-body stub — neither missing-variant nor unused-self warns;
+    // empty-body-return nudges towards an explicit `{ 0.0 }`.
     code!(
         "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn area(self: Rect) -> float { }\nfn test() { 1 + 1; }"
+    )
+    .warning(
+        "empty body on `area` implicitly returns the default `float` at stub_suppresses_missing_variant_warning:6:23",
     );
-    // no .warning() → assert_diagnostics expects an empty diagnostic set
 }
 
 // Direct call to stub (empty-body variant method) must not panic
@@ -892,8 +895,10 @@ fn direct_call_to_stub() {
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
 fn test() { r = Rect { w: 3.0, h: 4.0 }; r.area(); }"
+    )
+    .warning(
+        "empty body on `area` implicitly returns the default `float` at direct_call_to_stub:3:23",
     );
-    // no .error() → compilation must succeed
 }
 
 // P257 (2026-05-12) — capturing a vector into a closure body used to
