@@ -323,9 +323,8 @@ Steps, each able to fail on its own:
    check; @C176 (amends @PLN182 Q12), cited at its sites, a guard and the rule; CHANGELOG;
    @F124 / @F32 phase 1 (examples valid before and after, the "ordinary method" sentence
    gone).  `time` 0.4.3 is released and in the registry (2026-11-30, registry `461a271`): the
-   published-lib sweep is clean, 56 of 56.  **Owed before the PR:** `server` 0.8.1 and
-   `game_protocol` 0.1.9 (loft-libs-net#41) wait for C10's call — loft's own copies of the
-   multiplayer examples already call `receive`; @F124 / @F32 / @F37 phase 2 (`<=>` and "reached only through its form"); the C
+   published-lib sweep is clean, 56 of 56.  `server` 0.8.1 and `game_protocol` 0.1.9 are
+   released too (registry `84de031`; both pass the sweep).  **Owed before the PR:** @F124 / @F32 / @F37 phase 2 (`<=>` and "reached only through its form"); the C
    runtime's and the self-hosted lexers' `<=>` (@PLN91); `freeze:broken` on the PR — a
    program that called an operator by name stops compiling.
    **Red on the merged tree before C9** (measured on 5e6c8404b0, a pristine build, not C9's):
