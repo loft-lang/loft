@@ -18,10 +18,11 @@ use std::io::Write;
 /// longest such chain it covers; past it the census reports the program `unsettled`.
 const PASS2_REPEAT_BOUND: usize = 6;
 
-/// @PLN233 phase 2 — pass 2 repeats to settle the returns (`LOFT_PASS2_REPEAT=1`; not yet the
-/// default).
+/// @PLN233 phase 2 — pass 2 repeats to settle the returns.  `LOFT_NO_PASS2_REPEAT=1` turns it
+/// off: the first bisect step for a program whose caller of a function declared below it
+/// changed with the repeat (DEBUG_STORES.md § the switch table).
 fn pass2_may_repeat() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
+    !crate::env_once!(std::env::var_os("LOFT_NO_PASS2_REPEAT").is_some())
 }
 
 impl Parser {
@@ -270,15 +271,14 @@ impl Parser {
         self.after_pass2();
     }
 
-    /// @PLN233 phase 2 — a caller parsed before its callee read the callee's return as the pass
-    /// before left it; where pass 2 changed that return, the caller's typing is stale (a borrow
-    /// of a store it owns, a store it does not own read as its own).  Pass 2 runs again, reading
-    /// the returns it settled, while that holds, at most six times (a chain of callers, each
-    /// declared above its callee, settles one link per run), each run reporting only its own
-    /// diagnostics.  Each run starts every body as pass 2 began it (`pass2_start`), so a body
-    /// lowers as it did on pass 2 and only a caller reached before its callee reads something
-    /// new.  `LOFT_PASS2_REPEAT=1` — measured, not yet the default (the plan file, phase 2
-    /// status).
+    /// `@FR-O-Borrow-Final` (@PLN233 phase 2) — a caller parsed before its callee read the
+    /// callee's return as the pass before left it; where pass 2 changed that return, the
+    /// caller's typing is stale (a borrow of a store it owns, a store it does not own read as
+    /// its own).  Pass 2 runs again, reading the returns it settled, while that holds, at most
+    /// `PASS2_REPEAT_BOUND` times (a chain of callers, each declared above its callee, settles
+    /// one link per run), each run reporting only its own diagnostics.  Each run starts every
+    /// body as pass 2 began it (`pass2_start`), so a body lowers as it did on pass 2 and only a
+    /// caller reached before its callee reads something new.
     fn settle_returns(
         &mut self,
         filename: &str,

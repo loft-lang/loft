@@ -107,8 +107,10 @@ def main():
     if "--list" in args:
         for path in sorted(out):
             for name, at, p1, p2, kind in out[path] or []:
-                if kind in ("harmful", "unsettled"):
+                if kind == "harmful":
                     print(f"  {path}\t{name}\t{p1} -> {p2}")
+                elif kind in ("settled", "unsettled"):
+                    print(f"  {path}\t{kind} after {p1} repeat(s)")
     if "--write-baseline" in args:
         with open(BASELINE, "w", encoding="utf-8") as fh:
             fh.write("# The return-drift census (scripts/return_drift.py, @PLN233): counts over the corpus.\n"
