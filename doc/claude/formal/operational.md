@@ -393,7 +393,8 @@ null whether or not it sits under `??` (@C80); `??` just decides what to do with
 **In words.** `assert` reduces its condition first, once.  When the condition holds, the
 message is not reduced at all: a call written in it does not run, and its effects do not
 happen.  When the condition fails, the message is reduced then, once, and the run halts
-with it.  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
+with it — a development or test run; a `--production` run reports it in the log and goes on
+(@C66).  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
 needed on one path is evaluated only on that path.  It is therefore NOT an ordinary call
 under `(F-Args)`, whose arguments are all reduced before the body.
 
