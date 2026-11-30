@@ -5,9 +5,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # 224 — the design: whole-number decisions in hex_edge and hex_shape
 
-Read from loft-libs-world at a18065b; every `file.loft:LINE` is of that commit.  The steps
-are in [README.md](README.md).  Nothing here is built: a statement about new code is a
-design claim, and the ones that need a probe are README § Probes before belief.
+Read from loft-libs-world at a18065b; every `file.loft:LINE` is of that commit.  Built as
+designed (outcome and probe results in [README.md](README.md)), with two corrections made
+here: the tie rule's "further from the origin" is per cube coordinate, not by distance
+(§ The boundary rule), and the walk was rewritten as six sums per cell after probe P5
+(§ The walk's arithmetic).
 
 ## What reading the code found
 
