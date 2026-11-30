@@ -331,6 +331,7 @@ impl Run<'_> {
         uncover_all(st, &value.pts);
         let recs = Self::stores_of(&Self::pts(st, w));
         let strong = recs.len() == 1 && off.is_some();
+        self.pairs_slot_written(st, w, off, src, strong);
         // A closure slot keeps the caller's store (`Pt::Param`) beside this frame's own, so the
         // record's cascade can be asked whether it ends one (loft#2504).
         let pts: Pts = value
@@ -634,6 +635,29 @@ impl Run<'_> {
             if !info.has(LIVE) {
                 continue;
             }
+            // A slot that holds `k` on some paths only, the pair relation shows (`pairs.rs`):
+            // `k` ends there and stays live where another name holds it.
+            if how == "its cascade"
+                && let Some((q, q_named)) = self.pair_slot_end(st, w, k)
+            {
+                let mut next = info.clone();
+                let was_stale =
+                    info.has(ENDED) && info.stale.as_ref().is_none_or(|s| s.contains(&q));
+                next.stale = stale_on_end(st, k, &info);
+                if !q_named
+                    && !was_stale
+                    && let Some(s) = next.stale.as_mut()
+                {
+                    s.remove(&q);
+                }
+                next.ended = BTreeSet::new();
+                next.status |= ENDED;
+                // Where it stays live no record holds it: no record test decides it any more.
+                next.live_some.clear();
+                next.live_null.clear();
+                st.stores.insert(k, next);
+                continue;
+            }
             let mut next = info.clone();
             next.ended.clone_from(&info.live);
             next.stale = stale_on_end(st, k, &info);
@@ -752,6 +776,7 @@ impl Run<'_> {
         // A closure record that leaves takes what its slots hold with it (`@FR-L-CapOne`).
         for k in records {
             if let Some(m) = st.slots.remove(&k) {
+                super::pairs::forget_store(st, k);
                 let src = st.slot_src.remove(&k).unwrap_or_default();
                 for (off, mut v) in m {
                     v.corr.extend(

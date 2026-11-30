@@ -34,6 +34,7 @@ mod call;
 mod decide;
 mod ends;
 mod eval;
+mod pairs;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,6 +195,9 @@ struct State {
     /// as a variant literal mints one.  The absent half of a null test (`tag(x) == 0`) does
     /// not hold for them.
     tagged: BTreeSet<SKey>,
+    /// The pair relation (`pairs.rs`): per pair of places an identity test compares, the
+    /// combinations of what they name that occur together.
+    rel: pairs::Rel,
 }
 
 /// A set that holds a fact about a store on every path where the store is live: kept where
@@ -631,6 +635,7 @@ fn demote(st: &mut State, site: u32) {
             }
         }
     }
+    pairs::rename(st, cur, old);
 }
 
 /// Join the two arms of one branch.  They left the same state, so the arm that minted more at
@@ -793,6 +798,7 @@ fn join_state(a: &State, b: &State) -> State {
         dropped_must: join_must(a, b, |st| &st.dropped_must),
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
+        rel: pairs::join_rel(a, b),
     }
 }
 
@@ -1177,6 +1183,8 @@ struct Run<'a> {
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
+    /// The pairs of places this function's identity tests compare (`pairs.rs`).
+    pairs: BTreeSet<(pairs::Place, pairs::Place)>,
 }
 
 impl Run<'_> {
@@ -1292,6 +1300,7 @@ impl Run<'_> {
         };
         st.copies.retain(|&(a, b)| a != v && b != v);
         st.views.retain(|&(a, b)| a != v && b != v);
+        pairs::forget_var(st, v);
         for k in Self::stores_of(&Self::pts(st, v)) {
             let info = info_of(st, k);
             if info.has(LIVE)
@@ -1492,8 +1501,10 @@ fn run_fn<'a>(
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
+        pairs: BTreeSet::new(),
     };
     let body = def.code.clone();
+    run.pairs = run.pair_places(&body);
     // One pass in emission order: which assignments are first, each reassignment's lowering,
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();

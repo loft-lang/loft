@@ -138,6 +138,16 @@ impl Run<'_> {
                 {
                     st.copies.insert(((*src).min(*x), (*src).max(*x)));
                 }
+                // A slot read the pair relation shows naming one store with a local is a copy
+                // of that local (`pairs.rs`).
+                let twin = self.pairs_bound(&mut st, *x, val);
+                if let Some(q) = twin
+                    && copied.is_none()
+                    && copy_alias()
+                {
+                    st.copies.insert((q.min(*x), q.max(*x)));
+                }
+                let copied = copied.or(twin);
                 if views_enabled() {
                     for w in view_bases {
                         if w != *x {
@@ -342,6 +352,7 @@ impl Run<'_> {
                 Self::hand_on(&mut s, &value);
                 for w in crate::coroutine_layout::yield_handed_temps(self.data, self.d_nr, y) {
                     s.vars.remove(&w);
+                    super::pairs::forget_var(&mut s, w);
                     for info in s.stores.values_mut() {
                         forget_holder(info, w);
                         info.ended.remove(&w);
@@ -947,6 +958,7 @@ impl Run<'_> {
         let mut st = st;
         let old = Self::pts(&st, t);
         st.vars.insert(x, old.clone());
+        super::pairs::forget_var(&mut st, x);
         for k in Self::stores_of(&old) {
             if let Some(info) = st.stores.get_mut(&k)
                 && let Some(c) = info.cover.as_mut()
@@ -1527,6 +1539,33 @@ impl Run<'_> {
                         corr.join(",")
                     );
                 }
+            }
+        }
+        // The pair relation: each kept pair of places, and its combinations (`=` one store).
+        if !st.rel.is_empty() {
+            o.push_str("\n    pairs:");
+            let pt = |p: &Pt| match p {
+                Pt::Store(k) => key(k),
+                Pt::Null => "null".to_string(),
+                other => format!("{other:?}"),
+            };
+            let place = |p: &super::pairs::Place| match p {
+                super::pairs::Place::Var(x) => self.var_name(*x),
+                super::pairs::Place::Slot(r, off) => format!("{}@{off}", self.var_name(*r)),
+            };
+            for ((p, q), cs) in &st.rel {
+                let combos: Vec<String> = cs
+                    .iter()
+                    .map(|(r, a, b, same)| {
+                        let rec = if *r == Pt::Null {
+                            String::new()
+                        } else {
+                            format!("{}:", pt(r))
+                        };
+                        format!("{rec}{}{}{}", pt(a), if *same { "=" } else { "," }, pt(b))
+                    })
+                    .collect();
+                let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
             }
         }
         eprintln!("[store-trace] {o}");

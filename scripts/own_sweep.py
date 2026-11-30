@@ -59,8 +59,10 @@ FAULTS = [
     # record number (`LOFT_POISON` fills a freed record, so its reference reads as corrupt).
     # The strict child-record check (`Stores::ref_from_child_rec`) is the same fault reached
     # through a child's number: under `LOFT_POISON` it can fire before any access report.
+    # A vector whose backing record reads the poison fill as its size word (0xDEADBEEF, signed)
+    # is the same fault reached through an append (`vector_append`'s refusal).
     ("uaf", re.compile(r"USE AFTER FREE|use-after-free \(LOFT_UAF\)|the reference is corrupt"
-                       r"|strict stores: the child-record field")),
+                       r"|strict stores: the child-record field|whose size word is -559038737")),
     ("wrong-free", re.compile(r"loft: BUG \(#(?:306|405)\)")),
     # A free of an already-freed store (`LOFT_DOUBLE_FREE`'s census): harmless only while
     # nothing takes the slot in between, so the compiler removes it (STORE_RECORDS.md).
