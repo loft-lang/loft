@@ -33,17 +33,21 @@ admitting owned call-bind destinations) did.
 | `hex_recover/field_digest` | 2.91 | `(R-Header)` admits a `&vector` parameter | **−71.3 %** | a rule's MATCH misses a type; no refusal logged |
 | `cbor/decode` | 2.69 | `(R-DecodeView)` admits a frame held in a local of the root | −58.7 % | a refusal logged under the wrong reason; the bench needs fixing first |
 | `14_stdlib_vector/sum` | 2.72 | `loft_vector_sum_int` written so gcc vectorises it cleanly | −38 to −40.5 % | a runtime kernel, no rule |
+| `hex_shape/parts_fill` | 2.41 | `(R-RecPtr)`'s held-element clause admits the `!` discharge (`pt = parts[pi]!`) | **−20.2 %** | a pattern miss; no refusal logged |
 | `slope_path_with_undo` | 2.57 | `(R-RecPtr)` binds a view put to an existing element after a `null` init; `(R-CompleteWrite)`'s field arm | −9.4 %, −11.0 % with both | a refusal the census does not count |
 | `arguments/parse` | 2.72 | `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow | −4.8 %, −11.5 % with slices | a clause in the formal text, never built on the C |
 | `arguments/parse` | 2.72 | parked work texts never used | −3.2 % | codegen leftover, no rule |
 | `hex_roof/roof_match` | 2.66 | `loft_vh_lim`'s bound check; the null test in `loft_i2f` | −5.0 %, −5.7 % | runtime and parameter proof, no rule |
+| `drawing/fill_circle` | 2.29 | the span fill called out of line so gcc vectorises it | −30.0 % | runtime (`loft_fill4`), no rule |
 | `23_lru/lru_mixed` | 2.98 | `(R-RecPtr)` "the remainder may grow a store" (all three sites) | −0.08 % | **a refusal that does not matter** |
 | `17_consumer_moros_dryopea/map_json` | 2.35 | the C runtime's JSON reader (84 %) | — | runtime (`src/c/loft_json.h`), no rule |
 
-The census is a poor guide to the cost by itself.  Three of the four rule finds are sites
-the census does not count: `field_digest`'s rule never matched, `decode`'s blocker returns
-before it logs, and `slope_path_with_undo`'s refusal (`bound null`) returns before
-`view_extent_verdict` counts.  The largest refusal counts (`(R-RecPtr)`'s growth reason,
+The census is a poor guide to the cost by itself.  Four of the five rule finds are sites
+the census does not count: the rule never matched at `field_digest` and `parts_fill`,
+`decode`'s blocker returns before it logs, and `slope_path_with_undo`'s refusal
+(`bound null`) returns before `view_extent_verdict` counts.  None of `drawing`'s large
+census counts (`(R-Place)` 122, `(R-Reuse)` 104, `(R-RecPtr)` 95) sits in `fill_circle`'s
+hot path.  The largest refusal counts (`(R-RecPtr)`'s growth reason,
 427 sites) moved nothing on the routines priced here, which agrees with
 [`recptr-remainder.md`](recptr-remainder.md); on `slope_path_with_undo` admitting two of
 them made the routine SLOWER.
@@ -156,6 +160,55 @@ No refusal: the emitted loft code is 0.22 % of the routine.  `loft_record_from_t
 string is scanned twice, by `jp_validate` and by `jl_quoted`); the formatter (`loft_show*`)
 is 16 %.  The levers are in `src/c/loft_json.h`.
 
+## `hex_shape/parts_fill` — `(R-RecPtr)` misses the `!` discharge
+
+12.09 M instructions per op, the twin 5.18 M (2.33×, matching the timed 2.41×).  gcc
+inlines everything into `fill_op`; by origin: the `parts_fill` body 25.0 %, wrapping
+`+ - *` 16.5 %, `loft_at` (the store address of `parts[pi]`) 14.7 %, `sign_root3` 11.8 %,
+`loft_vh_at_ref` 8.2 %, `part_within` 7.2 %, `memcpy` 4.6 %, `loft_vh_lim` 3.9 %.  The
+checked lane's 35.85 M is half checked integer arithmetic (`loft_mul` 37.7 %) and ~9 %
+call-depth frame wrappers: fault checks, not refusals.
+
+- **The held-element clause does not match `!`.**  `held_element_bind`
+  (`src/c/body.rs:4459`) admits a plain `v[i]`, the `for e in v` head and the `?` discharge
+  (`[Set(ncc, v[i]), If(ncc, ncc, default)]`).  `pt = parts[pi]!` (`hexbox.loft:213`,
+  `:230`) lowers through `handle_present` (`src/parser/operators.rs:5355`) to
+  `Set(ncr, v[i])`, an `If` whose arm halts on null, then `Var(ncr)` — not matched, and
+  nothing logged.  Each part read per cell pays `at_ref`, the `rec != 0` test and a
+  `loft_rec_ptr` store lookup instead of `base + pi * 32`.
+- **Price:** **−20.2 %**, both as a C edit
+  ([`refusals/parts_fill_addr.py`](refusals/parts_fill_addr.py)) and as the source spelled
+  `parts[pi]?`; −24.2 % with the fields read straight from the element; −32.5 % is the
+  ceiling with the parts held apart on the stack.
+- **Sound:** on a hit the address equals `loft_rec_ptr(pt)`, which `LOFT_VERIFY`'s
+  `LOFT_PROVED` already checks; on a miss the panic fires before any use.  No new proof.
+- **How general:** 26 `x = v[i]!;` binds in the library benches (`hex_place` 9, `hex_draw`
+  7, `cbor` 6, `hex_shape` 2), not all of them on a counter.
+- **The change:** recognise the three-op `!` shape, its halting arm a call of `n_panic`, and
+  answer it as the `?` form does; `record_ptr_line` (`src/c/body.rs:4422`) then emits the
+  held address when the index is a counter, and the panic test stays.  Log a reason for a
+  held-element bind the clause does not match.
+- The census's `hex_shape` counts (`(R-WorkBuffer)` 79, `(R-View)` 31) sit in
+  `wall_chain_walk` and others; in `fill_op` they are 0.5 % of the routine.
+
+## `drawing/fill_circle` — the span fill, not a refusal
+
+339 k instructions per op, the twin 238 k: 1.43× by instructions where the timed ratio is
+2.29×.  The span fill (`loft_fill4` inlined into `polygon_generic`) is 37.5 %,
+`polygon_generic` itself 27.8 %, `loft_vh_at_addr` 5.2 %, `loft_pa_i64` 5.0 %.  At the
+scanline call site gcc leaves the fill scalar, 4 instructions a pixel; the horizontal-edge
+copy of the same fill and the twin's loop are vectorised.  A scalar four-byte store loop is
+bound by store throughput, which is why the time diverges from the instructions.  The bench
+builds and runs headless.
+
+- The fill moved into its own non-inlined function, which gcc vectorises: **−30.0 %**, equal
+  to the twin ([`refusals/fill_circle_span.py`](refusals/fill_circle_span.py)).  The comment
+  at `LOFT_FILL_LONG` records out-of-line and aligned variants measuring slower on spans
+  before, so this needs a timed A/B on gcc and clang.
+- `LOFT_VH_OUT` dropped from `loft_vh_at_addr` where the counter proves the index: −4.0 %.
+- No refusal here is worth loosening: `polygon_generic`'s and `fill_poly`'s refusals are in
+  the edge setup, under 0.5 %.
+
 ## `14_stdlib_vector/sum` — the reduction kernel, not a rule
 
 No refusal: `(R-BoundedNest)`'s reduction clause already turns the loop into
@@ -241,16 +294,17 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 
 - `zttext/flow_layout_full` (2.89×): zttext's `(R-Reuse)` 114, `(R-LoopRecord)` 41,
   `(R-View)` 31 refusals.
-- `hex_shape/parts_fill` (2.41×) and `drawing/fill_circle` (2.29×).
 
 ## Order
 
 1. `(R-Header)` for `&vector` parameters — the largest price, a one-call change, and a
    class the census cannot see.  Time it with `ab.py` first.
 2. `loft_vector_sum_int` rewritten (v4 or v5), timed on gcc and clang.
-3. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
-4. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
-5. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
-6. The instrument gaps: three of the four rule finds were invisible to the census.
-   `indexed_vectors`' candidate filter, `root_frame` and `record_view_ptr`'s `bound null`
-   each log a reason.
+3. `(R-RecPtr)`'s held-element clause for the `!` discharge (`parts_fill` −20 %).
+4. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
+5. The span fill vectorised on gcc (`fill_circle`), after a timed A/B.
+6. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
+7. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
+8. The instrument gaps: four of the five rule finds were invisible to the census.
+   `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
+   `record_view_ptr`'s `bound null` each log a reason.
