@@ -518,9 +518,11 @@ as it would have if the item had come first.  A difference in any value, diagnos
 order is a defect of the site that decided early, never a reason to reorder the program.
 
 *Anchors:* DESIGN_DECISIONS @C168; the two-pass definition loop in `src/parser/mod.rs`; the
-frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`).  Guards:
-`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order;
-`D-call-33` is its open exception), and for a
+frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
+signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
+`promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
+passes and lay its record out before pass 2 reads it.  Guards:
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order), and for a
 callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
@@ -529,15 +531,7 @@ and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-b
 
 ## Deviations
 
-**OPEN: 1.**
-- **D-call-33** ([loft#2717](https://github.com/loft-lang/loft/issues/2717)) — a tuple
-  return or a `&(…)` parameter whose member type is declared below it in the file is refused,
-  against `(F-Order)`: the between-passes checks in `src/parser/passes.rs` ask the member
-  type whether the tuple carries heap storage before pass 2 has declared it.
-  `formal/tuples.md` `(T-Ref-El)` states the refusal and goes with the fix.  Resolvable: the
-  member's kind is known once pass 1 has read the whole file.
-
-The closed record is in [calls-history.md](calls-history.md).
+**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

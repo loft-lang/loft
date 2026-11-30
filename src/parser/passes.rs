@@ -339,26 +339,6 @@ impl Parser {
     /// same promoted type and the two passes agree. Idempotent — a worker declared
     /// BELOW its par site was already promoted in pass 1 and is skipped by the
     /// `Type::Tuple` guard.
-    /// loft#944 — refuse a tuple RETURN whose member is declared lower in the file.
-    ///
-    /// Everything else about a forward reference inside a tuple works: locals, vector
-    /// elements (declared and inferred), struct-literal members, parameters, nesting. A
-    /// RETURN does not, and the reason is structural rather than a missing branch.
-    ///
-    /// A heap-carrying tuple return is BOXED into the synthetic `Reference(__tuple<...>)`
-    /// and given a hidden `__retbuf`. `parse_function` decides that by asking whether an
-    /// element "carries a lifetime concern", and an unresolved member carries none — so
-    /// pass 1 says no, and the return type is stored on pass 1 ONLY. Promoting it between
-    /// the passes gets the signature right and still miscompiles: the synthetic struct is
-    /// minted after pass 1's `fill_all`, so it has no LAYOUT while pass 2 parses the bodies
-    /// that read it, and every offset lands as `u16::MAX` — the emitted body reads
-    /// `OpDatabase(__ref_2, 65535)` where the working spelling reads `79`. Making it work
-    /// means minting and laying out that struct during pass 1, from members that do not
-    /// resolve until the end of it.
-    ///
-    /// So this says so, at the declaration, with the one-line cure. It replaces an internal
-    /// compiler error — and, once the rest of loft#944 was fixed, something worse: a body
-    /// that ran on the interpreter and read its first member back as `0` on `--native`.
     /// Wrap `tp` as the reference type a user-written `&` denotes, refusing an element
     /// type a reference tuple cannot address.
     ///
@@ -464,48 +444,73 @@ impl Parser {
         }
     }
 
-    pub(super) fn refuse_forward_tuple_returns(&mut self, adopted: &[(u32, Type)]) {
+    /// `@FR-F-Order` (@C168) — a tuple RETURN naming a type declared below its function gets
+    /// the signature it gets with the type declared above.
+    ///
+    /// A heap-carrying tuple return is BOXED into `Reference(__tuple<…>)` and given a hidden
+    /// `__retbuf`; `parse_function` decides that with [`Parser::boxed_tuple_return`], by asking
+    /// whether a member carries a lifetime concern, and stores the return on pass 1 ONLY.  A
+    /// member declared below is still `Unknown(stub)` there, carries no concern, and the
+    /// return stays a bare tuple.  Every declaration is seen here, so the members are
+    /// resolved and the same question is asked again.  The record it mints is laid out at
+    /// once ([`crate::typedef::lay_out_late`]): pass 2 reads its store type while parsing
+    /// the bodies, and a record minted after pass 1's `fill_all` has none (the `OpDatabase(…,
+    /// 65535)` loft#944 measured when only the signature was promoted).  Runs before
+    /// `reserve_late_return_buffers`, which gives the boxed return its `__retbuf` — the order
+    /// `resolve_forward_generic_returns` keeps for a forward generic return, the same problem.
+    /// A return with no adopted member is untouched, so a program without forward references
+    /// compiles exactly as before.
+    pub(super) fn promote_forward_tuple_returns(&mut self, adopted: &[(u32, Type)]) {
         if adopted.is_empty() {
             return;
         }
         for d in 0..self.data.definitions.len() as u32 {
-            if !matches!(self.data.def_type(d), crate::data::DefType::Function) {
+            let generic = match self.data.def_type(d) {
+                DefType::Function => false,
+                DefType::Generic => true,
+                _ => continue,
+            };
+            let ret = self.data.def(d).returned().clone();
+            if !matches!(ret, Type::Tuple(_)) {
                 continue;
             }
-            let Type::Tuple(elems) = self.data.def(d).returned().clone() else {
+            let mut resolved = ret;
+            let mut named_late = false;
+            for (stub, target) in adopted {
+                if let Some(t) = Data::rewrite_type_opt(&resolved, *stub, target) {
+                    resolved = t;
+                    named_late = true;
+                }
+            }
+            if !named_late || Data::type_has_unresolved(&resolved) {
                 continue;
+            }
+            // A generic template whose return SHAPE depends on its type variable keeps the
+            // bare tuple and each instance is boxed on its own (`tuple_return_rewrite`), the
+            // decision `parse_function` makes; it still needs its members resolved, or every
+            // instance would ask `tuple_def` about a stub.
+            let promoted = if generic && self.return_shape_depends_on_type_var_of(d, &resolved) {
+                resolved
+            } else {
+                self.boxed_tuple_return(resolved)
             };
-            let Some(late) = elems.iter().find_map(|e| match e {
-                Type::Unknown(n) => adopted
-                    .iter()
-                    .find(|(stub, _)| stub == n)
-                    .map(|(stub, _)| self.data.def(*stub).name().to_string()),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let fname = self.data.def(d).name().trim_start_matches("n_").to_string();
-            let pos = self.data.def(d).position;
-            self.lexer.pos_diagnostic(
-                Level::Error,
-                &pos,
-                &format!(
-                    "`{fname}` returns a tuple containing `{late}`, which is declared later \
-                     in the file — move the declaration of `{late}` above `{fname}`. A tuple \
-                     RETURN has to know at its declaration whether it carries heap storage, \
-                     and it cannot ask a type that does not exist yet; every other use of a \
-                     forward-declared type in a tuple (a local, a vector element, a struct \
-                     field, a parameter) works"
-                ),
-            );
+            if let Type::Reference(t, _) = &promoted {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
+            }
+            self.data.definitions[d as usize].returned = promoted;
         }
     }
 
-    /// tuples.md T-Ref — a `&(…)` PARAMETER with a heap element is backed by the synthesized
-    /// `__tuple<…>` record, whose shape the signature must know; an element declared later in
-    /// the file is a stub on pass 1, so the two passes would type the parameter two ways.  The
-    /// same refusal a tuple RETURN gets (`refuse_forward_tuple_returns`), for the same reason.
-    pub(super) fn refuse_forward_ref_tuple_params(&mut self, adopted: &[(u32, Type)]) {
+    /// `@FR-F-Order`, `@FR-T-Ref-Rep` — a `&(…)` PARAMETER naming a type declared below its
+    /// function gets the record form it gets with the type declared above.
+    ///
+    /// [`Parser::ref_var_type`] links a `&(…)` with a heap member to the `__tuple<…>` RECORD,
+    /// but cannot mint that record while a member is a stub, so on pass 1 the parameter kept
+    /// the bare `RefVar(Tuple(…))`.  `resolve_adopted_stubs` has resolved the members by now;
+    /// asking `ref_var_type` again gives the record form, and the parameter's attribute and
+    /// its variable — the frame its callers push, and the slot its body reads — take it before
+    /// pass 2 parses either.  The record is laid out at once, as for a return.
+    pub(super) fn promote_forward_ref_tuple_params(&mut self, adopted: &[(u32, Type)]) {
         if adopted.is_empty() {
             return;
         }
@@ -513,42 +518,35 @@ impl Parser {
             if !matches!(self.data.def_type(d), crate::data::DefType::Function) {
                 continue;
             }
-            let late = self.data.def(d).attributes().iter().find_map(|a| {
-                let Type::RefVar(inner) = &a.typedef else {
-                    return None;
+            for a in 0..self.data.def(d).attributes().len() {
+                let attr = &self.data.def(d).attributes()[a];
+                let Type::RefVar(inner) = &attr.typedef else {
+                    continue;
                 };
                 let Type::Tuple(elems) = &**inner else {
-                    return None;
+                    continue;
                 };
-                if !crate::data::ref_tuple_is_record(elems) {
-                    return None;
+                if !crate::data::ref_tuple_is_record(elems)
+                    || elems.iter().any(Data::type_has_unresolved)
+                {
+                    continue;
                 }
-                // `resolve_adopted_stubs` has already pointed the stub at the real type, so a
-                // forward-declared element is recognised by BEING one of the adopted types.
-                elems.iter().find_map(|e| {
-                    adopted
-                        .iter()
-                        .find(|(stub, real)| {
-                            e == real || matches!(e, Type::Unknown(n) if n == stub)
-                        })
-                        .map(|(stub, _)| (a.name.clone(), self.data.def(*stub).name().to_string()))
-                })
-            });
-            let Some((pname, late)) = late else {
-                continue;
-            };
-            let fname = self.data.def(d).name().trim_start_matches("n_").to_string();
-            let pos = self.data.def(d).position;
-            self.lexer.pos_diagnostic(
-                Level::Error,
-                &pos,
-                &format!(
-                    "`{fname}` takes `{pname}: &(…)` containing `{late}`, which is declared later \
-                     in the file — move the declaration of `{late}` above `{fname}`. A `&(…)` \
-                     with a heap element is backed by a record whose shape the signature has \
-                     to know, and it cannot ask a type that does not exist yet"
-                ),
-            );
+                let (name, elems) = (attr.name.clone(), elems.clone());
+                let linked = self.ref_var_type(Type::Tuple(elems));
+                let Type::RefVar(target) = &linked else {
+                    continue;
+                };
+                let Type::Reference(t, _) = &**target else {
+                    continue;
+                };
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
+                self.data.definitions[d as usize].attributes[a].typedef = linked.clone();
+                let vars = &mut self.data.definitions[d as usize].variables;
+                let v = vars.var(&name);
+                if v != u16::MAX {
+                    vars.set_type(v, linked);
+                }
+            }
         }
     }
 
@@ -671,8 +669,8 @@ impl Parser {
                 self.data.definitions[d].returned = updated;
             }
         }
-        self.refuse_forward_tuple_returns(&adopted);
-        self.refuse_forward_ref_tuple_params(&adopted);
+        self.promote_forward_tuple_returns(&adopted);
+        self.promote_forward_ref_tuple_params(&adopted);
         self.record_forward_ref_tuple_links();
         // @PLN125 — the same class, one step earlier in the chain: a bound-method stub's
         // hidden parameters are decided from the INTERFACE method's return type, which on

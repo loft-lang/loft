@@ -449,9 +449,7 @@ functions for no change in any value or release order, and a second front end th
 numbering would have had to change with it (owner).
 
 **Revisit when.** A value, a diagnostic or a release order is found to depend on an item's
-position — that is a defect of this decision's first half, not of its second.  The one open
-exception is `D-call-33` (loft#2717): a tuple return or `&(…)` parameter refuses a member type
-declared later.  Decided
+position — that is a defect of this decision's first half, not of its second.  Decided
 2026-11-18 (owner: "keep track of the observable side of reordering, raw definition ids do not
 have to be order independent") — [record](DESIGN_DECISIONS-history.md#c168--where-a-function-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ).
 **Holds at:** `@C168` — `formal/calls.md` `(F-Order)` and its cells

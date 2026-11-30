@@ -8359,7 +8359,11 @@ impl Parser {
             if let Type::Tuple(ref elems) = t {
                 let elems_clone = elems.clone();
                 let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
-                t = Type::Reference(tuple_d, Deps::none());
+                // No record while a member is a forward stub (pass 1): the bare tuple stays,
+                // and pass 2 — with the member declared — builds the reference.
+                if tuple_d != u32::MAX {
+                    t = Type::Reference(tuple_d, Deps::none());
+                }
             }
             for d in dep {
                 t = t.depending(*d);
