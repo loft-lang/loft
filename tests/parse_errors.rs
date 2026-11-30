@@ -6069,6 +6069,15 @@ fn a_plain_plus_does_not_make_plus_work() {
         .error("`Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work:3:41");
 }
 
+/// An unknown loop attribute is named as written — the variable and the attribute — and the
+/// list offers only attributes that exist: it once named the variable as the attribute
+/// (`'#x'`) and offered a `#last` no loop has.
+#[test]
+fn an_unknown_loop_attribute_is_named_as_written() {
+    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#last; s += \"{l}\"; } }")
+        .error("Unknown loop attribute 'x#last'; use #index, #count, #first, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+}
+
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
 /// its name is refused naming the form, once, with nothing after it about the call's value.
 #[test]

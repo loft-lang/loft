@@ -2813,10 +2813,14 @@ use #count instead"
                 *t = Type::Boolean;
             }
         } else {
+            // Name the attribute written, and take it, so nothing after it is read as a second
+            // mistake; list only the attributes this site answers (`#break` is the label's).
+            let attr = self.lexer.has_identifier().unwrap_or_default();
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '#{name}'; use #index, #count, #first, #last, or #break"
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #remove, or \
+                 #break"
             );
             *t = Type::Unknown(0);
         }
