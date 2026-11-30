@@ -935,6 +935,33 @@ fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   }
 }
 
+// port: members.rs fn referenced_vector_local — record `(context, v)` when a stored reference is
+// set to an element of a local collection.
+pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  match el_ir::unspan(val) {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && len(args) > 0 {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpVectorRef" || nm == "OpGetVector" || nm == "OpGetRecord" {
+          match el_ir::unspan(args[0]!) {
+            NdVar { n: v } => if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
+              vt = el_types::base(el_vars::tp(vars, v));
+              if vt is TyVector || vt is TyHash || vt is TySorted || vt is TyIndex {
+                key = e.context * 65536 + v;
+                if !e.referenced_locals.contains(key) {
+                  e.referenced_locals += [key];
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   def = el::def(e, d);
   list: vector<ir::Node> = [];
@@ -969,28 +996,6 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
   }
   for off in group {
     list += [el_ir::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];
-  }
-  if len(group) > 0 {
-    for fi in fields {
-      match e.p.nodes[fi] {
-        SFieldInit { name: fname, e: fe } => {
-          // (A `null` fills nothing either: the member is marked absent.)
-          empty = match e.p.nodes[fe ?? 0] { SVecLit { items } => fe != null && len(items) == 0, SNull { at: _ } => fe != null, _ => false };
-          // (A VECTOR member is filled as any vector field is — its header is zeroed with the
-          // group's; a keyed member's bulk fill is not carried.)
-          fa_nr = attr_nr(def, fname);
-          vec_member = fa_nr >= 0 && el_types::base(def.attributes[fa_nr]!.typedef[0] ?? ir::TyVoid) is TyVector;
-          // A keyed member given a LITERAL is built through the record, element by element,
-          // as a keyed field outside a group is; any other value stays refused.
-          keyed_literal = fe != null && e.p.nodes[fe ?? 0] is SVecLit;
-          if group.contains(field_position(e, d, fname)) && !empty && !vec_member && !keyed_literal {
-            el::refuse(e, "a literal that fills a member of a linked collection group");
-            return null;
-          }
-        },
-        _ => {}
-      }
-    }
   }
   // `parse_object_field`'s header prime: each WRITTEN vector field's handle zeroed right after
   // the record is made, in literal order (#437).  A keyed field's is zeroed where its records
@@ -1105,7 +1110,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // the header zeroed in the field's written position, then the value replaced in — a
         // place deep-copied, a fresh call's store given away (the type's 32768 bit) — or the
         // vector's elements filled in.
-        if kd >= 0 && !(at is TyOptional) && !group.contains(field_position(e, d, fname)) {
+        if kd >= 0 && !(at is TyOptional) {
           vars.expect_node = fe!;
           vars.expect = at;
           kx = el_ex_assign::expression(e, vars, fe!);
@@ -1115,17 +1120,31 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             found += [fname];
             continue;
           }
-          kpos = ir::NdInt { n: field_position(e, d, fname) };
+          fp = field_position(e, d, fname);
+          in_group = group.contains(fp);
+          kpos = ir::NdInt { n: fp };
           knr = el_schema::keyed_type(e, el_types::base(at));
           kbit = keyed_source(e, kx, el_types::base(at));
           if kbit >= 0 {
-            list += [el_ir::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpReplaceKeyed", [kx.code, el_ir::cl(e, "OpGetField", [r, kpos, ir::NdInt { n: knr }]), ir::NdInt { n: knr + kbit }])];
+            if !in_group {
+              list += [el_ir::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
+            }
+            gmembers = if in_group { el_ex_object::keyed_group_members(e, def.known_type, fp) } else { [] };
+            sole_group = len(gmembers) > 0 && len([for gm in gmembers if gm.off != fp && handed.contains(gm.off) { 1 }]) == 0;
+            if sole_group {
+              list += [el_ir::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type + 32768 }, ir::NdInt { n: a }])];
+            } else {
+              list += [el_ir::cl(e, "OpReplaceKeyed", [kx.code, el_ir::cl(e, "OpGetField", [r, kpos, ir::NdInt { n: knr }]), ir::NdInt { n: knr + kbit }])];
+            }
             found += [fname];
             continue;
           }
           // (A branch of literals is built in keyed stores of its own, `__kvb_N`: not carried.)
           if vector_of(e, kx.tp, kd) && (el_ir::unspan(kx.code) is NdVar || el_ir::unspan(kx.code) is NdCall) {
-            list += [el_ir::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type }, ir::NdInt { n: a }])];
+            if !in_group {
+              list += [el_ir::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
+            }
+            list += [el_ir::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type }, ir::NdInt { n: a }])];
             found += [fname];
             continue;
           }
@@ -1297,6 +1316,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             // A pointer field takes a nullable or dense record: its null is the reference
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
+            note_referenced_local(e, vars, fc!);
             // `@FR-H-RefHome`: a fresh record (a call's result, a literal) whose home is assigned
             // in a loop body lasts one pass, so Rust builds it in the holder's store
             // (`stored_reference_homes`' `Place`, `OpPlaceRecord`) — not carried: refused by name.

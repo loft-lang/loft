@@ -2383,6 +2383,9 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
       if block[0].name == "block" && bc >= 0 && !work_ref(vars, bc) && (el_types::base(el_vars::tp(vars, bc)) is TyReference) && el_ex_deliver::arm_defines(n, bc) { -2 } else { bc }
     },
     NdNull => -2,
+    // (`unit_variant` answers the variant's ordinal `NdEnum` on the first pass, as `object_fresh`
+    // answers `NdNull`: both mint their own store on the second pass and stand aside here.)
+    NdEnum { ord: _, tp: _ } => if e.first_pass { -2 } else { -1 },
     NdCall { def_nr, args } => if len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel" { -2 } else if e.first_pass && vars.match_tail && def_nr == e.context { -2 } else if returns_argument_view(el::def(e, def_nr)) { view_arg_candidate(e, vars, code, def_nr, args, n) } else { rename_candidate(e, vars, code, n) },
     // (A call answering a view of its argument (`id(t)`) is typed by what it borrows: `ls` names
     // that argument, not the call's buffer.)

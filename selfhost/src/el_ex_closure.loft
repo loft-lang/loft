@@ -468,10 +468,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         fr = e.closure_rec;
         for fa in el::def(e, fr).attributes {
           if (fa.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } {
-            fcv = el_vars::var(vars, fa.name);
+            orig_nm = if own_ld >= 0 && fa.name.ends_with("__{own_ld}") { fa.name[0..len(fa.name) - len("__{own_ld}")] } else { fa.name };
+            fcv = el_vars::var(vars, orig_nm);
             foc: el::Capture? = null;
             for sc in saved_caps {
-              if sc.name == fa.name {
+              if sc.name == orig_nm {
                 foc = sc;
               }
             }
@@ -728,12 +729,14 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   ordered_caps: vector<el::Capture> = [];
   for ra in el::def(e, rd).attributes {
     for rc in caps {
-      if rc.name == ra.name {
+      if capture_slot(e, d, rd, rc.name) == ra.name {
         ordered_caps += [rc];
       }
     }
   }
   for c in ordered_caps {
+    cslot = capture_slot(e, d, rd, c.name);
+    oslot = capture_slot(e, e.context, e.closure_rec, c.name);
     cv = el_vars::var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if (cv < 0 && !relayed) || cv == vars.assign_target {
@@ -741,9 +744,9 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     built = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: w }]), ir::NdBoolean { b: false }, el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: w }]));
     if el_types::base(c.tp) is TyFunction {
-      fat = ir::NdInt { n: field_position(e, rd, "{c.name}__clos") };
+      fat = ir::NdInt { n: field_position(e, rd, "{cslot}__clos") };
       fheld = el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: w }, fat]);
-      ffill = if relayed { el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{c.name}__clos") }]) } else { el_ir::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }]) };
+      ffill = if relayed { el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}__clos") }]) } else { el_ir::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }]) };
       if snap {
         fdetach = el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, fat, el_ir::cl(e, "OpNullRefSentinel", [])]);
         ops += [el_ir::v_if(built, el_ir::v_if(el_ir::cl(e, "OpDistinctStore", [fheld, ffill]), ir::NdNull, fdetach), ir::NdNull)];
@@ -752,11 +755,11 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       }
       continue;
     }
-    at = ir::NdInt { n: field_position(e, rd, c.name) };
+    at = ir::NdInt { n: field_position(e, rd, cslot) };
     held = el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: w }, at]);
-    src_ref = if relayed { el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, c.name) }]) } else { ir::NdVar { n: cv } };
+    src_ref = if relayed { el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, oslot) }]) } else { ir::NdVar { n: cv } };
     if snap {
-      ca = attr_nr(el::def(e, rd), c.name);
+      ca = attr_nr(el::def(e, rd), cslot);
       slot_ref = ca >= 0 && match el_types::base(el::def(e, rd).attributes[ca]!.typedef[0] ?? ir::TyVoid) { TyReference { n: _ } => true, TyEnum { n: _, is_ref: sr } => sr, _ => false };
       if slot_ref {
         detach = el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, at, el_ir::cl(e, "OpNullRefSentinel", [])]);
@@ -768,27 +771,29 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   }
   ops += [el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])];
   for c in ordered_caps {
-    a = attr_nr(el::def(e, rd), c.name);
+    cslot = capture_slot(e, d, rd, c.name);
+    oslot = capture_slot(e, e.context, e.closure_rec, c.name);
+    a = attr_nr(el::def(e, rd), cslot);
     cv = el_vars::var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if cv >= 0 {
       el_vars::set_captured(vars, cv, "emit_lambda_code_in");
     }
     if relayed {
-      oa = attr_nr(el::def(e, e.closure_rec), c.name);
-      opos = field_position(e, e.closure_rec, c.name);
+      oa = attr_nr(el::def(e, e.closure_rec), oslot);
+      opos = field_position(e, e.closure_rec, oslot);
       if el_types::base(c.tp) is TyFunction {
-        ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
-        ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{c.name}__clos") }, el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{c.name}__clos") }])])];
+        ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
+        ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}__clos") }])])];
         continue;
       }
       if record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
-        ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
+        ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
         continue;
       }
       outer_rd = if oa >= 0 { field_get(e, e.closure_rec, oa, ir::NdVar { n: e.closure_var }) } else { null };
       rd_node2 = field_get(e, rd, a, ir::NdVar { n: w });
-      wr2 = if rd_node2 == null || outer_rd == null { null } else if el_types::base(c.tp) is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, outer_rd!]) } else { el_ex_place::place_write(e, rd_node2!, outer_rd!) };
+      wr2 = if rd_node2 == null || outer_rd == null { null } else if el_types::base(c.tp) is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, outer_rd!]) } else { el_ex_place::place_write(e, rd_node2!, outer_rd!) };
       if wr2 == null {
         el::refuse(e, "a lambda capture written into its closure record");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -799,29 +804,29 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     // A function value: its number (`FnRefDnr`), then its closure record (`OpFnRefClosure`).
     if el_types::base(c.tp) is TyFunction && cv >= 0 {
       el_vars::in_use(vars, cv, true);
-      ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdFnRefDnr { n: cv }])];
-      ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{c.name}__clos") }, el_ir::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }])])];
+      ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdFnRefDnr { n: cv }])];
+      ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el_ir::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }])])];
       continue;
     }
     if record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
       el_vars::in_use(vars, cv, true);
       if keyed_kind(el_types::base(c.tp)) {
-        vars.cap_slots += [el_vars::CapSlot { var: cv, clos: w, pos: field_position(e, rd, c.name) }];
+        vars.cap_slots += [el_vars::CapSlot { var: cv, clos: w, pos: field_position(e, rd, cslot) }];
       }
       // (A field a forward reference resolved to the dep-less record stores it INLINE: the
       // captured record is copied in, `OpCopyRecord(v, OpGetField(clos, pos, kt), kt)`.)
       cft = el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid;
       inline_rec = match cft { TyReference { n: ird, dep: idp } => if len(idp) == 0 && el::def(e, ird).def_type == el::DT_STRUCT { el::def(e, ird).known_type } else { -1 }, _ => -1 };
       if inline_rec >= 0 && record_type(e, c.tp) {
-        ops += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: cv }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdInt { n: inline_rec }]), ir::NdInt { n: inline_rec }])];
+        ops += [el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: cv }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdInt { n: inline_rec }]), ir::NdInt { n: inline_rec }])];
         continue;
       }
-      ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdVar { n: cv }])];
+      ops += [el_ir::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdVar { n: cv }])];
       continue;
     }
     if c.tp is TyTuple && cv >= 0 {
       cte = match c.tp { TyTuple { elems: ce0 } => ce0, _ => [] };
-      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, c.name), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
+      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
       if twr == null {
         el::refuse(e, "a lambda capture written into its closure record");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -832,7 +837,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });
     // A text field of the fresh record is set, not replaced (`OpSetText`).
-    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, c.name) }, ir::NdVar { n: cv }]) } else { el_ex_place::place_write(e, rd_node!, ir::NdVar { n: cv }) };
+    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el_ir::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdVar { n: cv }]) } else { el_ex_place::place_write(e, rd_node!, ir::NdVar { n: cv }) };
     if wr == null || cv < 0 {
       el::refuse(e, "a lambda capture written into its closure record");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -910,7 +915,8 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   if e.first_pass || op != "=" || name == "" || e.closure_var < 0 || e.closure_rec < 0 || !(e.p.nodes[rhs] is SStructLit) || len([for c in e.captures if c.name == name { 1 }]) == 0 {
     return null;
   }
-  a = attr_nr(el::def(e, e.closure_rec), name);
+  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  a = attr_nr(el::def(e, e.closure_rec), cslot);
   if a < 0 {
     return null;
   }
@@ -920,7 +926,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
     return null;
   }
   el_vars::in_use(vars, e.closure_var, true);
-  place = el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, name) }]);
+  place = el_ir::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
   el_ex_place::literal_into_place(e, vars, place, srd, rhs, in_place: true)
 }
 
@@ -942,7 +948,8 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   if e.closure_var < 0 || e.closure_rec < 0 {
     return null;
   }
-  a = attr_nr(el::def(e, e.closure_rec), name);
+  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  a = attr_nr(el::def(e, e.closure_rec), cslot);
   if a < 0 || el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 {
     return null;
   }
@@ -989,6 +996,15 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
     }
   }
   false
+}
+
+// port: closures.rs fn capture_attr — the attribute name of closure record `rd` that holds
+// lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in a union closure record).
+pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {
+  if lambda >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{lambda}") >= 0 {
+    return "{name}__{lambda}";
+  }
+  name
 }
 
 // `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector of

@@ -165,7 +165,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   }
   for a in el::def(e, rd).attributes {
     t = el_types::base(a.typedef[0] ?? ir::TyVoid);
-    ok = a.constant || t is TyFunction || el_ex_call::scalar(t) || t is TyText || (struct_ref(e, t) >= 0 && fields_placeable(e, struct_ref(e, t), depth + 1));
+    ok = a.constant || t is TyRoutine || el_ex_call::scalar(t) || t is TyText || (struct_ref(e, t) >= 0 && fields_placeable(e, struct_ref(e, t), depth + 1));
     if !ok {
       return false;
     }

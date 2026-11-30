@@ -92,11 +92,37 @@ pub fn getter_place(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// Is `n` a block whose last statement is a bare `null`?
+// Is `n` a block whose innermost tail statement is a bare `null`?
 pub fn block_ends_null(n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  if !(cur is NdBlock) {
+    return false;
+  }
+  while cur is NdBlock {
+    match cur {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = el_ir::unspan(block[0].operators[-1]!);
+      },
+      _ => { return false; }
+    }
+  }
+  el_ir::is_null(cur)
+}
+
+fn replace_block_null(n: ir::Node, nl: ir::Node, tp: ir::TypeT) -> ir::Node {
   match n {
-    NdBlock { block } => len(block[0].operators) > 0 && el_ir::is_null(el_ir::unspan(block[0].operators[-1]!)),
-    _ => false
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_block_null(inner, nl, tp) },
+    NdBlock { block } => {
+      nb = block[0];
+      last = nb.operators[-1]!;
+      nb.operators[-1] = if el_ir::is_null(el_ir::unspan(last)) { el_ir::respan(last, nl) } else { replace_block_null(last, nl, tp) };
+      nb.result = [tp];
+      ir::NdBlock { block: [nb] }
+    },
+    _ => n
   }
 }
 
@@ -743,7 +769,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     // subject: every arm of the tail then yields a text and takes the accumulator.)
     fc = if tnull != null { tnull! } else { ir::NdNull };
     for a in rev(out) {
-      ac = if a.tp is TyNull && el_ir::is_null(a.code) && tnull != null { tnull! } else { a.code };
+      ac = if a.tp is TyNull && el_ir::is_null(a.code) && tnull != null { tnull! } else if a.tp is TyNull && block_ends_null(a.code) && tnull != null { replace_block_null(a.code, tnull!, el_types::base(p1_res)) } else { a.code };
       fc = if a.cond == null { ac } else { el_ir::v_if(a.cond!, ac, fc) };
     }
     if sd >= 0 {
@@ -768,15 +794,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       } else if nl != null && a.tp is TyNull && block_ends_null(a.code) {
         // An arm block answering a written `null` (a variant arm with bindings): its tail is
         // the result's null and the block is typed as the result.
-        out[a#index].code = match a.code {
-          NdBlock { block } => {
-            nb = block[0];
-            nb.operators[-1] = nl!;
-            nb.result = [result];
-            ir::NdBlock { block: [nb] }
-          },
-          _ => a.code
-        };
+        out[a#index].code = replace_block_null(a.code, nl!, result);
       } else if hn != null && el_ex_null::ends_in_halt(e, a.code) && !el_ex_call::scalar(rbase) && !(rbase is TyText) {
         // Beside a record arm the arms' own literal stores are stripped from the join
         // (`arm_join_type`) — not carried.

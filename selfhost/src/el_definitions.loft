@@ -2214,13 +2214,20 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
           for pn in params {
             match e.p.nodes[pn] {
               SParam { name: an, amp, fixed, tp, init, cap: pcap } => {
-                if amp || pcap != null || tp == null {
+                if pcap != null || tp == null {
                   el::refuse(e, "an interface method parameter with a `&`, a default, a capability or no type");
                   return;
                 }
                 pt = iface_type(e, d, tp ?? 0);
                 if pt == null {
                   return;
+                }
+                if amp {
+                  if pt! is TyTuple {
+                    el::refuse(e, "an interface method parameter with a `&`, a default, a capability or no type");
+                    return;
+                  }
+                  pt = ir::TyRefVar { inner: pt! };
                 }
                 dv = ir::NdNull;
                 if init != null {
@@ -2322,16 +2329,19 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   for pn in params {
     match e.p.nodes[pn] {
       SParam { name: an, amp, fixed, tp, init } => {
-        if amp || tp == null {
+        if tp == null {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;
           return;
         }
         t = el_types::parse_type(e, tp!);
-        if t == null {
+        if t == null || (amp && t! is TyTuple) {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;
           return;
+        }
+        if amp {
+          t = ir::TyRefVar { inner: t! };
         }
         dv = ir::NdNull;
         if init != null {

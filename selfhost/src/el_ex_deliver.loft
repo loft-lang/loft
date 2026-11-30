@@ -332,7 +332,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     rmwrap: ir::Block? = null;
     match rtail {
       NdBlock { block: rmtb } => {
-        if rmtb[0].name == "scalar_match" && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
+        if (rmtb[0].name == "scalar_match" || rmtb[0].name == "match") && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
           rmwrap = rmtb[0];
           rtail = el_ir::unspan(rmtb[0].operators[-1]!);
         }
@@ -1500,7 +1500,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   if !e.first_pass && !param {
     match tail {
       NdBlock { block: mtb } => {
-        if mtb[0].name == "scalar_match" && len(mtb[0].operators) > 0 && el_ir::unspan(mtb[0].operators[-1]!) is NdIf {
+        if (mtb[0].name == "scalar_match" || mtb[0].name == "match") && len(mtb[0].operators) > 0 && el_ir::unspan(mtb[0].operators[-1]!) is NdIf {
           mwrap = mtb[0];
           tail = el_ir::unspan(mtb[0].operators[-1]!);
         }

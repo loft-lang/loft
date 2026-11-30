@@ -478,6 +478,224 @@ pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
   out
 }
 
+// port: backings.rs fn tuple_projection_of — `(var * 65536 + idx)` or -1.
+fn tuple_projection_of(v: ir::Node) -> integer {
+  cur = scope_fn::unspan(v);
+  while true {
+    match cur {
+      NdTupleGet { var, idx } => return var * 65536 + idx,
+      NdBlock { block } => {
+        k = len(block[0]!.operators);
+        if k == 0 { return -1; }
+        cur = scope_fn::unspan(block[0]!.operators[k - 1]!);
+      },
+      NdInsert { items } => {
+        if len(items) == 0 { return -1; }
+        cur = scope_fn::unspan(items[len(items) - 1]!);
+      },
+      _ => return -1
+    }
+  }
+  -1
+}
+
+fn tuphold_walk(n: ir::Node, f: ir::Function, parent: vector<integer>, member: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: h, inner } => if h >= 0 && h < len(parent) {
+      nm = scope_fn::name(f, h);
+      if nm.starts_with("_tuphold_") {
+        match scope_fn::unspan(inner) {
+          NdVar { n: pb } => {
+            parent[h] = pb;
+            member[h] = -1;
+          },
+          NdTupleGet { var: pb, idx: pi } => {
+            parent[h] = pb;
+            member[h] = pi;
+          },
+          _ => {}
+        }
+      } else if nm.starts_with("_tup_") {
+        proj = tuple_projection_of(inner);
+        if proj >= 0 {
+          parent[h] = proj / 65536;
+          member[h] = proj % 65536;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    tuphold_walk(c, f, parent, member);
+  }
+}
+
+// Reconstruct `Function::tuphold_origin` from `code`: `parent[h]` is the source tuple variable
+// (-1 for none), `member[h]` the projected member index (-1 for a whole-tuple hold).
+pub fn tuphold_origins_in(code: ir::Node, f: ir::Function, parent: vector<integer>, member: vector<integer>) {
+  n = scope_fn::count(f);
+  for _ in 0..n {
+    parent += [-1];
+    member += [-1];
+  }
+  tuphold_walk(code, f, parent, member);
+}
+
+fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
+  cur = scope_fn::unspan(n);
+  while true {
+    match cur {
+      NdVar { n: v } => return v,
+      NdCall { def_nr, args } => if def_nr == get_field && len(args) > 0 {
+        cur = scope_fn::unspan(args[0]!);
+      } else {
+        return -1;
+      },
+      _ => return -1
+    }
+  }
+  -1
+}
+
+fn peel_tuple_node(n: ir::Node) -> ir::Node {
+  cur = scope_fn::unspan(n);
+  while true {
+    match cur {
+      NdBlock { block } => {
+        k = len(block[0]!.operators);
+        if k == 0 { return cur; }
+        cur = scope_fn::unspan(block[0]!.operators[k - 1]!);
+      },
+      NdInsert { items } => {
+        k = len(items);
+        if k == 0 { return cur; }
+        cur = scope_fn::unspan(items[k - 1]!);
+      },
+      _ => return cur
+    }
+  }
+  cur
+}
+
+fn collect_tuple_node_backings(node: ir::Node, tp: ir::TypeT, f: ir::Function, get_field: integer, out: vector<integer>) {
+  match scope_fn::base(tp) {
+    TyTuple { elems } => {
+      peeled = peel_tuple_node(node);
+      match peeled {
+        NdTuple { items } => if len(items) == len(elems) {
+          for e in elems {
+            collect_tuple_node_backings(items[e#index]!, e, f, get_field, out);
+          }
+          return;
+        },
+        NdVar { n: mv } => if scope_fn::is_argument(f, mv) {
+          cnt = binds::heap_leaves(tp);
+          for _ in 0..cnt {
+            out += [mv];
+          }
+          return;
+        },
+        _ => {}
+      }
+      cnt = binds::heap_leaves(tp);
+      for _ in 0..cnt {
+        out += [scope_fn::NONE];
+      }
+    },
+    other: _ => if own::is_dbref(other) {
+      u = scope_fn::unspan(node);
+      dep = scope_fn::NONE;
+      match u {
+        NdBlock { block } => {
+          bnm = block[0]!.name;
+          if bnm == "tuple_member_copy" || bnm == "tuple_member_move" {
+            w = scope_backings::block_tail_var(node);
+            if w >= 0 { dep = w; }
+          } else if bnm == "Vector" {
+            k = len(block[0]!.operators);
+            if k > 0 {
+              vdb = scope_backings::literal_backing_of(block[0]!.operators[k - 1]!, f, get_field);
+              if vdb >= 0 { dep = vdb; }
+            }
+          }
+        },
+        NdVar { n: mv } => if scope_fn::is_argument(f, mv) {
+          dep = mv;
+        } else {
+          ds = scope_fn::deps(f, mv);
+          if len(ds) == 1 && ds[0]! != scope_fn::NONE {
+            dep = ds[0]!;
+          }
+        },
+        NdCall { def_nr, args } => if def_nr == get_field && len(args) > 0 {
+          rv = field_arg_root(args[0]!, get_field);
+          if rv >= 0 && scope_fn::is_argument(f, rv) {
+            dep = rv;
+          }
+        },
+        _ => {}
+      }
+      out += [dep];
+    }
+  }
+}
+
+fn join_tuple_backings(m: vector<scope_scan::VarList>, v: integer, inc: vector<integer>) {
+  for e in m {
+    if e.v == v {
+      if len(e.items) != len(inc) {
+        for j in 0..len(e.items) {
+          e.items[j] = scope_fn::NONE;
+        }
+        return;
+      }
+      for j in 0..len(inc) {
+        if e.items[j]! != inc[j]! {
+          e.items[j] = scope_fn::NONE;
+        }
+      }
+      return;
+    }
+  }
+  m += [scope_scan::VarList { v: v, items: [for x in inc { x }] }];
+}
+
+fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: vector<scope_scan::VarList>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: root, inner } => if root >= 0 && root < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, root)) is TyTuple {
+      ends: vector<ir::Node> = [];
+      tails(inner, ends);
+      for end in ends {
+        inc: vector<integer> = [];
+        collect_tuple_node_backings(end, scope_fn::tp(f, root), f, get_field, inc);
+        any = false;
+        for d in inc {
+          if d != scope_fn::NONE {
+            any = true;
+          }
+        }
+        if any {
+          join_tuple_backings(out, root, inc);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    tuple_backings_walk(c, f, get_field, out);
+  }
+}
+
+// Reconstruct `Vars::tuple_backings` from `code`: per tuple local, each heap leaf's own backing
+// (`scope_fn::NONE` where unnamed or where two assignments disagree).
+pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [];
+  tuple_backings_walk(code, f, get_field, out);
+  out
+}
+
 // port: tuple_members.rs fn Scopes::member_write — loft#1532: a member assignment over an
 // element the tuple owns ALONE releases what it displaces and disarms the claimant of the value
 // written; anything else keeps the plain put.
