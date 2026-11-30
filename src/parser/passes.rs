@@ -13,10 +13,12 @@ use super::{
 };
 use std::io::Write;
 
-/// `@FR-O-Borrow-Final` — how many times pass 2 repeats at most to settle the returns.  A chain of
-/// callers, each declared above its callee, settles one link per run, so the bound is the
-/// longest such chain it covers; past it the census reports the program `unsettled`.
-const PASS2_REPEAT_BOUND: usize = 6;
+/// `@FR-O-Borrow-Final` — pass 2 runs at most once more (pass 3).  Pass 2 has all the information
+/// a program needs, so anything pass 3 changes is a defect in pass 2: a caller lowered above its
+/// callee read a return protocol pass 2 then changed.  Pass 3 is allowed while those defects are
+/// fixed, and the census (`scripts/return_drift.py`) counts each program it changes as a
+/// ratchet; it is not a cure to extend (plans/233 § Pass 3).
+const PASS2_REPEAT_BOUND: usize = 1;
 
 /// `@FR-O-Borrow-Final` — pass 2 repeats to settle the returns.  `LOFT_NO_PASS2_REPEAT=1` turns it
 /// off: the first bisect step for a program whose caller of a function declared below it
@@ -274,11 +276,11 @@ impl Parser {
     /// `@FR-O-Borrow-Final` — a caller parsed before its callee read the
     /// callee's return as the pass before left it; where pass 2 changed that return, the
     /// caller's typing is stale (a borrow of a store it owns, a store it does not own read as
-    /// its own).  Pass 2 runs again, reading the returns it settled, while that holds, at most
-    /// `PASS2_REPEAT_BOUND` times (a chain of callers, each declared above its callee, settles
-    /// one link per run), each run reporting only its own diagnostics.  Each run starts every
-    /// body as pass 2 began it (`pass2_start`), so a body lowers as it did on pass 2 and only a
-    /// caller reached before its callee reads something new.
+    /// its own).  That is a defect in pass 2, which has the information to get it right; until
+    /// it is fixed, pass 2 runs once more (pass 3, `PASS2_REPEAT_BOUND`), reading the returns
+    /// it settled and reporting only its own diagnostics.  Pass 3 starts every body as pass 2
+    /// began it (`pass2_start`), so a body lowers as it did on pass 2 and only a caller reached
+    /// before its callee reads something new — the change the census counts as a defect.
     fn settle_returns(
         &mut self,
         filename: &str,

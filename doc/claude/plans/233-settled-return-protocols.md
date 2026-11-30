@@ -115,6 +115,47 @@ emission diff), so a phase that changes more than its census predicts goes red b
 - The store-records checker (`STORE_RECORDS.md`, @PLN228): each phase-3 shape updates the
   records and must read CAUGHT with its cure off.
 
+## Pass 3: each change it makes is a pass-2 defect
+
+**The owner's ruling (2026-11-30).**  Pass 1 builds the program's basics.  It cannot fill in
+every type, because a type or function is often declared later in the code.  Pass 2 has all the
+information and must get everything right.  ONE more parse (pass 3) is allowed for now, but
+anything pass 3 changes is a defect in pass 2.  Pass 3 is not a cure that may hide defects: it
+lists them.  So the repeat bound is 1, and the census counts every function whose return
+protocol pass 3 changes (`scripts/return_drift.py`, `repeated-programs` in `index/return_drift.tsv`,
+a ratchet that may only fall).
+
+**The defect, one class.**  Pass 2 lowers bodies in source order.  A caller lowered above its
+callee reads the callee's PASS-1 return protocol, and pass 2 then changes that protocol when it
+lowers the callee.  The caller's own lowering (which store it frees, which value it copies, which
+diagnostic it raises) rests on the stale answer.  Pass 3 lowers the caller again against the
+settled protocol, and that difference is what it reports.
+
+**Measured 2026-11-30** on f946a7c444 (`LOFT_RETURN_DRIFT=1`, every corpus program): pass 3
+changes 133 return protocols in 31 of 3607 programs, plus 117 in the self-hosted C generator
+(`selfhost/front/cgen.loft`).  Every program settles after the one pass 3.  Without pass 3, one
+suite cell fails: `O-Borrow-Final/2660b-…` leaks 5 `Node`s on both backends.  On PR #2720, the
+`cgen_decode_view` diagnostic only pass 3 raises is one of these callers: the diagnostic is
+true, and pass 2 missed it.
+
+**Why pass 1 answered differently**, by the changed function (`[]` = no dependency, `[n]` = a
+borrow of attribute n, a buffer attribute when the function has one):
+
+| Cause | Functions | Example, as traced (`LOFT_STATE_TRACE=1`) |
+|---|---|---|
+| It calls a function declared BELOW it | 26 | `gc(n) { match n { NdSpan { inner } => id_below(inner), _ => n } }`: pass 1 reads `id_below`'s return before it exists, so the arm has no dependency and the join reads as a borrow of `n` (`["n"]`); pass 2 reads `id_below` as a borrow of `inner`, a local viewing `n`, and copies into `__retbuf` (`[1]`) |
+| It is RECURSIVE | 5 | `f(n) { match n { NdSpan { inner } => f(inner), _ => n } }` (2660b): the same as above with `f` reading itself.  Under today's delivery rules it has NO fixed point: reading `[0]` gives `[1]` and reading `[1]` gives `[0]` (a fresh arm joined with an argument is a borrow) |
+| A shape pass 1 lowers differently, though all it needs is declared above | 43 | `pick_vec1022(vb, take) { if take { vb.ps } else { [P1022 { x: 9 }] } }`: pass 1 builds the vector literal without its backing store (`__vdb_1` is minted on pass 2 only), so the `else` arm reads as a borrow and the return is `["vb"]`; pass 2 mints it and returns `__retbuf` |
+| A lambda, or a function the census found no source for | 59 | not yet traced one by one |
+
+**What closes each.**  The third row is a pass-1 defect that pass 1 can fix: it has every type
+it needs and lowers the shape differently.  The first two rows ask pass 2 to read a protocol
+nobody has settled yet; closing them means pass 2 lowers a callee before the callers that read
+it (callee-first order over the call graph, one strongly connected component at a time), and
+the recursive row also needs a delivery rule with a fixed point.  Each fix is measured by the
+census: the row's count falls, and a program whose functions pass 3 no longer changes leaves the
+list.
+
 ## Documentation
 
 - `formal/ownership.md`: the rule (Q2); `OPEN:` and the D-own entry for loft#2660's class.

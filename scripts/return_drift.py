@@ -133,6 +133,16 @@ def main():
             return 1
         if was is not None and c["harmful"] < was:
             print(f"return drift: HARMFUL fell {was} -> {c['harmful']} — record it: --write-baseline")
+        # @PLN233 — pass 3 is allowed, but each program it changes is a pass-2 defect: a caller
+        # read a return protocol pass 2 then changed.  A ratchet: the count may only fall.
+        was3, now3 = base.get("repeated-programs"), c.get("repeated-programs", 0)
+        if was3 is not None and now3 > was3:
+            print(f"return drift: pass 3 changed {now3} program(s), the baseline is {was3} — "
+                  "each is a pass-2 defect (--list names them; @PLN233 § Pass 3)")
+            return 1
+        if was3 is not None and now3 < was3:
+            print(f"return drift: pass 3 changed {now3} program(s), down from {was3} — record "
+                  "it: --write-baseline")
     return 0
 
 
