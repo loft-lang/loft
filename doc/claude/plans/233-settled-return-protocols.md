@@ -196,9 +196,11 @@ pass 2's progress tables (`referenced_assigned`, `demote_declined`, `positionles
 kept) and the `&` link partners (`amp_vector_link_partners`).  Corpus after them: pass 3 adds no
 diagnostic and changes no protocol, and end states differ in 2 programs, neither in code:
 
-- `heal` (F-Order structs-below): pass 2 abandons a first construction of `Unit { hp: 99, ..u }`
-  and builds it again, leaving an unused `__ref_p2_1` behind.  Open: the retry reads what pass 1
-  could not type.
+- `heal` (F-Order structs-below) — fixed: pass 2 abandoned a first construction of
+  `Unit { hp: 99, ..u }` on meeting its `..u`, because pass 1 skips a literal of a type it cannot
+  name yet and so never recorded it as an update (`update_literals`).  Pass 1's skip now records
+  a spread that starts an entry of the literal (not a range's `..`), and the construction shape
+  check accepts `Name { ..base }`, which did not parse for a type declared below.
 - 2702: the protection of a plain parameter handed to a `&` callee declared below is the same
   ops on both passes; pass 2 adds it after the body as the late-callee witness `__prb_x`, pass 3
   during the body as `__ref_1`, because by then the callee is known.  Not a defect.
