@@ -1134,7 +1134,8 @@ fn mention_count(node: &Value, v: u16) -> usize {
 
 /// `@FR-R-SliceBorrow`'s roots: each local of `locals` whose every bind is a text literal or a
 /// slice of a plain text parameter, of a walk variable in `walk_bodies`, or of another rooted
-/// local — answered with its walk (`Some`) or with none for a parameter's bytes.  A local whose
+/// local — answered with its walk (`Some`) or with none for a parameter's or a literal's bytes
+/// (a local bound to literals alone is rooted so, as no store write moves a constant).  A local whose
 /// binds reach two different walks, or a walk and a parameter, has no single root and is left
 /// out, as is one bound to anything else.  A fixpoint: a slice of a slice is rooted once its
 /// source is.
@@ -1180,8 +1181,10 @@ fn slice_roots(
                     _ => {}
                 }
             }
-            if ok && let Some(r) = root {
-                roots.insert(v, r);
+            // A local bound to literals alone is rooted as a parameter's bytes are: a constant
+            // no store write of this frame can move.
+            if ok {
+                roots.insert(v, root.unwrap_or(None));
                 grew = true;
             }
         }
