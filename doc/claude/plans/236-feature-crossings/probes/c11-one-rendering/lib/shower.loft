@@ -1,0 +1,2 @@
+pub fn show<T: Printable>(v: T) -> text { "<{v}>" }
+pub fn show_all<T: Printable>(v: vector<T>) -> text { "{v}" }

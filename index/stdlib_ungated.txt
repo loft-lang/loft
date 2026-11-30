@@ -86,6 +86,8 @@ OpCoroutineRetain
 OpCoroutineReturn
 OpCoroutineYield
 OpCreateStack
+OpCursorCount
+OpCursorKeepCount
 OpDatabase
 OpDatabaseNP
 OpDemoteRec

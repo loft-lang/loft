@@ -1,0 +1,4 @@
+fn p<T: Printable>(x: T) -> text { "{x}" }
+struct K { k: text }
+struct H { h: hash<K[k]> }
+fn main() { h = H { h: [K { k: "a" }] }; println(p(h.h)); }

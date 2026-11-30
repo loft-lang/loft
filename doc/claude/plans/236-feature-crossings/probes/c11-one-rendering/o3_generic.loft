@@ -1,0 +1,8 @@
+// EXPECT: M1
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+struct W { m: M, n: integer }
+enum V { One { m: M }, Two }
+fn p<T: Printable>(x: T) -> text { "{x}" }
+
+fn main() { println(p(M { a: 1 })); }

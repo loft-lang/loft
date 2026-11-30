@@ -1,0 +1,3 @@
+fn p<T: Printable>(x: T) -> text { "{x}" }
+fn f(x: integer) -> integer { x }
+fn main() { g = f; println(p(g)); }

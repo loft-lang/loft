@@ -1,0 +1,3 @@
+fn p<T: Printable>(x: T) -> text { "{x}" }
+enum E { A, B }
+fn main() { println(p(E.B)); }
