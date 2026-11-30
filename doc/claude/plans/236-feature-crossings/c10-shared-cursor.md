@@ -336,7 +336,7 @@ walking `c` (the stream ends), on a field (refused), on a cursor without `#break
 the call), through a function value (needs the declared type), and a `break` request racing a
 `return` value the caller would have used.
 
-**Built** — `(I-Break)`, both backends, 25 probe cells (`probes/c10-shared-cursor/break/`) and
+**Built** — `(I-Break)`, both backends, 31 probe cells (`probes/c10-shared-cursor/break/`) and
 two suite cells (`iteration/I-Break/`), each failing on 5e6c8404b0:
 
 - In the loop walking `c`, `c#break` is that loop's `break`.  A function that breaks a
