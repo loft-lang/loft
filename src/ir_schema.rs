@@ -1782,6 +1782,15 @@ mod tests {
             Type::Iterator(
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            ),
+            // `@FR-I-Keep` — the schema carries what a cursor keeps.
+            Type::Iterator(
+                Box::new(Type::Integer(IntegerSpec::wide())),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps(
+                    crate::data::CursorKeeps::COUNT | crate::data::CursorKeeps::BREAK,
+                ),
             ),
             Type::Sorted(
                 3,

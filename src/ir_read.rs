@@ -1380,6 +1380,7 @@ mod tests {
             Type::Iterator(
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
             ),
             Type::Sorted(
                 3,
