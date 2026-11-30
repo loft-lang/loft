@@ -30,6 +30,7 @@ use el_tret;
 use el_drop;
 use el_upgrade;
 use el_refhome;
+use el_contract;
 use ir;
 use scope;
 use scope_check;
@@ -42,8 +43,161 @@ use native_table;
 use front_bundle;
 use report;
 
+fn run_defs(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  if b == null {
+    eprintln("no image at {a[0] ?? ""}");
+    exit(2);
+  }
+  from = if (a[1] ?? "") == "program" { el::std_count(b!) } else { (a[1] ?? "0") as integer ?? 0 };
+  std = if len(a) > 2 { load::load(a[2] ?? "") } else { null };
+  if len(a) > 2 && std == null {
+    eprintln("no image at {a[2] ?? ""}");
+    exit(2);
+  }
+  if std != null && (a[1] ?? "") == "program" {
+    from = el::std_count(std!);
+  }
+  print(report::defs_report(b!, from, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, from));
+  }
+  if std != null {
+    print(report::schema_from(b!, el::type_count(std!)));
+  }
+}
+
+fn run_scoped(a: vector<text>) {
+  b = load::load(a[0] ?? "");
+  std = load::load(a[1] ?? "");
+  if b == null || std == null {
+    eprintln("usage: scoped <parsed image> <std image>");
+    exit(2);
+  }
+  port = (env_variable("LOFT_SCOPE_PORT") ?? "0") != "0";
+  upto = el::std_count(std!);
+  for r in if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) } {
+    println("unscoped: {r}");
+  }
+  print(report::defs_report(b!, upto));
+}
+
+fn run_elab_stdlib(files: vector<text>) {
+  e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+  for f in files {
+    src = file(f).content() ?? "";
+    p = syntax::prepare(lex::lex(src));
+    tree = syntax::parse_file(p);
+    if tree == null {
+      eprintln("{f}: does not parse");
+      exit(2);
+    }
+    e.p = p;
+    e.file = f;
+    e.first_pass = true;
+    el_definitions::elab_file(e, tree ?? 0);
+  }
+  print(report::defs_report(e.b, 0));
+  for r in e.refused {
+    println("refused: {r}");
+  }
+}
+
+fn run_elab(files: vector<text>) {
+  if len(files) == 0 {
+    return;
+  }
+  if !files[0].ends_with(".store") {
+    run_elab_stdlib(files);
+    return;
+  }
+  image = files[0];
+  f = files[1] ?? "";
+  std_image = files[2] ?? "";
+  base = load::load(image);
+  if base == null {
+    eprintln("no image at {image}");
+    exit(2);
+  }
+  src = file(f).content() ?? "";
+  p = syntax::prepare(lex::lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    eprintln("{f}: does not parse");
+    exit(2);
+  }
+  e = el::new_el(p, f, false);
+  for ln in src.split('\n') {
+    e.lines += [ln];
+  }
+  upto = el::std_count(base!);
+  types_upto = el::type_count(base!);
+  if len(std_image) > 0 {
+    std = load::load(std_image);
+    if std == null {
+      eprintln("no image at {std_image}");
+      exit(2);
+    }
+    types_upto = el::type_count(std!);
+    upto = el::std_count(std!);
+  }
+  el::load_base(e, base!, upto, types_upto);
+  e.source = el::MAIN_SOURCE;
+  e.first_pass = true;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::resolve_adopted_stubs(e);
+  el_definitions::reserve_late_return_buffers(e);
+  e.first_pass = false;
+  e.line = 0;
+  el::reset_uses(e);
+  el_definitions::elab_file(e, tree ?? 0);
+  el_ex_call::rebuild_stale(e);
+  el_tret::promote_text_returns(e);
+  el_buffers::promote_work_buffers(e);
+  el_refhome::check_stored_reference_homes(e);
+  el_drop::synth_copy_cascades(e);
+  el_upgrade::synth_upgrade_drain(e);
+  el_drop::synth_drop_cascades(e);
+  el_definitions::mark_width32(e, upto);
+  print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(e.b, upto));
+  }
+  if env_variable("LOFT_REPORT_CONTRACT") == "1" {
+    eprint(el_contract::report(e, upto));
+  }
+  if len(std_image) > 0 {
+    print(report::schema_from(e.b, types_upto));
+  }
+  for r in e.refused {
+    println("refused: {r}");
+  }
+  for ri in e.refused_in {
+    println("refused-in: {ri.fname}\t{ri.line}\t{ri.what}");
+  }
+  if env_variable("LOFT_ELAB_WHERE") == "1" {
+    for r in e.refused {
+      eprintln("where: line {e.refused_at[r#index] ?? 0}: {r}");
+    }
+  }
+}
+
 fn main() {
   a = arguments();
+  if len(a) > 0 && a[0] == "--defs" {
+    run_defs([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
+  if len(a) > 0 && a[0] == "--scoped" {
+    run_scoped([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
+  if len(a) > 0 && a[0] == "--elab" {
+    run_elab([for i in 1..len(a) { a[i]! }]);
+    return;
+  }
   run_path = a[0] ?? "";
   f = a[1] ?? "";
   image = a[2] ?? "";

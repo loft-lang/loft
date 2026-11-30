@@ -31,17 +31,21 @@ writes none: the C backend refuses the program, which is no program of this corp
 
     python3 selfhost/bench/cgen_survey.py [--generator EXE] [--scripts-only] [--jobs N] [--top 30]
 """
-import argparse, collections, concurrent.futures as cf, os, re, shutil, subprocess, sys
+import argparse, collections, concurrent.futures as cf, hashlib, os, re, shutil, subprocess, sys
 import scratch  # noqa: E402
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cover"))
+HERE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(os.path.dirname(HERE_DIR))
+sys.path.insert(0, HERE_DIR)
+import verdict_cache  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE_DIR), "cover"))
 import census  # noqa: E402  the corpus and the plain-program filter are the census's own
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "scripts"))
+sys.path.insert(0, os.path.join(ROOT_DIR, "scripts"))
 from c_sweep import unreported  # noqa: E402  a store report is masked as the C sweep masks it
 
 
 # Where the C runtime's headers are: the generator reads them, as the Rust build embeds them.
-RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src", "c")
+RUNTIME_DIR = os.path.join(ROOT_DIR, "src", "c")
 
 
 def proc(cmd, env, timeout, cwd=None):
@@ -199,13 +203,19 @@ def bench_rows(out):
     return "\n".join(rows)
 
 
-def run_one(f, loft, generator, tmp, env, timeout, bench=False):
+def run_one(f, loft, generator, tmp, env, timeout, bench=False, cacheable_gen=False):
     """U-0: build and RUN `f` through the generator's unit (`LOFT_CGEN`), against the interpreter.
 
     `pass` — the native run's output and exit are the interpreter's, and the interpreter's run
     passed (exit 0); `fail` — they differ, or both fail; `refused` — the generator wrote no unit;
     `nobuild` — the C compiler refused the unit.  The second field says whether the unit equals
     the Rust generator's under the same switches (`=`) or not (`~`)."""
+    use_oc = not bench and verdict_cache.enabled()
+    use_stage = use_oc and cacheable_gen and not os.environ.get("LOFT_CGEN_SRC")
+    if use_stage:
+        ccv, ccwhat = verdict_cache.get_cgen_run_verdict(ROOT_DIR, loft, env, f)
+        if ccv is not None:
+            return f, ccv, ccwhat
     stem = scratch.temp_stem(tmp, f)
     want, got = stem + ".want.c", stem + ".got.c"
     # A `tests/scripts` program runs from the repository root, as the test suite runs it
@@ -224,14 +234,33 @@ def run_one(f, loft, generator, tmp, env, timeout, bench=False):
         rc, _, err = run([loft, "--native-c", "--native-emit", got, f], gen_env)
         if rc != 0 or not os.path.exists(got):
             lines = [l for l in err.splitlines() if l.strip()] or ["no message"]
-            return f, "refused", re.sub(r"^.*cgen: not carried: (\w+: )?", "", lines[-1])[:110]
+            cwhat = re.sub(r"^.*cgen: not carried: (\w+: )?", "", lines[-1])[:110]
+            if use_stage:
+                verdict_cache.set_cgen_run_verdict(ROOT_DIR, loft, env, f, "refused", cwhat)
+            return f, "refused", cwhat
+        with open(got, "rb") as fh:
+            got_bytes = fh.read()
         # The Rust unit from the same site the run compiles from (`--native-c`), which can
         # differ from `--emit-c`'s: the run is compared with what the Rust writer would build.
-        run([loft, "--native-c", "--native-emit", want, f], env)
-        same = "=" if os.path.exists(want) and open(want, "rb").read() == open(got, "rb").read() else "~"
+        if use_oc:
+            want_bytes = verdict_cache.want_c_oracle(ROOT_DIR, loft, f, cwd, env, timeout)
+            same = "=" if want_bytes is not None and want_bytes == got_bytes else "~"
+        else:
+            run([loft, "--native-c", "--native-emit", want, f], env)
+            same = "=" if os.path.exists(want) and open(want, "rb").read() == got_bytes else "~"
         tail = ["--n", "2"] if bench else []
-        irc, iout, ierr = run([loft, "--interpret", f] + tail, env)
-        nrc, nout, nerr = run([loft, "--native-c", f] + tail, gen_env)
+        if use_oc:
+            irc, iout, ierr = verdict_cache.interpret_oracle(ROOT_DIR, loft, f, (), cwd, tail, env, timeout)
+        else:
+            irc, iout, ierr = run([loft, "--interpret", f] + tail, env)
+        got_sha = hashlib.sha256(got_bytes).hexdigest()[:24] if use_oc else ""
+        uexec = verdict_cache.get_cgen_unit_exec(ROOT_DIR, loft, env, f, got_sha) if use_oc else None
+        if uexec is not None:
+            nrc, nout, nerr = uexec
+        else:
+            nrc, nout, nerr = run([loft, "--native-c", f] + tail, gen_env)
+            if use_oc and nrc == 0 and str(os.getpid()) not in nout:
+                verdict_cache.set_cgen_unit_exec(ROOT_DIR, loft, env, f, got_sha, nrc, nout, nerr)
         if bench:
             iout, nout = bench_rows(iout), bench_rows(nout)
         # A printed `store_memory()` report names each side's own stores (the interpreter's
@@ -243,6 +272,8 @@ def run_one(f, loft, generator, tmp, env, timeout, bench=False):
         if nrc != 0 and ("error:" in nerr and ".c:" in nerr):
             return f, "nobuild", same + " " + next((l for l in nerr.splitlines() if "error:" in l), "")[:150]
         if irc == 0 and nrc == 0 and iout == nout:
+            if use_stage:
+                verdict_cache.set_cgen_run_verdict(ROOT_DIR, loft, env, f, "pass", same)
             return f, "pass", same
         a, b = iout.splitlines(), nout.splitlines()
         k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
@@ -370,7 +401,7 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="exit 1 when a count is below this configuration's baseline, on any "
                          "differ, or when the switches are not the baseline's")
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
     ap.add_argument("--scripts-only", action="store_true", help="tests/scripts only, not the language suite")
     ap.add_argument("--tests", action="store_true",
                     help="the corpus's programs WITHOUT a main instead — a suite cell's tests' unit "
@@ -423,7 +454,9 @@ def main():
             same = 0
             shown = []
             with cf.ThreadPoolExecutor(o.jobs) as ex:
-                for f, verdict, what in ex.map(lambda f: run_one(f, loft, o.generator, tmp, env, o.timeout, o.bench), files):
+                for f, verdict, what in ex.map(
+                        lambda f: run_one(f, loft, o.generator, tmp, env, o.timeout, o.bench, cacheable_gen=bool(o.cgen)),
+                        files):
                     counts[verdict] += 1
                     if verdict in ("pass", "fail", "nobuild") and what.startswith("="):
                         same += 1

@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "front"))
 import baseline  # noqa: E402
 import elab_gate  # noqa: E402  the corpus, `@ARGS` libraries and tool builds are gate E's
+import verdict_cache  # noqa: E402
 
 # A generic instance's name holds spaces (`i_21integer(-128, 127)s1?_n_set_from`): the name runs
 # to the first ` type=`, so no instance is folded into the definition before it.
@@ -61,22 +62,33 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
     if "@EXPECT_ERROR" in text:
         return "noimage", {}
     libs = elab_gate.lib_dirs(text)
+    if verdict_cache.enabled():
+        cv, cfns = verdict_cache.get_scope_verdict(ROOT, loft, env, path, libs)
+        if cv is not None and cfns is not None:
+            return cv, cfns
     lib_args = [a for d in libs for a in ("--lib", d)]
     pre, post = os.path.join(tmp, f"p{i}.pre"), os.path.join(tmp, f"p{i}.post")
     try:
-        for var, out in (("LOFT_EMIT_PARSED", pre), ("LOFT_EMIT_SCOPED", post)):
-            r = subprocess.run([loft] + lib_args + [path], env=dict(env, **{var: out}),
-                               capture_output=True, timeout=180)
-            if r.returncode != 0 or not os.path.exists(out):
+        if verdict_cache.enabled():
+            ok_oc, pre_pair, o_stdout = verdict_cache.scoped_oracle(ROOT, loft, defs, path, libs, std, env)
+            if not ok_oc:
                 return "noimage", {}
+            verdict_cache.write_image_pair(pre, pre_pair)
+        else:
+            for var, out in (("LOFT_EMIT_PARSED", pre), ("LOFT_EMIT_SCOPED", post)):
+                r = subprocess.run([loft] + lib_args + [path], env=dict(env, **{var: out}),
+                                   capture_output=True, timeout=180)
+                if r.returncode != 0 or not os.path.exists(out):
+                    return "noimage", {}
+            o = subprocess.run([defs, post, "program", std], env=env, capture_output=True, text=True,
+                               errors="replace", timeout=300)
+            o_stdout = o.stdout
         m = subprocess.run([scoped, pre, std], env=env, capture_output=True, text=True,
-                           errors="replace", timeout=300)
-        o = subprocess.run([defs, post, "program", std], env=env, capture_output=True, text=True,
                            errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
         return "differ", {"(program)": ("differ", "timed out")}
     finally:
-        for f in (pre, post):
+        for f in (pre, pre + ".dschema", post, post + ".dschema"):
             if os.path.exists(f):
                 os.remove(f)
     if m.returncode != 0:
@@ -89,7 +101,7 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
             name, _, why = l[len("unscoped: "):].partition(": ")
             unscoped[name] = why
     mine = own_definitions([l for l in lines if not l.startswith("unscoped: ")])
-    want = own_definitions(o.stdout.splitlines())
+    want = own_definitions(o_stdout.splitlines())
     fns = {}
     reuse_refused = next((r for r in unscoped.values() if "pure_reuse" in r), None)
     for name in sorted(set(mine) | set(want)):
@@ -116,6 +128,7 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
                                     b[k].strip() if k < len(b) else "(end)"))
     vs = {v for v, _ in fns.values()}
     verdict = "differ" if "differ" in vs else "unscoped" if "unscoped" in vs else "agree"
+    verdict_cache.set_scope_verdict(ROOT, loft, env, path, libs, verdict, fns)
     return verdict, fns
 
 
@@ -124,7 +137,7 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--loft", default="target/release/loft")
     ap.add_argument("--part", action="append", choices=elab_gate.PARTS)
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
     ap.add_argument("--show", type=int, default=10, help="differing definitions listed")
     ap.add_argument("--check", metavar="BASELINE", help="exit 1 when a definition that agreed no longer does")
     ap.add_argument("--write-baseline", metavar="BASELINE", help="write the `scope` blocks of BASELINE")
@@ -142,17 +155,13 @@ def main():
         files = elab_gate.corpus(ROOT, suite)
         todo = [(p, os.path.realpath(f)) for p in (o.part or elab_gate.PARTS) for f in files[p]]
     tmp = scratch.run_dir("loft-scope-")
-    empty = os.path.join(tmp, "empty.loft")
-    with open(empty, "w", encoding="utf-8") as fh:
-        fh.write("fn main() {}\n")
     std = os.path.join(tmp, "std.store")
-    subprocess.run([loft, empty], env=dict(env, LOFT_EMIT_PARSED=std), capture_output=True, timeout=180)
-    if not os.path.exists(std):
+    if not verdict_cache.ensure_std_store(ROOT, loft, env, std):
         sys.exit("the empty program wrote no image")
     # `LOFT_SCOPE_DEFS=<exe>` / `LOFT_SCOPE_BIN=<exe>`: tools built before, for a run between edits.
     sh = os.path.join(ROOT, "selfhost")
-    defs = os.environ.get("LOFT_SCOPE_DEFS") or elab_gate.build(loft, os.path.join(sh, "compare", "defs.loft"), os.path.join(tmp, "defs"), env)
-    scoped = os.environ.get("LOFT_SCOPE_BIN") or elab_gate.build(loft, os.path.join(sh, "compare", "scoped.loft"), os.path.join(tmp, "scoped"), env)
+    defs = os.environ.get("LOFT_SCOPE_DEFS") or elab_gate.build(loft, os.path.join(sh, "compare", "defs.loft"), None, env)
+    scoped = os.environ.get("LOFT_SCOPE_BIN") or elab_gate.build(loft, os.path.join(sh, "compare", "scoped.loft"), None, env)
     progs = {}
     fn_results = {}
     details = {}
