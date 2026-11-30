@@ -1,0 +1,154 @@
+diff --git b/src/keys.rs a/src/keys.rs
+index af7595e63b..f7a24e3ada 100644
+--- b/src/keys.rs
++++ a/src/keys.rs
+@@ -3582,16 +3582,6 @@ pub fn pass_end_backing_detach() -> bool {
+     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
+ }
+ 
+-/// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
+-/// the store its OWNER slot adopted even where the capture's local still names it
+-/// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
+-/// and the next pass reads freed memory (`@FR-L-CapKeep`).
+-#[must_use]
+-pub fn pass_end_owner_give_back() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_OWNER_GIVE_BACK"))
+-}
+-
+ /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
+ /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
+ /// frame's arm release free the same store.
+diff --git b/src/scopes/closure_keep.rs a/src/scopes/closure_keep.rs
+index 77769e6e59..0103d0e3a8 100644
+--- b/src/scopes/closure_keep.rs
++++ a/src/scopes/closure_keep.rs
+@@ -311,20 +311,6 @@ impl Scopes<'_> {
+                     ));
+                 }
+             }
+-            // `@FR-L-CapKeep`, loft#2131 — a capture the record adopted through its OWNER slot
+-            // goes back to the frame's holder where the local still names that store: the local
+-            // is read after this pass, so the cascade below must not take the store along.  The
+-            // same hand-back a rebuild makes (`owner_slot_give_back`), at this record's other
+-            // release.
+-            if crate::keys::pass_end_owner_give_back() {
+-                for (rec, _, x) in &self.closure_keep.captures {
+-                    if *rec == r
+-                        && let Some(give_back) = self.owner_slot_give_back(function, data, r, *x)
+-                    {
+-                        release.push(give_back);
+-                    }
+-                }
+-            }
+             if let Some(hook) = drop_hook(function, r, data) {
+                 release.push(hook);
+             }
+diff --git b/src/scopes/scan.rs a/src/scopes/scan.rs
+index 0a7ed50a99..45af1f44e3 100644
+--- b/src/scopes/scan.rs
++++ a/src/scopes/scan.rs
+@@ -128,59 +128,6 @@ impl Scopes<'_> {
+         Some((own, OwnerHolders { witness, temps }))
+     }
+ 
+-    /// `@FR-L-CapKeep`, loft#2131 — the statement that gives the OWNER slot of record `rec` for
+-    /// capture `c` back to the frame's holder where the capture still names the store it holds:
+-    /// the local is not done with that store, so a release of the record must not take it along.
+-    /// Run before every release of a live record that could have adopted `c` through its owner
+-    /// slot — a rebuild and the end of the pass the record was built in.  `None` where the
+-    /// record has no owner slot for `c`: then the record never adopted the frame's store, and
+-    /// its release releases only what it owns.
+-    pub(super) fn owner_slot_give_back(
+-        &self,
+-        function: &Function,
+-        data: &Data,
+-        rec: u16,
+-        c: u16,
+-    ) -> Option<Value> {
+-        let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
+-        let back = holders.back();
+-        let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
+-        let held = Value::Call(
+-            data.def_nr("OpGetDbRef"),
+-            vec![Value::Var(rec), Value::Int(i32::from(own))],
+-        );
+-        let live = crate::data::v_if(
+-            Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(rec)]),
+-            Value::Boolean(false),
+-            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
+-        );
+-        let give_back = crate::data::v_if(
+-            Value::Call(
+-                data.def_nr("OpDistinctStore"),
+-                vec![held.clone(), Value::Var(c_v)],
+-            ),
+-            Value::Null,
+-            // In this arm the slot and the capture name ONE store, so the holder takes it as an
+-            // alias of the capture — the spelling the owner witness always has
+-            // (`__own_x = OpRefAlias(x)`), which keeps the two correlated for the store records.
+-            Value::Insert(vec![
+-                v_set(
+-                    back,
+-                    Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(c_v)]),
+-                ),
+-                Value::Call(
+-                    data.def_nr("OpSetDbRef"),
+-                    vec![
+-                        Value::Var(rec),
+-                        Value::Int(i32::from(own)),
+-                        Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+-                    ],
+-                ),
+-            ]),
+-        );
+-        Some(crate::data::v_if(live, give_back, Value::Null))
+-    }
+-
+     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
+     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
+         let c = *self.var_mapping.get(&c).unwrap_or(&c);
+diff --git b/src/scopes/scan_set.rs a/src/scopes/scan_set.rs
+index a0715de4e5..423a342b55 100644
+--- b/src/scopes/scan_set.rs
++++ a/src/scopes/scan_set.rs
+@@ -2452,8 +2452,37 @@ impl Scopes<'_> {
+                 // with it, and this build hands it to the new record again.  Released with the
+                 // record, the next pass read a freed store wherever the local was not
+                 // reassigned between the builds.
+-                if let Some(give_back) = self.owner_slot_give_back(function, data, *rec, *c) {
+-                    prefix.push(give_back);
++                if let Some((own, holders)) = self.owner_slot_handoff(function, data, *rec, *c) {
++                    let back = holders.back();
++                    let c_v = *self.var_mapping.get(c).unwrap_or(c);
++                    let held = Value::Call(
++                        data.def_nr("OpGetDbRef"),
++                        vec![Value::Var(*rec), Value::Int(i32::from(own))],
++                    );
++                    let live = v_if(
++                        Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(*rec)]),
++                        Value::Boolean(false),
++                        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*rec)]),
++                    );
++                    let give_back = v_if(
++                        Value::Call(
++                            data.def_nr("OpDistinctStore"),
++                            vec![held.clone(), Value::Var(c_v)],
++                        ),
++                        Value::Null,
++                        Value::Insert(vec![
++                            v_set(back, held),
++                            Value::Call(
++                                data.def_nr("OpSetDbRef"),
++                                vec![
++                                    Value::Var(*rec),
++                                    Value::Int(i32::from(own)),
++                                    Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
++                                ],
++                            ),
++                        ]),
++                    );
++                    prefix.push(v_if(live, give_back, Value::Null));
+                 }
+                 // `@FR-L-CapOwn` — the record gives up what it adopted through its own
+                 // cascade, emitted here; the store free releases only the record.
