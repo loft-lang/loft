@@ -662,8 +662,13 @@ lives outside the suite, which the required scan reads, until the records follow
   store and `w` the new one; on the other arm they are one store.  The join of the two keeps
   one state, so the identity tests that decide the give-back (`owner_slot_give_back`) and the
   witness's release read as unsafe, and the records report a use after end and a double end.
-  The fix is a relation the join keeps — the slot and `w` name one store on every arm, or not —
-  or the two arms' states kept apart.  Probe: that program with a bound or an inline closure;
+  Measured: on the arm that does not rebind the slot and `w` name one store, and the join pairs
+  "the slot names the older store" with "`w` names the new one" — a combination only the other
+  arm has — so on that phantom path the give-back test takes the DISTINCT arm and the record's
+  cascade ends the store `w` still names; `normalize` then drops it (ABSENT|ENDED, still in a
+  slot).  No narrowing of either side alone removes it.  The fix is a relation the join keeps:
+  for a slot written from a local, the (slot, local) pairs that occur together, unioned at a
+  join, filtered by `OpDistinctStore(OpGetDbRef(r, off), x)` and renamed by `demote`.  Probe: that program with a bound or an inline closure;
   its runtime guards are `rebind_on_one_arm_not_taken` and `rebind_on_a_sibling_arm` in
   `tests/closure_matrix.rs`.
 
