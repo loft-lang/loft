@@ -1,0 +1,76 @@
+39846a39847
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+39944c39945
+<             v13__vr_dst_13 = loft_vec_get_at(cx, t13, 56, v9_idx, "bench.loft", 132);
+---
+>             v13__vr_dst_13 = loft_vec_get_at(cx, t13, 56, v9_idx, "bench.loft", 132); pa_e = loft_rec_ptr(cx, v13__vr_dst_13); lk_e = loft_rec_locked(cx, v13__vr_dst_13);
+39947c39948
+<                 loft_set_int_at(cx, v13__vr_dst_13, 0, t14, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 0, &t14, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39949c39950
+<                 loft_set_int_at(cx, v13__vr_dst_13, 8, t15, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 8, &t15, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39951c39952
+<                 loft_set_int_at(cx, v13__vr_dst_13, 16, t16, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 16, &t16, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39953c39954
+<                 loft_set_int_at(cx, v13__vr_dst_13, 24, t17, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 24, &t17, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39955c39956
+<                 loft_set_int_at(cx, v13__vr_dst_13, 32, t18, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 32, &t18, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39957c39958
+<                 loft_set_int_at(cx, v13__vr_dst_13, 40, t19, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 40, &t19, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39959c39960
+<                 loft_set_int_at(cx, v13__vr_dst_13, 48, t20, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 48, &t20, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+39970a39972
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+42247d42248
+<     loft_fill(cx, t1, loft_dflt_UndoEntry, 88);
+47343a47345
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+47566a47569
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+47664c47667
+<             v13__vr_dst_13 = loft_vec_get_at(cx, t13, 56, v9_idx, "bench.loft", 132);
+---
+>             v13__vr_dst_13 = loft_vec_get_at(cx, t13, 56, v9_idx, "bench.loft", 132); pa_e = loft_rec_ptr(cx, v13__vr_dst_13); lk_e = loft_rec_locked(cx, v13__vr_dst_13);
+47667c47670
+<                 loft_set_int_at(cx, v13__vr_dst_13, 0, t14, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 0, &t14, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47669c47672
+<                 loft_set_int_at(cx, v13__vr_dst_13, 8, t15, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 8, &t15, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47671c47674
+<                 loft_set_int_at(cx, v13__vr_dst_13, 16, t16, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 16, &t16, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47673c47676
+<                 loft_set_int_at(cx, v13__vr_dst_13, 24, t17, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 24, &t17, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47675c47678
+<                 loft_set_int_at(cx, v13__vr_dst_13, 32, t18, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 32, &t18, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47677c47680
+<                 loft_set_int_at(cx, v13__vr_dst_13, 40, t19, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 40, &t19, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47679c47682
+<                 loft_set_int_at(cx, v13__vr_dst_13, 48, t20, "bench.loft", 132);
+---
+>                 loft_pa_set_at(cx, pa_e, lk_e, 48, &t20, sizeof(int64_t), v13__vr_dst_13, "bench.loft", 132);
+47733a47737
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;

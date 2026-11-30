@@ -1,0 +1,287 @@
+46251,46273c46251,46274
+<     double v14___ncc_3 = (double) NAN;
+<     double v15_cx = (double) NAN;
+<     double v16_cy = (double) NAN;
+<     double v17_r = (double) NAN;
+<     double v18_dd = (double) NAN;
+<     double v19___ncc_4 = (double) NAN;
+<     double v20_a = (double) NAN;
+<     double v21_lo = (double) NAN;
+<     double v22_hi = (double) NAN;
+<     double v23_tmp = (double) NAN;
+<     double v24_v = (double) NAN;
+<     double v25_e0x = (double) NAN;
+<     double v26_e0y = (double) NAN;
+<     loft_tup_dd v27___ref_1 = { (double) NAN, (double) NAN };
+<     double v28_e1x = (double) NAN;
+<     double v29_e1y = (double) NAN;
+<     loft_tup_dd v30___ref_2 = { (double) NAN, (double) NAN };
+<     double v31_d0 = (double) NAN;
+<     double v32___ncc_5 = (double) NAN;
+<     double v33_d1 = (double) NAN;
+<     double v34___ncc_6 = (double) NAN;
+<     double v35_dx = (double) NAN;
+<     double v36_dy = (double) NAN;
+---
+>     double v14_dsq = (double) NAN;
+>     double v15___ncc_3 = (double) NAN;
+>     double v16_cx = (double) NAN;
+>     double v17_cy = (double) NAN;
+>     double v18_r = (double) NAN;
+>     double v19_dd = (double) NAN;
+>     double v20___ncc_4 = (double) NAN;
+>     double v21_a = (double) NAN;
+>     double v22_lo = (double) NAN;
+>     double v23_hi = (double) NAN;
+>     double v24_tmp = (double) NAN;
+>     double v25_v = (double) NAN;
+>     double v26_e0x = (double) NAN;
+>     double v27_e0y = (double) NAN;
+>     loft_tup_dd v28___ref_1 = { (double) NAN, (double) NAN };
+>     double v29_e1x = (double) NAN;
+>     double v30_e1y = (double) NAN;
+>     loft_tup_dd v31___ref_2 = { (double) NAN, (double) NAN };
+>     double v32_d0 = (double) NAN;
+>     double v33___ncc_5 = (double) NAN;
+>     double v34_d1 = (double) NAN;
+>     double v35___ncc_6 = (double) NAN;
+>     double v36_dx = (double) NAN;
+>     double v37_dy = (double) NAN;
+46305,46307c46306,46308
+<     double t32;
+<     loft_ref t33;
+<     int64_t t34;
+---
+>     loft_ref t32;
+>     int64_t t33;
+>     double t34;
+46324,46328c46325,46328
+<     double t51;
+<     v30___ref_2.f0 = (double) NAN;
+<     v30___ref_2.f1 = (double) NAN;
+<     v27___ref_1.f0 = (double) NAN;
+<     v27___ref_1.f1 = (double) NAN;
+---
+>     v31___ref_2.f0 = (double) NAN;
+>     v31___ref_2.f1 = (double) NAN;
+>     v28___ref_1.f0 = (double) NAN;
+>     v28___ref_1.f1 = (double) NAN;
+46380,46387c46380,46385
+<         loft_frame_site(cx, 211);
+<         loft_frame_site(cx, 211);
+<         t20 = (v12_dx * v12_dx);
+<         t21 = (v13_dy * v13_dy);
+<         t22 = (t20 + t21);
+<         v14___ncc_3 = t_5float_sqrt(cx, t22);
+<         if (!isnan(v14___ncc_3)) {
+<             t19 = v14___ncc_3;
+---
+>         t19 = (v12_dx * v12_dx);
+>         t20 = (v13_dy * v13_dy);
+>         v14_dsq = (t19 + t20);
+>         v15___ncc_3 = loft_math1(cx, 9, v14_dsq);
+>         if (!isnan(v15___ncc_3)) {
+>             t21 = v15___ncc_3;
+46390c46388
+<             t19 = loft_f64(cx, UINT64_C(0x0));
+---
+>             t21 = loft_f64(cx, UINT64_C(0x0));
+46392c46390
+<         return t19;
+---
+>         return t21;
+46394,46409c46392,46407
+<     loft_frame_site(cx, 213);
+<     v15_cx = n_pv__inv(cx, v0_t, v1_i, INT64_C(0), hi1);
+<     loft_frame_site(cx, 213);
+<     v16_cy = n_pv__inv(cx, v0_t, v1_i, INT64_C(1), hi1);
+<     loft_frame_site(cx, 213);
+<     v17_r = n_pv__inv(cx, v0_t, v1_i, INT64_C(2), hi1);
+<     v35_dx = (v2_px - v15_cx);
+<     v36_dy = (v3_py - v16_cy);
+<     loft_frame_site(cx, 215);
+<     loft_frame_site(cx, 215);
+<     t23 = (v35_dx * v35_dx);
+<     t24 = (v36_dy * v36_dy);
+<     t25 = (t23 + t24);
+<     v19___ncc_4 = t_5float_sqrt(cx, t25);
+<     if (!isnan(v19___ncc_4)) {
+<         v18_dd = v19___ncc_4;
+---
+>     loft_frame_site(cx, 214);
+>     v16_cx = n_pv__inv(cx, v0_t, v1_i, INT64_C(0), hi1);
+>     loft_frame_site(cx, 214);
+>     v17_cy = n_pv__inv(cx, v0_t, v1_i, INT64_C(1), hi1);
+>     loft_frame_site(cx, 214);
+>     v18_r = n_pv__inv(cx, v0_t, v1_i, INT64_C(2), hi1);
+>     v36_dx = (v2_px - v16_cx);
+>     v37_dy = (v3_py - v17_cy);
+>     loft_frame_site(cx, 216);
+>     loft_frame_site(cx, 216);
+>     t22 = (v36_dx * v36_dx);
+>     t23 = (v37_dy * v37_dy);
+>     t24 = (t22 + t23);
+>     v20___ncc_4 = t_5float_sqrt(cx, t24);
+>     if (!isnan(v20___ncc_4)) {
+>         v19_dd = v20___ncc_4;
+46412c46410
+<         v18_dd = loft_f64(cx, UINT64_C(0x0));
+---
+>         v19_dd = loft_f64(cx, UINT64_C(0x0));
+46414,46433c46412,46431
+<     v20_a = loft_math2(cx, 0, v36_dy, v35_dx);
+<     loft_frame_site(cx, 217);
+<     v21_lo = n_pv__inv(cx, v0_t, v1_i, INT64_C(3), hi1);
+<     loft_frame_site(cx, 217);
+<     v22_hi = n_pv__inv(cx, v0_t, v1_i, INT64_C(4), hi1);
+<     if ((v22_hi) < (v21_lo)) {
+<         v23_tmp = v21_lo;
+<         v21_lo = v22_hi;
+<         v22_hi = v23_tmp;
+<     }
+<     loft_frame_site(cx, 223);
+<     t26 = (v20_a - v21_lo);
+<     t27 = n_ang_wrap(cx, t26);
+<     t28 = (v22_hi - v21_lo);
+<     if ((t27) <= (t28)) {
+<         v24_v = (v18_dd - v17_r);
+<         t29 = loft_f64(cx, UINT64_C(0x0));
+<         if ((v24_v) < (t29)) {
+<             t30 = loft_f64(cx, UINT64_C(0x0));
+<             v24_v = (t30 - v24_v);
+---
+>     v21_a = loft_math2(cx, 0, v37_dy, v36_dx);
+>     loft_frame_site(cx, 218);
+>     v22_lo = n_pv__inv(cx, v0_t, v1_i, INT64_C(3), hi1);
+>     loft_frame_site(cx, 218);
+>     v23_hi = n_pv__inv(cx, v0_t, v1_i, INT64_C(4), hi1);
+>     if ((v23_hi) < (v22_lo)) {
+>         v24_tmp = v22_lo;
+>         v22_lo = v23_hi;
+>         v23_hi = v24_tmp;
+>     }
+>     loft_frame_site(cx, 224);
+>     t25 = (v21_a - v22_lo);
+>     t26 = n_ang_wrap(cx, t25);
+>     t27 = (v23_hi - v22_lo);
+>     if ((t26) <= (t27)) {
+>         v25_v = (v19_dd - v18_r);
+>         t28 = loft_f64(cx, UINT64_C(0x0));
+>         if ((v25_v) < (t28)) {
+>             t29 = loft_f64(cx, UINT64_C(0x0));
+>             v25_v = (t29 - v25_v);
+46435,46436c46433,46434
+<         t31 = v24_v;
+<         return t31;
+---
+>         t30 = v25_v;
+>         return t30;
+46438,46442d46435
+<     loft_frame_site(cx, 228);
+<     t32 = loft_f64(cx, UINT64_C(0x0));
+<     v27___ref_1 = n_seg_point__inv(cx, v0_t, v1_i, t32, hi0, hi1);
+<     v25_e0x = v27___ref_1.f0;
+<     v26_e0y = v27___ref_1.f1;
+46444,46449c46437,46440
+<     t33 = v0_t;
+<     t34 = v1_i;
+<     t35 = n_seg_len__inv(cx, v0_t, v1_i, hi0, hi1);
+<     v30___ref_2 = n_seg_point__inv(cx, t33, t34, t35, hi0, hi1);
+<     v28_e1x = v30___ref_2.f0;
+<     v29_e1y = v30___ref_2.f1;
+---
+>     t31 = loft_f64(cx, UINT64_C(0x0));
+>     v28___ref_1 = n_seg_point__inv(cx, v0_t, v1_i, t31, hi0, hi1);
+>     v26_e0x = v28___ref_1.f0;
+>     v27_e0y = v28___ref_1.f1;
+46451,46461c46442,46459
+<     loft_frame_site(cx, 230);
+<     t36 = (v2_px - v25_e0x);
+<     t37 = (v2_px - v25_e0x);
+<     t38 = (t36 * t37);
+<     t39 = (v3_py - v26_e0y);
+<     t40 = (v3_py - v26_e0y);
+<     t41 = (t39 * t40);
+<     t42 = (t38 + t41);
+<     v32___ncc_5 = t_5float_sqrt(cx, t42);
+<     if (!isnan(v32___ncc_5)) {
+<         v31_d0 = v32___ncc_5;
+---
+>     t32 = v0_t;
+>     t33 = v1_i;
+>     t34 = n_seg_len__inv(cx, v0_t, v1_i, hi0, hi1);
+>     v31___ref_2 = n_seg_point__inv(cx, t32, t33, t34, hi0, hi1);
+>     v29_e1x = v31___ref_2.f0;
+>     v30_e1y = v31___ref_2.f1;
+>     loft_frame_site(cx, 231);
+>     loft_frame_site(cx, 231);
+>     t35 = (v2_px - v26_e0x);
+>     t36 = (v2_px - v26_e0x);
+>     t37 = (t35 * t36);
+>     t38 = (v3_py - v27_e0y);
+>     t39 = (v3_py - v27_e0y);
+>     t40 = (t38 * t39);
+>     t41 = (t37 + t40);
+>     v33___ncc_5 = t_5float_sqrt(cx, t41);
+>     if (!isnan(v33___ncc_5)) {
+>         v32_d0 = v33___ncc_5;
+46464c46462
+<         v31_d0 = loft_f64(cx, UINT64_C(0x0));
+---
+>         v32_d0 = loft_f64(cx, UINT64_C(0x0));
+46466,46477c46464,46475
+<     loft_frame_site(cx, 231);
+<     loft_frame_site(cx, 231);
+<     t43 = (v2_px - v28_e1x);
+<     t44 = (v2_px - v28_e1x);
+<     t45 = (t43 * t44);
+<     t46 = (v3_py - v29_e1y);
+<     t47 = (v3_py - v29_e1y);
+<     t48 = (t46 * t47);
+<     t49 = (t45 + t48);
+<     v34___ncc_6 = t_5float_sqrt(cx, t49);
+<     if (!isnan(v34___ncc_6)) {
+<         v33_d1 = v34___ncc_6;
+---
+>     loft_frame_site(cx, 232);
+>     loft_frame_site(cx, 232);
+>     t42 = (v2_px - v29_e1x);
+>     t43 = (v2_px - v29_e1x);
+>     t44 = (t42 * t43);
+>     t45 = (v3_py - v30_e1y);
+>     t46 = (v3_py - v30_e1y);
+>     t47 = (t45 * t46);
+>     t48 = (t44 + t47);
+>     v35___ncc_6 = t_5float_sqrt(cx, t48);
+>     if (!isnan(v35___ncc_6)) {
+>         v34_d1 = v35___ncc_6;
+46480c46478
+<         v33_d1 = loft_f64(cx, UINT64_C(0x0));
+---
+>         v34_d1 = loft_f64(cx, UINT64_C(0x0));
+46482,46484c46480,46482
+<     if ((v31_d0) < (v33_d1)) {
+<         t50 = v31_d0;
+<         return t50;
+---
+>     if ((v32_d0) < (v34_d1)) {
+>         t49 = v32_d0;
+>         return t49;
+46486,46487c46484,46485
+<     t51 = v33_d1;
+<     return t51;
+---
+>     t50 = v34_d1;
+>     return t50;
+46631c46629
+<     loft_frame_site(cx, 240);
+---
+>     loft_frame_site(cx, 241);
+46638c46636
+<         loft_frame_site(cx, 241);
+---
+>         loft_frame_site(cx, 242);
+48613c48611
+<     loft_frame_push(cx, "track_distance", "hex_way/src/hex_way.loft", 238);
+---
+>     loft_frame_push(cx, "track_distance", "hex_way/src/hex_way.loft", 239);

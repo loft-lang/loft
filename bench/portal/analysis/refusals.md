@@ -1,0 +1,256 @@
+# Refusals priced against their routines
+
+The decline census (`make decline-census`, [REWRITE_REASONS.md](../../../doc/claude/REWRITE_REASONS.md))
+counts the sites each rewrite matched and then refused, by reason.  It counts SITES, not
+time.  This file takes the slowest routines of the laptop's C ship lane, finds the refusals
+that sit in their hot functions, and prices each one: the C the rule would have produced,
+or the loft source rewritten into the shape the rule admits, against the emitted unit as it
+is.  It answers one question: which loosening of an existing rule would make a real program
+faster, in the way #2714 (`(R-DecodeView)`'s structure clause) and #2715 (`(R-LoopRecord)`
+admitting owned call-bind destinations) did.
+
+## Method
+
+- **Body:** the decline census at `9b4bfd893d` (61 programs, 111 283 admissions, 8 415
+  refusals over the 64 rules that report them).  Routines picked from
+  `bench/portal/results/laptop.tsv` at `645133d85f`, the C ship lane's ratio over 2.2×.
+- **Where the time goes:** the ship lane's unit (`LOFT_RELEASE_PASS_PROBE=1 loft --emit-c`),
+  built `cc -std=c11 -O3 -g` ([`hand_price_c.sh`](../hand_price_c.sh)), run under
+  `valgrind --tool=callgrind`; a routine's figure is `--n 6` minus `--n 2`, so the setup
+  cancels.  Instruction counts, never wall clock: the full portal run was measuring on the
+  same machine.
+- **Which refusals:** `scripts/decline_census.py --functions <bench.loft> <fn>` on every
+  function carrying 5 % or more of the routine.
+- **A price** counts only when the result hash and sink are identical between the base and
+  the variant.  The edit scripts and patches are in [`refusals/`](refusals/).
+- **Not yet timed.**  Each price below is an instruction count; the loosenings worth building
+  are A/B'd with [`ab.py`](../ab.py) on gcc and clang before they are built.
+
+## Findings, by what they are worth
+
+| routine | × | the lever | priced | kind |
+|---|--:|---|--:|---|
+| `hex_recover/field_digest` | 2.91 | `(R-Header)` admits a `&vector` parameter | **−71.3 %** | a rule's MATCH misses a type; no refusal logged |
+| `cbor/decode` | 2.69 | `(R-DecodeView)` admits a frame held in a local of the root | −58.7 % | a refusal logged under the wrong reason; the bench needs fixing first |
+| `14_stdlib_vector/sum` | 2.72 | `loft_vector_sum_int` written so gcc vectorises it cleanly | −38 to −40.5 % | a runtime kernel, no rule |
+| `slope_path_with_undo` | 2.57 | `(R-RecPtr)` binds a view put to an existing element after a `null` init; `(R-CompleteWrite)`'s field arm | −9.4 %, −11.0 % with both | a refusal the census does not count |
+| `arguments/parse` | 2.72 | `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow | −4.8 %, −11.5 % with slices | a clause in the formal text, never built on the C |
+| `arguments/parse` | 2.72 | parked work texts never used | −3.2 % | codegen leftover, no rule |
+| `hex_roof/roof_match` | 2.66 | `loft_vh_lim`'s bound check; the null test in `loft_i2f` | −5.0 %, −5.7 % | runtime and parameter proof, no rule |
+| `23_lru/lru_mixed` | 2.98 | `(R-RecPtr)` "the remainder may grow a store" (all three sites) | −0.08 % | **a refusal that does not matter** |
+| `17_consumer_moros_dryopea/map_json` | 2.35 | the C runtime's JSON reader (84 %) | — | runtime (`src/c/loft_json.h`), no rule |
+
+The census is a poor guide to the cost by itself.  Three of the four rule finds are sites
+the census does not count: `field_digest`'s rule never matched, `decode`'s blocker returns
+before it logs, and `slope_path_with_undo`'s refusal (`bound null`) returns before
+`view_extent_verdict` counts.  The largest refusal counts (`(R-RecPtr)`'s growth reason,
+427 sites) moved nothing on the routines priced here, which agrees with
+[`recptr-remainder.md`](recptr-remainder.md); on `slope_path_with_undo` admitting two of
+them made the routine SLOWER.
+
+## `hex_recover/field_digest` — `(R-Header)` misses `&vector` parameters
+
+96.5 % of the routine is `sort_keys(v: &vector<integer>)`, an insertion sort.  Every element
+access goes through `loft_vec_get` / `loft_vec_get_at`: a store lookup, a record walk and a
+bounds check, six times per inner step.  The loop only sets elements in place, so it passes
+`(R-Header)`'s gate, but it never reaches the gate.  The candidate test at
+`src/opt/header.rs:202` reads
+
+```rust
+!path.1.is_empty() || matches!(vars.tp(path.0).base(), Type::Vector(_, _));
+```
+
+and a `&vector` parameter's `base()` is `RefVar(Vector)`.  `Type::peel_link`
+(`src/data.rs:1968`) is the call that looks through the link, and `(R-Inputs)` already uses
+it (`src/opt/hoist.rs:1535`).
+
+- **Price:** `sort_keys(v: vector<integer>)` in a scratch copy
+  ([`refusals/hex_recover_v1.patch`](refusals/hex_recover_v1.patch)) makes `(R-Header)` fire:
+  the header is taken once before the loop, and the accesses go through `loft_vh_*`.
+  466.7 M → 133.8 M instructions per 4 ops, **−71.3 %**, hash `4fba3baf` unchanged.
+- **Sound:** `(R-Header)` needs that nothing in the loop moves the record or changes its
+  length.  The `&` link does neither.  A rebind through `&` inside the loop lowers to
+  `OpClearVector` + `OpAppendVector`, which the gate already refuses.
+- **How general:** five `&vector` parameters in the body; `sort_keys` is the only one that
+  gains.  Crawler's `talus_relax` already holds its header by another path, and the others
+  grow their vectors, which the gate refuses anyway.
+- **The change:** `.base()` → `.peel_link()` in `indexed_vectors`.  That function also feeds
+  the apart clauses (`src/opt/hoist.rs:767`, `:836`); `owned_local`
+  (`src/opt/body_writes.rs:225`) and the apart test exclude `RefVar`, which the build has to
+  confirm.  Guard: a loft-suite cell under `@FR-R-Header` holding an in-place sort through
+  `&vector`, one vector passed as two `&` parameters, and a rebind through `&` inside the
+  loop that must stay refused.
+- **The instrument gap:** the candidate filter logs nothing, so a site of this class is
+  invisible to the census.
+
+## `cbor/decode` — `(R-DecodeView)`'s local-frame clause
+
+66.4 M instructions per op against the twin's ≈ 25 M.  `read_value` is 85 % inclusive: about
+380 instructions per decoded value, most of it the frame (a parked work text taken, set and
+put back on every call; eleven release checks on references that are always null), byte
+reads through `loft_vec_get`, and a store resolve per field write.
+
+- **The refusal is not the one the census names.**  The census lists "a decoded value
+  returned out of its frame" at `n_decode` and `n_read_value`; the same label stays when the
+  clause fires.  The blocker logs nothing: `decode_op` holds its frame in a local, and
+  `root_frame` (`src/lower/decode_view.rs:919`) answers `None` for any frame that is not a
+  parameter.  `(R-DecodeView)`'s own text lists "a frame held in a local of the root" as not
+  yet admitted.
+- **Price:** wrapping the decode in `fn dec_next(frame) { decode(frame).next }`
+  ([`refusals/cbor_local_frame.patch`](refusals/cbor_local_frame.patch)) admits the root and
+  emits the shape twin: 66.4 M → 27.4 M, **−58.7 %**, about 1.1× the twin.
+- **The bench reads only `.next`.**  With the clause admitted, the row would time a
+  validating walk while the twin builds the whole tree.  That gain would be the bench's
+  shape, not a real program's: the bench has to read part of the decoded value before this
+  clause is built or priced.
+- **How general:** only `cbor` and `pluginabi` have the shape.
+- **The instrument gap:** `root_frame`'s `None` should log a reason.
+
+## `17_consumer_moros_dryopea/slope_path_with_undo` — `(R-RecPtr)`'s `bound null`
+
+2.25 M instructions per op, about 1 065 a step.  Inclusive, with `-O3` inlining most
+helpers: `n_c_slope_path__fr` self 37 % (`map_set_height`, `map_ensure_chunk` and the
+restore loop inlined), `n_undo_push` 27 %, `n_map_get_hex__nn6` 24 %, `n_map_set_hex__nne`
+24 %.  The null-checked `%` and `/` of `chunk_idx_32` / `hex_idx_32` are about 12 % across
+them; the twin pays that floor division too.
+
+- **`(R-RecPtr)` refuses `bound null`** at `_vr_dst` in both copies of `map_set_hex`.
+  `(R-ValueRecord)`'s copy into a place that is not pure binds its destination in two
+  statements, `Set(t, Null)` then `OpPutRef(t, place)` (`bind_ref`,
+  `src/value_record.rs:2838`).  `record_view_ptr` refuses any view whose bind is `null`
+  (`src/opt/hoist.rs:1843`) — a guard for a buffer minted later, which has no place yet —
+  and returns before `view_extent_verdict` counts the site.  Here the put-ref names an
+  existing element, so the place is fixed (`@FR-H-ShortRef`); the rest of the function is
+  `vr_copy`'s `If`, whose null arm copies in place without growing a store.  Each of seven
+  field writes per call pays a null test, the write check and a store resolution that gcc
+  cannot merge.  Held as an address: **−9.4 %**
+  ([`refusals/slope_varS.diff`](refusals/slope_varS.diff)); the same writes as one
+  `loft_rec_w` run instead: −9.0 % ([`slope_varW.diff`](refusals/slope_varW.diff)).
+- **`(R-CompleteWrite)` "a literal group leaves a field of the record unwritten"** at
+  `undo_push`: both arms write all of `ue_prev`, but the scan stops at `(R-ValueRecord)`'s
+  `If(present) {setters} else {null copy}` when it targets a FIELD; the whole-record form is
+  admitted (`src/opt/loop_records.rs:380`).  The 88-byte prefill of each undo entry: −1.6 %
+  alone, **−11.0 %** with the address above
+  ([`slope_varSF.diff`](refusals/slope_varSF.diff)).
+- **`(R-RecPtr)` "the remainder may grow a store"** at the restore loop's `ue`: −2.0 %
+  ([`slope_varU.diff`](refusals/slope_varU.diff)).  Sound, but `ue` lives in `st`'s store
+  and the grower is `map_set_hex(m, …)`; `mover_roots` names nothing for a loft callee, so
+  the gate cannot prove the two apart.
+- **Admitting is SLOWER at the chunk walks:** the same reason at `gh_c` / `sh_c` +1.9 %
+  ([`slope_varD.diff`](refusals/slope_varD.diff)), `(R-View)` at `_vector_1` +4.0 %
+  ([`slope_varA.diff`](refusals/slope_varA.diff)); a walk of four chunks does not repay a
+  held header, and gcc already shares the store resolution between consecutive reads.
+- **How general:** `bound null` sites, in-repo benches only: bench 17's two.  The library
+  benches are not scanned yet.
+- **The change:** `bind_record_ptr` (`src/c/body.rs:3897`) takes only a `Value::Set` at the
+  bind; admit an `OpPutRef(Var(r), place)` that directly follows `Set(r, Null)` as the bind,
+  take the address after it, and let `record_view_ptr` judge the statements after the
+  put-ref instead of refusing.  Count the decline in the census.  A wider alternative is a
+  C-emitter peephole that runs consecutive `OpSet*` on one reference as one `loft_rec_w`
+  run, as `OpCopyRecordEmitter` already does (`src/c/body/value.rs:315`).
+
+### `map_json` — the runtime's reader
+
+No refusal: the emitted loft code is 0.22 % of the routine.  `loft_record_from_text` is
+84 % (`jl_token` 17 %, `pr_struct` 10 %, `jp_validate` 8.5 %, `jl_quoted` 6.8 % — every
+string is scanned twice, by `jp_validate` and by `jl_quoted`); the formatter (`loft_show*`)
+is 16 %.  The levers are in `src/c/loft_json.h`.
+
+## `14_stdlib_vector/sum` — the reduction kernel, not a rule
+
+No refusal: `(R-BoundedNest)`'s reduction clause already turns the loop into
+`loft_vector_sum_int` (`src/c/loft_rt.h:7646`).  The kernel's eight-lane `hs[8]` / `ss[8]`
+arrays (`loft_rt.h:7661–7681`) make gcc vectorise across lanes with shuffles and spill four
+accumulators: 73 instructions per 16 elements, 0.835 cycles an element by `llvm-mca`
+(alderlake), against 0.25 for the twin's loop.  clang compiles the same kernel cleanly.
+
+Priced kernel forms, gcc, instructions per sum (base 94 258); the generator is
+[`refusals/mk_sum.py`](refusals/mk_sum.py):
+
+| form | instructions | saving |
+|---|--:|--:|
+| eight lanes, `>> 41` taken once on the OR | 85 508 | −9 % |
+| one plain loop, the shift hoisted (v2) | 81 000 | −14 % |
+| v2 with `#pragma GCC unroll 4` (v4) | 58 580 | −38 % |
+| gcc vector extension, two two-lane pairs (v5; needs an MSVC guard) | 56 076 | −40.5 % |
+
+An OR of unsigned values is below 2^41 only when every value is, so the shift on the OR is
+exact.  The predicted ratio is about 1.6×.  The rest (≈ 2×) is the language: each element
+pays the null and overflow test that Rust's wrapping `iter().sum()` skips — `(Perf-Gap)`,
+not a twin defect.  The unchecked floor is 50 855 instructions; reaching it needs the
+elements' range proven.
+
+## `arguments/parse` — `(R-TextBorrow)`'s versioned clause on the C
+
+140.1 M instructions per op, the twin 47.2 M.  `classify` 75 % inclusive, `find_long_opt`
+28 % (a linear `str_eq` and prefix scan, the twin's algorithm too), `find_short_opt` 11 %
+(it formats `"{fch}"` once per option), the results text writes 11 %.
+
+- **`(R-TextBorrow)` "the body may write a store"** at `arg` in `classify`: each argv word is
+  copied with `malloc`.  Inside the `(R-Alias)` versioned copy, `argv`'s store is already
+  tested to differ from the return buffer's, so the word can be a `loft_str` view there.
+  The clause is in the formal text but not built on the C: `src/opt/text_borrow.rs:149`
+  refuses on `may_write_store`, and `borrowed_texts` in `src/c/body.rs` never revisits that
+  inside the versioned copy.  **−4.8 %** ([`refusals/borrow_arg.py`](refusals/borrow_arg.py)).
+- **`(R-SliceBorrow)` on the borrowed word:** the slices `body`, `cluster`, `lname`, `lval`,
+  `rest` become views once `arg` is one; **−11.5 %** together.
+- **How general:** the same rule and reason refuse 45 sites in 12 programs.
+- **Not a refusal:** parked work texts never used in `find_long_opt`, `find_short_opt`,
+  `names` and `parse_op` are taken and put back on every call: **−3.2 %**
+  ([`refusals/dead_work.py`](refusals/dead_work.py)).
+- `(R-RecPtr)` "the remainder may grow a store" on the minted `Tok` elements is correct: a
+  text field write claims space in the same store.
+
+## `hex_roof/roof_match` — no refusal worth loosening
+
+`ridge_at` 56.3 % (with `hexset_get`, `height_get`, `cellx` / `celly` and `track_distance`
+inlined), `seg_distance` 35.6 %, `cone_at` 4.3 %, `dome_at` 2.5 %; `roof_match` itself under
+0.15 %.  Its census refusals (`(R-RecPtr)` ×3, `(R-Place)`, `(R-ReturnField)` ×6,
+`(R-Transient)`, `(R-ValueLocal)`, `(R-CopyView)`) sit in that 0.15 %.  `(R-Wrapper)` at
+`seg_distance`'s `sqrt` prices 0.00 %: gcc inlines the wrapper.
+
+Priced by C edits ([`refusals/hex_roof_r*.cdiff`](refusals/)), none a rule:
+
+- `loft_vh_lim` recomputes `min(len, room / size)` on every access inside a twin that
+  receives the header by value: **−5.0 %** without it.
+- The null test in `loft_i2f` on `cellx` / `celly`'s `2*q + (r&1)`: **−5.7 %**.  The callers
+  pass loop counters, so the parameter proof may be able to drop it.
+- `seg_distance` runs out of line with two headers passed by value (≈ 10–15 % of call
+  overhead); forcing it inline measured +2.4 %.
+
+## `23_lru/lru_mixed` — the refusals do not matter
+
+8.10 M instructions per op, the twin 3.06 M.  By mechanism: the reference-field get/set
+protocol 26 %, the hash table probe, insert and remove 19 %, a record claimed and freed on
+every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena slots), SipHash
+16 %, the loft functions' own lines 6 %.
+
+- Every refused `(R-RecPtr)` view (`n_get`, `n_put` ×3, the walk in `n_lru_mixed`) has at
+  most one scalar access, so a held address resolves the store as often as the plain read:
+  all of them together **−0.08 %** ([`refusals/mk_recptr.py`](refusals/mk_recptr.py)).
+- A reference-field clause (prev / next / head / tail through one address in `unlink` and
+  `push_front`) is outside `(R-RecPtr)`'s pattern: **−0.67 %**
+  ([`refusals/mk_refaddr.py`](refusals/mk_refaddr.py)).
+- Dropping the tombstone test and the "referenced" mark (unsound, a probe only) saves 17 %:
+  the protocol's cost is the weak reference's meaning, not a missed rewrite.
+- The levers are outside the rules: reuse a freed record of the same size on
+  remove-then-insert (18 %), the table path (19 %), the digest (16 %).  `table-handle.md`
+  prices the table path.
+
+## Still to price
+
+- `zttext/flow_layout_full` (2.89×): zttext's `(R-Reuse)` 114, `(R-LoopRecord)` 41,
+  `(R-View)` 31 refusals.
+- `hex_shape/parts_fill` (2.41×) and `drawing/fill_circle` (2.29×).
+
+## Order
+
+1. `(R-Header)` for `&vector` parameters — the largest price, a one-call change, and a
+   class the census cannot see.  Time it with `ab.py` first.
+2. `loft_vector_sum_int` rewritten (v4 or v5), timed on gcc and clang.
+3. `(R-RecPtr)`'s put-ref bind, with `(R-CompleteWrite)`'s field arm.
+4. `(R-TextBorrow)`'s versioned clause on the C, then `(R-SliceBorrow)` on the borrow.
+5. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
+6. The instrument gaps: three of the four rule finds were invisible to the census.
+   `indexed_vectors`' candidate filter, `root_frame` and `record_view_ptr`'s `bound null`
+   each log a reason.

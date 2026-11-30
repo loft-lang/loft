@@ -1,0 +1,23 @@
+42515,42524c42515,42525
+<         t28 = loft_get_int(cx, v15_ue, 0);
+<         t29 = loft_get_int(cx, v15_ue, 8);
+<         t30 = loft_get_int(cx, v15_ue, 16);
+<         t32 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 0);
+<         t33 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 8);
+<         t34 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 16);
+<         t35 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 24);
+<         t36 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 32);
+<         t37 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 40);
+<         t38 = loft_get_int(cx, loft_field(cx, v15_ue, 32), 48);
+---
+>         uint8_t *pa_ue = loft_rec_ptr(cx, v15_ue);
+>         t28 = loft_pa_i64(cx, pa_ue, 0);
+>         t29 = loft_pa_i64(cx, pa_ue, 8);
+>         t30 = loft_pa_i64(cx, pa_ue, 16);
+>         t32 = loft_pa_i64(cx, pa_ue, 32);
+>         t33 = loft_pa_i64(cx, pa_ue, 40);
+>         t34 = loft_pa_i64(cx, pa_ue, 48);
+>         t35 = loft_pa_i64(cx, pa_ue, 56);
+>         t36 = loft_pa_i64(cx, pa_ue, 64);
+>         t37 = loft_pa_i64(cx, pa_ue, 72);
+>         t38 = loft_pa_i64(cx, pa_ue, 80);

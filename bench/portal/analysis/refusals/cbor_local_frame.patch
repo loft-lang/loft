@@ -1,0 +1,28 @@
+--- /home/jurjen/workspace/loft-bench-libs/loft-libs-core/cbor/bench/bench.loft
++++ /tmp/claude-1000/-home-jurjen-workspace-loft/38963daf-235a-4365-89b1-09aa4275eb69/scratchpad/cbor-arguments/cbor_v1/bench/bench.loft
+@@ -184,17 +184,21 @@
+   CArray { items: mi_items }
+ }
+ 
++/// A root over the frame: the decoded value is never read, only where it ends.
++fn dec_next(frame: vector<u8>) -> integer {
++  dn_d = decode(frame);
++  dn_d.next
++}
++
+ fn decode_op(r: integer) -> integer {
+   do_map = encode(make_map(r));
+   do_arr = encode(make_ints(r));
+   do_sink = 0;
+   for _ in 0..DEC_MAP_REPS {
+-    do_d = decode(do_map);
+-    do_sink += do_d.next;
++    do_sink += dec_next(do_map);
+   }
+   for _ in 0..DEC_ARR_REPS {
+-    do_d2 = decode(do_arr);
+-    do_sink += do_d2.next;
++    do_sink += dec_next(do_arr);
+   }
+   do_sink
+ }
