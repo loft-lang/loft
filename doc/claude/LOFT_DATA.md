@@ -557,9 +557,7 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   that cure ([INTERFACES.md § Indexing](INTERFACES.md#indexing--a-library-type-reads-through-a-named-method)).
 - **Formatting** — define `operator to_text(self: T, spec: text) -> text`.  Then `"{x}"` calls it with
   `spec == ""` and `"{x:anything}"` passes `"anything"` raw — the type owns its whole spec
-  vocabulary (the Python `__format__` model; core learns no date/money tokens).  *Known issue
-  (#533): today the body must not be a bare tail `if` — bind the result to a local and return it
-  (`r = if … else …; r`), else the branch mis-selects.*
+  vocabulary (the Python `__format__` model; core learns no date/money tokens).
 - **Conversions** — define `operator to_<t>(self: S) -> T`, where `t` is `T`'s name in snake
   case (`operator to_date_time(self: text) -> DateTime`), and `s as T` dispatches it:
   a date text `as DateTime`, `"red" as Colour`, `"1.5" as Decimal`.  A conversion INTO the

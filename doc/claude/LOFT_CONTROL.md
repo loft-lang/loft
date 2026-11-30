@@ -65,7 +65,9 @@ A plain `for e in h` walks a hash in key order, which costs a sort of its entrie
 the walk starts.  `unordered(h)` skips the sort.  The order it gives is not promised (it is
 not the insertion order once an entry has been removed), but it does not change between runs
 of the same program.  On a vector, `sorted`, `index`, `spatial` or `trie` it changes nothing:
-those walk in their own order without a sort.
+those walk in their own order without a sort.  A hash whose element type has another keyed
+collection over it walks in key order even under `unordered`.  `unordered` on a range or a
+text is refused: those already walk in their own order.
 
 Inside a loop, the iteration variable supports several attributes using `#`:
 
