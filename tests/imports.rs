@@ -1310,3 +1310,66 @@ fn a_forward_construction_is_not_refused_for_another_librarys_private_type() {
         "a construction of another library's private type is refused, once: {stderr:?}"
     );
 }
+
+/// `@C170` (each backend answers every program as the others do) — `type_named(name)` called
+/// inside a LIBRARY answers for a type the CONSUMER declares, with the library compiled into a
+/// unit of its own (the default) as without.  A library unit carries a reflection table of the
+/// library's own types only, so a compiled `type_named` answered null for every consumer type:
+/// sqldb's `derive` reported "the element type Person is not a type in this program" and wrote
+/// no table.  The native gate keeps a function that reaches `type_named` interpreted, where the
+/// lookup reads the program's own table; the trace names that reason.  Without the decline the
+/// library's answer is `false` on both backends.
+#[test]
+fn a_library_reflects_a_type_its_consumer_declares() {
+    let dir = std::env::temp_dir().join(format!("loft_lib_type_named_{}", std::process::id()));
+    let pkg = dir.join("lib").join("look");
+    fa::create_dir_all(pkg.join("src")).expect("create package dir");
+    fa::write(
+        pkg.join("src").join("look.loft"),
+        "pub fn found(n: text) -> boolean { type_named(n) != null }\n",
+    )
+    .expect("write library");
+    fa::write(
+        pkg.join("loft.toml"),
+        "[package]\nname = \"look\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write manifest");
+    let main = dir.join("main.loft");
+    fa::write(
+        &main,
+        "use look;\n\
+         struct Person { id: integer }\n\
+         fn main() {\n\
+         println(\"main={type_named(\\\"Person\\\") != null} lib={look::found(\\\"Person\\\")} builtin={look::found(\\\"integer\\\")}\");\n\
+         }\n",
+    )
+    .expect("write main");
+    for backend in ["--interpret", "--native"] {
+        let out = loft::platform::process::harness_command(std::path::PathBuf::from(env!(
+            "CARGO_BIN_EXE_loft"
+        )))
+        .arg(backend)
+        .arg("--lib")
+        .arg(dir.join("lib").as_os_str())
+        .arg(main.as_os_str())
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_TRACE_NATIVE_GATE", "1")
+        .env_remove("LOFT_NO_NATIVE_LIBS")
+        .output()
+        .expect("failed to invoke loft binary");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            stdout.contains("main=true lib=true builtin=true"),
+            "{backend}: a library's `type_named` must find the consumer's type; got stdout \
+             {stdout:?} stderr {stderr:?}"
+        );
+        if backend == "--interpret" {
+            assert!(
+                stderr.contains("`n_found` interpreted") && stderr.contains("type_named"),
+                "the gate keeps the reflecting function interpreted and says why:\n{stderr}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
