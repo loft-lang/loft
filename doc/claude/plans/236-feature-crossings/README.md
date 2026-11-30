@@ -341,7 +341,8 @@ bytes); afterwards every holder sees the same position.  Measured: it works toda
 coroutine, end to end; the limits are a `for` that copies a struct cursor (a silent wrong
 answer), no step form for a program's own cursor or inside a generic, no lookahead, and no
 source that hands out a cursor.  The invariant recommended: **a cursor is a place, not a
-value** — lifted in five steps, the first a measurement of who relies on the copy.  Design,
+value** — lifted in five steps, the first a measurement of who relies on the copy.  `next(x)`
+for a program's own cursor rests on it (owner): it lands with that rule or not at all.  Design,
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 
