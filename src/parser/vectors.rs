@@ -1931,6 +1931,8 @@ or build a local and use that."
             self.data.set_returned(d_nr, result);
             self.data.definitions[d_nr as usize].returned_ref = ret_ref;
             self.data.definitions[d_nr as usize].returned_const = ret_const;
+        } else {
+            self.begin_final_body(d_nr);
         }
 
         self.vars
