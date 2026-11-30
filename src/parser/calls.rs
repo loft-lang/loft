@@ -571,6 +571,30 @@ impl Parser {
                 }
             }
             Type::Unknown(0)
+        } else if name == "next"
+            && list.len() == 1
+            && named_args.is_empty()
+            && let Some(step) = self.cursor_step(&types[0])
+        {
+            // `@FR-I-Cursor` — `next(c)` steps the cursor once: its `operator next`.
+            self.call_nr(code, step, list, types, true, arg_pos, Some(name_pos))
+        } else if name == "next"
+            && list.len() == 1
+            && named_args.is_empty()
+            && !self.first_pass
+            && !types[0].is_unknown()
+            && !matches!(types[0].base(), Type::Never)
+        {
+            // No definition took it and it is no cursor: say what `next` steps.
+            diagnostic_at!(
+                self.lexer,
+                name_pos,
+                Level::Error,
+                "`next` steps a cursor — a generator, or a type with `operator next` — and `{}` \
+                 is neither",
+                types[0].base().source_name(&self.data)
+            );
+            self.reported_call(code)
         } else if types.iter().any(|t| matches!(t.base(), Type::Never))
             && self.lexer.diagnostics().error_count() > 0
         {

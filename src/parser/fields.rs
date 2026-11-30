@@ -735,13 +735,19 @@ impl Parser {
                 return t;
             } else if !self.first_pass {
                 // generic-specific error for field access on T.
-                if let Some(tv_name) = self.generic_type_name(&t) {
-                    let tv_name = crate::data::Data::type_var_spelling(tv_name);
+                if let Some(tv_name) = self.generic_type_name(&t).map(str::to_string) {
+                    let tv_name = crate::data::Data::type_var_spelling(&tv_name);
                     let holder_nr = match &t {
                         Type::Reference(d, _) => *d,
                         _ => u32::MAX,
                     };
-                    if crate::data::Data::is_operator_form_name(&field)
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&t)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `it.next()` steps a bound cursor: the bound's stub.
+                        return self.parse_method(code, step, t.clone());
+                    } else if crate::data::Data::is_operator_form_name(&field)
                         && self.has_bound_for_method(
                             &crate::data::Data::op_key(&field),
                             holder_nr,
@@ -779,6 +785,34 @@ impl Parser {
                     // `for` / `map` / `filter` were fixed there, a METHOD CALL was not.  One
                     // home answers all of them.
                     let recv = t.clone();
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&recv)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
+                        return self.parse_method(code, step, t.clone());
+                    }
+                    if field == "next"
+                        && matches!(recv.base(), Type::Iterator(_, _))
+                        && self.lexer.has_token("(")
+                    {
+                        // A coroutine's `g.next()` is the built-in `next(g)` (`(F-Recv)`: a
+                        // call has two spellings), which answered "Unknown field" here.
+                        self.lexer.token(")");
+                        let at = *self.lexer.pos();
+                        let receiver = code.clone();
+                        return self.dispatch_call(
+                            code,
+                            u16::MAX,
+                            "next",
+                            &[receiver],
+                            &[recv.clone()],
+                            &[],
+                            &at,
+                            &[],
+                            &at,
+                        );
+                    }
                     if let Some((msg, op)) = self.operator_called_by_name(&field, &recv) {
                         diagnostic!(self.lexer, Level::Error, "{msg}");
                         // Typed as the form would type it — the overload its arguments select —

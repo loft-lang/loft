@@ -292,6 +292,50 @@ What the rule must say at its edges (the cells to write before building it):
 - a cursor read after the loop (`s5`) is where the loop left it: past its last item, or where a
   `break` stopped it.
 
+## Built — lifts 1 and 2 (2026-11-30)
+
+`for x in c` over a cursor VARIABLE steps that variable (`Parser` bound it to a fresh
+`__iter_obj`, a whole-value bind, which copies — a field or an element, being views, were
+already stepped in place); `next(c)` and `c.next()` step a type with `operator next`, a bound's
+stub in a generic, and a generator (`g.next()` reached "Unknown field" before); a value-`const`
+cursor is refused naming the copy; `next` on no cursor says what it steps.  Rule `(I-Cursor)`,
+`(Op-Name)` and @C176 amended.  Suite: `iteration/I-Cursor/` (2), the attic's copy test flipped.
+`server`'s `receive` and `process`'s `read_line` stay, as domain names.
+
+## L7 — `c#break`: a function ends the loop that walks its cursor (owner, 2026-11-30)
+
+A function handed a loop's cursor may end that LOOP, not only its stream.  `x#break` names a loop
+by its element variable, which a called function does not have; `c#break` names it by the
+cursor, which both hold.  Decided (owner):
+
+- **In the caller**, `c#break` is `x#break`: leave the loop that walks `c`.  **In a function
+  handed `c`**, `c#break` returns from that function at once and marks `c`; right after the
+  call returns, the loop walking `c` exits — the rest of its body is skipped, and the call's
+  value is never read, so any function may break, not only a `void` one.  With no loop walking
+  `c`, the mark ends the stream: the next `next(c)` answers null.
+- **The loop checks after EVERY call in its body** — one compare against the request, paid
+  only by loops over a cursor that keeps `#break`.
+- **`#break` is a kept attribute of the cursor's type, optional like `#count` and `#last`:**
+  `iterator<T[#count, #break]>`.  A cursor that does not keep it cannot be broken; passing one
+  to a function that breaks it is refused at the call, naming the declaration to add where the
+  cursor is made.
+- **A cursor stored in a field** walks and steps as any cursor does, but `#break` is not allowed
+  on it (`h.cur#break` refused): a stored cursor is not this lift's concern.
+
+**Declared or inferred on a function — decided (owner): inferred inside a package, written on
+`pub` functions.**  Whether a function breaks a cursor parameter is in its body (`c#break`, or a
+call passing `c` on to a function that does) and is computed once per function and parameter,
+carried through calls; the requirement surfaces at the call.  Two places cannot be inferred and
+are written: a function VALUE or a call through an interface bound (the body is unknown where
+it is called), and a `pub` function — otherwise a library function that starts breaking its
+cursor silently changes what every caller must declare.
+
+The cells to write first: `c#break` in the caller (as `x#break`), in a direct callee, two calls
+deep, inside the callee's own loop over `c` (whose loop it leaves — the nearest), with no loop
+walking `c` (the stream ends), on a field (refused), on a cursor without `#break` (refused at
+the call), through a function value (needs the declared type), and a `break` request racing a
+`return` value the caller would have used.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no

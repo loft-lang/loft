@@ -188,7 +188,7 @@ impl Parser {
         name: &str,
         receiver: &Type,
     ) -> Option<(String, u32)> {
-        if !Data::is_operator_form_name(name) {
+        if !Data::is_operator_form_name(name) || name == "next" {
             return None;
         }
         let d = self.data.find_op_method(u16::MAX, name, receiver);
@@ -196,6 +196,25 @@ impl Parser {
             return None;
         }
         Some((self.operator_by_name_message(name, Some(d)), d))
+    }
+
+    /// `@FR-I-Cursor` (@PLN236 C10) — the step a cursor of type `tp` takes: its `operator next`,
+    /// or, for a generic's type variable, the stub of its bound's `operator next`.  `next(x)`
+    /// and `x.next()` are THE step form — `next` has no symbol, `for` is the walk — so they
+    /// are not refused as calls by name (`@FR-Op-Name`).  `None`: `tp` is no cursor.
+    pub(super) fn cursor_step(&self, tp: &Type) -> Option<u32> {
+        let key = Data::op_key("next");
+        if let Type::Reference(tv, _) = tp.base()
+            && self.data.is_type_var_placeholder(*tv)
+        {
+            if !self.has_bound_for_method(&key, *tv, None) {
+                return None;
+            }
+            let stub = self.data.def_nr(&self.data.method_key(*tv, &key, 1));
+            return (stub != u32::MAX).then_some(stub);
+        }
+        let d = self.data.find_op_method(u16::MAX, "next", tp);
+        (d != u32::MAX && self.data.def(d).operator_form()).then_some(d)
     }
 
     /// The refusal of a call by name of the operator form `name`, naming the form to write;

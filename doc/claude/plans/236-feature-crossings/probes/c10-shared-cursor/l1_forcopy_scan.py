@@ -3,6 +3,9 @@
 """@PLN236 C10 L1 — every `for x in v` over a variable of a type with `operator next`, and
 whether `v` is read after the loop in the same function (the copy rule's only observable)."""
 import re, sys, glob, os
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__ + "\n    python3 l1_forcopy_scan.py <root> [<root> ...]")
+    sys.exit(0)
 roots = sys.argv[1:]
 files = []
 for r in roots:

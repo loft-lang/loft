@@ -109,6 +109,16 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         last.  Both ends are variants of ONE enum.  An enum whose
                                         variants carry fields is refused: such a variant has no
                                         value until its fields are given.
+  (I-Cursor)   a CURSOR — a generator, or a value whose type has `operator next` — is a
+                                        place.  `for x in c` steps c itself, as a handler
+                                        holding c and a later `next(c)` see: after the loop c is
+                                        where the loop left it (past its last item, or where a
+                                        `break` stopped it).  `next(c)` and its method spelling
+                                        `c.next()` step it once — the step form; `next` has no
+                                        symbol and `for` is the walk.  In a generic, a bound
+                                        that declares `operator next` steps T the same way.  A
+                                        value-`const` cursor is refused: walk a copy,
+                                        `d = c; for x in d`.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the

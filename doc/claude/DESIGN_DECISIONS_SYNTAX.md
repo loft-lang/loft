@@ -517,8 +517,9 @@ time we can go further than today") —
 definition is registered under its form behind a `#` (`#plus`), a key no written call spells, so
 the name stays free: a plain `fn plus` on the same type and a free `fn plus` are ordinary
 functions beside it, the stdlib's operators on the built-in types included.  `compare` gets a
-form of its own, `a <=> b`, the `Ordering` itself; stepping a stream by hand is a plain method
-the type offers (`receive`, `read_line`), `for` the form of `next`.  This amends @PLN182 Q12,
+form of its own, `a <=> b`, the `Ordering` itself; `next`'s form is the step call itself,
+`next(c)` / `c.next()`, beside `for` the walk — a cursor is a place (@PLN236 C10,
+`(I-Cursor)`).  This amends @PLN182 Q12,
 which kept the definitions callable.  **Why.** One spelling per operation keeps the language
 small (the owner: "I like the language to stay more or less clean"), and a definition that is
 also a method took its name from the program: a type with `operator plus` could not have a

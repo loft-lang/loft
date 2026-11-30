@@ -16723,7 +16723,7 @@ impl Parser {
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
     #[expect(clippy::too_many_lines, reason = "inherited")]
-    fn dispatch_call(
+    pub(crate) fn dispatch_call(
         &mut self,
         val: &mut Value,
         source: u16,

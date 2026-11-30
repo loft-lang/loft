@@ -194,9 +194,14 @@ no longer also a method: `a.plus(b)`, `plus(a, b)` and `x.to_text()` are refused
 write (`a + b`, `x as text`), and the name is free again — a type may have `operator plus` and
 its own `fn plus`, and a program may define a free `plus`.  `a <=> b` gives the `Ordering` of
 two values (`(a.x <=> b.x).then(a.y <=> b.y)`) where `a.compare(b)` did.  ⚠ A program that
-called an operator by name stops compiling; the message names the form to write.  A stream
-taken one item at a time uses the type's own method — `server`'s `receive`, `process`'s
-`read_line` — and `for` walks it.  An `operator next` answering a non-null `boolean` is
+called an operator by name stops compiling; the message names the form to write.  `next` keeps
+its call: `next(c)` / `c.next()` steps a cursor.
+
+**A cursor is a place.**  `for x in c` steps `c` itself — a function handed `c` inside the loop
+takes from the same stream, and after the loop `c` is where the loop left it.  ⚠ A loop over a
+cursor VARIABLE used to walk a copy; walk one explicitly with `d = c; for x in d`.  `next(c)`
+works on a type with `operator next` and on a generator, `g.next()` too.  An enum walks its
+variants: `for c in Color`, and a range of them, `for c in Green..`.  An `operator next` answering a non-null `boolean` is
 refused: it has no null to end a `for` with, and a cursor that advances is a plain `fn next`.
 
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
