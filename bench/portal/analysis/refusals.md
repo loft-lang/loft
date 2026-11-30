@@ -31,7 +31,7 @@ admitting owned call-bind destinations) did.
 | routine | × | the lever | priced | kind |
 |---|--:|---|--:|---|
 | `hex_recover/field_digest` | 2.91 | `(R-Header)` admits a `&vector` parameter | **−71.3 %** | a rule's MATCH misses a type; no refusal logged |
-| `cbor/decode` | 2.69 | `(R-DecodeView)` admits a frame held in a local of the root | −58.7 % | a refusal logged under the wrong reason; the bench needs fixing first |
+| `cbor/decode` | 2.69 | `(R-DecodeView)` admits a frame held in a local of the root | −58.7 % by instructions; **not built**: no program but the bench holds a frame in a local | the bench's shape, not a rule's gap |
 | `14_stdlib_vector/sum` | 2.72 | `loft_vector_sum_int` written so gcc vectorises it cleanly | −38 to −40.5 % | a runtime kernel, no rule |
 | `hex_shape/parts_fill` | 2.41 | `(R-RecPtr)`'s held-element clause admits the `!` discharge (`pt = parts[pi]!`) | **−20.2 %** | a pattern miss; no refusal logged |
 | `slope_path_with_undo` | 2.57 | `(R-RecPtr)` binds a view put to an existing element after a `null` init; `(R-CompleteWrite)`'s field arm | −9.4 %, −11.0 % with both | a refusal the census does not count |
@@ -108,7 +108,16 @@ reads through `loft_vec_get`, and a store resolve per field write.
   validating walk while the twin builds the whole tree.  That gain would be the bench's
   shape, not a real program's: the bench has to read part of the decoded value before this
   clause is built or priced.
-- **How general:** only `cbor` and `pluginabi` have the shape.
+- **How general — none outside the bench: not built.**  Every decode in the libraries takes
+  its frame as a PARAMETER, which the structure clause already admits (`pluginabi`'s
+  `check_request`, `reply_is_ok`, `reply_out_b64`, `reply_err_code`; `cbor`'s own
+  `read_value` walk), and no consumer decodes.  Only `cbor`'s docs examples and its bench's
+  `decode_op` hold a frame in a local, and `decode_op` decodes two local frames (`do_map`,
+  `do_arr`) where the model names one frame per root: the clause would need the frame
+  switched per call and a proof that each local outlives every span into it — a
+  memory-model extension for one bench whose loop reads only `.next`.  The row moves when
+  the bench decodes the way a program does: a function that takes the frame and reads the
+  decoded value, as `pluginabi`'s roots do.
 - **The instrument gap:** `root_frame`'s `None` should log a reason.
 
 ## `17_consumer_moros_dryopea/slope_path_with_undo` — `(R-RecPtr)`'s `bound null`
@@ -354,8 +363,7 @@ every evict and insert 18 % (≈ 400 instructions each; the twin reuses arena sl
 
 1. `(R-CompleteWrite)`'s field arm (`undo_push`'s prefill, −1.6 % by instructions).
 2. `(R-SliceBorrow)` on a walk-borrowed word (`classify`'s `body`, `cluster`, `lname`, `lval`, `rest`: −6.7 % more by instructions).
-3. `(R-DecodeView)`'s local-frame clause, after `cbor`'s bench reads its decoded value.
-4. The instrument gaps: four of the five rule finds were invisible to the census.
+3. The instrument gaps: four of the five rule finds were invisible to the census.
    `indexed_vectors`' candidate filter, `held_element_bind`, `root_frame` and
    `record_view_ptr`'s `bound null` each log a reason.
 
