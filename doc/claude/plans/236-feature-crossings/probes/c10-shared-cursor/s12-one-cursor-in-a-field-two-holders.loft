@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// one cursor held in a struct field, stepped by two functions in turn.
+// EXPECT: 1 2 3
+fn count() -> iterator<integer> { for i in 1..10 { yield i; } }
+struct Rd { it: iterator<integer> }
+fn one(r: Rd) -> integer { next(r.it) ?? -1 }
+fn main() { r = Rd { it: count() }; println("{one(r)} {one(r)} {next(r.it)}"); }

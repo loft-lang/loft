@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// a range as a steppable cursor (generator over a range).
+// EXPECT: 0 | 1 2
+fn upto(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
+fn main() { it = upto(3); s = "{next(it)} |"; for i in it { s += " {i}"; } println(s); }

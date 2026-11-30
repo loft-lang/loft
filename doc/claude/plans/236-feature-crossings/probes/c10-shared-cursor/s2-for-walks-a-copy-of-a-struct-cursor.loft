@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// The cursor is a program's struct with operator next; handlers take `&Cursor`.
+// EXPECT (if the loop shares the cursor): file=in.txt pos=rest | at=3
+// MEASURED (both backends, no diagnostic): file=--file pos=in.txt pos=rest | at=1 — the loop walks a copy
+struct Cur { v: vector<text>, at: integer }
+operator next(self: Cur) -> text? { if self.at >= len(self.v) { return null; } self.at += 1; self.v[self.at - 1]! }
+fn take_one(c: &Cur) -> text { if c.at >= len(c.v) { return "?"; } c.at += 1; c.v[c.at - 1]! }
+fn main() {
+  c = Cur { v: ["--file", "in.txt", "rest"], at: 0 };
+  s = "";
+  for a in c {
+    if a == "--file" { s += " file={take_one(c)}"; } else { s += " pos={a}"; }
+  }
+  println("{s.trim()} | at={c.at}");
+}

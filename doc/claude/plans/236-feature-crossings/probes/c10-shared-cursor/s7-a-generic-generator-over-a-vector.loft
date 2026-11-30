@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// a GENERIC generator over any vector.
+// EXPECT: 10 20 | 30
+fn each<T>(v: vector<T>) -> iterator<T> { for x in v { yield x; } }
+fn main() { it = each([10, 20, 30]); a = next(it); b = next(it); s = "{a} {b} |"; for x in it { s += " {x}"; } println(s); }

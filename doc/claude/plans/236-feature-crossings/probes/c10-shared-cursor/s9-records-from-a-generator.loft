@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// yielding the records themselves (struct elements) from a vector.
+// EXPECT: 1 | 2 3
+struct P { n: integer }
+fn recs(v: vector<P>) -> iterator<P> { for p in v { yield p; } }
+fn main() { it = recs([P { n: 1 }, P { n: 2 }, P { n: 3 }]); f = next(it); s = "{f.n} |"; for p in it { s += " {p.n}"; } println(s); }
