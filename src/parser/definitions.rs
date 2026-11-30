@@ -3625,6 +3625,17 @@ impl Parser {
             result = self.boxed_tuple_return(result);
         }
         let returned_fact = std::mem::take(&mut self.type_fact);
+        if !self.first_pass && self.context != u32::MAX {
+            self.body_order.push(self.context);
+            // `@FR-O-Borrow-Final` (@PLN233 phase 2): a repeated pass 2 starts this body from the
+            // return pass 2 began with, so its own recursive calls read what they read there.
+            // Read from the return the run before settled, the body lowers against another
+            // assumption and answers another protocol, which the next run reads in turn:
+            // loft#2660's `f` declared below its caller flipped `[1]` → `[1, 0]` → `[1]` …
+            if let Some(start) = self.pass2_start_returns.get(self.context as usize) {
+                self.data.definitions[self.context as usize].returned = start.clone();
+            }
+        }
         self.vars
             .append(&mut self.data.definitions[self.context as usize].variables);
         // `@FR-O-Borrow-Final`: a variable's dependencies are the ones its FINAL pass computed — pass 2
