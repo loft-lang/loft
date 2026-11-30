@@ -1954,6 +1954,31 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a write that replaces a vector a loop walks (the walk takes a copy)");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local collection a stored reference
+  // names into is emptied in place when reassigned, then refilled through `+=`.
+  if !e.first_pass && !declaring && !el_ex_bind::is_link(e, rhs!) && e.referenced_locals.contains(e.context * 65536 + v) {
+    rvt = el_types::base(el_vars::tp(vars, v));
+    rclears: vector<ir::Node> = [];
+    match rvt {
+      TyVector { inner: rvi } => {
+        relem = el_ex_vector::append_row(e, rvi);
+        if relem >= 0 && relem < len(e.b.types) && e.b.types[relem]!.linked {
+          rclears += [el_ir::cl(e, "OpKeepVectorRange", [ir::NdVar { n: v }, ir::NdInt { n: relem }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+        }
+        rclears += [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }])];
+      },
+      _ => if rvt is TyHash || rvt is TySorted || rvt is TyIndex {
+        rkt = el_schema::keyed_type(e, rvt);
+        if rkt >= 0 {
+          rclears += [el_ir::cl(e, "OpClearKeyed", [ir::NdVar { n: v }, ir::NdInt { n: rkt }])];
+        }
+      }
+    }
+    if len(rclears) > 0 {
+      rapp = el_ex_place::compound(e, vars, "+=", target, rhs!);
+      return ex(ir::NdInsert { items: rclears + [rapp.code] }, rapp.tp);
+    }
+  }
   // #330: `x = x` of a name already bound is the identity and emits nothing — a deep copy onto
   // itself would free what it reads.  (A parameter whose type leases a copy keeps the rebind;
   // such types are refused at their declaration here.)
@@ -2528,9 +2553,30 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       break;
     }
   }
-  if rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && el_ex_into::syntax_names(e, rcv, el_vars::name_of(vars, v)) {
-    el::refuse(e, "a struct literal receiving a call, bound to a local it reads");
-    return ex(ir::NdNull, ir::TyVoid);
+  if !e.first_pass && rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && el_ex_into::syntax_names(e, rcv, el_vars::name_of(vars, v)) {
+    match e.p.nodes[rcv] {
+      SStructLit { name: rsn, fields: rfs } => {
+        rsd = el::def_nr(e, rsn);
+        if rsd >= 0 {
+          rdef = el::def(e, rsd);
+          for rfi in rfs {
+            match e.p.nodes[rfi] {
+              SFieldInit { name: rfn, e: rfe } => if rfe != null && el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) {
+                ra = attr_nr(rdef, rfn);
+                if ra >= 0 {
+                  rft = el_types::base(rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid);
+                  if el_ex_call::scalar(rft) || rft is TyText {
+                    el_vars::work_ref(vars, rft);
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
   }
   // A local a closure shares is rebound to a fresh record, not rebuilt in place (loft#1447): the
   // literal built apart (`Object`), the local adopting its store.

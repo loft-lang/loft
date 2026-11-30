@@ -43,7 +43,6 @@ pub fn refusal(b: ir::Bundle, d_nr: integer) -> text {
 }
 
 struct Cx {
-  b: ir::Bundle,
   admitted: vector<text>,
   const_ref: integer,
   is_null: integer,
@@ -64,8 +63,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { b: b, mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
-    ro_walk(ro, out, "", true);
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+    ro_walk(b, ro, out, "", true);
     for v in 0..len(ro.ok) {
       if ro.sets[v]! != 1 {
         ro.ok[v] = false;
@@ -88,8 +87,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
         ro.calls += [ro.bound_path[k]!];
       }
     }
-    cx = Cx { b: b, admitted: ro.calls, const_ref: scope_fn::def_nr(b, "OpConstRef"), is_null: scope_fn::def_nr(b, "OpRefIsNull"), buffers: [] };
-    out = substitute(cx, out, "");
+    cx = Cx { admitted: ro.calls, const_ref: scope_fn::def_nr(b, "OpConstRef"), is_null: scope_fn::def_nr(b, "OpRefIsNull"), buffers: [] };
+    out = substitute(b, cx, out, "");
     if len(cx.buffers) > 0 {
       frees: vector<integer> = [];
       for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefUnlessEntry", "OpFreeRecordIn"] {
@@ -148,8 +147,8 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  ro = Ro { b: b, mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
-  ro_walk(ro, body, "", true);
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+  ro_walk(b, ro, body, "", true);
   for v in 0..len(ro.ok) {
     if ro.sets[v]! != 1 {
       ro.ok[v] = false;
@@ -160,7 +159,6 @@ pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -
 
 // `use_analysis::read_only_uses`'s state, with the admitted calls keyed by path.
 struct Ro {
-  b: ir::Bundle,
   mark: boolean,
   through: boolean,
   ok: vector<boolean>,
@@ -194,20 +192,20 @@ fn is_first_arg_write_name(n: text) -> boolean {
 }
 
 // `Pos::Read` is `read`, `Pos::Reach` its negation.
-fn ro_arg(ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolean) {
+fn ro_arg(b: ir::Bundle, ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolean) {
   u = scope_fn::unspan(val);
   up = unspan_path(val, path);
   match u {
     NdVar { n: v } => if !(under_getter && read) { deny(ro, v); },
-    NdCall { def_nr, args } => if ro.mark && marked(ro.b, def_nr) {
+    NdCall { def_nr, args } => if ro.mark && marked(b, def_nr) {
       if under_getter && read {
         ro.calls += [up];
       }
       for a in args {
-        ro_arg(ro, a, step(up, a#index), false, false);
+        ro_arg(b, ro, a, step(up, a#index), false, false);
       }
     } else {
-      ro_walk(ro, val, path, read);
+      ro_walk(b, ro, val, path, read);
     },
     NdBlock { block } => if ro.through {
       ops = block[0]!.operators;
@@ -215,37 +213,37 @@ fn ro_arg(ro: Ro, val: ir::Node, path: text, read: boolean, under_getter: boolea
       for op in ops {
         i = op#index;
         if i + 1 == n {
-          ro_arg(ro, op, step(up, i), read, under_getter);
+          ro_arg(b, ro, op, step(up, i), read, under_getter);
         } else {
-          ro_walk(ro, op, step(up, i), true);
+          ro_walk(b, ro, op, step(up, i), true);
         }
       }
     } else {
-      ro_walk(ro, val, path, read);
+      ro_walk(b, ro, val, path, read);
     },
-    _ => ro_walk(ro, val, path, read)
+    _ => ro_walk(b, ro, val, path, read)
   }
 }
 
-fn ro_walk(ro: Ro, node: ir::Node, path: text, read: boolean) {
+fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
   u = scope_fn::unspan(node);
   up = unspan_path(node, path);
   match u {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(ro.b, def_nr);
+      name = scope_args::def_name(b, def_nr);
       writer = is_first_arg_write_name(name);
       scalar = is_scalar_getter(name);
       projection = (!scalar && name.starts_with("OpGet")) || name == "OpVectorRef" || name == "OpVectorRefNullable";
       for a in args {
         i = a#index;
         if i == 0 && writer {
-          ro_arg(ro, a, step(up, i), false, false);
+          ro_arg(b, ro, a, step(up, i), false, false);
         } else if i == 0 && scalar {
-          ro_arg(ro, a, step(up, i), true, true);
+          ro_arg(b, ro, a, step(up, i), true, true);
         } else if i == 0 && projection {
-          ro_arg(ro, a, step(up, i), read, read);
+          ro_arg(b, ro, a, step(up, i), read, read);
         } else {
-          ro_arg(ro, a, step(up, i), false, false);
+          ro_arg(b, ro, a, step(up, i), false, false);
         }
       }
     },
@@ -260,65 +258,65 @@ fn ro_walk(ro: Ro, node: ir::Node, path: text, read: boolean) {
           ro.alias_w += [v];
           ro.alias_v += [w];
         } else {
-          ro_arg(ro, inner, step(up, 0), false, false);
+          ro_arg(b, ro, inner, step(up, 0), false, false);
         },
-        NdCall { def_nr, args } => if ro.mark && marked(ro.b, def_nr) {
+        NdCall { def_nr, args } => if ro.mark && marked(b, def_nr) {
           ro.bound_path += [rp];
           ro.bound_var += [v];
           for a in args {
-            ro_arg(ro, a, step(rp, a#index), false, false);
+            ro_arg(b, ro, a, step(rp, a#index), false, false);
           }
         } else {
-          ro_arg(ro, inner, step(up, 0), false, false);
+          ro_arg(b, ro, inner, step(up, 0), false, false);
         },
-        _ => ro_arg(ro, inner, step(up, 0), false, false)
+        _ => ro_arg(b, ro, inner, step(up, 0), false, false)
       }
     },
     NdVar { n: v } => deny(ro, v),
     NdIter { var: v, create, next, init } => {
       deny(ro, v);
-      ro_arg(ro, create, step(up, 0), false, false);
-      ro_arg(ro, next, step(up, 1), false, false);
-      ro_arg(ro, init, step(up, 2), false, false);
+      ro_arg(b, ro, create, step(up, 0), false, false);
+      ro_arg(b, ro, next, step(up, 1), false, false);
+      ro_arg(b, ro, init, step(up, 2), false, false);
     },
     NdTupleGet { var: v } => deny(ro, v),
     NdFnRefDnr { n: v } => deny(ro, v),
     NdTuplePut { var: v, inner } => {
       deny(ro, v);
-      ro_arg(ro, inner, step(up, 0), false, false);
+      ro_arg(b, ro, inner, step(up, 0), false, false);
     },
     NdCallRef { var: v, args } => {
       deny(ro, v);
       for a in args {
-        ro_arg(ro, a, step(up, a#index), false, false);
+        ro_arg(b, ro, a, step(up, a#index), false, false);
       }
     },
-    NdReturn { inner } => ro_arg(ro, inner, step(up, 0), false, false),
-    NdDrop { inner } => ro_arg(ro, inner, step(up, 0), false, false),
-    NdYield { inner } => ro_arg(ro, inner, step(up, 0), false, false),
-    NdInsert { items } => for a in items { ro_arg(ro, a, step(up, a#index), false, false); },
-    NdTuple { items } => for a in items { ro_arg(ro, a, step(up, a#index), false, false); },
-    NdParallel { arms } => for a in arms { ro_arg(ro, a, step(up, a#index), false, false); },
+    NdReturn { inner } => ro_arg(b, ro, inner, step(up, 0), false, false),
+    NdDrop { inner } => ro_arg(b, ro, inner, step(up, 0), false, false),
+    NdYield { inner } => ro_arg(b, ro, inner, step(up, 0), false, false),
+    NdInsert { items } => for a in items { ro_arg(b, ro, a, step(up, a#index), false, false); },
+    NdTuple { items } => for a in items { ro_arg(b, ro, a, step(up, a#index), false, false); },
+    NdParallel { arms } => for a in arms { ro_arg(b, ro, a, step(up, a#index), false, false); },
     NdIf { cond, t, f } => {
-      ro_arg(ro, cond, step(up, 0), false, false);
-      ro_walk(ro, t, step(up, 1), true);
-      ro_walk(ro, f, step(up, 2), true);
+      ro_arg(b, ro, cond, step(up, 0), false, false);
+      ro_walk(b, ro, t, step(up, 1), true);
+      ro_walk(b, ro, f, step(up, 2), true);
     },
-    _ => for c in scope_fn::children(u) { ro_walk(ro, c, step(up, c#index), true); }
+    _ => for c in scope_fn::children(u) { ro_walk(b, ro, c, step(up, c#index), true); }
   }
 }
 
 // port: const_fn.rs fn substitute
-fn substitute(cx: Cx, v: ir::Node, path: text) -> ir::Node {
+fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   match v {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: substitute(cx, inner, step(path, 0)) },
-    NdCall { def_nr, args } => if marked(cx.b, def_nr) {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: substitute(b, cx, inner, step(path, 0)) },
+    NdCall { def_nr, args } => if marked(b, def_nr) {
       buffer = if len(args) == 1 { match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 };
       if cx.admitted.contains(path) && buffer >= 0 {
         if !scope_fn::has(cx.buffers, buffer) {
           cx.buffers += [buffer];
         }
-        return ir::NdCall { def_nr: cx.const_ref, args: [ir::NdInt { n: twin_of(cx.b, def_nr) }] };
+        return ir::NdCall { def_nr: cx.const_ref, args: [ir::NdInt { n: twin_of(b, def_nr) }] };
       }
     },
     _ => {}
@@ -327,7 +325,7 @@ fn substitute(cx: Cx, v: ir::Node, path: text) -> ir::Node {
   if len(kids) == 0 {
     return v;
   }
-  ir_pass_tree::with_children(v, [for c in kids { substitute(cx, c, step(path, c#index)) }])
+  ir_pass_tree::with_children(v, [for c in kids { substitute(b, cx, c, step(path, c#index)) }])
 }
 
 // port: const_fn.rs fn is_guard_of — `if OpRefIsNull(b) …`.

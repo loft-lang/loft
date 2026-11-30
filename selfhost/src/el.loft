@@ -256,7 +256,8 @@ pub struct El {
   pub speculative: vector<integer>,
   // The standard library's `#loft"…"` operator templates, by definition (`create.loft` writes
   // `fill.loft` from them; the Rust compiler skips the annotation).
-  pub loft_ops: vector<LoftOp>
+  pub loft_ops: vector<LoftOp>,
+  pub referenced_locals: vector<integer>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -354,7 +355,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     name_only: [],
     adopted: [],
     speculative: [],
-    loft_ops: []
+    loft_ops: [],
+    referenced_locals: []
   }
 }
 

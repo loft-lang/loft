@@ -590,7 +590,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(ir::NdNull, c.tp);
         }
         el_vars::in_use(vars, e.closure_var, true);
-        a = attr_nr(el::def(e, e.closure_rec), name);
+        cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
+        a = attr_nr(el::def(e, e.closure_rec), cslot);
         got = if a < 0 { null } else { field_get(e, e.closure_rec, a, ir::NdVar { n: e.closure_var }) };
         if got == null {
           el::refuse(e, "a captured local with no field in its closure record");

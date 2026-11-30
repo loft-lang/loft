@@ -102,6 +102,7 @@ loft-suite/rules/closures/L-CapOwn/2354-a-displaced-fn-field-record-pre-init-run
 loft-suite/rules/closures/L-CapOwn/2487-a-lambda-argument-in-a-loop-borrows-what-it-captured.loft
 loft-suite/rules/closures/L-CapScalar/a-captured-scalar-keeps-its-type-and-its-moment.loft
 loft-suite/rules/closures/L-CapWrite/two-closures-share-a-struct-field-in-both-directions.loft
+loft-suite/rules/closures/L-Escape/1874-a-fn-field-holds-any-closure.loft
 loft-suite/rules/closures/L-Escape/1877-a-closure-carrying-struct-placed-in-a-field-releases-what-it-displaces.loft
 loft-suite/rules/closures/L-Escape/a-function-type-can-name-a-link-parameter.loft
 loft-suite/rules/closures/L-Escape/open-set-dispatch-via-fn-field-structs.loft
@@ -198,6 +199,7 @@ loft-suite/rules/heap/H-Drop/1565-a-loop-body-vector-releases-its-elements-at-th
 loft-suite/rules/heap/H-Drop/1573-a-rebuilt-local-releases-what-it-displaces-after-the-new-value.loft
 loft-suite/rules/heap/H-Drop/1582-a-vector-rebind-releases-what-it-displaces-after-the-new-value.loft
 loft-suite/rules/heap/H-Drop/1588-a-tuple-releases-at-its-own-turn.loft
+loft-suite/rules/heap/H-Drop/1594-a-tuple-member-is-released-once.loft
 loft-suite/rules/heap/H-Drop/1596-a-vector-rebound-from-a-call-result-releases-it.loft
 loft-suite/rules/heap/H-Drop/1600-a-local-bound-inside-an-if-arm-is-released-at-the-arms-end.loft
 loft-suite/rules/heap/H-Drop/1607-a-vector-bound-in-both-arms-is-released-at-its-arms-end.loft
@@ -229,6 +231,7 @@ loft-suite/rules/heap/H-Move/2004-a-drop-hook-runs-once-when-a-nullable-local-is
 loft-suite/rules/heap/H-Move/a-file-local-moved-into-a-structure-keeps-its-handle.loft
 loft-suite/rules/heap/H-NewRec/a-recursive-enum-builds-its-vector-children-in-one-literal.loft
 loft-suite/rules/heap/H-RefHome/2621-a-holder-re-minted-in-a-loop-keeps-the-record-its-field-names.loft
+loft-suite/rules/heap/H-RefHome/a-stored-reference-its-record-outlives-reads-it.loft
 loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
@@ -304,6 +307,7 @@ loft-suite/rules/operational/E-And/2259-two-calls-with-one-text-are-two-calls.lo
 loft-suite/rules/operational/E-Asgn-Compound/1825-a-compound-place-with-a-side-effecting-index-is-addressed-once.loft
 loft-suite/rules/operational/E-Asgn-Compound/2581-a-compound-write-through-a-block-index-evaluates-the-block-once.loft
 loft-suite/rules/operational/E-Asgn-Compound/a-record-append-to-a-computed-place-evaluates-it-once.loft
+loft-suite/rules/operational/E-Asgn/1575-a-literal-handed-to-a-call-that-returns-it-is-computed-from-the-old-record.loft
 loft-suite/rules/operational/E-Asgn/2578-a-write-through-an-element-addresses-the-live-vector.loft
 loft-suite/rules/operational/E-Asgn/2582-a-place-keeps-its-turn-before-a-lifted-right-side.loft
 loft-suite/rules/operational/E-Eq/a-discharged-local-compared-in-an-else-if-compiles-on-native.loft
@@ -336,6 +340,7 @@ loft-suite/rules/ownership/O-Buffer/2194-a-returned-block-bound-record-is-not-fr
 loft-suite/rules/ownership/O-Buffer/2672-a-join-tail-of-a-promoted-local-fills-the-callers-buffer.loft
 loft-suite/rules/ownership/O-Buffer/2688-a-later-binding-of-the-name-does-not-move-a-loop-literal.loft
 loft-suite/rules/ownership/O-Buffer/a-forwarded-result-buffer-is-the-callers-until-the-frame-mints-one.loft
+loft-suite/rules/ownership/O-Buffer/a-local-renamed-onto-the-buffer-keeps-its-value-when-returned-as-a-view.loft
 loft-suite/rules/ownership/O-Buffer/a-pooled-buffer-outlives-the-reassign-of-the-local-it-fills.loft
 loft-suite/rules/ownership/O-Buffer/a-recursive-chain-frees-the-buffer-its-frame-minted.loft
 loft-suite/rules/ownership/O-Complete/1142-a-keyed-return-through-a-join-frees-the-arm-that-did-not-run.loft
@@ -387,6 +392,7 @@ loft-suite/rules/ownership/O-Owner/a-slice-of-a-fresh-native-result-frees-it.lof
 loft-suite/rules/ownership/O-Proxy/1320-a-branch-joined-binding-frees-the-arm-that-minted.loft
 loft-suite/rules/ownership/O-Proxy/1369-a-nullable-rebind-from-an-absent-source-releases-what-it-displaces.loft
 loft-suite/rules/ownership/O-Proxy/1456-a-key-write-through-a-nullable-collections-view-materialises.loft
+loft-suite/rules/ownership/O-Proxy/2314-a-vector-bound-from-an-owned-match-subject-is-copied-out.loft
 loft-suite/rules/ownership/O-Proxy/a-borrowed-local-before-its-first-bind-is-null-on-every-backend.loft
 loft-suite/rules/ownership/O-Proxy/an-annotated-struct-enum-local-owns-what-it-mints.loft
 loft-suite/rules/ownership/O-Proxy/an-is-payload-binding-borrows-its-subject-like-its-match-twin.loft
@@ -656,6 +662,7 @@ loft-suite/rules/types/N-Domain/1478-a-text-tuple-member-fits-its-owned-slot.lof
 loft-suite/rules/types/N-Guard/an-and-of-tests-proves-each-where-it-holds.loft
 loft-suite/rules/types/N-Intro/a-null-single-is-null-on-every-backend.loft
 loft-suite/rules/types/N-Intro/a-nullable-variant-widens-into-its-enums-nullable-slot.loft
+loft-suite/rules/types/N-Join/2339-a-binding-arm-answering-a-null-block-takes-the-joins-null.loft
 loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft
 loft-suite/rules/types/N-Opt/1471-a-value-struct-is-nullable-through-its-tag.loft
 loft-suite/rules/types/N-Opt/has-null-is-owed-by-every-rule-that-constructs-an-optional.loft
@@ -835,6 +842,7 @@ tests/scripts/25-nullable-character.loft
 tests/scripts/25-nullable-narrow-field-vector.loft
 tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft
 tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft
+tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft
 tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft
 tests/scripts/292-pln17-three-state-boolean.loft
 tests/scripts/296-file-error-paths.loft
@@ -894,6 +902,7 @@ tests/scripts/85-yield-resume.loft
 tests/scripts/87-p2-reassign-locality.loft
 tests/scripts/882-keyed-element-read-borrows-its-container.loft
 tests/scripts/885-vector-hoist.loft
+tests/scripts/889-collection-through-a-call-s-field.loft
 tests/scripts/890-consumed-lift-double-free.loft
 tests/scripts/899-unbound-file-read-only-vector.loft
 tests/scripts/915-loop-variable-per-loop.loft

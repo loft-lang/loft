@@ -87,17 +87,6 @@ pub fn check_stored_reference_homes(e: el::El) {
       continue;
     }
     code = d.code[0] ?? ir::NdNull;
-    // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local vector a stored reference
-    // was set into is emptied IN PLACE when reassigned (`OpKeepVectorRange`, `OpClearVector`,
-    // the value appended), where the elaboration mints a fresh store.  Not carried: a function
-    // that stores a reference to an element of a local and binds two literal stores to that
-    // local is refused by name.
-    for v in d.variables.variables {
-      if !v.argument && ref_source(e, code, v#index) && store_binds(e, d.variables, code, v#index) >= 2 {
-        el::refuse(e, "a reassignment of a local vector a stored reference names into (emptied in place)");
-        return;
-      }
-    }
     if placed_in_caller_holder(e, d.variables, code) {
       el::refuse(e, "a fresh record stored into a pointer field of a holder the caller handed in (its placement)");
       return;
@@ -1200,52 +1189,7 @@ fn root(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
-pub fn check_later_fresh_binds(e: el::El) {
-  for d in e.b.data.definitions {
-    if d.source != el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION {
-      continue;
-    }
-    // (@C168: where a callee is declared moves only the order of the caller's frame-top
-    // declarations, which this port reproduces.  The one shape that needs the callee's
-    // position is a struct-enum result: Rust's first pass renames the buffer onto a local
-    // there.)
-    if el_types::struct_enum_def(d.returned[0] ?? ir::TyVoid) >= 0 && later_fresh_bind(e, d#index, d.variables, d.code[0] ?? ir::NdNull) {
-      el::refuse(e, "a struct-enum local renamed onto the buffer in a function that binds a later-declared function's vector result");
-      return;
-    }
-  }
-}
-
-fn later_fresh_bind(e: el::El, f: integer, vars: ir::Function, n: ir::Node) -> boolean {
-  match n {
-    NdSet { var, inner } => {
-      match el_ir::unspan(inner) {
-        NdCall { def_nr } => {
-          x = vars.variables[var];
-          cd = el::def(e, def_nr);
-          if x != null && !x!.argument && def_nr > f && cd.source == el::MAIN_SOURCE && cd.def_type == el::DT_FUNCTION && cd.rust == "" {
-            match x!.type_def[0] ?? ir::TyVoid {
-              TyVector { inner: _, dep } => {
-                rt = el_types::base(cd.returned[0] ?? ir::TyVoid);
-                if len(dep) > 0 && rt is TyVector {
-                  return true;
-                }
-              },
-              _ => {}
-            }
-          }
-        },
-        _ => {}
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    if later_fresh_bind(e, f, vars, c) {
-      return true;
-    }
-  }
-  false
+pub fn check_later_fresh_binds(_e: el::El) {
 }
 
 // Is an element of local `v` stored as a reference anywhere in `n` (`OpSetDbRef(_, _,

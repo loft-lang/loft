@@ -1767,11 +1767,47 @@ pub fn collect_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
+pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: callee, args } => if callee >= 0 && callee < len(e.b.data.definitions) {
+      cd = el::def(e, callee);
+      for a in args {
+        match el_ir::unspan(a) {
+          NdCall { def_nr: op, args: cargs } => if el::def(e, op).name == "OpCreateStack" && len(cargs) > 0 {
+            match el_ir::unspan(cargs[0]!) {
+              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (param_rebinds_owned(e, callee, [])[a#index] ?? false) {
+                out += [v];
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_amp_rebound(e, c, out);
+  }
+}
+
 // `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs`.
 pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
   sets: vector<VarSet> = [];
   collect_sets(code, sets);
-  w = ViewCtx { sets: sets, xs: xs, selfs: selfs, whole_bind_views: whole };
+  rebound: vector<integer> = [];
+  collect_amp_rebound(e, code, rebound);
+  kept: vector<integer> = [];
+  for x in xs {
+    if !rebound.contains(x) && len([for s in sets if s.v == x && !(el_ir::unspan(s.rhs) is NdNull) { 1 }]) == 0 {
+      kept += [x];
+    }
+  }
+  if len(kept) == 0 {
+    return false;
+  }
+  w = ViewCtx { sets: sets, xs: kept, selfs: selfs, whole_bind_views: whole };
   acc = Leaves { found: false, all: true };
   walk_leaves(e, w, code, true, acc);
   acc.found && acc.all

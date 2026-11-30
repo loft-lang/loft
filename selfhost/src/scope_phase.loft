@@ -142,6 +142,9 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     written_tuple_members: scope_tuple_members::written_tuple_members_in(orig_code),
     tuple_claimants: scope_tuple_members::tuple_claimants_in(b, orig_code, orig_vars),
     owned_handle_members: [],
+    tuphold_parent: [],
+    tuphold_member: [],
+    tuple_backings: scope_tuple_members::tuple_backings_in(orig_code, orig_vars, ops.get_field),
     stale_defs: stale,
     orig_code: orig_code,
     def_code: def_code,
@@ -178,6 +181,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     eprintln("{t}");
   }
   pre_scan_refusals(s, b, orig_code, function);
+  scope_tuple_members::tuphold_origins_in(orig_code, function, s.tuphold_parent, s.tuphold_member);
   s.owned_handle_members = scope_handles::owned_handle_members(b, orig_code, function);
   for v in function.variables {
     if v.argument {

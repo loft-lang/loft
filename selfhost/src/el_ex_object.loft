@@ -937,20 +937,30 @@ fn unite_closure_records(e: el::El, a: integer, b: integer) {
   if !starts_with(el::def(e, ra).name, "__closure_u_") {
     union = el::add_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
-    merge_closure_attrs(e, union, ra);
+    merge_closure_attrs(e, union, ra, a);
   }
-  merge_closure_attrs(e, union, rb);
+  merge_closure_attrs(e, union, rb, b);
   e.b.data.definitions[a].closure_record = union;
   e.b.data.definitions[b].closure_record = union;
 }
 
-fn merge_closure_attrs(e: el::El, into: integer, from: integer) {
+fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
   for fa in el::def(e, from).attributes {
     at = attr_nr(el::def(e, into), fa.name);
-    if at < 0 {
-      e.b.data.definitions[into].attributes += [fa];
-    } else if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) != (fa.typedef[0] ?? ir::TyVoid) {
-      el::refuse(e, "a union closure record with a capture two lambdas type differently");
+    slot = fa.name;
+    if at >= 0 {
+      if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        continue;
+      }
+      slot = "{fa.name}__{lambda}";
+    }
+    na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
+    na.value_const = fa.value_const;
+    e.b.data.definitions[into].attributes += [na];
+    for sv in e.shared_vecs {
+      if sv.rec == from && sv.name == fa.name {
+        el_ex_closure::note_shared_vector(e, into, slot, sv.tp);
+      }
     }
   }
 }
@@ -1749,11 +1759,12 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
 // in a "captured_fn_ref_call" block.
 pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   cname = el_vars::name_of(vars, v);
+  cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, cname);
   ca = -1;
   if !e.first_pass && e.closure_var >= 0 && e.closure_rec >= 0 && len([for c in e.captures if c.name == cname && el_types::base(c.tp) is TyFunction { 1 }]) > 0 {
-    ca = attr_nr(el::def(e, e.closure_rec), cname);
+    ca = attr_nr(el::def(e, e.closure_rec), cslot);
   }
-  if ca < 0 || attr_nr(el::def(e, e.closure_rec), "{cname}__clos") < 0 {
+  if ca < 0 || attr_nr(el::def(e, e.closure_rec), "{cslot}__clos") < 0 {
     return call_ref_at(e, vars, v, args);
   }
   // (A captured function answering a record or a vector that borrows none of its parameters —
@@ -1772,7 +1783,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
   ftp = el_types::without_deps(el::def(e, cr).attributes[ca]!.typedef[0] ?? ir::TyVoid);
-  load = el_ir::v_block([el_ir::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cname) }]), el_ir::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cname}__clos") }])], ftp, "fn_ref_field_read");
+  load = el_ir::v_block([el_ir::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cslot) }]), el_ir::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
 }
 
