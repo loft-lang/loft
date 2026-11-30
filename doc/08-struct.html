@@ -111,8 +111,10 @@
   w8[<span class="nm">0</span>] = <span class="nm">99</span>;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
-<p>Constructing a struct: name the fields you want to set. Fields you leave out default to zero (or null for nullable fields).</p>
-<pre><code>  apple = <span class="en">Product</span> {name: <span class="st">"Apple"</span>, price: <span class="nm">120</span>, stock: <span class="nm">50</span> };
+<p>Constructing a struct: name the fields you want to set. When a variable already has the field's name, write <code>Product { name, price, stock: 50 }</code> as shorthand for <code>name: name, price: price</code>. Fields you leave out default to zero (or null for nullable fields).</p>
+<pre><code>  name = <span class="st">"Apple"</span>;
+  price = <span class="nm">120</span>;
+  apple = <span class="en">Product</span> {name, price, stock: <span class="nm">50</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"price field: {apple.price}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.name == <span class="st">"Apple"</span>, <span class="st">"name field: {apple.name}"</span>);</code></pre>
 <p>You can read and write individual fields after construction.</p>
@@ -214,7 +216,8 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{root}"</span> == <span class="st">"{{key:5,left:{{key:3,left:null,right:{{key:4,left:null,right:null}}}},right:null}}"</span>, <span class="st">"prints nested: {root}"</span>);</code></pre>
 <h2 id="a-record-with-some-fields-changed">A record with some fields changed</h2>
 <p><code>Product { price: 90, ..apple }</code> is a copy of <code>apple</code> with <code>price</code> written — exactly <code>sale = apple; sale.price = 90;</code> in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and <code>..base</code> is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or <code>..(s as Circle)</code> inside <code>if s is Circle</code>.</p>
-<pre><code>  sale = <span class="en">Product</span> { price: <span class="nm">90</span>, ..apple };
+<pre><code>  price = <span class="nm">90</span>;
+  sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"the base keeps its price: {apple.price}"</span>);</code></pre>
 <h2 id="comparing-structs">Comparing structs</h2>
@@ -414,8 +417,12 @@ fn touch8(w8: vector&lt;integer&gt;) {
 
 fn main() {
   // Constructing a struct: name the fields you want to set.
+  // When a variable already has the field's name, write 'Product { name, price, stock: 50 }'
+  // as shorthand for 'name: name, price: price'.
   // Fields you leave out default to zero (or null for nullable fields).
-  apple = Product {name: "Apple", price: 120, stock: 50 };
+  name = "Apple";
+  price = 120;
+  apple = Product {name, price, stock: 50 };
   assert(apple.price == 120, "price field: {apple.price}");
   assert(apple.name == "Apple", "name field: {apple.name}");
   // You can read and write individual fields after construction.
@@ -535,7 +542,8 @@ fn main() {
   // copy), and '..base' is the last entry. The base must be a Product and present. A
   // variant updates the same way when the base is known to be that variant: a local of the
   // variant's type, or '..(s as Circle)' inside 'if s is Circle'.
-  sale = Product { price: 90, ..apple };
+  price = 90;
+  sale = Product { price, ..apple };
   assert(sale.price == 90 &amp;&amp; sale.name == "Apple" &amp;&amp; sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
   // ## Comparing structs

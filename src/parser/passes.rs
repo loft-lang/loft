@@ -831,6 +831,24 @@ impl Parser {
             }
             self.data.definitions[iface_nr as usize].bounds = resolved;
         }
+        let assoc_bounds: Vec<(u32, Vec<String>)> = self
+            .assoc_bound_names
+            .iter()
+            .map(|(&a, names)| (a, names.clone()))
+            .collect();
+        for (a_nr, names) in assoc_bounds {
+            let mut resolved = Vec::new();
+            for b in names {
+                let b_nr = self.data.def_nr(&b);
+                if b_nr != u32::MAX
+                    && matches!(self.data.def_type(b_nr), DefType::Interface)
+                    && !resolved.contains(&b_nr)
+                {
+                    resolved.push(b_nr);
+                }
+            }
+            self.data.definitions[a_nr as usize].bounds = resolved;
+        }
         let holders: Vec<(u32, Vec<u32>)> = (0..self.data.definitions.len() as u32)
             .filter(|&d| {
                 self.data.def(d).bound_holder

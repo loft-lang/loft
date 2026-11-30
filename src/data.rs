@@ -10379,6 +10379,16 @@ impl Data {
         name.starts_with("t_") && name.contains(Self::HOLDER_MARK)
     }
 
+    /// `@FR-G-Iface` — true when `d_nr` is an `interface` member declaration/default template or
+    /// a bound-holder dispatch stub (`t_<LEN><Holder>\x01_…`), neither of which is a concrete
+    /// runtime-callable function for a hosted C library unit.
+    #[must_use]
+    pub fn is_interface_or_bound_stub(&self, d_nr: u32) -> bool {
+        let def = self.def(d_nr);
+        Self::is_bound_stub_name(def.name())
+            || (def.parent != u32::MAX && matches!(self.def_type(def.parent), DefType::Interface))
+    }
+
     /// Mark `d_nr` as a bound HOLDER, so every method key for it takes the stub spelling.
     ///
     /// ⚠ A DURABLE flag and not a structural test.  `is_type_var_placeholder` is the natural

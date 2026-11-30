@@ -1,5 +1,5 @@
-// @PLN231 probe — an accessor that returns the place, `-> &Enemy`
-// Expect on both backends: refused — a return type cannot be a link (yet (F-Ret) names a `&T` return)
+// @PLN231 Stage-A probe — an accessor that returns the place, `-> &Enemy`
+// Historical baseline: refused before @PLN232; now PASSES on both backends (@FR-B-RefType-Return).
 struct Enemy { hp: integer }
 struct State { enemies: vector<Enemy> }
 fn first(s: State) -> &Enemy { s.enemies[0] }
