@@ -664,6 +664,9 @@ static TOKENS: &[&str] = &[
     ":", "::", ".", "..", ",", "{", "}", "(", ")", "[", "]", ";", "!", "!=", "+", "+=", "-", "-=",
     "*", "**", "*=", "/", "/=", "%", "%=", "=", "==", "<", "<=", ">", ">=", "&", "&&", "|", "||",
     "->", "=>", "^", "<<", ">>", "$", "//", "#", "?", "??", "@", "~",
+    // `@FR-Op-Order` — the three-way comparison, the form of `operator compare` (@PLN236 C9).
+    // Three characters: `token_tables` leaves it out, and the scanner extends a `<=` to it.
+    "<=>",
 ];
 
 static KEYWORDS: &[&str] = &[
@@ -1201,7 +1204,12 @@ impl Lexer {
                             };
                             if let Some(double) = double {
                                 self.next_char();
-                                double
+                                if double == "<=" && self.iter.peek() == Some(&'>') {
+                                    self.next_char();
+                                    "<=>"
+                                } else {
+                                    double
+                                }
                             } else if self.mode == Mode::Formatting && single == "}" {
                                 self.resume_string();
                                 return Scanned::Token;

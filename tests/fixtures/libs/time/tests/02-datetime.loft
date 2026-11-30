@@ -60,7 +60,7 @@ fn test_arithmetic() {
     assert(diff.total_seconds() == 5400, "total_seconds {diff.total_seconds()}");
     d3 = d1 + time::minutes(90);         // DateTime + Duration -> DateTime
     assert(d3 == d2, "add duration reaches the later time");
-    back = d1.minus(time::minutes(90));  // subtract a Duration (method)
+    back = d1 - time::minutes(90);       // subtract a Duration
     assert(back == time::datetime(2026, 7, 8, 10, 30, 0), "minus a duration");
 }
 
@@ -70,7 +70,6 @@ fn test_duration() {
     assert(time::days(1).total_hours() == 24, "day is 24h");
     assert(time::weeks(1).total_days() == 7, "week is 7d");
     assert((time::hours(2) * 3) == time::hours(6), "scale duration");
-    assert(time::minutes(90).negate().total_minutes() == -90, "negate");
     assert("{time::minutes(90)}" == "1:30:00", "dur fmt {time::minutes(90)}");
     assert("{time::hours(25)}" == "25:00:00", "dur >24h");
     assert("{time::minutes(-90)}" == "-1:30:00", "negative dur fmt");

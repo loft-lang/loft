@@ -130,7 +130,7 @@ relevant operator interface).
 ```loft
 fn find_max_and_log<T: Ordered + Printable>(v: vector<T>) {
     best = max_of(v);
-    log_info(best.to_text());
+    log_info(best as text);
 }
 ```
 
@@ -703,7 +703,7 @@ and `float` define `compare`, `plus`, `minus`, `times`, `negate`, `divided_by` a
 `integer` meets `Ordered` the way a `Date` does.  A generic body keeps the built-in operator
 underneath for a built-in type: each `operator` member brings the symbolic member it stands
 for (`OpLt` beside `compare`), which the monomorph lowers to `OpLtInt` at `integer` and to
-`a.compare(b) == Less` at a program's type.  `Equatable` declares nothing and is met by every
+`(a <=> b) == Less` at a program's type.  `Equatable` declares nothing and is met by every
 type, because `==` is structural for all of them (@C134).
 
 So `-` is not in `Addable`, `+` and `/` are not in `Numeric`, `Scalable` takes an INTEGER
@@ -756,7 +756,7 @@ Every type that `(F-Render)` formats out of the box — scalars, `text`, structs
 `fn to_text`, enums, variants, and `vector<T>` — as well as any type defining
 `operator to_text(self: T) -> text` or `operator to_text(self: T, spec: text) -> text` satisfies
 `Printable` (`(G-Sat-Print)`), formatting structurally or as `:j` JSON in `"{x}"` / `"{x:j}"` /
-`x.to_text()` / `x as text` unless overridden by `operator to_text`.
+`x as text` unless overridden by `operator to_text`.
 
 **Stdlib functions converted from native to bounded-generic loft** (depends on I8):
 

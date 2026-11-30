@@ -188,6 +188,17 @@ reported at compile time.
 a record, a vector, a nullable (`null` when absent), a value inside a generic bounded by
 `Printable` — exactly as the format hole writes it, a type's own `operator to_text` included.
 `t = n as text` and `t = "{n}"` are the same program.
+
+**An operator is reached through its form; `a <=> b` compares.**  An `operator` definition is
+no longer also a method: `a.plus(b)`, `plus(a, b)` and `x.to_text()` are refused, saying what to
+write (`a + b`, `x as text`), and the name is free again — a type may have `operator plus` and
+its own `fn plus`, and a program may define a free `plus`.  `a <=> b` gives the `Ordering` of
+two values (`(a.x <=> b.x).then(a.y <=> b.y)`) where `a.compare(b)` did.  ⚠ A program that
+called an operator by name stops compiling; the message names the form to write.  A stream
+taken one item at a time uses the type's own method — `server`'s `receive`, `process`'s
+`read_line` — and `for` walks it.  An `operator next` must answer a nullable value: one that
+answers `boolean` could never end a `for`, and a cursor that advances is a plain `fn next`.
+
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
 Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
 and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are

@@ -592,7 +592,7 @@ let k = take_min(&mut t.right);
 
 Upside The code reads as the textbook algorithm: no take(), no unwrap(), no as\_mut(), and about a third shorter.  A field is a place: handed to a & parameter, a whole write in the callee writes that field, so a user's own tree, trie or list is built and taken apart without an index arena.
 
-Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on.  The call take\_min(t.right) does not show that it writes, and the unlink copies the subtree into the field where Rust's take() moves a pointer.
+Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on.  The call take\_min(t.right) does not show that it writes.
 
 
 = vs Python
@@ -5587,14 +5587,14 @@ By default, you can only assign and return T — no arithmetic, and no compariso
 Each bound guarantees EXACTLY the operations in this table, and no more — a `+` under `Numeric` is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: `\<`, `\<=`, `\>` and `\>=` all read `compare`, and `!=` comes from `==`.
 
 ```
-Ordered    — declares `compare`; gives you `<`, `<=`, `>`, `>=`
+Ordered    — declares `compare`; gives you `<=>`, `<`, `<=`, `>`, `>=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
 Subtractable — the BINARY `a - b`
 Scalable   — the method `scale(self, factor: integer) -> integer`.  Not an
              operator, and no built-in type satisfies it — it is for your own types
-Printable  — the method `to_text() -> text`, and `"{x}"` interpolation
+Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 Walkable   — the method `children() -> vector<Self>`.  The standard library's
              `tree_walk` is bounded by it, so defining `children` on your own
              type gets you a breadth-first walk without writing one
@@ -5620,7 +5620,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
   gen_x == gen_y
 }
 fn described<T: Printable>(gen_x: T) -> text {
-  gen_x.to_text()
+  gen_x as text
 }
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
@@ -5668,13 +5668,13 @@ Printable    every struct, enum and collection has it structurally (`"{x}"` and 
 Walkable     fn children(self: T) -> vector<T>
 ```
 
-`compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has one, so `self.cents.compare(other.cents)` is the whole body for one field. `Equatable` is met by every type: `==` always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.
+`compare` answers `Less`, `Equal` or `Greater`, and `a \<=\> b` is that answer; every built-in ordered type has one, so `self.cents \<=\> other.cents` is the whole body for one field. `Equatable` is met by every type: `==` always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.
 
 The same definition serves the bare operator: once `Money` has `compare`, both `a \< b` and `\<T: Ordered\>` work on it.  Miss one and the error names it — "'Money' does not satisfy interface 'Ordered': missing `operator compare(self: Money, other: Money) -\> Ordering`" — at the CALL site, because that is where the concrete type is known.
 
 ```rust
 struct Money { cents: integer }
-operator compare(self: Money, other: Money) -> Ordering { self.cents.compare(other.cents) }
+operator compare(self: Money, other: Money) -> Ordering { self.cents <=> other.cents }
 operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
 operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents - other.cents } }
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
@@ -5785,7 +5785,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
   for c in g.cells { out += [f(c)]; }
   Grid { w: g.w, cells: out }
 }
-fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c.to_text()}]"; } r }
+fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };

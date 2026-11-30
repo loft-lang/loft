@@ -109,6 +109,7 @@ op-eq	*	s=2
 op-ne	*	s=1
 op-lt	*	s=1
 op-le	*	s=1
+op-cmp3	*	s=1
 op-gt	*	s=1
 op-ge	*	s=1
 op-eq-text	*	s=1

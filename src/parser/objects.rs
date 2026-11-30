@@ -3771,7 +3771,7 @@ impl Parser {
             // (`append_user_text_unless_null`).
             let custom_fmt = if let Type::Reference(fd, _) = tp.base() {
                 self.data.def_type(*fd) == DefType::Struct && {
-                    let m = self.type_method(*fd, "to_text");
+                    let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                     // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
                     m != u32::MAX && self.data.def(m).operator_form()
                 }

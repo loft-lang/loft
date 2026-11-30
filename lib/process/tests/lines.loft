@@ -40,13 +40,13 @@ fn test_err_lines_and_input() {
 fn test_the_first_line_arrives_before_the_producer_ends() {
   c: Command = "sh -c {"echo first; sleep 1; echo second"}";
   l = c.lines();
-  first = l.next() ?? "";
+  first = l.read_line() ?? "";
   t0 = now();
-  rest = l.next() ?? "";
+  rest = l.read_line() ?? "";
   gap = now() - t0;
   assert(first == "first", "first line: {first}");
   assert(gap >= 300, "the first line waited for the producer: the second came {gap} ms after it");
-  assert(rest == "second" && l.next() == null, "rest: {rest}");
+  assert(rest == "second" && l.read_line() == null, "rest: {rest}");
   assert(l.done().ok, "done");
 }
 

@@ -2876,9 +2876,9 @@ pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want:
   // `to_text` at all.
   if got != want {
     if what == "" {
-      assert(false, "got {got.to_text()}, want {want.to_text()}", file, line);
+      assert(false, "got {got}, want {want}", file, line);
     } else {
-      assert(false, "{what}: got {got.to_text()}, want {want.to_text()}", file, line);
+      assert(false, "{what}: got {got}, want {want}", file, line);
     }
   }
 }
@@ -2887,9 +2887,9 @@ pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want:
 pub fn assert_ne < AssertValue: Equatable + Printable > (got: AssertValue, want: AssertValue, what: text, file: text, line: integer) {
   if got == want {
     if what == "" {
-      assert(false, "both sides are {got.to_text()}", file, line);
+      assert(false, "both sides are {got}", file, line);
     } else {
-      assert(false, "{what}: both sides are {got.to_text()}", file, line);
+      assert(false, "{what}: both sides are {got}", file, line);
     }
   }
 }

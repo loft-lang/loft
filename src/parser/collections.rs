@@ -926,7 +926,12 @@ impl Parser {
                 _ => {
                     // @F32 — custom iterators via fn next(self) -> T?
                     // I13: custom iterator protocol — check for fn next(&T) -> Item?
-                    let next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
+                    // The operator under its key (`@FR-Op-Name`), else a plain `next` the
+                    // refusal below names.
+                    let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
+                    if next_d_nr == u32::MAX {
+                        next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
+                    }
                     // `@FR-Op-Mark` (@PLN182) — `for` reaches only an `operator next`; a
                     // plain `fn next` is an ordinary method, and the loop is refused naming it.
                     if next_d_nr != u32::MAX && !self.data.def(next_d_nr).operator_form() {
@@ -2985,7 +2990,7 @@ use #count instead"
         // A CONCRETE struct keeps @PLN99 Arc B's widened behaviour untouched — its `to_text`
         // is its own and there is no bound to consult.
         if self.data.is_type_var_placeholder(d_nr)
-            && !self.has_bound_for_method("to_text", d_nr, None)
+            && !self.has_bound_for_method(&crate::data::Data::op_key("to_text"), d_nr, None)
         {
             return None;
         }
@@ -2996,8 +3001,13 @@ use #count instead"
         // loft#1153 — a HOLDER's stub and a concrete type's method have different spellings;
         // which to look up follows from which this is.  They used to collide, and a struct named
         // like a type variable then resolved to the stub and rendered EMPTY.
-        let stub_name = self.data.method_key(d_nr, "to_text", 1);
-        let stub_nr = self.data.def_nr(&stub_name);
+        let stub_name = self.data.method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
+        let mut stub_nr = self.data.def_nr(&stub_name);
+        if stub_nr == u32::MAX && !self.data.is_type_var_placeholder(d_nr) {
+            // A PLAIN `fn to_text` is not the operator's key (`@FR-Op-Name`); found by its
+            // name, it is the method `@FR-Op-Mark`'s refusal below names.
+            stub_nr = self.data.def_nr(&self.data.method_key(d_nr, "to_text", 1));
+        }
         if stub_nr == u32::MAX {
             return None;
         }
@@ -3231,7 +3241,7 @@ use #count instead"
         // whole spec; `Parser::resolve_pending_formats` lowers it inside the instance.
         if let &Type::Reference(tv, _) = tp.base()
             && self.data.is_type_var_placeholder(tv)
-            && self.has_bound_for_method("to_text", tv, None)
+            && self.has_bound_for_method(&crate::data::Data::op_key("to_text"), tv, None)
         {
             list.push(self.cl(
                 &(start.to_owned() + "Text"),
@@ -3646,7 +3656,10 @@ use #count instead"
         let Type::Reference(..) = in_type.base() else {
             return var_tp;
         };
-        let next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+        let mut next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
+        if next_d_nr == u32::MAX {
+            next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+        }
         if next_d_nr == u32::MAX {
             return Type::Unknown(0);
         }

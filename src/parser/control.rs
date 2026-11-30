@@ -8130,7 +8130,7 @@ impl Parser {
             Type::Character
         } else if let Type::Reference(_, _) | Type::Integer(_) | Type::Enum(_, true, _) = in_type {
             // I13: check for custom iterator protocol before falling back.
-            let next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+            let next_d_nr = self.data.find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
             // Only an `operator next` drives `for` (`@FR-Op-Mark`); the refusal is the
             // iteration's (`parse_for_iter_setup`).
             if next_d_nr != u32::MAX && self.data.def(next_d_nr).operator_form() {

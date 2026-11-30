@@ -4,7 +4,9 @@
 struct Money { cents: integer }
 
 // Each `operator` definition gives the type one form; `a < b` reads `compare`.
-operator compare(self: Money, other: Money) -> Ordering { self.cents.compare(other.cents) }
+operator compare(self: Money, other: Money) -> Ordering {
+    if self.cents < other.cents { Less } else if self.cents > other.cents { Greater } else { Equal }
+}
 operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
 operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents - other.cents } }
 operator times(self: Money, n: integer) -> Money { Money { cents: self.cents * n } }

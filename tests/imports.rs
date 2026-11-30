@@ -855,7 +855,7 @@ fn two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone() {
          fn main() {\n\
          t1 = T { z: 1 };\n\
          t2 = T { z: 2 };\n\
-         println(\"[{t1}] {show_a(4)} {show_b(1,2)} {t1 == t2} {t1.to_text()}\");\n\
+         println(\"[{t1}] {show_a(4)} {show_b(1,2)} {t1 == t2} {t1 as text}\");\n\
          }\n",
     )
     .expect("write main");

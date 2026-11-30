@@ -128,6 +128,7 @@ op-lt	operator	E-Left	once	1	int	if <S> < j { s = 1; }
 op-le	operator	E-Left	once	1	int	if <S> <= j { s = 1; }
 op-gt	operator	E-Left	once	1	int	if j > <S> { s = 1; }
 op-ge	operator	E-Left	once	1	int	if j >= <S> { s = 1; }
+op-cmp3	operator	E-Left	once	1	int	if (<S> <=> j) == Less { s = 1; }
 op-eq-text	operator	E-Eq	once	1	text	if <S> == x { s = 1; }
 op-concat	operator	E-Concat	once	1	text	o = x + <S>;
 op-concat-tail	operator	Col-Concat	once	1	vint	q = cat(<ARGS>); s = len(q);	fn cat(<ENV>) -> vector<integer> { <BIND> <S> + [9] }

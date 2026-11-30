@@ -1469,9 +1469,15 @@ impl Parser {
     ];
 
     /// The `operator compare` an order form on these operand types reaches
-    /// ([`Self::operator_member`]).
-    pub(crate) fn operator_compare(&mut self, types: &[Type]) -> Option<u32> {
-        self.operator_member("compare", types)
+    /// ([`Self::operator_member`]); `written` is the operator the program wrote, which a
+    /// refusal names (`<=>`, `>`).
+    pub(crate) fn operator_compare(&mut self, types: &[Type], written: &str) -> Option<u32> {
+        self.operator_member_as("compare", types, Some(written))
+    }
+
+    /// [`Self::operator_member_as`] naming the form's own symbol in a refusal.
+    pub(crate) fn operator_member(&mut self, form: &str, types: &[Type]) -> Option<u32> {
+        self.operator_member_as(form, types, None)
     }
 
     /// `@FR-Op-Back` (@PLN182) — the `operator <form>` a binary form on these operand types
@@ -1479,8 +1485,14 @@ impl Parser {
     /// right operand's type exactly as the method call `a.<form>(b)` would.  A plain `fn` of
     /// the name is an ordinary method and reaches nothing here (`@FR-Op-Mark`): where the type
     /// has one and no other way to answer the form, the refusal names it and the answer is
-    /// `Some(u32::MAX)`, so the caller does not add a second, vaguer one.
-    pub(crate) fn operator_member(&mut self, form: &str, types: &[Type]) -> Option<u32> {
+    /// `Some(u32::MAX)`, so the caller does not add a second, vaguer one.  The refusal names
+    /// `written` when given, else the form's symbol.
+    pub(crate) fn operator_member_as(
+        &mut self,
+        form: &str,
+        types: &[Type],
+        written: Option<&str>,
+    ) -> Option<u32> {
         // `@FR-Op-Std` — the stdlib's own bodies reach the stdlib's operator definitions, never
         // a user's: nothing to look up while `default/` is parsed (each lookup builds a key).
         if self.default || types.len() != 2 || types.iter().any(Type::is_unknown) {
@@ -1505,14 +1517,22 @@ impl Parser {
         // The left type's own key (`t_<len><T>_<form>`): its one definition, or — a type with
         // several of the name — the overload set under the bare name, chosen among by
         // `@FR-Disp-Select` as `a.<form>(b)` would choose.
-        let key = self.data.find_op_method(u16::MAX, form, &types[0]);
+        // The operator is keyed by its form behind a `#` (`@FR-Op-Name`); a PLAIN method of the
+        // form's name is found apart, for `(Op-Mark)`'s hint below.
+        let mut key = self.data.find_op_method(u16::MAX, form, &types[0]);
         if key == u32::MAX {
-            return None;
+            key = self.data.find_plain_method(u16::MAX, form, &types[0]);
+            if key == u32::MAX {
+                return None;
+            }
         }
         let routed = self.data.routed_types(types);
-        let set_source = self.data.receiver_overload_source(form, &types[0]);
-        let chosen = if self.data.has_overload_set_in(set_source, form) {
-            match self.select_overload(set_source, form, &routed) {
+        let op = crate::data::Data::op_key(form);
+        let set_source = self.data.receiver_overload_source(&op, &types[0]);
+        let chosen = if self.data.def(key).operator_form()
+            && self.data.has_overload_set_in(set_source, &op)
+        {
+            match self.select_overload(set_source, &op, &routed) {
                 crate::parser::dispatch::Selection::One(d) => d,
                 crate::parser::dispatch::Selection::Ambiguous(_) => return None,
                 // The set is the NAME's, across receivers: none of its members applying says
@@ -1541,7 +1561,8 @@ impl Parser {
             }
             return Some(chosen);
         }
-        let (_, symbol, old) = Self::OPERATOR_FORMS.iter().find(|(f, _, _)| *f == form)?;
+        let (_, table_symbol, old) = Self::OPERATOR_FORMS.iter().find(|(f, _, _)| *f == form)?;
+        let symbol = written.unwrap_or(table_symbol);
         if self
             .user_op_method(old, types)
             .is_none_or(|d| d == u32::MAX)
@@ -1581,9 +1602,12 @@ impl Parser {
         };
         let own = *own;
         let operand = operand.unrewritten();
-        let m = self.data.find_op_method(u16::MAX, form, &operand);
+        let mut m = self.data.find_op_method(u16::MAX, form, &operand);
         if m == u32::MAX {
-            return None;
+            m = self.data.find_plain_method(u16::MAX, form, &operand);
+            if m == u32::MAX {
+                return None;
+            }
         }
         let takes = self.data.visible_params(m);
         let mine = takes.first().is_some_and(
@@ -1674,7 +1698,7 @@ impl Parser {
             return None;
         }
         let name = self.data.conversion_name(to.base())?;
-        let form = format!("to_{name}");
+        let form = crate::data::Data::op_key(&format!("to_{name}"));
         if let Some(tv) = from_tv
             && !self.has_bound_for_method(&form, tv, None)
         {
@@ -1686,7 +1710,15 @@ impl Parser {
             self.data.find_op_method(u16::MAX, &form, from.base())
         };
         if m == u32::MAX {
-            return None;
+            // A PLAIN `fn to_<t>` is not the operator's key (`@FR-Op-Name`); found by its name,
+            // it is the method `@FR-Op-Mark`'s refusal names.
+            let plain = if from_tv.is_none() {
+                self.data
+                    .find_plain_method(u16::MAX, crate::data::Data::form_of_key(&form), from.base())
+            } else {
+                u32::MAX
+            };
+            return (plain != u32::MAX && !self.data.def(plain).operator_form()).then_some(false);
         }
         if !self.data.def(m).operator_form() {
             return Some(false);
@@ -1841,6 +1873,71 @@ impl Parser {
             &[read, Value::Int(disc)],
         );
         Type::Boolean
+    }
+
+    /// `@FR-Op-Order` (@PLN236 C9) — `a <=> b` is ONE call of the left operand's `operator
+    /// compare`, answering its `Ordering`: the form of `compare`, which is not called by name
+    /// (`@FR-Op-Name`).  A program type's member is found as `<` finds it (`operator_compare`,
+    /// `@FR-Op-Left`, overloads and templates included); a built-in type's is the stdlib's.
+    pub(crate) fn three_way_compare(
+        &mut self,
+        code: &mut Value,
+        right: Value,
+        right_tp: Type,
+        left_tp: Type,
+    ) -> Type {
+        let ordering = self.data.def_nr("Ordering");
+        let answer = Type::Enum(ordering, false, crate::data::Deps::none());
+        if left_tp.is_unknown() || right_tp.is_unknown() {
+            return answer;
+        }
+        // Inside a generic, the bound's `operator compare` member (`Ordered`): its stub, which
+        // the monomorph resolves to each type's own, as `<` reaches `OpLt`'s.
+        if let Type::Reference(tv, _) = left_tp.base()
+            && self.data.is_type_var_placeholder(*tv)
+        {
+            let key = crate::data::Data::op_key("compare");
+            let stub = if self.has_bound_for_method(&key, *tv, None) {
+                self.data.def_nr(&self.data.method_key(*tv, &key, 2))
+            } else {
+                u32::MAX
+            };
+            if stub != u32::MAX {
+                let mut call = Value::Null;
+                let left = code.clone();
+                let tp =
+                    self.call_nr(&mut call, stub, &[left, right], &[left_tp, right_tp], true, &[], None);
+                *code = call;
+                return if tp.is_unknown() { answer } else { tp };
+            }
+        }
+        // `Some(u32::MAX)`: refused already, named by `operator_compare` (`@FR-Op-Mark`).
+        let member = self.operator_compare(&[left_tp.clone(), right_tp.clone()], "<=>");
+        let refused = member == Some(u32::MAX);
+        let cmp = member.unwrap_or_else(|| self.data.find_op_method(u16::MAX, "compare", &left_tp));
+        if cmp == u32::MAX {
+            if !self.first_pass && !refused {
+                let t = left_tp.base().source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`<=>` compares by `operator compare`, and `{t}` has none: declare \
+                     `operator compare(self: {t}, other: {t}) -> Ordering`"
+                );
+            }
+            *code = Value::Null;
+            return answer;
+        }
+        let Ok(cmp) = self.operator_instance(cmp, "compare", &[left_tp.clone(), right_tp.clone()])
+        else {
+            *code = Value::Null;
+            return answer;
+        };
+        let mut call = Value::Null;
+        let left = code.clone();
+        let tp = self.call_nr(&mut call, cmp, &[left, right], &[left_tp, right_tp], true, &[], None);
+        *code = call;
+        if tp.is_unknown() { answer } else { tp }
     }
 
     /** Mutate current code when it reads a value into writing it. This is needed for assignments.
@@ -2703,7 +2800,7 @@ impl Parser {
                 }
             }
             // @PLN102 — non-associative comparison guard (see `compared_at_this_level`).
-            if matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            if matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>") {
                 if compared_at_this_level && self.first_pass {
                     diagnostic!(
                         self.lexer,
@@ -6738,7 +6835,8 @@ impl Parser {
                 }
                 *ctp = Type::Boolean;
             } else if matches!(operator, "<" | "<=" | ">" | ">=")
-                && let Some(cmp) = self.operator_compare(&[ctp.clone(), second_type.clone()])
+                && let Some(cmp) =
+                    self.operator_compare(&[ctp.clone(), second_type.clone()], operator)
             {
                 // `@FR-Op-Order` — before the swap below: `a > b` is `a.compare(b) == Greater`,
                 // the LEFT operand's method with both operands in source order (`@FR-Op-Left`),
@@ -6874,6 +6972,8 @@ impl Parser {
             *ctp = if let Some(m) = user_member {
                 let form = Self::arith_form(operator).unwrap_or_default();
                 self.arith_through_operator(code, form, m, second_code, second_type, ctp.clone())
+            } else if operator == "<=>" {
+                self.three_way_compare(code, second_code, second_type, ctp.clone())
             } else {
                 self.call_op(
                     code,

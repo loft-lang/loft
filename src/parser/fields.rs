@@ -737,11 +737,27 @@ impl Parser {
                 // generic-specific error for field access on T.
                 if let Some(tv_name) = self.generic_type_name(&t) {
                     let tv_name = crate::data::Data::type_var_spelling(tv_name);
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "generic type {tv_name}: field access requires a concrete type",
-                    );
+                    let holder_nr = match &t {
+                        Type::Reference(d, _) => *d,
+                        _ => u32::MAX,
+                    };
+                    if crate::data::Data::is_operator_form_name(&field)
+                        && self.has_bound_for_method(
+                            &crate::data::Data::op_key(&field),
+                            holder_nr,
+                            None,
+                        )
+                    {
+                        // `@FR-Op-Name` — the bound's member is an operator, reached by its form.
+                        let msg = self.operator_by_name_message(&field, None);
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "generic type {tv_name}: field access requires a concrete type",
+                        );
+                    }
                 } else {
                     // INC#8 / QUALITY-history.md 6c: if a free function `n_<field>` exists
                     // whose first parameter is compatible with the receiver
@@ -763,7 +779,23 @@ impl Parser {
                     // `for` / `map` / `filter` were fixed there, a METHOD CALL was not.  One
                     // home answers all of them.
                     let recv = t.clone();
-                    if self.nullable_collection_refusal(
+                    if let Some((msg, op)) = self.operator_called_by_name(&field, &recv) {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                        // Typed as the form would type it — the overload its arguments select —
+                        // so the refusal is the one thing said about the call.
+                        if self.lexer.has_token("(") {
+                            return self.parse_method_selecting(
+                                code,
+                                op,
+                                t.clone(),
+                                &super::control::MethodSelect::ByName {
+                                    name: crate::data::Data::op_key(&field),
+                                    dispatch: t.clone(),
+                                    fallback: op,
+                                },
+                            );
+                        }
+                    } else if self.nullable_collection_refusal(
                         &recv,
                         &format!("call `.{field}` on"),
                         "has that method",

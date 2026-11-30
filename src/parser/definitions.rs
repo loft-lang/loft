@@ -2702,8 +2702,11 @@ impl Parser {
         visible: &[&crate::data::Argument],
         result: &Type,
     ) {
+        // `@FR-Op-Shape` — `next` answers the item and null when the walk is done, so its
+        // answer is nullable: a non-null one (`-> boolean`, a cursor's advance) never ends a
+        // `for`, which is a plain `fn next` called by name, not the form.
         let ok = if fn_name == "next" {
-            visible.len() == 1 && !matches!(result.base(), Type::Void)
+            visible.len() == 1 && result.is_optional()
         } else {
             matches!(result.base(), Type::Text(_))
                 && (visible.len() == 1
@@ -2711,7 +2714,8 @@ impl Parser {
         };
         if !ok {
             let want = if fn_name == "next" {
-                "`operator next(self: T) -> E?`, answering null when the walk is done"
+                "`operator next(self: T) -> E?`, answering null when the walk is done — a \
+                 cursor that advances and answers whether it did is a plain `fn next`"
             } else {
                 "`operator to_text(self: T) -> text`, or `operator to_text(self: T, spec: text) \
                  -> text` for `\"{x:spec}\"`"
@@ -2747,18 +2751,7 @@ impl Parser {
             || Self::OPERATOR_FORMS_NOT_BUILT
                 .iter()
                 .any(|(n, _)| *n == fn_name)
-            || !(matches!(
-                fn_name,
-                "compare"
-                    | "plus"
-                    | "minus"
-                    | "times"
-                    | "divided_by"
-                    | "remainder"
-                    | "negate"
-                    | "next"
-                    | "to_text"
-            ) || fn_name.starts_with("to_"))
+            || !crate::data::Data::is_operator_form_name(fn_name)
     }
 
     /// `@FR-Op-Def`'s name half: a form of the table not built yet is refused by name, saying
@@ -2786,19 +2779,7 @@ impl Parser {
             );
             return true;
         }
-        if !matches!(
-            fn_name,
-            "compare"
-                | "plus"
-                | "minus"
-                | "times"
-                | "divided_by"
-                | "remainder"
-                | "negate"
-                | "next"
-                | "to_text"
-        ) && !fn_name.starts_with("to_")
-        {
+        if !crate::data::Data::is_operator_form_name(fn_name) {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -3106,8 +3087,16 @@ impl Parser {
             } else {
                 (fn_name, None)
             };
+        // `@FR-Op-Name` (@PLN236 C9) — an operator definition is keyed by its form behind a `#`
+        // (`Data::op_key`), so it is reached only through the form and its name stays free.
+        let (fn_name, written_name) = if is_operator && written_name.is_none() {
+            (crate::data::Data::op_key(&fn_name), Some(fn_name))
+        } else {
+            (fn_name, written_name)
+        };
+        let as_written = written_name.clone().unwrap_or_else(|| fn_name.clone());
         // Marked or not: an unmarked `fn to_<t>` is what `as` names in its refusal (`@FR-Op-Mark`).
-        if !self.default && fn_name.starts_with("to_") && fn_name != "to_text" {
+        if !self.default && as_written.starts_with("to_") && as_written != "to_text" {
             self.data.user_operator_conversions = true;
         }
         crate::timeout::checkpoint_parse_fn(
@@ -7693,7 +7682,9 @@ impl Parser {
                     self.lexer.cont();
                     continue;
                 }
-                let Some(name) = self.lexer.has_identifier() else {
+                let Some(name) = self.lexer.has_identifier().map(|n| {
+                    if member_is_operator { crate::data::Data::op_key(&n) } else { n }
+                }) else {
                     if !self.first_pass {
                         diagnostic!(
                             self.lexer,
@@ -8328,7 +8319,7 @@ impl Parser {
     /// The symbolic member an `operator` interface member stands for, and whether that member
     /// answers `boolean` (the order and equality forms) rather than the form's own result.
     fn symbolic_member(form: &str, arity: usize) -> Option<(&'static str, bool)> {
-        match (form, arity) {
+        match (form.trim_start_matches('#'), arity) {
             ("compare", 2) => Some(("OpLt", true)),
             ("plus", 2) => Some(("OpAdd", false)),
             ("minus", 2) => Some(("OpMin", false)),

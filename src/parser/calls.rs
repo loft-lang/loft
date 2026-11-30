@@ -645,7 +645,13 @@ impl Parser {
                     // A lambda on the right-hand side of the name's own FIRST binding: the
                     // variable holds nothing when the lambda captures, so there is no function
                     // value to call yet (`first_bind_targets`).
-                    if self.first_bind_targets.iter().any(|t| t == name) {
+                    let by_name = types
+                        .first()
+                        .and_then(|recv| self.operator_called_by_name(name, recv));
+                    if let Some((msg, _)) = by_name {
+                        // `@FR-Op-Name` — `plus(a, b)` names an operator, reached by its form.
+                        diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                    } else if self.first_bind_targets.iter().any(|t| t == name) {
                         diagnostic_at!(
                             self.lexer,
                             name_pos,

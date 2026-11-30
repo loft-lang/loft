@@ -5054,10 +5054,11 @@ impl Definition {
             name = parts.rest;
         }
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
-            return parts.rest;
+            return Data::form_of_key(parts.rest);
         }
-        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`.
-        name.strip_prefix("n_").unwrap_or(name)
+        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`; an
+        // operator's key as its form (`@FR-Op-Name`).
+        Data::form_of_key(name.strip_prefix("n_").unwrap_or(name))
     }
 
     /// Source-file id this definition was parsed from.
@@ -8134,6 +8135,9 @@ impl Data {
         params: &[Type],
         result: Option<&Type>,
     ) -> Option<u32> {
+        let is_compare = form == "compare";
+        let op = Self::op_key(form);
+        let form = op.as_str();
         let first = params.first()?;
         let shape = first.base();
         if !matches!(shape, Type::Reference(_, _) | Type::Enum(_, _, _)) {
@@ -8173,7 +8177,7 @@ impl Data {
             self.def(d).operator_form
                 && self.def(d).def_type != DefType::Generic
                 && self.params_fit(d, params)
-                && if form == "compare" {
+                && if is_compare {
                     matches!(self.def(d).returned().base(), Type::Enum(e, false, _) if *e == ordering)
                 } else {
                     // By the type alone: a method handing back `self` carries a dep on it.
@@ -8244,6 +8248,39 @@ impl Data {
     /// The `operator` form a bound's operator member names: `OpLt` → `compare`, `OpAdd` →
     /// `plus`, a two-operand `OpMin` → `minus`, `OpMul` → `times`, `OpDiv` → `divided_by`,
     /// `OpRem` → `remainder`, a one-operand `OpMin` → `negate`.
+    /// `@FR-Op-Name`, @C176 — the key an `operator` definition is registered and looked up
+    /// under: its form behind a `#`, a name no written call can spell, so the definition is
+    /// reached only through the form it backs and the bare name stays free for a program's own
+    /// functions.  A name that is no form, and a key already made, pass through unchanged.
+    #[must_use]
+    pub fn op_key(form: &str) -> String {
+        if form.starts_with('#') || !Self::is_operator_form_name(form) {
+            form.to_string()
+        } else {
+            format!("#{form}")
+        }
+    }
+
+    /// `op_key("to_text")`, spelled once for the sites that match a bound stub's name per call
+    /// and must not allocate.
+    pub const TO_TEXT_KEY: &'static str = "#to_text";
+
+    /// The form a key names, as the author wrote it — what every diagnostic shows.
+    #[must_use]
+    pub fn form_of_key(key: &str) -> &str {
+        key.trim_start_matches('#')
+    }
+
+    /// Whether `name` is the name of an operator form (`@FR-Op-Back`): the table's names and
+    /// every conversion `to_<t>`.
+    #[must_use]
+    pub fn is_operator_form_name(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate" | "next"
+        ) || name.starts_with("to_")
+    }
+
     #[must_use]
     pub fn operator_form_of_member(member: &str, arity: usize) -> Option<&'static str> {
         match (member, arity) {
@@ -9706,7 +9743,8 @@ impl Data {
     /// only for the method's own first-parameter type, so "reserved whatever the parameters"
     /// would be false for it.
     fn redefinition_text(&self, lexer: &Lexer, winner: u32, fn_name: &str) -> String {
-        let name = fn_name.strip_prefix("n_").unwrap_or(fn_name);
+        // An operator's key reads as its form (`@FR-Op-Name`).
+        let name = Self::form_of_key(fn_name.strip_prefix("n_").unwrap_or(fn_name));
         let at = &self.def(winner).position;
         // …and an operator function the stdlib keeps under its own `Op…` name (`OpNot`).
         if (self.def(winner).name.starts_with("n_") || self.def(winner).is_operator())
@@ -10991,7 +11029,19 @@ impl Data {
                     Type::Routine(nr) => *nr,
                     _ => u32::MAX,
                 };
-                if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
+                if existing_rt != u32::MAX
+                    && self.def(existing_rt).source == STD_SOURCE
+                    && fn_name.starts_with('#')
+                {
+                    // `@FR-Op-Name` — an operator is reached by its form, which can back only
+                    // one definition per type; named as written, never by its key.
+                    let form = Self::form_of_key(fn_name);
+                    diagnostic!(
+                        lexer,
+                        Level::Error,
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                    );
+                } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(
                         lexer,
                         Level::Error,
@@ -11001,7 +11051,8 @@ impl Data {
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "cannot redefine method `{fn_name}` on `{tname}` (already defined at {})",
+                        "cannot redefine method `{}` on `{tname}` (already defined at {})",
+                        Self::form_of_key(fn_name),
                         self.def(existing_rt).position
                     );
                 } else {
@@ -11414,6 +11465,13 @@ impl Data {
     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
     #[must_use]
     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
+        self.find_plain_method(source, &Self::op_key(fn_name), tp)
+    }
+
+    /// A method of `tp`'s type under exactly `fn_name` — for an operator form the PLAIN method
+    /// a program wrote, which `(Op-Mark)`'s hint names; `find_op_method` asks for the operator.
+    #[must_use]
+    pub fn find_plain_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
         let type_nr = self.referent_def_nr(tp);
         if type_nr == u32::MAX {
             return u32::MAX;
