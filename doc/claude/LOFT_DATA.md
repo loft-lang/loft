@@ -36,7 +36,9 @@ was at index 1, and the element converts as any element store does (`2` into a
 `vector<float>` is `2.0`; `300` into a `vector<u8>` is refused).  `sort` takes any element
 with a `<` (`Ordered`): a struct defining `op <` sorts by it, stably, and a null sorts first.
 `reduce` folds into any accumulator — a number, a `text`, a struct, a vector — and takes any
-function value, a fn-ref variable or a capturing lambda included.
+function value, a fn-ref variable or a capturing lambda included.  `map`, `filter` and `reduce`
+also accept any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`) or `iterator<T>`
+generator, returning a `vector` (or accumulator `U`).
 
 **Slices are iterators, and a vector wherever a vector is expected.**  `v[lo..hi]`
 can be used in `for x in v[lo..hi] { … }` and wherever an iterator is accepted
@@ -386,12 +388,14 @@ and the record-ownership rules: [DATABASE.md § Clearing one member of a linked 
 
 ## Structs and record initialization
 
-Named form (recommended; type is explicit):
+Named form (recommended; type is explicit, and `Point { x, y: 2.0 }` is field-init shorthand for
+`Point { x: x, y: 2.0 }` whenever a local or parameter `x` is in scope — `@FR-E-Record`):
 ```
 point = Point { x: 1.0, y: 2.0 }
+point2 = Point { x, y: 2.0 }
 ```
 
-Anonymous form (type is inferred from context):
+Anonymous form (type is inferred from context; requires explicit `field: expr` pairs):
 ```
 point = { x: 1.0, y: 2.0 }
 ```

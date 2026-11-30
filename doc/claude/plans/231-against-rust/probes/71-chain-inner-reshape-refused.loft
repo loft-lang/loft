@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2708)
+// @PLN231 probe — REFUSED as expected (@GH2708 fixed in W0a)
 // Probe 71 — B-Ref-Reshape across a 2-hop `-> &T` chain when the INNER vector grows via `g.row_mut(0).cells += [...]`.
 struct Row { cells: vector<integer> }
 struct Grid { rows: vector<Row> }

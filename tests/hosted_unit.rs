@@ -686,3 +686,57 @@ fn the_lock_byte_names_the_same_kinds_in_the_interpreter_and_the_c() {
     assert_eq!(define("LOFT_RO_CONST"), loft::store::Store::RO_CONST);
     assert_eq!(define("LOFT_RO_FOREIGN"), loft::store::Store::RO_FOREIGN);
 }
+
+/// `@PLN231 W8b` (`@FR-G-Iface` × `@F128`) — a `use`d package declaring `pub interface`
+/// superbounds, associated types, default `fn` templates, and `pub` generic functions builds its
+/// hosted C unit cleanly (`3 of 3` concrete functions carried) without mistaking interface member
+/// stubs, bound-holder stubs, or caller-minted monomorphs for missing native exports, and verifies
+/// byte-for-byte under `LOFT_REQUIRE_NATIVE=1 LOFT_HOSTED_VERIFY=1`.
+#[test]
+fn a_library_declaring_interfaces_and_generics_builds_and_verifies_its_hosted_unit() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let lib = std::env::temp_dir().join(format!("loft-hosted-iface-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&lib);
+    let pkg = lib.join("w67lib");
+    fa::create_dir_all(pkg.join("src")).expect("package dir");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let probes = root.join("doc/claude/plans/231-against-rust/probes");
+    fa::write(
+        pkg.join("loft.toml"),
+        fa::read_to_string(probes.join("lib92/w67lib/loft.toml")).expect("read manifest"),
+    )
+    .expect("write manifest");
+    fa::write(
+        pkg.join("src/w67lib.loft"),
+        fa::read_to_string(probes.join("lib92/w67lib/src/w67lib.loft")).expect("read library"),
+    )
+    .expect("write library");
+    let mut cmd = harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.arg("--interpret")
+        .arg("--lib")
+        .arg(&lib)
+        .arg(probes.join("92-lib-crossing.loft"))
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_REQUIRE_NATIVE", "1")
+        .env("LOFT_STRICT_STORES", "1")
+        .env("LOFT_POISON_CLAIM", "1")
+        .env("LOFT_HOSTED_VERIFY", "1");
+    let out = cmd.output().expect("run loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let _ = fa::remove_dir_all(&lib);
+    assert!(
+        out.status.success(),
+        "hosted interface+generic library must build and verify: {err}"
+    );
+    assert!(
+        err.contains("the unit carries 3 of 3 function(s)"),
+        "expected 3 concrete functions carried: {err}"
+    );
+    assert!(
+        err.contains("compiled and interpreted alike"),
+        "expected hosted verify agreement: {err}"
+    );
+}

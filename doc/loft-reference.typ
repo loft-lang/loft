@@ -1746,7 +1746,7 @@ fn add(a:  & integer, b: integer, c: integer = 0) {
 
 === Early Return
 
-Use 'return value;' to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting.
+Use 'return value;' to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting. Every path through a non-empty '-\> T' function must produce a 'T'. An empty braced stub ('fn blank() -\> integer { }') returns 'T''s default value for quick prototyping and emits 'warning\[empty-body-return\]' so an unfinished stub is never silent.
 
 ```rust
 fn classify(n: integer) -> text {
@@ -2201,11 +2201,13 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   assert(product == 120, "reduce product: {product}");
 ```
 
-You can chain these calls: filter first, then map, then reduce.
+You can chain these calls: filter first, then map, then reduce. Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any accumulator type (such as 'text'), and all three also accept keyed collections ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator\<T\>' generators.
 
 ```rust
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
   assert(result == 18, "filter+map+reduce: {result}");
+  joined = nums.filter(is_even_n).reduce("", |acc, x| { "{acc}{x};" });
+  assert(joined == "2;4;", "method chain + text accumulator: {joined}");
 }
 ```
 
@@ -2387,10 +2389,12 @@ fn touch8(w8: vector<integer>) {
 fn main() {
 ```
 
-Constructing a struct: name the fields you want to set. Fields you leave out default to zero (or null for nullable fields).
+Constructing a struct: name the fields you want to set. When a variable already has the field's name, write 'Product { name, price, stock: 50 }' as shorthand for 'name: name, price: price'. Fields you leave out default to zero (or null for nullable fields).
 
 ```rust
-  apple = Product {name: "Apple", price: 120, stock: 50 };
+  name = "Apple";
+  price = 120;
+  apple = Product {name, price, stock: 50 };
   assert(apple.price == 120, "price field: {apple.price}");
   assert(apple.name == "Apple", "name field: {apple.name}");
 ```
@@ -2589,7 +2593,8 @@ Writing null removes a subtree.
 'Product { price: 90, ..apple }' is a copy of 'apple' with 'price' written — exactly 'sale = apple; sale.price = 90;' in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and '..base' is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or '..(s as Circle)' inside 'if s is Circle'.
 
 ```rust
-  sale = Product { price: 90, ..apple };
+  price = 90;
+  sale = Product { price, ..apple };
   assert(sale.price == 90 && sale.name == "Apple" && sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
 ```
@@ -5658,7 +5663,8 @@ Subtractable operator minus(self: T, other: T) -> T           (binary `-`)
 Numeric      operator times(self: T, other: T) -> T           (`*`)
              operator negate(self: T) -> T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -> integer
-Printable    operator to_text(self: T) -> text
+Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+             `operator to_text(self: T) -> text` overrides default `"{x}"`
 Walkable     fn children(self: T) -> vector<T>
 ```
 
@@ -5716,18 +5722,35 @@ interface Summarizable {
   fn title(self: Self) -> text
   fn summary(self: Self) -> text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -> text { self.body }
+fn tag(self: Note) -> integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn check_tag<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}"
+}
+fn json_line<T: Printable>(x: T) -> text { "{x:j}" }
+fn field_names<T>(x: T) -> text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside <T>");
 }
 ```
 
@@ -7299,7 +7322,7 @@ Calling the inner function directly does the same thing, and calling it twice is
 
 Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in `doc/features/` in the repository, where `\@F2` is `F2.md`.
 
-The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
+The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
 
 The catalogue is generated from the `loft-lang/features` issue tracker, which is the single source of truth: every entry is an issue, and `make features-check` regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.
 
@@ -7397,6 +7420,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F126\*\* — A store's failure arm — `place = value else { … }` runs when the write did not land
 - \*\*\@F127\*\* — Store upgrade — a changed struct converts its stored data, or says why it cannot
 - \*\*\@F128\*\* — Compiled libraries — a `use`d library runs as compiled C under the interpreter
+- \*\*\@F129\*\* — `x!` — a value that must be there, or a halt that names it
 
 === Tooling and infrastructure
 

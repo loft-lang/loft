@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8b Probe 92 — Cross-library (`use`) boundary for W6a–W6c and W7a–W7d.
+// Hand-computed expectations:
+// - make_vec2(3, 7) + qualified w67lib::Vec2 { x, ..v0 } -> (3,7) and (9,7)
+// - BoxStore implements w67lib::StoreSub (transitively w67lib::StoreBase):
+//   lib_check_sub(bs, 42) -> "sub:true", slot_mut write -> 99
+// - lib_dump_json(v1) -> `{"x":9,"y":7}`, lib_sum_int_fields(v1) -> 16
+// - Packet `is` / `is not` on imported variants (bare and qualified):
+//   Ping{10,"ab"} -> 12, Pong{20,"xyz"} -> 23, Drop{"bad"} -> -1
+
+use w67lib;
+
+struct BoxStore {
+  val: integer,
+}
+
+fn slot_ref(self: const BoxStore) -> const &integer {
+  self.val
+}
+
+fn slot_mut(self: &BoxStore) -> &integer {
+  self.val
+}
+
+fn matches_slot(self: const BoxStore, probe: integer) -> boolean {
+  self.val == probe
+}
+
+fn test_library_crossing() {
+  v0 = w67lib::make_vec2(3, 7);
+  x = 9;
+  v1 = w67lib::Vec2 { x, ..v0 };
+  assert(v0.x == 3 && v0.y == 7, "v0 intact: {v0}");
+  assert(v1.x == 9 && v1.y == 7, "v1 updated: {v1}");
+  assert(w67lib::lib_dump_json(v1) == `{{"x":9,"y":7}}`, "json: {w67lib::lib_dump_json(v1)}");
+  assert(w67lib::lib_sum_int_fields(v1) == 16, "sum fields: {w67lib::lib_sum_int_fields(v1)}");
+
+  bs = BoxStore { val: 42 };
+  assert(w67lib::lib_check_sub(bs, 42) == "sub:true", "sub true");
+  assert(w67lib::lib_check_sub(bs, 0) == "sub:false", "sub false");
+  bs.slot_mut() = 99;
+  assert(bs.slot_ref() == 99, "slot_mut updated: {bs.val}");
+
+  seq = 10;
+  tag = "ab";
+  p1 = w67lib::Ping { seq, tag };
+  p2 = w67lib::Pong { seq: 20, tag: "xyz" };
+  p3 = w67lib::Drop { reason: "bad" };
+  assert(w67lib::lib_packet_seq(p1) == 12, "p1: {w67lib::lib_packet_seq(p1)}");
+  assert(w67lib::lib_packet_seq(p2) == 23, "p2: {w67lib::lib_packet_seq(p2)}");
+  assert(w67lib::lib_packet_seq(p3) == -1, "p3: {w67lib::lib_packet_seq(p3)}");
+
+  // Qualified variant names in `is` and `is not` alternations
+  assert(p1 is w67lib::Ping | w67lib::Pong, "qualified is alt");
+  assert(p3 is not w67lib::Ping | w67lib::Pong, "qualified is not alt");
+  {
+    if p2 is not w67lib::Ping { seq, tag } | w67lib::Pong { seq, tag } {
+      panic("expected Ping or Pong");
+    }
+    assert(seq == 20 && tag == "xyz", "qualified is not capture: {seq} {tag}");
+  }
+  assert(
+    w67lib::lib_roundtrip(2, 5, p1) == `17:12:{{"x":12,"y":5}}`,
+    "lib_roundtrip: {w67lib::lib_roundtrip(2, 5, p1)}"
+  );
+}
+
+fn main() {
+  test_library_crossing();
+}

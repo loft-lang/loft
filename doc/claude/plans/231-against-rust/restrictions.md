@@ -49,27 +49,23 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   function binding its result with the return's dependency mapped onto the argument, exactly
   as `l = &st.enemies[0]` binds; and the callee refusing a `-> &T` whose returned place depends
   on no parameter (a local, a fresh value).
-- **Still open — the design questions the lift has to answer before it is built:**
-  1. An argument that is a temporary (`first(mk())`): the place dies at the end of the
-     statement.  Refuse the call, or materialise the value as a copy (what happens today)?
-  2. A `const` argument: a link into it would allow a write the `const` forbids.  Refuse, or
-     hand back a read-only view?
-  3. A callee that returns a link it received (`fn pick(a: &T, b: &T) -> &T`): the dependency
-     is on BOTH parameters, so the caller's reshape check must hold both arguments.
-  4. The rule text: `(F-Ret)` says "an addressable input" — the lift above is that rule, so the
-     rule needs no change; LOFT_DECLARATIONS.md's "no `&T` return type" does.
+- **Design questions resolved in the shipped lift (`@PLN232`):**
+  1. An argument that is a temporary (`first(mk())`): refused at compile time (`B-RefType-Return` requires an addressable argument place).
+  2. A `const` argument: `-> const &T` admits read-only borrows, while mutable `-> &T` refuses `const` arguments.
+  3. A callee that could return a link from two different parameters (`fn pick(a: &T, b: &T) -> &T`): refused — every exit must root in the same single parameter.
+  4. The rule text: `(F-Ret)` names `(B-RefType-Return)` in `formal/binding.md` (`D-call-32` closed), and `LOFT_DECLARATIONS.md`, `VS_RUST.md`, and `00-vs-rust.html` § 3 document `-> &T`.
 - **Verdict.** Liftable, narrowly, and the formal rule already describes it.  **Shipped** via
   `@PLN232` / [loft#2659](https://github.com/loft-lang/loft/issues/2659) (`@FR-B-RefType-Return`
   in `formal/binding.md`, closing **D-call-32** in `formal/calls.md`); `VS_RUST.md` and
-  `00-vs-rust.html` § 3 updates are tracked under W1a/W1b.
+  `00-vs-rust.html` § 3 updated in `W1a`/`W1b` (`9b4bfd893`).
 - **Post-ship crossing pass (probes 61–71).** Crossing `-> &T` with `00-vs-rust` idioms
   verified 2-hop/3-hop struct/scalar/text chains (probe 61), multi-hop generic `-> &T` /
   `-> const &T` (probe 67), and `match`-arm struct-enum place returns (probe 69), and surfaced
-  five grouped compiler defects (`#2708`–`#2711` fixed; `#2707` in progress):
+  five grouped compiler defects (**all five fixed and guarded** in `loft-suite/rules/binding/B-RefType-Return/`):
   - [`@GH2707`](https://github.com/loft-lang/loft/issues/2707) (probe 62): `-> &vector<T>` and
-    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write (in progress).
+    `-> &keyed` whole-value `=` / `+=` double, append without clearing, or drop the write (fixed in `W0a`).
   - [`@GH2708`](https://github.com/loft-lang/loft/issues/2708) (probes 63, 71): `@FR-B-Ref-Reshape`
-    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at` (fixed).
+    drops `_plink` in `ViewWalk` and miscomputes 2-hop field offsets in `compose_param_at` (fixed in `W0a`).
   - [`@GH2709`](https://github.com/loft-lang/loft/issues/2709) (probes 64, 65): `&Tree? -> &Tree?`
     slot walkers lose `SLOT_FIELD_BIT` on absent-child insert / `= null` unlink and overflow
     `use_analysis::projection_walk` on recursion (fixed in `1940edeb2`).
@@ -113,11 +109,11 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   Nine of the thirteen issues are re-measured here, and every one holds.  The other four multi-file
   issues already carry active CI guards in the tree (`876-declared-field-default-in-cast.loft`,
   `935-stack-store-growth.loft`, `962-const-initialised-from-a-later-name.loft`, and
-  `tests/loop_binding_view.rs` for #969).  `origin/tuxedo-pr2700-next` (`6982f6c6f`..`aeee2ee8a`)
-  wired `doc/claude/CONSUMER_REVIEW.md`, `scripts/consumer_review.py`, and `A-consumer-review`
-  across all 18 targets (`bench`, `lib`, 8 `loft-libs-*`, 8 consumers) and launched the `2026-12`
-  library/consumer upgrade PR waves; mechanical `--done` enforcement, scanner fixes, and
-  `consumer-main-health.yml` promotion for the newly migrated consumers are tracked in W4a–W4c.
+  `tests/loop_binding_view.rs` for #969).  `W4a`–`W4c` **shipped**: `doc/claude/CONSUMER_REVIEW.md`,
+  `scripts/consumer_review.py` (with mechanical `--done` open-findings and scanner gates), 33
+  re-signed library releases in `loft-lang/registry`, and all 8 owned consumer `2026-12` PRs merged
+  and promoted to blocking in `consumer-main-health.yml` (`Moros-Economy-Development#16` is open
+  awaiting external maintainer merge).
 
 ### R1 — aliasing and data races
 
@@ -133,12 +129,12 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
   the call site shows that.  Reshaping a container under a live `&` is a compile error (@C86).
 - **Measured.** Two parameters of one call can name the same struct: `both(a, a)` writes
   `p.x = 10` and reads `q.x` as 10, on both backends (probe 16).  That is the one place where
-  loft has aliasing that Rust would refuse, and no formal rule in `formal/binding.md` states
-  what it answers.
-- **What we could do.** (a) Refuse a call that passes one place to two heap parameters, at
-  least one of them written; or (b) keep it and state the answer as a rule.  Either way the rule gets written.  There is also an upside to measure: where the
-  compiler knows a parameter is unaliased, the C backend could mark it `restrict`, a speed
-  lever for R7.  That is a hypothesis, not a promise.
+  loft has aliasing that Rust would refuse; `W2a` stated that answer explicitly in
+  `formal/calls.md` `(F-ParamHeap)` (`@FR-F-ParamHeap`) and guarded it in
+  `loft-suite/rules/calls/F-ParamHeap/two-heap-parameters-given-one-argument-share-its-store.loft`.
+- **Verdict.** Kept by rule (`@FR-F-ParamHeap`).  Where the compiler can prove two heap parameters
+  disjoint at a hot call site, marking C parameters `restrict` remains an unexercised cost
+  hypothesis for `R7`.
 
 ### R2 — moves
 
@@ -154,17 +150,14 @@ what was measured and whether it can be lifted.  Probe numbers refer to [probes/
 
 ### R3 — dynamic dispatch
 
-- **Cause.** An interface constrains a type; it is not a type (probe 05's refusal).  Generics
-  are monomorphised, so every call site knows the concrete type.  Default bodies and interface
-  inheritance are listed as out of scope "for now" in INTERFACES.md, not refused by a decision.
+- **Cause.** An interface constrains a type; it is not a type (probe 05's refusal, `@C175`).
+  Generics are monomorphised, so every call site knows the concrete type.
 - **Is it one?**  Partly.  A closed set of types dispatches through an enum's per-variant
-  functions.  An open set — a library user adding a type — can be built by hand as a struct of
-  non-capturing `fn` fields alongside data fields holding per-instance state (probe 09; a
+  functions (a library's enum is closed at its declaration, so open extension by downstream callers
+  uses the `fn`-field struct form).  An open set — a library user adding a type — is built as a
+  struct of non-capturing `fn` fields alongside data fields holding per-instance state (probe 09; a
   collection of structs carrying *capturing* closures violates `#318` / `@C116` and is refused).
-  What is missing is the convenience: the compiler building that dispatch table from an interface.
-- **Still to probe.** The enum route when a library's enum is extended by its user: can it be,
-  or is the open-set case only the `fn`-field form?
-- **What we could do.** Default `fn` method bodies **shipped** in
+- **Verdict.** Default `fn` method bodies **shipped** in
   [`@PLN235`](../235-interface-default-methods.md) ([loft-lang/plans#235](https://github.com/loft-lang/plans/issues/235),
   `@FR-G-Default`, fixing [`@GH2704`](https://github.com/loft-lang/loft/issues/2704); companion
   `&T`/`&Self` defects filed as

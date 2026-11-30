@@ -7564,6 +7564,9 @@ impl Parser {
                         self.data.set_parent(a_nr, d_nr);
                     }
                     if a_nr != u32::MAX {
+                        if self.first_pass && !bounds.is_empty() {
+                            self.assoc_bound_names.insert(a_nr, bounds.clone());
+                        }
                         // The declared bounds ride on the placeholder's own `bounds`, the
                         // same list a bounded generic carries, so `check_satisfaction` takes
                         // them without a second representation.

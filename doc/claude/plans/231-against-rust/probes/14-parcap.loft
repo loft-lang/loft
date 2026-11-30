@@ -1,5 +1,5 @@
-// @PLN231 probe — a par worker given a captured struct
-// Expect on both backends: refused: a captured reference
+// @PLN231 Stage-A probe — a par worker given a read-only struct context argument
+// Historical baseline: refused before @PLN234; now PASSES on both backends (@FR-C-Shared).
 struct C { m: integer }
 fn mul(x: integer, c: C) -> integer { x * c.m }
 fn main() {

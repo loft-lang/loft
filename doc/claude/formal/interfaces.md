@@ -36,7 +36,10 @@ generic header; a **bound** `T: I₁ + … + Iₖ` constrains it. `C ⊨ I` read
               Self` / `self: &Self`; Self = the implementing type, filled in per instance).  A
               `fn` member is either a bare signature or carries a default `{ body }` (G-Default);
               a default on I overrides an inherited default of the same signature on any Jₖ, and
-              `<T: I>` is strictly more specific than `<T: Jₖ>` in overload ranking (G-Select).  A
+              `<T: I>` is strictly more specific than `<T: Jₖ>` in overload ranking (G-Select).
+              Inherited members carry companion types (G-Companion), `-> &Self.R` place returns
+              (binding.md (B-RefType-Return)), and `par` / combinator callers (concurrency.md
+              (C-Shared), iteration.md (I-Filter), (I-Reduce)) identically to direct members.  A
               member requiring an operator is spelled as the signature-only `operator` definition
               that meets it (`<` ⟶ `operator compare(self: Self, other: Self) -> Ordering`,
               formal/operators.md (Op-Bound)); a `{ … }` body on an `operator` member is refused
@@ -81,7 +84,8 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
             plain `fn to_text`, an enum, a variant, a `vector`) and any type with
             `operator to_text(self: C, spec: text) -> text` satisfies `Printable`: one with no
             `operator to_text` of its own is formatted by (F-Render) in the monomorph (`"{x}"`,
-            `"{x:j}"`, `x.to_text()`, `x as text`), one with `operator to_text` by that.
+            `"{x:j}"`, `x.to_text()`, `x as text`), one with `operator to_text` by that, under
+            both default and 32-bit integer/float widths (types.md (W-Name)).
 ```
 
 **In words.** A type satisfies an interface when every required (bodyless) method exists for it with

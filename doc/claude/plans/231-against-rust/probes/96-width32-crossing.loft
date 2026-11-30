@@ -1,0 +1,101 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8b Probe 96 — `#width 32` (`integer` = `i32`, `float` = `single`) crossed with
+// W6a (`type_of`, `field_value`, `#fields`), W6b (`Printable` `:j`), W6c (`B.Item`),
+// W7a (shorthand on narrow fields), W7c (superbounds), and W7d (`is` / `is not` alternations).
+
+struct Compact {
+  b: u8,
+  n: integer,
+  wide: i64,
+  f: float,
+  tag: text,
+}
+
+enum Reading {
+  Temp { c: float, code: integer },
+  Press { c: float, code: integer },
+  Fault { msg: text },
+}
+
+interface Measurable {
+  type Code
+  fn code_of(self: const Self) -> Self.Code
+}
+
+interface Reportable: Measurable {
+  fn matches_code(self: const Self, want: Self.Code) -> boolean
+}
+
+fn code_of(self: const Compact) -> integer { self.n }
+fn matches_code(self: const Compact, want: integer) -> boolean { self.n == want }
+
+fn inspect_compact<T: Printable>(row: T) -> text {
+  ints = 0;
+  longs = 0l;
+  floats = 0.0;
+  for fld in row#fields {
+    if fld.value is FvInt { v } { ints += v; }
+    if fld.value is FvLong { v } { longs += v; }
+    if fld.value is FvSingle { v } { floats += v; }
+    if fld.value is FvFloat { v } { floats += v as float; }
+  }
+  ti = type_of(row);
+  "{ti.name}:{ints}:{longs}:{floats:.1}:{row:j}"
+}
+
+fn check_report<R: Reportable>(r: const R, c: R.Code) -> boolean {
+  r.matches_code(c)
+}
+
+fn reading_val(r: Reading) -> integer {
+  if r is not Temp { c, code } | Press { c, code } {
+    return -1;
+  }
+  (c as integer) + code
+}
+
+fn main() {
+  b: u8 = 7 as u8;
+  n = 100;
+  wide = 5000000000l;
+  f = 2.5;
+  tag = "ok";
+  c0 = Compact { b, n, wide, f, tag };
+  n2 = 200;
+  c1 = Compact { n: n2, ..c0 };
+
+  assert(check_report(c0, 100), "reportable 100");
+  assert(!check_report(c0, 200), "reportable !200");
+  assert(check_report(c1, 200), "reportable c1 200");
+
+  got = inspect_compact(c1);
+  assert_eq(got, `Compact:207:5000000000:2.5:{{"b":7,"n":200,"wide":5000000000,"f":2.5,"tag":"ok"}}`, "inspect_compact width32");
+
+  // field_value under #width 32 (`TypeKind` reports `IntegerKind` for all integer widths,
+  // and `07_reflect`'s `ValueInfo.i` holds the full 64-bit reading `5000000000l`)
+  ti = type_of(c1);
+  seen_u8 = -1l;
+  seen_i32 = -1l;
+  seen_wide = -1l;
+  for fi in ti.fields {
+    fv = field_value(c1, fi.position);
+    if fi.name == "b" { seen_u8 = fv.i; }
+    if fi.name == "n" { seen_i32 = fv.i; }
+    if fi.name == "wide" && fv.kind == IntegerKind { seen_wide = fv.i; }
+  }
+  assert_eq(seen_u8, 7l, "fv u8");
+  assert_eq(seen_i32, 200l, "fv i32");
+  assert_eq(seen_wide, 5000000000l, "fv i64");
+
+  c = 12.0;
+  code = 5;
+  r1 = Temp { c, code };
+  r2 = Press { c: 8.0, code: 3 };
+  r3 = Fault { msg: "err" };
+  assert_eq(reading_val(r1), 17, "temp");
+  assert_eq(reading_val(r2), 11, "press");
+  assert_eq(reading_val(r3), -1, "fault");
+}

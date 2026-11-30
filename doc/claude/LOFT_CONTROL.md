@@ -671,7 +671,8 @@ for item in shapes {
 ```
 
 **`is not`, multi-variant `|`, and early-exit guard narrowing (`@FR-E-Is`, `@FR-N-Guard`):**
-`is` accepts contextual `not` immediately after `is` (`s is not Circle`) and `|`-separated
+`is` accepts contextual `not` immediately after `is` (`s is not Circle`), `::`-qualified variant
+names (`Shape::Circle`, `pkg::Variant`), and `|`-separated
 variant alternations (`s is Dot | Pin`, `s is Ball { r } | Orb { r }` when every listed variant
 binds the same field set with compatible types).  When `if s is not V { field } { … }` has no
 `else` and its `then` arm diverges (`return`, `break`, `continue`, `panic` or `exit`), the captured

@@ -449,7 +449,7 @@
   a += b + c;
 }</code></pre>
 <h2 id="early-return">Early Return</h2>
-<p>Use <code>return value;</code> to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting.</p>
+<p>Use <code>return value;</code> to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting. Every path through a non-empty <code>-&gt; T</code> function must produce a <code>T</code>. An empty braced stub (<code>fn blank() -&gt; integer { }</code>) returns <code>T</code><code>s default value for quick prototyping and emits 'warning[empty-body-return]</code> so an unfinished stub is never silent.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">classify</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   <span class="kw">if</span> n &lt; <span class="nm">0</span> {
     <span class="kw">return</span> <span class="st">"negative"</span>;
@@ -667,9 +667,11 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">15</span>, <span class="st">"reduce sum: {total}"</span>);
   product = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(nums, <span class="nm">1</span>,  mul_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(product == <span class="nm">120</span>, <span class="st">"reduce product: {product}"</span>);</code></pre>
-<p>You can chain these calls: filter first, then map, then reduce.</p>
+<p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators.</p>
 <pre><code>  result = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="fn-call"><a href="stdlib-vector-aggregates.html">map</a></span>(<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(nums,  is_even_n),  triple), <span class="nm">0</span>,  sum_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="nm">18</span>, <span class="st">"filter+map+reduce: {result}"</span>);
+  joined = nums.<span class="fn-call"><a href="stdlib-vector-aggregates.html">filter</a></span>(is_even_n).<span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x};"</span> });
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(joined == <span class="st">"2;4;"</span>, <span class="st">"method chain + text accumulator: {joined}"</span>);
 }</code></pre>
 </section>
 <section class="print-section" id="08-struct">
@@ -762,8 +764,10 @@
   w8[<span class="nm">0</span>] = <span class="nm">99</span>;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
-<p>Constructing a struct: name the fields you want to set. Fields you leave out default to zero (or null for nullable fields).</p>
-<pre><code>  apple = <span class="en">Product</span> {name: <span class="st">"Apple"</span>, price: <span class="nm">120</span>, stock: <span class="nm">50</span> };
+<p>Constructing a struct: name the fields you want to set. When a variable already has the field's name, write <code>Product { name, price, stock: 50 }</code> as shorthand for <code>name: name, price: price</code>. Fields you leave out default to zero (or null for nullable fields).</p>
+<pre><code>  name = <span class="st">"Apple"</span>;
+  price = <span class="nm">120</span>;
+  apple = <span class="en">Product</span> {name, price, stock: <span class="nm">50</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"price field: {apple.price}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.name == <span class="st">"Apple"</span>, <span class="st">"name field: {apple.name}"</span>);</code></pre>
 <p>You can read and write individual fields after construction.</p>
@@ -865,7 +869,8 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{root}"</span> == <span class="st">"{{key:5,left:{{key:3,left:null,right:{{key:4,left:null,right:null}}}},right:null}}"</span>, <span class="st">"prints nested: {root}"</span>);</code></pre>
 <h2 id="a-record-with-some-fields-changed">A record with some fields changed</h2>
 <p><code>Product { price: 90, ..apple }</code> is a copy of <code>apple</code> with <code>price</code> written — exactly <code>sale = apple; sale.price = 90;</code> in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and <code>..base</code> is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or <code>..(s as Circle)</code> inside <code>if s is Circle</code>.</p>
-<pre><code>  sale = <span class="en">Product</span> { price: <span class="nm">90</span>, ..apple };
+<pre><code>  price = <span class="nm">90</span>;
+  sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"the base keeps its price: {apple.price}"</span>);</code></pre>
 <h2 id="comparing-structs">Comparing structs</h2>
@@ -2569,7 +2574,8 @@ Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    operator to_text(self: T) -&gt; text
+Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+             `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
 <p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>; every built-in ordered type has one, so <code>self.cents.compare(other.cents)</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
@@ -2614,18 +2620,35 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
   <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
 }
+interface <span class="en">Detailed</span>: <span class="en">Summarizable</span> {
+  <span class="kw">type</span> <span class="en">Tag</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>
+  <span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Tag</span>
+}
 <span class="kw">struct</span> <span class="en">Note</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="bi"><a href="stdlib-text.html">len</a></span>(self.body) }
 <span class="kw">struct</span> <span class="en">Headline</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
 <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"=== {self.body} ==="</span> }
 <span class="kw">fn</span> render_summary&lt;<span class="en">T</span>: <span class="en">Summarizable</span>&gt;(item: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { item.<span class="fn-call">summary</span>() }
+<span class="kw">fn</span> check_tag&lt;<span class="en">T</span>: <span class="en">Detailed</span>&gt;(item: <span class="en">T</span>, expected: <span class="en">T</span>.<span class="en">Tag</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  <span class="st">"{item.summary()}:{expected}"</span>
+}
+<span class="kw">fn</span> json_line&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{x:j}"</span> }
+<span class="kw">fn</span> field_names&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  out = <span class="st">"{type_of(x).name}:"</span>;
+  <span class="kw">for</span> f <span class="kw">in</span> x#fields { out += <span class="st">"{f.name},"</span>; }
+  out
+}
 <span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
   note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
   head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(note) == <span class="st">"[buy milk]"</span>, <span class="st">"inherited default"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(head) == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete override"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(note.<span class="fn-call">summary</span>() == <span class="st">"[buy milk]"</span> &amp;&amp; head.<span class="fn-call">summary</span>() == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete call"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">check_tag</span>(note, <span class="nm">8</span>) == <span class="st">"[buy milk]:8"</span>, <span class="st">"sub-interface + T.Tag parameter"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">json_line</span>(note) == <span class="st">"{{\"</span>body\<span class="st">":\"</span>buy milk\<span class="st">"}}"</span>, <span class="st">"structural + :j Printable"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">field_names</span>(note) == <span class="st">"Note:body,"</span>, <span class="st">"type_of + #fields inside &lt;T&gt;"</span>);
 }</code></pre>
 <h2 id="generic-structs">Generic structs</h2>
 <p>A struct may declare type variables: <code>struct Box&lt;T&gt; { v: T }</code>.  <code>Box&lt;integer&gt;</code> names an INSTANCE — an ordinary struct whose <code>v</code> is an <code>integer</code>, laid out as a hand-written <code>struct BoxInteger { v: integer }</code> would be.  A literal builds the instance its annotation names, or else the one its field values bind: <code>Box { v: 1 }</code> is a <code>Box&lt;integer&gt;</code>, as <code>identity(1)</code> makes T an integer.  A literal with nothing to bind a variable from (<code>Box {}</code>, <code>Box { v: [] }</code> for a <code>vector&lt;T&gt;</code> field) is refused, naming the variable; give the binding its type.</p>
@@ -3497,7 +3520,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <section class="print-section" id="33-features">
 <h1>Feature catalogue</h1>
 <p>Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in <code>doc/features/</code> in the repository, where <code>@F2</code> is <code>F2.md</code>.</p>
-<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
+<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
 <p>The catalogue is generated from the <code>loft-lang/features</code> issue tracker, which is the single source of truth: every entry is an issue, and <code>make features-check</code> regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.</p>
 <h2 id="language-features">Language features</h2>
 <ul>
@@ -3593,6 +3616,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 <li><strong>@F126</strong> — A store's failure arm — <code>place = value else { … }</code> runs when the write did not land</li>
 <li><strong>@F127</strong> — Store upgrade — a changed struct converts its stored data, or says why it cannot</li>
 <li><strong>@F128</strong> — Compiled libraries — a <code>use</code>d library runs as compiled C under the interpreter</li>
+<li><strong>@F129</strong> — <code>x!</code> — a value that must be there, or a halt that names it</li>
 </ul>
 <h2 id="tooling-and-infrastructure">Tooling and infrastructure</h2>
 <ul>

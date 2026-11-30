@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8b Probe 93 — `is` and `is not` alternations × recursive out-of-line enums (`@FR-B-OutOfLine`),
+// loop `continue`/`break` guards, `match` guards, enum-qualified variants (`Expr.Lit`), and variant casts.
+
+enum Expr {
+  Lit { v: integer, note: text },
+  Neg { inner: Expr, note: text },
+  Add { l: Expr, r: Expr, note: text },
+  Sub { l: Expr, r: Expr, note: text },
+}
+
+fn eval_bin(e: Expr) -> integer {
+  if e is not Add { l, r, note } | Sub { l, r, note } {
+    if e is Neg { inner } {
+      return -eval_bin(inner);
+    }
+    if e is not Lit { v } {
+      return 0;
+    }
+    return v;
+  }
+  lv = eval_bin(l);
+  rv = eval_bin(r);
+  assert(len(note) > 0, "shared field note live");
+  if e is Add { lv + rv } else { lv - rv }
+}
+
+fn sum_binary_notes(items: const vector<Expr>) -> integer {
+  acc = 0;
+  for it in items {
+    if it is not Add { l, r } | Sub { l, r } {
+      continue;
+    }
+    // `l` is declared ONLY on Add and Sub! Variant-set narrowing must keep `it.l` warning-free!
+    left_node = it.l;
+    acc += eval_bin(l) + eval_bin(r) + len(left_node.note);
+  }
+  acc
+}
+
+fn first_leaf_after_skip(items: const vector<Expr>) -> integer {
+  found = -999;
+  for it in items {
+    if it is not Expr::Lit { v, note } {
+      continue;
+    }
+    // Single-variant `is not` guard narrows `it` to `Lit`: `it as Lit` and `it.v` must be warning-free!
+    as_lit = it as Lit;
+    found = v + len(note) + as_lit.v + it.v;
+    break;
+  }
+  found
+}
+
+fn check_forward_subject() -> integer {
+  p = make_late_expr();
+  if p is not Expr::Add { l, r } | Expr::Sub { l, r } {
+    return -1;
+  }
+  eval_bin(l) + eval_bin(r)
+}
+
+fn classify_expr(e: Expr) -> text {
+  match e {
+    x: _ if x is Add | Sub => "binary:{x.note}",
+    x: _ if x is not Lit => "unary:{x.note}",
+    _ => "leaf:{e.note}",
+  }
+}
+
+fn main() {
+  a = Lit { v: 10, note: "ten" };
+  b = Lit { v: 3, note: "three" };
+  neg_b = Neg { inner: b, note: "neg" };
+  sum = Add { l: a, r: neg_b, note: "plus" };
+  diff = Sub { l: sum, r: Lit { v: 2, note: "two" }, note: "minus" };
+
+  // sum = 10 + (-3) = 7; diff = 7 - 2 = 5
+  assert_eq(eval_bin(sum), 7, "eval sum");
+  assert_eq(eval_bin(diff), 5, "eval diff");
+
+  xs = [neg_b, sum, a, diff];
+  // binary items:
+  // sum: eval(a)=10 + eval(neg_b)=-3 + len("ten")=3 => 10
+  // diff: eval(sum)=7 + eval(2)=2 + len("plus")=4 => 13
+  // total = 23
+  assert_eq(sum_binary_notes(xs), 23, "sum_binary_notes");
+
+  // first Lit in xs is `a` (v=10, len("ten")=3): 10 + 3 + 10 + 10 = 33
+  assert_eq(first_leaf_after_skip(xs), 33, "first_leaf_after_skip");
+
+  assert_eq(classify_expr(sum), "binary:plus", "classify binary");
+  assert_eq(classify_expr(neg_b), "unary:neg", "classify unary");
+  assert_eq(classify_expr(a), "leaf:ten", "classify leaf");
+  assert_eq(check_forward_subject(), 9, "forward unknown subject with Expr::Add");
+}
+
+fn make_late_expr() -> Expr {
+  v = 4;
+  note = "l";
+  l = Expr::Lit { v, note };
+  r = Expr::Lit { v: 5, note: "r" };
+  Expr::Add { l, r, note: "top" }
+}

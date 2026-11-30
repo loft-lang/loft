@@ -117,6 +117,8 @@ op-concat-tail	*	s=5
 op-float	*	s=3
 op-as	*	s=1
 op-is	*	s=1
+op-is-alt	*	s=1
+op-is-not	*	s=1
 op-and-left	*	s=1
 op-and-right-taken	*	s=1
 op-and-right-skipped	*	-
@@ -142,6 +144,8 @@ ct-yield	*	s=4
 ct-parallel	*	-
 cn-field	*	s=1
 cn-field-text	*	o=abc
+cn-field-shorthand	*	s=1
+cn-update-base	*	s=12
 cn-field-child	*	s=1
 cn-field-child-absent	*	s=-1
 cn-vector	*	s=3
