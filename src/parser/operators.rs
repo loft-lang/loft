@@ -6147,8 +6147,11 @@ impl Parser {
                             diagnostic!(
                                 self.lexer,
                                 Level::Error,
-                                "Unknown cast from {} to {tps}",
+                                "Unknown cast from {} to {}",
                                 &ctp.source_name(&self.data),
+                                // The parsed type, arguments included (`iterator<text>`), where
+                                // `tps` is only its first identifier.
+                                &tp.source_name(&self.data),
                             );
                         }
                     }

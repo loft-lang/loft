@@ -6069,6 +6069,14 @@ fn a_plain_plus_does_not_make_plus_work() {
         .error("`Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work:3:41");
 }
 
+/// A refused cast names its target with the type's arguments (`iterator<text>`), not only the
+/// first identifier of it.
+#[test]
+fn a_refused_cast_names_the_whole_target_type() {
+    code!("fn test() { v = [\"a\"]; it = v as iterator<text>; _ = it; }")
+        .error("Unknown cast from vector<text> to iterator<text> at a_refused_cast_names_the_whole_target_type:1:49");
+}
+
 /// An unknown loop attribute is named as written — the variable and the attribute — and the
 /// list offers only attributes that exist: it once named the variable as the attribute
 /// (`'#x'`) and offered a `#last` no loop has.
