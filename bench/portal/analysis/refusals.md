@@ -392,6 +392,12 @@ Every item is built.
   `arguments`' `R-CSplit`/`R-CTable`/`R-RefParam`, all in `t_4Args_classify`, whose C halved
   under the new borrows and is no longer split.  Blessed at `66774c916d`.
 - `lower::plan::plan_program` had no caller: removed, the retired rustc writer's plan.
+- `cbor/decode`'s ship lane slower than its checked lane: not reproduced, c 2.72× and cship
+  2.70× alone.  The portal's `loft-libs-core` checkout still has the bench as it was before
+  loft-libs-core#68 (merged); it moves with the next `checkout_libs.sh`, and the census rows of
+  its programs with it.
+- The no-default-features clippy leg (`make ship`) failed on 57 items only a feature reaches:
+  each now carries its users' `cfg`, and CI runs that clippy leg instead of `cargo check`.
 
 ## Regressions to inspect after the walk
 
@@ -400,7 +406,5 @@ and the command that re-reads it; an item leaves this list when it is explained 
 
 | item | seen | re-read with |
 |---|---|---|
-| `cargo clippy --no-default-features --all-targets -- -D warnings` fails on 57 dead-code items (`RUNIMG_*`, `RUNWORKER_*`, `LAYOUT_FP_SYMBOL`, `read_c_libraries`, …) on `main`; CI runs only `cargo check --no-default-features` (`ci.yml:717`), so the documented second clippy leg and CI disagree | local clippy at `acb92d7397` | the same command |
-| two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
-| `cbor/decode`'s C SHIP lane is slower than its checked lane: 2.72× against 2.30× (the ship lane drops checks, so it should never be slower) | `bench/stats.py --routine cbor/decode` on the bench of loft-libs-core#68 | the same, then `make c-profile ARGS="cbor --routine decode --lane cship"` against `--lane c` |
+| two attic cells fail on `main` too: `attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft` and `attic/scripts/the-lexer-decodes-an-escape-once.loft`, both backends — they `use parser;` / `use lexer;`, loft's own `lib/`, which the runner cannot see: it runs every cell from the suite's root (`cwd=ROOT`), where the seeding corpus ran from loft's; awaiting the owner's choice of mechanism, on this branch's builds and on the installed `main` | the suite with `--attic` against `12ab98c174` | `../loft-suite/loft-suite run --attic --loft <loft> <cell>` |
 | `find_problems.sh --changed` hit its 19-minute cap after the tests passed: 3.5 min of library rebuilds plus the test binaries, compiled beside other load | the run at `bf4cea297e` | `./scripts/find_problems.sh --changed` on a quiet box, timing summary |
