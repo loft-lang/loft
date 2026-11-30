@@ -99,8 +99,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                generic instance and a narrowed integer have no `to_` name.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
-               conversion.  `x as text` calls `to_text`, with an empty spec where the type
-               defines only the spec form.  A plain `fn to_<t>` is an ordinary method; an `as` it
+               conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or
+               the type's own `operator to_text` (Op-Fold) — and never null (an absent value
+               renders `null`); a text casts as itself.  A plain `fn to_<t>` is an ordinary method; an `as` it
                would have answered is refused naming it.
 
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met

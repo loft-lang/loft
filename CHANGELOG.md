@@ -178,6 +178,11 @@ replaces it everywhere, including when another default method on the interface c
 `self.summary()`.  Mutually recursive defaults with none of the cycle's methods implemented are
 reported at compile time.
 
+**`x as text` is `"{x}"`.**  Any value turns into its text with `as text` — a number, an enum,
+a record, a vector, a nullable (`null` when absent), a value inside a generic bounded by
+`Printable` — exactly as the format hole writes it, a type's own `operator to_text` included.
+`t = n as text` and `t = "{n}"` are the same program.
+
 ### Bug fixes
 
 **A type may be declared below a tuple that names it.**  `fn pair() -> (Pt, integer)` and

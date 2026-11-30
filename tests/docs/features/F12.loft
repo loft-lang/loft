@@ -8,10 +8,12 @@ struct Account {
 }
 
 fn main() {
-    a = Account { id: 7, balance: 250 };
+    id = 7;
+    a = Account { id, balance: 250 };         // shorthand: `id` means `id: id`
     println("{a.id} {a.name} {a.balance}");   // 7 unnamed 250
     a.balance = 300;                          // an ordinary field changes
     println("balance {a.balance}");           // balance 300
-    b = Account { balance: 400, ..a };        // a copy of `a` with one field changed
-    println("{b.id} {b.name} {b.balance} {a.balance}");   // 7 unnamed 400 300
+    name = "Ada";
+    b = Account { name, balance: 400, ..a };  // a copy of `a` with two fields changed
+    println("{b.id} {b.name} {b.balance} {a.balance}");   // 7 Ada 400 300
 }
