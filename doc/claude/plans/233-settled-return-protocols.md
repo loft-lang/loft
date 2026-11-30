@@ -178,6 +178,24 @@ move between "fresh" and "its own buffer" does change a caller: `proven_params` 
 `__ref_2` for `flags = candidate_params(b, d)` differently.  Its four remaining stale reads
 include two text returns.
 
+**Validating pass 2 beyond the return protocols.**  `scripts/pass3_check.py` forces pass 3 on
+every program (`LOFT_PASS2_REPEAT=always`) and compares, inside one process, each function's end
+state from the state trace (its return and every variable's type and dependencies, for the
+functions both passes lowered) and the diagnostics.  Positive control: 2660b with
+`LOFT_NO_UNSETTLED_COPY=1` names `probe`'s `recv`.  Over the corpus it finds what the protocol
+census cannot see: end states differ in 40 programs and diagnostics in 75, and no protocol
+differs.  The classes, each still to fix:
+
+| Class | Programs | What differs |
+|---|---|---|
+| A vector local the function later names through a link | most of the 40 | pass 2 backs `v = [..]` with its own `__vdb`; pass 3, knowing the later link (`is_amp_vector_local`), does not |
+| `function-complexity` advice | most of the 75 | raised on pass 3 only: the score reads something the passes build differently |
+| `Error[text-link-kind]` | 3 | raised on pass 3 only — a refusal pass 2 misses, the #2720 `cgen_decode_view` kind |
+| An interface not satisfied (`'Bare' … 'Sizable'`) | 1 | raised on pass 2, dropped on pass 3 |
+
+Pass 3 is itself not a perfect replay: a definition pass 2 creates is lowered once, and per-parser
+tables pass 2 fills stay filled.  So a difference is a lead to read, not yet a verdict.
+
 ## Documentation
 
 - `formal/ownership.md`: the rule (Q2); `OPEN:` and the D-own entry for loft#2660's class.

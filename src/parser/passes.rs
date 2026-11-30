@@ -27,6 +27,14 @@ fn pass2_may_repeat() -> bool {
     crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
 }
 
+/// `LOFT_PASS2_REPEAT=always` — pass 3 runs on every program, not only after a stale read, so
+/// pass 2 can be validated everywhere: with `LOFT_STATE_TRACE=1` the trace after
+/// `state pass3-begin` is pass 3's, and with `LOFT_RETURN_DRIFT=1` each diagnostic pass 3 adds
+/// or drops is a `return-drift\tdiag` line.  Anything that differs is a pass-2 defect.
+fn pass3_always() -> bool {
+    crate::env_once!(std::env::var("LOFT_PASS2_REPEAT").is_ok_and(|v| v == "always"))
+}
+
 impl Parser {
     /// # Panics
     /// With filesystem problems.
@@ -309,7 +317,13 @@ impl Parser {
         self.pass2_repeating = true;
         let mut repeats = 0;
         let mut settled = true;
-        while self.stale_return_read(&returns_read) {
+        // Pass 2's own diagnostics, to compare with pass 3's (`pass3_always`).
+        let pass2_diags: Vec<String> = if crate::keys::return_drift_enabled() {
+            self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec()
+        } else {
+            Vec::new()
+        };
+        while self.stale_return_read(&returns_read) || (repeats == 0 && pass3_always()) {
             if repeats == PASS2_REPEAT_BOUND {
                 settled = false;
                 // Not settled: a caller still reads a return the final parse changed.  The census
@@ -338,9 +352,28 @@ impl Parser {
             }
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            if self.state_trace_on() {
+                eprintln!("state pass3-begin");
+                // The `var` point prints what changed since this pass last printed a function;
+                // pass 3 is a reading of its own, as pass 2 was.
+                self.trace_vars.clear();
+            }
             self.reparse_main(filename, content, default);
         }
         if repeats > 0 && crate::keys::return_drift_enabled() {
+            // The diagnostics pass 3 raised that pass 2 did not (`+`) and the reverse (`-`).
+            let mut after: Vec<String> =
+                self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec();
+            for d in &pass2_diags {
+                if let Some(i) = after.iter().position(|a| a == d) {
+                    after.remove(i);
+                } else {
+                    eprintln!("return-drift\tdiag\t-\t{d}");
+                }
+            }
+            for d in after {
+                eprintln!("return-drift\tdiag\t+\t{d}");
+            }
             // What pass 3 changed of pass 2's protocols: each is a pass-2 defect's footprint.
             for d in 0..self.data.definitions().min(returns_read.len() as u32) {
                 let now = self.data.def(d).returned().depend();
