@@ -34,7 +34,8 @@ builtin, a refusal lifted — does not close until it has run one crossing pass 
 defect or deviation left open
 ([STABILITY_METHOD.md § The feature crossing pass](../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft)):
 the feature crossed with idioms from outside loft, its neighbouring features and rules, and
-every configuration a program runs in.  The Stage A composition matrix (`_TEMPLATE.md`) is
+every configuration a program runs in, and every claim the catalogue and the user docs make
+about it run as a probe and corrected where it does not hold.  The Stage A composition matrix (`_TEMPLATE.md`) is
 written before the build from the plan's own design.  The crossing pass is run after the
 build, from outside the design, and it finds what the matrix did not think to ask.  The plan
 records the pass in its Status block: the probe directory, what it found, the suite cells it

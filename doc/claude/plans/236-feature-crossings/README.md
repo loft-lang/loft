@@ -15,6 +15,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
+| Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
 | Rules and features — evaluated in every pass from P2 on | 🟡 seeded from P0 and P1: five rule candidates, two features to classify ([§ Candidates](#candidates)) |
 
 ## Goal
@@ -155,6 +156,40 @@ pass does not raise it again.
 The reverse is recorded too: a refusal or a rule that a pass shows nothing needs, or a bar row
 whose FAIL is stale.
 
+## Feature & docs check — every pass
+
+The catalogue and the user docs make claims about each feature, and nothing runs most of them:
+a catalogue issue's FIRST ```` ```loft ```` fence becomes a test (`tests/docs/features/`), and
+its limitations, its "works with …" and its "not yet" are prose.  @PLN231 found many of those
+claims contradicting what its passes had just measured.  So every pass, before it closes,
+reads every claim about its family and runs each one:
+
+1. **Collect the claims.**  The family's `@F` issues in
+   [`loft-lang/features`](https://github.com/loft-lang/features/issues) (title, body, every
+   example and every limitation); the `LOFT_*.md` page the feature lives on and `LOFT.md`'s
+   index line; `STDLIB.md`, `INTERFACES.md`, `CAVEATS.md` and `DIAGNOSTICS.md` where they name
+   it; the `loft-write` skill (its traps, its known bugs, its error table); `tests/docs/*.loft`
+   and `00-vs-rust.html` / `tests/comparisons/`; the bars' rows; the CHANGELOG entry that
+   introduced it.
+2. **Run each as a probe** in the pass's probe directory, both backends, with its expected
+   answer written first: an example must print what the text says, a limitation must still be
+   refused or wrong in the way the text says, a "works with X" must work with X.
+3. **Classify** each claim: *holds* · *stale* (a limitation the language has lifted, an
+   example that no longer compiles as written) · *wrong* (it never held, or holds only in one
+   order, on one backend, under one width) · *missing* (the pass measured behaviour no doc
+   states — a refusal, an interaction, an edge).
+4. **Fix the doc in the same pass**, as a defect is fixed.  A catalogue issue is edited on
+   GitHub, then `make features-fetch && make features-gen` regenerates its shadow — never edit
+   `index/features.json`, `doc/features/` or `tests/docs/features/` by hand (`make
+   features-check` fails on that).  A feature the pass shows has no catalogue issue gets one
+   (`kind:feature`, its runnable example FIRST).  A limitation that still holds is cited to
+   the cell that refuses it (P13's rule), so it fails the day it is lifted.
+5. **Record** the count per class in the pass's row (§ Passes), and the claims fixed in the
+   commit.  A doc a pass corrected is re-read by the next pass that touches the feature.
+
+A claim the pass cannot settle — two docs disagree and no rule decides — is a rule candidate
+(§ Rules and features), not a doc edit.
+
 ## Candidates
 
 Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` a feature candidate.
@@ -186,14 +221,15 @@ claim that is stale goes, and the feature it denied is recorded as shipped.
 
 One row per finished pass.  A pass is finished when nothing it found is left open.
 
-| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows | Rules written | Features recorded |
-|---|---|---|---|---|---|---|---|
+| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows | Claims checked: holds / stale / wrong / missing | Rules written | Features recorded |
+|---|---|---|---|---|---|---|---|---|
 
 ## Documentation
 
 - [ ] [STABILITY_METHOD.md](../../STABILITY_METHOD.md) § The feature crossing pass — corrected by P0's measurement if its premise does not hold.
 - [ ] [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) — one row per rule pair each pass exercised (in its history companion).
 - [ ] The user docs (`LOFT_*.md`, `STDLIB.md`, `CAVEATS.md`) — each limitation a pass finds lifted or stale is corrected; each remaining one cites its cell (P13).
+- [ ] The feature catalogue — every family's `@F` issues re-read and corrected by its pass (§ Feature & docs check), a missing one opened, the shadow regenerated (`make features-fetch && make features-gen`).
 - [ ] The `loft-write` skill — a known bug or workaround a pass fixes is struck.
 - [ ] CHANGELOG.md — the user-visible fixes, under Bug fixes.
 - [ ] `doc/claude/formal/` — every rule a pass writes or extends (§ Candidates), with its `OPEN:` line, and the composition sentences.
