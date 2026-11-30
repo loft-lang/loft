@@ -28,7 +28,7 @@ index fdec1ac87e..c67124f5a5 100644
          let mut init_code = list[1].clone();
          if !self.reduce_signature_fits(
              &mut init_code,
-@@ -18269,130 +18288,8 @@ impl Parser {
+@@ -18269,130 +18288,7 @@ impl Parser {
  
          let loop_body = vec![for_next, break_if_null, fold_step];
  
@@ -156,7 +156,6 @@ index fdec1ac87e..c67124f5a5 100644
 -        } else {
 -            vec![v_set(acc_var, init_code)]
 -        };
-+        let _ = (boxed_tuple, acc_store_tp);
 +        let mut ops = vec![v_set(acc_var, init_code)];
          if let Some(fv) = fn_ref_var {
              ops.push(v_set(fv, list[2].clone()));
