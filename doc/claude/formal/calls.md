@@ -492,12 +492,52 @@ its declaration is a forward-reference stub, not an item: it travels with any im
 in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one file,
 `a-module-names-its-importers-*.loft` across two.
 
+### Where an item is declared changes nothing a program can observe
+
+```
+  (F-Order) a program means the same whatever order its items are declared in.  A struct, an
+            enum and its variants, an interface, a constant and a function may be used above
+            the line that declares it — in a field type, a parameter or return type, a
+            literal, a pattern, an `is` test, a call, a method call, an operator, a bound, a
+            default, a `par` worker — and every value the program computes, every diagnostic
+            it gets and the order its release hooks run are those of the same program with
+            the item declared above its first use (@C168).
+            NOT part of it: the numbers the compiler gives definitions, variables and hidden
+            stores, which follow position (@C168's second half); the order INSIDE one item,
+            which other rules give a meaning — an enum's variants order its values (`Red <
+            Blue`), a struct's fields order its defaults, its layout and its rendering, a
+            match's arms are tried top to bottom — and `use` declarations, which come before
+            every other declaration (grammar.md).
+```
+
+**In words.** Moving a declaration is never a change to the program.  The compiler reads a
+file in two passes, and an item used above its declaration is known on the first pass only
+by name.  Every fact the second pass learns about it — its fields, its variants, its return
+type, whether a result is nullable, which store a result lives in — must reach the user exactly
+as it would have if the item had come first.  A difference in any value, diagnostic or release
+order is a defect of the site that decided early, never a reason to reorder the program.
+
+*Anchors:* DESIGN_DECISIONS @C168; the two-pass definition loop in `src/parser/mod.rs`; the
+frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`).  Guards:
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order;
+`D-call-33` is its open exception), and for a
+callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
+and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
+
 
 ---
 
 ## Deviations
 
-**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
+**OPEN: 1.**
+- **D-call-33** ([loft#2717](https://github.com/loft-lang/loft/issues/2717)) — a tuple
+  return or a `&(…)` parameter whose member type is declared below it in the file is refused,
+  against `(F-Order)`: the between-passes checks in `src/parser/passes.rs` ask the member
+  type whether the tuple carries heap storage before pass 2 has declared it.
+  `formal/tuples.md` `(T-Ref-El)` states the refusal and goes with the fix.  Resolvable: the
+  member's kind is known once pass 1 has read the whole file.
+
+The closed record is in [calls-history.md](calls-history.md).
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

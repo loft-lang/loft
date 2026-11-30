@@ -218,7 +218,8 @@ included ([calls.md](calls.md) `F-ParamTuple`), where a record parameter shares 
               vector, a keyed collection, a struct-enum.  What the record cannot spell or lay
               out as a field is a STATIC error naming the element type: a NULLABLE element, a
               fn-ref, a nested tuple.  A `&(…)` containing a type declared LATER in the file is
-              refused the way a tuple return is.  Never a runtime fault and never an ICE, and
+              refused the way a tuple return is: a deviation from calls.md `(F-Order)`,
+              `D-call-33` (loft#2717).  Never a runtime fault and never an ICE, and
               asked wherever the `&` is WRITTEN, so a `&(…)` a signature refuses cannot be
               accepted at a local.
   (T-Ref-Src) the source of a `&(…)` is a tuple PLACE: a tuple variable, a vector element
