@@ -508,6 +508,13 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
             Blue`), a struct's fields order its defaults, its layout and its rendering, a
             match's arms are tried top to bottom — and `use` declarations, which come before
             every other declaration (grammar.md).
+            Where the rule that types a use site reads an item declared below it, that rule
+            governs as if the item were declared first: (B-RefType-Return)'s place,
+            (T-Ref-Rep)'s record, (F-Ret)'s boxed tuple, (T-Record)'s loop element,
+            (G-Mono)'s instance, (G-Default)'s body, (C-Shared)'s context argument,
+            (E-Record)'s update, (E-Is)'s variant test, (T-Recursive)'s field,
+            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator, and
+            (N-Join)'s join.
 ```
 
 **In words.** Moving a declaration is never a change to the program.  The compiler reads a
