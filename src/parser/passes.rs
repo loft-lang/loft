@@ -8,8 +8,8 @@
 //! pass 2 can finish, and the H5 name-stability contract that checks pass 2 reproduced pass 1.
 
 use super::{
-    BTreeSet, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult, Parser,
-    Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
+    BTreeSet, BodyStart, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult,
+    Parser, Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
 };
 use std::io::Write;
 
@@ -216,7 +216,7 @@ impl Parser {
             self.iterable_context = false;
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
             let returns_read = self.return_protocols();
-            let returned_at_pass2 = self.returns_at_pass2_start();
+            let at_pass2 = self.bodies_at_pass2_start();
             self.reparse_main(filename, content, default);
             // @PLN233 phase 2: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
@@ -226,7 +226,7 @@ impl Parser {
                 default,
                 diagnostics_at_pass2,
                 returns_read,
-                returned_at_pass2,
+                at_pass2,
             );
             self.close_pass2(&pass1_attr_counts);
         }
@@ -266,10 +266,10 @@ impl Parser {
     /// of a store it owns, a store it does not own read as its own).  Pass 2 runs again, reading
     /// the returns it settled, while that holds, at most six times (a chain of callers, each
     /// declared above its callee, settles one link per run), each run reporting only its own
-    /// diagnostics.  Each run starts every body from the return pass 2 began with
-    /// (`pass2_start_returns`), so a body lowers as it did on pass 2 and only a caller reached
-    /// before its callee reads something new.  `LOFT_PASS2_REPEAT=1` — measured, not yet the
-    /// default (the plan file, phase 2 status).
+    /// diagnostics.  Each run starts every body as pass 2 began it (`pass2_start`), so a body
+    /// lowers as it did on pass 2 and only a caller reached before its callee reads something
+    /// new.  `LOFT_PASS2_REPEAT=1` — measured, not yet the default (the plan file, phase 2
+    /// status).
     fn settle_returns(
         &mut self,
         filename: &str,
@@ -277,12 +277,12 @@ impl Parser {
         default: bool,
         diagnostics_at_pass2: (usize, Level),
         mut returns_read: Vec<Vec<u16>>,
-        returned_at_pass2: Vec<Type>,
+        at_pass2: Vec<BodyStart>,
     ) {
-        if returned_at_pass2.is_empty() {
+        if at_pass2.is_empty() {
             return;
         }
-        self.pass2_start_returns = returned_at_pass2;
+        self.pass2_start = at_pass2;
         for repeat in 1..=6 {
             if !self.stale_return_read(&returns_read) {
                 if repeat > 1 && crate::keys::return_drift_enabled() {
@@ -309,17 +309,47 @@ impl Parser {
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
             self.reparse_main(filename, content, default);
         }
-        self.pass2_start_returns.clear();
+        self.pass2_start.clear();
     }
 
-    /// Each definition's return as pass 2 begins — what a repeated pass 2 starts each body from
-    /// (`pass2_start_returns`).  Empty when pass 2 does not repeat (`LOFT_PASS2_REPEAT`).
-    fn returns_at_pass2_start(&self) -> Vec<Type> {
+    /// A pass-2 body begins (a function's or a lambda's): record the order the parse reached it
+    /// in, and on a repeat start it as pass 2 began it (`BodyStart`).
+    ///
+    /// `@FR-O-Borrow-Final` (@PLN233 phase 2): a repeat is pass 2 again with only the callees'
+    /// returns settled, so everything else a body reads must be what pass 2 read — and each
+    /// run leaves behind what its bodies rewrote.  The return: loft#2660's `f`, declared below
+    /// its caller, read its own at its recursive call and flipped `[1]` → `[1, 0]` → `[1]` from
+    /// run to run.  The variable table: `strip_carried_deps` keeps the carried lists as pass 1's
+    /// lookahead (`viewed_in_pass_one`), and a repeat carried pass 2's, so a record literal
+    /// bound to a local a closure captures was built in a temp the closure record then freed a
+    /// second time.  The attributes: `ref_return` renames the hidden buffer onto the local it
+    /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
+    pub(super) fn begin_final_body(&mut self, d_nr: u32) {
+        self.body_order.push(d_nr);
+        if let Some(start) = self.pass2_start.get(d_nr as usize) {
+            let def = &mut self.data.definitions[d_nr as usize];
+            def.returned = start.returned.clone();
+            def.attributes = start.attributes.clone();
+            def.attr_names = start.attr_names.clone();
+            def.variables = start.variables.clone();
+        }
+    }
+
+    /// Each definition as pass 2 begins — what a repeated pass 2 starts each body from
+    /// (`pass2_start`).  Empty when pass 2 does not repeat (`LOFT_PASS2_REPEAT`).
+    fn bodies_at_pass2_start(&self) -> Vec<BodyStart> {
         if !crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some()) {
             return Vec::new();
         }
-        (0..self.data.definitions())
-            .map(|d| self.data.def(d).returned().clone())
+        self.data
+            .definitions
+            .iter()
+            .map(|def| BodyStart {
+                returned: def.returned.clone(),
+                attributes: def.attributes.clone(),
+                attr_names: def.attr_names.clone(),
+                variables: def.variables.clone(),
+            })
             .collect()
     }
 
