@@ -13,6 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
+| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | ⬜ next, before P2 ([§ P1c](#p1c--the-catalogue-pass-xss)) |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
 | Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
@@ -95,6 +96,41 @@ P0 left three debts that P1 records and the first pass clears:
 - The slot matrix's six `fits-rows` defects become rows (a generator source filler, a `&` link
   parameter, tuple and struct accumulators, a self-reading destination, a lambda filler), each
   checked to fail on a build with the defect (`make falsify`).
+
+## P1c — the catalogue pass (XS–S)
+
+One sweep over the feature catalogue before the first family pass, so P2–P12 start from
+catalogue issues that say what the language does.  The pass below (§ Feature & docs check)
+then keeps each family's issues true as it goes.  The shape is the review @PLN231's lifts
+received: for each issue, the claim that is stale or missing, the measured behaviour, and the
+update it needs.
+
+For every issue below: read its title and whole body, run each claim (example, limitation,
+"works with") as a probe on both backends with its answer written first, and record one row
+— issue · stale or missing claim · measured · update.  Then edit the issue on GitHub,
+`make features-fetch && make features-gen && make features-check`, and commit the shadow.  A
+claim that needs a rule first goes to § Candidates; an addition with no issue gets one
+(`kind:feature`, its runnable example first).
+
+**Not ours to edit:** the issues @PLN231's lifts made stale (@F12, @F14, @F16, @F24, @F26,
+@F30, @F33, @F107, @F111, @F113) are the `tuxedo-loft4` stream's.  Where one also covers our
+families (@F12 record update and recursive fields, @F14 lists built in place, @F16 tail calls,
+@F30 narrowing), P1c checks only our families' claims there, after loft4's edit has landed.
+
+| Family | Catalogue issues to check |
+|---|---|
+| P2 recursive types | @F12, @F14 (loft4's first); Struct records' "a field may hold its own type" |
+| P3 field links | @F21 References `&T` |
+| P4 record update | @F12 (loft4's first) |
+| P5 user operators | @F124, @F37 Operator set, @F26's operator interfaces (loft4's first) |
+| P6 presence and narrowing | @F1 Nullable value semantics, @F2 `??` (incl. `?? return`), @F96 `x?`, @F38 Arithmetic safety, @F44 Logging & diagnostics (`assert`, `panic`; `exit`), @F30 (loft4's first) |
+| P7 match completeness | @F29 Pattern matching, @F99 Sequence match patterns |
+| P8 recursion depth | @F16 (loft4's first), @F53 Native-binary backend (`--ship` depth), @F88 Stack traces |
+| P9 writes that do not land | @F126 A store's failure arm, @F100 Dead-code lint (lost writes) |
+| P10 collections | @F7 `hash<T[keys]>` (`unordered`), @F6 `vector<T>` (`contains`) |
+| P11 libraries and packaging | @F47 Library imports / module system (`#package`, bare names, a type that loads its library), @F128 Compiled libraries, @F127 Store upgrade |
+| P12 the cycle's rewrites | none (speed only); a "faster" claim in an issue is checked against the portal |
+| missing | an issue for each addition P1 found without one (recursive types, field links, record update, `x!`, tail calls, `unordered`, `contains`, `#package`, `exit`) — opened in its family's pass, not before its claims are measured |
 
 ## The families, in risk order
 
