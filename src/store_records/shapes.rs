@@ -181,7 +181,7 @@ impl Allowed {
 }
 
 /// The parameter a points-to set names alone (null aside it makes it not alone).
-fn param_alone(pts: &super::Pts) -> Option<u16> {
+pub(super) fn param_alone(pts: &super::Pts) -> Option<u16> {
     match pts.iter().collect::<Vec<_>>()[..] {
         [super::Pt::Param(p)] => Some(*p),
         _ => None,
@@ -558,6 +558,7 @@ impl Run<'_> {
         x: u16,
         val: &Value,
         before: &BTreeMap<u32, u32>,
+        alone_before: Option<u16>,
     ) {
         if !st.shapes.active() {
             return;
@@ -606,7 +607,13 @@ impl Run<'_> {
         let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
-        let allowed = Allowed::of(&Self::pts(st, x));
+        let bound_pts = Self::pts(st, x);
+        let allowed = Allowed::of(&bound_pts);
+        // The records judge a stashed free of a parameter's store only where the bound value
+        // cannot be that store and nothing in it is unknown (`Run::stashed_free`).
+        let alone_before = alone_before.filter(|p| {
+            !bound_pts.contains(&super::Pt::Param(*p)) && !bound_pts.contains(&super::Pt::Unknown)
+        });
         self.shapes_map(st, |run, mut g| {
             let adopted = match (join_base, g.get(RESULT)) {
                 (Some(b), Tgt::Node(n))
@@ -627,12 +634,16 @@ impl Run<'_> {
             };
             let t = allowed.reduce(&g, t);
             let old = g.get(x);
+            // A parameter's store is released by the stashed free only where the records said
+            // the local named it alone before the bind, as they judge it.
             if stash
-                && matches!(old, Tgt::Node(n) if g.nodes[n as usize].param == u16::MAX)
+                && matches!(old, Tgt::Node(n) if g.nodes[n as usize].param == u16::MAX
+                    || (Some(g.nodes[n as usize].param) == alone_before
+                        && run.visible_param(g.nodes[n as usize].param)))
                 && matches!(t, Tgt::Node(_) | Tgt::Null)
                 && old != t
             {
-                run.shape_free(&mut g, old, &format!("the displaced free of `{xname}`"));
+                run.shape_free(&mut g, old, &format!("the stashed free of `{xname}`"));
             }
             g.names.insert(x, t);
             g.names.remove(&RESULT);
@@ -715,6 +726,19 @@ impl Run<'_> {
                     .collect()
             })
             .unwrap_or_default();
+    }
+
+    /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
+    /// buffer, not a `&` parameter — the one whose stashed free the records judge.
+    fn visible_param(&self, p: u16) -> bool {
+        // As the records ask it (`Run::stashed_free`): the function's parameter attribute.
+        self.params.iter().position(|q| *q == p).is_some_and(|i| {
+            self.data
+                .def(self.d_nr)
+                .attributes()
+                .get(i)
+                .is_some_and(|a| !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_)))
+        })
     }
 
     /// A block starts: its level for the value it keeps across statements

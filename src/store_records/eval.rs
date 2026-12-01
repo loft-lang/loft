@@ -111,6 +111,13 @@ impl Run<'_> {
                 } else {
                     BTreeMap::new()
                 };
+                // What `x` named before the bind: a stashed free of a parameter's store is
+                // judged on it (`shapes_bind`).
+                let alone_before = if st.shapes.active() {
+                    super::shapes::param_alone(&Self::pts(&st, *x))
+                } else {
+                    None
+                };
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -243,7 +250,7 @@ impl Run<'_> {
                         }
                     }
                 }
-                self.shapes_bind(&mut st, v, *x, val, &mints_before);
+                self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {

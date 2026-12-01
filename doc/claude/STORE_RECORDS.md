@@ -790,7 +790,10 @@ instead).  What they follow:
   the witness's, and copies it where it is;
 - a reassignment frees the store it displaces as its lowering does: before the value unless
   a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
-  (`DisplacedFree::Stash`); a graph that cannot say keeps it
+  (`DisplacedFree::Stash`); a graph that cannot say keeps it.  A stashed free reaches a
+  parameter's store only as the records judge it (`@FR-F-ParamRebind`, `Run::stashed_free`):
+  a visible by-value parameter the local named alone before the bind, rebound to a value that
+  cannot be that store
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
 - `OpInitRefSentinel(x)` nulls `x` (a lift let go once its store went on), and
   `OpPutRef(x, v)` binds `x` to `v` (a write-back witness);

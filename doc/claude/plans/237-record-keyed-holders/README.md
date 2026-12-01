@@ -16,8 +16,10 @@ withdrawn.  G0 done: a set of heap graphs carried beside the records
 stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
 make them the checker): the value register, call summaries and the reduced product are in;
 the lifts, the return buffers, the owner witness's cures and the coalesce temps are
-modelled, and tuple members; the graphs read every clean suite cell clean and catch 50
-`@catches` pairs with a finding of the fault's kind.  A parameter rebind flag is open.  The
+modelled, and tuple members and the parameter rebind; the graphs read every clean suite
+cell clean and catch every `@catches` pair the records catch (51 with a finding of the
+fault's kind), and one the records miss.  Left: 4 functions given up, then the graphs as the
+checker.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -172,13 +174,13 @@ a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the grap
 clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
 `_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce | tuples |
-|---|---|---|---|---|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 | 50 |
-| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 | 1 |
-| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 | 1 |
-| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 | 0 |
-| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 | 4 |
+| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce | tuples | rebind |
+|---|---|---|---|---|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 | 50 | 51 |
+| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 | 1 | 0 |
+| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 | 0 | 0 |
+| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 | 4 | 4 |
 
 From the coalesce column on, CAUGHT needs a finding whose kind answers the fault's
 (`own_sweep.ANSWERS`); one of another kind only is `CAUGHT?` (2 pairs, for both checkers:
@@ -222,8 +224,15 @@ read, freed and passed as a local is.  The mixed-local cell reads CAUGHT; one `@
 cell the records read STATIC with no runtime fault (`L-Null-Which/1367`, the owner witness
 off) the graphs now read STATIC too.
 
-Left for G1: one records-only pair, a parameter rebind flag (`LOFT_REBIND_FLAG_EARLY`), and
-4 functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names each).
+The parameter rebind (`LOFT_REBIND_FLAG_EARLY`): a stashed free reaches a parameter's store
+as the records judge it (`Run::stashed_free`) — a visible by-value parameter (the function's
+parameter attribute, not its name: a promoted return buffer keeps a source name) the local
+named alone before the bind, rebound to a value that cannot be that store.  The records'
+points-to before the bind is passed per bind (a nested bind in the value had overwritten a
+shared field).
+
+Left for G1: 4 functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names
+each), then the graphs as the checker.
 
 ## Phase ordering
 
