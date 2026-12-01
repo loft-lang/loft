@@ -958,6 +958,9 @@ struct Finding {
 struct Ops {
     database: u32,
     copy_record: u32,
+    coro_retain: u32,
+    free_ref: u32,
+    free_if_distinct: u32,
     set_dbref: u32,
     ref_is_null: u32,
     vector_is_null: u32,
@@ -982,6 +985,9 @@ impl Ops {
         Ops {
             database: data.def_nr("OpDatabase"),
             copy_record: data.def_nr("OpCopyRecord"),
+            coro_retain: data.def_nr("OpCoroutineRetain"),
+            free_ref: data.def_nr("OpFreeRef"),
+            free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
             set_dbref: data.def_nr("OpSetDbRef"),
             ref_is_null: data.def_nr("OpRefIsNull"),
             vector_is_null: data.def_nr("OpVectorIsNull"),
@@ -1399,6 +1405,32 @@ fn traced(name: &str) -> bool {
         .is_some_and(|f| name.contains(f))
 }
 
+/// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails
+/// (`Run::retain_binds`, `(G-Hold)`).
+fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
+    let inner = rhs.unspan();
+    match inner {
+        Value::If(_, t, e) => {
+            mark_retain_leaves(t, retain, out);
+            mark_retain_leaves(e, retain, out);
+        }
+        Value::Block(bl) => {
+            if let Some(tail) = bl.operators.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(tail) = ops.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Call(op, _) if *op == retain => {
+            out.insert(std::ptr::from_ref(inner) as usize);
+        }
+        _ => {}
+    }
+}
+
 /// Run one function's body; its answer, findings and records.
 fn run_fn<'a>(
     data: &'a Data,
@@ -1459,40 +1491,12 @@ fn run_fn<'a>(
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();
     let mut owned_reassigned: BTreeSet<u16> = BTreeSet::new();
-    let unconditional = data.def_nr("OpFreeRef");
-    let if_distinct = data.def_nr("OpFreeRefIfDistinct");
-    let coro_retain = data.def_nr("OpCoroutineRetain");
-    fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
-        let inner = rhs.unspan();
-        match inner {
-            Value::If(_, t, e) => {
-                mark_retain_leaves(t, retain, out);
-                mark_retain_leaves(e, retain, out);
-            }
-            Value::Block(bl) => {
-                if let Some(tail) = bl.operators.last() {
-                    mark_retain_leaves(tail, retain, out);
-                }
-            }
-            Value::Insert(ops) => {
-                if let Some(tail) = ops.last() {
-                    mark_retain_leaves(tail, retain, out);
-                }
-            }
-            Value::Call(op, _) if *op == retain => {
-                out.insert(std::ptr::from_ref(inner) as usize);
-            }
-            _ => {}
-        }
-    }
     let vars = &def.variables;
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
             Value::Set(x, val) => {
-                if coro_retain != u32::MAX {
-                    mark_retain_leaves(val, coro_retain, &mut run.retain_binds);
-                }
+                mark_retain_leaves(val, ops.coro_retain, &mut run.retain_binds);
                 if seen.insert(*x) {
                     run.first_sets.insert(at);
                 } else {
@@ -1506,21 +1510,21 @@ fn run_fn<'a>(
             // The interpreter resets after EVERY `OpFreeRef` of a variable unless
             // `LOFT_NO_FREE_RESET` (`Codegen::generate_call`, the twin of this test).
             Value::Call(op, args)
-                if (*op == unconditional || *op == if_distinct)
+                if (*op == ops.free_ref || *op == ops.free_if_distinct)
                     && let Some(Value::Var(x)) = args.first().map(Value::unspan)
                     && (owned_reassigned.contains(x)
                         || vars.is_lift_temp(*x)
-                        || (*op == unconditional && !crate::keys::free_reset_off())) =>
+                        || (*op == ops.free_ref && !crate::keys::free_reset_off())) =>
             {
                 run.resets.insert(at);
-                if *op == unconditional && vars.is_compiler_generated(*x) {
+                if *op == ops.free_ref && vars.is_compiler_generated(*x) {
                     run.freed_temps.insert(*x);
                 }
             }
             // …and after a guarded free of one variable against another, where the free ran
             // (`LOFT_NO_GUARDED_FREE_RESET`, the twin of `Codegen::generate_call`'s test).
             Value::Call(op, args)
-                if *op == if_distinct
+                if *op == ops.free_if_distinct
                     && matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
                     && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_)))
                     && !crate::keys::guarded_free_reset_off() =>

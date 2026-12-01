@@ -1890,24 +1890,22 @@ impl Run<'_> {
                     self.check_unlifted_inline_generator_arg(m);
                 }
             }
-            Value::Call(g_nr, cargs) => {
-                if (*g_nr as usize) < self.data.definitions.len() {
-                    let gdef = self.data.def(*g_nr);
-                    if gdef.name().starts_with("OpCursorKeep") {
-                        if let Some(inner) = cargs.first() {
-                            self.check_unlifted_inline_generator_arg(inner);
-                        }
-                    } else if gdef.is_loft_defined()
-                        && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
-                    {
-                        let site = self.site(arg, Origin::Call(*g_nr));
-                        self.find(
-                            "leak",
-                            site,
-                            "an inline generator handle argument has no holder to release its frame"
-                                .to_string(),
-                        );
+            Value::Call(g_nr, cargs) if (*g_nr as usize) < self.data.definitions.len() => {
+                let gdef = self.data.def(*g_nr);
+                if gdef.name().starts_with("OpCursorKeep") {
+                    if let Some(inner) = cargs.first() {
+                        self.check_unlifted_inline_generator_arg(inner);
                     }
+                } else if gdef.is_loft_defined()
+                    && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
+                {
+                    let site = self.site(arg, Origin::Call(*g_nr));
+                    self.find(
+                        "leak",
+                        site,
+                        "an inline generator handle argument has no holder to release its frame"
+                            .to_string(),
+                    );
                 }
             }
             _ => {}

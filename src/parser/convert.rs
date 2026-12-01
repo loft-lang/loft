@@ -466,13 +466,13 @@ impl Parser {
                 (**e).clone(),
             ),
             Type::Text(_) if !rev_pending => ("__cursor_text", Type::Character),
-            Type::Reference(..) if !rev_pending => match self.cursor_step(&from_val) {
-                Some(step) => (
+            Type::Reference(..) if !rev_pending => {
+                let step = self.cursor_step(&from_val)?;
+                (
                     "__cursor_steps",
                     self.data.def(step).returned().base().clone(),
-                ),
-                None => return None,
-            },
+                )
+            }
             _ => {
                 if rev_pending && !self.first_pass {
                     diagnostic!(

@@ -3978,9 +3978,9 @@ use #count instead"
                 && bl.name == "Iter For"
                 && !bl.operators.is_empty()
             {
-                let last = bl.operators.len() - 1;
-                steps.extend(bl.operators[..last].iter().cloned());
-                steps.push(v_set(append_var, bl.operators[last].clone()));
+                let tail_at = bl.operators.len() - 1;
+                steps.extend(bl.operators[..tail_at].iter().cloned());
+                steps.push(v_set(append_var, bl.operators[tail_at].clone()));
             } else {
                 steps.push(v_set(append_var, *next.clone()));
             }
@@ -7984,6 +7984,10 @@ use #count instead"
         Ok((in_elem_type, fn_d_nr))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one filter build per source kind; a split is release work (M-file-split)"
+    )]
     pub(crate) fn parse_filter(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_filter");
         let placeholder = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
@@ -9981,9 +9985,7 @@ impl Parser {
         src_exprs: &[&Value],
         for_next: &mut Value,
     ) -> u16 {
-        let step_var = if existing_step != u16::MAX {
-            existing_step
-        } else {
+        let step_var = if existing_step == u16::MAX {
             let tp = self.vars.tp(for_var).clone();
             let at = *self.lexer.pos();
             let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
@@ -9992,6 +9994,8 @@ impl Parser {
             self.vars.set_skip_free(step);
             self.vars.served_as_loop_var(step);
             step
+        } else {
+            existing_step
         };
         if let Value::Set(dst, _) = for_next {
             *dst = step_var;

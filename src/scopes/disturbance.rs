@@ -1082,6 +1082,10 @@ fn disturbed_param_places(
 
 /// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
 /// inline disturbance producers and call-forwarding edges answer for captured containers too.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rewrite per capture read form; a split is release work (M-file-split)"
+)]
 fn closure_capture_places(
     data: &Data,
     d_nr: u32,
