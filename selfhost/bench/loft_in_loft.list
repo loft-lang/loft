@@ -119,6 +119,7 @@ loft-suite/rules/collections/Col-Bucket/135-reserve-hash.loft
 loft-suite/rules/collections/Col-Bucket/pln110-size-hash.loft
 loft-suite/rules/collections/Col-Cons/2407-an-empty-literal-arm-takes-its-element-from-the-other-arm.loft
 loft-suite/rules/collections/Col-Cons/2409-an-empty-literal-arm-keeps-its-type-past-a-call-in-the-test.loft
+loft-suite/rules/collections/Col-Cons/a-nullable-keyed-collection-can-hold-a-value.loft
 loft-suite/rules/collections/Col-Group-Dup/2257-every-displaced-record-leaves-a-group-of-many-members.loft
 loft-suite/rules/collections/Col-Group-Dup/2257-every-displaced-record-leaves-a-group-of-twenty-four-members.loft
 loft-suite/rules/collections/Col-Group/1160-a-variant-binding-write-means-the-field-write.loft
@@ -267,6 +268,7 @@ loft-suite/rules/layout/L-Align/1911-an-index-element-may-hold-a-two-byte-field.
 loft-suite/rules/layout/L-Align/pln110-size-struct.loft
 loft-suite/rules/layout/L-Narrow-Spare/1634-a-narrow-types-default-is-the-same-at-every-frame-boundary.loft
 loft-suite/rules/layout/L-Narrow-Spare/two-aliases-one-value-apart-answer-an-overflow-alike.loft
+loft-suite/rules/layout/L-Null-Tag/a-pattern-binds-a-nullable-record-field-through-its-tag.loft
 loft-suite/rules/layout/L-Null-Which/2572-a-join-of-a-nullable-field-with-null-reads-its-tag.loft
 loft-suite/rules/layout/L-Null-Which/2609-a-literal-written-under-a-tagged-holder-is-the-field-s-value.loft
 loft-suite/rules/layout/L-Null-Which/2618-the-child-of-an-absent-holder-reads-null.loft
@@ -364,6 +366,7 @@ loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-li
 loft-suite/rules/ownership/O-Complete/2467-an-enum-join-of-a-call-and-a-view-owns-the-call.loft
 loft-suite/rules/ownership/O-Complete/a-coalesce-fallback-read-inline-is-released.loft
 loft-suite/rules/ownership/O-Deps/1335-a-fn-ref-return-of-any-shape-maps-its-deps-into-the-caller.loft
+loft-suite/rules/ownership/O-Deps/1414-a-nullable-element-binding-borrows-its-subject.loft
 loft-suite/rules/ownership/O-Deps/2376-an-element-read-off-a-borrowing-calls-field-names-no-callee-dep.loft
 loft-suite/rules/ownership/O-Derived/1683-a-field-hoisted-out-of-a-literal-is-a-view-and-is-never-freed.loft
 loft-suite/rules/ownership/O-Derived/1701-a-carried-record-passed-through-an-inline-rebuild-survives-the-next-allocation.loft
@@ -516,6 +519,7 @@ loft-suite/rules/rewrites/R-MoveLast/2445-a-field-built-from-a-view-of-itself-ke
 loft-suite/rules/rewrites/R-MoveLast/a-literal-host-keeps-the-copy-where-a-reference-names-into-the-vector.loft
 loft-suite/rules/rewrites/R-MoveLast/a-vector-given-up-to-another-local-is-exchanged-only-where-exact.loft
 loft-suite/rules/rewrites/R-Place/164-place-result.loft
+loft-suite/rules/rewrites/R-Place/a-literal-vector-field-is-built-in-its-field.loft
 loft-suite/rules/rewrites/R-Place/a-place-in-a-store-a-parameter-names-into-is-filled-as-written.loft
 loft-suite/rules/rewrites/R-Place/a-placed-loop-buffer-is-released-at-every-exit.loft
 loft-suite/rules/rewrites/R-Prefill/164-prefill-image.loft
@@ -639,6 +643,7 @@ loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-rebound-by-value-stays-the-
 loft-suite/rules/rewrites/R-WorkerLean/a-par-worker-runs-on-the-lean-loop.loft
 loft-suite/rules/rewrites/R-Wrapper/a-stdlib-one-op-wrapper-answers-what-its-op-answers.loft
 loft-suite/rules/rewrites/R-ZeroCount/a-zero-count-test-reads-the-byte-count-in-a-loop-over-a-computed-text.loft
+loft-suite/rules/tuples/T-Cons/1230-a-keyed-tuple-element-owns-a-copy.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
 loft-suite/rules/tuples/T-Cons/2256-a-text-member-branch-is-copied-per-arm.loft
@@ -675,6 +680,7 @@ loft-suite/rules/types/N-Domain/1478-a-text-tuple-member-fits-its-owned-slot.lof
 loft-suite/rules/types/N-Guard/an-and-of-tests-proves-each-where-it-holds.loft
 loft-suite/rules/types/N-Intro/a-null-single-is-null-on-every-backend.loft
 loft-suite/rules/types/N-Intro/a-nullable-variant-widens-into-its-enums-nullable-slot.loft
+loft-suite/rules/types/N-Join/2305-a-text-match-arm-calling-a-function-declared-below-builds-natively.loft
 loft-suite/rules/types/N-Join/2339-a-binding-arm-answering-a-null-block-takes-the-joins-null.loft
 loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft
 loft-suite/rules/types/N-Opt/1471-a-value-struct-is-nullable-through-its-tag.loft
@@ -1077,6 +1083,7 @@ tests/scripts/link-safe-oracle.loft
 tests/scripts/link-widen-baseline.loft
 tests/scripts/one-file-handle-reads-and-writes-and-a-short-read-is-null.loft
 tests/scripts/pln105-expose-iterate.loft
+tests/scripts/pln125-a2c-companion.loft
 tests/scripts/pln125-c-index.loft
 tests/scripts/pln133-optional-unify.loft
 tests/scripts/repro_p343.loft

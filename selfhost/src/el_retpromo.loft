@@ -1700,6 +1700,9 @@ fn syn_var(vars: el_vars::Vars, name: text) -> integer {
     return v;
   }
   c = [for x in vars.vars if starts_with(x.name, "{name}#") && !x.name.ends_with("#bind") { x#index }];
+  if len(c) == 0 {
+    c = [for x in vars.vars if starts_with(x.name, "_mv_{name}_") { x#index }];
+  }
   if len(c) == 1 { c[0]! } else { -1 }
 }
 

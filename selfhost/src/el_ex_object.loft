@@ -3521,7 +3521,14 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
 }
 
 pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, name: text, args: vector<integer>) -> Ex {
-  method_call_on(e, vars, at, el_ex_assign::expression(e, vars, re), re, name, args)
+  rx = match e.p.nodes[re] {
+    SMember { at: ra, e: rre, name: rn, args: rargs, call: rc } => if is_field_step(e, re) { member(e, vars, ra, rre, rn, rargs, rc, true) } else { el_ex_assign::expression(e, vars, re) },
+    _ => el_ex_assign::expression(e, vars, re)
+  };
+  if !e.first_pass && match e.p.nodes[re] { SMember { call: mcall } => mcall, _ => false } && match el_ir::unspan(rx.code) { NdCall { def_nr: mcd } => starts_with(el::def(e, mcd).name, "t_") || starts_with(el::def(e, mcd).name, "n_"), _ => false } {
+    rx = chain_hold(e, vars, rx, true);
+  }
+  method_call_on(e, vars, at, rx, re, name, args)
 }
 
 // `method_call` over a receiver already read.
@@ -4428,12 +4435,15 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
       return null;
     }
   }
+  ab = el_dispatch::associated_bindings(e, d, b!);
+  fb_vars = b!.vars + ab.vars;
+  fb_types = b!.types + ab.types;
   // `-> Box<T>` predicts the instance the binding names: the open instances it closes are minted
   // here, as Rust's `open_instance_bindings` does before it substitutes.
-  el_types::open_instance_bindings(e, d, b!.vars, b!.types, at: at);
+  el_types::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
   r = el::def(e, d).returned[0] ?? ir::TyVoid;
-  for t in b!.types {
-    r = substitute(r, b!.vars[t#index] ?? -1, t);
+  for t in fb_types {
+    r = substitute(r, fb_vars[t#index] ?? -1, t);
   }
   r
 }

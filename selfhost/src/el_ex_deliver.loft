@@ -774,6 +774,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   // A body ending in a `return` that delivered into the buffer itself (`return q ?? […]`:
   // clear, append, `return __retbuf`) has nothing left to deliver.
   if el_types::deps(ret).contains(ba) && match tail { NdInsert { items: ti } => len(ti) > 0 && el_ir::unspan(ti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, NdReturn { inner: tri } => el_ir::unspan(tri) == ir::NdVar { n: rb } && len(bl.operators) > 1 && calls(e, el_ir::unspan(bl.operators[-2]!), "OpAppendVector"), _ => false } {
+    ps_tail = el_ex_copy::returned_params(e, vars, bl.operators, rb);
+    if len(ps_tail) > 0 {
+      pown = el_types::with_deps(el_types::without_deps(el_types::base(result)), ps_tail);
+      bl.result = [if result is TyOptional { ir::TyOptional { inner: pown } } else { pown }];
+      return ir::NdBlock { block: [bl] };
+    }
     return code;
   }
   if el_types::deps(ret).contains(ba) && match tail {
@@ -1477,7 +1483,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
           leaves += [lv];
         }
       }
-      if calls(e, arm, "OpConstRef") {
+      if calls(e, el_ir::unspan(last_value(arm)), "OpConstRef") {
         for cv in el_types::deps(bl.result[0] ?? ir::TyVoid) {
           if starts_with(el_vars::name_of(vars, cv), "_const_view_") && !leaves.contains(cv) {
             leaves += [cv];

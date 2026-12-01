@@ -854,7 +854,7 @@ pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fie
 // inside a record the program cannot read yet (its local is one the parser made).  -1 keeps
 // the ordinary road: the literal built apart and copied in.
 pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT, fe: integer) -> integer {
-  if e.first_pass || !el_vars::is_compiler_generated(vars, v) {
+  if e.first_pass || !el_vars::is_compiler_generated(vars, v) || (vars.lit_root >= 0 && !el_vars::is_compiler_generated(vars, vars.lit_root)) || (vars.self_read >= 0 && !el_vars::is_compiler_generated(vars, vars.self_read)) {
     return -1;
   }
   match at {
@@ -1324,7 +1324,13 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           vars.lambda_node = fe!;
           vars.lambda_hint = el_types::base(at);
         }
+        saved_sr = vars.self_read;
+        saved_lr = vars.lit_root;
+        vars.self_read = -1;
+        vars.lit_root = -1;
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
+        vars.self_read = saved_sr;
+        vars.lit_root = saved_lr;
         fc: ir::Node? = null;
         if el_types::is_pointer(at) {
           // A pointer field names the record given, or nothing.
@@ -2518,7 +2524,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   if !whole && (el_ir::unspan(x.code) is NdIf || el_ex_copy::tail_kind(e, vars, x.code) == "if") && len(el_types::deps(x.tp)) > 0 && fresh_vector_arms(vars, x.code) {
     whole = true;
   }
-  if x.tp is TyOptional || !(el_types::base(x.tp) is TyVector) || !whole || !el_types::is_equal(e, x.tp, ir::TyVector { inner: inner, dep: [] }) {
+  if (x.tp is TyOptional && !fnull) || !(el_types::base(x.tp) is TyVector) || !whole || !el_types::is_equal(e, el_types::base(x.tp), ir::TyVector { inner: inner, dep: [] }) {
     what = if x.tp is TyOptional { "a nullable vector" } else if !(el_types::base(x.tp) is TyVector) { display_type_name(e, x.tp) } else if !copies_whole_vector(e, vars, x.code) { el_ex_copy::tail_kind(e, vars, x.code) } else { "a vector of {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field written from something other than a literal or a vector place: {what}");
     return null;

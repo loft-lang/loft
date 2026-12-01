@@ -1500,18 +1500,10 @@ pub fn key_spelling(name: text) -> text {
 }
 
 // Is call target `d` a bound's stub over placeholder `h`: a `t_` key spelled `<holder>#g<n>`
-// whose parameters name the variable?
+// whose receiver parameter names the variable?
 pub fn stub_call(e: el::El, d: integer, h: integer) -> boolean {
   cd = el::def(e, d);
-  if !key_spelling(cd.name).contains("#g") {
-    return false;
-  }
-  for a in cd.attributes {
-    if type_mentions(a.typedef[0] ?? ir::TyVoid, h) {
-      return true;
-    }
-  }
-  false
+  key_spelling(cd.name).contains("#g") && len(cd.attributes) > 0 && type_mentions(cd.attributes[0].typedef[0] ?? ir::TyVoid, h)
 }
 
 pub fn visible_count(d: ir::Definition) -> integer {

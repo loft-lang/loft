@@ -390,7 +390,19 @@ pub fn capture_test(e: el::El, vars: el_vars::Vars, x: Ex, vd: integer, test: ir
       }
     }
     read = field_get(e, vd, a, stable);
+    raw_read = read;
+    if !e.first_pass && is_nullable_wrapper(e, ft) && read != null {
+      rtag = el_ex_into::read_through_tag(e, vars, ex(read!, ft));
+      if rtag == null {
+        return ex(ir::NdNull, ir::TyBoolean);
+      }
+      read = rtag!.code;
+      ft = rtag!.tp;
+    }
     v = el_vars::create_unique(vars, "mv_{f}", ft);
+    if !e.first_pass {
+      el_vars::set_var_type(vars, v, ft);
+    }
     el_vars::set_defined(vars, v);
     // A text payload is bound as its own copy of the characters (`record_text_payload_view`
     // is the scope pass's note); a scalar owns nothing.
@@ -402,9 +414,9 @@ pub fn capture_test(e: el::El, vars: el_vars::Vars, x: Ex, vd: integer, test: ir
       return ex(ir::NdNull, ir::TyBoolean);
     }
     // (`mv_field_origin`, loft#1160: the field this capture projects.)
-    if !e.first_pass && !vars.mv_origins.contains(v) {
+    if !e.first_pass && !vars.mv_origins.contains(v) && raw_read != null {
       vars.mv_origins += [v];
-      vars.mv_origin_reads += [read!];
+      vars.mv_origin_reads += [raw_read!];
       vars.mv_origin_defs += [vd];
     }
     vars.is_bindings += [el_ir::v_set(v, read!)];

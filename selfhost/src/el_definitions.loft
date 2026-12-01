@@ -2203,7 +2203,6 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             }
           }
         }
-        el::refuse(e, "an interface's associated type");
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
         member = if kind == "op" { "Op{op_rename(method)}" } else { method };

@@ -68,12 +68,14 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (Not in a LAMBDA's boxed tail — its tuple answer, returned through its `__retbuf` — whose
     // members are the box's own copies, `test_lambda_tuple_is_boxed`.)
     in_lambda_box = in_boxed_tail && starts_with(el::def(e, e.context).name, "n___lambda_");
-    if field_member && !in_lambda_box && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector) {
+    if field_member && !in_lambda_box && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;
     }
-    if !in_boxed_tail && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || el_convert::struct_enum(x.tp)) && (el_ir::unspan(x.code) is NdVar || field_member) && !param_member {
+    xb = el_types::base(x.tp);
+    copyable_local = (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector));
+    if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member) && !param_member {
       c = tuple_member_copy(e, vars, x);
       if c == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -141,8 +143,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
       continue;
     }
-    // A record or vector PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
-    if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector) {
+    // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
+    if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       pmn = match el_ir::unspan(x.code) { NdVar { n: pmv2 } => pmv2, _ => -1 };
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [pmn])];
@@ -536,7 +538,7 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
 pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> Ex? {
   b = el_types::base(t);
   if is_scalar(b) || e.first_pass {
-    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) {
+    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) {
       el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
       return null;
     }
@@ -578,20 +580,36 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
     },
     _ => {}
   }
-  if !(b is TyReference) && !(b is TyVector) {
+  if !(b is TyReference) && !(b is TyVector) && !keyed_kind(b) {
     el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
     return null;
   }
   tuple_member_copy(e, vars, ex(m, el_types::without_deps(t)))
 }
 
-// `tuple_member_copy` for a record or vector local `x`: a record copied into a fresh
-// `__ref_p2_N` (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into
-// a `_tupcopy_N` given a store of its own and filled with the local's elements; the member
-// borrows that copy.  A struct enum, and an element type with no rows, are refused by name.
+// `tuple_member_copy` for a record, keyed or vector local `x`: a keyed collection into a fresh
+// `__ref_N` (`OpDatabase`, `OpReplaceKeyed`), a record copied into a fresh `__ref_p2_N`
+// (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into a `_tupcopy_N`
+// given a store of its own and filled with the local's elements; the member borrows that copy.
 pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   is_opt = x.tp is TyOptional;
-  match el_types::base(x.tp) {
+  xb = el_types::base(x.tp);
+  if keyed_kind(xb) && !(xb is TyVector) {
+    keyed_tp = el_types::without_deps(x.tp);
+    if e.first_pass {
+      return ex(ir::NdNull, keyed_tp);
+    }
+    kt = el_schema::keyed_type(e, el_types::without_deps(xb));
+    if kt < 0 {
+      el::refuse(e, "a tuple member copy of a keyed collection with no known type");
+      return null;
+    }
+    ko = el_vars::work_ref(vars, keyed_tp);
+    owned_kt = el_types::with_deps(keyed_tp, [ko]);
+    kops = [el_ir::v_set(ko, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el_ir::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
+    return ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
+  }
+  match xb {
     TyVector { inner } => if !is_opt {
       vt = ir::TyVector { inner: inner, dep: [] };
       tc = el_vars::create_unique(vars, "tupcopy", vt);
@@ -763,9 +781,9 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
           if t is TyText {
             t = ir::TyText { dep: [tv] };
           }
-          // A vector member is read as the vector it is, a view of the tuple's local; a tuple
-          // member carries that borrow into each of its members (`(integer, text["a"])`).
-          if t is TyVector || t is TyTuple {
+          // A vector or keyed member is read as the collection it is, a view of the tuple's local;
+          // a tuple member carries that borrow into each of its members (`(integer, text["a"])`).
+          if t is TyVector || t is TyTuple || keyed_kind(el_types::base(t)) {
             t = el_types::with_deps(t, [tv]);
           }
           return ex(ir::NdTupleGet { var: tv, idx: index }, t);
