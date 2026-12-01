@@ -1251,6 +1251,7 @@ pub fn write_op(at: ir::Attribute) -> text {
     TyFloat => "OpSetFloat",
     TySingle => "OpSetSingle",
     TyCharacter => "OpSetCharacter",
+    TyIterator { step: _ } => "OpSetDbRef",
     TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpSetEnum" },
     _ => ""
   }
@@ -2590,10 +2591,10 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       }
       handle = el_vars::create_unique(vars, "next_gen", types[0]);
       el_vars::set_defined(vars, handle);
-      el_vars::set_skip_free(vars, handle, "next_tuple");
+      el_vars::set_skip_free(vars, handle, "dispatch_call");
       got = el_vars::create_unique(vars, "next_val", step);
       el_vars::set_defined(vars, got);
-      el_vars::set_skip_free(vars, got, "next_tuple");
+      el_vars::set_skip_free(vars, got, "dispatch_call");
       done = el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: handle }]);
       adv = el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: handle }] + ops);
       return ex(el_ir::v_block([el_ir::v_set(handle, list[0]), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
@@ -3917,10 +3918,6 @@ pub fn group_member(e: el::El, n: ir::Node) -> boolean {
 
 pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) -> Ex {
   inner = match el_types::base(x.tp) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
-  if el_types::holds_generator(e, inner, []) {
-    el::refuse(e, "a `remove` of an element holding a generator");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
     el::refuse(e, "a `remove` whose index is not an integer: {type_kind(i.tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3964,6 +3961,22 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     }
     ops += [el_ir::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
     return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
+  }
+  if el_types::holds_generator(e, inner, []) {
+    rm_at = el_vars::create_unique(vars, "rm_at", count_type(e));
+    el_vars::set_defined(vars, rm_at);
+    elem_node = if linked_record(e, inner) {
+      el_ir::cl(e, "OpVectorRef", [x.code, ir::NdVar { n: rm_at }])
+    } else {
+      el_ir::cl(e, "OpGetVector", [x.code, ir::NdInt { n: e.b.types[et]!.size }, ir::NdVar { n: rm_at }])
+    };
+    frel = el_ex_base::element_frame_release(e, vars, inner, elem_node);
+    if frel == null {
+      el::refuse(e, "a `remove` of an element holding a generator");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    rem_op = el_ir::cl(e, "OpRemoveVector", [x.code, ir::NdInt { n: et }, ir::NdVar { n: rm_at }]);
+    return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block([el_ir::v_set(rm_at, i.code), frel!, rem_op], ir::TyBoolean, "frame_remove") }, ir::TyBoolean);
   }
   ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::cl(e, "OpRemoveVector", [x.code, ir::NdInt { n: et }, i.code]) }, ir::TyBoolean)
 }
@@ -4392,9 +4405,10 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   }
   tv = el_types::type_var(e, el_types::base(p));
   if tv >= 0 {
-    // `resolve_type_var`: `null`, a call answering nothing and a value poisoned by its own
-    // report name no type — they bind nothing (`firstd(g, null)` against `d: T?`).
-    if a is TyNull || a is TyVoid || a is TyNever {
+    // `resolve_type_var`: `null`, an untyped `[]`, a call answering nothing and a value poisoned
+    // by its own report name no type — they bind nothing (`firstd(g, null)` against `d: T?`,
+    // `fold(n, [], addi)` against `init: U`).
+    if a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a) {
       return;
     }
     picked = if p is TyOptional { el_types::base(a) } else { a };

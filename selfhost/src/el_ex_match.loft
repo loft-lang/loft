@@ -253,7 +253,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
   vars.match_site = subject;
   // A bind's right-hand side (`r = match …`): Rust writes each arm into the destination.
-  at_bind = node >= 0 && vars.expect_node == node;
+  at_bind = node >= 0 && vars.expect_node == node && vars.assign_target >= 0;
   x = el_ex_assign::expression(e, vars, subject);
   // (`match_subject`: what the match is over, as Rust's trace prints it — compared per site.
   // Rust prints the subject expression's own type, a `&` parameter's `RefVar` included.)
@@ -1852,7 +1852,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // `OpGetByte(OpGetVector(v, 1, i), 0, 0)`.)
   penum = el_convert::plain_enum(elm);
   tup_td = match elm { TyTuple { elems: vte } => el_types::tuple_def_of(e, vte), _ => -1 };
-  opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText) && elem_size(elm) > 0, _ => false };
+  opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText || voi is TyVector) && elem_size(elm) > 0, _ => false };
   if !(el_convert::plain_scalar(elm) || elm is TyText || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok) || (narrow && (e.first_pass && false)) {
     el::refuse(e, "a vector match over this element type: {type_kind(elm)}");
     return void;
@@ -1872,6 +1872,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   src = if mb >= 0 { mb } else { sv };
   result = ir::TyVoid;
   out: vector<SMArm> = [];
+  null_arm: vector<boolean> = [];
+  has_null_arm = false;
   shapes: vector<SliceShape> = [];
   prechain: vector<ir::Node> = [];
   total = false;
@@ -1965,6 +1967,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             el::refuse(e, "a vector match arm that halts");
             return void;
           }
+          if ab.tp is TyNull {
+            has_null_arm = true;
+          }
           if arm_settles(result, ab.tp) {
             result = ab.tp;
           }
@@ -1983,6 +1988,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               acode = el_ir::v_block(al.binds + [ab.code], ab.tp, "slice_binding");
             }
             out += [SMArm { guard: acond, code: acode }];
+            null_arm += [ab.tp is TyNull && acode is NdNull];
           }
           if el_types::base(result) is TyText && len(alts) > 0 && answers_binding(ab.code, alts[0]!.binds) {
             result = el_types::with_deps(result, [sv]);
@@ -2048,6 +2054,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           el::refuse(e, "a vector match arm that halts");
           return void;
         }
+        if b.tp is TyNull {
+          has_null_arm = true;
+        }
         if arm_settles(result, b.tp) {
           result = b.tp;
         }
@@ -2061,7 +2070,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         for nm in rev(names) {
           el_vars::restore_name(vars, nm.name, nm.nr);
         }
-        out += [SMArm { guard: cond, code: if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") } }];
+        acode0 = if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") };
+        out += [SMArm { guard: cond, code: acode0 }];
+        null_arm += [b.tp is TyNull && acode0 is NdNull];
         // A text arm answering an element it bound is a view of the subject: the match borrows
         // `_match_subj_N` (`join_arm_into`).
         if el_types::base(result) is TyText && answers_binding(b.code, binds) {
@@ -2098,11 +2109,12 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   subj_param = match el_ir::unspan(x.code) { NdVar { n: xs } => vars.vars[xs].argument, _ => false };
   is_tail_match = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
   record_tail = (el_types::base(result) is TyReference || el_types::struct_enum_def(el_types::base(result)) >= 0) && !bind && (subj_param || is_tail_match);
+  opt_vec_tail = (result is TyOptional || has_null_arm) && el_types::base(result) is TyVector && !bind && (subj_param || is_tail_match);
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
   // answers its arms as they stand: the local views the element binding, typed by it
   // (`["first#1"]`), and each literal arm builds its own record.)
   bound_record = bind && el_types::base(result) is TyReference && !(result is TyOptional);
-  if !sunk && !record_tail && !bound_record {
+  if !sunk && !record_tail && !bound_record && !opt_vec_tail {
   if !e.first_pass && len(vars.cursor) == 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector) {
     // (Delivered arm by arm into the buffer, as Rust's `Materialize` of a match tail is — the
     // return-promotion report asks no ladder there, also where this port refuses the arms.)
@@ -2145,7 +2157,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     lam_nullable = false;
     lam_arms: vector<SMArm> = [];
     for a in out {
-      lc = if a.code is NdNull {
+      lc = if (null_arm[a#index] ?? false) {
         lam_nullable = true;
         if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpNullRefSentinel", []) }
       } else {
@@ -2158,16 +2170,27 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       result = ir::TyOptional { inner: result };
     }
   }
-  // A cursor match answering a plain scalar beside a `null` arm is nullable, the `null` arm
-  // the scalar's own null.
-  if len(vars.cursor) > 0 && !(result is TyOptional) && el_convert::plain_scalar(result) && len([for a in out if a.code is NdNull { 1 }]) > 0 {
-    typed_null = el_convert::null_of(e, result);
+  // A match answering a plain scalar beside a `null` arm is nullable, the `null` arm the
+  // scalar's own null (`type_null_arms`).
+  if el_convert::plain_scalar(el_types::base(result)) && has_null_arm {
+    typed_null = if e.first_pass { ir::NdNull } else { el_convert::null_of(e, el_types::base(result)) };
     if typed_null != null {
       scalar_arms: vector<SMArm> = [];
       for a in out {
-        scalar_arms += [SMArm { guard: a.guard, code: if a.code is NdNull { typed_null! } else { a.code } }];
+        scalar_arms += [SMArm { guard: a.guard, code: if (null_arm[a#index] ?? false) { typed_null! } else { a.code } }];
       }
       out = scalar_arms;
+      if !(result is TyOptional) {
+        result = ir::TyOptional { inner: result };
+      }
+    }
+  } else if len(vars.cursor) == 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector) && !el_ex_base::is_nullable_wrapper(e, result) && has_null_arm {
+    ref_arms: vector<SMArm> = [];
+    for a in out {
+      ref_arms += [SMArm { guard: a.guard, code: if (null_arm[a#index] ?? false) { if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpNullRefSentinel", []) } } else { a.code } }];
+    }
+    out = ref_arms;
+    if !(result is TyOptional) {
       result = ir::TyOptional { inner: result };
     }
   }
@@ -2184,7 +2207,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   for a in rev(out[..len(out) - 1]) {
     chain = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, chain) };
   }
-  if len(vars.cursor) == 0 && el_ex_base::is_nullable_wrapper(e, result) && len([for a in out if a.code is NdNull { 1 }]) > 0 {
+  if len(vars.cursor) == 0 && el_ex_base::is_nullable_wrapper(e, result) && has_null_arm {
     npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
     if e.first_pass {
       result = npt;
@@ -2930,7 +2953,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   rec = sed >= 0 || el_ex_base::struct_ref(e, el_types::base(elm)) >= 0;
   es = if rec || (elm is TyTuple) { element_stride(e, elm) } else { elem_size(elm) };
   // A record or vector element bound by name views the subject's element: it borrows what the subject does.
-  named_t = if rec || (elm is TyVector) { el_types::with_deps(elm, [src]) } else { elm };
+  named_t = if rec || (el_types::base(elm) is TyVector) { el_types::with_deps(elm, [src]) } else { elm };
   penum_def = match el_types::base(elm) { TyEnum { n: pen } => if sed < 0 { pen } else { -1 }, _ => -1 };
   slice_td = match elm { TyTuple { elems: ste0 } => el_types::tuple_def_of(e, ste0), _ => -1 };
   binds: vector<ir::Node> = [];

@@ -1595,6 +1595,16 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
     // (A literal of records answering the arm is read against the expected vector too.)
     el_ex_null::arm_expect(e, vars, body!, vars.arm_expect);
   }
+  if el_ex_base::is_nullable_wrapper(e, el_types::base(expected)) {
+    ns_syn = el_types::struct_enum_def(el_types::base(expected));
+    if match e.p.nodes[body!] { SStructLit { name, member, base } => member == "" && base == null && el::def_nr(e, name) == el_ex_into::nullable_payload(e, ns_syn), _ => false } {
+      nsl = el_ex_into::nullable_some_literal(e, vars, ns_syn, body!);
+      if nsl != null {
+        ns_tp = match nsl! { NdBlock { block: nsb } => nsb[0].result[0] ?? ir::TyEnum { n: ns_syn, is_ref: true, dep: [] }, _ => ir::TyEnum { n: ns_syn, is_ref: true, dep: [] } };
+        return ex(nsl!, ns_tp);
+      }
+    }
+  }
   x = el_ex_assign::expression(e, vars, body!);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;

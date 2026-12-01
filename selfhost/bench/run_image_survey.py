@@ -152,7 +152,7 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
         if len(stem) > 150:
             stem = stem[-120:] + "_" + hashlib.sha1(stem.encode()).hexdigest()[:12]
         img = f[:-5] + ".run" if test else os.path.join(job_tmp, stem + ".run")
-        run_env = {**jenv, "LOFT_NATIVE_LEAK_CHECK": "1"}
+        run_env = {**jenv, "LOFT_NATIVE_LEAK_CHECK": "1", "PWD": src_dir}
         run_cmd = [runner, img]
         if front_std:
             store = img[:-4] + ".store"

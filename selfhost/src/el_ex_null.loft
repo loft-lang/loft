@@ -608,7 +608,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         }
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, ci + 1), true, narrow_early: false);
       }
-      if arg == null || !el_convert::plain_scalar(inner) || el_convert::plain_enum(inner) || nm == "" {
+      if arg == null || !(el_convert::plain_scalar(inner) || struct_ref(e, inner) >= 0) || el_convert::plain_enum(inner) || nm == "" {
         el::refuse(e, "a file read of a vector with no size, or of this element type: {type_kind(inner)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -782,7 +782,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         el_vars::in_use(vars, kst, true);
         // (An index names its own store type, a sorted one its record's.)
         karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
-        return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]), ir::TyVoid);
+        krem = el_ir::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
+        if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
+          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: lv });
+          if kfrel != null {
+            return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
+          }
+        }
+        return ex(krem, ir::TyVoid);
       }
     }
     el::refuse(e, "a `#remove` in a walk that is not a forward walk of a vector local");
@@ -3385,14 +3392,19 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     if keyed_kind(el_types::base(result)) {
       match el_ir::unspan(v.code) {
         NdVar { n: krv } => {
-          if krv >= 0 && krv < len(vars.vars) && vars.vars[krv]!.argument && !el_ex_base::hidden_param(e, vars, krv) && keyed_kind(el_types::base(v.tp)) {
-            kra = attr_nr(el::def(e, e.context), el_vars::name_of(vars, krv));
-            if kra >= 0 {
-              kr0 = el::def(e, e.context).returned[0] ?? result;
-              if !el_types::deps(kr0).contains(kra) {
-                e.b.data.definitions[e.context].returned = [el_types::with_deps(kr0, el_types::deps(kr0) + [kra])];
-              }
+          if krv >= 0 && krv < len(vars.vars) && keyed_kind(el_types::base(v.tp)) {
+            if !vars.vars[krv]!.argument {
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+            }
+            if !el_ex_base::hidden_param(e, vars, krv) {
+              kra = attr_nr(el::def(e, e.context), el_vars::name_of(vars, krv));
+              if kra >= 0 {
+                kr0 = el::def(e, e.context).returned[0] ?? result;
+                if !el_types::deps(kr0).contains(kra) {
+                  e.b.data.definitions[e.context].returned = [el_types::with_deps(kr0, el_types::deps(kr0) + [kra])];
+                }
+                return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+              }
             }
           }
         },

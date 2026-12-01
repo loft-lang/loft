@@ -45,7 +45,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // A cast to a sized alias in the value (`last_cast_alias`, the last to complete) writes at the
   // alias's width: its byte, short or 4-byte integer row (`database.byte` / `short`,
   // `narrow_io_part`).
-  if vt is TyReference || vt is TyEnum || vt is TyTuple || vt is TyOptional {
+  if (vt is TyReference && struct_ref(e, vt) < 0) || vt is TyEnum || vt is TyTuple || vt is TyOptional {
     refuse_known(e, x.tp, "a file write of this value: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -53,13 +53,15 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // `byte` / `short` row before the write takes its own (`get_type`, `short_raw` for a 2-byte
   // local).
   el_ex_pattern::io_rows(e, vt);
-  tmp = el_vars::create_unique(vars, "wf", x.tp);
+  obj_lit = match el_ir::unspan(x.code) { NdBlock { block: ob } => ob[0].name == "Object", _ => false };
+  wf_tp = if obj_lit && vt is TyReference { el_types::without_deps(vt) } else { x.tp };
+  tmp = el_vars::create_unique(vars, "wf", wf_tp);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
   // It borrows what the value borrows as this pass reads it (a literal's own backing); a text
   // variable read whole is borrowed itself (`text["payload"]`, as `text_for`'s source is).
-  el_vars::set_var_type(vars, tmp, match el_ir::unspan(x.code) { NdVar { n } => if vt is TyText { ir::TyText { dep: [n] } } else { x.tp }, _ => x.tp });
+  el_vars::set_var_type(vars, tmp, match el_ir::unspan(x.code) { NdVar { n } => if vt is TyText { ir::TyText { dep: [n] } } else { wf_tp }, _ => wf_tp });
   // Made on the second pass only, as Rust's `db_tp` is.
   cast_row = -1;
   alias = last_width_cast(e, rhs);
@@ -72,7 +74,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
     },
     _ => {}
   }
-  row = if cast_row >= 0 { cast_row } else { match vt { TyInteger { spec } => el_schema::int_part(e, spec, el::NONE, false), _ => el_schema::content_type(e, vt) } };
+  row = if cast_row >= 0 { cast_row } else { match vt { TyInteger { spec } => el_schema::int_part(e, spec, el::NONE, false), TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::content_type(e, vt) } };
   if row < 0 {
     el::refuse(e, "a file write of a value with no byte layout: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -2343,31 +2345,39 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
   if x.tp is TyOptional {
     x = ex(x.code, el_types::base(x.tp));
   }
-  // On the second pass an operand that is not repeatable is held first: a scalar in a
-  // `_concat_N` of its own type (a heap operand's work ref is not carried: refused by name).
+  dispatch_tp = el_types::peel_link(x.tp);
+  // On the second pass an operand that is not repeatable is held first: a heap operand in an
+  // inline work-ref (`append_concat_operand`), any scalar in a `_concat_N` of its own type.
   repeatable = e.first_pass || match el_ir::unspan(x.code) {
     NdVar { n: _ } => true,
     NdInt { n: _ } => true,
     NdLong { n: _ } => true,
     NdFloat { f: _ } => true,
+    NdSingle { f: _ } => true,
+    NdText { s: _ } => true,
     NdBoolean { b: _ } => true,
     _ => false
   };
   if !repeatable {
-    if heap_def(el_types::base(x.tp)) >= 0 || el_types::base(x.tp) is TyVector {
-      el::refuse(e, "a concatenation operand bound before its null test");
-      return;
+    held = -1;
+    if heap_def(dispatch_tp) >= 0 || dispatch_tp is TyVector || (keyed_kind(dispatch_tp) && !(dispatch_tp is TyVector)) {
+      w_tp = if dispatch_tp is TyVector || keyed_kind(dispatch_tp) { dispatch_tp } else { el_types::without_deps(dispatch_tp) };
+      held = el_vars::work_ref(vars, w_tp);
+      el_vars::mark_inline(vars, held, "append_concat_operand");
+    } else {
+      held = el_vars::create_unique(vars, "concat", dispatch_tp);
+      el_vars::set_defined(vars, held);
     }
-    held = el_vars::create_unique(vars, "concat", el_types::base(x.tp));
-    el_vars::set_defined(vars, held);
     list += [el_ir::v_set(held, x.code)];
-    x = ex(ir::NdVar { n: held }, el_types::base(x.tp));
+    x = ex(ir::NdVar { n: held }, dispatch_tp);
+  } else {
+    x = ex(x.code, dispatch_tp);
   }
   render: vector<ir::Node> = [];
   // (Onto a promoted `&text` accumulator through the `Stack` ops, `append_data`'s `stack` arm.)
   // (A character there is `OpAppendStackCharacter`, the concatenation's own op: a format
   // string's render keeps `OpAppendCharacter`.)
-  if stack && el_types::base(x.tp) is TyCharacter {
+  if stack && dispatch_tp is TyCharacter {
     render += [el_ir::cl(e, "OpAppendStackCharacter", [w, x.code])];
   } else {
     el_ex_call::append_spec(e, vars, render, acc, x.code, x.tp, stack, el_ex_call::plain_fmt());
@@ -2378,8 +2388,9 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
     }
     return;
   }
-  is_null = match x.tp {
+  is_null = match dispatch_tp {
     TyFloat => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromFloat", [x.code])]),
+    TySingle => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromSingle", [x.code])]),
     TyInteger { spec } => if spec.min == -2147483647 && spec.max == 2147483647 && spec.forced_size == 0 {
       el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromInt", [x.code])])
     } else {
@@ -2387,6 +2398,14 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
     },
     TyCharacter => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromCharacter", [x.code])]),
     TyBoolean => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpNeBool", [x.code, el_ir::cl(e, "OpConvBoolFromNull", [])])]),
+    TyReference { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
+    TyEnum { n: _, is_ref } => el_ir::cl(e, "OpNot", [el_ir::cl(e, if is_ref { "OpConvBoolFromRef" } else { "OpConvBoolFromEnum" }, [x.code])]),
+    TyVector { inner: _ } => el_ir::cl(e, "OpVectorIsNull", [x.code]),
+    TyHash { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
+    TySorted { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
+    TyIndex { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
+    TyRadix { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
+    TyTrie { n: _ } => el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [x.code])]),
     _ => ir::NdNull
   };
   if is_null is NdNull {
