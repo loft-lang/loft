@@ -734,14 +734,20 @@ Guards: `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-on
 
 Open:
 
-- A closure stashed in the same fn-ref on EVERY pass, with the captured local rebound on one
-  pass (`first = f` each pass, `if i == r { w = mk(); }`), reads as a use after end.  On a pass
-  without the rebind the hand-over moves the store into the new record, whose owner slot is
-  null there; `hold` keeps only a slot's stores, so the records find the slot never null, the
-  take unreachable, and the displaced record's cascade ending the store on every path.  Keeping
-  the null makes that cascade end the store only maybe, which then reads as a leak at the
-  return: the store's other holder (`__own_w`) is correlated with the slot by path alone.
-  Following it needs holders keyed by the record STORE, not by the names that reach the record.
+- A captured local read after a loop that keeps a closure in a fn-ref reads as a use after
+  end in three shapes: a stash on EVERY pass with the local rebound on one (`first = f`;
+  `if i == r { w = mk(); }`), and a stash on ONE pass or under a parameter with no rebind at
+  all, one fn-ref (`if i == s { first = f; }`, then `w.v`).  On a later pass the new record's
+  owner slot is null at run time (the store went into the kept record, or the hand-over moves
+  it); `hold` keeps only a slot's stores, so the records find the slot never null, the take
+  unreachable, and the displaced record's cascade ending the store on every path.  Keeping the
+  null is not enough: the store's holders are the NAMES reaching a record (`first`,
+  `___clos_1`, `__kept_N`, `__fkeep_N`), so after a join `[w, first, ___clos_1]` claims two
+  records hold one store, and a cascade that ends it on the alternatives naming its record
+  depends on which generation of the record it reads first — false leaks instead.  Following
+  it needs the holder model (`SInfo`'s name sets) to name a record by its STORE, with the older
+  generation standing for every earlier record.  Probe: the 24 stash shapes (stash every / one
+  / by parameter × rebind none / before / after / every pass × one or two fn-refs).
 - With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
   pass, and the loop join reads the state of a pass that may not have run: a MISS.
 
