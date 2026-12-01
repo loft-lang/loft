@@ -497,9 +497,10 @@ impl Run<'_> {
 
     /// What an operand names in `g`: a local, a fn-ref's closure, a record's slot, null.
     #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
-    fn operand(&self, g: &Graph, v: &Value) -> Tgt {
+    pub(super) fn operand(&self, g: &Graph, v: &Value) -> Tgt {
         match v.unspan() {
             Value::Var(x) => g.get(*x),
+            Value::TupleGet(t, i) => super::member_key(*t, *i).map_or(Tgt::Unknown, |k| g.get(k)),
             Value::Null => Tgt::Null,
             Value::Call(d, a) => match self.op_name(*d) {
                 "OpNullRefSentinel" => Tgt::Null,
@@ -768,6 +769,46 @@ impl Run<'_> {
         });
     }
 
+    /// A tuple literal bound into tuple local `t`: each member takes its element's value (kept
+    /// per graph as an argument's, `shapes_arg`).
+    pub(super) fn shapes_tuple_members(&mut self, st: &mut State, t: u16, xs: &[Value]) {
+        if !st.shapes.active() {
+            return;
+        }
+        let keys: Vec<(u16, usize)> = xs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, x)| {
+                let k = u16::try_from(i)
+                    .ok()
+                    .and_then(|i| super::member_key(t, i))?;
+                Some((k, std::ptr::from_ref(x) as usize))
+            })
+            .collect();
+        self.shapes_map(st, |_, mut g| {
+            for (k, at) in &keys {
+                let v = g.args.get(at).copied().unwrap_or(Tgt::Unknown);
+                g.names.insert(*k, v);
+            }
+            vec![g]
+        });
+    }
+
+    /// `TuplePut(t, i, x)`: member `i` of tuple `t` takes the value just evaluated.
+    pub(super) fn shapes_tuple_put(&mut self, st: &mut State, t: u16, i: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        let Some(k) = super::member_key(t, i) else {
+            return;
+        };
+        self.shapes_map(st, |_, mut g| {
+            let v = g.get(RESULT);
+            g.names.insert(k, v);
+            vec![g]
+        });
+    }
+
     /// Argument `a` of a call was just evaluated: each graph keeps its value for the call.
     pub(super) fn shapes_arg(&mut self, st: &mut State, a: &Value) {
         if !st.shapes.active() {
@@ -929,6 +970,7 @@ impl Run<'_> {
                 .last()
                 .map_or(Tgt::Unknown, |l| self.rhs(g, l, is_fn)),
             Value::Var(u) => g.get(*u),
+            Value::TupleGet(..) => self.operand(g, v),
             Value::FnRef(_, w, _) if *w == u16::MAX => Tgt::Null,
             Value::FnRef(_, w, _) => g.get(*w),
             Value::Null => Tgt::Null,
@@ -1221,6 +1263,18 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // A tuple member freed (`OpFreeRef(c.0)`): its store, no local to reset.
+            "OpFreeRef" if matches!(args.first().map(Value::unspan), Some(Value::TupleGet(..))) => {
+                let a = &args[0];
+                let what = format!("`OpFreeRef({})`", self.render(a));
+                self.shapes_map(st, |run, mut g| {
+                    let t = run.operand(&g, a);
+                    if matches!(t, Tgt::Node(h) if g.nodes[h as usize].param == u16::MAX) {
+                        run.shape_free(&mut g, t, &what);
+                    }
+                    vec![g]
+                });
+            }
             "OpFreeRef" => {
                 let Some(x) = var0 else { return };
                 let xn = self.var_name(x);
@@ -1337,20 +1391,17 @@ impl Run<'_> {
                 || n.starts_with("OpSet")
                 || self.summaries.contains_key(&d) =>
             {
-                let read: Vec<u16> = if self.summaries.contains_key(&d) {
-                    args.iter()
-                        .filter_map(|a| match a.unspan() {
-                            Value::Var(x) => Some(*x),
-                            _ => None,
-                        })
-                        .collect()
+                // The operands read: a local or a tuple member (`c.0`).
+                let named = |a: &&Value| matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..));
+                let read: Vec<&Value> = if self.summaries.contains_key(&d) {
+                    args.iter().filter(named).collect()
                 } else {
-                    var0.into_iter().collect()
+                    args.first().into_iter().filter(named).collect()
                 };
-                for x in read {
-                    let what = format!("`{n}` on `{}`", self.var_name(x));
+                for a in read {
+                    let what = format!("`{n}` on `{}`", self.render(a));
                     self.shapes_map(st, |run, g| {
-                        let t = g.get(x);
+                        let t = run.operand(&g, a);
                         run.shape_use(&g, t, &what);
                         vec![g]
                     });
@@ -1468,7 +1519,13 @@ impl Run<'_> {
     /// A local the source names (not one the lowering made, nor a loop's counter).
     fn source_local(&self, x: u16) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
-        x != RESULT && !vars.is_compiler_generated(x) && !vars.name(x).contains('#')
+        // A tuple member (`member_key`) is its tuple's: a source local where that is.
+        let x = if x >= vars.count() && x != RESULT {
+            (x & 0x7FF0) >> 4
+        } else {
+            x
+        };
+        x < vars.count() && !vars.is_compiler_generated(x) && !vars.name(x).contains('#')
     }
 
     /// A test the source wrote: every local it reads is a source local.
@@ -1659,6 +1716,7 @@ impl Run<'_> {
         let r = |x: &Value| self.render(x);
         let out = match v.unspan() {
             Value::Var(x) => self.var_name(*x),
+            Value::TupleGet(t, i) => format!("{}.{i}", self.var_name(*t)),
             Value::Int(n) => n.to_string(),
             Value::Boolean(b) => b.to_string(),
             Value::Null => "null".into(),

@@ -20,12 +20,31 @@ impl Run<'_> {
         }
         // A node whose value the graphs do not follow leaves their value register unknown,
         // not the value of the last node inside it (`shapes.rs`, `RESULT`).
+        // A tuple member read answers the member's value; a put binds the member.
+        match v {
+            Value::TupleGet(t, i) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_value(&mut s, |run, g| {
+                        vec![run.operand(g, &Value::TupleGet(t, i))]
+                    });
+                    (s, val)
+                });
+            }
+            Value::TuplePut(t, i, _) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_tuple_put(&mut s, t, i);
+                    self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                    (s, val)
+                });
+            }
+            _ => {}
+        }
         if matches!(
             v,
             Value::CallRef(..)
                 | Value::Tuple(..)
-                | Value::TupleGet(..)
-                | Value::TuplePut(..)
                 | Value::Loop(..)
                 | Value::Yield(..)
                 | Value::Iter(..)
@@ -388,6 +407,7 @@ impl Run<'_> {
                                 self.bind(&mut s, k, value);
                             }
                         }
+                        self.shapes_tuple_members(&mut s, t, xs);
                     }
                     None => {
                         for value in &vals {
@@ -705,6 +725,8 @@ impl Run<'_> {
                 let k = member_key(x, i as u16).expect("checked above");
                 self.bind(&mut s, k, value);
             }
+            self.shapes_tuple_members(&mut s, x, xs);
+            self.shapes_args_done(&mut s, xs);
             return Some((s, Val::null()));
         }
         if self

@@ -16,8 +16,8 @@ withdrawn.  G0 done: a set of heap graphs carried beside the records
 stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
 make them the checker): the value register, call summaries and the reduced product are in;
 the lifts, the return buffers, the owner witness's cures and the coalesce temps are
-modelled; the graphs read every clean suite cell clean and catch 49 `@catches` pairs with a
-finding of the fault's kind.  Tuple members and a parameter rebind flag are open.  The
+modelled, and tuple members; the graphs read every clean suite cell clean and catch 50
+`@catches` pairs with a finding of the fault's kind.  A parameter rebind flag is open.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -172,13 +172,13 @@ a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the grap
 clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
 `_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce |
-|---|---|---|---|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 |
-| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 |
-| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 |
-| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 |
-| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 |
+| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce | tuples |
+|---|---|---|---|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 | 50 |
+| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 | 1 |
+| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 | 0 |
+| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 | 4 |
 
 From the coalesce column on, CAUGHT needs a finding whose kind answers the fault's
 (`own_sweep.ANSWERS`); one of another kind only is `CAUGHT?` (2 pairs, for both checkers:
@@ -215,9 +215,15 @@ read before the free, agrees (a cascade judges the source's parameters, not hidd
 `LOFT_NO_NCC_CHOICE_JOIN`, `LOFT_NO_NCC_ENTRY_GUARD` and the coalesce arm of `2550` read
 CAUGHT by the graphs.
 
-Left for G1: two records-only pairs — a tuple member a mixed local views (the graphs do not
-follow tuple members) and a parameter rebind flag (`LOFT_REBIND_FLAG_EARLY`) — and 4
-functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names each).
+Tuple members: a local tuple's members are locals of their own (the records' `member_key`):
+a tuple literal binds each from its element (at the records' own tuple bind in `assign`,
+which reads the elements through the argument values), `TuplePut` binds one, and `c.0` is
+read, freed and passed as a local is.  The mixed-local cell reads CAUGHT; one `@catches`
+cell the records read STATIC with no runtime fault (`L-Null-Which/1367`, the owner witness
+off) the graphs now read STATIC too.
+
+Left for G1: one records-only pair, a parameter rebind flag (`LOFT_REBIND_FLAG_EARLY`), and
+4 functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names each).
 
 ## Phase ordering
 

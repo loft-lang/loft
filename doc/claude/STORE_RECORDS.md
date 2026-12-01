@@ -803,6 +803,9 @@ instead).  What they follow:
   coalesce block runs after its value, as the records' `seq` keeps it);
 - a block's end forgets the locals scoped to it, so two graphs that differ only in a dead
   temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them);
+- a local tuple's members are locals of their own (the records' `member_key`): a tuple
+  literal binds each from its element, `TuplePut` binds one, and `c.0` is read, freed and
+  passed as a local is;
 - a projection names its root's store, through a chain of projections (each reads its
   argument's value) and the nullable vector reads (`OpGetVectorNullable`,
   `OpVectorRefNullable`);
