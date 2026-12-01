@@ -325,6 +325,7 @@ pub struct Vars {
   // `literal_into_place`'s field notes of the literal being built into `lit_place` (`{field}:staged`).
   pub lit_notes: vector<text> = [],
   pub lit_declined: text = "",
+  pub hint_declined: boolean = false,
   // How many ops at the END of the list `object_fields` answered are the omitted fields'
   // defaults and what follows them (-1: unknown): the staging of `parse_object_field` covers
   // the written fields only.

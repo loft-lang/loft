@@ -405,7 +405,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       tl = if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull };
       // (A tail `if` whose arms both leave — a bind that never arrived, `(C-Never)` — joins
       // nothing.)
-      joins = (tl is NdIf && !diverges(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
+      joins = (tl is NdIf && !diverges(tl) && !match_arms_diverge(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
       late_match = tl is NdIf && if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
       if !e.first_pass && !was_null_tail && joins && !late_match && el_types::base(b.tp) is TyText && len(el_types::deps(el_types::base(b.tp))) > 0 {
         el::refuse(e, "a text `if` or vector match at a text function's tail, answered through an accumulator");
@@ -770,7 +770,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   mat_tail = false;
   mv_tail = !was_null_tail && (projects_into_local(e, vars, raw_tail(code), false, result is TyOptional) || reads_stored_reference(e, raw_tail(code), [])
     || (len(el_types::deps(b.tp)) == 0 && tail_is_join(raw_tail(code)) && projects_into_local(e, vars, raw_tail(code), true, true))
-    || (len(el_types::deps(b.tp)) > 0 && tail_is_join(raw_tail(code)) && bind_leaves(e, vars, raw_tail(code)) > 0 && (ls_views_local(e, vars, el_types::deps(b.tp)) || !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result)))
+    || (len(el_types::deps(b.tp)) > 0 && tail_is_join(raw_tail(code)) && (bind_leaves(e, vars, raw_tail(code)) > 0 || (el_types::struct_enum_def(result) >= 0 && !(result is TyOptional))) && (ls_views_local(e, vars, el_types::deps(b.tp)) || !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result)))
     || coalesce_view_tail(e, vars, code, b.tp, result)
     || enum_view_local_tail(e, vars, code, result)
     // (A call through a function value answers a record of no buffer this frame knows: a work
@@ -1011,6 +1011,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           _ => {}
         }
       }
+      if built == null && body_tail(code) is NdIf && match_arms_diverge(body_tail(code)) {
+        built = code;
+        arms_answer = true;
+      }
       if built == null && body_tail(code) is NdIf && arms_build_into_refs(e, vars, body_tail(code)) {
         built = code;
       }
@@ -1124,7 +1128,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         view_answer = true;
       } else if built != null {
         code = built!;
-        if !was_null_tail {
+        if !was_null_tail && !match_arms_diverge(body_tail(code)) {
           code = el_ex_deliver::literal_exits_into_buffer(e, vars, code, rb, result);
           if el_types::base(result) is TyReference {
             code = el_ex_deliver::stage_exits(e, vars, code, rb);
@@ -1243,6 +1247,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         brb = if starts_with(el::def(e, e.context).name, "n___dflt_") && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
         bl.result = [el_types::with_deps(el_types::without_deps(result), [brb])];
         code = ir::NdBlock { block: [bl] };
+        if mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+          code = el_ex_deliver::literal_exits_into_buffer(e, vars, code, rb, result);
+          if el_types::base(result) is TyReference {
+            code = el_ex_deliver::stage_exits(e, vars, code, rb);
+          }
+        }
       },
       _ => {}
     }
@@ -1847,7 +1857,13 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
   last = el_ir::last(bl.operators);
   value = match el_ir::unspan(last) { NdReturn { inner } => inner, _ => last };
   through_return = el_ir::unspan(last) is NdReturn;
-  if el_ex_call::has_return(value) {
+  leaving_br = match el_ir::unspan(value) {
+    NdIf { cond: _ } => true,
+    NdInsert { items: _ } => true,
+    NdBlock { block: lvb } => lvb[0].name != "Object" && lvb[0].name != "EnumUnitLit",
+    _ => false
+  };
+  if el_ex_call::has_return(value) && !leaving_br {
     return null;
   }
   enum_result = el_types::struct_enum_def(result) >= 0;
@@ -3469,7 +3485,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // A branch that can leave the function from inside an arm is copied arm by arm, its
   // sources bound first (`leaving_branch`, `bind_leaving_source`) — on the second pass, by
   // `materialize_join_tail`; the first still takes `Bind`, the buffer named in the result.
-  if !e.first_pass && el_ex_call::has_return(el_ir::last(bl.operators)) {
+  if !e.first_pass && el_ex_call::has_return(el_ir::last(bl.operators)) && el_types::struct_enum_def(ret) < 0 {
     return null;
   }
   // Pass 2, the buffer already among the result's deps (`bound_already`): every named local
@@ -3759,6 +3775,14 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       ir::NdBlock { block: [bl] }
     },
     _ => code
+  }
+}
+
+// Exhaustive `match` (`if … {#match_arm …} else null`) whose every real arm diverges.
+fn match_arms_diverge(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => match el_ir::unspan(t) { NdBlock { block: mb } => mb[0].name == "match_arm", _ => false } && diverges(t) && (el_ir::unspan(f) is NdNull || match_arms_diverge(f)),
+    _ => false
   }
 }
 

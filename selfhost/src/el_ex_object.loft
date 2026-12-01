@@ -178,7 +178,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       SStructLit { name: ln, member: lm, base: lb } => if lb == null { el::qualified_def(e, ln, lm) } else { -1 },
       _ => -1
     };
-    if ird >= 0 && e.p.nodes[it] is SStructLit && lit_d == ird {
+    if !vars.hint_declined && ird >= 0 && e.p.nodes[it] is SStructLit && lit_d == ird {
       fs: vector<integer> = [];
       match e.p.nodes[it] {
         SStructLit { name: qn, member, fields: lf, base } => {
@@ -207,7 +207,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // A variant literal of a struct-enum element (`PRaw { start: 7 }`) is built in the element
     // as a struct literal is, its `enum` field taking the variant's ordinal.
     sen = el_types::struct_enum_def(el_types::adopted(e, inner));
-    if sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
+    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {

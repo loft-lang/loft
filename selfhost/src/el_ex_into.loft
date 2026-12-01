@@ -221,7 +221,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // parsed again built apart, and this attempt's work refs are abandoned (below).  Watched on
   // the second pass, for a literal of the local's own record or a variant of its enum.
   watch_hit = false;
-  if !e.first_pass && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(vt) is TyUnknown) {
+  p1_watch_hit = false;
+  if !el_vars::is_compiler_generated(vars, v) && !(el_types::base(vt) is TyUnknown) {
     watch = el_ex_copy::store_viewers(vars, v) + [v];
     for fi in fields {
       match e.p.nodes[fi] {
@@ -230,7 +231,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           if a >= 0 && fe != null {
             at = el_types::base(el::def(e, d).attributes[a]!.typedef[0]);
             if (at is TyVector || keyed_kind(at)) && el_ex_place::names_one_of(e, vars, fe!, watch) {
-              watch_hit = true;
+              if e.first_pass {
+                p1_watch_hit = true;
+              } else {
+                watch_hit = true;
+              }
             }
           }
         },
@@ -332,7 +337,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       fields_call = true;
     }
   }
-  if e.first_pass && !el_vars::is_compiler_generated(vars, v) && literal_of_root && el_types::owns_droppable(e, root_d, []) && fields_call && len(vars.allocs) > allocs_mark {
+  if e.first_pass && !el_vars::is_compiler_generated(vars, v) && literal_of_root && ((el_types::owns_droppable(e, root_d, []) && fields_call) || p1_watch_hit) && len(vars.allocs) > allocs_mark {
     vars.allocs = vars.allocs[..allocs_mark];
   }
   // (A return buffer renamed onto the local — a hidden parameter — is built apart as the
@@ -485,7 +490,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               NdBlock { block: nbb } => {
                 if nbb[0].name == "Object" {
                   for w in viewers {
-                    if w != v && el_ir::reads_var(args[0]!, w) {
+                    if el_ir::reads_var(args[0]!, w) {
                       nb_reads = true;
                     }
                   }
@@ -556,27 +561,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       el::refuse(e, "a parameter rebuilt in place by a literal whose collection field reads it");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    abandon_work_refs(vars, ref_mark, p2_mark);
     // A vector-field literal that reads an ELEMENT of the local's own vector made the abandoned
     // attempt stage it in a store of its own: that `__vdb_N` stays declared (1a-parser.md §
-    // Rust accidents).
+    // Rust accidents), ahead of `parse_object_field`'s staged `__ref_N`s.
     for fi in fields {
       match e.p.nodes[fi] {
         SFieldInit { name: wfn, e: wfe } => {
           wa = attr_nr(el::def(e, d), wfn);
-          // (A vector of RECORD literals reading the local is built item by item apart, each
-          // copied in and released: not carried.)
-          rec_items = wfe != null && match e.p.nodes[wfe!] { SVecLit { items: wit } => len([for wi in wit if struct_literal_def(e, wi) >= 0 && el_ex_closure::mentions_name(e, wi, el_vars::name_of(vars, v)) { wi }]) > 0, _ => false };
-          if rec_items {
-            el::refuse(e, "a literal rebuilding a record whose vector field holds record literals that read that record");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          // (So is a vector of texts whose items read the local.)
-          text_items = wa >= 0 && wfe != null && e.p.nodes[wfe!] is SVecLit && el_ex_closure::mentions_name(e, wfe!, el_vars::name_of(vars, v)) && match el_types::base(el::def(e, d).attributes[wa]!.typedef[0]) { TyVector { inner: wti } => el_types::base(wti) is TyText, _ => false };
-          if text_items {
-            el::refuse(e, "a literal rebuilding a record whose text vector field reads that record");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
           if wa >= 0 && wfe != null && e.p.nodes[wfe!] is SVecLit && indexes_name(e, wfe!, el_vars::name_of(vars, v)) {
             match el_types::base(el::def(e, d).attributes[wa]!.typedef[0]) {
               TyVector { inner: wvi } => {
@@ -598,7 +589,51 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         _ => {}
       }
     }
+    // Record-element literals inside the abandoned attempt staged any field read of `v` into a
+    // `__ref_N` via `parse_object_field`, before `abandon_work_refs` retired them.
+    wviewers = el_ex_copy::store_viewers(vars, v) + [v];
+    for wop in ops {
+      match el_ir::unspan(wop) {
+        NdInsert { items: wis } => {
+          for wi in wis {
+            match el_ir::unspan(wi) {
+              NdCall { def_nr: wid, args: wia } => {
+                if starts_with(el::def(e, wid).name, "OpSet") && len(wia) >= 3 {
+                  wel = match el_ir::unspan(wia[0]!) { NdVar { n: wvn } => wvn, _ => -1 };
+                  wel_rec = wel >= 0 && starts_with(el_vars::name_of(vars, wel), "_elm_") && match el_types::base(el_vars::tp(vars, wel)) { TyReference { n: wrn } => wrn > 0, _ => false };
+                  wreads = false;
+                  for wvw in wviewers {
+                    if el_ir::reads_var(wia[-1]!, wvw) {
+                      wreads = true;
+                    }
+                  }
+                  if wel_rec && wreads {
+                    wtp = match el_ir::unspan(wia[-1]!) {
+                      NdBlock { block: wb } => wb[0].result[0] ?? el::def(e, wid).attributes[len(wia) - 1]!.typedef[0],
+                      _ => el::def(e, wid).attributes[len(wia) - 1]!.typedef[0]
+                    };
+                    if el_types::base(wtp) is TyText && match el_ir::unspan(wia[-1]!) { NdCall { def_nr: wtd } => el::def(e, wtd).name == "OpGetText", _ => false } {
+                      wtp = ir::TyText { dep: [v] };
+                    }
+                    wtm = el_vars::work_ref(vars, wtp);
+                    if el_types::base(wtp) is TyText && len(el_types::deps(wtp)) > 0 {
+                      el_vars::set_skip_free(vars, wtm, "parse_object_field");
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+    abandon_work_refs(vars, ref_mark, p2_mark);
+    keep_declined = vars.hint_declined;
+    vars.hint_declined = true;
     o = el_ex_object::object_fresh(e, vars, d, fields, el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyReference { n: d, dep: [] }));
+    vars.hint_declined = keep_declined;
     link_handover(e, vars, vt, o);
     return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
   }
@@ -881,6 +916,10 @@ pub fn indexes_name(e: el::El, n: integer, name: text) -> boolean {
       false
     },
     SIndex { e: ie } => ie != null && el_ex_closure::mentions_name(e, ie!, name),
+    SStructLit { fields } => len([for sf in fields if indexes_name(e, sf, name) { 1 }]) > 0,
+    SFieldInit { e: sfe } => sfe != null && indexes_name(e, sfe!, name),
+    SMember { e: sme, args: sma } => (sme != null && indexes_name(e, sme!, name)) || len([for sa in sma if indexes_name(e, sa, name) { 1 }]) > 0,
+    SCall { args: sca } => len([for ca in sca if indexes_name(e, ca, name) { 1 }]) > 0,
     SBin { l, r } => indexes_name(e, l, name) || indexes_name(e, r, name),
     SParen { e: pe } => pe != null && indexes_name(e, pe!, name),
     _ => false
@@ -2551,6 +2590,23 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     vars.comp_place = [fp!];
     c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner);
     vars.comp_place = [];
+    // Inside an abandoned `rebuild_watch` attempt, a comprehension reading the destination root
+    // falls back to `parse_vector_for`'s own-buffer route (`_vec_N`, `_elm_N`, `__vdb_N`).
+    croot = place_root(e, r);
+    if vars.rebuild_attempt && !e.first_pass && croot >= 0 && el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, croot)) {
+      cown = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
+      el_vars::set_defined(vars, cown);
+      cel = el_vars::create_unique(vars, "elm", ir::TyReference { n: if struct_ref(e, inner) >= 0 { struct_ref(e, inner) } else { 0 }, dep: [cown] });
+      el_vars::mark_inline(vars, cel, "unique_elm_var");
+      el_ex_pattern::vector_of(e, inner);
+      cmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>");
+      if cmd >= 0 {
+        cdb = el_vars::work_vec_db(vars, ir::TyReference { n: cmd, dep: [] });
+        el_vars::depend(vars, cown, cdb);
+      }
+      vars.own_buffer_hit = true;
+      return [];
+    }
     // (The build is one inserted group, as the comprehension answers it.)
     return match c.code { NdInsert { items } => if len(items) == 0 { [] } else { [c.code] }, _ => [] };
   }

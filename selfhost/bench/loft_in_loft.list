@@ -303,6 +303,7 @@ loft-suite/rules/layout/L-Total/a-fn-ref-field-a-capturing-lambda-reaches-carrie
 loft-suite/rules/layout/L-Total/a-fn-ref-field-no-capturing-lambda-reaches-is-a-function-id.loft
 loft-suite/rules/layout/L-Total/a-record-nothing-links-is-stored-inline.loft
 loft-suite/rules/layout/L-Total/a-record-the-program-links-is-stored-by-id.loft
+loft-suite/rules/matching/M-Exhaust/2390-a-match-whose-every-arm-returns-answers-on-every-backend.loft
 loft-suite/rules/matching/M-Match/a-long-integer-match-runs-each-arm-as-its-if-chain.loft
 loft-suite/rules/matching/M-Match/a-match-evaluates-its-subject-once.loft
 loft-suite/rules/matching/M-Match/a-match-on-a-literal-types-on-both-passes.loft
@@ -336,6 +337,7 @@ loft-suite/rules/operational/E-And/2259-two-calls-with-one-text-are-two-calls.lo
 loft-suite/rules/operational/E-Asgn-Compound/1825-a-compound-place-with-a-side-effecting-index-is-addressed-once.loft
 loft-suite/rules/operational/E-Asgn-Compound/2581-a-compound-write-through-a-block-index-evaluates-the-block-once.loft
 loft-suite/rules/operational/E-Asgn-Compound/a-record-append-to-a-computed-place-evaluates-it-once.loft
+loft-suite/rules/operational/E-Asgn/1574-a-literal-rebuilt-into-a-local-is-computed-from-the-old-record.loft
 loft-suite/rules/operational/E-Asgn/1575-a-literal-handed-to-a-call-that-returns-it-is-computed-from-the-old-record.loft
 loft-suite/rules/operational/E-Asgn/2578-a-write-through-an-element-addresses-the-live-vector.loft
 loft-suite/rules/operational/E-Asgn/2580-a-whole-collection-written-through-a-called-place-addresses-it-once.loft
@@ -383,6 +385,7 @@ loft-suite/rules/ownership/O-Complete/2384-a-record-copied-into-its-buffer-relea
 loft-suite/rules/ownership/O-Complete/2386-a-branch-argument-releases-the-record-its-call-arm-answered.loft
 loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft
 loft-suite/rules/ownership/O-Complete/2467-an-enum-join-of-a-call-and-a-view-owns-the-call.loft
+loft-suite/rules/ownership/O-Complete/2488-a-branch-that-can-leave-copies-each-arm-into-the-return-buffer.loft
 loft-suite/rules/ownership/O-Complete/a-coalesce-fallback-read-inline-is-released.loft
 loft-suite/rules/ownership/O-Deps/1335-a-fn-ref-return-of-any-shape-maps-its-deps-into-the-caller.loft
 loft-suite/rules/ownership/O-Deps/1414-a-nullable-element-binding-borrows-its-subject.loft
@@ -836,6 +839,7 @@ tests/scripts/158-keyed-length-reader.loft
 tests/scripts/158-leaving-free.loft
 tests/scripts/158-mint-window.loft
 tests/scripts/158-nested-field.loft
+tests/scripts/158-push-window.loft
 tests/scripts/158-record-window.loft
 tests/scripts/158-rotate.loft
 tests/scripts/158-scalar-file-read.loft
