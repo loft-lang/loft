@@ -4571,6 +4571,7 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let orig_coll_expr = expr.clone();
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
             // walked the HASH as if it were a snapshot and read a record number out of its
@@ -4634,8 +4635,23 @@ impl Parser {
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
+            let is_coro = matches!(in_type.base(), Type::Iterator(..))
+                && matches!(for_next.unspan(), Value::Set(_, rhs)
+                    if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+            let existing_step = self.vars.loop_step_var(loop_nr);
+            let step_var = self.split_loop_item_view(
+                for_var,
+                &var_tp,
+                &in_type,
+                is_coro,
+                existing_step,
+                &[&orig_coll_expr],
+                &mut for_next,
+                &[&block, &if_step],
+            );
             // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
-            let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&block, &if_step]);
+            let keep =
+                self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&block, &if_step]);
             let mut lp = vec![for_next];
             let source = if pre_var.is_some() {
                 &create_iter
@@ -4647,11 +4663,14 @@ impl Parser {
                 source,
                 &in_type,
                 (iter_var, pre_var),
-                for_var,
+                step_var,
                 &var_tp,
             );
             lp.extend(end);
             lp.extend(keep);
+            if step_var != for_var {
+                lp.push(v_set(for_var, Value::Var(step_var)));
+            }
             if if_step != Value::Null {
                 lp.push(v_if(if_step, Value::Null, Value::Continue(0)));
             }

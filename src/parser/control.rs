@@ -18023,6 +18023,18 @@ impl Parser {
             u16::MAX
         };
 
+        let step_var = if coroutine_gen_var == u16::MAX {
+            self.split_loop_item_view_unconditional(
+                for_var,
+                &var_tp,
+                &in_type,
+                &[&list[0]],
+                &mut for_next,
+            )
+        } else {
+            for_var
+        };
+
         // loft#1000 / loft#2415 — match `build_comprehension_code`'s loop termination:
         // a vector ends on its length, a coroutine generator on `OpCoroutineExhausted`, a
         // slice/range iterator inside `for_next`, and every other source on `item_absent`
@@ -18033,7 +18045,7 @@ impl Parser {
         {
             Value::Insert(self.vector_loop_break(&Value::Var(v), iter_var, false))
         } else if !matches!(in_type.base(), Type::Iterator(..)) {
-            let test_for = self.item_absent(for_var, &var_tp);
+            let test_for = self.item_absent(step_var, &var_tp);
             v_if(
                 test_for,
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
@@ -18113,7 +18125,10 @@ impl Parser {
         };
 
         // `@FR-I-Resume` — the fold may write the collection it walks: keep the key given.
-        let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&fold_step]);
+        let mut keep = self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&fold_step]);
+        if step_var != for_var {
+            keep.push(v_set(for_var, Value::Var(step_var)));
+        }
         let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
 
         // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an

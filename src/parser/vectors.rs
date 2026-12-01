@@ -4053,6 +4053,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.last_range_from = None;
         self.last_range_till = None;
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        let orig_coll_expr = expr.clone();
         let iterable_fact = std::mem::take(&mut self.operand_fact); // @PLN187
         let range_bounds = self
             .last_range_from
@@ -4230,9 +4231,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.expected = saved_expected;
         self.restore_loop_spelling(spelling);
+        let is_coro = matches!(in_type.base(), Type::Iterator(..))
+            && matches!(for_next.unspan(), Value::Set(_, rhs)
+                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+        let existing_step = self.vars.loop_step_var(loop_nr);
+        let step_var = self.split_loop_item_view(
+            for_var,
+            &var_tp,
+            &in_type,
+            is_coro,
+            existing_step,
+            &[&orig_coll_expr],
+            &mut for_next,
+            &[&body, &if_step],
+        );
         self.settle_walk_keep(
             walk_keep,
-            for_var,
+            step_var,
             &mut for_next,
             &mut if_step,
             &mut body,
@@ -4518,6 +4533,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             Value::Var(vec)
         };
+        let vector_end = if matches!(in_type, Type::Vector(_, _)) {
+            Some((src_coll.clone(), iter_var))
+        } else {
+            let gvn = self.data.def_nr("OpGetVectorNullable");
+            let vrn = self.data.def_nr("OpVectorRefNullable");
+            super::collections::find_vec_coll(&for_next, gvn, vrn).map(|c| (c, iter_var))
+        };
         self.build_comprehension_code(
             vec,
             &vec_expr,
@@ -4528,11 +4550,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             for_var,
             for_next,
             pre_var,
-            if matches!(in_type, Type::Vector(_, _)) {
-                Some((src_coll.clone(), iter_var))
-            } else {
-                None
-            },
+            vector_end,
             fill,
             create_iter,
             if_step,
@@ -4809,6 +4827,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Some((_, handle)) => handle.clone(),
             None => vec_expr.clone(),
         };
+        let step_var = match for_next.unspan() {
+            Value::Set(sv, _) => *sv,
+            _ => for_var,
+        };
+        let is_slice_walk = matches!(for_next.unspan(), Value::Set(_, rhs)
+            if matches!(rhs.unspan(), Value::Block(bl) if bl.name == "Vector Index"));
         // Only a walk whose step goes backwards (`rev(v)`, its `rev step`) can pass the start.
         let reversible =
             for_next.any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "rev step"));
@@ -4827,7 +4851,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 lp.push(step);
             }
         } else if let Some((src, index_var)) = vector_end
-            && matches!(in_type.base(), Type::Vector(_, _))
+            && (matches!(in_type.base(), Type::Vector(_, _)) || is_slice_walk)
         {
             // loft#1000 — a VECTOR ends on its LENGTH, never on the element's value.
             // The same rule the `for` STATEMENT already uses, and for the same reason:
@@ -4843,7 +4867,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // `item_absent`, the loop's end test the statement `for` asks too: a truthiness
             // test ended a custom iterator's `boolean` walk at its first `false` and a vector
             // walk before its first item (loft#2415, the loft#1310 shape).
-            let test_for = self.item_absent(for_var, var_tp);
+            let test_for = self.item_absent(step_var, var_tp);
             lp.push(v_if(
                 test_for,
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
@@ -4856,6 +4880,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
                 Value::Null,
             ));
+        }
+        if step_var != for_var {
+            lp.push(v_set(for_var, Value::Var(step_var)));
         }
         Self::push_filter_step(&mut lp, if_step);
         // A body that is one call (`[for a in xs { f(a) }]`) is bound as that call, so the slot

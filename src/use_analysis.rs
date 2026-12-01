@@ -8692,7 +8692,7 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
 /// ([`copies_a_reachable_place`], `(F-Ret)`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
-    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_'))
+    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }
 

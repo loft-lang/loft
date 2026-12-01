@@ -194,6 +194,7 @@ fn admit(
     // A plain bind's local owns the copy; a join's local already views its arms, and the
     // arms' lifts own the copies — the same record type throughout, never nullable.
     let rd = match shape {
+        Shape::Plain(a) if vars.is_loop_step_view(*a) => None,
         Shape::Plain(_) => owned_record(vars, t),
         Shape::Join(arms) => record_of(vars.tp(t)).and_then(|(d, deps)| {
             let own: HashSet<u16> = arms.iter().flat_map(|(l, a)| [*l, *a]).collect();
@@ -903,7 +904,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
         let vars = data.def(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Set(t, rhs) = n
-                && matches!(rhs.unspan(), Value::Var(_))
+                && matches!(rhs.unspan(), Value::Var(a) if !vars.is_loop_step_view(*a))
                 && walk_record(vars.tp(*t)).is_some()
                 && !cands.contains(t)
             {
