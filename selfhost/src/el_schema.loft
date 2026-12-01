@@ -1272,8 +1272,15 @@ fn narrow_part(e: el::El, name: text, part: ir::DbParts, size: integer) -> integ
 // first time it is asked for — a 4-byte handle, complex.
 pub fn vector_type(e: el::El, content: integer) -> integer {
   // (A content with no store type yet — a tuple's record ahead of its layout — is the bare
-  // `vector` row, as `Stores::vector` names it.)
-  name = if content < 0 || content >= len(e.b.types) { "vector" } else { "vector<{e.b.types[content].name}>" };
+  // `vector` row, as `Stores::vector` names it.  `promoted_lookup_key`: `finish` renames a linked
+  // element's `vector<T>` to `array<T>`, so look up the constructor spelling.)
+  inner_nm = if content < 0 || content >= len(e.b.types) { "" } else {
+    ct = e.b.types[content];
+    if starts_with(ct.name, "array<") { "vector<{ct.name[6..]}" }
+    else if starts_with(ct.name, "ordered<") { "sorted<{ct.name[8..]}" }
+    else { ct.name }
+  };
+  name = if inner_nm == "" { "vector" } else { "vector<{inner_nm}>" };
   t = schema_type(e, name);
   if t >= 0 {
     return t;

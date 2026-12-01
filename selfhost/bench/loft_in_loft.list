@@ -219,6 +219,7 @@ loft-suite/rules/heap/H-Handle/a-copied-file-reads-at-its-own-cursor.loft
 loft-suite/rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft
 loft-suite/rules/heap/H-Handle/a-file-field-takes-an-append-as-a-file-local-does.loft
 loft-suite/rules/heap/H-Handle/a-file-moved-out-by-return-or-block-value-keeps-its-handle.loft
+loft-suite/rules/heap/H-LongRef/1974-a-nested-vector-of-a-linked-type-appends-to-its-element.loft
 loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-keyed-collection-holds-while-it-grows.loft
 loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft
 loft-suite/rules/heap/H-Materialise/1693-a-disturbed-struct-enum-view-is-materialised-on-both-backends.loft
@@ -236,9 +237,11 @@ loft-suite/rules/heap/H-NewRec/a-recursive-enum-builds-its-vector-children-in-on
 loft-suite/rules/heap/H-RefHome/2621-a-holder-re-minted-in-a-loop-keeps-the-record-its-field-names.loft
 loft-suite/rules/heap/H-RefHome/a-stored-reference-its-record-outlives-reads-it.loft
 loft-suite/rules/heap/H-RefVal/a-heap-read-and-write-follow-the-null-and-index-rules.loft
+loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-reference-named.loft
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
 loft-suite/rules/heap/H-Stride/a-narrow-vector-element-keeps-its-width-in-every-operation.loft
+loft-suite/rules/heap/H-View/1985-a-parsed-vector-is-owned-by-what-binds-it.loft
 loft-suite/rules/heap/H-Write-Else/178-store-else.loft
 loft-suite/rules/interfaces/G-Key/1622-a-drop-cascade-key-names-the-variants-enum.loft
 loft-suite/rules/interfaces/G-Mono/1872-a-generic-instance-answers-as-its-twin-when-read-inline.loft
@@ -313,6 +316,7 @@ loft-suite/rules/operational/E-Asgn-Compound/2581-a-compound-write-through-a-blo
 loft-suite/rules/operational/E-Asgn-Compound/a-record-append-to-a-computed-place-evaluates-it-once.loft
 loft-suite/rules/operational/E-Asgn/1575-a-literal-handed-to-a-call-that-returns-it-is-computed-from-the-old-record.loft
 loft-suite/rules/operational/E-Asgn/2578-a-write-through-an-element-addresses-the-live-vector.loft
+loft-suite/rules/operational/E-Asgn/2580-a-whole-collection-written-through-a-called-place-addresses-it-once.loft
 loft-suite/rules/operational/E-Asgn/2582-a-place-keeps-its-turn-before-a-lifted-right-side.loft
 loft-suite/rules/operational/E-Eq/a-discharged-local-compared-in-an-else-if-compiles-on-native.loft
 loft-suite/rules/operational/E-Eq/a-value-struct-with-methods-compares-by-its-fields.loft
@@ -336,6 +340,7 @@ loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order
 loft-suite/rules/ownership/O-Borrow-Final/2660-a-callers-borrow-list-is-the-final-passs.loft
 loft-suite/rules/ownership/O-Borrow-Scalar/a-link-to-a-link-keeps-the-place-alive.loft
 loft-suite/rules/ownership/O-Borrow/2338-a-view-through-a-match-capture-outlives-the-match.loft
+loft-suite/rules/ownership/O-Buffer/1618-a-returned-nullable-vector-local-is-delivered.loft
 loft-suite/rules/ownership/O-Buffer/1624-a-captured-default-arm-is-delivered-into-the-buffer.loft
 loft-suite/rules/ownership/O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer.loft
 loft-suite/rules/ownership/O-Buffer/164-adopt-buffer-reuse.loft

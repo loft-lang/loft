@@ -177,6 +177,42 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         }
         return ex(if len(ops) == 1 { ops[0]! } else { ir::NdInsert { items: ops } }, ir::TyVoid);
       }
+      ev_rd = struct_ref(e, el_types::adopted(e, ev_inner));
+      ev_all_lit = ev_rd >= 0 && len(ev_items) > 0 && len([for evx3 in ev_items if struct_literal_def(e, evx3) != ev_rd { 1 }]) == 0;
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && ev_all_lit {
+        evr2 = place_root(e, el_ir::unspan(eva[0]!));
+        evelm2 = el_vars::create_unique(vars, "elm", ir::TyReference { n: ev_rd, dep: if evr2 >= 0 { [evr2] } else { [] } });
+        el_vars::set_skip_free(vars, evelm2, "parse_vector_inner");
+        if e.first_pass {
+          for evit in ev_items {
+            el_ex_pattern::literal_field_exprs(e, vars, evit, holder: evelm2);
+          }
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        ev_rows = vector_rows(e, el_types::adopted(e, ev_inner), n, true, appended: true);
+        if ev_rows == null {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        ops2: vector<ir::Node> = [];
+        recv2 = ev_place;
+        idx2 = el_ir::unspan(eva[2]!);
+        if !(idx2 is NdInt || idx2 is NdVar) {
+          evouter2 = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
+          evp2 = el_vars::create_unique(vars, "_place", el_types::with_deps(evouter2, if evr2 >= 0 { [evr2] } else { [] }));
+          ops2 += [el_ir::v_set(evp2, ev_place)];
+          recv2 = ir::NdVar { n: evp2 };
+        }
+        evat2 = ir::NdVar { n: evelm2 };
+        for evit2 in ev_items {
+          evfs = match e.p.nodes[evit2] { SStructLit { fields: lfs } => lfs, _ => [] };
+          evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_rd, evfs);
+          if evbody == null {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          ops2 += [el_ir::v_set(evelm2, el_ir::cl(e, "OpNewRecord", [recv2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }]))] + evbody! + [el_ir::cl(e, "OpFinishRecord", [recv2, evat2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }])];
+        }
+        return ex(ir::NdInsert { items: ops2 }, ir::TyVoid);
+      }
     },
     _ => {}
   }

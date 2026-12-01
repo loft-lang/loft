@@ -3098,6 +3098,32 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
+  // `@FR-O-Complete`, `@FR-I-Reduce` (`owned_vec_into_buffered`): a non-argument vector local that
+  // already holds a `__vdb_N` or `__ref_N` backing in this function cannot take an owned vector
+  // (`deps == []`) by bare `Set`: stage through `__fwd` and refill a fresh backing of `v`.
+  if !e.first_pass && op == "=" && v >= 0 && !vars.amp_vectors.contains(v) && !vars.vars[v].argument && (el_types::is_unknown(el_types::base(prev_tp)) || el_types::base(prev_tp) is TyVector) && x.tp is TyVector && len(el_types::deps(x.tp)) == 0 {
+    ov_call = match el_ir::unspan(x.code) {
+      NdCall { def_nr: ovd } => !((el::def(e, ovd).code[0] ?? ir::NdNull) is NdNull && el::def(e, ovd).native != ""),
+      NdCallRef { var: _ } => true,
+      NdBlock { block: ovb } => ovb[0].name == "reduce",
+      _ => false
+    };
+    ov_has_backing = len([for ovp in el_types::deps(el_vars::tp(vars, v)) if ovp >= 0 && ovp < len(vars.vars) && (starts_with(el_vars::name_of(vars, ovp), "__vdb_") || starts_with(el_vars::name_of(vars, ovp), "__ref_")) { 1 }]) > 0;
+    if ov_call && ov_has_backing {
+      ov_elm = match x.tp { TyVector { inner: ove } => ove, _ => ir::TyVoid };
+      ov_rec = el_ex_vector::append_row(e, ov_elm);
+      ov_rows = el_ex_base::vector_rows(e, ov_elm, 0, true);
+      if ov_rec >= 0 && ov_rows != null {
+        el_vars::drop_use(vars, v);
+        ov_fwd = el_vars::create_unique(vars, "__fwd", ir::TyVector { inner: ov_elm, dep: [] });
+        el_vars::set_defined(vars, ov_fwd);
+        ov_ls: vector<ir::Node> = [el_ir::v_set(ov_fwd, x.code)] + el_ex_pattern::literal_store(e, vars, v, ov_rows!);
+        ov_op = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+        ov_ls += [el_ir::cl(e, ov_op, [ir::NdVar { n: v }, ir::NdVar { n: ov_fwd }, ir::NdInt { n: ov_rec }])];
+        return ex(ir::NdInsert { items: ov_ls }, ir::TyVoid);
+      }
+    }
+  }
   // `own_fresh_bind_sites`: a vector local that borrows a store, bound to a call whose vector
   // answer borrows nothing (a native's fresh vector), is given a work-ref owner by a rewrite of
   // the finished body (`el_expressions::own_fresh_binds`); the bind itself is the plain set.

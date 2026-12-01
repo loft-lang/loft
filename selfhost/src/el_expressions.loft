@@ -3731,7 +3731,7 @@ fn fresh_bind_sites(e: el::El, vars: el_vars::Vars, n: ir::Node, owners: vector<
           hidden = len([for a in cargs if match el_ir::unspan(a) { NdVar { n: b } => b >= 0 && b < len(vars.vars) && vars.vars[b].caller_hidden_buf, _ => false } { 1 }]) > 0;
           pt = el_vars::tp(vars, p);
           rt = el::def(e, d).returned[0] ?? ir::TyVoid;
-          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
+          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && !el_ex_deliver::proxy_says_owned(vars, p) && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
             elm = match el_types::base(rt) { TyVector { inner: ri } => ri, _ => ir::TyVoid };
             w = el_vars::work_ref_p2(vars, ir::TyVector { inner: elm, dep: [] });
             owners += [w];
@@ -3778,7 +3778,7 @@ fn has_fresh_bind_site(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
           hidden = len([for a in cargs if match el_ir::unspan(a) { NdVar { n: b } => b >= 0 && b < len(vars.vars) && vars.vars[b].caller_hidden_buf, _ => false } { 1 }]) > 0;
           pt = el_vars::tp(vars, p);
           rt = el::def(e, d).returned[0] ?? ir::TyVoid;
-          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
+          if !hidden && !vars.vars[p].argument && el_types::base(pt) is TyVector && len(el_types::deps(pt)) > 0 && !el_ex_deliver::proxy_says_owned(vars, p) && el_types::base(rt) is TyVector && len(el_types::deps(el_types::base(rt))) == 0 {
             return true;
           }
         },

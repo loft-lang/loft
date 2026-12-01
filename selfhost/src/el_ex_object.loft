@@ -267,6 +267,27 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       built += [true];
       continue;
     }
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: el_types::deps(el_vars::tp(vars, elm)) });
+      nat2 = ir::NdVar { n: elm };
+      nb2: vector<ir::Node> = [el_ir::cl(e, "OpSetInt4", [nat2, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if el_ex_place::vec_lit_len(e, it) > 0 {
+        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        if e.first_pass {
+          continue;
+        }
+        match vb2.x.code {
+          NdInsert { items: vbi } => { nb2 += vbi; },
+          NdNull => { return null; },
+          _ => { nb2 += [vb2.x.code]; }
+        }
+      } else if e.first_pass {
+        continue;
+      }
+      xs += [ex(ir::NdInsert { items: [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + nb2 + [el_ir::cl(e, "OpFinishRecord", [r, nat2, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
+      built += [true];
+      continue;
+    }
     x = el_ex_assign::expression(e, vars, it);
     if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, el_types::adopted(e, inner), x.tp) {
       el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
@@ -2374,6 +2395,15 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   first = if len(types) > 0 { types[0] } else { ir::TyUnknown { n: 0 } };
   // `next(g)` advances a generator's handle (`OpCoroutineNext`, typed as its element) and
   // `exhausted(g)` asks whether it is done; a tuple element's advance is not carried.
+  if source < 0 && name == "clear" && len(list) == 1 && (el_types::base(first) is TyVector || match first { TyRefVar { inner: cfri } => el_types::base(cfri) is TyVector, _ => false }) {
+    cops = el_ex_into::vector_clear_lowering(e, vars, list[0]!, first);
+    if cops != null {
+      if el_trace::on() {
+        el_trace::route(e, "call:clear");
+      }
+      return ex(ir::NdInsert { items: cops! }, ir::TyVoid);
+    }
+  }
   if source < 0 && name == "reserve" && !own_reserve(e, first) {
     return reserve_call(e, list, types);
   }
@@ -3571,6 +3601,17 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if name == "clear" && len(list) == 1 && (el_types::base(x.tp) is TyVector || match x.tp { TyRefVar { inner: cri } => el_types::base(cri) is TyVector, _ => false }) {
+    ctp = match x.tp { TyRefVar { inner: cri2 } => el_types::base(cri2), _ => el_types::base(x.tp) };
+    mcops = el_ex_into::vector_clear_lowering(e, vars, x.code, ctp);
+    if mcops != null {
+      return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ir::NdInsert { items: mcops! } }, ir::TyVoid);
+    }
+    if x.tp is TyOptional {
+      x = ex(x.code, ctp);
+      types[0] = ctp;
+    }
   }
   if name == "remove" && len(list) == 2 && el_types::base(x.tp) is TyVector {
     return vector_remove(e, vars, at, x, ex(list[1], types[1]));

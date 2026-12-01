@@ -1051,6 +1051,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else { -1 },
     NdCall { def_nr, args } => {
       if projection_op(el::def(e, def_nr).name) && len(args) > 0 {
         return place_root(e, args[0]);
