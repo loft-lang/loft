@@ -7,8 +7,9 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **3** — D-iter-21, D-iter-23 and D-iter-24, opened 2026-12-01 with the rules under *Writes
-while a walk runs* (below, each with its issue; D-iter-20 and D-iter-22 closed 2026-12-01).  Before
+OPEN: **2** — D-iter-23 and D-iter-24, opened 2026-12-01 with the rules under *Writes
+while a walk runs* (below, each with its issue; D-iter-20, D-iter-21 and D-iter-22 closed
+2026-12-01).  Before
 them the count was 0, and that zero was new, not the one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
 TYPE (`tests/scripts/1074-combinators-over-tuple-elements.loft`) but never varies what the
@@ -47,15 +48,18 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 > `loft-suite/rules/iteration/I-Replace/a-walk-keeps-the-collection-it-started-with.loft`,
 > `loft-suite/rules/iteration/I-Replace/a-cursor-and-replacing-ref-argument-is-refused.loft`.
 
-### D-iter-21 — OPEN (2026-12-01, loft#2722): a snapshot walk never gives a key replaced ahead of it
-- **Violates:** `(I-Snapshot)` (a same-key replace takes the replaced record's place).
-- **Where:** `keyed_snapshot`'s walk holds records; a replace is an unlink and a new record
-  (`(Col-Group-Dup)`'s displacement), so the snapshot's entry is gone at its turn.
-- **Effect:** `h += [P{k:4,…}]` through a call while a hash walk is at key 2 answers ` 2a 6c` for
-  ` 2a 4NEW 6c`: a key the hash held throughout is never given, silently.  Probe `full/r06`.
-- **Status:** OPEN — § S2s.
-- **Removal:** the replacing record takes the replaced one's snapshot entry (or keeps its
-  identity, as `(Col-Group)` says a vector member's element write does).
+> **D-iter-21 — OPENED AND CLOSED (2026-12-01, loft#2722). A snapshot walk never gave a key
+> replaced ahead of it.**  `(I-Snapshot)`: a same-key replace in a `hash` or `trie` takes the
+> replaced record's place in any live snapshot walk, while removing a key first and re-adding it
+> drops the key from the snapshot.  **Effect.**  `h += [P{k:4,…}]` or `h[4] = P{k:4,…}` while a
+> `hash` or `trie` walk stood at an earlier key answered `2a 6c` for `2a 4NEW 6c`, and repeated
+> replaces in an inline small hash triggered `inline_rebuild` freeing the inline record under live
+> `(rec, pos)` snapshot slots (`LOFT_POISON=1`).  **Fix.**  Added `Stores::replace_in_scratches`
+> (`src/database/allocation.rs`) and `loft_replace_in_scratches` (`src/c/loft_hash.h`), wired all
+> `hash` and `trie` same-key displacement and inline-table rebuild/demotion paths (`structures.rs`,
+> `search.rs`, `hash.rs`, `loft_hash.h`, `loft_radix_db.h`, `loft_keyed.h`), while keeping
+> `forget_in_scratches` for removals and key-changing group unfiles.  Guard
+> `loft-suite/rules/iteration/I-Snapshot/a-snapshot-walk-gives-a-key-the-collection-kept.loft`.
 
 > **D-iter-22 — OPENED AND CLOSED (2026-12-01, loft#2723). The loop variable was not materialised
 > when its collection was disturbed.**  `(I-Item)`, binding.md `(B-View)`, heap.md
