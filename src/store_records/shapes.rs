@@ -444,7 +444,31 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
             }
         }
     }
-    groups.into_values().collect()
+    let mut out: BTreeSet<Graph> = groups.into_values().collect();
+    // Still past the cap: forget, one at a time, the local whose loss merges the most graphs
+    // (an unknown local draws no finding: findings go, none come).
+    // `LOFT_RECORDS_SHAPES_NO_FORGET=1` gives up instead.
+    if crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_FORGET").is_some()) {
+        return out;
+    }
+    while out.len() > CAP {
+        let keys: BTreeSet<u16> = out.iter().flat_map(|g| g.names.keys().copied()).collect();
+        let forget = |gs: &BTreeSet<Graph>, k: u16| -> BTreeSet<Graph> {
+            gs.iter()
+                .map(|g| {
+                    let mut h = g.clone();
+                    h.names.remove(&k);
+                    h.canon()
+                })
+                .collect()
+        };
+        let best = keys.iter().map(|k| (forget(&out, *k).len(), *k)).min();
+        match best {
+            Some((n, k)) if n < out.len() => out = forget(&out, k),
+            _ => break,
+        }
+    }
+    out
 }
 
 /// Whether two targets name one store: `None` where the graph cannot say.
@@ -1721,8 +1745,13 @@ impl Run<'_> {
                         } else {
                             self.var_name(*k)
                         };
-                        let ts: Vec<&str> = ts.iter().map(String::as_str).collect();
-                        format!("{name} ∈ {{{}}}", ts.join(", "))
+                        let shown: Vec<&str> = ts.iter().take(4).map(String::as_str).collect();
+                        let more = if ts.len() > 4 {
+                            format!(", … {} more", ts.len() - 4)
+                        } else {
+                            String::new()
+                        };
+                        format!("{name} ∈ {{{}{more}}}", shown.join(", "))
                     })
                     .collect();
                 format!(

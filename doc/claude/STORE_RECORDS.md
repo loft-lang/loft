@@ -776,7 +776,9 @@ and go through an arm the records rule out only where they are sure it runs, on 
 copy of the walk.  Past the cap, graphs that differ only in which nodes are freed merge into
 one whose differing nodes are MAYBE freed — a finding needs a node certainly freed, so the
 merge drops findings and never adds one (`LOFT_RECORDS_SHAPES_NO_WIDEN=1` gives up
-instead).  What they follow:
+instead); still past it, the graphs forget, one at a time, the local whose loss merges the
+most of them — an unknown local draws no finding, so this too only drops findings
+(`LOFT_RECORDS_SHAPES_NO_FORGET=1` gives up instead).  What they follow:
 
 - a bind takes the value's node: a local, a slot read, null, a fn-ref's closure, a new node
   where the records mint a store AT the bind (a copy the lowering makes, a call's answer),

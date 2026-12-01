@@ -18,7 +18,7 @@ make them the checker): the value register, call summaries and the reduced produ
 the lifts, the return buffers, the owner witness's cures and the coalesce temps are
 modelled, and tuple members and the parameter rebind; the graphs read every clean suite
 cell clean and catch every `@catches` pair the records catch (51 with a finding of the
-fault's kind), and one the records miss.  Left: 4 functions given up, then the graphs as the
+fault's kind), and one the records miss; no function gives up.  Left: the graphs as the
 checker.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
@@ -174,13 +174,13 @@ a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the grap
 clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
 `_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce | tuples | rebind |
-|---|---|---|---|---|---|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 | 50 | 51 |
-| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 | 1 | 0 |
-| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 |
-| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 | 0 | 0 |
-| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 | 4 | 4 |
+| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce | tuples | rebind | give-ups |
+|---|---|---|---|---|---|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 | 50 | 51 | 51 |
+| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 | 1 | 0 | 0 |
+| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 | 0 | 0 | 0 |
+| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 | 4 | 4 | 0 |
 
 From the coalesce column on, CAUGHT needs a finding whose kind answers the fault's
 (`own_sweep.ANSWERS`); one of another kind only is `CAUGHT?` (2 pairs, for both checkers:
@@ -231,8 +231,14 @@ named alone before the bind, rebound to a value that cannot be that store.  The 
 points-to before the bind is passed per bind (a nested bind in the value had overwritten a
 shared field).
 
-Left for G1: 4 functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names
-each), then the graphs as the checker.
+The give-ups: four functions whose calls each answer a buffer or a fresh store (a summary's
+join), so every statement doubled the graphs with aliasing facts nothing read again.  Past
+the cap, after the freed-bit merge, the graphs now forget one local at a time — the one whose
+loss merges the most graphs — until the set fits: an unknown local draws no finding, so the
+function keeps every finding it can still make instead of losing all of them.  No function
+gives up over the suite; no `@catches` pair was lost; the 1895-run comparison takes 69 s.
+
+Left for G1: the graphs as the checker.
 
 Agreed with @PLN236 C10, not built (loft#2721, a walk reading a collection's records after a
 callee replaced them in place — the store survives, so a per-store checker is blind): a
