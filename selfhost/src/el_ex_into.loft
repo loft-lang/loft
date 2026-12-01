@@ -1585,7 +1585,7 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
   kt = args[2]!;
   single = [el_ir::cl(e, "OpClearKeyed", [place, kt])];
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  rd = heap_def(el_types::base(el_ex_place::place_type(e, vars, args[0]!)));
+  rd = el_ex_place::record_place_def(e, vars, args[0]!);
   if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return single;
   }
@@ -1639,6 +1639,88 @@ pub fn keyed_group_clear(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vec
     }
   }
   ops
+}
+
+// `Parser::clear_vector_at` (`@FR-Col-Group`, `@FR-H-Removed`): reset any keyed sibling views,
+// release linked element records (`OpKeepVectorRange(to, elem, 0, 0)`), then `OpClearVector(to)`.
+pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node> {
+  uplace = el_ir::unspan(place);
+  match uplace {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+        off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+        rd = el_ex_place::record_place_def(e, vars, args[0]!);
+        if off >= 0 && rd >= 0 && el::def(e, rd).known_type != el_schema::NO_TYPE {
+          has_field = len([for f in el_schema::struct_fields(e, el::def(e, rd).known_type) if f.position == off { 1 }]) > 0;
+          if has_field {
+            gc = keyed_group_clear(e, vars, uplace);
+            if gc != null {
+              return gc!;
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  vbase = el_types::base(match vec_tp { TyRefVar { inner } => inner, _ => vec_tp });
+  elem_tp = match vbase { TyVector { inner } => inner, _ => ir::TyVoid };
+  elem = if elem_tp is TyVoid { -1 } else { el_ex_vector::append_row(e, elem_tp) };
+  if !e.first_pass && elem >= 0 && elem < len(e.b.types) && e.b.types[elem]!.linked {
+    return [el_ir::cl(e, "OpKeepVectorRange", [uplace, ir::NdInt { n: elem }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpClearVector", [uplace])];
+  }
+  [el_ir::cl(e, "OpClearVector", [uplace])]
+}
+
+// `Parser::keyed_sibling_view_fills` (loft#1152): after a whole-vector write to `place`, one
+// `OpIndexGroup` per OTHER member of its linked group.
+pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node) -> vector<ir::Node> {
+  uplace = el_ir::unspan(place);
+  args = match uplace { NdCall { def_nr, args: pa } => if el::def(e, def_nr).name == "OpGetField" { pa } else { [] }, _ => [] };
+  if len(args) != 3 {
+    return [];
+  }
+  off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+  rd = el_ex_place::record_place_def(e, vars, args[0]!);
+  if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
+    return [];
+  }
+  st = el::def(e, rd).known_type;
+  fields = el_schema::struct_fields(e, st);
+  me = -1;
+  for f in fields {
+    if f.position == off {
+      me = f#index;
+    }
+  }
+  if me < 0 || len(fields[me]!.other_indexes) == 0 {
+    return [];
+  }
+  nrs: vector<integer> = [me];
+  for o in fields[me]!.other_indexes {
+    if o != 65535 && !nrs.contains(o) {
+      nrs += [o];
+    }
+  }
+  nrs.sort();
+  ops: vector<ir::Node> = [];
+  for nr in nrs {
+    mf = fields[nr]!;
+    if mf.position != off {
+      ops += [el_ir::cl(e, "OpIndexGroup", [uplace, field_at_offset(uplace, mf.position), ir::NdInt { n: mf.content }, ir::NdInt { n: st }, ir::NdInt { n: me }])];
+    }
+  }
+  ops
+}
+
+// `Parser::vector_clear_lowering` (`fields.rs`): non-null when clearing `place` resets group views
+// or releases linked records, else null so plain `t_6vector_clear` stands.
+pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
+  if e.first_pass {
+    return null;
+  }
+  ops = clear_vector_at(e, vars, place, vec_tp);
+  if len(ops) > 1 { ops } else { null }
 }
 
 // `Parser::field_at`: the field read `to` at another offset of the same record.

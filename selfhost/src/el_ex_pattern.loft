@@ -2595,6 +2595,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
               // The field literal's element temp is minted on this pass too (`unique_elm_var`),
               // so the variables number as Rust's do — a call through a function value names
               // its temporary by that number.
+              fpe = -1;
               if len(items) > 0 {
                 // (`is_field`: a reference into the field's store, never freed itself.)
                 // (Typed by the field's element, `unique_elm_var`'s `parent_tp.content()`: a
@@ -2609,9 +2610,18 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                   _ => {}
                 }
               }
+              fvi2 = match at { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
                   literal_field_exprs(e, vars, it);
+                } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
+                  mint_nested_elms(e, vars, fpe, it, fvi2);
+                  nit = nested_item_type(e, vars, it, fvi2);
+                  ni2 = match el_types::base(nit) { TyVector { inner: nvi } => nvi, _ => ir::TyVoid };
+                  if el_ex_place::vec_lit_len(e, it) > 0 && (ni2 is TyVector || struct_ref(e, ni2) >= 0 || match ni2 { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ni2)) {
+                    ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
+                    vector_def(e, ni2, el_types::elem_name(e, ni2), ntok, false);
+                  }
                 } else if !(e.p.nodes[it] is SRepeat) {
                   el_ex_assign::expression(e, vars, it);
                 }
@@ -3000,7 +3010,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // library has not (`vector<i16>` beside the library's `vector<integer>`), and a vector
       // element's: the middle literal of a three-deep one.)
       ninner = match el_types::base(xs[-1]!.tp) { TyVector { inner: ni } => ni, _ => ir::TyVoid };
-      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && (ninner is TyVector || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner)) {
+      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && (ninner is TyVector || struct_ref(e, ninner) >= 0 || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner)) {
         ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
         // (A declared outer vector's own definitions stand first: Rust registers them where the
         // declaration is read, before the literal's items.)
@@ -3485,7 +3495,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
     }
   } else if append_init_store {
-    ls += [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [w]), ir::NdInsert { items: literal_store(e, vars, v, r, rebind: true) }, ir::NdNull)];
+    ls += [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [w]), ir::NdInsert { items: literal_store(e, vars, v, r, rebind: true, reason: "build_vector_list") }, ir::NdNull)];
   } else if !append && !late_store && len(borrows) == 0 {
     ls += literal_store(e, vars, v, r);
   }
@@ -4065,11 +4075,11 @@ pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: v
 }
 
 // `vector_db`: a fresh `__vdb_N` store for vector local `v`, the local borrowing it.
-pub fn literal_store(e: el::El, vars: el_vars::Vars, v: integer, r: VecRows, rebind: boolean = false, slot: integer = 0) -> vector<ir::Node> {
+pub fn literal_store(e: el::El, vars: el_vars::Vars, v: integer, r: VecRows, rebind: boolean = false, slot: integer = 0, reason: text = "vector_db_init") -> vector<ir::Node> {
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   if rebind {
-    el_vars::set_skip_free(vars, db, "vector_db_init");
-    el_vars::mark_inline(vars, db, "vector_db_init");
+    el_vars::set_skip_free(vars, db, reason);
+    el_vars::mark_inline(vars, db, reason);
   } else {
     el_vars::release_guarded_backings(vars, v);
   }

@@ -3068,6 +3068,40 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
         el::refuse(e, "a `return` of a vector `??` where the buffer was renamed");
         return ex(ir::NdNull, ir::TyNever);
       }
+      // `return a ?? b ?? [literal]` over nullable vector locals (`1618`, `vector_arms_into`):
+      if el_ex_deliver::syntax_coalesce_arm(e, vars, x!) {
+        rd2 = e.context;
+        rba2 = attr_nr(el::def(e, rd2), "__retbuf");
+        if e.first_pass {
+          if rba2 >= 0 {
+            rret2 = el::def(e, rd2).returned[0] ?? ir::TyVoid;
+            if !el_types::deps(rret2).contains(rba2) {
+              e.b.data.definitions[rd2].returned = [el_types::with_deps(rret2, el_types::deps(rret2) + [rba2])];
+            }
+          }
+          return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+        }
+        qbuf2 = vector_buffer(e, vars);
+        qrow2 = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+        if qbuf2 >= 0 && qrow2 >= 0 {
+          qba2 = if rba2 >= 0 { rba2 } else { attr_nr(el::def(e, rd2), el_vars::name_of(vars, qbuf2)) };
+          if qba2 >= 0 {
+            rret3 = el::def(e, rd2).returned[0] ?? ir::TyVoid;
+            if !el_types::deps(rret3).contains(qba2) {
+              e.b.data.definitions[rd2].returned = [el_types::with_deps(rret3, [qba2])];
+            }
+          }
+          pre2: vector<ir::Node> = [];
+          last2 = v.code;
+          match el_ir::unspan(v.code) {
+            NdInsert { items: qi2 } => { if len(qi2) > 0 { pre2 = qi2[..-1]; last2 = qi2[-1]!; } },
+            _ => {}
+          }
+          cons2: vector<integer> = [];
+          deliv2 = ir::NdReturn { inner: el_ex_deliver::vector_arms_into(e, vars, last2, qbuf2, qrow2, cons2) };
+          return ex(if len(pre2) == 0 { deliv2 } else { ir::NdInsert { items: pre2 + [deliv2] } }, ir::TyNever);
+        }
+      }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
       if e.first_pass && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
@@ -3175,6 +3209,26 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
               }
               fb = ir::NdVar { n: fbuf };
               return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [fb]), el_ir::cl(e, "OpAppendVector", [fb, v.code, ir::NdInt { n: frow }]), ir::NdReturn { inner: fb }] }, ir::TyNever);
+            }
+          }
+          // `return wrapg().inner.es`: `OpGetField` over an `"inline ref copy"` block (`164` `d7`).
+          if rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", _ => false } {
+            if e.first_pass {
+              if !e.owed_buffer.contains(e.context) {
+                e.owed_buffer += [e.context];
+              }
+              return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+            }
+            irc_w = el_types::deps(v.tp)[0] ?? -1;
+            irc_buf = vector_buffer(e, vars);
+            irc_ba = attr_nr(el::def(e, e.context), "__retbuf");
+            if irc_w >= 0 && irc_buf >= 0 && irc_ba >= 0 {
+              el_trace::retpromo(e, vars, irc_w, "Bind");
+              irc_ret = el::def(e, e.context).returned[0] ?? result;
+              irc_del = el_types::with_deps(el_types::without_deps(el_types::base(irc_ret)), [irc_ba]);
+              e.b.data.definitions[e.context].returned = [if irc_ret is TyOptional { ir::TyOptional { inner: irc_del } } else { irc_del }];
+              el_vars::unregister_work_ref(vars, irc_w);
+              return ex(ir::NdReturn { inner: el_ex_base::rename_var(v.code, irc_w, irc_buf) }, ir::TyNever);
             }
           }
         },

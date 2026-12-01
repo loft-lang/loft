@@ -959,7 +959,7 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
-        if el_ir::unspan(inner) == ir::NdVar { n: buf } {
+        if el_ir::unspan(inner) == ir::NdVar { n: buf } || (el_ir::unspan(inner) is NdIf && arms_all_var(inner, buf)) {
           r += 1;
         }
       },
@@ -968,6 +968,16 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
     r += buffer_returns(el_ir::children(op), buf);
   }
   r
+}
+
+fn arms_all_var(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => arms_all_var(t, v) && arms_all_var(f, v),
+    NdBlock { block } => len(block[0].operators) > 0 && arms_all_var(block[0].operators[-1]!, v),
+    NdInsert { items } => len(items) > 0 && arms_all_var(items[-1]!, v),
+    NdVar { n: vn } => vn == v,
+    _ => false
+  }
 }
 
 // The constant views in `ops` a `return` statement already copied into `buf`
