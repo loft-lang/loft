@@ -104,17 +104,21 @@ loop variable's answer is already written.  Five points are missing or wrong:
    two records may share a key and "the same key" names no single record.  Recommended over
    stating the skip for a replace: a walk that misses a key the collection never lost is the
    surprise these rules exist to remove.  Written as `(I-Snapshot)`.
-3. **The vector's positional answer, stated.**  **Amend `(I-For)`:**
-   - a removal at or before the place, by any route except `x#remove`, moves the remaining
-     elements down, and the walk's next step skips the one that moved onto its place;
-   - `x#remove` steps the walk back, so nothing is skipped;
+3. **The vector's elements do not move under its walk** (owner: removals outside `x#remove`
+   may be denied for consistency).  Written as `(I-Position)`:
+   - a removal other than `x#remove`, an insert that is not an append, `clear`, `sort`,
+     `sort_by` and `reverse` of the walked vector are refused where the walk can step again
+     after them: inline, through a call, or through a linked member;
+   - a move followed directly by `return`, or by `break` of that loop, is allowed;
    - an append by any route is walked;
-   - the append refusal is a diagnostic on the direct spelling (extended to a linked sibling,
-     `(Col-Group)`), not a guarantee.
+   - a live cursor made by `as` refuses moves the same way, and a stored cursor walks a copy
+     taken at the store.
 
-   Making a vector walk follow its element (the vector's twin of resume-by-key) would need
-   every removal to find the walks over its vector.  It is a separate decision and is not
-   recommended here.
+   Needed only for the vector.  Measured on main: a removal skips an element, an insert before
+   the place repeats the current one (forever, unbounded), and a `sort` gives `5 4 3 4 5`.  A
+   sorted or index resumes by key, and a snapshot kind only misses the removed record, so
+   neither needs a refusal.  The alternative, making a vector walk follow its elements, would
+   need every move to find the walks over its vector, at a run-time cost on every vector.
 4. **`(Col-Group)` × walk.**  **Amend `(Col-Group)`:** a write through any member is a write to
    every member for the walk over it, so `(I-Resume)`, the snapshot and `(I-For)`'s position
    apply whichever member is written.
@@ -343,14 +347,32 @@ Point 1's amendment, built.  Silent-wrong on main, and a read of a freed store f
   snapshot entry whose record is gone by its key before skipping it.  Recommended: keep the
   identity, one home (`Col-Insert`), and every walk kind benefits.
 
-### S2v — the vector's position, stated (points 3 and 4)
+### S2v — a vector's elements do not move under its walk (points 3 and 4; owner: "we can allow to deny removals outside the x#remove if that is needed for consistancy")
 
-Rule text only, plus cells that pin what the build already does:
-- `iteration/I-For/a-removal-at-the-place-skips-the-next.loft` (`r04`, with `x#remove`
-  beside it as the control);
-- `.../an-append-by-any-route-is-walked.loft` (`r01`, `r05`);
-- the append refusal extended to a linked sibling, `check_iter_safety`
-  (`expressions.rs`), refusal cell `r02`.
+`(I-Position)` as written: while a vector walk can step again, its elements do not move.
+Deviation D-iter-24, loft#2725.
+
+- **Cells first:**
+  - `iteration/I-Position/a-walked-vector-is-not-moved-under-its-walk.loft`.  Each refusal:
+    `remove`, `insert`, `clear`, `sort`, `sort_by` and `reverse`; inline, through a call (one
+    and two deep), through a keyed linked member, and from a nested walk's `#remove`; the
+    message names `x#remove` or "after the loop".
+  - The allowed shapes, scored by value: a move followed by `return` or by `break` of that
+    loop; a move of ANOTHER vector; an append by any route (walked, `r01`, `r05`); `x#remove`.
+- **The refusal:** at the move, in the parser beside `check_iter_safety`
+  (`src/parser/expressions.rs`).  Whether the walk can step again is `settle_loop_write`'s
+  test: the next statement is `return`, or `break` of that loop.  Through a call, it uses the
+  callee facts the view walk keeps (`DisturbedParams`, `src/scopes/view_walk.rs`), extended with
+  "moves the elements of a vector parameter".  Through the linked group, `Col-Group`'s membership.
+- **The cursor:**
+  - a move while a cursor made by `as` over the vector is live is refused on the same terms,
+    with liveness read as `(B-Ref-Reshape)` reads it;
+  - a cursor stored in a field or an element walks a copy taken at the store.
+
+  These cells land with S1, since a slice cursor must exist first.
+- **Corpus:** the one direct case (`selfhost/src/own.loft:1269`, `v.remove(y#index); return;`)
+  stays legal.  Before the refusal lands, re-scan with the callee facts, which see moves made
+  inside called functions.
 
 ### S3 — a text slice is walked in its text (D2)
 

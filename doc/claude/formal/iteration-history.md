@@ -7,7 +7,7 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **4** — D-iter-20 to D-iter-23, opened 2026-12-01 with the rules under *Writes while a walk
+OPEN: **5** — D-iter-20 to D-iter-24, opened 2026-12-01 with the rules under *Writes while a walk
 runs* (below, each with its issue).  Before them the count was 0, and that zero was new, not the
 one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
@@ -68,6 +68,23 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 - **Removal:** bind the step to a hidden `x#cur`, test it, then `x = x#cur` as a view of the walked
   collection, where the view walk's existing strip copies it.  Only in loops whose body may
   write a collection.
+
+### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector's elements move under its walk
+- **Violates:** `(I-Position)` (no move but `x#remove` while the walk can step again).
+- **Where:** `Parser::check_iter_safety` (`src/parser/expressions.rs`) refuses only a direct `+=`;
+  nothing refuses `remove`, `insert`, `clear`, `sort`, `sort_by` or `reverse` of the walked vector,
+  inline, through a call (the callee facts the view walk keeps, `DisturbedParams`,
+  `src/scopes/view_walk.rs`) or through a linked-group member.  A cursor made by `as` (this
+  branch) is not yet a walk the check knows, and a stored one does not copy.
+- **Effect:** measured on main @ 0526fcd0e2, both backends: a removal at or before the place skips
+  the next element (`1 2 4 5`), an insert before it gives the current one again (`1 2 2 2 3 4 5`;
+  unbounded, the loop never ends), a `sort` under the walk gives `5 4 3 4 5`.  Silent.  Probe
+  `full/r04`; the corpus has one direct case, `selfhost/src/own.loft:1269`, which returns at once
+  and is allowed.
+- **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2v.
+- **Removal:** the refusal at the move, keyed on the walk being able to step again (the
+  `settle_loop_write` test of `loop-source-written`), through callee facts and the linked group;
+  the cursor's liveness; the copy at a cursor's store.
 
 ### D-iter-23 — OPEN (2026-12-01, loft#2724): `x#remove` is refused in a slice walk, and a cursor has no `#remove`
 - **Violates:** `(I-Remove)`.

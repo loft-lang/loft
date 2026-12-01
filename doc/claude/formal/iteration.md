@@ -118,17 +118,33 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         cursor made over c (I-Cursor) is that walk: rebinding the
                                         place that held c leaves the cursor on c.
   (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk is a
-                                        POSITION, and a write INTO v is read at its turn: an
-                                        element written ahead is given as written; a removal at
-                                        or before the position (other than x#remove, I-Remove)
-                                        moves the later elements down one, so the element that
-                                        moves onto the position just given is NOT given; an
+                                        POSITION, so v's elements do not MOVE while it runs.  A
+                                        removal other than x#remove (I-Remove), an insert that is
+                                        not an append, `clear`, `sort`, `sort_by` and `reverse` of
+                                        v are refused at compile time where the walk can step
+                                        again after them — written in the body, made by a
+                                        function the body calls with v (at any depth), or made
+                                        through a member of v's linked group (collections.md
+                                        Col-Group).  A move the walk never steps past is allowed:
+                                        the statement after it returns, or breaks the loop that
+                                        walks v.  A nested walk over v is a walk of its own: its
+                                        x#remove moves v under the outer walk and is refused
+                                        there.  What a running walk can meet is then defined by
+                                        position: an element written is given as written; an
                                         element appended, by any route, is given when the walk
                                         reaches it, so a walk whose every step appends does not
                                         end.  A slice's bounds are positions fixed when the walk
-                                        starts.  The parser refuses `v += …` written directly in
-                                        the body to the vector it walks — a diagnostic on that
-                                        spelling, which guarantees nothing about the others.
+                                        starts.  The parser also refuses `v += …` written directly
+                                        in the body to the vector it walks — a diagnostic against
+                                        the walk that never ends, not a part of this rule.
+                                        A CURSOR over v (`v as iterator<T>`, I-Cursor) is the same
+                                        walk, running from where it is made: a move of v while the
+                                        cursor is LIVE — read later in this function or in one it
+                                        hands the cursor to — is refused the same way.  A cursor
+                                        stored in a field or an element, where its later steps
+                                        cannot be followed, walks from that store on a COPY of v
+                                        as v was then (B-Copy: storing a value copies it), so no
+                                        later write to v reaches it, appends included.
   (I-Snapshot) for x in c, c a hash, a spatial or a trie — the walk takes a snapshot of c's
                                         records at its FIRST step (for a cursor, its first
                                         `next`, not the `as`), and gives, in Col-Order order, each
@@ -177,10 +193,12 @@ the collection it started with, as it keeps a text or a range's bounds.  A write
 answered by the kind's own order — a vector's position, a sorted or index's key, a hash,
 spatial or trie's snapshot — and the route the write took makes no difference, a call or a
 linked sibling included.  The two consequences a reader trips on are stated, not left to be
-derived: a vector walk skips the element that moves onto its position when something at or
-before it is removed (only `x#remove` steps it back), and it walks every append, so an
-append on every step never ends.  A `sorted` or an `index` has neither problem, which is
-(I-Resume)'s reason to exist.  The loop variable is a view of the element and keeps its value
+derived: a vector walk is a position, so a removal, an insert, a `clear` or a reorder would make
+it skip an element or give one twice, and the compiler refuses them while the walk can still
+step (only `x#remove` removes, and steps the walk back); it walks every append, so an append
+on every step never ends.  A `sorted` or an `index` needs no such refusal — it resumes by key
+(I-Resume) — and a `hash`, `spatial` or `trie` walks its snapshot, so a removal there only
+means the record is not given.  The loop variable is a view of the element and keeps its value
 when that element is moved or removed under it, the same promise every view carries.
 
 ### `while` tests before every round
@@ -418,7 +436,7 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 4.**  Each in full, and the record of the closed entries, is in the companion
+**OPEN: 5.**  Each in full, and the record of the closed entries, is in the companion
 [iteration-history.md](iteration-history.md).
 
 - **D-iter-20** (loft#2721) — a replaced collection is walked as the new one, or freed under the
@@ -429,6 +447,8 @@ case past it (QUALITY-history.md B8i).
   disturbed (`(I-Item)`).
 - **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
   `#remove` (`(I-Remove)`).
+- **D-iter-24** (loft#2725) — a vector's elements move under its walk, which skips or repeats
+  elements (`(I-Position)`).
 
 ## Conformance
 
