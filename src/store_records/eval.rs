@@ -13,6 +13,10 @@ impl Run<'_> {
     /// through (a `break`, `continue` or `return`).
     pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         let mut out = self.eval_node(v, st);
+        // A span's node runs through `eval` again (`eval_node`), which applies what follows.
+        if matches!(v, Value::Span(..)) {
+            return out;
+        }
         if let (Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args), Some((s, _))) =
             (v, &mut out)
         {
@@ -263,7 +267,7 @@ impl Run<'_> {
                 self.returned_after_drop(&s, &value, x);
                 self.leaving(&s, &value, x);
                 Self::hand_on_var(&mut s, x, &value);
-                self.exit(&s, "a return");
+                self.exit(&mut s, "a return");
                 None
             }
             Value::Break(n) => {
@@ -1384,15 +1388,7 @@ impl Run<'_> {
             && let Some(Pt::Param(p)) = old.iter().next()
             && !bound.pts.contains(&Pt::Param(*p))
             && !bound.pts.iter().any(|q| matches!(q, Pt::Unknown))
-            && self.params.iter().position(|q| *q == *p).is_some_and(|i| {
-                self.data
-                    .def(self.d_nr)
-                    .attributes()
-                    .get(i)
-                    .is_some_and(|a| {
-                        !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_))
-                    })
-            })
+            && self.visible_param(*p)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STASHED_PARAM_END").is_some())
         {
             let name = self.var_name(x);

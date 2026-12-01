@@ -92,8 +92,8 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **G1** — the graphs over the lowerings | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0, no function gives up | Done — see below |
 | **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Done — see below |
 | **H2** — the graphs veto the records' false findings | `store_records.rs` (`analyse_all`), `ShapeRun::vetoes` | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Done — see below |
-| **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Done for the lifetime kinds — 8 removed, 9 kept for leaks (below); H3b retires the rest |
-| **H3b** — the graphs judge leaks | `shapes.rs` (`shapes_return`, scope ends) | a store live at the return that no name, slot or answer reaches is a graph leak; then a records leak the graphs followed with every target known and do not reproduce is vetoed as H2 vetoes, and the 9 leak-guarding narrowings are measured again | Proposed |
+| **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Done — 8 removed (below), 6 more by H3b |
+| **H3b** — the graphs judge leaks | `shapes.rs` (`shapes_exit`, `shapes_map`, `vetoes_leak`) | the graphs' leak evidence per site; a records leak they vouch for is vetoed; the leak-guarding narrowings measured again | Done — 6 removed, 3 kept (below) |
 | **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
 | **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open — the vocabulary is in: each store's facts (`LOFT_STORE_FACTS`, STORE_RECORDS.md § The stores' facts) name its locals, holders and end causes with no temps; the findings still use the lowering's names |
 | **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
@@ -314,6 +314,45 @@ finding the veto now drops, or a false leak nothing vetoes.  The four Q1 switche
 (`CLOSURE_PLACE`, `COPY_PAIRS`, `VAR_SETTLE`, `UNREACHED_SLOTS`) were checked to reach the
 run: switched off on the build that had them, `one_none_1` and `par_none_1` bring their records
 finding back, as `VETO`.
+
+## H3b — the graphs' leak evidence
+
+Per site, over the whole walk (shadow arms included): `lost`, a live store of this frame no
+name, argument or slot reaches any more (checked after every op, `shapes_map`); `exit_live`, a
+live store the answer and the parameters do not reach at a return or the function's end
+(`shapes_exit`, inside the records' `exit`), `exit_unsure` where an unknown target is among
+them; `seen`, the graphs made a store of the site.  A records `leak` of site `s` is vetoed
+where `s` is seen and in none of the three, and the graphs neither gave up nor forgot a local
+(`vetoes_leak`; `LOFT_RECORDS_NO_LEAK_VETO`).  No graph leak FINDING is reported: the evidence
+only vetoes.
+
+Building it showed three gaps in the graphs, each a store they thought live that the runtime
+frees, fixed where the runtime frees it:
+
+| Gap | Fix |
+|---|---|
+| `OpCopyRecord(src, dst, tp)` with `tp & 0x8000` frees its source (a move of a fresh value, `state::io`) | the source node is freed after the slot copy |
+| `OpFreeRef(OpGetDbRef(r, off))`, a rebuild's free of the old capture | a slot operand is freed as a tuple member is |
+| a call that writes back through a `&` argument (`f(OpCreateStack(w))`) rebinds `w`, which the graphs do not follow | `w`'s store is `lost`: no veto (`call::may_write_back`) |
+
+The third was found by the catches gate: without it the veto dropped the true leak of the
+`LOFT_NO_PROTECT_AFTER_CALL` pair.  Then each leak narrowing H3 kept, switched off:
+
+| Switch | Combined checker | Ratchet | Outcome |
+|---|---|---|---|
+| `CASCADE_ALTS`, `JOIN_ALT_MEET`, `SLOT_CORR_JOIN`, `SLOT_CORR_NARROW`, `SLOT_DEAD_ARM`, `SLOT_LIVE_NARROW` | unchanged, alone and all six together; catches_records 78 | 0 | removed (219 lines) |
+| `TAGGED_NULL_TEST` | — | 2 leaks | kept: the graphs take the records' tag test (a graph never binds what the records rule out) and, without it, run the infeasible arm |
+| `EXACT_NULL_TEST` | — | 1 leak | kept: the graphs forget a local in that function, so they vouch for nothing there |
+| `PAIRS` | 1 clean cell STATIC (H3) | leaks vetoed | kept: the graphs read its lift resets back |
+
+After the removals every measure is identical to before them: stash 12/30/6, catches 53
+CAUGHT, clean 1778 CLEAN, catches_records 78, own_sweep 1778/1778, ownership_oracle 12/12
+with the ratchet.  Guards — read clean only with the leak veto (`LOFT_RECORDS_NO_LEAK_VETO=1`
+brings 5, 1, 1 and 2 records leaks back): the L-CapKeep cells
+`2719-a-bound-closure-rebuilt-after-a-rebind-on-one-arm-gives-the-store-back.loft`,
+`2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft`,
+`2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft` and
+`each-run-of-a-build-in-a-loop-is-its-own-record-and-a-kept-closure-keeps-its-pass.loft`.
 
 ## Phase ordering
 

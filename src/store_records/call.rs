@@ -1884,6 +1884,11 @@ fn is_null_write_rhs(data: &Data, rhs: &Value) -> bool {
 /// [`writes_back_fresh`] for the top level, and the same write found inside an `if` arm for
 /// `Maybe` (`LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1` reads such a write as none).  A write inside a
 /// loop body counts as `Maybe` too: the loop may run no pass.
+/// Whether the call `d` may write a value back through its `&` argument `i` (`write_back_of`).
+pub(super) fn may_write_back(data: &Data, d: u32, i: usize) -> bool {
+    write_back_of(data, d, i) != WriteBack::None
+}
+
 fn write_back_of(data: &Data, d: u32, i: usize) -> WriteBack {
     write_back_of_depth(data, d, i, 0)
 }

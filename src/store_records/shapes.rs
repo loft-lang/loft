@@ -173,6 +173,14 @@ pub(super) struct ShapeRun {
     /// Per finding, the graph and path it fired on (`explain` only).
     pub(super) witness: BTreeMap<(&'static str, u32), String>,
     serial: std::cell::Cell<u32>,
+    /// The leak evidence (@PLN237 H3b), per site: a store the graphs let go live (no name,
+    /// argument or slot reaches it any more), and one live at an exit that the answer and the
+    /// parameters do not reach (`unsure` where an unknown target could be it).
+    pub(super) lost: BTreeSet<u32>,
+    pub(super) exit_live: BTreeSet<u32>,
+    pub(super) exit_unsure: BTreeSet<u32>,
+    /// The sites the graphs made a store of (`mint`).
+    seen: std::cell::RefCell<BTreeSet<u32>>,
     /// Each store's facts (`facts_on` only).
     pub(super) story: BTreeMap<StoryKey, Story>,
     /// The line each site first made a store at, for the facts (`mint` sees the walk only
@@ -194,6 +202,41 @@ impl ShapeRun {
     /// The walk forgot a local past the cap (`widen`): its silence says less.
     pub(super) fn forgot(&self) -> bool {
         FORGETS.load(std::sync::atomic::Ordering::Relaxed) != self.forgets_at
+    }
+
+    /// Whether the graphs may veto a records leak of a store of `site` (@PLN237 H3b): they
+    /// followed the whole function, made stores of that site, and never let one go live — at
+    /// a rebind, a scope end or an exit — or lost sight of it.  `LOFT_RECORDS_NO_VETO=1` and
+    /// `LOFT_RECORDS_NO_LEAK_VETO=1` veto none.
+    pub(super) fn vetoes_leak(&self, site: u32) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VETO").is_some())
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LEAK_VETO").is_some())
+            && !self.top
+            && !self.forgot()
+            && self.seen.borrow().contains(&site)
+            && !self.lost.contains(&site)
+            && !self.exit_live.contains(&site)
+            && !self.exit_unsure.contains(&site)
+    }
+
+    /// Why the graphs do not veto a records leak of `site` (`vetoes_leak`), for the debugging
+    /// output; `None` where they do.
+    pub(super) fn leak_kept_by(&self, site: u32) -> Option<&'static str> {
+        if self.top {
+            Some("the graphs gave up")
+        } else if self.forgot() {
+            Some("the graphs forgot a local")
+        } else if !self.seen.borrow().contains(&site) {
+            Some("the graphs made no store of the site")
+        } else if self.lost.contains(&site) {
+            Some("a graph let a store of the site go live")
+        } else if self.exit_live.contains(&site) {
+            Some("a graph reaches an exit with a store of the site live")
+        } else if self.exit_unsure.contains(&site) {
+            Some("a graph reaches an exit with a store of the site live, maybe handed out")
+        } else {
+            None
+        }
     }
 
     /// Whether the graphs may veto a records finding of `kind` about local `name` at `line`
@@ -346,6 +389,32 @@ impl Graph {
     /// The canonical form: nodes numbered breadth-first from the locals in order, then by slot
     /// offset; a node no local reaches is dropped, one deeper than `DEPTH` is unknown.  Two
     /// graphs that differ only in node numbering get one form.
+    /// The nodes reachable from `roots` through slots, at any depth.
+    fn reach(&self, roots: impl Iterator<Item = Tgt>) -> BTreeSet<u16> {
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<Tgt> = roots.collect();
+        while let Some(t) = todo.pop() {
+            if let Tgt::Node(n) = t
+                && seen.insert(n)
+            {
+                todo.extend(self.nodes[n as usize].slots.values().copied());
+            }
+        }
+        seen
+    }
+
+    /// Whether an unknown target is reachable from `roots` through slots.
+    fn reaches_unknown(&self, roots: impl Iterator<Item = Tgt>) -> bool {
+        let roots: Vec<Tgt> = roots.collect();
+        roots.contains(&Tgt::Unknown)
+            || self.reach(roots.into_iter()).iter().any(|n| {
+                self.nodes[*n as usize]
+                    .slots
+                    .values()
+                    .any(|t| *t == Tgt::Unknown)
+            })
+    }
+
     fn canon(&self) -> Graph {
         let mut map: Vec<Option<u16>> = vec![None; self.nodes.len()];
         let mut order: Vec<(usize, usize)> = Vec::new();
@@ -649,6 +718,28 @@ impl Run<'_> {
         for g in gs {
             out.extend(f(self, g));
         }
+        for g in &out {
+            let reached = g.reach(g.names.values().chain(g.args.values()).copied());
+            for n in Self::own_live(g) {
+                if !reached.contains(&n)
+                    && self.shape.lost.insert(g.nodes[n as usize].site)
+                    && self.shape.explain
+                {
+                    self.witness("lost", g);
+                    let path = self
+                        .shape
+                        .witness
+                        .get(&("lost", self.line))
+                        .cloned()
+                        .unwrap_or_default();
+                    eprintln!(
+                        "    line {}: {} is let go live{path}",
+                        self.line,
+                        self.label(g, Tgt::Node(n)),
+                    );
+                }
+            }
+        }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);
     }
@@ -698,7 +789,7 @@ impl Run<'_> {
         let join_base = self.join_witness(node, x, val);
         let call_fresh = minted_at(val.unspan()).or_else(|| minted_at(tail));
         let is_fn = matches!(
-            self.data.def(self.d_nr).variables.tp(x),
+            self.data.def(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Function(..)
         );
         // A reassignment whose lowering stashes the old store and frees it after the value,
@@ -860,14 +951,16 @@ impl Run<'_> {
 
     /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
     /// buffer, not a `&` parameter — the one whose stashed free the records judge.
-    fn visible_param(&self, p: u16) -> bool {
-        // As the records ask it (`Run::stashed_free`): the function's parameter attribute.
+    pub(super) fn visible_param(&self, p: u16) -> bool {
+        // The function's parameter attribute, as the records ask it too (`Run::stashed_free`).
         self.params.iter().position(|q| *q == p).is_some_and(|i| {
             self.data
                 .def(self.d_nr)
                 .attributes()
                 .get(i)
-                .is_some_and(|a| !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_)))
+                .is_some_and(|a| {
+                    !a.hidden && !matches!(a.typedef.base(), crate::data::Type::RefVar(_))
+                })
         })
     }
 
@@ -1388,8 +1481,35 @@ impl Run<'_> {
             .first()
             .filter(|a| matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..)))
             .map(|a| self.render(a));
+        self.shapes_write_backs(st, d, args);
         self.shapes_call_effect(st, node, d, args);
         self.shape.subject = None;
+    }
+
+    /// A call that may write back through a `&` argument (`f(OpCreateStack(w))`, @FR-F-ParamRef)
+    /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
+    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`).
+    fn shapes_write_backs(&mut self, st: &State, d: u32, args: &[Value]) {
+        let Shapes::Set(gs) = &st.shapes else {
+            return;
+        };
+        for (i, a) in args.iter().enumerate() {
+            let Value::Call(op, cargs) = a.unspan() else {
+                continue;
+            };
+            if self.op_name(*op) != "OpCreateStack" || !super::call::may_write_back(self.data, d, i)
+            {
+                continue;
+            }
+            let Some(Value::Var(w)) = cargs.first().map(Value::unspan) else {
+                continue;
+            };
+            for g in gs {
+                if let Tgt::Node(n) = g.get(*w) {
+                    self.shape.lost.insert(g.nodes[n as usize].site);
+                }
+            }
+        }
     }
 
     /// A call's effect on each graph, one arm per op.
@@ -1474,20 +1594,40 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // A copy of a record's fields; the type's `0x8000` bit frees the source store after
+            // it (a move of a fresh value, `state::io::replace_keyed`), bare: its fields go on
+            // in the copy.
             "OpCopyRecord" => {
                 let (Some(src), Some(dst)) = (var0, Self::first_var(args, 1)) else {
                     return;
                 };
-                self.shapes_map(st, |_, mut g| {
-                    if let (Tgt::Node(a), Tgt::Node(b)) = (g.get(src), g.get(dst)) {
+                let moves = matches!(args.get(2).map(Value::unspan),
+                    Some(Value::Int(t)) if t & 0x8000 != 0);
+                let what = format!("the copy's free of its source `{}`", self.var_name(src));
+                self.shapes_map(st, |run, mut g| {
+                    let from = g.get(src);
+                    if let (Tgt::Node(a), Tgt::Node(b)) = (from, g.get(dst)) {
                         let slots = g.nodes[a as usize].slots.clone();
                         g.nodes[b as usize].slots = slots;
+                    }
+                    if moves
+                        && matches!(from, Tgt::Node(a) if g.nodes[a as usize].param == u16::MAX)
+                    {
+                        let cause = run.end_cause(&g, src);
+                        run.shape_free(&mut g, from, &what, &cause);
                     }
                     vec![g]
                 });
             }
-            // A tuple member freed (`OpFreeRef(c.0)`): its store, no local to reset.
-            "OpFreeRef" if matches!(args.first().map(Value::unspan), Some(Value::TupleGet(..))) => {
+            // A tuple member freed (`OpFreeRef(c.0)`), or a record's slot
+            // (`OpFreeRef(OpGetDbRef(___clos_1, 0))`, a rebuild's free of the old capture): its
+            // store, no local to reset.
+            "OpFreeRef"
+                if matches!(
+                    args.first().map(Value::unspan),
+                    Some(Value::TupleGet(..) | Value::Call(..))
+                ) =>
+            {
                 let a = &args[0];
                 let what = format!("`OpFreeRef({})`", self.render(a));
                 self.shapes_map(st, |run, mut g| {
@@ -1673,6 +1813,12 @@ impl Run<'_> {
         self.shape.shadowed = run.shape.shadowed;
         // The copy started from this walk's facts: what it adds is a path the graphs run.
         self.shape.story = std::mem::take(&mut run.shape.story);
+        // The copy started from this walk's evidence: what it adds is a path the graphs run.
+        self.shape.events = std::mem::take(&mut run.shape.events);
+        self.shape.lost = std::mem::take(&mut run.shape.lost);
+        self.shape.exit_live = std::mem::take(&mut run.shape.exit_live);
+        self.shape.exit_unsure = std::mem::take(&mut run.shape.exit_unsure);
+        self.shape.seen = std::mem::take(&mut run.shape.seen);
         self.shape.minted = std::mem::take(&mut run.shape.minted);
         out.map_or(Shapes::Off, |(s, _)| s.shapes)
     }
@@ -1720,6 +1866,47 @@ impl Run<'_> {
         });
     }
 
+    /// An exit (a return, the function's end): every store of this frame still live that the
+    /// answer and the parameters do not reach is a leak there (`ShapeRun::exit_live`), unless
+    /// an unknown target among them could be it (`exit_unsure`).  The parameters' own names
+    /// count: a store bound to a buffer parameter goes back to the caller.
+    pub(super) fn shapes_exit(&mut self, st: &mut State) {
+        if !st.shapes.active() {
+            return;
+        }
+        let params: Vec<u16> = self.params.clone();
+        self.shapes_map(st, |run, g| {
+            let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
+                .chain(g.args.values().copied())
+                .chain(params.iter().map(|p| g.get(*p)))
+                .collect();
+            let unsure = roots.contains(&Tgt::Unknown) || g.reaches_unknown(roots.iter().copied());
+            let reached = g.reach(roots.into_iter());
+            for n in Self::own_live(&g) {
+                if !reached.contains(&n) {
+                    let site = g.nodes[n as usize].site;
+                    if unsure {
+                        run.shape.exit_unsure.insert(site);
+                    } else {
+                        run.shape.exit_live.insert(site);
+                    }
+                }
+            }
+            vec![g]
+        });
+    }
+
+    /// The nodes of `g` that are this frame's stores (a site, no parameter) and may be live.
+    fn own_live(g: &Graph) -> Vec<u16> {
+        (0..g.nodes.len())
+            .filter(|&n| {
+                let node = &g.nodes[n];
+                node.freed != FREED && node.param == u16::MAX && node.site != u32::MAX
+            })
+            .filter_map(|n| u16::try_from(n).ok())
+            .collect()
+    }
+
     /// A call through the fn-ref `f`: it reads its record and every capture the record holds.
     pub(super) fn shapes_call_ref(&mut self, st: &mut State, f: u16) {
         if !st.shapes.active() {
@@ -1746,6 +1933,7 @@ impl Run<'_> {
     /// A new node of `site` in `g`, with its serial and line kept for the debugging output.
     fn mint(&self, g: &mut Graph, site: u32) -> Tgt {
         let t = g.add(site);
+        self.shape.seen.borrow_mut().insert(site);
         // A store of no site (`u32::MAX`) is one the facts cannot name: left out.
         if facts_on() && site != u32::MAX {
             self.shape

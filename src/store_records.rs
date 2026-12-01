@@ -511,27 +511,6 @@ fn guarded_rest_reports() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_GUARDED_REST_REPORTS").is_none())
 }
 
-/// `LOFT_RECORDS_NO_SLOT_DEAD_ARM=1`: the dead arm of a slot liveness test leaves the store the
-/// slot names as it was (the records' bisect switch).
-fn slot_dead_arm() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
-/// dropped at a re-mint of its store's site (the records' bisect switch).
-fn slot_corr_join() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_JOIN").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_NARROW=1`: a store narrowed out of a capture slot keeps its
-/// liveness, and a slot is narrowed only against one store (the records' bisect switch).
-fn slot_corr_narrow() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_NARROW").is_none())
-}
-
 /// `LOFT_RECORDS_NO_KEEP_DROP_CASCADE=1`: a keep temporary's guarded `OpDropFnRef` cascades
 /// nothing, as the emitter's stand-down drop (the records' bisect switch).
 fn keep_drop_cascade() -> bool {
@@ -546,25 +525,12 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
         (false, true) => y.clone(),
         (false, false) => BTreeSet::new(),
     };
-    // Live on both sides with holders known on each: every path of either side has some
-    // alternative's names all holding the store, so a name in EVERY alternative of both holds
-    // it on every path — a must-holder, though neither side's must-holders alone name it
-    // (`{second}` joined with `[{second, k}, {second, k}]`).  `LOFT_RECORDS_NO_JOIN_ALT_MEET=1`
-    // keeps only the names both sides' must-holders share.
     let both_alts = match (a.has(LIVE), b.has(LIVE)) {
         (true, true) => holder_alts(a).zip(holder_alts(b)),
         _ => None,
     };
-    let live = match &both_alts {
-        Some((x, y))
-            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()) =>
-        {
-            let mut all = x.iter().chain(y);
-            let first = all.next().cloned().unwrap_or_default();
-            all.fold(first, |acc, s| acc.intersection(s).copied().collect())
-        }
-        _ => meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
-    };
+    // The names both sides' must-holders share.
+    let live = meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE));
     let alts = match (a.has(LIVE), b.has(LIVE)) {
         (true, true) => match both_alts {
             Some((x, y)) => normal_alts(x.into_iter().chain(y).collect(), &live),
@@ -645,9 +611,8 @@ fn demote(st: &mut State, site: u32) {
                 if v.pts.remove(&Pt::Store(cur)) {
                     v.pts.insert(Pt::Store(old));
                 }
-                if v.corr.remove(&cur) && slot_corr_join() && (old_quiet || v.corr.contains(&old)) {
-                    v.corr.insert(old);
-                } else if !old_quiet {
+                v.corr.remove(&cur);
+                if !old_quiet {
                     v.corr.remove(&old);
                 }
             }
@@ -817,20 +782,8 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
             match into.get_mut(off) {
                 Some(x) => {
                     x.pts.extend(v.pts.iter().copied());
-                    // A store stays correlated with the slot where, on each side, it is
-                    // correlated there or not live (as for a value, `join_out`).
-                    x.corr = if slot_corr_join() {
-                        x.corr
-                            .union(&v.corr)
-                            .copied()
-                            .filter(|c| {
-                                (x.corr.contains(c) || !info_of(a, *c).has(LIVE))
-                                    && (v.corr.contains(c) || !info_of(b, *c).has(LIVE))
-                            })
-                            .collect()
-                    } else {
-                        x.corr.intersection(&v.corr).copied().collect()
-                    };
+                    // A store stays correlated with the slot where it is on both sides.
+                    x.corr = x.corr.intersection(&v.corr).copied().collect();
                 }
                 None => {
                     into.insert(*off, v.clone());
@@ -1551,7 +1504,7 @@ fn run_fn<'a>(
         run.answer = run.answer.join(run.summary_of(&value.pts));
         run.leaving(&s, &value, Run::tail_var(&body));
         Run::hand_on(&mut s, &value);
-        run.exit(&s, "the end of the function");
+        run.exit(&mut s, "the end of the function");
     }
     run
 }
@@ -1804,7 +1757,18 @@ fn analyse_all(
                         // The heap graphs veto a store-lifetime finding about a local they
                         // followed there with every target known (@PLN237 H2).
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        if shapes::on() && run.shape.vetoes(f.kind, subject, *line) {
+                        let vetoed = if f.kind == "leak" {
+                            run.shape.vetoes_leak(f.site)
+                        } else {
+                            run.shape.vetoes(f.kind, subject, *line)
+                        };
+                        if f.kind == "leak"
+                            && run.shape.explain
+                            && let Some(why) = run.shape.leak_kept_by(f.site)
+                        {
+                            eprintln!("    leak of site {} kept: {why}", f.site);
+                        }
+                        if shapes::on() && vetoed {
                             shape.vetoed.push(text);
                         } else {
                             lines.push(text);
