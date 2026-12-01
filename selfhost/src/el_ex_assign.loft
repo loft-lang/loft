@@ -1658,13 +1658,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       scalar_param = tvar >= 0 && vars.vars[tvar].argument && el_ex_bind::scalar_tuple(el_vars::tp(vars, tvar));
       if tvar >= 0 && (!vars.vars[tvar].argument || scalar_param) && tix >= 0 && tix < len(members) {
         mt = members[tix]!;
-        if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && !vars.heap_member_written.contains(tvar) {
+        if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && (op != "=" || !starts_with(el_vars::name_of(vars, tvar), "__tp_")) && !vars.heap_member_written.contains(tvar) {
           vars.heap_member_written += [tvar];
         }
         // `a.0 += [k]`: the ordinary append over the member (`parse_append_vector`) — a `_vec_N`
         // naming it, sized, each item pushed, and the member set to it where it was null.
         app_inner = match el_types::base(mt) { TyVector { inner: ai } => ai, _ => ir::TyVoid };
-        if op == "+=" && !(app_inner is TyVoid) && el_ex_pattern::push_op(app_inner) != "" && match e.p.nodes[rhs!] { SVecLit { items: ais } => len(ais) > 0 && len([for aii in ais if (e.p.nodes[aii] is SRepeat) { aii }]) == 0, _ => false } {
+        if op == "+=" && !(app_inner is TyVoid) && (el_ex_pattern::push_op(app_inner) != "" || app_inner is TyText) && match e.p.nodes[rhs!] { SVecLit { items: ais } => len(ais) > 0 && len([for aii in ais if (e.p.nodes[aii] is SRepeat) { aii }]) == 0, _ => false } {
           aitems = match e.p.nodes[rhs!] { SVecLit { items: ais2 } => ais2, _ => [] };
           vt2 = el_types::with_deps(el_types::without_deps(el_types::base(mt)), [tvar]);
           av = el_vars::create_unique(vars, "vec", vt2);
@@ -1687,20 +1687,44 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           el_vars::in_use(vars, tvar, true);
           aat = ir::NdVar { n: av };
           aops: vector<ir::Node> = [el_ir::v_set(av, ir::NdTupleGet { var: tvar, idx: tix }), el_ir::cl(e, "OpPreAllocVector", [aat, ir::NdInt { n: len(aitems) }, ir::NdInt { n: elem_size(app_inner) }])];
+          tvk = if app_inner is TyText { el_ex_base::vector_store(e, app_inner, "text") } else { -1 };
           for ax in axs {
             asv = stored(e, vars, ax, app_inner);
             if asv == null {
               refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {type_kind(ax.tp)}");
               return ex(ir::NdNull, ir::TyVoid);
             }
-            aops += [el_ir::cl(e, el_ex_pattern::push_op(app_inner), el_ex_pattern::push_args(e, vars, app_inner, aat, asv!))];
+            if app_inner is TyText {
+              aops += [
+                el_ir::v_set(aelm, el_ir::cl(e, "OpNewRecord", [aat, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])),
+                el_ir::cl(e, "OpSetText", [ir::NdVar { n: aelm }, ir::NdInt { n: 0 }, asv!]),
+                el_ir::cl(e, "OpFinishRecord", [aat, ir::NdVar { n: aelm }, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])
+              ];
+            } else {
+              aops += [el_ir::cl(e, el_ex_pattern::push_op(app_inner), el_ex_pattern::push_args(e, vars, app_inner, aat, asv!))];
+            }
           }
           aops += [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: aat }, ir::NdNull), aat];
           return ex(el_ir::v_block(aops, vt2, "Vector"), ir::TyVoid);
         }
         // A keyed member appended a vector literal (`t.0 += [H {…}]`) takes the keyed literal
-        // route (`__kvb_N`) — not carried: refused by name before the literal is read, which
-        // would register the element's vector rows Rust's route never makes.
+        // route (`__kvb_N`).
+        if op == "+=" && keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && e.p.nodes[rhs!] is SVecLit {
+          kct = el_types::without_deps(el_types::base(mt));
+          kvb = el_vars::create_unique(vars, "_kvb", kct);
+          if !e.first_pass {
+            el_vars::register_work_ref(vars, kvb);
+            el_vars::mark_inline(vars, kvb, "build_vector_list");
+          }
+          kops = el_ex_vector::keyed_items(e, vars, kvb, rhs!, link: tvar);
+          if kops == null || e.first_pass {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          el_vars::in_use(vars, tvar, true);
+          kat = ir::NdVar { n: kvb };
+          kblk = el_ir::v_block([el_ir::v_set(kvb, ir::NdTupleGet { var: tvar, idx: tix })] + kops! + [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: kat }, ir::NdNull), kat], kct, "Vector");
+          return ex(kblk, ir::TyVoid);
+        }
         if keyed_kind(el_types::base(mt)) && e.p.nodes[rhs!] is SVecLit {
           el::refuse(e, "a vector literal appended to a keyed tuple member");
           return ex(ir::NdNull, ir::TyVoid);
@@ -1723,6 +1747,19 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           return ex(ir::NdNull, ir::TyVoid);
         }
         el_vars::in_use(vars, tvar, true);
+        if op == "=" && !(mt is TyOptional) && struct_ref(e, mt) >= 0 && struct_ref(e, el_types::base(tx.tp)) == struct_ref(e, mt) && !(tx.tp is TyOptional) {
+          return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code }, ir::TyVoid);
+        }
+        if op == "=" && !(mt is TyOptional) && mt is TyVector && !(tx.tp is TyOptional) && el_types::base(tx.tp) is TyVector {
+          if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension {
+            return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code }, ir::TyVoid);
+          }
+          vc = el_ex_tuple::tuple_member_copy(e, vars, tx);
+          if vc == null {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code }, ir::TyVoid);
+        }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
         if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
           sv = stored(e, vars, tx, mt);

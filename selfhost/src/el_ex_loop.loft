@@ -415,6 +415,9 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   }
   fc = el_ex_pattern::loop_filter(e, vars, h.filter);
   g = if held >= 0 { held } else if e.first_pass { -1 } else { el_vars::create_unique(vars, "__gen", el_types::without_deps(x.tp)) };
+  if !e.first_pass && g >= 0 && lv >= 0 && keyed_kind(el_types::base(step)) {
+    el_vars::set_var_type(vars, lv, el_types::with_deps(step, [g]));
+  }
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -656,7 +659,15 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[ye!] { SCall { at: yca } => yca, _ => -1 };
+  saved_expect_node = vars.expect_node;
+  saved_expect = ex(ir::NdNull, vars.expect);
+  if keyed_kind(el_types::base(step)) && e.p.nodes[ye!] is SVecLit {
+    vars.expect_node = ye!;
+    vars.expect = step;
+  }
   x = el_ex_assign::expression(e, vars, ye!);
+  vars.expect_node = saved_expect_node;
+  vars.expect = saved_expect.tp;
   vars.boxed_tuple_at = outer_boxed;
   if step is TyVoid {
     el::refuse(e, "a `yield` outside a generator");

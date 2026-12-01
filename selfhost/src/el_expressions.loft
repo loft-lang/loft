@@ -140,6 +140,19 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   el_ir::v_block(ops, owned, "synthetic_tuple_return")
 }
 
+fn tail_is_boxed_tuple_return(code: ir::Node) -> boolean {
+  bl = match code { NdBlock { block } => block[0], _ => return false };
+  if len(bl.operators) == 0 {
+    return false;
+  }
+  last_op = el_ir::unspan(bl.operators[-1]!);
+  ret_inner = match last_op { NdReturn { inner } => el_ir::unspan(inner), _ => return false };
+  match ret_inner {
+    NdBlock { block: arb } => arb[0].name == "synthetic_tuple_return",
+    _ => false
+  }
+}
+
 pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   vars.body = body;
   result = el::def(e, e.context).returned[0];
@@ -458,7 +471,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     // (Minted on the second pass alone, after the body's own work refs — only when the tail
     // itself yields a tuple; an explicit `return (…)` was already boxed by `return_expr`.)
-    bw = if e.first_pass || (b.tp is TyNever) { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
+    already_boxed = tail_is_boxed_tuple_return(code);
+    bw = if e.first_pass || (b.tp is TyNever) || already_boxed { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
     match code {
       NdBlock { block } => {
         bl = block[0];
@@ -467,7 +481,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           boxed_bad = true;
         }
         if !e.first_pass && !boxed_bad {
-          if b.tp is TyNever {
+          if (b.tp is TyNever) || already_boxed {
             bl.result = [ir::TyReference { n: btd, dep: [] }];
             code = ir::NdBlock { block: [bl] };
           } else {

@@ -46,6 +46,7 @@ loft-suite/rules/binding/B-Scope/1700d-a-split-binds-literal-is-built-into-the-n
 loft-suite/rules/binding/B-Scope/1955b-a-rebind-reading-its-old-value-keeps-it.loft
 loft-suite/rules/binding/B-Scope/2389-a-local-first-bound-in-a-later-arm-is-in-scope-for-its-free.loft
 loft-suite/rules/binding/B-Scope/2401-a-capture-reassigned-in-a-nested-block-is-read-after-it.loft
+loft-suite/rules/binding/B-Scope/2523-a-closure-after-a-block-cannot-reach-the-blocks-local.loft
 loft-suite/rules/binding/B-Scope/2591-a-name-an-alternation-captured-ends-with-its-arm.loft
 loft-suite/rules/binding/B-Scope/a-loop-name-a-destructure-reuses-compiles.loft
 loft-suite/rules/binding/B-Scope/a-sibling-loop-destructure-is-its-own-binding.loft
@@ -70,6 +71,7 @@ loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-memb
 loft-suite/rules/calls/F-ParamScalar/a-generic-scalar-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/calls/F-ParamScalar/a-generic-text-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/calls/F-ParamScalar/a-scalar-parameter-is-a-copy-at-every-call-form.loft
+loft-suite/rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft
 loft-suite/rules/calls/F-Rec/a-method-on-an-integer-literal-is-a-call.loft
 loft-suite/rules/calls/F-Rec/a-recursion-over-an-index-arena-runs-two-thousand-deep.loft
 loft-suite/rules/calls/F-Rec/a-recursive-call-gets-its-own-frame.loft
@@ -313,6 +315,7 @@ loft-suite/rules/matching/P-Alt/35g-multi-element-alternation.loft
 loft-suite/rules/matching/P-Alt/a-field-sub-pattern-lists-alternatives.loft
 loft-suite/rules/matching/P-Alt/a-tuple-element-lists-alternatives.loft
 loft-suite/rules/matching/P-Anchor/a-failed-alternative-over-an-iterator-leaves-its-items-for-the-next.loft
+loft-suite/rules/matching/P-Cap/a-capture-and-a-plain-struct-stand-at-every-pattern-position.loft
 loft-suite/rules/matching/P-Cap/a-match-arm-captures-its-subject.loft
 loft-suite/rules/matching/P-Guard/2325-a-plain-struct-arm-takes-a-guard.loft
 loft-suite/rules/matching/P-IterBound/a-match-over-an-iterator-materialises-its-whole-source.loft
@@ -467,6 +470,7 @@ loft-suite/rules/rewrites/R-CompleteWrite/a-struct-enum-field-is-covered-only-by
 loft-suite/rules/rewrites/R-Const/a-constant-view-becomes-a-copy-wherever-it-escapes.loft
 loft-suite/rules/rewrites/R-Const/a-literal-bodied-function-is-a-constant.loft
 loft-suite/rules/rewrites/R-Const/a-literal-table-is-built-from-its-constant.loft
+loft-suite/rules/rewrites/R-CopyView/2265-a-loop-variable-copy-made-a-view-is-bound-in-the-loop.loft
 loft-suite/rules/rewrites/R-CopyView/a-cursor-that-only-walks-is-a-view.loft
 loft-suite/rules/rewrites/R-CtorLiteral/a-constructor-literal-keeps-its-arguments-evaluated-once-and-its-vectors-apart.loft
 loft-suite/rules/rewrites/R-CtorLiteral/a-constructor-of-scalars-travels-as-a-value-record-and-one-with-a-vector-is-its-literal.loft
@@ -664,6 +668,7 @@ loft-suite/rules/rewrites/R-ZeroCount/a-zero-count-test-reads-the-byte-count-in-
 loft-suite/rules/tuples/T-Cons/1230-a-keyed-tuple-element-owns-a-copy.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
+loft-suite/rules/tuples/T-Cons/1674-a-tuple-literal-copies-every-heap-member.loft
 loft-suite/rules/tuples/T-Cons/2256-a-text-member-branch-is-copied-per-arm.loft
 loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are-written-in-place.loft
 loft-suite/rules/tuples/T-Record/a-link-to-a-narrow-tuple-member-writes-the-member.loft
@@ -757,6 +762,7 @@ tests/scripts/1064-load-keys-text.loft
 tests/scripts/108-path-helpers.loft
 tests/scripts/11-vectors.loft
 tests/scripts/113-fread-inferred-size.loft
+tests/scripts/1132-a-generator-yield-rides-a-channel-that-carries-it.loft
 tests/scripts/114-file-sync.loft
 tests/scripts/115-snapshot-roundtrip.loft
 tests/scripts/116-file-append-log.loft
@@ -967,6 +973,7 @@ tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft
 tests/scripts/a-buffered-file-read-moves-the-cursor-it-would-have.loft
 tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft
 tests/scripts/a-byte-classifier-reads-its-table.loft
+tests/scripts/a-byte-range-of-a-vector-copied-one-at-a-time-is-one-append.loft
 tests/scripts/a-byte-run-read-once-as-text-is-read-in-place.loft
 tests/scripts/a-byte-wise-text-copy-is-one-append.loft
 tests/scripts/a-call-proving-its-26th-parameter-is-not-a-destination-twin.loft

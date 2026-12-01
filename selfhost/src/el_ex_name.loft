@@ -626,7 +626,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           if keyed_kind(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector {
             return ex(got!, el_types::with_deps(c.tp, [e.closure_var]));
           }
-          return ex(got!, c.tp);
+          return ex(got!, el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]));
         }
         // (`t.depending(closure_param)`: a captured text read borrows the closure record, whose
         // store holds it — `-> text["__closure", …]` where a lambda answers one.)

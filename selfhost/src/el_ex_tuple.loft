@@ -90,14 +90,15 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (Not in a LAMBDA's boxed tail — its tuple answer, returned through its `__retbuf` — whose
     // members are the box's own copies, `test_lambda_tuple_is_boxed`.)
     in_lambda_box = in_boxed_tail && starts_with(el::def(e, e.context).name, "n___lambda_");
-    if field_member && !in_lambda_box && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
+    if field_member && !in_lambda_box && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;
     }
     xb = el_types::base(x.tp);
     copyable_local = (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector));
-    if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member) && !param_member {
+    local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, _ => false };
+    if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member || local_tup_get) && !param_member {
       c = tuple_member_copy(e, vars, x);
       if c == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -564,7 +565,7 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
 pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> Ex? {
   b = el_types::base(t);
   if is_scalar(b) || e.first_pass {
-    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) {
+    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) && !el_convert::struct_enum(b) {
       el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
       return null;
     }
@@ -606,7 +607,7 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
     },
     _ => {}
   }
-  if !(b is TyReference) && !(b is TyVector) && !keyed_kind(b) {
+  if !(b is TyReference) && !(b is TyVector) && !keyed_kind(b) && !el_convert::struct_enum(b) {
     el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
     return null;
   }
