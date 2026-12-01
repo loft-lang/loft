@@ -472,6 +472,83 @@ Found and fixed on the way:
   cursor's type: one name got two types (`an integer expected, a View found` on the C backend)
   — it is named by its cursor now.
 
+## L6d — a walk over a keyed collection resumes by key: the design (2026-12-01, owner: "go with resume-by-key in the walk's step")
+
+**Invariant `(I-Resume)`: a walk over a `sorted` or an `index` resumes by KEY.**  The step after
+the walk gave key `k` gives the least key above `k` (below it, walking `rev`) the collection
+holds at that step, and the walk ends at the first key past its range's end.  A loop and a
+cursor are the same walk, so this holds for `for x in c`, `for x in c[a..b]`, a partial-key
+match, and the cursor `c as iterator<T>` (a generator that is that `for`).  Writes between two
+steps — in the body, through a call, or by another holder of the cursor — are then defined:
+keys inserted past the walk's place are seen, keys removed are not, nothing is visited twice,
+and nothing is invalid.
+
+A `hash`, a `spatial` and a `trie` keep the walk `(I-For)` gives them: an ordered snapshot of
+their records, in which a record removed before the walk reaches it is not visited and one added
+is not seen — they have no order structure to resume in.  (To check: a removed record's slot
+taken by a later insert.)
+
+### Measured before (main @ 0526fcd0e2, both backends answer alike)
+
+| Walk, and the write between two steps | Gives | Due |
+|---|---|---|
+| `index`: the body removes the current record by key (`c[p.k] = null`) | `b` | `b d f h` |
+| `sorted`: the body removes the current record | `b f h` | `b d f h` |
+| `sorted`: the body removes an earlier record | `b d h` | `b d f h` |
+| `sorted`: a call inserts 40 keys between `b` and `d` | `b c00 c01` | all 43 |
+| `sorted`: a call inserts `a` (before the walk's place) | `b b d` | `b d f` |
+| a generator over an `index`, its current record removed between `next`s | `b` | `b d f` |
+| `index`, a call inserts 40 keys | all 43 | all 43 (the record walk, @C147) |
+| `hash`: a call inserts | `b d f` | (snapshot) `b d f` |
+
+The `index` walk already holds a RECORD and finds its slot again by the record's own key
+(@C147, `btree::step_record`); it breaks only when that record is gone — its key is then read
+from a freed record.  The `sorted` (and the `Ordered`, on=3) walk holds a POSITION, which every
+insert or removal before it moves; and a bounded walk of either ends at a position or record
+computed when it began.
+
+### The construction
+
+- **The walk keeps the last key it gave**, in locals the compiler adds beside its state, one per
+  key field of the collection (`{x}#at0…`), assigned from the element after each step that gives
+  one.  A bounded walk keeps its END bound the same way (`{x}#end0…`, the `till` bound walking
+  forward, the `from` bound walking `rev`), evaluated once, before the first step.
+- **`OpStepKey`** replaces `OpStep` for the three ordered kinds (on = 1 index, 2 sorted, 3
+  ordered).  Its operands mirror `OpIterate`'s: `(state, data, on, arg, keys, n_at, at…, n_end,
+  end…)`.  The FIRST step is today's (the walk's state says no item was given yet); it marks the
+  state given.  Every later step:
+  - **fast**: the place the walk stands on still holds the kept key → step from it (`sorted`: the
+    element at the position compares equal; `index`: the hinted slot holds the record and the
+    record's key compares equal — every read in a live node of the current tree);
+  - **otherwise seek**: the first key strictly above the kept one (`vector::sorted_find(.., false,
+    ..)`, `btree::find(.., false, ..)`), or the last strictly below walking `rev`;
+  - **end**: the found key compared with the end bound — past it (or the tree's / vector's end)
+    ends the walk.  A partial bound compares its prefix, as the range does.
+- **`#remove`** stays `OpRemove`; on a resumed walk it only removes — the next step resumes by
+  the kept key, which is right whatever the removal moved.
+- **The cursor** `c as iterator<T>`: the generator `fn(c: <its type>) -> iterator<T> { for e in c
+  { yield e; } }`, so it is that walk, with its `#count`, `#break`, `peek`.  Its lifetime: it
+  holds `c` as a view of `c`'s store (`(B-View)`).
+- **`x#last` on a keyed loop**: a step from here gives nothing — the same seek, without moving.
+
+### Failure paths the cells hold
+
+1. the record the walk stands on removed (in the body, through a call, through the cursor's other
+   holder) → the next key, not the end;
+2. an earlier record removed / a key inserted before the walk's place → no item skipped or repeated;
+3. keys inserted past the place → seen, in order; many (a B+tree split, a sorted vector grown);
+4. a bounded walk whose end record is removed, or a key inserted inside / past the end;
+5. `rev`, a descending key, a text / float / tuple / narrow-integer key, a partial-key match;
+6. `#remove` on a resumed walk, and a removal by key of the current record in the same pass;
+7. the cursor: a holder writes between `next`s; the collection's holder released while the
+   cursor lives (refused or kept alive, never a read of a freed store);
+8. a nested walk over the same collection; `par` and a comprehension over a keyed collection;
+9. cost: the kept key's copy and one compare per step — measured on the bench rows that walk a
+   `sorted` / `index` before the walk is chosen for every loop.
+
+Probes: `probes/c10-shared-cursor/l6d/` — `m_<kind>_<write>.loft`, a generator over the
+collection written between two `next`s; `g5.loft`, a generator lambda over a `sorted`.
+
 ## What it touches
 
 - C9's `receive` (`server`) and `read_line` (`process`): under 2 they are domain names, no
