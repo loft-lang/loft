@@ -11,6 +11,54 @@ use super::*;
 impl Run<'_> {
     /// Run `v` from `st`: the state it ends in and its value; `None` when no path falls
     /// through (a `break`, `continue` or `return`).
+    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+        let mut out = self.eval_node(v, st);
+        if let (Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args), Some((s, _))) =
+            (v, &mut out)
+        {
+            self.shapes_args_done(s, args);
+        }
+        // A node whose value the graphs do not follow leaves their value register unknown,
+        // not the value of the last node inside it (`shapes.rs`, `RESULT`).
+        // A tuple member read answers the member's value; a put binds the member.
+        match v {
+            Value::TupleGet(t, i) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_value(&mut s, |run, g| {
+                        vec![run.operand(g, &Value::TupleGet(t, i))]
+                    });
+                    (s, val)
+                });
+            }
+            Value::TuplePut(t, i, _) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_tuple_put(&mut s, t, i);
+                    self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                    (s, val)
+                });
+            }
+            _ => {}
+        }
+        if matches!(
+            v,
+            Value::CallRef(..)
+                | Value::Tuple(..)
+                | Value::Loop(..)
+                | Value::Yield(..)
+                | Value::Iter(..)
+                | Value::Drop(..)
+        ) {
+            return out.map(|(mut s, val)| {
+                self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                (s, val)
+            });
+        }
+        out
+    }
+
+    /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per IR shape the records follow"
@@ -19,7 +67,7 @@ impl Run<'_> {
         clippy::many_single_char_names,
         reason = "one arm per Value variant, each binding its fields by the IR's own short names"
     )]
-    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+    fn eval_node(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         self.steps += 1;
         if self.steps > STEP_BUDGET {
             self.imprecise = true;
@@ -36,10 +84,19 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
-            Value::Block(b) => self.seq(&b.operators, st),
+            Value::Block(b) => {
+                let out = self.seq(&b.operators, st);
+                out.map(|(mut s, val)| {
+                    self.shapes_scope_ends(&mut s, b.scope);
+                    (s, val)
+                })
+            }
             Value::Insert(ops) => self.seq(ops, st),
             Value::Loop(b) => self.run_loop(&b.operators, st),
             Value::Var(x) => {
+                let mut st = st;
+                let x0 = *x;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
                 for (_, p) in Self::members(&st, *x) {
@@ -49,6 +106,18 @@ impl Run<'_> {
             }
             Value::Set(x, val) => {
                 let mut st = st;
+                let mints_before = if st.shapes.active() {
+                    st.mints.0.clone()
+                } else {
+                    BTreeMap::new()
+                };
+                // What `x` named before the bind: a stashed free of a parameter's store is
+                // judged on it (`shapes_bind`).
+                let alone_before = if st.shapes.active() {
+                    super::shapes::param_alone(&Self::pts(&st, *x))
+                } else {
+                    None
+                };
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -181,11 +250,30 @@ impl Run<'_> {
                         }
                     }
                 }
+                self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
-                let (then_st, else_st) = self.decide(cond, s);
+                let arms = s
+                    .shapes
+                    .active()
+                    .then(|| self.shapes_split(cond, &s.shapes));
+                let pre = arms.is_some().then(|| s.clone());
+                let (mut then_st, mut else_st) = self.decide(cond, s);
+                // The arms the records rule out where a graph runs (`shapes_shadow`).
+                let mut shadow = Vec::new();
+                if let (Some([t, f]), Some(pre)) = (arms, pre) {
+                    for (arm, (all, sure), body) in
+                        [(&mut then_st, t, &**then_v), (&mut else_st, f, &**else_v)]
+                    {
+                        match arm {
+                            Some(s) => s.shapes = super::shapes::cleared(all),
+                            None if sure.has_graphs() => shadow.push((body, sure, pre.clone())),
+                            None => {}
+                        }
+                    }
+                }
                 let then_st = then_st.map(|s| self.pairs_settle(s));
                 let else_st = else_st.map(|s| self.pairs_settle(s));
                 let guard = self.distinct_guard(cond);
@@ -198,11 +286,17 @@ impl Run<'_> {
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
                 let mut out = join_out(then_out, else_out)?;
+                for (body, sh, mut pre) in shadow {
+                    pre.shapes = sh;
+                    let more = self.shapes_shadow(body, pre);
+                    out.0.shapes = super::shapes::join(&out.0.shapes, &more);
+                }
                 Self::normalize(&mut out.0);
                 Some(out)
             }
             Value::Return(val) => {
                 let (mut s, value) = self.eval(val, st)?;
+                self.shapes_return(&mut s);
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
@@ -238,9 +332,19 @@ impl Run<'_> {
                 None
             }
             Value::Drop(x) => self.eval(x, st).map(|(s, _)| (s, Val::null())),
-            Value::Call(d, args) => self.call(v, *d, args, st),
+            Value::Call(d, args) => {
+                self.shapes_pre_free(&st, *d, args);
+                let (mut s, val) = self.call(v, *d, args, st)?;
+                self.shapes_call(&mut s, v, *d, args);
+                // A release after a block's value leaves the value as it was (`value_tails`).
+                if !self.is_void_release(v) {
+                    self.shapes_answer(&mut s, v, *d, args);
+                }
+                Some((s, val))
+            }
             Value::CallRef(g, args) => {
-                let (s, _) = self.args(args, st)?;
+                let (mut s, _) = self.args(args, st)?;
+                self.shapes_call_ref(&mut s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
@@ -265,6 +369,9 @@ impl Run<'_> {
             }
             // A fn-ref holds its closure record.
             Value::FnRef(_, w, _) if *w != u16::MAX => {
+                let mut st = st;
+                let w0 = *w;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(w0)]);
                 let val = Self::read(&st, *w);
                 Some((st, val))
             }
@@ -307,6 +414,7 @@ impl Run<'_> {
                                 self.bind(&mut s, k, value);
                             }
                         }
+                        self.shapes_tuple_members(&mut s, t, xs);
                     }
                     None => {
                         for value in &vals {
@@ -366,7 +474,20 @@ impl Run<'_> {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
             }
-            _ => Some((st, Val::null())),
+            // A literal, a statement's line, a plain fn: the value register is null for a
+            // null, unknown otherwise (`shapes.rs`).
+            _ => {
+                let mut st = st;
+                let null = matches!(v, Value::Null | Value::FnRef(..));
+                self.shapes_value(&mut st, |_, _| {
+                    vec![if null {
+                        super::shapes::Tgt::Null
+                    } else {
+                        super::shapes::Tgt::Unknown
+                    }]
+                });
+                Some((st, Val::null()))
+            }
         }
     }
 
@@ -611,6 +732,8 @@ impl Run<'_> {
                 let k = member_key(x, i as u16).expect("checked above");
                 self.bind(&mut s, k, value);
             }
+            self.shapes_tuple_members(&mut s, x, xs);
+            self.shapes_args_done(&mut s, xs);
             return Some((s, Val::null()));
         }
         if self
@@ -1192,6 +1315,8 @@ impl Run<'_> {
         if let DisplacedFree::Pre { witness } = rb.free
             && rb.arm != ReArm::KeyedNull
         {
+            let witnesses: Vec<u16> = witness.into_iter().chain(rb.entry_w).collect();
+            self.shapes_displaced(&mut st, x, &witnesses);
             let keep = witness
                 .into_iter()
                 .chain(rb.entry_w)
@@ -1455,9 +1580,15 @@ impl Run<'_> {
 
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
+        let level = self.shapes_level_enter();
         for op in ops {
             let value = cur.1;
-            cur = self.eval(op, cur.0)?;
+            self.shapes_keep_value(&mut cur.0, level);
+            let Some(next) = self.eval(op, cur.0) else {
+                self.shapes_level_leave(None, level);
+                return None;
+            };
+            cur = next;
             if self.traced {
                 self.trace(op, &cur.0);
             }
@@ -1467,8 +1598,27 @@ impl Run<'_> {
             if self.is_void_call(op) || self.is_void_release(op) {
                 cur.1 = value;
             }
+            if self.statement_like(op) {
+                self.shapes_restore_value(&mut cur.0, level);
+            }
         }
+        self.shapes_level_leave(Some(&mut cur.0), level);
         Some(cur)
+    }
+
+    /// A statement that answers no value: a bind, a void call, a release, an inserted
+    /// statement, or a test whose arms are such statements.  The graphs keep the block's
+    /// value across it (`shapes.rs`, the value register).
+    pub(super) fn statement_like(&self, op: &Value) -> bool {
+        match op.unspan() {
+            Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
+            Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
+            Value::If(_, t, e) => {
+                self.statement_like(t)
+                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+            }
+            _ => false,
+        }
     }
 
     /// `LOFT_STORE_TRACE=<fn substring>`: each statement of a matching function, with what
@@ -1569,6 +1719,9 @@ impl Run<'_> {
                     .collect();
                 let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
             }
+        }
+        if st.shapes.active() {
+            let _ = write!(o, "\n    {}", self.shapes_show(&st.shapes));
         }
         eprintln!("[store-trace] {o}");
     }
@@ -1783,7 +1936,8 @@ impl Run<'_> {
         let mut s = st;
         let mut vals = Vec::with_capacity(args.len());
         for a in args {
-            let (s2, value) = self.eval(a, s)?;
+            let (mut s2, value) = self.eval(a, s)?;
+            self.shapes_arg(&mut s2, a);
             if let Value::Var(x) = a.unspan() {
                 self.use_var(&s2, *x, "a call");
             } else if matches!(a.unspan(), Value::Block(_))

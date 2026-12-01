@@ -1119,7 +1119,7 @@ impl Run<'_> {
                             && p.contains(&Pt::Store(*k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(function.name(v).starts_with("___clos_")
+                                || !(super::decide::is_record_name(function.name(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1134,6 +1134,13 @@ impl Run<'_> {
             if let Some(freed) = freed {
                 let name = self.var_name(f);
                 let f_may_be_null = Self::pts(&s, f).contains(&Pt::Null);
+                // `f` names ONE record at run time, so its drop is one cascade: a store the
+                // slots of two records it may name both hold (two generations of one build
+                // site, after a loop) is ended once, not read as freed again by the second.
+                // `LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record.
+                let once_off =
+                    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DROP_ONCE").is_some());
+                let mut ended_here = BTreeSet::new();
                 for (k, offs) in freed {
                     let shared_in_live_slot = f_may_be_null
                         && s.slots.iter().any(|(&r, m)| {
@@ -1141,7 +1148,17 @@ impl Run<'_> {
                                 && super::info_of(&s, r).has(super::LIVE)
                                 && m.values().any(|v| v.pts.contains(&Pt::Store(k)))
                         });
-                    self.end_record_slots(&mut s, k, &offs, &name, shared_in_live_slot);
+                    if once_off {
+                        ended_here.clear();
+                    }
+                    self.end_record_slots(
+                        &mut s,
+                        k,
+                        &offs,
+                        &name,
+                        shared_in_live_slot,
+                        &mut ended_here,
+                    );
                 }
             }
         }
@@ -1213,6 +1230,24 @@ impl Run<'_> {
             let strong = recs.len() == 1;
             self.pairs_slot_written(&mut s, w, Some(off), None, true);
             for k in recs {
+                // The slot gives up what it held: the record holds none of it from here, on
+                // the path where `w` names this record (`hold` reads the slot after this).
+                // `LOFT_RECORDS_NO_NULL_SLOT_FORGETS=1` keeps the record as a holder.
+                if !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_NULL_SLOT_FORGETS").is_some()
+                ) {
+                    let held: Vec<SKey> = s
+                        .slots
+                        .get(&k)
+                        .and_then(|m| m.get(&off))
+                        .map(|v| Self::stores_of(&v.pts))
+                        .unwrap_or_default();
+                    for old in held {
+                        if let Some(info) = s.stores.get_mut(&old) {
+                            super::forget_holder(info, w);
+                        }
+                    }
+                }
                 if let Some(v) = s.slots.get_mut(&k).and_then(|m| m.get_mut(&off)) {
                     if strong {
                         v.pts = [Pt::Null].into();
@@ -1260,15 +1295,7 @@ impl Run<'_> {
             match Self::first_var(args, 0) {
                 // A capture into a closure record that stays in this frame: the record holds
                 // the store for as long as it lives, and the frame still releases it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_")
-                        && !self.leaving.contains(&w) =>
-                {
+                Some(w) if self.is_closure_record(w) && !self.leaving.contains(&w) => {
                     self.hold(
                         &mut s,
                         w,
@@ -1283,14 +1310,7 @@ impl Run<'_> {
                 // owner still releases the store (`u`'s child linked into `k.to`).
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_") =>
-                {
+                Some(w) if self.is_closure_record(w) => {
                     s.field_captures
                         .entry(w)
                         .or_default()

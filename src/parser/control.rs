@@ -2205,7 +2205,11 @@ impl Parser {
             l.push(Value::Var(tmp));
             t = result.clone();
         }
-        self.ret_site_reads(tail_at, tail_mark);
+        // Only a body's own tail is a return site; a loop body's or an arm's last statement
+        // is not, and is read as part of the statement that holds it.
+        if context == "return from block" {
+            self.ret_site_reads(tail_at, tail_mark);
+        }
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
         self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the
@@ -16643,6 +16647,9 @@ impl Parser {
             }
         }
         self.last_called = u32::MAX;
+        // The callee a pass-1 call names before it is dispatched: `u32::MAX` for a name no
+        // definition holds yet (`note_unsettled_call` reads it with the call's result).
+        let mut named = u32::MAX;
         if self.first_pass {
             // The definition name is built in a reused buffer: a call to a declared function, the
             // common case, allocates nothing here (the front-end allocation pins).
@@ -16650,8 +16657,8 @@ impl Parser {
             def.clear();
             def.push_str("n_");
             def.push_str(name);
-            self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
-            self.note_unsettled_call(&def, &list, &types);
+            named = self.data.def_nr(&def);
+            self.last_forward_call = (named == u32::MAX).then(|| def.clone());
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
@@ -16669,6 +16676,9 @@ impl Parser {
             &arg_pos,
             name_pos,
         );
+        if self.first_pass {
+            self.note_unsettled_call(named, &list, &types, &ret);
+        }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(val, &arg_aliases, &named_facts);
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef

@@ -35,6 +35,7 @@ mod decide;
 mod ends;
 mod eval;
 mod pairs;
+mod shapes;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,6 +199,19 @@ struct State {
     /// The pair relation (`pairs.rs`): per pair of places an identity test compares, the
     /// combinations of what they name that occur together.
     rel: pairs::Rel,
+    /// The graph set beside the records (`shapes.rs`, `LOFT_RECORDS_SHAPES=1`).
+    shapes: shapes::Shapes,
+}
+
+impl State {
+    /// A function's state at its start: nothing named yet, and the graph set's one empty
+    /// graph where it is on (`shapes.rs`).
+    fn start(def: &crate::data::Definition) -> State {
+        State {
+            shapes: shapes::Shapes::start(def),
+            ..State::default()
+        }
+    }
 }
 
 /// A set that holds a fact about a store on every path where the store is live: kept where
@@ -509,6 +523,12 @@ fn slot_dead_arm() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
 }
 
+/// `LOFT_RECORDS_NO_UNREACHED_SLOTS=1`: a join widens a slot with what it holds on a side
+/// where no name reaches its record (`join_slots`).
+fn unreached_on() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_UNREACHED_SLOTS").is_none())
+}
+
 /// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
 /// dropped at a re-mint of its store's site (the records' bisect switch).
 fn slot_corr_join() -> bool {
@@ -537,21 +557,38 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
         (false, true) => y.clone(),
         (false, false) => BTreeSet::new(),
     };
+    // Live on both sides with holders known on each: every path of either side has some
+    // alternative's names all holding the store, so a name in EVERY alternative of both holds
+    // it on every path — a must-holder, though neither side's must-holders alone name it
+    // (`{second}` joined with `[{second, k}, {second, k}]`).  `LOFT_RECORDS_NO_JOIN_ALT_MEET=1`
+    // keeps only the names both sides' must-holders share.
+    let both_alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => holder_alts(a).zip(holder_alts(b)),
+        _ => None,
+    };
+    let live = match &both_alts {
+        Some((x, y))
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()) =>
+        {
+            let mut all = x.iter().chain(y);
+            let first = all.next().cloned().unwrap_or_default();
+            all.fold(first, |acc, s| acc.intersection(s).copied().collect())
+        }
+        _ => meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
+    };
+    let alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => match both_alts {
+            Some((x, y)) => normal_alts(x.into_iter().chain(y).collect(), &live),
+            None => Vec::new(),
+        },
+        (true, false) => a.alts.clone(),
+        (false, true) => b.alts.clone(),
+        (false, false) => Vec::new(),
+    };
     SInfo {
         status: a.status | b.status,
-        live: meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
-        alts: match (a.has(LIVE), b.has(LIVE)) {
-            (true, true) => match (holder_alts(a), holder_alts(b)) {
-                (Some(x), Some(y)) => normal_alts(
-                    x.into_iter().chain(y).collect(),
-                    &meet(&a.live, true, &b.live, true),
-                ),
-                _ => Vec::new(),
-            },
-            (true, false) => a.alts.clone(),
-            (false, true) => b.alts.clone(),
-            (false, false) => Vec::new(),
-        },
+        live,
+        alts,
         ended: meet(&a.ended, a.has(ENDED), &b.ended, b.has(ENDED)),
         stale: match (a.has(ENDED), b.has(ENDED)) {
             (true, true) => match (&a.stale, &b.stale) {
@@ -799,7 +836,22 @@ fn join_state(a: &State, b: &State) -> State {
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
         rel: pairs::join_rel(a, b),
+        shapes: shapes::join(&a.shapes, &b.shapes),
     }
+}
+
+/// The graph set's part of one function's run (`shapes.rs`): its findings, whether a state
+/// gave up, and the most graphs one state held.
+struct ShapeOut {
+    lines: Vec<String>,
+    /// Each store's facts (`shapes::facts_on`), for `Definition::store_facts`.
+    facts: Vec<String>,
+    top: bool,
+    top_at: Option<(u32, bool)>,
+    /// The records' findings the graphs vetoed (`ShapeRun::vetoes`).
+    vetoed: Vec<String>,
+    max: usize,
+    shadowed: usize,
 }
 
 /// The closure records' part of a state: slots, their source variables, fn-field captures.
@@ -815,10 +867,41 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
     // A record that does not exist on one side (never minted on that path) holds nothing there:
     // that side's slot map is stale and does not widen the other side's.
     let exists = |st: &State, k: &SKey| info_of(st, *k).status & (LIVE | ENDED) != 0;
+    // A record no name reaches on one side (no local, no other record's slot, no fn field
+    // names it) has no cascade or read left on that path: that side's slot map is dead and
+    // does not widen the other side's.  The kept-record hand-over's skip arm, where the
+    // displaced fn-ref held no record, joined with the take arm that emptied the slot
+    // (@FR-L-CapKeep).  `LOFT_RECORDS_NO_UNREACHED_SLOTS=1` joins them as before.
+    let unreached = |st: &State, k: &SKey| {
+        let p = Pt::Store(*k);
+        !st.vars.values().any(|v| v.contains(&p))
+            && !st.field_captures.values().any(|v| v.contains(&p))
+            && !st
+                .slots
+                .iter()
+                .any(|(r, m)| r != k && m.values().any(|v| v.pts.contains(&p)))
+    };
+    let (mut dead_a, mut dead_b) = (BTreeSet::new(), BTreeSet::new());
+    if unreached_on() {
+        for k in a.slots.keys().filter(|k| b.slots.contains_key(k)) {
+            match (unreached(a, k), unreached(b, k)) {
+                (true, false) => {
+                    dead_a.insert(*k);
+                }
+                (false, true) => {
+                    dead_b.insert(*k);
+                }
+                _ => {}
+            }
+        }
+    }
+    let a_has = |k: &SKey| a.slots.contains_key(k) && !dead_a.contains(k);
     let mut slots = a.slots.clone();
-    slots.retain(|k, _| exists(a, k) || !b.slots.contains_key(k) || !exists(b, k));
+    slots.retain(|k, _| {
+        !dead_a.contains(k) && (exists(a, k) || !b.slots.contains_key(k) || !exists(b, k))
+    });
     for (k, m) in &b.slots {
-        if !exists(b, k) && a.slots.contains_key(k) && exists(a, k) {
+        if dead_b.contains(k) || (!exists(b, k) && a_has(k) && exists(a, k)) {
             continue;
         }
         let Some(into) = slots.get_mut(k) else {
@@ -998,7 +1081,7 @@ fn buf_arg_summary() -> bool {
 }
 
 /// One record per creation site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SiteRec {
     origin: Option<Origin>,
     holders: BTreeSet<u16>,
@@ -1097,6 +1180,7 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
 /// The evaluation steps one function may take before it is marked imprecise.
 const STEP_BUDGET: usize = 4_000_000;
 
+#[derive(Clone)]
 struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
@@ -1185,6 +1269,8 @@ struct Run<'a> {
     member_tuple: bool,
     /// The pairs of places this function's identity tests compare (`pairs.rs`).
     pairs: BTreeSet<(pairs::Place, pairs::Place)>,
+    /// The graph set's part of the walk (`shapes.rs`).
+    shape: shapes::ShapeRun,
 }
 
 impl Run<'_> {
@@ -1460,7 +1546,7 @@ fn run_fn<'a>(
 ) -> Run<'a> {
     let def = data.def(d_nr);
     let params = def.variables.arguments();
-    let mut st = State::default();
+    let mut st = State::start(def);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
     }
@@ -1502,6 +1588,7 @@ fn run_fn<'a>(
         par_sources: Vec::new(),
         member_tuple: false,
         pairs: BTreeSet::new(),
+        shape: shapes::ShapeRun::for_fn(def.name()),
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
@@ -1778,7 +1865,7 @@ fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
-) -> BTreeMap<u32, (Vec<String>, bool)> {
+) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
         .collect();
@@ -1789,7 +1876,7 @@ fn analyse_all(
     let t_all = std::time::Instant::now();
     let mut slow: Vec<(u128, u32)> = Vec::new();
     let mut runs = 0usize;
-    let mut found: BTreeMap<u32, (Vec<String>, bool)> = BTreeMap::new();
+    let mut found: BTreeMap<u32, (Vec<String>, bool, ShapeOut)> = BTreeMap::new();
     for comp in components(data, &fns) {
         for _ in 0..8 {
             let mut changed = false;
@@ -1798,22 +1885,28 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines) = {
+                let (answer, imprecise, lines, shape) = {
                     let run = run_fn(data, ops, sum, d);
-                    let lines: Vec<String> = run
-                        .findings
-                        .iter()
-                        .map(|(f, line)| {
-                            format!(
-                                "store-{} {}{}{}",
-                                f.kind,
-                                site_label(&run, f.site),
-                                f.detail,
-                                line_note(*line)
-                            )
-                        })
-                        .collect();
-                    (run.answer, run.imprecise, lines)
+                    let mut shape = shape_out(&run);
+                    let mut lines: Vec<String> = Vec::new();
+                    for (f, line) in &run.findings {
+                        let text = format!(
+                            "store-{} {}{}{}",
+                            f.kind,
+                            site_label(&run, f.site),
+                            f.detail,
+                            line_note(*line)
+                        );
+                        // The heap graphs veto a store-lifetime finding about a local they
+                        // followed there with every target known (@PLN237 H2).
+                        let subject = f.detail.split('`').nth(1).unwrap_or_default();
+                        if shapes::on() && run.shape.vetoes(f.kind, subject, *line) {
+                            shape.vetoed.push(text);
+                        } else {
+                            lines.push(text);
+                        }
+                    }
+                    (run.answer, run.imprecise, lines, shape)
                 };
                 runs += 1;
                 if profile {
@@ -1836,7 +1929,7 @@ fn analyse_all(
                     sum.insert(d, new);
                     changed = true;
                 }
-                found.insert(d, (lines, imprecise));
+                found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
                 break;
@@ -1868,12 +1961,86 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut out = Vec::new();
-    for (d, (lines, ok)) in &found {
-        if !ok {
+    for (d, (lines, imprecise, shape)) in &found {
+        if !imprecise {
             out.extend(lines.iter().map(|l| (*d, l.clone())));
+            // The graph set's findings where it followed the whole function, tagged (@PLN237 H1).
+            if !shape.top {
+                out.extend(shape.lines.iter().map(|l| {
+                    // `store-<kind> <detail>`, the witness after it left out.
+                    let first = l.lines().next().unwrap_or_default();
+                    let (kind, detail) = first.split_once(' ').unwrap_or((first, ""));
+                    (*d, format!("{kind} (heap graphs) {detail}"))
+                }));
+            }
         }
     }
     out
+}
+
+/// `@PLN237` — each analysed function's store facts, in the source's terms: per store where it
+/// is made, the source locals and records that hold it, what it holds, where it ends and why,
+/// and whether the function hands it out (`Run::story_lines`).  The lowering's temps never
+/// appear.  A function the graphs gave up on says where; one the records lost says so.  For a
+/// tool that keeps them beside a function's other state (the scoped image's `[state]` lines);
+/// `LOFT_STORE_FACTS=<fn>` prints them under the checker as `STATE` lines.
+pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
+    shapes::set_facts(true);
+    let found = {
+        let ops = Ops::new(data);
+        let mut sum = BTreeMap::new();
+        analyse_all(data, &ops, &mut sum)
+    };
+    shapes::set_facts(false);
+    found
+        .into_iter()
+        .map(|(d, (_, imprecise, shape))| (d, facts_text(imprecise, &shape)))
+        .collect()
+}
+
+/// The graph set's part of one function's walk (`analyse_all`): its findings with their
+/// witness paths, the stores' facts where they are gathered, and how far it followed.
+fn shape_out(run: &Run) -> ShapeOut {
+    ShapeOut {
+        lines: run
+            .shape
+            .findings
+            .iter()
+            .map(|(key, detail)| {
+                let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
+            })
+            .collect(),
+        facts: if shapes::facts_on() {
+            run.story_lines()
+        } else {
+            Vec::new()
+        },
+        top: run.shape.top,
+        top_at: run.shape.top_at,
+        max: run.shape.max,
+        shadowed: run.shape.shadowed,
+        vetoed: Vec::new(),
+    }
+}
+
+/// One function's store facts as text (`store_facts`).
+fn facts_text(imprecise: bool, shape: &ShapeOut) -> String {
+    if shape.top {
+        format!("stores=gave-up line={}", shape.top_at.map_or(0, |(l, _)| l))
+    } else if imprecise {
+        "stores=unknown".to_string()
+    } else {
+        shape.facts.join("\n")
+    }
+}
+
+/// `LOFT_STORE_FACTS=<fn>`: the functions whose store facts the checker prints.
+fn facts_shown(name: &str) -> bool {
+    static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ON.get_or_init(|| std::env::var("LOFT_STORE_FACTS").ok())
+        .as_deref()
+        .is_some_and(|f| name.contains(f))
 }
 
 /// The observer entry point, at the end of `close_program`.
@@ -1887,6 +2054,8 @@ pub fn observe(data: &Data) {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut reds = 0usize;
+    let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
+        (0usize, 0, 0, 0, 0);
     for d in (0..data.definitions()).filter(|&d| is_analysed(data, d)) {
         let name = data.def(d).name().to_string();
         let shown = table
@@ -1899,15 +2068,58 @@ pub fn observe(data: &Data) {
             let run = run_fn(data, &ops, &sum, d);
             print_records(&run, &name, sum[&d]);
         }
-        if check && let Some((lines, false)) = found.get(&d) {
+        if check && let Some((lines, false, _)) = found.get(&d) {
             for l in lines {
                 eprintln!("RED {name}: {l}");
                 reds += 1;
             }
         }
+        if facts_shown(&name)
+            && let Some((_, imprecise, shape)) = found.get(&d)
+        {
+            for l in facts_text(*imprecise, shape).lines() {
+                eprintln!("STATE {name}: {l}");
+            }
+        }
+        // The graph set's findings (`shapes.rs`), where it followed the whole function.
+        if check && let Some((_, imprecise, shape)) = found.get(&d) {
+            shape_max = shape_max.max(shape.max);
+            shadowed += shape.shadowed;
+            if !*imprecise {
+                for l in &shape.vetoed {
+                    eprintln!("VETO {name}: {l}");
+                    vetoed += 1;
+                }
+            }
+            if shape.top || *imprecise {
+                shape_top += usize::from(shape.top);
+                if let Some((line, shadow)) = shape.top_at {
+                    eprintln!(
+                        "SHAPE {name}: gave up at line {line}{}: more graphs than the cap",
+                        if shadow {
+                            " (in an arm the records rule out)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            } else {
+                for l in &shape.lines {
+                    eprintln!("SHAPE {name}: {l}");
+                    shape_reds += 1;
+                }
+            }
+        }
     }
     if check {
         eprintln!("STORE-RECORDS: {reds} RED finding(s)");
+        if shapes::on() {
+            eprintln!(
+                "STORE-SHAPES: {shape_reds} finding(s); gave up in {shape_top} function(s); \
+                 at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs; \
+                 {vetoed} records finding(s) vetoed"
+            );
+        }
     }
 }
 
@@ -2081,7 +2293,7 @@ mod tests {
         let mut sum = BTreeMap::new();
         analyse_all(&p.data, &ops, &mut sum)
             .remove(&d)
-            .map(|(lines, _)| lines)
+            .map(|(lines, _, _)| lines)
             .unwrap_or_default()
     }
 

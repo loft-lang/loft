@@ -478,3 +478,75 @@ fn records_flag_an_unwitnessed_amp_param_rebind() {
         "x",
     );
 }
+
+/// A closure kept across loop passes, for the stores' facts (`store_facts_tell_each_store_in_the_sources_terms`).
+const FACTS_PROG: &str = "struct In { v: vector<integer> }
+fn mk(n: integer) -> In { In { v: [1, 2, n] } }
+fn every() -> integer {
+  w = mk(3);
+  first = fn() -> integer { 0 };
+  for _ in 0..2 {
+    f = fn() -> integer { len(w.v) };
+    first = f;
+  }
+  first()
+}
+fn main() {
+  println(\"{every()}\");
+}
+";
+
+/// The `STATE` lines the checker prints for `FACTS_PROG` with `LOFT_STORE_FACTS` set as given.
+fn store_facts_lines(facts: Option<&str>) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("loft-store-facts-{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let prog = dir.join("p.loft");
+    fa::write(&prog, FACTS_PROG).expect("write the program");
+    let mut cmd = loft::platform::process::harness_command(loft_bin());
+    cmd.arg("--interpret")
+        .arg(&prog)
+        .env("LOFT_OWN_ORACLE", "check-records")
+        .env("LOFT_NO_CACHE", "1");
+    if let Some(f) = facts {
+        cmd.env("LOFT_STORE_FACTS", f);
+    }
+    let out = cmd.output().expect("run loft");
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|l| l.starts_with("STATE "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The stores' facts (`store_records::store_facts`, STORE_RECORDS.md § The stores' facts)
+/// tell what each store does in the source's terms.  For a closure kept across loop passes,
+/// `@FR-L-CapKeep` says the record each pass builds is released ONCE, by the last name to let
+/// go of it — the rebind of `first` on the next pass, or `first`'s end — and the store it
+/// captures once, by `w`'s end or the record's cascade.  The lowering's temps (`__own_w`,
+/// `__fkeep_N`, `___clos_1`) never appear; without `LOFT_STORE_FACTS` nothing is printed.
+///
+/// @falsified-at: hand-measured by the run that wrote this test.
+///   CHANNEL: the checker's `STATE` lines on stderr.
+///   ARMED: LOFT_STORE_FACTS=n_every (set by the test).
+///   WITNESS: with `Run::end_cause` answering `released` for every end, the facts read
+///   `ends=10:released,10:with(record@7)` / `ends=8:released,10:released` and the test failed.
+#[test]
+fn store_facts_tell_each_store_in_the_sources_terms() {
+    assert_eq!(
+        store_facts_lines(Some("n_every")),
+        [
+            "STATE n_every: store=mk@4 named=w in=record@7 ends=10:end(w),10:with(record@7)",
+            "STATE n_every: store=record@7 named=f,first holds=mk@4 ends=8:rebind(first),10:end(first)",
+        ],
+        "n_every's store facts"
+    );
+    assert_eq!(
+        store_facts_lines(Some("n_mk")),
+        ["STATE n_mk: store=new@2 returned"],
+        "n_mk's store facts"
+    );
+    assert!(
+        store_facts_lines(None).is_empty(),
+        "facts printed without LOFT_STORE_FACTS"
+    );
+}

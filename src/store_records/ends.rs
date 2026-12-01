@@ -320,6 +320,10 @@ impl Run<'_> {
     /// value's stores from here on — replacing what it held where `w` names one record and
     /// the offset is known (a null empties it: the code generator's give-up of a capture
     /// before a return, `@FR-L-CapOne`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a slot write's three cases (owner slot, view slot, closure record) on one state"
+    )]
     pub(super) fn hold(
         &self,
         st: &mut State,
@@ -391,14 +395,16 @@ impl Run<'_> {
                 // it is live: a path on which `w` names no record does not hold it there.
                 // Only an adopting OWNER slot (`__own_x` or a slot `k`'s `_OpDropAll` frees)
                 // takes its store over; a borrowed or view capture does not.
-                let owner_slot = src.is_some_and(|x| {
+                let owner_src = src.is_some_and(|x| {
                     self.data
                         .def(self.d_nr)
                         .variables
                         .name(x)
                         .starts_with("__own_")
-                }) || (!held.pts.contains(&Pt::Null)
-                    && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
+                });
+                let owner_slot = owner_src
+                    || (!held.pts.contains(&Pt::Null)
+                        && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
                     && owner_slot
                     && let [only] = Self::stores_of(&held.pts)[..]
@@ -409,6 +415,30 @@ impl Run<'_> {
                     info.live.insert(w);
                     for a in &mut info.alts {
                         a.insert(w);
+                    }
+                } else if self.is_closure_record(w)
+                    && owner_src
+                    && !slot_holders_off()
+                    && let Some(u) = src
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS").is_some()
+                    )
+                {
+                    // The slot names what the witness `u` names, as a plain copy `x = u` does: a
+                    // holder set or alternative holding `u` holds the record too.
+                    // `LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS=1` leaves the record out.
+                    for (k, info) in &mut st.stores {
+                        if !info.has(LIVE) || !held.pts.contains(&Pt::Store(*k)) {
+                            continue;
+                        }
+                        if info.live.contains(&u) {
+                            info.live.insert(w);
+                        }
+                        for a in &mut info.alts {
+                            if a.contains(&u) {
+                                a.insert(w);
+                            }
+                        }
                     }
                 }
             }
@@ -430,7 +460,8 @@ impl Run<'_> {
     pub(super) fn cascade_frees(&self, k: SKey) -> Option<BTreeSet<i32>> {
         let function = &self.data.def(self.d_nr).variables;
         let mut out: Option<BTreeSet<i32>> = None;
-        for &v in &self.sites[k.site as usize].holders {
+        let site = self.sites.get(k.site as usize)?;
+        for &v in &site.holders {
             if v >= function.count() {
                 continue;
             }
@@ -476,7 +507,9 @@ impl Run<'_> {
     /// (`OpDropFnRef`), named after the fn-ref `name`.  A slot store already ended on every
     /// path is ended twice.  When `may_skip` is true (`f` may have been nulled by stand-down
     /// because another live record's slot still holds `k`), the cascade leaves `LIVE` set alongside
-    /// `ENDED` for that surviving record's cascade to finish.
+    /// `ENDED` for that surviving record's cascade to finish.  `ended_here` holds the stores
+    /// this drop already ended through another record the fn-ref may name: one cascade runs,
+    /// so those are not ended (or reported) again.
     pub(super) fn end_record_slots(
         &mut self,
         st: &mut State,
@@ -484,6 +517,7 @@ impl Run<'_> {
         offs: &BTreeSet<i32>,
         name: &str,
         may_skip: bool,
+        ended_here: &mut BTreeSet<SKey>,
     ) {
         let slot_targets = |st: &State, v: &super::Val| -> Vec<SKey> {
             let ks = Self::stores_of(&v.pts);
@@ -525,6 +559,9 @@ impl Run<'_> {
         }
         let label = format!("its cascade({name})");
         for h in held {
+            if !ended_here.insert(h) {
+                continue;
+            }
             self.sites[h.site as usize].ends.insert(label.clone());
             let info = info_of(st, h);
             if info.has(ENDED) && !info.has(LIVE) {
@@ -678,10 +715,29 @@ impl Run<'_> {
             }
             // A slot that holds `k` on some paths only, the pair relation shows (`pairs.rs`):
             // `k` ends there and stays live where another name holds it.
+            // The paths where the record holds `k` (an alternative naming `w`, the owner slot's
+            // hand-over put it there) are the ones its cascade ends: those alternatives go, and
+            // where none is left the end is certain.  `LOFT_RECORDS_NO_CASCADE_ALTS=1` keeps them.
+            let alts_left: Option<Vec<BTreeSet<u16>>> = (!info.alts.is_empty()
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CASCADE_ALTS").is_some()))
+            .then(|| {
+                info.alts
+                    .iter()
+                    .filter(|a| !a.contains(&w))
+                    .cloned()
+                    .collect()
+            });
             if how == "its cascade"
+                && !alts_left.as_ref().is_some_and(Vec::is_empty)
                 && let Some((q, q_named)) = self.pair_slot_end(st, w, k)
             {
                 let mut next = info.clone();
+                if let Some(mut left) = alts_left {
+                    if left.len() == 1 {
+                        next.live.extend(left.pop().unwrap_or_default());
+                    }
+                    next.alts = left;
+                }
                 let was_stale =
                     info.has(ENDED) && info.stale.as_ref().is_none_or(|s| s.contains(&q));
                 next.stale = stale_on_end(st, k, &info);

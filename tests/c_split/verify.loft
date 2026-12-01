@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `(R-CSplit)`: a body holding preprocessor conditionals splits, and no part boundary falls
+// inside one.  Each loop's invariant chain is memoised, and under `LOFT_VERIFY` every use
+// checks the memo again: `r * 10` writes that check inside the loop's statement, and
+// `(r + 1) * (r + 2)` also declares its temporaries in a top-level `#ifdef LOFT_VERIFY` region.
+fn main() {
+  t = 0;
+  for r in 1..4 {
+    for k in 0..3 {
+      t += r * 10 + k;
+    }
+  }
+  assert(t == 189, "rows {t}");
+  u = 0;
+  for r in 1..4 {
+    for k in 0..3 {
+      u += (r + 1) * (r + 2) + k;
+    }
+  }
+  assert(u == 123, "products {u}");
+  println("verify ok");
+}

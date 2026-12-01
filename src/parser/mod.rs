@@ -287,6 +287,8 @@ pub(crate) struct BodyStart {
     /// The name index beside `attributes`, restored with them.
     pub(crate) attr_names: std::collections::HashMap<String, usize>,
     pub(crate) variables: crate::variables::Function,
+    /// The body pass 1 left, which pass 2 reads as its lookahead (`(N-Index)`'s length locals).
+    pub(crate) code: Value,
 }
 
 #[allow(clippy::struct_excessive_bools)]

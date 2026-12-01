@@ -3316,14 +3316,48 @@ impl Parser {
                 }
             }
             self.lexer.has_token("{");
+            // `@FR-O-Borrow-Final` — the position `parse_object` keys a literal by.  A literal of
+            // a type pass 1 cannot name yet is skipped here, so its `..base` is the one fact pass
+            // 1 can still record: pass 2 then takes the update road at once instead of building
+            // a fresh record, meeting the `..`, and abandoning it (pass 1's other literals record
+            // the same at their `..`).
+            let literal_pos = *self.lexer.pos();
             let mut depth = 1u32;
+            // A spread starts an ENTRY of this literal: right after its `{` or a `,` of its own,
+            // with no bracket or parenthesis open — a range's `..` (`[for i in 0..n { i }]`)
+            // starts none.
+            let mut nested = 0u32;
+            let mut entry_start = true;
             while depth > 0 {
                 let before = self.lexer.peek().position;
                 if self.lexer.has_token("{") {
                     depth += 1;
+                    entry_start = false;
                 } else if self.lexer.has_token("}") {
                     depth -= 1;
+                    entry_start = false;
                 } else {
+                    let top = depth == 1 && nested == 0;
+                    if top
+                        && entry_start
+                        && self.first_pass
+                        && self.context != u32::MAX
+                        && self.lexer.peek_token("..")
+                    {
+                        self.update_literals.insert((
+                            self.context,
+                            literal_pos.line,
+                            literal_pos.pos,
+                        ));
+                    }
+                    entry_start = top && self.lexer.peek_token(",");
+                    if self.lexer.peek_token("(") || self.lexer.peek_token("[") {
+                        nested += 1;
+                    } else if (self.lexer.peek_token(")") || self.lexer.peek_token("]"))
+                        && nested > 0
+                    {
+                        nested -= 1;
+                    }
                     self.lexer.cont();
                 }
                 if self.lexer.peek().position == before {

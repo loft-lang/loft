@@ -5154,9 +5154,14 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  PREMISES: a cut falls only on a statement boundary of the body's top
                  level — never inside a loop, an `if`, a `match` or a block's value; a
                  `goto` and its label share a part; the hold list (`LOFT_HOLD`) stays in
-                 the function.  A body the pass cannot read for certain stays whole: a
-                 `setjmp`, a preprocessor conditional, a block comment over lines, a
-                 label it cannot place.
+                 the function; no cut falls inside a preprocessor conditional — one
+                 inside a statement moves with it, a top-level `#if … #endif` region
+                 that only acts moves as one unit, and a local a region declares is
+                 declared under the region's condition wherever it is written.  A body
+                 the pass cannot read for certain stays whole: a `setjmp`, a directive
+                 other than a conditional or `#line`, a region with an `#else` or one
+                 that both declares and acts, a block comment over lines, a label it
+                 cannot place.
                  TIERS: every semantics build.  A shipped unit (`--ship`, an ESP app)
                  keeps every function whole, so its C is the C it is without the rule
                  (`functions_whole`), unless `LOFT_C_SPLIT_SHIP=1` asks for the parts.

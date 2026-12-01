@@ -2610,6 +2610,24 @@ or build a local and use that."
         } else {
             d_nr
         };
+        if closure_rec_d != u32::MAX
+            && self.first_pass
+            && self.context != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
+            && !self.data.def(self.context).returned().is_optional()
+            && let Type::Function(params, ret, _, consts) =
+                self.data.def(self.context).returned().base()
+        {
+            // `@FR-O-Borrow-Final` — pass 2 publishes the closure work var below; pass 1 builds no
+            // record, so it publishes the placeholder a caller reads in its place.
+            let tp = Type::Function(
+                params.clone(),
+                ret.clone(),
+                Deps::callee_frame_seen(),
+                *consts,
+            );
+            self.data.definitions[self.context as usize].returned = tp;
+        }
         if closure_rec_d != u32::MAX && !self.first_pass {
             // A5.6-1/2 (16-byte fn-ref + embedded closure):
             // Allocate and populate the closure record at lambda DEFINITION time.

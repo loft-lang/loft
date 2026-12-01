@@ -27,6 +27,14 @@ fn pass2_may_repeat() -> bool {
     crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
 }
 
+/// `LOFT_PASS2_REPEAT=always` — pass 3 runs on every program, not only after a stale read, so
+/// pass 2 can be validated everywhere: with `LOFT_STATE_TRACE=1` the trace after
+/// `state pass3-begin` is pass 3's, and with `LOFT_RETURN_DRIFT=1` each diagnostic pass 3 adds
+/// or drops is a `return-drift\tdiag` line.  Anything that differs is a pass-2 defect.
+fn pass3_always() -> bool {
+    crate::env_once!(std::env::var("LOFT_PASS2_REPEAT").is_ok_and(|v| v == "always"))
+}
+
 impl Parser {
     /// # Panics
     /// With filesystem problems.
@@ -229,7 +237,13 @@ impl Parser {
             self.reverse_iterator = false;
             self.iterable_context = false;
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
-            let returns_read = self.return_protocols();
+            // Read only by pass 3 and by the drift report: one list per definition, the
+            // stdlib's included, so an ordinary compile does not build it.
+            let returns_read = if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+                self.return_protocols()
+            } else {
+                Vec::new()
+            };
             self.reparse_main(filename, content, default);
             // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
@@ -293,6 +307,15 @@ impl Parser {
             // Pass 3 is off: report a caller that read a return pass 2 then changed, which is
             // the defect pass 3 would have hidden.  The census counts these programs.
             if crate::keys::return_drift_enabled() && self.stale_return_read(&returns_read) {
+                for (caller, callee) in self.stale_reads(&returns_read) {
+                    eprintln!(
+                        "return-drift\tstale\t{}\t{}\t{:?} -> {:?}",
+                        self.data.def(caller).name(),
+                        self.data.def(callee).name(),
+                        returns_read[callee as usize],
+                        self.data.def(callee).returned().depend()
+                    );
+                }
                 eprintln!("return-drift\tunsettled after 0 repeat(s)");
             }
             return;
@@ -300,7 +323,13 @@ impl Parser {
         self.pass2_repeating = true;
         let mut repeats = 0;
         let mut settled = true;
-        while self.stale_return_read(&returns_read) {
+        // Pass 2's own diagnostics, to compare with pass 3's (`pass3_always`).
+        let pass2_diags: Vec<String> = if crate::keys::return_drift_enabled() {
+            self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec()
+        } else {
+            Vec::new()
+        };
+        while self.stale_return_read(&returns_read) || (repeats == 0 && pass3_always()) {
             if repeats == PASS2_REPEAT_BOUND {
                 settled = false;
                 // Not settled: a caller still reads a return the final parse changed.  The census
@@ -329,7 +358,41 @@ impl Parser {
             }
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            if self.state_trace_on() {
+                eprintln!("state pass3-begin");
+                // The `var` point prints what changed since this pass last printed a function;
+                // pass 3 is a reading of its own, as pass 2 was.
+                self.trace_vars.clear();
+            }
             self.reparse_main(filename, content, default);
+        }
+        if repeats > 0 && crate::keys::return_drift_enabled() {
+            // The diagnostics pass 3 raised that pass 2 did not (`+`) and the reverse (`-`).
+            let mut after: Vec<String> =
+                self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec();
+            for d in &pass2_diags {
+                if let Some(i) = after.iter().position(|a| a == d) {
+                    after.remove(i);
+                } else {
+                    eprintln!("return-drift\tdiag\t-\t{d}");
+                }
+            }
+            for d in after {
+                eprintln!("return-drift\tdiag\t+\t{d}");
+            }
+            // What pass 3 changed of pass 2's protocols: each is a pass-2 defect's footprint.
+            for d in 0..self.data.definitions().min(returns_read.len() as u32) {
+                let now = self.data.def(d).returned().depend();
+                if matches!(self.data.def_type(d), DefType::Function)
+                    && now != returns_read[d as usize]
+                {
+                    eprintln!(
+                        "return-drift\tpass3\t{}\t{:?} -> {now:?}",
+                        self.data.def(d).name(),
+                        returns_read[d as usize]
+                    );
+                }
+            }
         }
         if settled && repeats > 0 && crate::keys::return_drift_enabled() {
             eprintln!("return-drift\tsettled after {repeats} repeat(s)");
@@ -351,7 +414,10 @@ impl Parser {
     /// second time.  The attributes: `ref_return` renames the hidden buffer onto the local it
     /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
     pub(super) fn begin_final_body(&mut self, d_nr: u32) {
-        self.body_order.push(d_nr);
+        // The order is read only by pass 3 and by the drift report (`stale_reads`).
+        if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+            self.body_order.push(d_nr);
+        }
         let def = &mut self.data.definitions[d_nr as usize];
         if self.pass2_repeating {
             if let Some(start) = self.pass2_start.get(&d_nr) {
@@ -359,6 +425,7 @@ impl Parser {
                 def.attributes.clone_from(&start.attributes);
                 def.attr_names.clone_from(&start.attr_names);
                 def.variables.clone_from(&start.variables);
+                def.code.clone_from(&start.code);
             }
             // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
             // pass 2 began the body knowing none of them.  A read before its binding is recorded
@@ -372,6 +439,7 @@ impl Parser {
                 attributes: def.attributes.clone(),
                 attr_names: def.attr_names.clone(),
                 variables: def.variables.clone(),
+                code: def.code.clone(),
             });
         }
     }
@@ -380,32 +448,51 @@ impl Parser {
     /// from here on.
     pub(super) fn body_end(&mut self, d: u32) {
         if self.first_pass && d != u32::MAX {
+            // Sized once for every definition so far: grown insert by insert, the set cost a
+            // reallocation per doubling over the stdlib's bodies (the front-end allocation pins).
+            if self.pass1_ended.capacity() == 0 {
+                self.pass1_ended.reserve(self.data.definitions() as usize);
+            }
             self.pass1_ended.insert(d);
         }
         self.state_trace_fn_end(d);
     }
 
-    /// Pass 1 reads a call to the function named `def` with `args` of `types`.  Its return is
+    /// Pass 1 read a call to definition `c` (`u32::MAX`: a name no definition held yet) with
+    /// `args` of `types`, which answered `ret`.  Its return is
     /// one nobody settled yet when it is the function being lowered or one not declared yet
     /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
     /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
     /// parameter is the same borrow on both passes, while a borrow of a local view is copied
     /// on pass 2.  Such a call is counted (`unsettled_calls`).
-    pub(super) fn note_unsettled_call(&mut self, def: &str, args: &[Value], types: &[Type]) {
+    pub(super) fn note_unsettled_call(
+        &mut self,
+        c: u32,
+        args: &[Value],
+        types: &[Type],
+        ret: &Type,
+    ) {
         if !self.first_pass
             || self.context == u32::MAX
             || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
         {
             return;
         }
-        let c = self.data.def_nr(def);
-        let unsettled = c == u32::MAX
+        // A name no definition held before the call is a function declared below only when the
+        // call answered nothing pass 1 could type: `len(b.schemas)` names no `n_len` (it is a
+        // method) and answers `integer`.
+        let unsettled = (c == u32::MAX && ret.is_unknown())
             || c == self.context
-            || (!self.pass1_ended.contains(&c)
+            || (c != u32::MAX
+                && !self.pass1_ended.contains(&c)
                 && matches!(self.data.def_type(c), DefType::Function | DefType::Unknown)
                 && self.data.def(c).native.is_empty()
                 && self.data.def(c).rust.is_empty()
                 && self.data.def(c).source == self.data.def(self.context).source);
+        // A parameter is borrowed the same on both passes.  One passed in another position
+        // (`twin(n, b, a)`) can change WHICH parameter the answer borrows, but copying there
+        // turns a borrow the caller relies on into a copy (`pick(b, a, n - 1)`, frame_vars),
+        // and no code differs between the passes for it — so it is not counted.
         let attrs = &self.data.def(self.context).attr_names;
         let local_ref = args.iter().zip(types).any(|(a, t)| {
             matches!(
@@ -452,6 +539,12 @@ impl Parser {
     /// program).  Definition numbers are no order here: a call to a function declared below
     /// mints its definition at the call, numbered before its caller's.
     fn stale_return_read(&self, read: &[Vec<u16>]) -> bool {
+        !self.stale_reads(read).is_empty()
+    }
+
+    /// Each `(caller, callee)` behind [`Self::stale_return_read`]: the caller's body, reached
+    /// before the callee's, calls a callee whose protocol differs from `read`.
+    fn stale_reads(&self, read: &[Vec<u16>]) -> Vec<(u32, u32)> {
         let changed: Vec<u32> = (0..read.len().min(self.data.definitions() as usize))
             .filter(|&d| {
                 matches!(self.data.def_type(d as u32), DefType::Function)
@@ -459,22 +552,53 @@ impl Parser {
             })
             .map(|d| d as u32)
             .collect();
+        let mut out = Vec::new();
         if changed.is_empty() {
-            return false;
+            return out;
         }
         let rank = |d: u32| self.body_order.iter().position(|&b| b == d);
-        self.body_order.iter().enumerate().any(|(at, &c)| {
+        for (at, &c) in self.body_order.iter().enumerate() {
             self.data.def(c).code.any_node(&mut |n| {
-                matches!(n, Value::Call(d, _)
-                    if *d != c && changed.contains(d) && rank(*d).is_some_and(|r| r > at))
-            })
-        })
+                if let Value::Call(d, _) = n
+                    && *d != c
+                    && changed.contains(d)
+                    && rank(*d).is_some_and(|r| r > at)
+                    && !out.contains(&(c, *d))
+                {
+                    out.push((c, *d));
+                }
+                false
+            });
+        }
+        out
     }
 
     /// Parse the main file once more over the definitions the pass before left (`data.reset()`
     /// keeps them, so def numbers hold): pass 2, and the @PLN233 phase-2a repeat of it.  The
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
+        self.body_order.clear();
+        // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
+        // from the parse before, every first bind read as a second one of the other kind.
+        self.text_link_kinds.clear();
+        // Filled on pass 2 only, as the parse goes, so a parse after it starts them empty too:
+        // the `&` links registered so far (a whole-value write to one refills the shared
+        // store), and the complexity charged so far (one charge per construct and parse).
+        self.amp_vector_locals.clear();
+        self.amp_vector_link_partners.clear();
+        self.complexity.clear();
+        self.cc_deepest.clear();
+        // Pass 2's progress, which a parse after it repeats from the start: the referenced
+        // locals assigned so far (the next `=` is a reassignment), the literals found reading
+        // their destination (`@FR-R-Demote`), the loops walked without positions, and the
+        // field reads counted for the `not null` hint.
+        self.referenced_assigned.clear();
+        // `@FR-B-Scope` — the blocks a parse bound its locals in end with that parse; pass 1's
+        // entries are the lookahead a later parse reads, and stay.
+        self.bound_in_block.retain(|&(first, _, _), _| first);
+        self.demote_declined.clear();
+        self.positionless_loops.clear();
+        self.field_read_counts.clear();
         self.applied_imports.clear();
         self.deferred_unknown.clear();
         self.deferred_import_misses.clear();
