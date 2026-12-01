@@ -497,6 +497,7 @@ fn write_definition(
     r.set_field_str(stores, ds::DEF_NO_PREFILL, &d.no_prefill.encode()); // @FR-R-CompleteWrite
     r.set_field_bool(stores, ds::DEF_RETURNED_CONST, d.returned_const); // @FR-Const-Foreign
     r.set_field_bool(stores, ds::DEF_RETURNED_REF, d.returned_ref); // @FR-B-RefType-Return
+    r.set_field_str(stores, ds::DEF_STORE_FACTS, &d.store_facts); // @PLN237
     r.set_field_int(stores, ds::DEF_CLOSURE_RECORD, i64::from(d.closure_record));
     name_list(stores, r, ds::DEF_MUTATED_CAPTURES, &d.mutated_captures);
     name_list(stores, r, ds::DEF_SCALARS_TO_BOX, &d.scalars_to_box);

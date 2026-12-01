@@ -9798,6 +9798,11 @@ fn main() {
         if let Some(out) = std::env::var_os("LOFT_EMIT_SCOPED")
             && p.diagnostics.level() < Level::Error
         {
+            // @PLN237 — each function's stores in the source's terms, for the image's state
+            // (`Definition::store_facts`, printed as `[state]` lines by `report::state_report`).
+            for (d, facts) in loft::store_records::store_facts(&p.data) {
+                p.data.definitions[d as usize].store_facts = facts;
+            }
             emit_parsed_image(&p, &out.to_string_lossy());
         }
         // The front-end bench's falsifier (bench/frontend): a harness that cannot see a

@@ -4965,6 +4965,12 @@ pub struct Definition {
     /// child-rec field (`OpGetField` inside `OpRefFromChildRec`), so callers wrap the call in
     /// `OpRefFromChildRec`.
     pub returned_ref_ool: bool,
+    /// `@PLN237` — what each store does in this body, over every path, in the source's terms:
+    /// one `store=… named=… in=… holds=… ends=… returned` line per store, written by the store
+    /// records' graphs where an image is emitted after the scope pass (`LOFT_EMIT_SCOPED`,
+    /// `store_records::store_facts`); "" elsewhere.  Persisted through the IR store
+    /// (`DEF_STORE_FACTS`), mirrored in `selfhost/src/ir.loft`, printed as `[state]` lines.
+    pub store_facts: String,
     /// DbRef into CONST_STORE for pre-built vector constants.
     /// `None` for non-constant definitions or constants that couldn't be pre-built.
     pub const_ref: Option<crate::keys::DbRef>,
@@ -7874,6 +7880,7 @@ impl Data {
             returned_ref: false,
             returned_ref_param: u16::MAX,
             returned_ref_ool: false,
+            store_facts: String::new(),
             const_ref: None,
             literal_const: u32::MAX,
             forced_size: None,

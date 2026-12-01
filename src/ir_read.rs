@@ -818,6 +818,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
+        store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,
         mutated_captures: read_name_list(
             stores,

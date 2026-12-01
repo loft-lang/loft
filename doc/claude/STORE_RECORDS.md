@@ -902,6 +902,12 @@ by the source local that names it there, or by the rebind or scope end that left
 records lost `stores=unknown`.  Guard: `store_facts_tell_each_store_in_the_sources_terms`
 in `tests/ownership_oracle.rs`.
 
+An image written right after the scope pass (`LOFT_EMIT_SCOPED`) carries the same text per
+function (`Definition::store_facts`), so the image's per-function state prints it beside the
+variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
+`[state] fn=n_every store=mk@4 named=w …`.  No other image carries it.  Guard:
+`tests/store_facts.rs`.
+
 ## Phases
 
 1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
