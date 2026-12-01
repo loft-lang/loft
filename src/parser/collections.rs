@@ -856,11 +856,15 @@ impl Parser {
                         // the table corrects in place when the vector moves (`OpWalkLink`); a
                         // generator's frame moves between resumes, so its walk steps through
                         // the table (`OpWalkStep`).
-                        if matches!(self.data.def(self.context).returned().base(), Type::Iterator(..)) {
+                        if matches!(
+                            self.data.def(self.context).returned().base(),
+                            Type::Iterator(..)
+                        ) {
                             self.vector_walk = Some((w, code.clone(), step, reverse, None));
                             self.cl("OpWalkStep", &[Value::Var(w)])
                         } else {
-                            self.vector_walk = Some((w, code.clone(), step.clone(), reverse, Some(iter_var)));
+                            self.vector_walk =
+                                Some((w, code.clone(), step.clone(), reverse, Some(iter_var)));
                             step
                         }
                     } else {
@@ -5306,8 +5310,7 @@ use #count instead"
                 }
             }
             let vector_walk = match vector_walk {
-                Some(walk) if walk_move.is_some() =>
-                {
+                Some(walk) if walk_move.is_some() => {
                     let (w, vec, _, rev, linked) = &walk;
                     let (rev, site) = (Value::Int(i32::from(*rev)), Value::Int(i32::from(*w)));
                     if let Some(at) = linked {
@@ -9263,6 +9266,10 @@ impl Parser {
     /// with its position stepped once more, or for a text, the next character's offset at the
     /// text's end.  A source that learns its end only by taking the next element answers why
     /// it cannot.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per kind of source a loop steps; each arm is its own end test"
+    )]
     fn loop_last_expr(
         &mut self,
         next: &Value,
@@ -9279,7 +9286,7 @@ impl Parser {
             return match text {
                 Some(t) if next_var != u16::MAX => {
                     // `c#next` is a BYTE offset: the end is the text's size, not its length.
-                    let len = self.cl("OpSizeText", &[t.clone()]);
+                    let len = self.cl("OpSizeText", std::slice::from_ref(t));
                     Ok(self.cl("OpLeInt", &[len, Value::Var(next_var)]))
                 }
                 _ => Err("this text walk keeps no position"),

@@ -4868,27 +4868,26 @@ impl Parser {
                     .find(|(k, _)| *k == n)
                     .map(|(_, b)| *b)
             });
-            match (hash, bit) {
-                (true, Some(b)) => keeps = keeps.with(b),
-                _ => {
-                    let written = name.map_or_else(String::new, |n| {
-                        format!("`{}{n}` ", if hash { "#" } else { "" })
-                    });
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "{written}is not an attribute a cursor keeps — write `#count`, `#last` \
-                         or `#break` between the brackets"
-                    );
-                    while !self.lexer.peek_token("]")
-                        && !self.lexer.peek_token(">")
-                        && self.lexer.peek().has != crate::lexer::LexItem::None
-                    {
-                        self.lexer.cont();
-                    }
-                    self.lexer.has_token("]");
-                    break;
+            if let (true, Some(b)) = (hash, bit) {
+                keeps = keeps.with(b);
+            } else {
+                let written = name.map_or_else(String::new, |n| {
+                    format!("`{}{n}` ", if hash { "#" } else { "" })
+                });
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "{written}is not an attribute a cursor keeps — write `#count`, `#last` \
+                     or `#break` between the brackets"
+                );
+                while !self.lexer.peek_token("]")
+                    && !self.lexer.peek_token(">")
+                    && self.lexer.peek().has != crate::lexer::LexItem::None
+                {
+                    self.lexer.cont();
                 }
+                self.lexer.has_token("]");
+                break;
             }
             if !self.lexer.has_token(",") {
                 self.lexer.token("]");

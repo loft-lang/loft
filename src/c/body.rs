@@ -9432,6 +9432,10 @@ impl FnWriter<'_> {
 
     /// A call through function value `v`: its signature's dispatcher.  A text result's work
     /// buffers the IR appends after the visible arguments are the dispatcher's to make.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the dispatcher's parameters: each one's mode, its `#break` flag, its hidden work buffer"
+    )]
     fn call_ref(&mut self, v: u16, args: &[Value], ind: usize) -> Result<E, String> {
         let crate::data::Type::Function(params, ret, ..) = self.vars.tp(v).base().clone() else {
             return Err("a call through a value that is not a function".into());

@@ -2502,10 +2502,6 @@ impl State {
     /// CO1.2: Advance a coroutine — restore stack, resume execution.
     /// # Panics
     /// Panics on re-entrant advance (coroutine already running).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "borrow-checker constraints prevent splitting this function"
-    )]
     pub fn coroutine_next(&mut self, packed_size: u32) {
         // `packed_size` is `OpCoroutineNext`'s operand: the byte size in the low byte and the
         // channel tag above it (`coroutine_layout::next_operands`).  Only the null a finished
@@ -2576,6 +2572,10 @@ impl State {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "borrow-checker constraints prevent splitting this function"
+    )]
     fn coroutine_step(&mut self, gen_ref: DbRef, packed_size: u32) {
         if gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE {
             self.native_coroutine_next(gen_ref, packed_size);
@@ -2875,7 +2875,10 @@ impl State {
         let len = if rev == 0 {
             0
         } else {
-            i64::from(crate::vector::length_vector(vec, &self.database.allocations))
+            i64::from(crate::vector::length_vector(
+                vec,
+                &self.database.allocations,
+            ))
         };
         crate::walks::begin(vec, rev != 0, len, self.call_stack.len() as u32, site)
     }

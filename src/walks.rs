@@ -94,19 +94,21 @@ fn register(key: &DbRef, link: Link, frame: u32, site: u16) -> i64 {
                 free_slot(&mut t, i);
             }
         }
-        let idx = match t.free.pop() {
-            Some(i) => i as usize,
-            None => {
-                t.slots.push(Slot {
-                    key: DbRef::NULL,
-                    link: Link::Table { place: 0, rev: false },
-                    frame: 0,
-                    site: 0,
-                    generation: 0,
-                    live: false,
-                });
-                t.slots.len() - 1
-            }
+        let idx = if let Some(i) = t.free.pop() {
+            i as usize
+        } else {
+            t.slots.push(Slot {
+                key: DbRef::NULL,
+                link: Link::Table {
+                    place: 0,
+                    rev: false,
+                },
+                frame: 0,
+                site: 0,
+                generation: 0,
+                live: false,
+            });
+            t.slots.len() - 1
         };
         let generation = t.slots[idx].generation.wrapping_add(1) & 0x3FFF_FFFF;
         t.slots[idx] = Slot {
@@ -141,7 +143,15 @@ pub fn begin_linked(
     site: u16,
     stores: &mut [Store],
 ) {
-    let h = register(db, Link::Frame { at: *at, token_at: *token_at }, frame, site);
+    let h = register(
+        db,
+        Link::Frame {
+            at: *at,
+            token_at: *token_at,
+        },
+        frame,
+        site,
+    );
     let word = if rev { h | REV } else { h };
     stores[token_at.store_nr as usize].write::<i64>(token_at.rec, token_at.pos, word);
 }
@@ -152,7 +162,11 @@ pub fn step(h: i64) -> i64 {
     let (idx, generation) = split(h);
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
-        let Some(s) = t.slots.get_mut(idx).filter(|s| s.live && s.generation == generation) else {
+        let Some(s) = t
+            .slots
+            .get_mut(idx)
+            .filter(|s| s.live && s.generation == generation)
+        else {
             return i64::from(i32::MIN);
         };
         let Link::Table { place, rev } = &mut s.link else {
@@ -175,7 +189,10 @@ pub fn end(h: i64) {
     let (idx, generation) = split(h);
     TABLE.with(|t| {
         let mut t = t.borrow_mut();
-        if t.slots.get(idx).is_some_and(|s| s.live && s.generation == generation) {
+        if t.slots
+            .get(idx)
+            .is_some_and(|s| s.live && s.generation == generation)
+        {
             free_slot(&mut t, idx);
         }
     });
@@ -271,13 +288,17 @@ pub fn cleared(db: &DbRef, stores: &mut [Store]) {
 }
 
 /// A reorder moves elements across every place, which no walk can follow.
+///
+/// # Panics
+///
+/// When a walk is registered on the vector: it halts rather than give an element twice or
+/// skip one (`@FR-I-Position`).
 pub fn reordered(db: &DbRef, stores: &mut [Store]) {
     let mut walked = false;
     adjust(db, stores, &mut |_, _| walked = true);
-    if walked {
-        panic!(
-            "a vector was reordered (sort, sort_by or reverse) while a walk over it was \
-             running — the walk cannot follow its elements; reorder it after the walk"
-        );
-    }
+    assert!(
+        !walked,
+        "a vector was reordered (sort, sort_by or reverse) while a walk over it was \
+         running — the walk cannot follow its elements; reorder it after the walk"
+    );
 }

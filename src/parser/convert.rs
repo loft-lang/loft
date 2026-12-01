@@ -400,12 +400,6 @@ impl Parser {
         ]))
     }
 
-    /// `@FR-T-Sub` — a value synthesised as `is_type` is accepted where `should` is expected
-    /// when `is_type ⤳ should`, and `code` is rewritten to deliver it (a widening, a member-wise
-    /// tuple rebuild, a variant into its enum).  `false` when no conversion is licensed; the
-    /// caller owns the diagnostic.
-    #[track_caller]
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     /// `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, made
     /// by the stdlib generator that IS that `for` (`default/05_coroutine.loft`), so it steps the
     /// same items in the same order — a vector's elements, a text's characters, a type with
@@ -424,13 +418,13 @@ impl Parser {
         let (name, item) = match from.base() {
             Type::Vector(e, _) => ("__cursor_vector", (**e).clone()),
             Type::Text(_) => ("__cursor_text", Type::Character),
-            Type::Reference(..) => match self.cursor_step(from) {
-                Some(step) => (
+            Type::Reference(..) => {
+                let step = self.cursor_step(from)?;
+                (
                     "__cursor_steps",
                     self.data.def(step).returned().base().clone(),
-                ),
-                None => return None,
-            },
+                )
+            }
             _ => return None,
         };
         if !item.is_equal(want) && !want.is_unknown() {
@@ -452,7 +446,7 @@ impl Parser {
             u16::MAX,
             name,
             &[arg],
-            &[from.clone()],
+            std::slice::from_ref(from),
             &[],
             &[pos],
             &pos,
@@ -608,6 +602,12 @@ impl Parser {
         }
     }
 
+    /// `@FR-T-Sub` — a value synthesised as `is_type` is accepted where `should` is expected
+    /// when `is_type ⤳ should`, and `code` is rewritten to deliver it (a widening, a member-wise
+    /// tuple rebuild, a variant into its enum).  `false` when no conversion is licensed; the
+    /// caller owns the diagnostic.
+    #[track_caller]
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
         self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is

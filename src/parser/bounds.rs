@@ -798,6 +798,10 @@ impl Parser {
     /// Every reason `concrete_nr` fails `g_nr`'s bounds and its associated types' bounds, as
     /// the words a diagnostic prints — empty when it satisfies them.  The one home of the
     /// judgement [`Self::check_satisfaction`] and [`Self::satisfies`] both read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each variable's binding judged against its own bounds and its associated types', in one place"
+    )]
     pub(super) fn satisfaction_messages(
         &self,
         g_nr: u32,

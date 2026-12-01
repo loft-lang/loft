@@ -196,15 +196,15 @@ impl Cx<'_> {
         let mut params = vec!["loft_cx *cx".to_string()];
         let mut visible = 0;
         for a in def.attributes() {
-            if !a.hidden {
+            if a.hidden {
+                params.push("loft_text *".into());
+            } else {
                 params.push(if visible == 0 {
                     "loft_ref".into()
                 } else {
                     "loft_str".into()
                 });
                 visible += 1;
-            } else {
-                params.push("loft_text *".into());
             }
         }
         Some(format!(

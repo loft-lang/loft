@@ -202,8 +202,11 @@ fn a_body_with_conditionals_splits_and_answers_with_them_off_and_on() {
     let dir = std::env::temp_dir().join(format!("loft-c-split-verify-{}", std::process::id()));
     loft::file_access::create_dir_all(&dir).unwrap();
     let prog = dir.join("verify.loft");
-    loft::file_access::write(&prog, loft::file_access::read_to_string(cell("verify")).unwrap())
-        .unwrap();
+    loft::file_access::write(
+        &prog,
+        loft::file_access::read_to_string(cell("verify")).unwrap(),
+    )
+    .unwrap();
     let unit = emitted(&prog, &[], &[("LOFT_C_SPLIT", "4")]);
     assert!(
         unit.contains("n_main__fr__part")
@@ -215,11 +218,18 @@ fn a_body_with_conditionals_splits_and_answers_with_them_off_and_on() {
     );
     let exe = dir.join("verify-exe");
     let mut cc = loft::platform::process::harness_command("cc");
-    cc.args(["-std=c11", "-O1", "-DLOFT_CALL_CHAIN", "-DLOFT_VERIFY", "-pthread", "-w"])
-        .arg(loft::file_access::with_extension(&prog, "1.c"))
-        .arg("-o")
-        .arg(&exe)
-        .arg("-lm");
+    cc.args([
+        "-std=c11",
+        "-O1",
+        "-DLOFT_CALL_CHAIN",
+        "-DLOFT_VERIFY",
+        "-pthread",
+        "-w",
+    ])
+    .arg(loft::file_access::with_extension(&prog, "1.c"))
+    .arg("-o")
+    .arg(&exe)
+    .arg("-lm");
     if cfg!(target_os = "linux") {
         cc.arg("-ldl");
     }
