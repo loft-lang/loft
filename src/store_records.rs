@@ -844,6 +844,8 @@ fn join_state(a: &State, b: &State) -> State {
 /// gave up, and the most graphs one state held.
 struct ShapeOut {
     lines: Vec<String>,
+    /// Each store's facts (`shapes::facts_on`), for `Definition::store_facts`.
+    facts: Vec<String>,
     top: bool,
     top_at: Option<(u32, bool)>,
     /// The records' findings the graphs vetoed (`ShapeRun::vetoes`).
@@ -1885,23 +1887,7 @@ fn analyse_all(
                 }
                 let (answer, imprecise, lines, shape) = {
                     let run = run_fn(data, ops, sum, d);
-                    let shape = ShapeOut {
-                        lines: run
-                            .shape
-                            .findings
-                            .iter()
-                            .map(|(key, detail)| {
-                                let witness = run.shape.witness.get(key).map_or("", String::as_str);
-                                format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
-                            })
-                            .collect(),
-                        top: run.shape.top,
-                        top_at: run.shape.top_at,
-                        max: run.shape.max,
-                        shadowed: run.shape.shadowed,
-                        vetoed: Vec::new(),
-                    };
-                    let mut shape = shape;
+                    let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
                     for (f, line) in &run.findings {
                         let text = format!(
@@ -1992,6 +1978,71 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     out
 }
 
+/// `@PLN237` — each analysed function's store facts, in the source's terms: per store where it
+/// is made, the source locals and records that hold it, what it holds, where it ends and why,
+/// and whether the function hands it out (`Run::story_lines`).  The lowering's temps never
+/// appear.  A function the graphs gave up on says where; one the records lost says so.  For a
+/// tool that keeps them beside a function's other state (the scoped image's `[state]` lines);
+/// `LOFT_STORE_FACTS=<fn>` prints them under the checker as `STATE` lines.
+pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
+    shapes::set_facts(true);
+    let found = {
+        let ops = Ops::new(data);
+        let mut sum = BTreeMap::new();
+        analyse_all(data, &ops, &mut sum)
+    };
+    shapes::set_facts(false);
+    found
+        .into_iter()
+        .map(|(d, (_, imprecise, shape))| (d, facts_text(imprecise, &shape)))
+        .collect()
+}
+
+/// The graph set's part of one function's walk (`analyse_all`): its findings with their
+/// witness paths, the stores' facts where they are gathered, and how far it followed.
+fn shape_out(run: &Run) -> ShapeOut {
+    ShapeOut {
+        lines: run
+            .shape
+            .findings
+            .iter()
+            .map(|(key, detail)| {
+                let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
+            })
+            .collect(),
+        facts: if shapes::facts_on() {
+            run.story_lines()
+        } else {
+            Vec::new()
+        },
+        top: run.shape.top,
+        top_at: run.shape.top_at,
+        max: run.shape.max,
+        shadowed: run.shape.shadowed,
+        vetoed: Vec::new(),
+    }
+}
+
+/// One function's store facts as text (`store_facts`).
+fn facts_text(imprecise: bool, shape: &ShapeOut) -> String {
+    if shape.top {
+        format!("stores=gave-up line={}", shape.top_at.map_or(0, |(l, _)| l))
+    } else if imprecise {
+        "stores=unknown".to_string()
+    } else {
+        shape.facts.join("\n")
+    }
+}
+
+/// `LOFT_STORE_FACTS=<fn>`: the functions whose store facts the checker prints.
+fn facts_shown(name: &str) -> bool {
+    static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ON.get_or_init(|| std::env::var("LOFT_STORE_FACTS").ok())
+        .as_deref()
+        .is_some_and(|f| name.contains(f))
+}
+
 /// The observer entry point, at the end of `close_program`.
 pub fn observe(data: &Data) {
     let table = std::env::var("LOFT_STORE_TABLE").ok();
@@ -2021,6 +2072,13 @@ pub fn observe(data: &Data) {
             for l in lines {
                 eprintln!("RED {name}: {l}");
                 reds += 1;
+            }
+        }
+        if facts_shown(&name)
+            && let Some((_, imprecise, shape)) = found.get(&d)
+        {
+            for l in facts_text(*imprecise, shape).lines() {
+                eprintln!("STATE {name}: {l}");
             }
         }
         // The graph set's findings (`shapes.rs`), where it followed the whole function.

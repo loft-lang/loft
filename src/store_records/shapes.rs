@@ -29,7 +29,39 @@ const DEPTH: usize = 4;
 /// The graph set runs beside the records wherever they run (`LOFT_OWN_ORACLE=check-records`,
 /// `LOFT_LIFETIME_CHECK`, `LOFT_STORE_TABLE`); `LOFT_RECORDS_NO_SHAPES=1` turns it off.
 pub(super) fn on() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SHAPES").is_none())
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SHAPES").is_none()) || facts_on()
+}
+
+/// The stores' facts are gathered for each function's state (`store_records::store_facts`).
+static FACTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The stores' facts are gathered: for `store_records::store_facts`, or where
+/// `LOFT_STORE_FACTS=<fn>` asks to print them (`STATE` lines).
+pub(super) fn facts_on() -> bool {
+    FACTS.load(std::sync::atomic::Ordering::Relaxed)
+        || crate::env_once!(std::env::var_os("LOFT_STORE_FACTS").is_some())
+}
+
+pub(super) fn set_facts(on: bool) {
+    FACTS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A store as the facts name it: the site that made it, or the parameter whose store it is.
+type StoryKey = (u32, u16);
+
+/// What one store does in a function, over every path the graphs follow, in the source's
+/// terms: the line that makes it, the source locals bound to it, the records whose slots hold
+/// it, what it holds itself, where it ends and why, and whether the function hands it out.
+/// The lowering's own temps never appear: a store one of them ends is named by the source
+/// local that names it there, or by the store itself.
+#[derive(Clone, Default)]
+pub(super) struct Story {
+    line: u32,
+    named: BTreeSet<String>,
+    held_in: BTreeSet<String>,
+    holds: BTreeSet<String>,
+    ends: BTreeSet<(u32, String)>,
+    returned: bool,
 }
 
 /// The local the graphs keep the value of the expression evaluated last in: set by every node
@@ -85,6 +117,10 @@ pub(super) struct Meta {
     born: BTreeMap<u16, (u32, u32)>,
     from: BTreeMap<(u16, i32), String>,
     path: Vec<(u32, bool, String)>,
+    /// Per node, the source local that last let go of it (the stores' facts only), and whether
+    /// by a rebind (`true`) or its scope's end: a store a temp frees after that ends by it
+    /// (`Run::end_cause`).
+    left: BTreeMap<u16, (u16, bool)>,
 }
 
 impl PartialEq for Graph {
@@ -137,6 +173,11 @@ pub(super) struct ShapeRun {
     /// Per finding, the graph and path it fired on (`explain` only).
     pub(super) witness: BTreeMap<(&'static str, u32), String>,
     serial: std::cell::Cell<u32>,
+    /// Each store's facts (`facts_on` only).
+    pub(super) story: BTreeMap<StoryKey, Story>,
+    /// The line each site first made a store at, for the facts (`mint` sees the walk only
+    /// through a shared borrow).
+    minted: std::cell::RefCell<BTreeMap<u32, u32>>,
 }
 
 impl ShapeRun {
@@ -347,6 +388,12 @@ impl Graph {
                 .filter_map(|((n, o), f)| key(*n).map(|m| ((m, *o), f.clone())))
                 .collect(),
             path: self.meta.path.clone(),
+            left: self
+                .meta
+                .left
+                .iter()
+                .filter_map(|(n, x)| key(*n).map(|m| (m, *x)))
+                .collect(),
         };
         Graph {
             meta,
@@ -703,12 +750,19 @@ impl Run<'_> {
                 && matches!(t, Tgt::Node(_) | Tgt::Null)
                 && old != t
             {
+                let cause = run.rebind_cause(&g, x);
                 run.shape.subject = Some(xname.clone());
-                run.shape_free(&mut g, old, &format!("the stashed free of `{xname}`"));
+                run.shape_free(
+                    &mut g,
+                    old,
+                    &format!("the stashed free of `{xname}`"),
+                    &cause,
+                );
                 run.shape.subject = None;
             }
             g.names.insert(x, t);
             g.names.remove(&RESULT);
+            run.facts_bind(&mut g, x, t, old);
             if run.shape.explain {
                 let xn = run.var_name(x);
                 let main = run.source_local(x) && matches!(t, Tgt::Node(_));
@@ -743,7 +797,13 @@ impl Run<'_> {
                     if g.nodes[n as usize].param != u16::MAX
                         && param_alone != Some(g.nodes[n as usize].param));
             if matches!(old, Tgt::Node(_)) && !kept {
-                run.shape_free(&mut g, old, &format!("the displaced free of `{xname}`"));
+                let cause = run.rebind_cause(&g, x);
+                run.shape_free(
+                    &mut g,
+                    old,
+                    &format!("the displaced free of `{xname}`"),
+                    &cause,
+                );
             }
             vec![g]
         });
@@ -766,8 +826,14 @@ impl Run<'_> {
         if dead.is_empty() {
             return;
         }
-        self.shapes_map(st, |_, mut g| {
+        self.shapes_map(st, |run, mut g| {
             for v in &dead {
+                if facts_on()
+                    && run.source_local(*v)
+                    && let Some(Tgt::Node(n)) = g.names.get(v).copied()
+                {
+                    g.meta.left.insert(n, (*v, false));
+                }
                 g.names.remove(v);
             }
             vec![g]
@@ -1195,7 +1261,6 @@ impl Run<'_> {
         }
     }
 
-    /// Free what `t` names in `g`; a second free is a finding.
     /// A free or read of the current subject (`ShapeRun::subject`) in `g`: whether its target
     /// is known there (the veto's evidence).
     fn event(&mut self, g: &Graph, t: Tgt) {
@@ -1214,8 +1279,33 @@ impl Run<'_> {
             .or_insert(known);
     }
 
-    fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str) {
+    /// The stores' facts of a bind of source local `x` to `t` in `g`, away from `old`: `t`'s
+    /// store is named by `x`; `old`'s was let go by `x`'s rebind (`Meta::left`).
+    fn facts_bind(&mut self, g: &mut Graph, x: u16, t: Tgt, old: Tgt) {
+        if !facts_on() || !self.source_local(x) {
+            return;
+        }
+        let xn = self.var_name(x);
+        if let Some(s) = self.story_of(g, t) {
+            s.named.insert(xn);
+        }
+        if let Tgt::Node(n) = old
+            && old != t
+        {
+            g.meta.left.insert(n, (x, true));
+        }
+    }
+
+    /// Free what `t` names in `g`; a second free is a finding.  `cause` is the end as the
+    /// store's facts tell it (`Story::ends`).
+    fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str, cause: &str) {
         self.event(g, t);
+        if facts_on() {
+            let line = self.line;
+            if let Some(s) = self.story_of(g, t) {
+                s.ends.insert((line, cause.to_string()));
+            }
+        }
         if let Tgt::Node(n) = t
             && g.nodes[n as usize].param != u16::MAX
             && !params_off()
@@ -1258,6 +1348,7 @@ impl Run<'_> {
         let Some(offs) = self.cascade_frees(SKey { site, older: false }) else {
             return;
         };
+        let cause = format!("with({})", self.store_name(g, t));
         for off in offs {
             let held = g.slot(t, off);
             // A hidden buffer parameter's store a slot names is the callee's to fill: not
@@ -1268,7 +1359,7 @@ impl Run<'_> {
             {
                 continue;
             }
-            self.shape_free(g, held, &format!("the cascade of `{name}`"));
+            self.shape_free(g, held, &format!("the cascade of `{name}`"), &cause);
         }
     }
 
@@ -1358,6 +1449,16 @@ impl Run<'_> {
                     let t = run.operand(&g, v);
                     let rec = g.get(r);
                     run.shape_use(&g, rec, &format!("a write into `{rn}`"));
+                    if facts_on() && matches!(rec, Tgt::Node(_)) && matches!(t, Tgt::Node(_)) {
+                        // By the store's name: the source locals that name it are its own facts.
+                        let (holder, held) = (run.store_name(&g, rec), run.store_name(&g, t));
+                        if let Some(s) = run.story_of(&g, t) {
+                            s.held_in.insert(holder);
+                        }
+                        if let Some(s) = run.story_of(&g, rec) {
+                            s.holds.insert(held);
+                        }
+                    }
                     if let Some(n) = g.node(rec) {
                         n.slots.insert(off, t);
                         if run.shape.explain
@@ -1392,7 +1493,8 @@ impl Run<'_> {
                 self.shapes_map(st, |run, mut g| {
                     let t = run.operand(&g, a);
                     if matches!(t, Tgt::Node(h) if g.nodes[h as usize].param == u16::MAX) {
-                        run.shape_free(&mut g, t, &what);
+                        let cause = format!("end({})", run.render(a));
+                        run.shape_free(&mut g, t, &what, &cause);
                     }
                     vec![g]
                 });
@@ -1413,7 +1515,8 @@ impl Run<'_> {
                         }
                         return vec![g];
                     }
-                    run.shape_free(&mut g, t, &format!("`OpFreeRef({xn})`"));
+                    let cause = run.end_cause(&g, x);
+                    run.shape_free(&mut g, t, &format!("`OpFreeRef({xn})`"), &cause);
                     if reset {
                         g.names.insert(x, Tgt::Null);
                     }
@@ -1433,7 +1536,8 @@ impl Run<'_> {
                         return vec![g];
                     }
                     let free = |run: &mut Self, mut g: Graph| {
-                        run.shape_free(&mut g, t, &format!("the guarded free of `{xn}`"));
+                        let cause = run.end_cause(&g, x);
+                        run.shape_free(&mut g, t, &format!("the guarded free of `{xn}`"), &cause);
                         if cond_reset {
                             g.names.insert(x, Tgt::Null);
                         }
@@ -1567,6 +1671,9 @@ impl Run<'_> {
         }
         self.shape.max = self.shape.max.max(run.shape.max);
         self.shape.shadowed = run.shape.shadowed;
+        // The copy started from this walk's facts: what it adds is a path the graphs run.
+        self.shape.story = std::mem::take(&mut run.shape.story);
+        self.shape.minted = std::mem::take(&mut run.shape.minted);
         out.map_or(Shapes::Off, |(s, _)| s.shapes)
     }
 
@@ -1579,6 +1686,11 @@ impl Run<'_> {
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
             run.shape_use(&g, t, "the return");
+            if facts_on()
+                && let Some(s) = run.story_of(&g, t)
+            {
+                s.returned = true;
+            }
             // What the value reaches goes with it: a capture the frame freed is read by the
             // caller through the record it hands out.
             let mut seen = BTreeSet::new();
@@ -1634,6 +1746,14 @@ impl Run<'_> {
     /// A new node of `site` in `g`, with its serial and line kept for the debugging output.
     fn mint(&self, g: &mut Graph, site: u32) -> Tgt {
         let t = g.add(site);
+        // A store of no site (`u32::MAX`) is one the facts cannot name: left out.
+        if facts_on() && site != u32::MAX {
+            self.shape
+                .minted
+                .borrow_mut()
+                .entry(site)
+                .or_insert(self.line);
+        }
         if self.shape.explain
             && let Tgt::Node(n) = t
         {
@@ -1713,7 +1833,6 @@ impl Run<'_> {
     /// `<origin>@<line>#<serial>` — `n_mk@39#1` a store `n_mk` answered at line 39,
     /// `record@42#3` a closure record built at line 42, `copy@47#2` a copy the lowering made —
     /// with `(freed)` once freed.
-    #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
     fn label(&self, g: &Graph, t: Tgt) -> String {
         let Tgt::Node(n) = t else {
             return if t == Tgt::Null {
@@ -1727,28 +1846,8 @@ impl Run<'_> {
             format!("param `{}`", self.var_name(node.param))
         } else if node.site == u32::MAX {
             "store".to_string()
-        } else if self
-            .cascade_frees(SKey {
-                site: node.site,
-                older: false,
-            })
-            .is_some()
-        {
-            "record".to_string()
         } else {
-            match self
-                .sites
-                .get(node.site as usize)
-                .and_then(|s| s.origin.as_ref())
-            {
-                Some(super::Origin::Call(d)) => {
-                    let f = self.data.def(*d).name();
-                    f.strip_prefix("n_").unwrap_or(f).to_string()
-                }
-                Some(super::Origin::Copy) => "copy".into(),
-                Some(super::Origin::Place) => "placed".into(),
-                _ => "new".into(),
-            }
+            self.origin_of(node.site)
         };
         let born = g
             .meta
@@ -1763,6 +1862,177 @@ impl Run<'_> {
                 _ => "",
             }
         )
+    }
+
+    /// What made the stores of `site`: the function whose answer it is (`mk`), a closure's
+    /// `record`, a `copy` the lowering makes, a `placed` record, or a `new` one.
+    fn origin_of(&self, site: u32) -> String {
+        if site as usize >= self.sites.len() {
+            return "store".to_string();
+        }
+        if self.cascade_frees(SKey { site, older: false }).is_some() {
+            return "record".to_string();
+        }
+        match self
+            .sites
+            .get(site as usize)
+            .and_then(|s| s.origin.as_ref())
+        {
+            Some(super::Origin::Call(d)) => {
+                let f = self.data.def(*d).name();
+                f.strip_prefix("n_").unwrap_or(f).to_string()
+            }
+            Some(super::Origin::Copy) => "copy".into(),
+            Some(super::Origin::Place) => "placed".into(),
+            _ => "new".into(),
+        }
+    }
+
+    /// A store as the facts name it: `<origin>@<line>` for one this function makes (each pass
+    /// of a loop makes one, under the one name), `param:<name>` for the caller's.
+    fn key_name(&self, (site, param): StoryKey) -> String {
+        if param != u16::MAX {
+            return format!("param:{}", self.var_name(param));
+        }
+        let line = self.shape.story.get(&(site, param)).map_or_else(
+            || {
+                self.shape
+                    .minted
+                    .borrow()
+                    .get(&site)
+                    .copied()
+                    .unwrap_or(self.line)
+            },
+            |s| s.line,
+        );
+        format!("{}@{line}", self.origin_of(site))
+    }
+
+    fn node_key(g: &Graph, t: Tgt) -> Option<StoryKey> {
+        let Tgt::Node(n) = t else {
+            return None;
+        };
+        let node = &g.nodes[n as usize];
+        (node.site != u32::MAX || node.param != u16::MAX).then_some((node.site, node.param))
+    }
+
+    /// The store `t` names in `g`, as the facts name it; `?` where the graph does not know it.
+    fn store_name(&self, g: &Graph, t: Tgt) -> String {
+        Self::node_key(g, t).map_or_else(|| "?".to_string(), |k| self.key_name(k))
+    }
+
+    /// The facts of the store `t` names in `g`: none for null, an unknown target, or a store
+    /// the graph cannot place.
+    fn story_of(&mut self, g: &Graph, t: Tgt) -> Option<&mut Story> {
+        let key = Self::node_key(g, t)?;
+        let line = if key.1 == u16::MAX {
+            self.shape
+                .minted
+                .borrow()
+                .get(&key.0)
+                .copied()
+                .unwrap_or(self.line)
+        } else {
+            0
+        };
+        Some(self.shape.story.entry(key).or_insert_with(|| Story {
+            line,
+            ..Story::default()
+        }))
+    }
+
+    /// The name a reader knows for what local `x` names in `g`: `x` where the source names
+    /// it, else a source local naming the same store there, else the store itself.
+    fn fold(&self, g: &Graph, x: u16) -> String {
+        if self.source_local(x) {
+            return self.var_name(x);
+        }
+        let t = g.get(x);
+        if !matches!(t, Tgt::Node(_)) {
+            return "?".to_string();
+        }
+        g.names
+            .iter()
+            .find(|(y, u)| **u == t && **y != RESULT && self.source_local(**y))
+            .map_or_else(|| self.store_name(g, t), |(y, _)| self.var_name(*y))
+    }
+
+    /// Why the store local `x` names ends where the lowering frees `x`: its source local's
+    /// end (`end(w)`); where no source local names it any more, the rebind that left it
+    /// (`rebind(first)`: the store `first` named before it was rebound); `temp` for a value no
+    /// source local ever named (one made for its statement only).
+    fn end_cause(&self, g: &Graph, x: u16) -> String {
+        let t = g.get(x);
+        if self.source_local(x)
+            || g.names
+                .iter()
+                .any(|(y, u)| *u == t && *y != RESULT && self.source_local(*y))
+        {
+            return format!("end({})", self.fold(g, x));
+        }
+        let never_named = Self::node_key(g, t)
+            .is_some_and(|k| self.shape.story.get(&k).is_none_or(|s| s.named.is_empty()));
+        match t {
+            Tgt::Node(n) => g.meta.left.get(&n).map_or_else(
+                || if never_named { "temp" } else { "released" }.to_string(),
+                |(y, rebind)| {
+                    let how = if *rebind { "rebind" } else { "end" };
+                    format!("{how}({})", self.var_name(*y))
+                },
+            ),
+            _ => "released".to_string(),
+        }
+    }
+
+    /// Why a rebind of `x` ends the store it named: `rebind(x)` where the source names `x`; a
+    /// lowering temp's rebind ends it as its source holder would (`end_cause`).
+    fn rebind_cause(&self, g: &Graph, x: u16) -> String {
+        if self.source_local(x) {
+            format!("rebind({})", self.var_name(x))
+        } else {
+            self.end_cause(g, x)
+        }
+    }
+
+    /// The stores' facts of this walk, one `[state]` value each (`store=… named=… in=… holds=…
+    /// ends=<line>:<cause>,… returned`), in the order of the lines that make them.  A hidden
+    /// parameter (a buffer the caller hands in) is the caller's business and left out.
+    pub(super) fn story_lines(&self) -> Vec<String> {
+        let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(",");
+        let mut rows: Vec<(u32, String)> = Vec::new();
+        // A store made and never named, held or ended is a fact too: it is made.
+        let mut all = self.shape.story.clone();
+        for (site, line) in self.shape.minted.borrow().iter() {
+            all.entry((*site, u16::MAX)).or_insert_with(|| Story {
+                line: *line,
+                ..Story::default()
+            });
+        }
+        for (key, s) in &all {
+            if key.1 != u16::MAX && !self.source_local(key.1) {
+                continue;
+            }
+            let mut l = format!("store={}", self.key_name(*key));
+            if !s.named.is_empty() {
+                let _ = write!(l, " named={}", list(&s.named));
+            }
+            if !s.held_in.is_empty() {
+                let _ = write!(l, " in={}", list(&s.held_in));
+            }
+            if !s.holds.is_empty() {
+                let _ = write!(l, " holds={}", list(&s.holds));
+            }
+            if !s.ends.is_empty() {
+                let ends: Vec<String> = s.ends.iter().map(|(n, c)| format!("{n}:{c}")).collect();
+                let _ = write!(l, " ends={}", ends.join(","));
+            }
+            if s.returned {
+                let _ = write!(l, " returned");
+            }
+            rows.push((s.line, l));
+        }
+        rows.sort();
+        rows.into_iter().map(|(_, l)| l).collect()
     }
 
     /// One graph for a reader: each local and what it names (nulls listed last), then each

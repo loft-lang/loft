@@ -880,6 +880,28 @@ the locals they differ on instead (`graphs[136], differing in: g ∈ {mk@102#4, 
 `SHAPE <fn>: gave up at line <n>` (with `in an arm the records rule out` where it was in a
 throwaway walk).
 
+**The stores' facts.**  `LOFT_STORE_FACTS=<fn>` (with the checker on; empty names every
+function) prints, per function, what each store does over every path the graphs follow, in
+the source's terms (`store_records::store_facts` hands the same text to a tool that keeps it
+beside a function's other state):
+
+```text
+STATE n_every: store=mk@4 named=w in=record@7 ends=10:end(w),10:with(record@7)
+STATE n_every: store=record@7 named=f,first holds=mk@4 ends=8:rebind(first),10:end(first)
+```
+
+A store is `<origin>@<line>` (each pass of a loop makes one, under the one name) or
+`param:<name>`.  `named=` the source locals bound to it, `in=` the records whose slots hold
+it, `holds=` what its own slots hold, `ends=<line>:<cause>` each place a path ends it:
+`end(x)` where `x`'s life ends, `rebind(x)` where `x` was rebound away from it, `with(r)` by
+record `r`'s cascade, `temp` for a value no source local ever named (one made for its
+statement), `released` where a source local named it but none tells why it ends; `returned`
+the function hands it out.  The lowering's temps never appear: a store a temp ends is named
+by the source local that names it there, or by the rebind or scope end that left it
+(`Meta::left`).  A function the graphs gave up on reads `stores=gave-up line=<n>`, one the
+records lost `stores=unknown`.  Guard: `store_facts_tell_each_store_in_the_sources_terms`
+in `tests/ownership_oracle.rs`.
+
 ## Phases
 
 1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
