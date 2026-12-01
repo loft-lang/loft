@@ -140,6 +140,20 @@ So for a change that widens, run the whole suite `--no-fail-fast` —
 `./scripts/find_problems.sh --bg` already does.  The cost is one full suite; the alternative is
 learning the casualty count one gate at a time.
 
+## Thousands of failures in a hundredth of a second: the wrong stdlib
+
+A run in which most tests fail in about 0.02 s each, and the panics quote the stdlib's own lines
+(`default/01_code.loft:…`) or refuse what it says, did not test the compiler.  The test
+binaries loaded another tree's `default/`.  A binary finds its stdlib from where it SITS
+([INTERNALS.md § `project_dir`](INTERNALS.md#project_dir)), not from the tree it was built
+from.  So a second worktree that shares another checkout's build cache
+(`CARGO_TARGET_DIR=<other checkout>/target`) runs its own compiler against that checkout's
+stdlib.
+
+Build a second worktree into its own `target/` (the default), or into a `CARGO_TARGET_DIR`
+outside every checkout.  A binary copied elsewhere (for `make suite LOFT=…`) loads the `default/`
+of the first directory above it that holds one.
+
 ## Additional Output Files
 
 ### `tests/dumps/<file>_<name>.txt` (debug builds only)
