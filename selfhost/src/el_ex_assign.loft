@@ -1129,7 +1129,8 @@ fn append_place(e: el::El, vars: el_vars::Vars, n: integer) -> AppendPlace {
       }
       b = append_place(e, vars, inner!);
       bt = match b.tp { TyRefVar { inner: bi } => bi, _ => b.tp };
-      AppendPlace { root: b.root, tp: match el_types::base(bt) { TyVector { inner: vi } => vi, _ => ir::TyVoid } }
+      ke = el_types::keyed_elem(el_types::base(bt));
+      AppendPlace { root: b.root, tp: match el_types::base(bt) { TyVector { inner: vi } => vi, _ => if ke >= 0 { ir::TyReference { n: ke, dep: [] } } else { ir::TyVoid } } }
     },
     // A member of a tuple held as a `__tuple<…>` record — a `&` tuple link (`t.0 += "!"` on
     // `t: &(text, E)`) — is that record's field, rooted at the link as `lhs_root_var` reads the
@@ -2460,7 +2461,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // with no store, as its declaration does; a vector local gets a fresh one of its element.
   if el_ex_place::vec_lit_len(e, rhs!) == 0 {
     cur = el_vars::tp(vars, v);
-    if keyed_kind(cur) && !(cur is TyOptional) {
+    if keyed_kind(el_types::base(cur)) && !(el_types::base(cur) is TyVector) {
       el_vars::drop_use(vars, v);
       if vars.vars[v].argument {
         if e.first_pass {
@@ -2516,9 +2517,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // A keyed local rebound by a literal with items starts over as its declaration does
   // (`h = null`, then each item a record made through it): the literal takes the local's type.
   kcur = el_vars::tp(vars, v);
-  // (A hash, a sorted or an index only: a `vector<T>` in the linked layout is cleared and
-  // refilled in its own store, as any vector.)
-  if e.p.nodes[rhs!] is SVecLit && (kcur is TyHash || kcur is TySorted || kcur is TyIndex) && (!vars.vars[v].argument || keyed_lit_rebind) && !link {
+  kbase = el_types::base(kcur);
+  // (A keyed collection only: a `vector<T>` in the linked layout is cleared and refilled in its
+  // own store, as any vector.)
+  if e.p.nodes[rhs!] is SVecLit && keyed_kind(kbase) && !(kbase is TyVector) && (!vars.vars[v].argument || keyed_lit_rebind) && !link {
     korig = if vars.vars[v].argument && !e.first_pass { el_vars::rebind_witness(vars, v) } else { -1 };
     kops = el_ex_vector::keyed_items(e, vars, v, rhs!);
     if kops == null {
@@ -2530,6 +2532,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     } else {
       [el_ir::v_set(v, ir::NdNull)]
     };
+    if kcur is TyOptional && !e.first_pass && len(kops!) > 0 {
+      kdb = el_schema::keyed_type(e, el_types::without_deps(kbase));
+      klist += [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)];
+    }
     klist += kops!;
     return ex(ir::NdInsert { items: klist }, ir::TyVoid);
   }
@@ -2867,13 +2873,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
   // A value other than a local (a call, a join, a field) is refused by name.
   kcur = el_vars::tp(vars, v);
-  if keyed_kind(kcur) && !(kcur is TyRefVar) && el_ir::unspan(x.code) == ir::NdVar { n: v } {
+  if keyed_kind(el_types::base(kcur)) && !(kcur is TyRefVar) && el_ir::unspan(x.code) == ir::NdVar { n: v } {
     el_vars::drop_use(vars, v);
     return ex(ir::NdInsert { items: [] }, ir::TyVoid);
   }
   // A `&` of a keyed place (`a = &h`) binds its VIEW, typed as borrowing the place — no copy
   // (`@FR-B-Ref-Uniform`; `(B-Copy)` is a plain bind's).
-  if keyed_kind(kcur) && !(kcur is TyRefVar) && el_ex_bind::is_link(e, rhs!) && keyed_kind(x.tp) && len(el_types::deps(x.tp)) > 0 {
+  if keyed_kind(el_types::base(kcur)) && !(kcur is TyRefVar) && el_ex_bind::is_link(e, rhs!) && keyed_kind(el_types::base(x.tp)) && len(el_types::deps(x.tp)) > 0 {
     el_vars::set_var_type(vars, v, x.tp);
     // (Only where the field is a member of a GROUP — another keyed collection of the struct over
     // the same record, which shares its records — does a write through the link go to the field
@@ -2891,7 +2897,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
   kg: vector<ir::Node> = [];
-  if !e.first_pass && keyed_kind(kcur) && !(kcur is TyRefVar) && keyed_kind(x.tp) && !(x.code is NdInsert) && !(x.code is NdNull) {
+  if !e.first_pass && keyed_kind(el_types::base(kcur)) && !(el_types::base(kcur) is TyVector) && !(kcur is TyRefVar) && keyed_kind(el_types::base(x.tp)) && !(x.code is NdInsert) && !(x.code is NdNull) {
     // (`(B-Copy)` for the keyed kinds, recorded at the replace as `lower_vec_copy_bind` records a
     // vector's: a keyed value read out of a place is COPIED into the local's own store.)
     // (A NESTED projection — `m.inn.h`, a field of an element — is bound as a view below, as

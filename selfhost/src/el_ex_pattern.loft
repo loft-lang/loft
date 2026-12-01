@@ -442,7 +442,14 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
         in_all = false;
       }
     }
-    vt = if in_all { ft } else { capture_optional(ft) };
+    nw_alt = if is_nullable_wrapper(e, ft) { el_types::struct_enum_def(ft) } else { -1 };
+    vt = if nw_alt >= 0 {
+      ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, nw_alt), dep: el_types::deps(ft) } }
+    } else if in_all {
+      ft
+    } else {
+      capture_optional(ft)
+    };
     absent = absent_capture(e, vt);
     if absent == null {
       el::refuse(e, "an alternation capture of this type: {type_kind(vt)}");
@@ -454,6 +461,13 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
       for c in branches[k]!.caps {
         if c.name == nm {
           read = if c.fa < 0 { at } else { field_get(e, c.vd, c.fa, at) ?? ir::NdNull };
+          if nw_alt >= 0 && !e.first_pass {
+            artag = el_ex_into::read_through_tag(e, vars, ex(read, ir::TyEnum { n: nw_alt, is_ref: true, dep: el_types::deps(ft) }));
+            if artag == null {
+              return null;
+            }
+            read = artag!.code;
+          }
           acc = el_ir::v_if(alt_tag(e, at, branches[k]!.discs[0] ?? 0), read, acc);
         }
       }
@@ -961,8 +975,25 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
             bname = if pat == null { fname } else { rename_of(e, pat!) };
             if bname != "" {
               // A text field binds a text of its own, typed as the field (`s#1 = OpGetText(b, 8)`);
-              // a vector field a view of the subject's (`v#1: vector<integer>["b"]`).
-              if el_types::base(ft) is TyVector && !(ft is TyOptional) {
+              // a vector field a view of the subject's (`v#1: vector<integer>["b"]`);
+              // a nullable record field `p: Pt?` through its tag (`@FR-L-Null-Tag`).
+              nwrap = if ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              if nwrap < 0 && is_nullable_wrapper(e, ft) {
+                nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
+              }
+              nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              if nwrap >= 0 || nfirst {
+                nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
+                ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
+                if nwrap >= 0 && !e.first_pass {
+                  rtag = el_ex_into::read_through_tag(e, vars, ex(read!, ir::TyEnum { n: nwrap, is_ref: true, dep: el_types::deps(ft) }));
+                  if rtag == null {
+                    return null;
+                  }
+                  read = rtag!.code;
+                  ft = rtag!.tp;
+                }
+              } else if el_types::base(ft) is TyVector && !(ft is TyOptional) {
                 vsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(el_types::without_deps(ft), if vsrc >= 0 { [vsrc] } else { [] });
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
@@ -974,9 +1005,12 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 id = el_vars::loop_binding(vars, bname);
               }
               bv = el_vars::loop_variable(vars, id, ft);
+              if !e.first_pass {
+                el_vars::set_var_type(vars, bv, ft);
+              }
               el_vars::set_defined(vars, bv);
-              // (A vector field's binding is a view: it frees nothing, `mark_field_capture_view`.)
-              if el_types::base(ft) is TyVector {
+              // (A vector or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
+              if el_types::base(ft) is TyVector || nwrap >= 0 || nfirst {
                 el_vars::set_skip_free(vars, bv, "mark_field_capture_view");
               }
               r.binds += [el_ir::v_set(bv, read!)];
@@ -3616,7 +3650,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {type_kind(mx.tp)}");
             return refused_build();
           }
-          ls += [el_ir::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + 16384 }])];
+          ls += [el_ir::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if el_ex_link::gives_away_its_store(e, mx.code) { 32768 } else { 0 }) + 16384 }])];
           ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
           continue;
         }

@@ -769,7 +769,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     // subject: every arm of the tail then yields a text and takes the accumulator.)
     fc = if tnull != null { tnull! } else { ir::NdNull };
     for a in rev(out) {
-      ac = if a.tp is TyNull && el_ir::is_null(a.code) && tnull != null { tnull! } else if a.tp is TyNull && block_ends_null(a.code) && tnull != null { replace_block_null(a.code, tnull!, el_types::base(p1_res)) } else { a.code };
+      fwd_arm = el_types::is_unknown(el_types::base(a.tp));
+      ac = if fwd_arm {
+        fstand = el_ir::v_block([ir::NdNull], ir::TyUnknown { n: 0 }, "forward_call");
+        if el_ir::is_null(a.code) { fstand } else if block_ends_null(a.code) { replace_block_null(a.code, fstand, a.tp) } else { a.code }
+      } else if a.tp is TyNull && el_ir::is_null(a.code) && tnull != null {
+        tnull!
+      } else if a.tp is TyNull && block_ends_null(a.code) && tnull != null {
+        replace_block_null(a.code, tnull!, el_types::base(p1_res))
+      } else {
+        a.code
+      };
       fc = if a.cond == null { ac } else { el_ir::v_if(a.cond!, ac, fc) };
     }
     if sd >= 0 {
@@ -2051,7 +2061,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (Only over a PARAMETER: over a local vector Rust renames the return buffer onto a work
   // reference of its own, `__ref_1`, which is not carried — that stays refused below.)
   subj_param = match el_ir::unspan(x.code) { NdVar { n: xs } => vars.vars[xs].argument, _ => false };
-  record_tail = el_types::base(result) is TyReference && !bind && subj_param;
+  is_tail_match = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
+  record_tail = (el_types::base(result) is TyReference || el_types::struct_enum_def(el_types::base(result)) >= 0) && !bind && (subj_param || is_tail_match);
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
   // answers its arms as they stand: the local views the element binding, typed by it
   // (`["first#1"]`), and each literal arm builds its own record.)
@@ -2120,6 +2131,18 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   chain = (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).code;
   for a in rev(out[..len(out) - 1]) {
     chain = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, chain) };
+  }
+  if len(vars.cursor) == 0 && el_ex_base::is_nullable_wrapper(e, result) && len([for a in out if a.code is NdNull { 1 }]) > 0 {
+    npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
+    if e.first_pass {
+      result = npt;
+    } else {
+      tl = el_ex_null::tag_leaves(e, vars, chain, result, npt);
+      if tl != null {
+        chain = tl!;
+        result = npt;
+      }
+    }
   }
   head: vector<ir::Node> = if subject_var >= 0 { [] } else { [el_ir::v_set(sv, x.code)] };
   own_match_arms(e, vars, ex(el_ir::v_block(head + prechain + [chain], result, "vector_match"), result))

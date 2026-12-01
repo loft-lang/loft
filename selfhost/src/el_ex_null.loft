@@ -248,7 +248,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // in a `__ncc_N` viewing it, as a vector field is; the "ncc" block answers it where present.
     // (…and so is a loft function's answer, `pick(c) ?? []`: held in a `__ncc_N` as it comes.)
     kcall = match el_ir::unspan(x.code) { NdCall { def_nr: kcd } => starts_with(el::def(e, kcd).name, "n_"), _ => false };
-    if !(el_ir::unspan(x.code) is NdVar) && (field_path(e, x.code) || keyed_field_read(e, x.code) || kcall) {
+    if !(el_ir::unspan(x.code) is NdVar) && (field_path(e, x.code) || keyed_field_read(e, x.code) || kcall || el_ir::unspan(x.code) is NdTupleGet) {
       if !el_types::is_equal(e, el_types::without_deps(lhs), el_types::without_deps(el_types::base(d.tp))) {
         el::refuse(e, "a keyed `??` default of another type");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4403,7 +4403,15 @@ pub fn enum_exit_work_ref(e: el::El, vars: el_vars::Vars, result: ir::TypeT) {
     return;
   }
   ew = el_vars::work_ref(vars, ir::TyReference { n: heap_def(el_types::base(result)), dep: [] });
+  el_trace::retpromo(e, vars, ew, "Bind");
   el_vars::unregister_work_ref(vars, ew);
+  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  if e.first_pass && rba >= 0 {
+    cret = el::def(e, e.context).returned[0] ?? result;
+    if !el_types::deps(cret).contains(rba) {
+      e.b.data.definitions[e.context].returned = [el_types::with_deps(cret, el_types::deps(cret) + [rba])];
+    }
+  }
 }
 
 // Is the vector a `vector_match` walks a LOCAL of this function (its length read, `OpLengthVector

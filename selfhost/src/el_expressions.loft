@@ -768,6 +768,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       if mv_tail && !e.first_pass {
         mvw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
         el_vars::unregister_work_ref(vars, mvw);
+      } else if !mv_tail {
+        for bjv in el_types::deps(b.tp) {
+          if bjv >= 0 && bjv < len(vars.vars) && !vars.vars[bjv].argument {
+            el_trace::retpromo(e, vars, bjv, "Bind");
+          }
+        }
       }
       code = bjoin!;
       mat_tail = true;
@@ -777,6 +783,24 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // the exit's work ref is minted and substituted out, `ref_return` on both passes.)
   if rb >= 0 && !mat_tail && match body_tail(code) { NdCallRef { var: _ } => true, NdBlock { block: tvb } => tvb[0].name == "vector_match" && el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
     el_ex_null::enum_exit_work_ref(e, vars, result);
+    if e.first_pass && attr_nr(el::def(e, e.context), "__retbuf") >= 0 && struct_ref(e, el_types::base(result)) >= 0 && match body_tail(code) { NdBlock { block: tvb2 } => tvb2[0].name == "vector_match", _ => false } {
+      vmw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
+      rename_onto(e, vars, rb, vmw);
+    }
+  }
+  if rb >= 0 && e.first_pass && !mat_tail && el_convert::struct_enum(el_types::base(result)) && match body_tail(code) { NdBlock { block: tvb3 } => tvb3[0].name == "vector_match" && !el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
+    for vmd in el_types::deps(b.tp) {
+      if vmd >= 0 && vmd < len(vars.vars) && !vars.vars[vmd].argument {
+        el_trace::retpromo(e, vars, vmd, "Bind");
+      }
+    }
+    vmba = attr_nr(el::def(e, e.context), "__retbuf");
+    if vmba >= 0 {
+      vmret = el::def(e, e.context).returned[0] ?? result;
+      if !el_types::deps(vmret).contains(vmba) {
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(vmret, el_types::deps(vmret) + [vmba])];
+      }
+    }
   }
   if rb >= 0 && e.first_pass && !mat_tail && el_ex_null::merge_view_call(e, vars, code) == null {
     rename_ret_buffer(e, vars, code, rb);
@@ -859,6 +883,18 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       kret = el::def(e, e.context).returned[0] ?? result;
       if kba >= 0 && !el_types::deps(kret).contains(kba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(kret, el_types::deps(kret) + [kba])];
+      }
+    } else if e.first_pass && result is TyOptional && struct_ref(e, el_types::base(result)) >= 0 && body_tail(code) is NdIf && !arm_hands_back(e, vars, body_tail(code)) {
+      ov_leaves = opt_view_if_leaves(vars, body_tail(code));
+      if len(ov_leaves) > 0 {
+        for ovl in ov_leaves {
+          el_trace::retpromo(e, vars, ovl, "Bind");
+        }
+        ovba = attr_nr(el::def(e, e.context), "__retbuf");
+        ovret = el::def(e, e.context).returned[0] ?? result;
+        if ovba >= 0 && !el_types::deps(ovret).contains(ovba) {
+          e.b.data.definitions[e.context].returned = [el_types::with_deps(ovret, el_types::deps(ovret) + [ovba])];
+        }
       }
     } else if !e.first_pass {
       // A `??` tail viewing parameters alone answers that view (`MergeAttr`), before any
@@ -1138,6 +1174,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                 barms = el_ex_copy::copy_arms(e, vars, el_ir::last(bl.operators), buf, rtd, el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]), may_alias: bmay_alias);
                 if barms != null {
                   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), barms!);
+                }
+              }
+            },
+            NdBlock { block: vmb } => {
+              if vmb[0].name == "vector_match" {
+                vmv = materialize_match_value(e, vars, el_ir::unspan(el_ir::last(bl.operators)), buf, result);
+                if vmv != null {
+                  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), vmv!);
+                  vm_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+                  bl.result = [if result is TyOptional { ir::TyOptional { inner: vm_own } } else { vm_own }];
                 }
               }
             },
@@ -2210,7 +2256,7 @@ pub fn arm_yields_text(n: ir::Node) -> boolean {
     NdBreak { n: _ } => false,
     NdContinue { n: _ } => false,
     NdNull => false,
-    NdBlock { block } => len(block[0].operators) > 0 && arm_yields_text(block[0].operators[-1]!),
+    NdBlock { block } => block[0].name == "forward_call" || (len(block[0].operators) > 0 && arm_yields_text(block[0].operators[-1]!)),
     NdInsert { items } => len(items) > 0 && arm_yields_text(items[-1]!),
     NdIf { cond: _, t, f } => arm_yields_text(t) && arm_yields_text(f),
     _ => true
@@ -2527,6 +2573,9 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   if arms == null {
     return null;
   }
+  for ovl2 in opt_view_if_leaves(vars, if_arms) {
+    el_trace::retpromo(e, vars, ovl2, "Bind");
+  }
   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), arms!);
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
   rba = attr_nr(el::def(e, e.context), "__retbuf");
@@ -2561,6 +2610,20 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
     e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
   }
   ir::NdBlock { block: [bl] }
+}
+
+fn opt_view_if_leaves(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  for arm in el_ex_deliver::branch_arms(el_ir::unspan(n), []) {
+    leaf = el_ir::unspan(join_leaf(arm));
+    match leaf {
+      NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_vars::tp(vars, av) is TyOptional && el_ex_copy::views_an_argument(vars, av) && !out.contains(av) {
+        out += [av];
+      },
+      _ => {}
+    }
+  }
+  out
 }
 
 fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
@@ -2663,6 +2726,13 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   if arms == null {
     return null;
   }
+  if el_convert::struct_enum(el_types::base(result)) && !el_ex_null::match_subject_is_local(vars, tail) {
+    for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
+      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument {
+        el_trace::retpromo(e, vars, vmd2, "Bind");
+      }
+    }
+  }
   if has_null_arm(mb.operators[-1]) && !((mb.result[0] ?? ir::TyVoid) is TyOptional) {
     mb.result = [ir::TyOptional { inner: mb.result[0] ?? ir::TyVoid }];
   }
@@ -2707,10 +2777,25 @@ fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt:
     NdNull => { return el_ir::cl(e, "OpNullRefSentinel", []); },
     NdBlock { block } => {
       ab = block[0];
+      b = ir::NdVar { n: rb };
+      if !any_block && ab.name == "slice_binding" && len(ab.operators) > 0 {
+        match el_ir::unspan(el_ir::last(ab.operators)) {
+          NdIf { cond: ic, t: it, f: ifalse } => {
+            if calls(e, el_ir::unspan(it), "OpGetField") && calls(e, el_ir::unspan(ifalse), "OpNullRefSentinel") {
+              ncp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el_ir::cl(e, "OpCopyRecord", [it, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+              ab.operators[-1] = el_ir::v_if(ic, ncp, ifalse);
+              ab.result = [owned];
+              vars.mat_binding = true;
+              vars.mat_dense = true;
+              return ir::NdBlock { block: [ab] };
+            }
+          },
+          _ => {}
+        }
+      }
       if len(ab.operators) == 0 || (!any_block && !(el_ir::unspan(el_ir::last(ab.operators)) is NdVar)) {
         return null;
       }
-      b = ir::NdVar { n: rb };
       // (An arm ending in a slice `match` that delivers itself — its element bindings copied in
       // arm by arm, `materialize_match_value` — is a plain block typed as the buffer, no second
       // copy around it: R-ValueRecord/1992's `else { match p { [a, ..] => a, … } }`.)
