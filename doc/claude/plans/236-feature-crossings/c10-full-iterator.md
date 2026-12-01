@@ -77,7 +77,7 @@ Probes `full/r01`–`r08`, `f11`–`f14`, both backends, each answer worked out 
 | `sorted`: remove then re-add the CURRENT key (`r08`) | not given twice | `2 4 6` | adequate |
 | `index` walked, its linked vector sibling grows (`r02`) | the key is given (`(I-Resume)`: whoever writes) | `2 3 4 6` | adequate, but `(Col-Group)` × walk is stated nowhere |
 | `hash`: add ahead through a call (`r06`) | not seen (snapshot) | `2 4 6` | adequate |
-| `hash`: **same-key replace** of a key ahead, or remove then re-add it (`r06`) | **none**: "removed → not visited, added → not seen" makes the key vanish, although the hash holds it before and after; `(Col-Insert)` does not say whether a replace keeps the record's identity | key 4 never given (`2a 6e`) | **gap**: a present key skipped |
+| `hash`: **same-key replace** of a key ahead (`r06`; remove then re-add it is the control) | **none**: "removed → not visited, added → not seen" makes the key vanish, although the hash holds it before and after; `(Col-Insert)` does not say whether a replace keeps the record's identity | key 4 never given (`2a 6e`) | **gap**: a present key skipped |
 | vector: a call appends (`r01`); a cursor's holder appends each step (`r05`); a linked sibling grows the walked vector member (`r02`) | `(I-For)` re-reads the length, so they are walked; but its text says "a body cannot append to that collection", and only the body's own spelling is refused | walked (`1 2 9 9`; 1000 steps; `2 4 11 12 13 14`) | **misstated**: the refusal is a diagnostic about one spelling, not a guarantee, and a sibling's append is not even refused |
 | vector: removal at or before the place by a route other than `#remove` (`v.remove(x#index)`, an inner walk's `#remove`, a call between `next`s) (`r04`, `f11`) | derived only: `(I-For)`'s position plus `(Col-RemoveDense)`'s renumbering, so the element after the removal is skipped; `#remove`'s own adjustment is stated in LOFT_CONTROL only | `1 2 4 5` (3 skipped) | **unstated**: the answer follows, but no rule says it, and for a cursor handed to functions it is exactly the skip `(I-Resume)` removed for keyed kinds |
 | the collection REPLACED (`=`) while walked (`r03`, `r07`, `r08`) | `(I-For)`: the source is evaluated once, so the walk keeps the value it started with, whoever replaces it.  But `(I-Resume)`'s "the least key above k that c holds AT THAT STEP" reads as the new collection | vector, body: `1 2 3` (the rule's, loft#1695); vector, call: `1 7 7 7 7`; `sorted`, body or call: `2 100`; `hash`, call, after a walk that grew it: **reads freed memory**, an interpreter panic, `SIGSEGV` natively under poison (on main) | **two rules disagree, and the build is not memory-safe** |
@@ -99,10 +99,11 @@ loop variable's answer is already written.  Five points are missing or wrong:
    that cannot read a freed store.)
 2. **A snapshot kind's same-key replace.**  **Amend `(Col-Insert)` and the snapshot sentence:**
    a replace keeps the record's place in a running snapshot, so the key is given once, with
-   the value it holds at that step.  A key that was present when the walk started and is
-   present when the walk reaches it is given; a key removed and re-added between is a replace.
-   Recommended over stating the skip: a walk that misses a key the collection never lost is
-   the surprise these rules exist to remove.
+   the value it holds at that step.  A removal followed by an add of the same key stays a
+   removal and an add, so that key is not given: the same terms work for a `spatial`, where
+   two records may share a key and "the same key" names no single record.  Recommended over
+   stating the skip for a replace: a walk that misses a key the collection never lost is the
+   surprise these rules exist to remove.  Written as `(I-Snapshot)`.
 3. **The vector's positional answer, stated.**  **Amend `(I-For)`:**
    - a removal at or before the place, by any route except `x#remove`, moves the remaining
      elements down, and the walk's next step skips the one that moved onto its place;
@@ -332,7 +333,7 @@ Point 1's amendment, built.  Silent-wrong on main, and a read of a freed store f
 - **Cells:** `iteration/I-For/a-snapshot-walk-gives-a-key-the-collection-kept.loft`.  Each
   snapshot kind, crossed with:
   - a replace ahead (body route refused, so a call or a linked sibling);
-  - remove then re-add ahead;
+  - remove then re-add ahead (the control: not given);
   - a replace of the current key, and of a key behind.
 
   The answers are the amended rule's.  Fails on `b2518b0254` (`r06`: `2a 6e`).
@@ -474,7 +475,10 @@ covering every kind, `#count` unchanged, and the end.
 ## The order, and why
 
 1. **The rule amendments** (points 1–5) written into `formal/`, with their deviation entries:
-   the owner reads them before anything builds on them.
+   the owner reads them before anything builds on them.  **Written:** `iteration.md` § *Writes
+   while a walk runs* — `(I-Write)`, `(I-Replace)`, `(I-Position)`, `(I-Snapshot)`,
+   `(I-Remove)`, `(I-Item)` — with `(Col-Insert)`, `(Col-Group)`, `(Col-Remove)` and `(B-View)`
+   pointing at them.  Deviations D-iter-20 to 23, loft#2721–2724.
 2. **S0** — the measurements that could overturn D2 and size D6.
 3. **S2r** — a read of a freed store on main.
 4. **S1** — a compiler panic in unmerged branch work.
