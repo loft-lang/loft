@@ -58,6 +58,9 @@ pub(super) struct Node {
     /// `LIVE`, `FREED`, or `MAYBE` (two graphs merged past the cap, `widen`).
     freed: u8,
     slots: BTreeMap<i32, Tgt>,
+    /// The parameter whose store this is, the caller's (`u16::MAX`: a store this frame
+    /// made or reached).  Two parameters' stores may be one; neither is ever the frame's.
+    param: u16,
 }
 
 /// One heap graph: a local missing from `names` is unknown.  Two graphs are the same graph
@@ -134,6 +137,57 @@ impl ShapeRun {
     }
 }
 
+/// What the records let a local name (`Run::shapes_bind`): the sites of its stores, `None`
+/// where they cannot say, and the parameters whose store (or one of its slots) it may be.
+struct Allowed {
+    sites: Option<BTreeSet<u32>>,
+    params: BTreeSet<u16>,
+}
+
+impl Allowed {
+    fn of(pts: &super::Pts) -> Allowed {
+        let sites = (!pts.contains(&super::Pt::Unknown)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_REDUCE").is_some()))
+        .then(|| Run::stores_of(pts).iter().map(|k| k.site).collect());
+        let params = pts
+            .iter()
+            .filter_map(|p| match p {
+                super::Pt::Param(q) | super::Pt::Slot(q, _) => Some(*q),
+                _ => None,
+            })
+            .collect();
+        Allowed { sites, params }
+    }
+
+    /// The reduced product: a graph never binds the local to a node the records rule out.
+    fn reduce(&self, g: &Graph, t: Tgt) -> Tgt {
+        let (Tgt::Node(n), Some(sites)) = (t, &self.sites) else {
+            return t;
+        };
+        let node = &g.nodes[n as usize];
+        if (node.site != u32::MAX && !sites.contains(&node.site))
+            || (node.param != u16::MAX && !self.params.contains(&node.param))
+        {
+            Tgt::Unknown
+        } else {
+            t
+        }
+    }
+}
+
+/// The parameter a points-to set names alone (null aside it makes it not alone).
+fn param_alone(pts: &super::Pts) -> Option<u16> {
+    match pts.iter().collect::<Vec<_>>()[..] {
+        [super::Pt::Param(p)] => Some(*p),
+        _ => None,
+    }
+}
+
+/// `LOFT_RECORDS_SHAPES_NO_PARAM_ENDS=1`: a free of a parameter's store is no finding.
+fn params_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_PARAM_ENDS").is_some())
+}
+
 /// `LOFT_RECORDS_SHAPES_NO_DISPLACED=1`: a reassignment frees nothing in the graphs (the
 /// lowering's displaced free, `Run::shapes_displaced`, `DisplacedFree::Stash`).
 fn displaced_off() -> bool {
@@ -183,6 +237,7 @@ impl Graph {
             site,
             freed: LIVE,
             slots: BTreeMap::new(),
+            param: u16::MAX,
         });
         Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX))
     }
@@ -277,6 +332,7 @@ impl Graph {
                     Node {
                         site: old.site,
                         freed: old.freed,
+                        param: old.param,
                         slots: old.slots.iter().map(|(o, t)| (*o, tr(*t))).collect(),
                     }
                 })
@@ -287,12 +343,32 @@ impl Graph {
 
 impl Shapes {
     /// The state at a function's start: one graph that knows nothing yet.
-    pub(super) fn start() -> Shapes {
-        if on() {
-            Shapes::Set([Graph::default()].into())
-        } else {
-            Shapes::Off
+    pub(super) fn start(def: &crate::data::Definition) -> Shapes {
+        if !on() {
+            return Shapes::Off;
         }
+        // Each reference parameter names the caller's store: a node of its own.
+        let mut g = Graph::default();
+        for p in def.variables.arguments() {
+            // A hidden buffer the callee fills (`__retbuf`, `__ref_N`) is not the caller's to
+            // keep: it stays unknown.
+            if def.variables.is_compiler_generated(p) {
+                continue;
+            }
+            if matches!(
+                def.variables.tp(p),
+                crate::data::Type::Reference(..)
+                    | crate::data::Type::Vector(..)
+                    | crate::data::Type::Optional(..)
+            ) {
+                let t = g.add(u32::MAX);
+                if let Tgt::Node(n) = t {
+                    g.nodes[n as usize].param = p;
+                }
+                g.names.insert(p, t);
+            }
+        }
+        Shapes::Set([g].into())
     }
 
     pub(super) fn active(&self) -> bool {
@@ -372,10 +448,18 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
 }
 
 /// Whether two targets name one store: `None` where the graph cannot say.
-fn same(a: Tgt, b: Tgt) -> Option<bool> {
-    match (a, b) {
+fn same(graph: &Graph, left: Tgt, right: Tgt) -> Option<bool> {
+    match (left, right) {
         (Tgt::Unknown, _) | (_, Tgt::Unknown) => None,
-        (x, y) => Some(x == y),
+        // Two parameters' stores may be one store.
+        (Tgt::Node(one), Tgt::Node(other))
+            if one != other
+                && graph.nodes[one as usize].param != u16::MAX
+                && graph.nodes[other as usize].param != u16::MAX =>
+        {
+            None
+        }
+        _ => Some(left == right),
     }
 }
 
@@ -407,7 +491,7 @@ impl Run<'_> {
         match (left, right) {
             (Tgt::Node(_), _) if param(rhs, right) => Some(false),
             (_, Tgt::Node(_)) if param(lhs, left) => Some(false),
-            _ => same(left, right),
+            _ => same(graph, left, right),
         }
     }
 
@@ -521,14 +605,11 @@ impl Run<'_> {
         let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
-        let pts = Self::pts(st, x);
-        let sites: Option<BTreeSet<u32>> = (!pts.contains(&super::Pt::Unknown)
-            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_REDUCE").is_some()))
-        .then(|| Self::stores_of(&pts).iter().map(|k| k.site).collect());
+        let allowed = Allowed::of(&Self::pts(st, x));
         self.shapes_map(st, |run, mut g| {
             let adopted = match (join_base, g.get(RESULT)) {
                 (Some(b), Tgt::Node(n))
-                    if b == u16::MAX || same(Tgt::Node(n), g.get(b)) == Some(false) =>
+                    if b == u16::MAX || same(&g, Tgt::Node(n), g.get(b)) == Some(false) =>
                 {
                     Some(Tgt::Node(n))
                 }
@@ -543,18 +624,10 @@ impl Run<'_> {
                     (t, _, _) => t,
                 },
             };
-            let t = match (t, &sites) {
-                (Tgt::Node(n), Some(allowed))
-                    if g.nodes[n as usize].site != u32::MAX
-                        && !allowed.contains(&g.nodes[n as usize].site) =>
-                {
-                    Tgt::Unknown
-                }
-                _ => t,
-            };
+            let t = allowed.reduce(&g, t);
             let old = g.get(x);
             if stash
-                && matches!(old, Tgt::Node(_))
+                && matches!(old, Tgt::Node(n) if g.nodes[n as usize].param == u16::MAX)
                 && matches!(t, Tgt::Node(_) | Tgt::Null)
                 && old != t
             {
@@ -582,11 +655,18 @@ impl Run<'_> {
             return;
         }
         let xname = self.var_name(x);
+        // A parameter's store is freed here only where the records say `x` names it alone (as
+        // they report it, `Run::end_only`): a nullable parameter or a buffer the callee fills
+        // is kept.
+        let param_alone = param_alone(&Self::pts(st, x));
         self.shapes_map(st, |run, mut g| {
             let old = g.get(x);
             let kept = witnesses
                 .iter()
-                .any(|w| !matches!(same(old, g.get(*w)), Some(false)));
+                .any(|w| !matches!(same(&g, old, g.get(*w)), Some(false)))
+                || matches!(old, Tgt::Node(n)
+                    if g.nodes[n as usize].param != u16::MAX
+                        && param_alone != Some(g.nodes[n as usize].param));
             if matches!(old, Tgt::Node(_)) && !kept {
                 run.shape_free(&mut g, old, &format!("the displaced free of `{xname}`"));
             }
@@ -703,8 +783,12 @@ impl Run<'_> {
                 "OpNullRefSentinel" | "OpRefAlias" | "OpFnRefClosure" | "OpGetDbRef" => {
                     return vec![run.operand(g, node)];
                 }
-                n if crate::use_analysis::is_projection_op(run.data, d) && !n.is_empty() => {
-                    return vec![args.first().map_or(Tgt::Unknown, |a| run.operand(g, a))];
+                // A projection names its root's store; its argument may be a projection too.
+                n if (crate::use_analysis::is_projection_op(run.data, d)
+                    || matches!(n, "OpGetVectorNullable" | "OpVectorRefNullable"))
+                    && !n.is_empty() =>
+                {
+                    return vec![arg(run, g, 0)];
                 }
                 _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
@@ -868,11 +952,17 @@ impl Run<'_> {
                     }
                     "OpRefIsNull" => match arg(0) {
                         Tgt::Null => yes(g),
+                        Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX => {
+                            both(set(g.clone(), &a[0], Tgt::Null), g)
+                        }
                         Tgt::Node(_) => no(g),
                         Tgt::Unknown => both(set(g.clone(), &a[0], Tgt::Null), g),
                     },
                     "OpConvBoolFromRef" => match arg(0) {
                         Tgt::Null => no(g),
+                        Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX => {
+                            both(g.clone(), set(g, &a[0], Tgt::Null))
+                        }
                         Tgt::Node(_) => yes(g),
                         Tgt::Unknown => both(g.clone(), set(g, &a[0], Tgt::Null)),
                     },
@@ -907,6 +997,18 @@ impl Run<'_> {
 
     /// Free what `t` names in `g`; a second free is a finding.
     fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str) {
+        if let Tgt::Node(n) = t
+            && g.nodes[n as usize].param != u16::MAX
+            && !params_off()
+        {
+            let p = self.var_name(g.nodes[n as usize].param);
+            self.shape_find("wrong-end", format!("{how} frees the caller's store `{p}`"));
+            self.note(g, true, |_, _| {
+                format!("{how} frees the caller's store `{p}`")
+            });
+            self.witness("wrong-end", g);
+            return;
+        }
         let Some(n) = g.node(t) else {
             return;
         };
@@ -962,6 +1064,7 @@ impl Run<'_> {
         clippy::too_many_lines,
         reason = "one arm per op a closure's life runs"
     )]
+    #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
     pub(super) fn shapes_call(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
         if !st.shapes.active() {
             return;
@@ -1059,6 +1162,11 @@ impl Run<'_> {
                 let xn = self.var_name(x);
                 self.shapes_map(st, |run, g| {
                     let t = g.get(x);
+                    // A parameter's store is not judged at a guarded free: the guard asked
+                    // its witness (as the records do, `Run::end_only`).
+                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX) {
+                        return vec![g];
+                    }
                     let free = |run: &mut Self, mut g: Graph| {
                         run.shape_free(&mut g, t, &format!("the guarded free of `{xn}`"));
                         if cond_reset {
@@ -1120,7 +1228,7 @@ impl Run<'_> {
                     let (o, n) = (g.get(old), g.get(new));
                     let mut nulled = g.clone();
                     nulled.names.insert(old, Tgt::Null);
-                    match (o, same(o, n)) {
+                    match (o, same(&g, o, n)) {
                         (Tgt::Null, _) | (_, Some(true)) => vec![nulled],
                         (_, Some(false)) => vec![g],
                         (_, None) => vec![g, nulled],
@@ -1194,6 +1302,27 @@ impl Run<'_> {
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
             run.shape_use(&g, t, "the return");
+            // What the value reaches goes with it: a capture the frame freed is read by the
+            // caller through the record it hands out.
+            let mut seen = BTreeSet::new();
+            let mut todo = vec![t];
+            while let Some(Tgt::Node(n)) = todo.pop() {
+                // A closure record's captures only: a stored reference in a field owns nothing.
+                let site = g.nodes[n as usize].site;
+                if !seen.insert(n)
+                    || site == u32::MAX
+                    || run.cascade_frees(SKey { site, older: false }).is_none()
+                {
+                    continue;
+                }
+                for s in g.nodes[n as usize].slots.values() {
+                    if g.freed(*s) {
+                        run.shape_use(&g, *s, "the return hands out a record whose capture");
+                    } else {
+                        todo.push(*s);
+                    }
+                }
+            }
             vec![g]
         });
     }
@@ -1305,7 +1434,9 @@ impl Run<'_> {
             };
         };
         let node = &g.nodes[n as usize];
-        let origin = if node.site == u32::MAX {
+        let origin = if node.param != u16::MAX {
+            format!("param `{}`", self.var_name(node.param))
+        } else if node.site == u32::MAX {
             "store".to_string()
         } else if self
             .cascade_frees(SKey {

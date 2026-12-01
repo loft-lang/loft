@@ -206,9 +206,9 @@ struct State {
 impl State {
     /// A function's state at its start: nothing named yet, and the graph set's one empty
     /// graph where it is on (`shapes.rs`).
-    fn start() -> State {
+    fn start(def: &crate::data::Definition) -> State {
         State {
-            shapes: shapes::Shapes::start(),
+            shapes: shapes::Shapes::start(def),
             ..State::default()
         }
     }
@@ -1542,7 +1542,7 @@ fn run_fn<'a>(
 ) -> Run<'a> {
     let def = data.def(d_nr);
     let params = def.variables.arguments();
-    let mut st = State::start();
+    let mut st = State::start(def);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
     }
