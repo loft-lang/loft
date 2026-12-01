@@ -716,14 +716,34 @@ A record a fn-ref keeps from an earlier pass is reached through a typed VIEW `__
 (`decide::is_record_name`): a slot write through it is a capture write, and it is no other
 holder of a record a fn-ref's drop releases.
 
-Open: the HAND-OVER itself (`first = f` on two passes with no rebind of the captured local
-between — the displaced record hands its owner slot to a live record viewing the store).  Which
-record owns the store after it depends on whether the take ran on that path, and a join keeps
-one value set per slot, so the displaced record's cascade reads as ending a store the taker
-then ends again (a false double end).  Following it needs the pair relation over SLOT pairs —
-the displaced record's owner slot with the taker's view and owner slots.  Runtime guards:
-`stash_on_two_passes_hands_the_capture_over`, `stash_with_no_rebind_keeps_one_owner` in
-`tests/closure_matrix.rs`; probe: that program read with `LOFT_OWN_ORACLE=check-records`.
+The HAND-OVER (`first = f` on two passes: the displaced record hands its owner slot to a live
+record viewing the store) reads clean through two rules:
+
+- A fn-ref names one record at run time, so its drop is ONE cascade: a store the slots of two
+  records it may name both hold (two generations of one build site, after a loop) is ended once
+  (`LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record, a false double end).
+- A join keeps as a must-holder every name that is in each alternative of both sides, though
+  neither side's must-holders alone name it (`{second}` joined with `[{second, k}, {second,
+  k}]`); `LOFT_RECORDS_NO_JOIN_ALT_MEET=1` keeps only the names both must-holder sets share,
+  which lost every holder there (a false leak).
+
+Guards: `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft`
+(CAUGHT with `LOFT_NO_KEPT_RECORD_HANDOVER` or `LOFT_NO_KEPT_CAPTURE_WITNESS`) and
+`2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft`
+(rebinds before and after the build; no `@catches`, see the second item below).
+
+Open:
+
+- A closure stashed in the same fn-ref on EVERY pass, with the captured local rebound on one
+  pass (`first = f` each pass, `if i == r { w = mk(); }`), reads as a use after end.  On a pass
+  without the rebind the hand-over moves the store into the new record, whose owner slot is
+  null there; `hold` keeps only a slot's stores, so the records find the slot never null, the
+  take unreachable, and the displaced record's cascade ending the store on every path.  Keeping
+  the null makes that cascade end the store only maybe, which then reads as a leak at the
+  return: the store's other holder (`__own_w`) is correlated with the slot by path alone.
+  Following it needs holders keyed by the record STORE, not by the names that reach the record.
+- With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
+  pass, and the loop join reads the state of a pass that may not have run: a MISS.
 
 ## Phases
 

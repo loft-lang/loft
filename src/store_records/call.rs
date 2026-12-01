@@ -1134,6 +1134,13 @@ impl Run<'_> {
             if let Some(freed) = freed {
                 let name = self.var_name(f);
                 let f_may_be_null = Self::pts(&s, f).contains(&Pt::Null);
+                // `f` names ONE record at run time, so its drop is one cascade: a store the
+                // slots of two records it may name both hold (two generations of one build
+                // site, after a loop) is ended once, not read as freed again by the second.
+                // `LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record.
+                let once_off =
+                    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DROP_ONCE").is_some());
+                let mut ended_here = BTreeSet::new();
                 for (k, offs) in freed {
                     let shared_in_live_slot = f_may_be_null
                         && s.slots.iter().any(|(&r, m)| {
@@ -1141,7 +1148,17 @@ impl Run<'_> {
                                 && super::info_of(&s, r).has(super::LIVE)
                                 && m.values().any(|v| v.pts.contains(&Pt::Store(k)))
                         });
-                    self.end_record_slots(&mut s, k, &offs, &name, shared_in_live_slot);
+                    if once_off {
+                        ended_here.clear();
+                    }
+                    self.end_record_slots(
+                        &mut s,
+                        k,
+                        &offs,
+                        &name,
+                        shared_in_live_slot,
+                        &mut ended_here,
+                    );
                 }
             }
         }

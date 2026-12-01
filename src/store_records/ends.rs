@@ -506,7 +506,9 @@ impl Run<'_> {
     /// (`OpDropFnRef`), named after the fn-ref `name`.  A slot store already ended on every
     /// path is ended twice.  When `may_skip` is true (`f` may have been nulled by stand-down
     /// because another live record's slot still holds `k`), the cascade leaves `LIVE` set alongside
-    /// `ENDED` for that surviving record's cascade to finish.
+    /// `ENDED` for that surviving record's cascade to finish.  `ended_here` holds the stores
+    /// this drop already ended through another record the fn-ref may name: one cascade runs,
+    /// so those are not ended (or reported) again.
     pub(super) fn end_record_slots(
         &mut self,
         st: &mut State,
@@ -514,6 +516,7 @@ impl Run<'_> {
         offs: &BTreeSet<i32>,
         name: &str,
         may_skip: bool,
+        ended_here: &mut BTreeSet<SKey>,
     ) {
         let slot_targets = |st: &State, v: &super::Val| -> Vec<SKey> {
             let ks = Self::stores_of(&v.pts);
@@ -555,6 +558,9 @@ impl Run<'_> {
         }
         let label = format!("its cascade({name})");
         for h in held {
+            if !ended_here.insert(h) {
+                continue;
+            }
             self.sites[h.site as usize].ends.insert(label.clone());
             let info = info_of(st, h);
             if info.has(ENDED) && !info.has(LIVE) {

@@ -537,21 +537,40 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
         (false, true) => y.clone(),
         (false, false) => BTreeSet::new(),
     };
+    // Live on both sides with holders known on each: every path of either side has some
+    // alternative's names all holding the store, so a name in EVERY alternative of both holds
+    // it on every path — a must-holder, though neither side's must-holders alone name it
+    // (`{second}` joined with `[{second, k}, {second, k}]`).  `LOFT_RECORDS_NO_JOIN_ALT_MEET=1`
+    // keeps only the names both sides' must-holders share.
+    let both_alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => holder_alts(a).zip(holder_alts(b)),
+        _ => None,
+    };
+    let live = match &both_alts {
+        Some((x, y))
+            if !crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()
+            ) =>
+        {
+            let mut all = x.iter().chain(y);
+            let first = all.next().cloned().unwrap_or_default();
+            all.fold(first, |acc, s| acc.intersection(s).copied().collect())
+        }
+        _ => meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
+    };
+    let alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => match both_alts {
+            Some((x, y)) => normal_alts(x.into_iter().chain(y).collect(), &live),
+            None => Vec::new(),
+        },
+        (true, false) => a.alts.clone(),
+        (false, true) => b.alts.clone(),
+        (false, false) => Vec::new(),
+    };
     SInfo {
         status: a.status | b.status,
-        live: meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
-        alts: match (a.has(LIVE), b.has(LIVE)) {
-            (true, true) => match (holder_alts(a), holder_alts(b)) {
-                (Some(x), Some(y)) => normal_alts(
-                    x.into_iter().chain(y).collect(),
-                    &meet(&a.live, true, &b.live, true),
-                ),
-                _ => Vec::new(),
-            },
-            (true, false) => a.alts.clone(),
-            (false, true) => b.alts.clone(),
-            (false, false) => Vec::new(),
-        },
+        live,
+        alts,
         ended: meet(&a.ended, a.has(ENDED), &b.ended, b.has(ENDED)),
         stale: match (a.has(ENDED), b.has(ENDED)) {
             (true, true) => match (&a.stale, &b.stale) {
