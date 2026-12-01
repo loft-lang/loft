@@ -151,9 +151,22 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         (`..`, `..=`, reversed) and a text (the next character's
                                         byte offset at the text's end).  Refused where the end is
                                         known only by taking the next element: a filtered loop
-                                        (`for x in v if c`), a keyed collection, a cursor.
+                                        (`for x in v if c`), a keyed collection.  Over a cursor
+                                        variable whose type keeps `#last` it is that cursor's
+                                        `c#last` (I-Peek); a generator walked unbound is refused.
+  (I-Peek)     peek(c), c.peek()        the item the next step gives, LEFT in the cursor: every
+                                        holder's next step takes it (no resume), a second peek
+                                        answers it again, and the end is null to the look and to
+                                        the step.  The look is a view — a record it answers is
+                                        handed over by the step that takes it (G-Own), a text is a
+                                        copy; `#count` counts the take; a cursor released with an
+                                        item looked at releases it.  `c#last` is `peek(c) ==
+                                        null`, read where asked, on a cursor whose type keeps
+                                        `#last`.  A tuple item is refused (no null to show the
+                                        end); a type with `operator next` is looked into as `c as
+                                        iterator<T[#last]>`.
   (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
-                                        `#count`, `#break`.  `#count` is KEPT by the cursor:
+                                        `#count`, `#last`, `#break`.  `#count` is KEPT by the cursor:
                                         `it#count` is the items taken from it by any holder since
                                         it was made, read only through a type that keeps it.  A
                                         generator is made by a call — the generator's return
@@ -164,9 +177,11 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         cursor keeping more passes where less is asked.
                                         `#break` is the parameter's declaration (I-Break): no
                                         state, no part in that order, and a function type agrees
-                                        on it exactly.  `#last` is refused: a cursor cannot tell
-                                        whether another item follows without taking it.  A type
-                                        with `operator next` keeps no attributes.
+                                        on it exactly.  `#last` keeps no state either — it looks
+                                        ahead when read (I-Peek) — so any cursor may be declared
+                                        to answer it; it says, where the cursor is typed, that
+                                        reading it runs the source one item early.  A type with
+                                        `operator next` keeps no attributes.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the

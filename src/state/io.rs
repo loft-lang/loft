@@ -785,12 +785,14 @@ impl State {
         // when a `for` loop exits early (before the generator exhausts).
         if db.store_nr == super::COROUTINE_STORE {
             self.release_cursor_count(&db);
+            self.release_cursor_stash(&db);
             self.free_coroutine(&db);
             return;
         }
         // @PLN199 D1 — a compiled library's generator lives in the host's native table.
         if db.store_nr == crate::database::NATIVE_COROUTINE_STORE {
             self.release_cursor_count(&db);
+            self.release_cursor_stash(&db);
             self.release_native_text_yield(db);
             crate::coroutine_host::free_native_coroutine(db, &mut self.database);
             return;

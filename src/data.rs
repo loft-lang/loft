@@ -1695,10 +1695,12 @@ impl CursorKeeps {
         CursorKeeps(self.0 | bit)
     }
 
-    /// The kept attributes `self` lacks that `asked` needs — `#break` never counts.
+    /// The kept attributes `self` lacks that `asked` needs — only `#count`, which is state: a
+    /// `#break` is the parameter's, and a `#last` looks ahead when read (`@FR-I-Peek`), so any
+    /// cursor can be declared to answer it.
     #[must_use]
     pub fn missing_for(self, asked: CursorKeeps) -> CursorKeeps {
-        CursorKeeps(asked.0 & !self.0 & !Self::BREAK)
+        CursorKeeps(asked.0 & !self.0 & Self::COUNT)
     }
 
     /// `[#count, #last]`, or the empty text when nothing is kept.

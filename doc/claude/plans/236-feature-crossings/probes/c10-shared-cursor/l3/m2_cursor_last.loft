@@ -1,0 +1,5 @@
+// EXPECT: false false true
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { g: iterator<integer[#last]> = gen(); a = g#last; x = next(g); b = g#last; y = next(g); z = next(g); c = g#last; println("{a} {b} {c}"); }

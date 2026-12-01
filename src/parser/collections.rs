@@ -2539,6 +2539,58 @@ impl Parser {
         ])
     }
 
+    /// `@FR-I-Peek` — `c#last`: nothing follows what was taken from the cursor `c` — a peek,
+    /// read where it is asked.  The type must keep `#last` (reading it runs the source one item
+    /// early); the message completes `` `c#last` …``.
+    pub(crate) fn cursor_last(&mut self, c: u16) -> Result<Value, &'static str> {
+        let tp = self.vars.tp(c).clone();
+        let Type::Iterator(item, _, keeps) = tp.base() else {
+            return Err(
+                "looks one item ahead, and a type with `operator next` cannot — walk it \
+                 as `c as iterator<…[#last]>`",
+            );
+        };
+        if !keeps.has(crate::data::CursorKeeps::LAST) {
+            return Err(
+                "looks one item ahead, and this cursor's type does not keep `#last` — \
+                 declare it `iterator<…[#last]>`: reading it runs the source one item early",
+            );
+        }
+        if matches!(item.base(), Type::Tuple(_)) {
+            return Err("looks one item ahead, and a tuple has no null to show the end");
+        }
+        let item = (**item).clone();
+        let byte_size = i32::from(crate::variables::size(&item, &Context::Argument));
+        let value_size = (crate::coroutine_layout::channel_tag(&item) << 8) | byte_size;
+        // A record looked at is a view of the one the cursor keeps (`peek`'s own rule).
+        let seen_tp = if matches!(item.base(), Type::Reference(..) | Type::Enum(_, true, _)) {
+            item.depending(c)
+        } else {
+            item.clone()
+        };
+        // One temporary per cursor, named by the cursor's own variable number: a counter name
+        // shifts with how many looks came before, and pass 1 makes none where it cannot see
+        // the cursor's type yet — two passes then gave one name two types.
+        let name = format!("__peek{c}");
+        let mut seen = self.vars.var(&name);
+        if seen == u16::MAX {
+            seen = self.create_var(&name, &seen_tp);
+        } else if self.vars.tp(seen) != &seen_tp {
+            self.change_var_type(seen, &seen_tp);
+        }
+        self.vars.defined(seen);
+        let look = Value::Call(
+            self.data.def_nr("OpCursorPeek"),
+            vec![Value::Var(c), Value::Int(value_size)],
+        );
+        let absent = self.item_absent(seen, &item);
+        Ok(crate::data::v_block(
+            vec![v_set(seen, look), absent],
+            Type::Boolean,
+            "cursor last",
+        ))
+    }
+
     /// `@FR-I-Break` — the clause ending a refusal of an undeclared break of the parameter `v`:
     /// the cursor type with `#break` added, or why a struct cursor cannot say it yet.
     pub(crate) fn break_declaration(&self, v: u16) -> String {
@@ -2784,12 +2836,37 @@ use #count instead"
                     *code = Value::Int(0);
                 }
             }
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "last")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
+            self.lexer.has_keyword("last");
+            *t = Type::Boolean;
+            *code = match self.cursor_last(cursor) {
+                Ok(test) => test,
+                Err(why) => {
+                    if !self.first_pass {
+                        diagnostic!(self.lexer, Level::Error, "`{name}#last` {why}");
+                    }
+                    Value::Boolean(false)
+                }
+            };
         } else if self.lexer.has_keyword("last") {
             // `@FR-I-Last` — the loop's end test with its position stepped once more,
             // computed where it is read.
             *t = Type::Boolean;
-            match self.loop_lasts.iter().rev().find(|(v, _)| *v == index_var) {
-                Some((_, Ok(last))) => *code = last.clone(),
+            match self
+                .loop_lasts
+                .iter()
+                .rev()
+                .find(|(v, _)| *v == index_var)
+                .cloned()
+            {
+                // `@FR-I-Peek` — a loop over a cursor: the cursor's own `#last`, looked up now.
+                Some((_, Ok(Value::Var(c)))) => {
+                    *code = self.cursor_last(c).unwrap_or(Value::Boolean(false));
+                }
+                Some((_, Ok(last))) => *code = last,
                 found => {
                     if !self.first_pass {
                         let why = found.map_or("it is not the element of a loop", |(_, w)| {
@@ -9132,7 +9209,41 @@ impl Parser {
             return Ok(crate::data::v_if(below, Value::Boolean(true), past));
         }
         if matches!(in_type.base(), Type::Iterator(..)) {
-            return Err("a cursor cannot tell whether another item follows without taking it");
+            // `@FR-I-Peek` — over a cursor VARIABLE whose type keeps `#last`, the cursor's own.
+            let stepped = self.data.def_nr("OpCoroutineNext");
+            let mut cursor = None;
+            next.any_node(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && *d == stepped
+                    && let Some(Value::Var(c)) = args.first().map(Value::unspan)
+                {
+                    cursor = Some(*c);
+                    return true;
+                }
+                false
+            });
+            // The cursor, as a bare variable: the look is built where `x#last` is READ, so a
+            // loop that never asks makes nothing, on either pass (`iter_op`).
+            // A loop's own hidden binding of a generator it walks is no variable the program
+            // can declare.
+            let cursor = cursor.filter(|c| !self.vars.name(*c).starts_with("__"));
+            return match cursor {
+                Some(c)
+                    if self
+                        .vars
+                        .tp(c)
+                        .cursor_keeps()
+                        .has(crate::data::CursorKeeps::LAST) =>
+                {
+                    Ok(Value::Var(c))
+                }
+                Some(_) => Err("this cursor's type does not keep `#last` — declare it \
+                     `iterator<…[#last]>`: reading it runs the source one item early"),
+                None => Err(
+                    "a generator walked here cannot be looked into — bind it to a \
+                     variable of type `iterator<…[#last]>` and walk that",
+                ),
+            };
         }
         Err("this walk learns its end only by taking the next element")
     }

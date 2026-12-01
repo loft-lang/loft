@@ -426,7 +426,7 @@ each failing on 5e6c8404b0:
   generator, so it hands a cursor on with `yield from c`.  Refused: a keyed collection, a
   range (not a value outside `for`).  Probes `probes/c10-shared-cursor/l4/`; suite
   `iteration/I-Cursor/every-source-…` (2), failing on 5e6c8404b0.
-- Open: L3 peek and with it a cursor's `#last`; `#last` and cursors on a keyed collection (L6d).
+- Open: `#last` and cursors on a keyed collection (L6d).
 
 ## L3 — `peek(c)` and a cursor's `#last`: the design (2026-12-01)
 
@@ -455,6 +455,22 @@ Failure paths the cells hold:
 5. a hosted generator (a compiled library's, stepped by the interpreter) — the stash lives in
    the interpreter's table keyed by handle, as the count does;
 6. `#count` and `#break` through a peek.
+
+**Built** — `(I-Peek)`; `(I-Keep)` and `(I-Last)` amended; both backends, the hosted path
+included; probes `probes/c10-shared-cursor/l3/`; suite `iteration/I-Peek/` (2), each failing on
+5e6c8404b0.  `OpCursorPeek` steps as `OpCoroutineNext` does and keeps what the step gave: the
+interpreter's stash is a table by handle (an interpreted frame fills it at its `yield`, a hosted
+step at once), the C runtime's three fields in the generator slot.  Every step takes a stashed
+item first.  `#last` is no longer refused in a cursor type; it keeps no state, so it takes no
+part in the order (only `#count` does).
+
+Found and fixed on the way:
+- an untaken stashed record leaked when its cursor was released — the stash owns what the take
+  would have (`(G-Own)`), and both runtimes now release it (failure path 3, caught by the leak
+  gate);
+- the look's temporary was named by a counter, and pass 1 makes none where it cannot see the
+  cursor's type: one name got two types (`an integer expected, a View found` on the C backend)
+  — it is named by its cursor now.
 
 ## What it touches
 

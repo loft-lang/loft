@@ -1,0 +1,8 @@
+// EXPECT: 2 2 | 4 6 8 10 | 5 | aa aa bb | null
+use cgen;
+fn main() {
+  g = cgen::evens(); a = peek(g) ?? 0; b = next(g) ?? 0; s = "";
+  for x in g { s += " {x}"; }
+  w = cgen::words(); p = peek(w) ?? ""; q = next(w) ?? ""; r = next(w) ?? ""; e = peek(w);
+  println("{a} {b} |{s} | {g#count} | {p} {q} {r} | {e}");
+}

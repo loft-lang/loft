@@ -1306,6 +1306,11 @@ fn OpCursorCount(gen: reference) -> integer;
 #cold
 #rust"s.cursor_count(&@gen)"
 #loft"s.cursor_count(gen)"
+// `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor for that step.  Takes
+// the generator handle as `OpCoroutineNext` does (pushed ahead of the op).
+fn OpCursorPeek(value_size: const u16);
+#rust"s.cursor_peek(u32::from(@value_size));"
+#loft"s.cursor_peek(value_size);"
 
 // --- Path helpers ---
 

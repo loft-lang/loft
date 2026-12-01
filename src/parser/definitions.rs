@@ -4866,14 +4866,6 @@ impl Parser {
                     .map(|(_, b)| *b)
             });
             match (hash, bit) {
-                (true, Some(crate::data::CursorKeeps::LAST)) => {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "a cursor cannot tell whether another item follows without taking it, so \
-                         `#last` is not an attribute it keeps"
-                    );
-                }
                 (true, Some(b)) => keeps = keeps.with(b),
                 _ => {
                     let written = name.map_or_else(String::new, |n| {

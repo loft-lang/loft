@@ -308,6 +308,16 @@ for a in it {
 }
 ```
 
+`peek(c)` (or `c.peek()`) answers the item the next step will give and leaves it in the cursor:
+whoever steps next gets it, and `peek` at the end is `null`.  A cursor whose type keeps `#last`
+answers `c#last`, and a loop over it `x#last` — both a peek, read where asked, so the source runs
+one item early only where the type says so:
+
+```grammar
+it = arguments() as iterator<text[#last]>;
+for a in it { if a#last { … } }
+```
+
 A keyed collection has no cursor: walk it with `for`.  A generic over a cursor bounds on
 `Steps` and names its item `C.Item`: `fn firsts<C: Steps>(c: C) -> iterator<C.Item>`.
 

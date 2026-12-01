@@ -212,6 +212,9 @@ call.  A handler that reads ahead can now stop the walk (`--` ends option parsin
 items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
 `pub` function, a lambda or a function value end the caller's loop.
 
+**`peek(c)` looks at the item the next step gives** and leaves it in the cursor for whoever
+steps next; a cursor typed `iterator<T[#last]>` answers `c#last`, and a loop over it `x#last`.
+
 **`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a text's
 characters, a type with `operator next` — so a function handed it takes its parts.  `Steps` is
 the bound for a generic over a cursor.

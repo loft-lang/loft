@@ -1,0 +1,6 @@
+// EXPECT: 1(2) 2(3) 3(-)
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { g = gen(); s = ""; for x in g { n = peek(g); s += " {x}({n ?? -1})"; } println(s.trim().replace("(-1)", "(-)")); }

@@ -17103,6 +17103,42 @@ impl Parser {
                 }
             }
             // A nullable iterator is one too: a null handle answers true (`coroutine_exhausted`).
+            // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
+            // record it answers is a view of the one the cursor keeps (the step that takes it
+            // hands it over); a text is a copy.
+            "peek" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
+                let Type::Iterator(inner, ..) = types[0].base() else {
+                    return Type::Unknown(0);
+                };
+                let yield_tp = (**inner).clone();
+                if matches!(yield_tp.base(), Type::Tuple(_)) {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`peek` shows the end as null, and a tuple has no null of its own — \
+                             step with `next` and keep what it gave"
+                        );
+                    }
+                    return yield_tp;
+                }
+                let byte_size = i32::from(crate::variables::size(
+                    &yield_tp,
+                    &crate::data::Context::Argument,
+                ));
+                let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
+                let value_size: i32 = (channel_tag << 8) | byte_size;
+                *val = Value::Call(
+                    self.data.def_nr("OpCursorPeek"),
+                    vec![list[0].clone(), Value::Int(value_size)],
+                );
+                return match (yield_tp.base(), list[0].unspan()) {
+                    (Type::Reference(..) | Type::Enum(_, true, _), Value::Var(v)) => {
+                        yield_tp.depending(*v)
+                    }
+                    _ => yield_tp,
+                };
+            }
             "exhausted" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
                 self.state_route("call:exhausted");
                 // CO1.3c: exhausted(gen) on a coroutine iterator.

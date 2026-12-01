@@ -1,0 +1,6 @@
+// EXPECT: peek 0 take 1 | 3
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { g = gen() as iterator<integer[#count]>; a = peek(g); s = "peek {g#count}"; b = next(g); s += " take {g#count}"; for x in g { } println("{s} | {g#count}"); }

@@ -754,6 +754,12 @@ pub struct State {
     /// `@C177` — the types with their own `operator to_text` (`Data::render_overrides`),
     /// read once from the program's definitions on the first DISPLAY render of a record.
     pub(crate) render_table: Option<Vec<(u16, u32)>>,
+    /// `@FR-I-Peek` — the item each generator was peeked at, by handle, until a step takes it
+    /// (`None`: the end was peeked).  The bytes are the value as a step delivers it; no resume
+    /// runs while it is held, so a text it views stays valid.
+    pub(crate) cursor_stash: std::collections::HashMap<(u16, u32, u32), Option<(Vec<u8>, u32)>>,
+    /// The generators a `peek` is resuming: their next yield (or end) fills the stash.
+    pub(crate) peek_pending: std::collections::HashSet<(u16, u32, u32)>,
     /// Indices of currently-running coroutines in `coroutines`.
     pub active_coroutines: Vec<usize>,
     /// Recursion depth counter for `generate`; reset to 0 when code generation starts.
@@ -1132,6 +1138,8 @@ impl State {
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
+            cursor_stash: std::collections::HashMap::new(),
+            peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]
@@ -2492,7 +2500,72 @@ impl State {
         // channel tag above it (`coroutine_layout::next_operands`).  Only the null a finished
         // generator answers reads it; a live advance moves what the generator yields.
         let gen_ref = self.get_stack::<DbRef>();
+        // `@FR-I-Peek` — a peeked item is taken without resuming the generator.
+        if let Some(stash) = self
+            .cursor_stash
+            .remove(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+        {
+            if stash.is_some() {
+                self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+            }
+            self.push_stashed(stash, packed_size);
+            return;
+        }
+        self.coroutine_step(gen_ref, packed_size);
+    }
 
+    /// `OpCursorPeek` (`@FR-I-Peek`) — the item the next step will give, left in the cursor:
+    /// the stashed one, or the generator stepped once with what it gives kept in the stash.
+    pub fn cursor_peek(&mut self, packed_size: u32) {
+        let gen_ref = self.get_stack::<DbRef>();
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        if let Some(stash) = self.cursor_stash.get(&key).cloned() {
+            self.push_stashed(stash, packed_size);
+            return;
+        }
+        self.peek_pending.insert(key);
+        let hosted = gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE;
+        self.coroutine_step(gen_ref, packed_size);
+        // A hosted step is done here; an interpreted frame fills the stash at its yield.
+        if hosted && self.peek_pending.remove(&key) {
+            let size = packed_size & 0xFF;
+            let stash = if crate::coroutine_host::coroutine_is_exhausted(gen_ref, &self.database) {
+                None
+            } else {
+                let at = self.stack_pos - self.stack_step(size);
+                let first: *const u8 = self
+                    .database
+                    .store(&self.stack_cur)
+                    .addr::<u8>(self.stack_cur.rec, self.stack_cur.pos + at);
+                // SAFETY: the `size` bytes the step just pushed, at the top of the stack store.
+                let bytes = unsafe { std::slice::from_raw_parts(first, size as usize) }.to_vec();
+                Some((bytes, size))
+            };
+            self.cursor_stash.insert(key, stash);
+        }
+    }
+
+    /// Push a stashed item as a step delivers it, or the null of the end.
+    fn push_stashed(&mut self, stash: Option<(Vec<u8>, u32)>, packed_size: u32) {
+        match stash {
+            Some((bytes, size)) => {
+                let at = self.stack_pos;
+                let dest = self.database.store_mut(&self.stack_cur).addr_span_mut(
+                    self.stack_cur.rec,
+                    self.stack_cur.pos + at,
+                    bytes.len(),
+                );
+                // SAFETY: the span is the `bytes.len()` bytes at the top of the stack store.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+                }
+                self.stack_pos = at + self.stack_step(size);
+            }
+            None => self.push_null_value(packed_size),
+        }
+    }
+
+    fn coroutine_step(&mut self, gen_ref: DbRef, packed_size: u32) {
         if gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE {
             self.native_coroutine_next(gen_ref, packed_size);
             return;
@@ -2678,8 +2751,12 @@ impl State {
     /// gate admits only the yields read here (`native_gate::generator_crosses`).
     fn native_coroutine_next(&mut self, gen_ref: DbRef, packed_size: u32) {
         self.native_coroutine_step(gen_ref, packed_size);
-        // `@FR-I-Keep` — a step that leaves the generator live handed out an item.
+        // `@FR-I-Keep` — a step that leaves the generator live handed out an item; a peek's
+        // look is counted when a step takes it.
         if !self.cursor_counts.is_empty()
+            && !self
+                .peek_pending
+                .contains(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
             && !crate::coroutine_host::coroutine_is_exhausted(gen_ref, &self.database)
         {
             self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
@@ -2791,6 +2868,32 @@ impl State {
     fn count_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
         if let Some(entry) = self.cursor_counts.get_mut(&(store_nr, rec, generation)) {
             entry.0 += 1;
+        }
+    }
+
+    /// `@FR-I-Peek` — a stash goes with the generator: its last holder, or any holder of one
+    /// already run dry.  What a step would have handed over is the stash's until taken
+    /// (`(G-Own)`), so an untaken record, vector or struct-enum — a 12-byte `DbRef` — is
+    /// released with it; a text views the frame and owns nothing of its own.
+    pub(crate) fn release_cursor_stash(&mut self, gen_ref: &DbRef) {
+        if self.cursor_stash.is_empty() {
+            return;
+        }
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        let last = !self.coroutine_slot_matches(gen_ref)
+            || self.coroutines[gen_ref.rec as usize]
+                .as_ref()
+                .is_none_or(|f| f.holds <= 1);
+        if last
+            && let Some(Some((bytes, size))) = self.cursor_stash.remove(&key)
+            && (size & 0xFF) as usize == std::mem::size_of::<DbRef>()
+            && bytes.len() >= std::mem::size_of::<DbRef>()
+        {
+            // SAFETY: the stash holds the bytes of the `DbRef` the step pushed.
+            let db: DbRef = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<DbRef>()) };
+            if db.rec != 0 {
+                self.free_ref_db(db);
+            }
         }
     }
 
@@ -2942,8 +3045,10 @@ impl State {
             .active_coroutines
             .last()
             .expect("OpYield outside active coroutine");
-        if !self.cursor_counts.is_empty() {
-            let generation = self.coroutine_frame_mut(idx).generation;
+        let generation = self.coroutine_frame_mut(idx).generation;
+        let key = (COROUTINE_STORE, idx as u32, generation);
+        let peeked = !self.peek_pending.is_empty() && self.peek_pending.remove(&key);
+        if !peeked && !self.cursor_counts.is_empty() {
             self.count_cursor_step(COROUTINE_STORE, idx as u32, generation);
         }
 
@@ -3043,6 +3148,11 @@ impl State {
 
         self.active_coroutines.pop();
 
+        // `@FR-I-Peek` — a peek keeps what it saw for the step that takes it.
+        if peeked {
+            self.cursor_stash
+                .insert(key, Some((value_bytes.clone(), value_size)));
+        }
         // Slide the yielded value to stack_base.
         let dest = self.database.store_mut(&self.stack_cur).addr_span_mut(
             self.stack_cur.rec,
@@ -3067,6 +3177,17 @@ impl State {
             .active_coroutines
             .last()
             .expect("OpCoroutineReturn outside active coroutine");
+        // `@FR-I-Peek` — a peek that reaches the end keeps the end.
+        if !self.peek_pending.is_empty() {
+            let key = (
+                COROUTINE_STORE,
+                idx as u32,
+                self.coroutine_frame_mut(idx).generation,
+            );
+            if self.peek_pending.remove(&key) {
+                self.cursor_stash.insert(key, None);
+            }
+        }
         let frame = self.coroutine_frame_mut(idx);
 
         // Drop serialised state.
@@ -9593,6 +9714,8 @@ impl State {
             coroutine_generation: 1,
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
+            cursor_stash: std::collections::HashMap::new(),
+            peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,
             #[cfg(debug_assertions)]

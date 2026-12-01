@@ -792,19 +792,20 @@ impl Parser {
                         // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
                         return self.parse_method(code, step, t.clone());
                     }
-                    if field == "next"
+                    if (field == "next" || field == "peek")
                         && matches!(recv.base(), Type::Iterator(..))
                         && self.lexer.has_token("(")
                     {
                         // A coroutine's `g.next()` is the built-in `next(g)` (`(F-Recv)`: a
-                        // call has two spellings), which answered "Unknown field" here.
+                        // call has two spellings), which answered "Unknown field" here; `g.peek()`
+                        // the same of `peek(g)` (`@FR-I-Peek`).
                         self.lexer.token(")");
                         let at = *self.lexer.pos();
                         let receiver = code.clone();
                         return self.dispatch_call(
                             code,
                             u16::MAX,
-                            "next",
+                            if field == "peek" { "peek" } else { "next" },
                             &[receiver],
                             &[recv.clone()],
                             &[],

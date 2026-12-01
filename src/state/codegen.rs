@@ -4827,7 +4827,8 @@ impl State {
         // CO1.6a: OpCoroutineNext/OpCoroutineExhausted take a gen DbRef from the
         // stack at runtime, but their declarations have only const params.
         // Bypass the operator path and manually handle the stack adjustment.
-        if name == "OpCoroutineNext" && parameters.len() >= 2 {
+        // `@FR-I-Peek` — `OpCursorPeek` takes and pushes as `OpCoroutineNext` does.
+        if (name == "OpCoroutineNext" || name == "OpCursorPeek") && parameters.len() >= 2 {
             // CO1.6a: parameters[0]=gen expr, parameters[1]=Int(value_size).
             // @P327 — `value_size` packs two fields (encoding from
             // `parser/collections.rs::iterator`):

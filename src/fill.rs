@@ -292,6 +292,7 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     null_reported::<false>,
     tag_v_c_jump::<false>,
     new_record_n_p::<false>,
+    cursor_peek::<false>,
     cast_text_from_bool::<false>,
     range_default::<false>,
     narrow32::<false>,
@@ -667,6 +668,7 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     null_reported::<true>,
     tag_v_c_jump::<true>,
     new_record_n_p::<true>,
+    cursor_peek::<true>,
     cast_text_from_bool::<true>,
     range_default::<true>,
     narrow32::<true>,
@@ -1042,6 +1044,7 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     null_reported_r,
     tag_v_c_jump_r,
     new_record_n_p_r,
+    cursor_peek_r,
     cast_text_from_bool_r,
     range_default_r,
     narrow32_r,
@@ -7176,6 +7179,19 @@ fn cursor_count<const F: bool>(s: &mut State) {
 fn cursor_count_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     cursor_count::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_peek<const F: bool>(s: &mut State) {
+    let operands = s.operands(2);
+    let v_value_size = operands.get::<u16>(0);
+    s.cursor_peek(u32::from(v_value_size));
+}
+
+fn cursor_peek_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_peek::<true>(s);
     s.regs_out()
 }
 

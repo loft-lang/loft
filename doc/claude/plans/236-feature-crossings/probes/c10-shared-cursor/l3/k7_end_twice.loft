@@ -1,0 +1,6 @@
+// EXPECT: null null true
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { g = gen(); for x in g { } a = peek(g); b = peek(g); println("{a} {b} {exhausted(g)}"); }

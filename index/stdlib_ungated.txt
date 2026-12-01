@@ -88,6 +88,7 @@ OpCoroutineYield
 OpCreateStack
 OpCursorCount
 OpCursorKeepCount
+OpCursorPeek
 OpDatabase
 OpDatabaseNP
 OpDemoteRec
@@ -363,7 +364,7 @@ __iface_34#2_OpMin
 __iface_37#2_scale
 __iface_39#1_#to_text
 __iface_547#1_children
-__iface_803#1_#next
+__iface_804#1_#next
 i_7integer_n_sum
 n___cursor_text
 n___ledger
