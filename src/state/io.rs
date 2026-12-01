@@ -1483,6 +1483,13 @@ impl State {
 
     pub(super) fn stack_key(&mut self, size: u8, keys: &[Key]) -> Vec<Content> {
         let mut key = Vec::new();
+        self.stack_key_into(size, keys, &mut key);
+        key
+    }
+
+    /// [`Self::stack_key`] into `key`, which is cleared first and keeps its room.
+    pub(super) fn stack_key_into(&mut self, size: u8, keys: &[Key], key: &mut Vec<Content>) {
+        key.clear();
         for (k_nr, k) in keys.iter().enumerate() {
             if k_nr >= size as usize {
                 break;
@@ -1509,7 +1516,6 @@ impl State {
                 _ => panic!("Unknown key type"),
             }
         }
-        key
     }
 
     /**
@@ -1655,7 +1661,8 @@ impl State {
         let state_var = self.code::<u16>();
         let on = self.code::<u8>();
         let arg = self.code::<u16>();
-        let keys = self.code_keys();
+        let (mut keys, mut at, mut end) = std::mem::take(&mut self.walk_scratch);
+        self.code_keys_into(&mut keys);
         let at_n = self.code::<u8>();
         let end_n = self.code::<u8>();
         // The state is addressed from the stack top with every operand on it; read it, and
@@ -1664,8 +1671,8 @@ impl State {
         let state_abs = top - u32::from(state_var);
         let cur = self.get_var::<u32>(state_var);
         let finish = self.get_var::<u32>(state_var - 4);
-        let end = self.stack_key(end_n, &keys);
-        let at = self.stack_key(at_n, &keys);
+        self.stack_key_into(end_n, &keys, &mut end);
+        self.stack_key_into(at_n, &keys, &mut at);
         if finish != WALK_GIVEN {
             let popped = u16::try_from(top - self.stack_pos).unwrap_or(u16::MAX);
             self.step_walk(state_var - popped, on, arg);
@@ -1677,6 +1684,7 @@ impl State {
                 self.put_state(state_abs + 4, WALK_GIVEN);
             }
             self.put_stack(elem);
+            self.walk_scratch = (keys, at, end);
             return;
         }
         let data = self.get_stack::<DbRef>();
@@ -1712,6 +1720,7 @@ impl State {
             }
         };
         self.put_stack(elem);
+        self.walk_scratch = (keys, at, end);
     }
 
     /// Write `v` into the frame at absolute stack offset `abs` (`put_var`'s own addressing is
@@ -1721,10 +1730,11 @@ impl State {
         self.put_var(u16::try_from(self.stack_pos + step - abs).unwrap_or(0), v);
     }
 
-    /// The key list a walk operator carries in its code: per part its type, offset and start.
-    fn code_keys(&mut self) -> Vec<Key> {
+    /// The key list a walk operator carries in its code — per part its type, offset and start —
+    /// into `keys`, cleared first.
+    fn code_keys_into(&mut self, keys: &mut Vec<Key>) {
+        keys.clear();
         let n = self.code::<u8>();
-        let mut keys = Vec::with_capacity(usize::from(n));
         for _ in 0..n {
             keys.push(Key {
                 type_nr: self.code::<i8>(),
@@ -1732,7 +1742,6 @@ impl State {
                 start: self.code::<i32>(),
             });
         }
-        keys
     }
 
     /// The place after (`reverse`: before) the one a walk gave last, found by key — `cur` while

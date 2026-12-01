@@ -758,6 +758,13 @@ pub struct State {
     /// (`None`: the end was peeked).  The bytes are the value as a step delivers it; no resume
     /// runs while it is held, so a text it views stays valid.
     pub(crate) cursor_stash: std::collections::HashMap<(u16, u32, u32), Option<(Vec<u8>, u32)>>,
+    /// `@FR-I-Resume` — `OpStepKey`'s scratch: the walk's key list, its kept key and its end
+    /// bound, refilled each step so a step allocates nothing once warm.
+    pub(crate) walk_scratch: (
+        Vec<crate::keys::Key>,
+        Vec<crate::keys::Content>,
+        Vec<crate::keys::Content>,
+    ),
     /// The generators a `peek` is resuming: their next yield (or end) fills the stash.
     pub(crate) peek_pending: std::collections::HashSet<(u16, u32, u32)>,
     /// Indices of currently-running coroutines in `coroutines`.
@@ -1139,6 +1146,7 @@ impl State {
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
+            walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,
@@ -9715,6 +9723,7 @@ impl State {
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
+            walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
             generate_depth: 0,

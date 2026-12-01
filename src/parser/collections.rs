@@ -5201,7 +5201,7 @@ use #count instead"
                 &if_step,
             );
             self.loop_lasts.push((for_var, last));
-            let for_next = v_set(for_var, iter_next);
+            let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
             let in_loop = self.in_loop;
             self.in_loop = true;
@@ -5237,6 +5237,17 @@ use #count instead"
                 for_steps.push(v_set(idx_var, Value::Int(0)));
             }
             for_steps.extend(iter_init_steps(create_iter));
+            // `@FR-I-Resume` — a body (and filter) that cannot change a keyed collection walks by
+            // position, which is then exact and costs no kept key.
+            let walk_keep = if !walk_keep.is_empty()
+                && !Self::may_write_collections(&self.data, &block)
+                && !Self::may_write_collections(&self.data, &if_step)
+            {
+                self.step_by_position(&mut for_next);
+                Vec::new()
+            } else {
+                walk_keep
+            };
             let mut lp = vec![for_next];
             // CO1.5b: coroutine iterators also need a termination check.
             //
@@ -9521,5 +9532,88 @@ impl Parser {
         ops.extend(end.iter().cloned());
         self.walk_keep = at_vars;
         self.cl("OpStepKey", &ops)
+    }
+}
+
+impl Parser {
+    /// `@FR-I-Resume` — can `body` (a loop's body or its filter) change a keyed collection
+    /// between two steps of the walk?  Conservatively yes at a call of anything but an
+    /// operator, at a function value's call, at a `yield` (another holder of the cursor runs
+    /// then), and at every operator outside [`Self::reads_or_computes`].  An operator missing
+    /// from that set costs only the resumed step, never a wrong answer.
+    pub(crate) fn may_write_collections(data: &crate::data::Data, body: &Value) -> bool {
+        body.any_node(&mut |n| match n {
+            Value::Call(d, _) => !Self::reads_or_computes(data.def(*d).name()),
+            Value::CallRef(..) | Value::Yield(_) => true,
+            _ => false,
+        })
+    }
+
+    /// An operator that reads, computes, formats into a text, writes a scalar or text FIELD, or
+    /// steps another walk — none of which adds, removes or moves a keyed collection's record.
+    /// Exact names where a prefix would also catch a writer (`OpRemove` under `OpRem`,
+    /// `OpNewRecord` under `OpNe`, `OpAppendVector` under `OpAppend`, `OpClearKeyed` under
+    /// `OpClear`, a collection field's `OpSetInt4` under `OpSet`).
+    fn reads_or_computes(name: &str) -> bool {
+        const PREFIXES: &[&str] = &[
+            "OpGet", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpEq", "OpLt", "OpLe", "OpConv",
+            "OpCast", "OpFormat", "OpAbs", "OpNot", "OpMath", "OpPow", "OpSize",
+        ];
+        const NAMES: &[&str] = &[
+            "OpRemInt",
+            "OpRemIntNullable",
+            "OpRemFloat",
+            "OpRemFloatNullable",
+            "OpRemSingle",
+            "OpRemSingleNullable",
+            "OpNeBool",
+            "OpNeContent",
+            "OpNeFloat",
+            "OpNeInt",
+            "OpNeRef",
+            "OpNeSingle",
+            "OpNeText",
+            "OpAppendText",
+            "OpAppendTextBytes",
+            "OpAppendCharacter",
+            "OpAppendStackText",
+            "OpAppendStackCharacter",
+            "OpClearText",
+            "OpClearStackText",
+            "OpFreeText",
+            "OpFreeRef",
+            "OpFreeScratch",
+            "OpSetBoolean",
+            "OpSetByte",
+            "OpSetByteNullable",
+            "OpSetCharacter",
+            "OpSetEnum",
+            "OpSetFloat",
+            "OpSetInt",
+            "OpSetShort",
+            "OpSetShortRaw",
+            "OpSetSingle",
+            "OpSetText",
+            "OpSetTextReplace",
+            "OpIterate",
+            "OpStep",
+            "OpStepKey",
+            "OpNullRefSentinel",
+        ];
+        PREFIXES.iter().any(|p| name.starts_with(p)) || NAMES.contains(&name)
+    }
+
+    /// A walk whose body cannot write keeps the positional step: `OpStepKey` back to `OpStep`.
+    fn step_by_position(&mut self, code: &mut Value) {
+        let step_key = self.data.def_nr("OpStepKey");
+        let step = self.data.def_nr("OpStep");
+        code.map_nodes(&mut |n| {
+            if let Value::Call(d, args) = n
+                && *d == step_key
+            {
+                args.truncate(4);
+                *d = step;
+            }
+        });
     }
 }
