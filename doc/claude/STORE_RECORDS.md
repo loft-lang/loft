@@ -798,17 +798,21 @@ instead).  What they follow:
   the free ran (`Run::resets`), as after an `OpFreeRef`;
 - a return reads the value it hands out, and every capture of a closure record that value
   reaches (the caller reads them through it);
+- a statement that answers no value — a bind, a void call, a release, an inserted statement,
+  a test whose arms are such statements — leaves the block's value as it was (the cleanup a
+  coalesce block runs after its value, as the records' `seq` keeps it);
 - a block's end forgets the locals scoped to it, so two graphs that differ only in a dead
   temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them);
 - a projection names its root's store, through a chain of projections (each reads its
   argument's value) and the nullable vector reads (`OpGetVectorNullable`,
   `OpVectorRefNullable`);
-- each reference parameter the source names is a node of the caller's: two of them may be one
-  store, neither is one of the frame's, either may be null (a null test splits).  Freeing one
-  is a `wrong-end` (`LOFT_RECORDS_SHAPES_NO_PARAM_ENDS=1` reports none) — but not at a guarded
-  free (the guard asked its witness) and not at a displaced free unless the records say the
-  local names that parameter's store alone, as the records judge it.  A hidden buffer
-  parameter (`__retbuf`, `__ref_N`) stays unknown: the callee fills it;
+- each reference parameter is a node of the caller's: two of them may be one store, neither
+  is one of the frame's, either may be null (a null test splits).  Freeing one is a
+  `wrong-end` (`LOFT_RECORDS_SHAPES_NO_PARAM_ENDS=1` reports none), judged as the records judge
+  it: at an `OpFreeRef(x)` only where the records' points-to of `x`, read before the free, has
+  that parameter too; never at a guarded free (the guard asked its witness) or a cascade (the
+  caller judges a slot's store); at a displaced free only where the records say the local
+  names that store alone;
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
 - a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value

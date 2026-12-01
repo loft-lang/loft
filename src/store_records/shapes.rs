@@ -117,6 +117,11 @@ pub(super) struct ShapeRun {
     pub(super) shadowed: usize,
     /// The debugging output is on for this function (`explain`).
     pub(super) explain: bool,
+    /// The parameters the records say an `OpFreeRef`'s local may name, read before the free
+    /// (`Run::shapes_pre_free`).
+    pub(super) free_params: BTreeSet<u16>,
+    /// How deep the blocks being evaluated nest (`shapes_level_enter`).
+    level: u16,
     /// Where a state first gave up: its line, and whether inside an arm the records rule out.
     pub(super) top_at: Option<(u32, bool)>,
     /// The walk is a throwaway copy for an arm the records rule out (`shapes_shadow`).
@@ -350,11 +355,6 @@ impl Shapes {
         // Each reference parameter names the caller's store: a node of its own.
         let mut g = Graph::default();
         for p in def.variables.arguments() {
-            // A hidden buffer the callee fills (`__retbuf`, `__ref_N`) is not the caller's to
-            // keep: it stays unknown.
-            if def.variables.is_compiler_generated(p) {
-                continue;
-            }
             if matches!(
                 def.variables.tp(p),
                 crate::data::Type::Reference(..)
@@ -694,6 +694,76 @@ impl Run<'_> {
             for v in &dead {
                 g.names.remove(v);
             }
+            vec![g]
+        });
+    }
+
+    /// Before an `OpFreeRef(x)` the records run: the parameters they say `x` may name.
+    pub(super) fn shapes_pre_free(&mut self, st: &State, d: u32, args: &[Value]) {
+        if !st.shapes.active() || self.op_name(d) != "OpFreeRef" {
+            return;
+        }
+        self.shape.free_params = Self::first_var(args, 0)
+            .map(|x| {
+                Self::pts(st, x)
+                    .iter()
+                    .filter_map(|p| match p {
+                        super::Pt::Param(q) => Some(*q),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    /// A block starts: its level for the value it keeps across statements
+    /// (`shapes_keep_value`).
+    pub(super) fn shapes_level_enter(&mut self) -> u16 {
+        self.shape.level += 1;
+        self.shape.level
+    }
+
+    /// The slot a block at `level` keeps its value in, below the value register.
+    fn kept_slot(level: u16) -> u16 {
+        RESULT - level.min(4000)
+    }
+
+    /// Before a statement of the block at `level`: each graph keeps the block's value so far.
+    pub(super) fn shapes_keep_value(&mut self, st: &mut State, level: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        let slot = Self::kept_slot(level);
+        self.shapes_map(st, |_, mut g| {
+            let t = g.get(RESULT);
+            g.names.insert(slot, t);
+            vec![g]
+        });
+    }
+
+    /// After a statement that answers no value: the block's value is what it was before it.
+    pub(super) fn shapes_restore_value(&mut self, st: &mut State, level: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        let slot = Self::kept_slot(level);
+        self.shapes_map(st, |_, mut g| {
+            let t = g.get(slot);
+            g.names.insert(RESULT, t);
+            vec![g]
+        });
+    }
+
+    /// A block ends: its kept value goes.
+    pub(super) fn shapes_level_leave(&mut self, st: Option<&mut State>, level: u16) {
+        self.shape.level -= 1;
+        let Some(st) = st else { return };
+        if !st.shapes.active() {
+            return;
+        }
+        let slot = Self::kept_slot(level);
+        self.shapes_map(st, |_, mut g| {
+            g.names.remove(&slot);
             vec![g]
         });
     }
@@ -1040,8 +1110,16 @@ impl Run<'_> {
             return;
         };
         for off in offs {
-            let s = g.slot(t, off);
-            self.shape_free(g, s, &format!("the cascade of `{name}`"));
+            let held = g.slot(t, off);
+            // A hidden buffer parameter's store a slot names is the callee's to fill: not
+            // judged here.  A parameter the source names, relayed into a capture, is the
+            // caller's, and its cascade is a `wrong-end` (as the records judge it).
+            if matches!(held, Tgt::Node(h) if g.nodes[h as usize].param != u16::MAX
+                && self.data.def(self.d_nr).variables.is_compiler_generated(g.nodes[h as usize].param))
+            {
+                continue;
+            }
+            self.shape_free(g, held, &format!("the cascade of `{name}`"));
         }
     }
 
@@ -1146,8 +1224,19 @@ impl Run<'_> {
             "OpFreeRef" => {
                 let Some(x) = var0 else { return };
                 let xn = self.var_name(x);
+                // The parameters the records say `x` may name before the free: a parameter's
+                // store is freed (a `wrong-end`) only where they agree.
+                let agreed = std::mem::take(&mut self.shape.free_params);
                 self.shapes_map(st, |run, mut g| {
                     let t = g.get(x);
+                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX
+                        && !agreed.contains(&g.nodes[n as usize].param))
+                    {
+                        if reset {
+                            g.names.insert(x, Tgt::Null);
+                        }
+                        return vec![g];
+                    }
                     run.shape_free(&mut g, t, &format!("`OpFreeRef({xn})`"));
                     if reset {
                         g.names.insert(x, Tgt::Null);
@@ -1306,7 +1395,11 @@ impl Run<'_> {
             // caller through the record it hands out.
             let mut seen = BTreeSet::new();
             let mut todo = vec![t];
-            while let Some(Tgt::Node(n)) = todo.pop() {
+            while let Some(next) = todo.pop() {
+                // A null or unknown slot ends nothing: the walk goes on with the rest.
+                let Tgt::Node(n) = next else {
+                    continue;
+                };
                 // A closure record's captures only: a stored reference in a field owns nothing.
                 let site = g.nodes[n as usize].site;
                 if !seen.insert(n)

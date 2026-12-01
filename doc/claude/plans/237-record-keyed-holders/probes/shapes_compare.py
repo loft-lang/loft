@@ -82,9 +82,13 @@ def run_one(loft, path, switch, tests, timeout):
     return faults, reds, shapes, gave_up, stats, out
 
 
-def verdict(fault, found):
-    if fault:
-        return "CAUGHT" if found else "MISS"
+def verdict(faults, found):
+    """CAUGHT only where a finding's kind answers a fault's (`own_sweep.ANSWERS`); a fault
+    beside findings of other kinds only is CAUGHT? — a coincidence until read."""
+    if faults:
+        if not found:
+            return "MISS"
+        return "CAUGHT" if own_sweep.matched(",".join(sorted(faults)), ",".join(sorted(found))) else "CAUGHT?"
     return "STATIC" if found else "CLEAN"
 
 
@@ -150,10 +154,11 @@ def main():
                 continue
             faults, reds, shapes, gave_up, (mg, sh), _ = res
             max_graphs, shadowed = max(max_graphs, mg), shadowed + sh
-            rv = verdict(bool(faults), bool(reds))
-            sv = "GAVE-UP" if gave_up else verdict(bool(faults), bool(shapes))
+            rv = verdict(faults, reds)
+            # A function that gave up says nothing; the findings of the others still count.
+            sv = "GAVE-UP" if gave_up and not shapes else verdict(faults, shapes)
             table[grp][(rv, sv)] += 1
-            if rv != sv:
+            if rv != sv or "?" in rv or "?" in sv:
                 disagree.append((grp, name, sw or "-", ",".join(sorted(faults)) or "-",
                                  rv, ",".join(sorted(reds)) or "-", sv,
                                  ",".join(sorted(shapes)) or "-"))

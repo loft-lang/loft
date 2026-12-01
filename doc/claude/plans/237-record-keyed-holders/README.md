@@ -15,9 +15,9 @@ withdrawn.  G0 done: a set of heap graphs carried beside the records
 (`src/store_records/shapes.rs`, `LOFT_RECORDS_SHAPES=1`) and compared with them over the
 stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
 make them the checker): the value register, call summaries and the reduced product are in;
-the lifts, the return buffers and the owner witness's cures are modelled; the graphs read
-every clean suite cell clean and catch 48 of the records' `@catches` pairs.  Coalesce temps
-and tuple members are open.  The
+the lifts, the return buffers, the owner witness's cures and the coalesce temps are
+modelled; the graphs read every clean suite cell clean and catch 49 `@catches` pairs with a
+finding of the fault's kind.  Tuple members and a parameter rebind flag are open.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -172,13 +172,20 @@ a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the grap
 clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
 `_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness |
-|---|---|---|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 |
-| caught by the records only | 38 | 21 | 12 | 13 | 4 |
-| caught by the graphs only | 1 | 2 | 1 | 1 | 1 |
-| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 |
-| functions given up | 6 | 3 | 7 | 3 | 4 |
+| `shapes_compare.py` | G0 | value register | lifts | return buffers | owner witness | coalesce |
+|---|---|---|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 | 48 | 49 |
+| caught by the records only | 38 | 21 | 12 | 13 | 4 | 2 |
+| caught by the graphs only | 1 | 2 | 1 | 1 | 1 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 | 0 | 0 |
+| functions given up, clean cells | 6 | 3 | 7 | 3 | 4 | 4 |
+
+From the coalesce column on, CAUGHT needs a finding whose kind answers the fault's
+(`own_sweep.ANSWERS`); one of another kind only is `CAUGHT?` (2 pairs, for both checkers:
+`use-after-end` beside a `re-free`), and a function that gave up no longer hides the others'
+findings.  The 0 false findings are the suite's clean cells: the stash shapes keep 6 graph
+STATIC runs of 48 — 4 on a path an integer condition forbids (the records read them clean),
+2 where the records read STATIC too.
 
 The return buffers: a lift temp's guarded free resets it whether or not it ran (the
 records' `resets`), `OpPutRef` (a write-back witness), a return reads what it hands out, and
@@ -200,10 +207,17 @@ reads are projections; a return hands out every capture of a closure record its 
 reaches.  Eight of the ten `LOFT_NO_OWNER_WITNESS` cells read CAUGHT by the graphs, all ten
 clean with the cure on.
 
-Left for G1: four records-only pairs — a coalesce arm and a coalesce choice join
-(`__ncc_N`), a tuple member a mixed local views (the graphs do not follow tuple members),
-and a parameter rebind flag (`LOFT_REBIND_FLAG_EARLY`) — and 4 functions given up
-(`SHAPE <fn>: gave up at line <n>` names each).
+The coalesce temps: a statement that answers no value (a bind, a void call, a release, an
+inserted statement, a test of such) keeps the block's value, as the records' `seq` does — a
+coalesce block's cleanup ran after its value and reset it; every reference parameter is a
+node, hidden buffers too, with a free of one a `wrong-end` only where the records' points-to,
+read before the free, agrees (a cascade judges the source's parameters, not hidden buffers).
+`LOFT_NO_NCC_CHOICE_JOIN`, `LOFT_NO_NCC_ENTRY_GUARD` and the coalesce arm of `2550` read
+CAUGHT by the graphs.
+
+Left for G1: two records-only pairs — a tuple member a mixed local views (the graphs do not
+follow tuple members) and a parameter rebind flag (`LOFT_REBIND_FLAG_EARLY`) — and 4
+functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names each).
 
 ## Phase ordering
 

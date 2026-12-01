@@ -307,9 +307,13 @@ impl Run<'_> {
             }
             Value::Drop(x) => self.eval(x, st).map(|(s, _)| (s, Val::null())),
             Value::Call(d, args) => {
+                self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
                 self.shapes_call(&mut s, v, *d, args);
-                self.shapes_answer(&mut s, v, *d, args);
+                // A release after a block's value leaves the value as it was (`value_tails`).
+                if !self.is_void_release(v) {
+                    self.shapes_answer(&mut s, v, *d, args);
+                }
                 Some((s, val))
             }
             Value::CallRef(g, args) => {
@@ -1547,9 +1551,15 @@ impl Run<'_> {
 
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
+        let level = self.shapes_level_enter();
         for op in ops {
             let value = cur.1;
-            cur = self.eval(op, cur.0)?;
+            self.shapes_keep_value(&mut cur.0, level);
+            let Some(next) = self.eval(op, cur.0) else {
+                self.shapes_level_leave(None, level);
+                return None;
+            };
+            cur = next;
             if self.traced {
                 self.trace(op, &cur.0);
             }
@@ -1559,8 +1569,27 @@ impl Run<'_> {
             if self.is_void_call(op) || self.is_void_release(op) {
                 cur.1 = value;
             }
+            if self.statement_like(op) {
+                self.shapes_restore_value(&mut cur.0, level);
+            }
         }
+        self.shapes_level_leave(Some(&mut cur.0), level);
         Some(cur)
+    }
+
+    /// A statement that answers no value: a bind, a void call, a release, an inserted
+    /// statement, or a test whose arms are such statements.  The graphs keep the block's
+    /// value across it (`shapes.rs`, the value register).
+    pub(super) fn statement_like(&self, op: &Value) -> bool {
+        match op.unspan() {
+            Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
+            Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
+            Value::If(_, t, e) => {
+                self.statement_like(t)
+                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+            }
+            _ => false,
+        }
     }
 
     /// `LOFT_STORE_TRACE=<fn substring>`: each statement of a matching function, with what
