@@ -1812,8 +1812,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   // parameter or a null-bound local handed on does not resolve alike here (1323's forwarding
   // closure): refused.  `LOFT_ELAB_REFUSE_CAPTURED_HEAP_CALL` refuses every one.)
   crt = match el_types::base(el_vars::tp(vars, v)) { TyFunction { result: cr } => el_types::base(cr), _ => ir::TyVoid };
-  crt_borrows = len(el_types::deps(crt)) > 0;
-  if (crt is TyVector || crt is TyReference) && (crt_borrows || (env_variable("LOFT_ELAB_REFUSE_CAPTURED_HEAP_CALL") ?? "") != "") {
+  if (crt is TyVector || crt is TyReference) && (env_variable("LOFT_ELAB_REFUSE_CAPTURED_HEAP_CALL") ?? "") != "" {
     el::refuse(e, "a call through a captured function value answering a record or a vector");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

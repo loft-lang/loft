@@ -45,10 +45,19 @@ use el_ex_into;
 // null, a call's record — is refused by name.
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
+  want_elems: vector<ir::TypeT> = if vars.expect_node == vars.site { match el_types::base(vars.expect) { TyTuple { elems: we0 } => we0, _ => [] } } else { [] };
+  saved_expect_node = vars.expect_node;
+  saved_expect = ex(ir::NdNull, vars.expect);
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
   for n in elems {
+    if n#index < len(want_elems) && keyed_kind(el_types::base(want_elems[n#index]!)) {
+      vars.expect_node = n;
+      vars.expect = want_elems[n#index]!;
+    }
     x = el_ex_assign::expression(e, vars, n);
+    vars.expect_node = saved_expect_node;
+    vars.expect = saved_expect.tp;
     if el_types::is_unknown(x.tp) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -128,7 +137,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // A nullable plain scalar is held as it is: its null is the scalar's own sentinel.
     nullable_scalar = match x.tp { TyOptional { inner } => is_scalar(inner), _ => false };
     // A vector LITERAL member is its value block (`Vector`), the tuple holding the vector.
-    vec_lit = x.tp is TyVector && e.p.nodes[n] is SVecLit && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector", _ => false });
+    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && e.p.nodes[n] is SVecLit && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector", _ => false });
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
@@ -137,7 +146,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (Not carried: a tuple holding a call's record is moved and released by rules of its own
     // — `tuple_member_move` — so the member stays refused by name.)
     ux_tp = el_types::unrewritten(x.tp);
-    call_rec = (ux_tp is TyReference || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference, _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
+    call_rec = (ux_tp is TyReference || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || keyed_kind(el_types::unrewritten(inner)), _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
     if call_rec {
       items += [x.code];
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
@@ -233,14 +242,18 @@ fn plain_struct_member(e: el::El, t: ir::TypeT) -> boolean {
 // borrowing the vector it is read out of (`vector_element_cursor_deps`), never freed where it
 // borrows — that mark taken on the second pass only (loft#848: the `__ref_N` counter restarts).
 pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node) -> integer {
-  croot = place_root(e, elem);
-  ct = ir::TyReference { n: td, dep: if croot >= 0 { [croot] } else { [] } };
+  ue = el_ir::unspan(elem);
+  borrows_root = match ue {
+    NdVar { n: bv } => if (el_types::base(el_vars::tp(vars, bv)) is TyRefVar) { bv } else { -1 },
+    NdCall { def_nr: bd } => if el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable" { place_root(e, ue) } else { -1 },
+    _ => -1
+  };
+  ct = ir::TyReference { n: td, dep: if borrows_root >= 0 { [borrows_root] } else { [] } };
   cw = el_vars::work_ref(vars, ct);
   if !e.first_pass {
     el_vars::set_var_type(vars, cw, ct);
-    borrows = croot >= 0 || match el_ir::unspan(elem) {
-      NdVar { n: bv } => el_types::base(el_vars::tp(vars, bv)) is TyRefVar,
-      NdCall { def_nr: bd } => el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable",
+    borrows = borrows_root >= 0 || match ue {
+      NdCall { def_nr: bd2 } => el::def(e, bd2).name == "OpGetVector" || el::def(e, bd2).name == "OpGetVectorNullable",
       _ => false
     };
     if borrows {

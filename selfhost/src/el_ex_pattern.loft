@@ -3234,6 +3234,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if e.first_pass && ut >= 0 && nested_unknown && el::def_nr(e, "vector<vector>") < 0 {
       vvat = el::pos_at(e, closing_bracket(e, ut));
       vvd = el::add_def(e, "vector<vector>", vvat, el::DT_VECTOR);
+      e.b.data.definitions[vvd].returned = [ir::TyVector { inner: ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] }, dep: [] }];
       e.b.data.definitions[vvd].parent = el::source_nr(e, 0, "vector");
       if el::def_nr(e, "main_vector<vector>") < 0 {
         vvm = el::add_def(e, "main_vector<vector>", vvat, el::DT_STRUCT);

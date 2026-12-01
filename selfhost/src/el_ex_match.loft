@@ -402,10 +402,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
               PCap { name: cn, pat: cp, at_sign } => {
                 if !at_sign && cp != null {
                   bt = el_types::base(st);
-                  src = match el_ir::unspan(x.code) { NdVar { n } => [n], _ => [] };
+                  msrc = match_borrow_source(e, vars, x.code);
+                  src: vector<integer> = if msrc >= 0 { [msrc] } else { [] };
                   cv = pattern_bind(vars, cn, el_types::with_deps(el_types::without_deps(bt), src), cap_names);
                   el_vars::set_skip_free(vars, cv, "bind_root_capture");
-                  hoisted_caps += [el_ir::v_set(cv, el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sd).known_type }]))];
+                  ckt = match bt { TyReference { n: rn } => el::def(e, rn).known_type, _ => el::def(e, sd).known_type };
+                  hoisted_caps += [el_ir::v_set(cv, el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: ckt }]))];
                   vd = match e.p.nodes[cp!] { PName { name: vn, member } => if member == "" { el::variant_of(e, sd, vn) } else { -1 }, _ => -1 };
                   if vd >= 0 {
                     cap_proof = [el_vars::Proven { place: ir::NdVar { n: cv }, disc: el_ex_object::variant_ord(e, vd) }];
@@ -460,9 +462,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           aliases = bnames;
           wild = true;
           binding_arm = true;
-        } else if scalar_subject && len(pats) == 1 && capture_of(e, pats[0]!) >= 0 {
+        } else if (scalar_subject || enum_subject) && len(pats) == 1 && capture_of(e, pats[0]!) >= 0 {
           // `v @ <pattern>` / `v: <pattern>`: the pattern's test, the subject bound in a
-          // `binding_arm` as a bare name binds it (`parse_match_pattern`'s capture).
+          // `binding_arm` for scalars (`parse_match_pattern`'s capture) or hoisted into the
+          // match block for plain enums (`bind_root_capture`).
           cpat = capture_of(e, pats[0]!);
           c = el_ex_pattern::pattern_cond(e, vars, cpat, v, st, enum_subject);
           if c == null {
@@ -474,9 +477,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           cond = c;
           bnames: vector<el_vars::VarName> = [];
           bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, st, bnames);
-          binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
+          if enum_subject {
+            hoisted_caps += [el_ir::v_set(bvar, ir::NdVar { n: v })];
+          } else {
+            binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
+            binding_arm = true;
+          }
           aliases = bnames;
-          binding_arm = true;
         } else {
           for pn in pats {
             c = el_ex_pattern::pattern_cond(e, vars, pn, v, st, enum_subject);
@@ -898,7 +905,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return own_match_arms(e, vars, ex(chain, result));
   }
-  own_match_arms(e, vars, ex(el_ir::v_block([el_ir::v_set(v, x.code), chain], result, "match"), result))
+  own_match_arms(e, vars, ex(el_ir::v_block([el_ir::v_set(v, x.code)] + hoisted_caps + [chain], result, "match"), result))
 }
 
 struct SharedCap { name: text, slot: integer, tp: ir::TypeT }
@@ -1389,7 +1396,23 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         alts: vector<SAlt> = [];
         shared: vector<SharedCap> = [];
         arm_names: vector<el_vars::VarName> = [];
-        for pn in pats {
+        spats = pats;
+        if len(spats) == 1 {
+          match e.p.nodes[spats[0]!] {
+            PCap { name: cn, pat: cp, at_sign } => {
+              if !at_sign && cp != null {
+                msrc = match_borrow_source(e, vars, x.code);
+                src: vector<integer> = if msrc >= 0 { [msrc] } else { [] };
+                cv = pattern_bind(vars, cn, el_types::with_deps(el_types::without_deps(el_types::base(x.tp)), src), arm_names);
+                el_vars::set_skip_free(vars, cv, "bind_root_capture");
+                hoisted += [el_ir::v_set(cv, el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, pd).known_type }]))];
+                spats = [cp!];
+              }
+            },
+            _ => {}
+          }
+        }
+        for pn in spats {
           al = el_ex_pattern::struct_alternative(e, vars, x, pd, pn, [for sc in shared { el_vars::VarName { name: sc.name, nr: sc.slot } }]);
           if al == null {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1445,7 +1468,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b);
-        wild = e.p.nodes[pats[0]!] is PWild;
+        wild = e.p.nodes[spats[0]!] is PWild;
         done = false;
         for al in alts {
           if done {

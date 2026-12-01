@@ -763,6 +763,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   match should {
     TyOptional { inner } => {
       if src is TyNull {
+        if e.first_pass && el_types::is_unknown(inner) {
+          return code;
+        }
         if sentinel_value(inner) || plain_enum(inner) {
           return null_of(e, inner);
         }

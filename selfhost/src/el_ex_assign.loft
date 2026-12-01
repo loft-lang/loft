@@ -2420,12 +2420,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if link && !declaring && e.p.nodes[rhs!] is SNull {
     li = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     nl = el_convert::null_of(e, el_types::base(li));
-    narrow = match el_types::base(li) { TyInteger { spec } => el_types::narrow_width(spec) > 0 || spec.forced_size != 0, _ => false };
-    if !(li is TyOptional) || nl == null || narrow {
+    if !(li is TyOptional) || nl == null {
       el::refuse(e, "a `null` written through a `&` link to a place of this type: {type_kind(li)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    return ex(el_ir::v_set(v, if e.first_pass { ir::NdNull } else { nl! }), ir::TyVoid);
+    return ex(el_ir::v_set(v, if e.first_pass { ir::NdNull } else { el_convert::guard_range(e, nl!, li, ir::TyNull, true) }), ir::TyVoid);
   }
   // @PLN87 P2.4 (`@FR-F-ParamRebind`): a vector literal rebinding a visible vector parameter
   // rebinds it locally — its entry witness taken before the literal is read, the literal built
@@ -2815,12 +2814,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     rls = el_ex_pattern::literal_store(e, vars, rtmp, rrows!);
     rls += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: rtmp }, x.code, ir::NdInt { n: rrec }]), el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: rtmp }, ir::NdInt { n: rrec }])];
     return ex(ir::NdInsert { items: rls }, ir::TyVoid);
-  }
-  // A call's vector bound to a local a closure shares rotates the call's buffer afterwards
-  // (`OpPutRef`, loft#1447's collection half): not carried.
-  if !e.first_pass && el_types::base(el_vars::tp(vars, v)) is TyVector && el_vars::rebind_must_mint(vars, v) && match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false } {
-    el::refuse(e, "a vector local a closure shares, rebound from a call");
-    return ex(ir::NdNull, ir::TyVoid);
   }
   vars.bind_rhs = outer_bind;
   vars.expect_node = outer_expect_node;

@@ -499,7 +499,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if len(caps) == 0 {
         return ex(ir::NdInt { n: d }, lambda_value_type(e, d));
       }
-      return closure_value(e, vars, d, rec_nm, caps, body!, written);
+      outer_assign_target = vars.assign_target;
+      vars.assign_target = -1;
+      cval = closure_value(e, vars, d, rec_nm, caps, body!, written);
+      vars.assign_target = outer_assign_target;
+      return cval;
     },
     _ => ex(ir::NdNull, ir::TyUnknown { n: 0 })
   }
@@ -1496,7 +1500,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     wb = el_types::base(w);
     if !(is_scalar(wb) || wb is TyText) {
       hv = have[w#index]!;
-      ok = len(lit) == len(want) && (keyed_kind(wb) == false) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv))));
+      ok = len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv))));
       if !ok {
         return null;
       }

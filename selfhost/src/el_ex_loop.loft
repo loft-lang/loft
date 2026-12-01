@@ -401,7 +401,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   lv = loop_var(vars, h.src_id, h.id, step);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
-  bound = destructure_members(e, vars, h.binds, members);
+  bound = destructure_members(e, vars, h.binds, members, lv: lv);
   if len(bound) < len(members) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -556,21 +556,12 @@ pub fn head_or_filter(b: Ex, heads: vector<ir::Node>, filtered: boolean) -> Ex {
 // record at its offset.
 pub fn destructure_head(e: el::El, lv: integer, members: vector<ir::TypeT>, bound: vector<integer>) -> vector<ir::Node> {
   td = el_types::tuple_def_of(e, members);
-  fs = el_schema::struct_fields(e, el::def(e, td).known_type);
   sets: vector<ir::Node> = [];
   for v in bound {
     if v >= 0 {
-      t = members[v#index] ?? ir::TyVoid;
-      f = fs[v#index];
-      if f != null {
-        rop = read_op(t);
-        mget = if rop != "" {
-          el_ir::cl(e, rop, [ir::NdVar { n: lv }, ir::NdInt { n: f!.position }])
-        } else {
-          rd = heap_def(el_types::base(t));
-          el_ir::cl(e, "OpGetField", [ir::NdVar { n: lv }, ir::NdInt { n: f!.position }, ir::NdInt { n: if rd >= 0 { el::def(e, rd).known_type } else { 0 } }])
-        };
-        sets += [el_ir::v_set(v, mget)];
+      mget = field_get(e, td, v#index, ir::NdVar { n: lv });
+      if mget != null {
+        sets += [el_ir::v_set(v, mget!)];
       }
     }
   }
@@ -655,10 +646,23 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   if from {
     return yield_from(e, vars, ye!);
   }
+  outer_boxed = vars.boxed_tuple_at;
+  vars.boxed_tuple_at = match e.p.nodes[ye!] { SCall { at: yca } => yca, _ => -1 };
   x = el_ex_assign::expression(e, vars, ye!);
+  vars.boxed_tuple_at = outer_boxed;
   if step is TyVoid {
     el::refuse(e, "a `yield` outside a generator");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  if step is TyTuple {
+    stelems = match step { TyTuple { elems: ste } => ste, _ => [] };
+    ytn = match el_types::base(x.tp) { TyReference { n: rn } => if starts_with(el::def(e, rn).name, "__tuple<") { rn } else { -1 }, _ => -1 };
+    if ytn >= 0 {
+      ux = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, ytn, stelems);
+      if ux != null {
+        x = ux!;
+      }
+    }
   }
   if e.first_pass {
     return ex(ir::NdYield { inner: x.code }, ir::TyVoid);
@@ -1142,6 +1146,11 @@ pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       ops += [ir::NdInsert { items: items[start..lp_at] }];
     }
     ops += items[lp_at..];
+    ops += [ir::NdVar { n: v }];
+    return ex(el_ir::v_block(ops, vt, "Vector comprehension"), vt);
+  }
+  if len(items) > 3 {
+    return ex(el_ir::v_block(items + [ir::NdVar { n: v }], vt, "Const fill comprehension"), vt);
   }
   ops += [ir::NdVar { n: v }];
   ex(el_ir::v_block(ops, vt, "Vector comprehension"), vt)
@@ -1731,7 +1740,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // Any other fill (a value position's "Const fill comprehension" block, a start that is not
   // zero) and every unroll are refused by name.
   fill_count = -1;
-  if ranged && filter == null && constant_body(e, b.code) && (v < 0 || !starts_with(el_vars::name_of(vars, v), "_")) {
+  if ranged && filter == null && constant_body(e, b.code, b.tp) && (v < 0 || as_value || !starts_with(el_vars::name_of(vars, v), "_")) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         zero = lo != null && match e.p.nodes[lo!] { SInt { v: lv0 } => lv0 == 0, _ => false };
@@ -1746,7 +1755,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // A `_` binding is carried where the comprehension fills; any other walk names its element.
   // (A FILTERED comprehension never unrolls: its step is `if c { null } else { continue }`, which
   // `const_eval_with_var` does not fold to a boolean — it is walked as any other.)
-  if ranged && fill_count < 0 && constant_body(e, b.code) {
+  if ranged && fill_count < 0 && constant_body(e, b.code, b.tp) {
     // (Refused, but a local's `vector<…>` is registered first, as Rust's `vector_def` makes it for
     // any element: `[for y in 0..4 { [for x in 0..3 { … }] }]` makes `main_vector<vector<integer>>`.)
     if v >= 0 && (in_t is TyVector || nested_constant_range(e, vars, v, source)) {
@@ -1809,7 +1818,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   elem_tp = if in_t is TyText || made_vec { b.tp } else { rec_t };
-  if v >= 0 && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && (in_t is TyText) { in_t } else { elem_tp }, dep: [] }) {
+  if v >= 0 && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && (in_t is TyText || made_vec) { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1959,10 +1968,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // (`build_comprehension_code`'s value form allocates through `vector_db`, not `insert_new`:
     // its element keeps borrowing the `_vec_N` it was minted for.)
     if made {
-      // (A vector element's temp bound into a local is typed as the body's vector, borrowing
-      // the destination's store as a record element's does — not the body literal's own.)
-      if made_vec && !as_value {
-        el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(b.tp), [if had_store { v } else { db }]));
+      // (A vector element's temp is typed as the body's vector, borrowing the destination's
+      // store as a record element's does — not the body literal's own.)
+      if made_vec {
+        el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(b.tp), [if had_store || as_value { v } else { db }]));
       } else {
         el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 { made_d } else { 0 }, dep: [if had_store || as_value { v } else { db }] });
       }
@@ -2028,7 +2037,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
 
 // A block whose one statement is a constant (`const_eval` answers it): the body a constant fill
 // repeats.
-pub fn constant_body(e: el::El, code: ir::Node) -> boolean {
+pub fn constant_body(e: el::El, code: ir::Node, tp: ir::TypeT = ir::TyNull) -> boolean {
   ops: vector<ir::Node> = [];
   match code {
     NdBlock { block } => {
@@ -2050,7 +2059,7 @@ pub fn constant_body(e: el::El, code: ir::Node) -> boolean {
     NdSingle { f: _ } => true,
     NdBoolean { b: _ } => true,
     NdText { s: _ } => true,
-    NdNull => true,
+    NdNull => tp is TyNull,
     // (`const_eval` folds integer arithmetic over `Int`s: an operator over a long literal —
     // `-1099511627776`, `OpMinSingleInt(<long>)` — is no constant to it, and the walk runs.)
     _ => !holds_long(el_ir::unspan(ops[0])) && el_convert::const_int(e, el_ir::unspan(ops[0])) != null

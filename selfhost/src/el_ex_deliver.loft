@@ -798,9 +798,11 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     return code;
   }
   // (A literal tail, a trailing `return v`, or a temporary-subject call whose callee had not
-  // published its buffer on the first pass names the buffer on the second pass alone.)
+  // published its buffer on the first pass names the buffer on the second pass alone; so does a
+  // local whose `__vdb` backing was minted before pass 2 first saw the vector return, loft#2623.)
+  renamed_too_late = local >= 0 && len([for vd in el_types::deps(el_vars::tp(vars, local)) if vd >= 0 && vd < len(vars.vars) && starts_with(el_vars::name_of(vars, vd), "__vdb_") { 1 }]) > 0;
   had_ba = el_types::deps(ret).contains(ba);
-  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || tsubj >= 0) && ba >= 0 && !had_ba {
+  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || tsubj >= 0 || renamed_too_late) && ba >= 0 && !had_ba {
     ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
     e.b.data.definitions[d].returned = [ret];
   }
@@ -862,7 +864,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     }
   } else if literal {
     db = match tail {
-      NdBlock { block: tb } => if tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Append Vector" { el_types::deps(tb[0].result[0] ?? ir::TyVoid) } else { [] },
+      NdBlock { block: tb } => if tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Const fill comprehension" || tb[0].name == "Append Vector" { el_types::deps(tb[0].result[0] ?? ir::TyVoid) } else { [] },
       _ => []
     };
     if len(db) != 1 || !starts_with(el_vars::name_of(vars, db[0]), "__vdb_") {
@@ -1096,6 +1098,10 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     return code;
   }
   b = ir::NdVar { n: rb };
+  lbk = match el_ir::unspan(bl.operators[-1]) { NdBlock { block: lb0 } => literal_backing_store(lb0[0]), _ => -1 };
+  if lbk >= 0 {
+    el_trace::retpromo(e, vars, lbk, "Bind");
+  }
   own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
   bl.operators[-1] = el_ir::v_block([el_ir::cl(e, "OpClearVector", [b]), el_ir::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: rec }]), b], own, "one_buffer_vec_copy");
   // (A `vector<T>?` result opens with no clear of its own and keeps its `?` on the body.)

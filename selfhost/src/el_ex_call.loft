@@ -2660,7 +2660,7 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   nm = el_types::elem_name(e, inner);
   // The element's `vector<…>` definition may be made later on pass 1; the buffer is minted
   // there all the same, as `add_defaults` mints it, so its number is pass 1's.
-  if !(el_types::base(ret) is TyVector) || nm == "" || (!e.first_pass && el::def_nr(e, "vector<{nm}>") < 0) {
+  if !(el_types::base(ret) is TyVector) || (!e.first_pass && (nm == "" || el::def_nr(e, "vector<{nm}>") < 0)) {
     el::refuse(e, "a call delivering into a vector buffer of this type: {type_kind(ret)}");
     return null;
   }
@@ -2668,7 +2668,7 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
   // (`add_defaults` registers the content's `vector<T>` / `main_vector<T>` with the buffer, where
   // no earlier site made them: at the lexer's position, the token after the call's `)` read.)
-  if e.at >= 0 && el_schema::wants_vector_def(e, nm) {
+  if e.at >= 0 && nm != "" && el_schema::wants_vector_def(e, nm) {
     el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el::past_call(e, e.at)), true);
   }
   // The declared result names the buffer when the callee delivers into it; one answering
@@ -3457,13 +3457,18 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyText { dep: _ } => {
       list += [format_text_as(e, start, w, val, f)];
     },
-    // A link to a text variable is read as the text it names.
+    // A link to a text or integer variable is read as the value it names.
     TyRefVar { inner } => {
-      if !(inner is TyText) {
-        el::refuse(e, "a formatted value of this type: {type_kind(tp)}");
+      if inner is TyText {
+        list += [format_text_as(e, start, w, val, f)];
         return;
       }
-      list += [format_text_as(e, start, w, val, f)];
+      if el_types::base(inner) is TyInteger {
+        iv = el_convert::guard_range(e, val, inner, tp, inner is TyOptional);
+        list += [el_ir::cl(e, "{start}Int", [w, iv, ir::NdInt { n: f.radix }, f.width, ir::NdInt { n: f.pad }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdInt { n: f.dir }])];
+        return;
+      }
+      el::refuse(e, "a formatted value of this type: {type_kind(tp)}");
     },
     TyBoolean => {
       list += [format_text_as(e, start, w, el_ir::cl(e, "OpCastTextFromBool", [val]), f)];
@@ -4740,6 +4745,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   ux = el_ir::unspan(x.code);
   root = place_root(e, ux);
   slot = ir::NdNull;
+  dbref_slot = false;
   off = ir::NdInt { n: 0 };
   kt = ir::NdInt { n: if en >= 0 { el::def(e, en).known_type } else { 0 } };
   match ux {
@@ -4751,6 +4757,10 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         kt = pa[2]!;
       } else if pn == "OpGetVector" && len(pa) == 3 {
         slot = ux;
+      } else if pn == "OpGetDbRef" && len(pa) == 2 {
+        slot = ux;
+        dbref_slot = true;
+        root = place_root(e, pa[0]!);
       }
     },
     _ => {}
@@ -4774,7 +4784,9 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // (An element reached through a computed index anywhere on the way — `ds[k].returned[0]` —
     // is in flight, `τ?`, whatever the read's own type kept.)
     // (The element's own index is the nullable twin's: `v[i]?` reads `OpGetVectorNullable`.)
-    read = if x.tp is TyOptional || computed_index_below(e, slot) {
+    read = if dbref_slot {
+      ux
+    } else if x.tp is TyOptional || computed_index_below(e, slot) {
       el_ir::v_if(el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [slot, off]), ir::NdInt { n: 0 }]), el_ir::cl(e, "OpNullRefSentinel", []), plain)
     } else {
       el_ex_base::nullable_arith(e, plain, true)

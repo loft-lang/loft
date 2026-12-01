@@ -974,7 +974,16 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // to null.
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     pv = if x.tp is TyNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { x.code };
-    same = match el_types::base(x.tp) { TyReference { n } => n == struct_ref(e, el_types::base(pt)), _ => x.tp is TyNull };
+    p_ed = el_types::struct_enum_def(el_types::base(pt));
+    x_ed = el_types::struct_enum_def(el_types::base(x.tp));
+    x_vp = match el_types::base(x.tp) { TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { -1 }, _ => -1 };
+    same = if x.tp is TyNull {
+      true
+    } else if p_ed >= 0 {
+      x_ed == p_ed || x_vp == p_ed
+    } else {
+      match el_types::base(x.tp) { TyReference { n } => n == struct_ref(e, el_types::base(pt)), _ => false }
+    };
     w1 = if same { place_write(e, el_ir::unspan(p.code), pv) } else { null };
     if w1 == null {
       refuse_known(e, x.tp, "a pointer field set to this value: {type_kind(x.tp)}");
@@ -3006,26 +3015,6 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       el_vars::drop_use(vars, v);
       return ex(el_ir::v_set(v, o.code), ir::TyVoid);
     }
-  }
-  // A tuple literal whose vector-literal item meets a KEYED declared member (`(hash<H[k]>,
-  // integer) = ([H {…}], 3)`) is built in a `__kvb_N` accumulator — not carried: refused by
-  // name BEFORE the item is read, which would register the element's vector rows Rust's keyed
-  // route never makes.
-  match el_types::base(declared!) {
-    TyTuple { elems: kde } => {
-      match e.p.nodes[rhs!] {
-        STupleLit { elems: kitems } => {
-          for kd in kde {
-            if keyed_kind(el_types::base(kd)) && kd#index < len(kitems) && e.p.nodes[kitems[kd#index]!] is SVecLit {
-              el::refuse(e, "a keyed tuple member given a vector literal");
-              return ex(ir::NdNull, ir::TyVoid);
-            }
-          }
-        },
-        _ => {}
-      }
-    },
-    _ => {}
   }
   // A struct literal of the declared struct is built in place in the local, as without the
   // annotation (`parse_object`'s destination hint).
