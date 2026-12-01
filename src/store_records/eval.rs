@@ -40,6 +40,9 @@ impl Run<'_> {
             Value::Insert(ops) => self.seq(ops, st),
             Value::Loop(b) => self.run_loop(&b.operators, st),
             Value::Var(x) => {
+                let mut st = st;
+                let x0 = *x;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
                 for (_, p) in Self::members(&st, *x) {
@@ -204,7 +207,7 @@ impl Run<'_> {
                         [(&mut then_st, t, &**then_v), (&mut else_st, f, &**else_v)]
                     {
                         match arm {
-                            Some(s) => s.shapes = all,
+                            Some(s) => s.shapes = super::shapes::cleared(all),
                             None if sure.has_graphs() => shadow.push((body, sure, pre.clone())),
                             None => {}
                         }
@@ -270,6 +273,7 @@ impl Run<'_> {
             Value::Call(d, args) => {
                 let (mut s, val) = self.call(v, *d, args, st)?;
                 self.shapes_call(&mut s, v, *d, args);
+                self.shapes_answer(&mut s, v, *d, args);
                 Some((s, val))
             }
             Value::CallRef(g, args) => {
@@ -299,6 +303,9 @@ impl Run<'_> {
             }
             // A fn-ref holds its closure record.
             Value::FnRef(_, w, _) if *w != u16::MAX => {
+                let mut st = st;
+                let w0 = *w;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(w0)]);
                 let val = Self::read(&st, *w);
                 Some((st, val))
             }
@@ -400,7 +407,20 @@ impl Run<'_> {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
             }
-            _ => Some((st, Val::null())),
+            // A literal, a statement's line, a plain fn: the value register is null for a
+            // null, unknown otherwise (`shapes.rs`).
+            _ => {
+                let mut st = st;
+                let null = matches!(v, Value::Null | Value::FnRef(..));
+                self.shapes_value(&mut st, |_, _| {
+                    vec![if null {
+                        super::shapes::Tgt::Null
+                    } else {
+                        super::shapes::Tgt::Unknown
+                    }]
+                });
+                Some((st, Val::null()))
+            }
         }
     }
 
@@ -1605,7 +1625,7 @@ impl Run<'_> {
             }
         }
         if st.shapes.active() {
-            let _ = write!(o, "\n    {}", st.shapes.show());
+            let _ = write!(o, "\n    {}", self.shapes_show(&st.shapes));
         }
         eprintln!("[store-trace] {o}");
     }

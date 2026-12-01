@@ -773,13 +773,54 @@ slot names one node or null, and a node is freed or not, so facts about several 
 one path together.  A join keeps both sides' graphs, a node no local reaches is dropped, and
 past 256 graphs a state gives up.  The records drive the walk; the graphs refine each test,
 and go through an arm the records rule out only where they are sure it runs, on a throwaway
-copy of the walk.  Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines,
-with `STORE-SHAPES:` counting them, the functions given up on, the most graphs one state held
-and the arms the records rule out where a graph runs; under `LOFT_STORE_TRACE` each state
-prints its graphs (`v<local>=<node>`, `<node>:#<site>{<offset>:<node>}`, `!` freed) and each
-finding the graph it fired on.  Nothing reads them yet: the records' findings do not move.
-[@PLN237](plans/237-record-keyed-holders/README.md) G0 compares the two
-(`probes/shapes_compare.py`).
+copy of the walk.  What they follow:
+
+- a bind takes the value's node: a local, a slot read, null, a fn-ref's closure, a new node
+  where the records mint a store AT the bind (a copy the lowering makes, a call's answer),
+  or the value register — the value of the expression evaluated last, kept per graph, so an
+  `if` or a call answers through it;
+- a user call answers through its summary (`Summary`): fresh, an argument's store, a slot, a
+  filled buffer, or one graph per alternative of a join;
+- a projection names its root's store;
+- a bind never takes a node of a site the records say the local cannot name: there it is
+  unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
+- frees, the code generator's reset after one, cascades (`OpDropFnRef`, `_OpDropAll`),
+  `OpDatabase` (in place where the local names a store), `OpCopyRecord`,
+  `OpFnRefDetachShared`, and reads (`OpGet*`, `OpSet*`, a user call's arguments, a call
+  through a fn-ref).
+
+Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines, with
+`STORE-SHAPES:` counting them, the functions given up on, the most graphs one state held and
+the arms the records rule out where a graph runs.  Nothing reads them yet: the records'
+findings do not move.  [@PLN237](plans/237-record-keyed-holders/README.md) G0/G1 compare the
+two (`probes/shapes_compare.py`).
+
+**Debugging output.**  `LOFT_STORE_EXPLAIN=<fn>` (or `LOFT_STORE_TRACE=<fn>`) prints under
+each graph finding one path the code's guards allow to it, and the heap there:
+
+```text
+SHAPE n_two: store-double-end the cascade of `first` frees a store already freed (line 47)
+    a path the code's guards allow:
+         39 `w` = mk@39#2
+         43 `___clos_1` = a new record@43#3
+            `___clos_1`@0 = mk@39#2
+         44 `i == s` fails (not read)
+            `second` = record@43#3
+        ── back to line 43: the next pass
+         43 `___clos_1` = a new record@43#4
+         44 `i == s` holds (not read)
+            `first` = record@43#4
+         47 the cascade of `second` frees mk@39#2
+            the cascade of `first` frees mk@39#2 (freed) AGAIN
+    the heap there: w = mk@39#2 (freed);  first = record@43#4;  record@43#4 {@0 (w) = …}
+```
+
+A node reads `<origin>@<line>#<serial>`: `mk@39#2` the store `n_mk` answered at line 39,
+`record@43#3` a closure record built at line 43, `copy`/`new` a copy or literal; a slot shows
+the local written into it.  `(not read)`: a test the graphs cannot evaluate (an integer
+condition), so the path may be one the data forbids.  The path shows the source's steps; with
+`LOFT_STORE_EXPLAIN_ALL=1` also the lowering's own temps and guards.  Under
+`LOFT_STORE_TRACE` each state prints its graphs in the same form.
 
 ## Phases
 

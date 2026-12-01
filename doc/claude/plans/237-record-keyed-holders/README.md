@@ -13,7 +13,9 @@ the two one-pass shapes read clean; it costs one CAUGHT pair that was caught onl
 path the program never takes (below).  Q3 built and measured: it adds false findings and is
 withdrawn.  G0 done: a set of heap graphs carried beside the records
 (`src/store_records/shapes.rs`, `LOFT_RECORDS_SHAPES=1`) and compared with them over the
-stash shapes and the suite (below); Q2 waits on what G0 decides.  The
+stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
+make them the checker): the value register, call summaries and the reduced product are in;
+the lowerings behind the remaining records-only catches are open.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -81,6 +83,8 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | ~~Q3~~ — a slot keeps its null | `Run::hold`, `join_slots` | built: a mixed null-or-store write keeps the null, a join of a held slot with an empty one adds it.  It brings back the one-pass shapes' false finding, adds one to the suite cell `L-CapOne/2281-…`, and removes none | Withdrawn by measurement |
 | **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
 | **G0** — a set of heap graphs beside the records | `shapes.rs`; the hooks in `eval` (bind, call, test, join) | `probes/shapes_compare.py` over the stash shapes and the suite: the records' results unchanged, every disagreement listed | Done — see below |
+| **G1** — the graphs over the lowerings, then the checker | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0; then the records' findings are the graphs' | Active — see below |
+| **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
 
 ## What Q1 built
 
@@ -148,11 +152,33 @@ What the numbers say:
 - Reading a value copy (`c = a` of a value struct) as an alias was the largest false-finding
   class (129 → 8): a bind takes a new node wherever the records mint a store AT it.
 
+## G1 — progress
+
+Built: the value register (each graph keeps the value of the expression evaluated last, so a
+bind of an `if` or a call reads it), a user call's answer from its summary (one graph per
+alternative), a projection naming its root's store, and the reduced product (a bind never
+takes a node of a site the records rule out for that local).  The debugging output
+(STORE_RECORDS.md § The graph set beside the records) is the instrument: each finding prints
+a path to it.
+
+| `shapes_compare.py` | G0 | G1 now |
+|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 |
+| caught by the records only | 38 | 21 |
+| caught by the graphs only | 1 | 2 |
+| graph false findings, 1777 clean cells | 8 | 20 |
+| functions given up | 6 | 3 |
+
+The 20 false findings, read off their paths, are lowerings the graphs do not follow yet: a
+lifted call's temp (`__lift_N`) freed while the local bound from it reads on; a coalesce temp
+(`__ncc_N`) and its owner witness; a return buffer (`__ref_p2_N`, `__retbuf`) the callee
+fills or replaces; a copy the runtime makes in the store the local already names.  Each is
+the next G1 step, with its `@catches` pairs as the proof it is modelled.
+
 ## Phase ordering
 
-1. Decide G0's direction (the owner's call): grow the graphs over the lowerings behind the
-   38 records-only catches (G1) and make them the checker, or keep them a comparison.  Q2
-   is unneeded if G1 goes ahead: the graphs already read `every_before_*` clean.
+1. G1 (decided): the lowerings above, one at a time, each measured; Q2 is not built — the
+   graphs read `every_before_*` clean.
 2. Q4 reads what the chosen direction made visible, and the witness-off pair Q1 lost.
 
 ## Open design questions

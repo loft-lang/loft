@@ -1583,7 +1583,7 @@ fn run_fn<'a>(
         par_sources: Vec::new(),
         member_tuple: false,
         pairs: BTreeSet::new(),
-        shape: shapes::ShapeRun::default(),
+        shape: shapes::ShapeRun::for_fn(def.name()),
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
@@ -1887,8 +1887,9 @@ fn analyse_all(
                             .shape
                             .findings
                             .iter()
-                            .map(|((kind, line), detail)| {
-                                format!("store-{kind} {detail}{}", line_note(*line))
+                            .map(|(key, detail)| {
+                                let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                                format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
                             })
                             .collect(),
                         top: run.shape.top,
