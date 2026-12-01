@@ -42,7 +42,9 @@ Two cures were built and measured, and taken out: keeping a slot's null (`hold` 
 slot's stores, so the take reads as unreachable) changed nothing alone; with a cascade that
 ends the store only on the alternatives naming its record, the use after end stayed and
 false leaks appeared, because after a join `[w, first, ___clos_1]` claims two records hold
-one store and the end depended on which generation of the record the drop read first.
+one store and the end depended on which generation of the record the drop read first.  G1 done.  H active (owner): one
+checker with two layers — the records keep the lowering's knowledge, leaks and the scope
+check; the graphs judge what needs facts that hold together on one path — H1 first.
 
 ## Goal
 
@@ -87,7 +89,12 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | ~~Q3~~ — a slot keeps its null | `Run::hold`, `join_slots` | built: a mixed null-or-store write keeps the null, a join of a held slot with an empty one adds it.  It brings back the one-pass shapes' false finding, adds one to the suite cell `L-CapOne/2281-…`, and removes none | Withdrawn by measurement |
 | **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
 | **G0** — a set of heap graphs beside the records | `shapes.rs`; the hooks in `eval` (bind, call, test, join) | `probes/shapes_compare.py` over the stash shapes and the suite: the records' results unchanged, every disagreement listed | Done — see below |
-| **G1** — the graphs over the lowerings, then the checker | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0; then the records' findings are the graphs' | Active — see below |
+| **G1** — the graphs over the lowerings | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0, no function gives up | Done — see below |
+| **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Active |
+| **H2** — the graphs veto the records' false findings | `store_records.rs` (`observe`, `findings`) | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Open |
+| **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Open |
+| **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
+| **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open |
 | **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
 
 ## What Q1 built
@@ -252,9 +259,15 @@ at line 6 still reads `h`'s records (taken at its start); `hreset` at line 6 rep
 
 ## Phase ordering
 
-1. G1 (decided): the lowerings above, one at a time, each measured; Q2 is not built — the
-   graphs read `every_before_*` clean.
-2. Q4 reads what the chosen direction made visible, and the witness-off pair Q1 lost.
+1. H1: the gate it turns green unblocks the held commits.
+2. H2 before H3: a patch is retired only once the graphs can veto what it guarded.
+3. H4 and H5 as defects and readers ask; the walk waits on @PLN236 C10.
+4. Q2 is not built — the graphs read `every_before_*` clean; Q4 was answered by G1 (the
+   witness-off pair reads CAUGHT by the graphs).
+
+Not in this plan: porting the records' rules into the graphs.  The comparison showed the
+graphs went wrong exactly where they guessed at the lowering instead of reading the records'
+own decision; each layer keeps what it judges best.
 
 ## Open design questions
 
