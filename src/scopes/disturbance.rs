@@ -562,6 +562,7 @@ pub(super) fn grown_containers(
                     | "OpAppendVector"
                     | "OpInsertVector"
                     | "OpHashAdd"
+                    | "OpSetKeyed"
             )
         {
             return;
@@ -626,6 +627,7 @@ pub(super) fn grown_containers(
             },
             _ => return,
         };
+        let tp = tp & 0x7fff;
         let off = db.field_position(tp, fld as u16);
         if off == u16::MAX {
             return;

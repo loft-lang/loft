@@ -859,7 +859,7 @@ pub fn entry_ints(
         if keys::store(hash, stores).is_locked() {
             return None;
         }
-        let (claim, at) = inline_slot_for(hash, claim, tag, stores);
+        let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
         let store = keys::mut_store(hash, stores);
         let entry = inline_file(store, hash.store_nr, claim, at, tag, true);
         for (k, v) in keys.iter().zip(values) {
@@ -949,7 +949,7 @@ pub fn entry_one_int(
         let used =
             store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
         let entry = if is_full(used, count) {
-            let (claim, at) = inline_slot_for(hash, claim, tag, stores);
+            let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
             inline_file(
                 keys::mut_store(hash, stores),
                 hash.store_nr,
@@ -1055,7 +1055,7 @@ pub fn entry_str(
         if keys::store(hash, stores).is_locked() {
             return None;
         }
-        let (claim, at) = inline_slot_for(hash, claim, tag, stores);
+        let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
         let store = keys::mut_store(hash, stores);
         let entry = inline_file(store, hash.store_nr, claim, at, tag, true);
         let text = store.set_str(value);
@@ -1078,11 +1078,21 @@ pub fn entry_str(
 /// File `rec` in the hash: answers the entry as filed — `rec` itself, or for an inline table
 /// (`(Col-Inline)`) the bucket's entry its staged bytes were copied into, the stage freed.
 pub fn add(hash: &DbRef, rec: &DbRef, stores: &mut [Store], keys: &[Key]) -> DbRef {
+    add_with_scratches(hash, rec, stores, keys, &mut Vec::new())
+}
+
+pub(crate) fn add_with_scratches(
+    hash: &DbRef,
+    rec: &DbRef,
+    stores: &mut [Store],
+    keys: &[Key],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) -> DbRef {
     // loft#1213 — read the slot through `collection_rec` so an ABSENT field reads as "no
     // table" and takes the branch below, rather than as a table at the reserved id.
     let mut claim = keys::store(hash, stores).collection_rec(hash.rec, hash.pos);
     if claim != 0 && is_inline(keys::store(hash, stores), claim) {
-        return inline_add(hash, claim, rec, stores, keys);
+        return inline_add(hash, claim, rec, stores, keys, scratches);
     }
     if claim == 0 {
         // Reached only when the entry was allocated somewhere else — a SECONDARY index
@@ -1288,9 +1298,23 @@ pub fn add_at(
     stores: &mut [Store],
     keys: &[Key],
 ) {
+    add_at_with_scratches(hash, rec, bucket, index, tag, stores, keys, &mut Vec::new());
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_at_with_scratches(
+    hash: &DbRef,
+    rec: &DbRef,
+    bucket: u32,
+    index: u32,
+    tag: u32,
+    stores: &mut [Store],
+    keys: &[Key],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) {
     let claim = keys::store(hash, stores).collection_rec(hash.rec, hash.pos);
     if is_inline(keys::store(hash, stores), claim) {
-        inline_add(hash, claim, rec, stores, keys);
+        inline_add(hash, claim, rec, stores, keys, scratches);
         return;
     }
     let length = keys::store(hash, stores).get_u32_raw(claim, LEN_FLD);
@@ -1344,6 +1368,17 @@ pub fn replace_at(hash: &DbRef, bucket: u32, index: u32, stores: &mut [Store]) -
 /// The size solves [`add`]'s own growth condition ([`is_full`]): `room` must exceed the
 /// trigger for `length == count` ([`words_for`]).
 pub fn reserve(hash: &DbRef, count: i64, stride: u32, stores: &mut [Store], keys: &[Key]) {
+    reserve_with_scratches(hash, count, stride, stores, keys, &mut Vec::new());
+}
+
+pub(crate) fn reserve_with_scratches(
+    hash: &DbRef,
+    count: i64,
+    stride: u32,
+    stores: &mut [Store],
+    keys: &[Key],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) {
     // A negative or absurd count asks for nothing; a table so large its word count
     // overflows a `u32` cannot be claimed at all.  Both mean "leave it alone" — this
     // is a hint, and a hint never fails the program.
@@ -1375,7 +1410,7 @@ pub fn reserve(hash: &DbRef, count: i64, stride: u32, stores: &mut [Store], keys
         if u64::from(elms(keys::store(hash, stores), claim)) < target
             && let Ok(target) = u32::try_from(target)
         {
-            inline_rebuild(hash, claim, target, stores);
+            inline_rebuild(hash, claim, target, stores, scratches);
         }
         return;
     }
@@ -2403,7 +2438,13 @@ fn inline_flags(stride: u32, count: u32) -> u32 {
 /// and the length carried; the field repointed and the old record freed.  Answers the new
 /// table.  This is the one place an inline entry moves (besides a store's load), and every
 /// view of an entry ends at it (`binding.md` B-Disturb, a keyed add).
-fn inline_rebuild(hash: &DbRef, claim: u32, want: u32, stores: &mut [Store]) -> u32 {
+fn inline_rebuild(
+    hash: &DbRef,
+    claim: u32,
+    want: u32,
+    stores: &mut [Store],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) -> u32 {
     let store = keys::mut_store(hash, stores);
     // The entries move by copy, past `Store::write`: a locked store keeps its table.
     if !store.write_allowed(claim, STRIDE_FLD) {
@@ -2436,6 +2477,7 @@ fn inline_rebuild(hash: &DbRef, claim: u32, want: u32, stores: &mut [Store]) -> 
         base.add(rec as usize * 8 + (BUCKET0 + at * 8) as usize)
             .cast::<u32>()
     };
+    let mut moved: Vec<(u32, u32)> = Vec::new();
     for i in 0..h.count {
         let seq = unsafe { slot(claim, i).read_unaligned() };
         if seq == 0 || seq == TOMB {
@@ -2446,29 +2488,58 @@ fn inline_rebuild(hash: &DbRef, claim: u32, want: u32, stores: &mut [Store]) -> 
         while unsafe { slot(new_claim, at).read_unaligned() } != 0 {
             at = (at + 1) & mask;
         }
+        let old_pos = old0 + i * h.stride;
+        let new_pos = new0 + at * h.stride;
         unsafe {
             slot(new_claim, at).write_unaligned(seq);
             slot(new_claim, at).add(1).write_unaligned(tag);
             std::ptr::copy_nonoverlapping(
-                base.add(claim as usize * 8 + (old0 + i * h.stride) as usize),
-                base.add(new_claim as usize * 8 + (new0 + at * h.stride) as usize),
+                base.add(claim as usize * 8 + old_pos as usize),
+                base.add(new_claim as usize * 8 + new_pos as usize),
                 stride,
             );
         }
+        if !scratches.is_empty() {
+            moved.push((old_pos, new_pos));
+        }
     }
     install_table(hash, claim, new_claim, stores);
+    // `@FR-I-Snapshot` — keep live snapshot `(rec, pos)` entries aimed at the rebuilt table.
+    for (old_pos, new_pos) in moved {
+        crate::database::Stores::replace_in_scratches_raw(
+            scratches,
+            stores,
+            hash,
+            &DbRef {
+                store_nr: hash.store_nr,
+                rec: claim,
+                pos: old_pos,
+            },
+            &DbRef {
+                store_nr: hash.store_nr,
+                rec: new_claim,
+                pos: new_pos,
+            },
+        );
+    }
     new_claim
 }
 
 /// The empty bucket an insert of `tag` takes in inline table `claim`, the table grown first
 /// when it is due: `(table, bucket)`.  The walk for a hit came before; this one ends at the
 /// first EMPTY slot (a tombstone is not reused).
-fn inline_slot_for(hash: &DbRef, claim: u32, tag: u32, stores: &mut [Store]) -> (u32, u32) {
+fn inline_slot_for(
+    hash: &DbRef,
+    claim: u32,
+    tag: u32,
+    stores: &mut [Store],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) -> (u32, u32) {
     let store = keys::store(hash, stores);
     let h = hdr(store, claim);
     let used = store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
     let claim = if is_full(used, h.count) {
-        inline_rebuild(hash, claim, h.count * GROWTH, stores)
+        inline_rebuild(hash, claim, h.count * GROWTH, stores, scratches)
     } else {
         claim
     };
@@ -2542,7 +2613,14 @@ fn inline_file_at(
 /// A record the table did not stage belongs to whoever built it (a sibling view's record, as
 /// [`SLOT_RECORD`] describes), and an inline table cannot hold a reference: the table becomes
 /// an arena table first ([`inline_demote`]) and files the record borrowed, as it always did.
-fn inline_add(hash: &DbRef, claim: u32, rec: &DbRef, stores: &mut [Store], keys: &[Key]) -> DbRef {
+fn inline_add(
+    hash: &DbRef,
+    claim: u32,
+    rec: &DbRef,
+    stores: &mut [Store],
+    keys: &[Key],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) -> DbRef {
     // `@FR-H-WriteLocked` — the entry's bytes move by copy, past `Store::write`, so the lock is
     // asked here: refused, nothing is filed and the stage stays what the caller holds.
     if !keys::store(hash, stores).write_allowed(claim, INLINE_LEN_FLD) {
@@ -2553,12 +2631,12 @@ fn inline_add(hash: &DbRef, claim: u32, rec: &DbRef, stores: &mut [Store], keys:
         && rec.pos == 8
         && keys::store(rec, stores).get_u32_raw(rec.rec, 4) == STAGE_MARK;
     if !own_entry && !staged {
-        inline_demote(hash, claim, stores, keys);
-        return add(hash, rec, stores, keys);
+        inline_demote(hash, claim, stores, keys, scratches);
+        return add_with_scratches(hash, rec, stores, keys, scratches);
     }
     let seed = read_seed(keys::store(hash, stores), claim);
     let tag = tag_of(keys::hash(rec, stores, keys, seed));
-    let (claim, at) = inline_slot_for(hash, claim, tag, stores);
+    let (claim, at) = inline_slot_for(hash, claim, tag, stores, scratches);
     let placed = inline_file(
         keys::mut_store(hash, stores),
         hash.store_nr,
@@ -2598,7 +2676,13 @@ fn inline_add(hash: &DbRef, claim: u32, rec: &DbRef, stores: &mut [Store], keys:
 /// Turn inline table `claim` into an arena table: the seed carried, every live entry copied
 /// into an arena slot of its own and filed, the field repointed and the inline record freed.
 /// Every view of an entry ends here, as at any keyed add (`binding.md` B-Disturb).
-fn inline_demote(hash: &DbRef, claim: u32, stores: &mut [Store], keys: &[Key]) {
+fn inline_demote(
+    hash: &DbRef,
+    claim: u32,
+    stores: &mut [Store],
+    keys: &[Key],
+    scratches: &mut Vec<(DbRef, DbRef)>,
+) {
     let store = keys::mut_store(hash, stores);
     let h = hdr(store, claim);
     let (owner, seed) = (
@@ -2621,7 +2705,8 @@ fn inline_demote(hash: &DbRef, claim: u32, stores: &mut [Store], keys: &[Key]) {
         if seq == 0 || seq == TOMB {
             continue;
         }
-        let from = claim as usize * 8 + (e0 + at * h.stride) as usize;
+        let old_pos = e0 + at * h.stride;
+        let from = claim as usize * 8 + old_pos as usize;
         unsafe {
             std::ptr::copy_nonoverlapping(
                 store.base_ptr().add(from),
@@ -2635,16 +2720,25 @@ fn inline_demote(hash: &DbRef, claim: u32, stores: &mut [Store], keys: &[Key]) {
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), store.base_ptr().add(to), bytes.len())
         };
-        add(
-            hash,
-            &DbRef {
-                store_nr: hash.store_nr,
-                rec,
-                pos,
-            },
-            stores,
-            keys,
-        );
+        let new_ref = DbRef {
+            store_nr: hash.store_nr,
+            rec,
+            pos,
+        };
+        add(hash, &new_ref, stores, keys);
+        if !scratches.is_empty() {
+            crate::database::Stores::replace_in_scratches_raw(
+                scratches,
+                stores,
+                hash,
+                &DbRef {
+                    store_nr: hash.store_nr,
+                    rec: claim,
+                    pos: old_pos,
+                },
+                &new_ref,
+            );
+        }
     }
     keys::mut_store(hash, stores).delete(claim);
 }

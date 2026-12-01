@@ -611,9 +611,11 @@ static void loft_set_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_
             key[i].s = loft_view(cx, &own[i]);
         }
     }
-    loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, key, n);
-    if (existing.rec != 0) {
-        loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+    if (kind != LOFT_KEYED_HASH && kind != LOFT_KEYED_TRIE) {
+        loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, key, n);
+        if (existing.rec != 0) {
+            loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+        }
     }
     loft_ref e = kind == LOFT_KEYED_SORTED ? loft_sorted_new(cx, c, size)
                  : kind == LOFT_KEYED_HASH ? loft_hash_entry(cx, c, size, T[etp].linked)
@@ -655,9 +657,11 @@ static loft_ref loft_keyed_place_begin(loft_cx *cx, const loft_tdesc *T, uint16_
                                        int nk, const loft_kv *sub, int nsub) {
     if (c.store_nr == 0xFFFF || c.rec == 0) return loft_ref_null(cx);
     uint32_t size = T[etp].size;
-    loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, sub, nsub);
-    if (existing.rec != 0) {
-        loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+    if (kind != LOFT_KEYED_HASH && kind != LOFT_KEYED_TRIE) {
+        loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, sub, nsub);
+        if (existing.rec != 0) {
+            loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+        }
     }
     loft_ref e = kind == LOFT_KEYED_SORTED ? loft_sorted_new(cx, c, size)
                  : kind == LOFT_KEYED_HASH ? loft_hash_entry(cx, c, size, T[etp].linked)
