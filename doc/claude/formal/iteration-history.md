@@ -69,22 +69,28 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
   collection, where the view walk's existing strip copies it.  Only in loops whose body may
   write a collection.
 
-### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector's elements move under its walk
-- **Violates:** `(I-Position)` (no move but `x#remove` while the walk can step again).
-- **Where:** `Parser::check_iter_safety` (`src/parser/expressions.rs`) refuses only a direct `+=`;
-  nothing refuses `remove`, `insert`, `clear`, `sort`, `sort_by` or `reverse` of the walked vector,
-  inline, through a call (the callee facts the view walk keeps, `DisturbedParams`,
-  `src/scopes/view_walk.rs`) or through a linked-group member.  A cursor made by `as` (this
-  branch) is not yet a walk the check knows, and a stored one does not copy.
-- **Effect:** measured on main @ 0526fcd0e2, both backends: a removal at or before the place skips
-  the next element (`1 2 4 5`), an insert before it gives the current one again (`1 2 2 2 3 4 5`;
-  unbounded, the loop never ends), a `sort` under the walk gives `5 4 3 4 5`.  Silent.  Probe
-  `full/r04`; the corpus has one direct case, `selfhost/src/own.loft:1269`, which returns at once
-  and is allowed.
+### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector walk does not follow its elements
+- **Violates:** `(I-Position)` (the place is the element given last, followed through every move;
+  a reorder refused).
+- **Where:** a vector walk keeps a bare position (`x#index`, the step in `Parser::iterator`), and
+  no move operation knows a walk exists: `insert_vector`, `remove_vector`, `clear_vector`,
+  `sort_vector`, `reverse_vector` (`src/vector.rs`), `remove_vector_at`, `insert_vector_element`
+  (`src/database/`), and their C twins `loft_vec_insert`, `loft_vec_remove`, `loft_vec_clear`,
+  `loft_vec_sort`, `loft_vec_reverse`, `…_linked`, `…_remove_at` (`src/c/loft_rt.h`,
+  `loft_keyed.h`).  Only `x#remove` steps its own walk back.
+- **Effect:** measured on main @ 0526fcd0e2, both backends: a removal at or before the place
+  skips the next element (`1 2 4 5`); an insert before it gives the current one again
+  (`1 2 2 2 3 4 5`), and unbounded the loop never ends; a `sort` under the walk gives
+  `5 4 3 4 5`.  Silent.  Probe `full/r04`.
 - **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2v.
-- **Removal:** the refusal at the move, keyed on the walk being able to step again (the
-  `settle_loop_write` test of `loop-source-written`), through callee facts and the linked group;
-  the cursor's liveness; the copy at a cursor's store.
+- **Removal:** a side table of the walks active on a vector, keyed by `(store#, vector
+  record#)` — the record `collection_rec` derives from the slot every move and every step
+  already receives — in `Stores` and in `loft_cx`.  A walk that can meet a move (a body or
+  filter that is not read-only, every cursor) registers its place there, and steps from it.
+  Each move adjusts the places registered on its vector.  Growth that moves the vector to a
+  new record re-keys its entries.  A reorder is refused where the compiler sees the walk, and
+  halts naming it where it does not.  The table holds the walks active at one time — about
+  the depth of the walks under way — so a move scans a short list.
 
 ### D-iter-23 — OPEN (2026-12-01, loft#2724): `x#remove` is refused in a slice walk, and a cursor has no `#remove`
 - **Violates:** `(I-Remove)`.

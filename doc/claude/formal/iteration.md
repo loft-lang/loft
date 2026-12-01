@@ -117,34 +117,37 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         collection it started with lives until the walk ends.  A
                                         cursor made over c (I-Cursor) is that walk: rebinding the
                                         place that held c leaves the cursor on c.
-  (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk is a
-                                        POSITION, so v's elements do not MOVE while it runs.  A
-                                        removal other than x#remove (I-Remove), an insert that is
-                                        not an append, `clear`, `sort`, `sort_by` and `reverse` of
-                                        v are refused at compile time where the walk can step
-                                        again after them — written in the body, made by a
-                                        function the body calls with v (at any depth), or made
-                                        through a member of v's linked group (collections.md
-                                        Col-Group).  A move the walk never steps past is allowed:
-                                        the statement after it returns, or breaks the loop that
-                                        walks v.  A nested walk over v is a walk of its own: its
-                                        x#remove moves v under the outer walk and is refused
-                                        there.  What a running walk can meet is then defined by
-                                        position: an element written is given as written; an
-                                        element appended, by any route, is given when the walk
-                                        reaches it, so a walk whose every step appends does not
-                                        end.  A slice's bounds are positions fixed when the walk
-                                        starts.  The parser also refuses `v += …` written directly
+  (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk's
+                                        place is the ELEMENT it gave last, and it follows that
+                                        element while v changes, whoever changes it (I-Write: the
+                                        body, a call, a cursor's other holder, a linked member).
+                                        An element removed is not given; a removal at or before
+                                        the place — x#remove, `remove`, `clear` — leaves the next
+                                        step on the element that followed, so none is skipped.
+                                        An element inserted at or before the place is not given,
+                                        and the element given last is not given again; one
+                                        inserted or appended past the place is given in its
+                                        turn, so a walk whose every step appends does not end.
+                                        After `clear` nothing is ahead, and an element appended
+                                        later is given.  "Before" and "past" are in the walk's
+                                        direction (`rev` walks down).  A slice's end follows the
+                                        element it ends before: an insert or a removal ahead of
+                                        it moves it.
+                                        A REORDER — `sort`, `sort_by`, `reverse` — moves elements
+                                        across the place, which no walk can follow: it is refused
+                                        at compile time where the walk can step again after it
+                                        (in the body, in a function the body calls with v, through
+                                        a member of v's linked group).  A reorder followed
+                                        directly by `return`, or by `break` of that loop, is
+                                        allowed.  Where the compiler cannot see the walk — a
+                                        cursor stored in a field or an element, a call through a
+                                        function value — the reorder halts the program, naming
+                                        the walk it would break.
+                                        A CURSOR over v (`v as iterator<T>`, I-Cursor) is the same
+                                        walk, and follows v's elements the same way, stored or
+                                        not.  The parser also refuses `v += …` written directly
                                         in the body to the vector it walks — a diagnostic against
                                         the walk that never ends, not a part of this rule.
-                                        A CURSOR over v (`v as iterator<T>`, I-Cursor) is the same
-                                        walk, running from where it is made: a move of v while the
-                                        cursor is LIVE — read later in this function or in one it
-                                        hands the cursor to — is refused the same way.  A cursor
-                                        stored in a field or an element, where its later steps
-                                        cannot be followed, walks from that store on a COPY of v
-                                        as v was then (B-Copy: storing a value copies it), so no
-                                        later write to v reaches it, appends included.
   (I-Snapshot) for x in c, c a hash, a spatial or a trie — the walk takes a snapshot of c's
                                         records at its FIRST step (for a cursor, its first
                                         `next`, not the `as`), and gives, in Col-Order order, each
@@ -193,12 +196,11 @@ the collection it started with, as it keeps a text or a range's bounds.  A write
 answered by the kind's own order — a vector's position, a sorted or index's key, a hash,
 spatial or trie's snapshot — and the route the write took makes no difference, a call or a
 linked sibling included.  The two consequences a reader trips on are stated, not left to be
-derived: a vector walk is a position, so a removal, an insert, a `clear` or a reorder would make
-it skip an element or give one twice, and the compiler refuses them while the walk can still
-step (only `x#remove` removes, and steps the walk back); it walks every append, so an append
-on every step never ends.  A `sorted` or an `index` needs no such refusal — it resumes by key
-(I-Resume) — and a `hash`, `spatial` or `trie` walks its snapshot, so a removal there only
-means the record is not given.  The loop variable is a view of the element and keeps its value
+derived: a vector walk follows the element it gave last, so a removal, an insert or a `clear`
+by any route skips nothing and gives nothing twice — the vector's twin of a `sorted` or
+`index` resuming by key (I-Resume) — and only a reorder, which no walk can follow, is refused;
+it walks every append, so an append on every step never ends.  A `hash`, `spatial` or `trie`
+walks its snapshot, so a removal there only means the record is not given.  The loop variable is a view of the element and keeps its value
 when that element is moved or removed under it, the same promise every view carries.
 
 ### `while` tests before every round
@@ -447,8 +449,8 @@ case past it (QUALITY-history.md B8i).
   disturbed (`(I-Item)`).
 - **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
   `#remove` (`(I-Remove)`).
-- **D-iter-24** (loft#2725) — a vector's elements move under its walk, which skips or repeats
-  elements (`(I-Position)`).
+- **D-iter-24** (loft#2725) — a vector walk does not follow its elements, so a move under it
+  skips or repeats elements (`(I-Position)`).
 
 ## Conformance
 
