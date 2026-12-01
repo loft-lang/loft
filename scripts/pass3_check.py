@@ -105,6 +105,9 @@ def check(loft, path, libs=(), mem_gb=4, limit=120):
 
 def main():
     args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
     loft = os.path.join(ROOT, "target", "debug", "loft")
     jobs = 4
     files = []

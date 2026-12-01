@@ -9335,15 +9335,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // loft#703 — a keyed local already owns a keyed store; wrapping it in a
         // `vector<T>` backing repointed `h` at `OpGetField(__vdb, …)`, so the elements
         // went in through the keyed container and came back out through the vector one.
-        let unbacked_here = vec == u16::MAX
+        if self.first_pass
+            || vec == u16::MAX
             || (self.vars.is_argument(vec) && !rebind)
             || self.keyed_local(vec)
-            || self.is_amp_vector_local(vec);
-        if self.first_pass && !unbacked_here {
-            // `@FR-O-Borrow-Final` — pass 2 backs this vector, pass 1 does not.
-            self.unbacked_vectors += 1;
-        }
-        if self.first_pass || unbacked_here {
+            || self.is_amp_vector_local(vec)
+        {
             Vec::new()
         } else {
             let mut ls = Vec::new();
