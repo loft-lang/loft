@@ -351,7 +351,11 @@ OpVecSetInt
 OpVectorIsNull
 OpVectorRef
 OpVectorRefNullable
+OpWalkBegin
+OpWalkEnd
 OpWalkLast
+OpWalkLink
+OpWalkStep
 __iface_20#2_#compare
 __iface_20#2_OpLt
 __iface_24#2_OpEq
@@ -365,8 +369,8 @@ __iface_34#2_#minus
 __iface_34#2_OpMin
 __iface_37#2_scale
 __iface_39#1_#to_text
-__iface_547#1_children
-__iface_806#1_#next
+__iface_551#1_children
+__iface_810#1_#next
 i_7integer_n_sum
 n___cursor_text
 n___ledger

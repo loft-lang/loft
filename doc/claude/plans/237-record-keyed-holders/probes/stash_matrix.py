@@ -77,6 +77,9 @@ def faults(text):
 
 def main():
     args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
     loft = "target/debug/loft"
     keep = None
     if "--loft" in args:

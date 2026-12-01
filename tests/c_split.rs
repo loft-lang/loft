@@ -230,9 +230,8 @@ fn a_body_with_conditionals_splits_and_answers_with_them_off_and_on() {
     .arg("-o")
     .arg(&exe)
     .arg("-lm");
-    if cfg!(target_os = "linux") {
-        cc.arg("-ldl");
-    }
+    // The loader and threads the runtime links, as the platform names them.
+    cc.args(loft::platform::c_thread_link_args());
     let built = cc.output().expect("cc runs");
     assert!(built.status.success(), "-DLOFT_VERIFY: {built:?}");
     let run = loft::platform::process::harness_command(&exe)
