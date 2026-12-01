@@ -426,7 +426,7 @@ each failing on 5e6c8404b0:
   generator, so it hands a cursor on with `yield from c`.  Refused: a keyed collection, a
   range (not a value outside `for`).  Probes `probes/c10-shared-cursor/l4/`; suite
   `iteration/I-Cursor/every-source-…` (2), failing on 5e6c8404b0.
-- Open: `#last` and cursors on a keyed collection (L6d).
+- `#last` on a keyed collection: built in L6d (below); the conversion `c as iterator<T>` of one is open.
 
 ## L3 — `peek(c)` and a cursor's `#last`: the design (2026-12-01)
 
@@ -548,6 +548,29 @@ computed when it began.
 
 Probes: `probes/c10-shared-cursor/l6d/` — `m_<kind>_<write>.loft`, a generator over the
 collection written between two `next`s; `g5.loft`, a generator lambda over a `sorted`.
+
+**Built (2026-12-01)** — `(I-Resume)`, `(I-Last)` amended; both backends, the self-hosted runner.
+- `OpStepKey` (`state, data, on, arg, keys, n_at, at…, n_end, end…`) replaces `OpStep` for an
+  index, a sorted and an ordered (a sorted over a linked type): the first step is `OpStep`'s and
+  marks the state GIVEN; later steps stand on their place while it holds the kept key, else seek
+  (`btree::step_by_key`, `sorted_find` / `ordered_find`; C `loft_bt_step_by_key`,
+  `loft_seq_search`).  The kept key lives in locals named by the walk's source place
+  (`x#at0@line:pos`), read off the loop variable after its null test; a range's end bound in
+  `…#end0@…`, evaluated once.
+- Every walk consumer resumes: `for`, a key range and a partial-key match (`resume_range`), a
+  comprehension, `map`, `filter`, `reduce`, a format string's `for`, the predicate scaffold.
+- A body and filter that cannot write a keyed collection — no call of a non-operator, no function
+  value, no `yield`, only operators `reads_or_computes` lists — keep the positional `OpStep`.
+  Measured why: resuming every walk cost a bare sorted walk +41% on the interpreter and 3.7x
+  natively (a text key copies per step).
+- `x#last` over a sorted or an index: `OpWalkLast`, the step's seek without moving the walk.
+- Suite: `iteration/I-Resume/` (2), `iteration/I-Last/a-walk-over-a-sorted-or-an-index-knows-its-last`,
+  each failing on 5e6c8404b0.  Found and fixed on the way: two loops of one name over keys of
+  different types shared one kept-key local (the C backend refused `store_image_sound`'s reader).
+- Open: the conversion `c as iterator<T>` of a keyed collection (refused with a hint; a
+  generator over it, `fn keys(db: Db) -> iterator<P> { for p in db.c { yield p; } }`, is that
+  cursor and resumes by key); an append written in the body to the walked sorted or index is
+  still refused at compile time, although the walk now defines it.
 
 ## What it touches
 

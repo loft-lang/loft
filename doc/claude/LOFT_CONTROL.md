@@ -91,7 +91,7 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#next`     | For **text** loops only: byte offset immediately **after** the current character.    |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
-| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range or a text.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop, a keyed collection and a cursor, which learn their end only by taking the next element. |
+| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted` or an `index` (a range of one included).  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop, a `hash`, `spatial` or `trie` and a cursor, which learn their end only by taking the next element. |
 | `v#remove`   | Remove the current element — in a filtered loop or a plain one (see below).          |
 
 **Collection type support matrix:**
@@ -145,14 +145,30 @@ direction being walked.
 for e in v { v += [4]; }  // ERROR: Cannot add elements to 'v' while it is being iterated
 ```
 
-This protects against infinite loops (vectors re-read their length each step) and data
-corruption (sorted/index insertions invalidate stored iterator positions).
+This protects a vector walk, which re-reads its length each step, against never ending.
 
 Exceptions:
 - `e#remove` is safe and allowed — it adjusts the iterator position after removal, so every
   element is still visited. A filter chooses WHICH elements to drop; it is not what makes
   removal legal, and `for e in v { e#remove; }` empties the vector visiting each element once.
 - Field accesses are not blocked: `db.items += x` is allowed even if `db.items` is iterated via a local variable.
+
+**A walk over a `sorted` or an `index` resumes by key.**  Its place is the key it gave last, so
+a write between two steps changes nothing it gives wrongly — whether the body makes it, a
+function the body calls makes it, or another holder of a cursor over the collection does:
+
+```
+for p in db.by_name {
+    if p.name == "b" { db.by_name["b"] = null; grow(db); }  // remove this record, add many
+}
+// gives every key once, in order: the ones `grow` added past "b" too
+```
+
+The next step gives the smallest key above the one given last (the largest below it, walking
+`rev`); a key inserted past the walk's place is given in its turn, one inserted behind it is not,
+a removed one is not.  A range `db.by_name["b".."m"]` ends at its bound by key.  A `hash`, a
+`spatial` and a `trie` walk a snapshot taken when the loop starts: a record removed before the
+walk reaches it is not visited, and one added is not seen.
 
 ### While loops
 

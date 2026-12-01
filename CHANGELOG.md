@@ -225,8 +225,8 @@ own.  ⚠ `"{x:j}"` is the data form and always the built-in JSON: it no longer 
 `operator to_text` (it wrote the display text, which no reader could take back).  Write `:j`
 where text is stored or sent to be read again.
 
-**`x#last` in a loop**: true on the last element of a vector, a slice, a literal, a range or a
-text — `for w in words { s += w; if !w#last { s += ", "; } }`.
+**`x#last` in a loop**: true on the last element of a vector, a slice, a literal, a range, a
+text, a `sorted` or an `index` — `for w in words { s += w; if !w#last { s += ", "; } }`.
 
 **Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
 Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
@@ -256,6 +256,15 @@ Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spati
 `map(xs, f)`, and fold into any accumulator type (`xs.reduce("", |acc, x| { … })`).
 
 ### Bug fixes
+
+**A loop over a `sorted` or an `index` gives every key once while the collection changes.**
+Removing the record the loop stands on (`c[p.k] = null`), removing a record before it, or calling
+a function that adds records gave wrong answers with no error: an `index` loop stopped early, a
+`sorted` loop skipped or repeated items and lost most of what a call added, and a range
+`c["b".."g"]` could run past its end.  A loop now continues from the key it gave last, so it
+gives each key once, in order, including keys added after its place, and a range stops at its
+bound.  The same holds for a comprehension, `map`, `filter`, `reduce` and a generator walking the
+collection while another part of the program changes it.
 
 **A type may be declared below a tuple that names it.**  `fn pair() -> (Pt, integer)` and
 `fn bump(t: &(Pt, integer))` were refused with *"move the declaration of `Pt` above"* when
