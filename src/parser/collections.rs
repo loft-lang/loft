@@ -897,12 +897,28 @@ impl Parser {
                     ls.push(Value::Int(0));
                     ls.push(Value::Int(0));
                     let iter_expr = self.cl("OpIterate", &ls);
+                    let keys_value = ls
+                        .iter()
+                        .rev()
+                        .find(|v| matches!(v, Value::Keys(_)))
+                        .cloned();
                     let mut ls = vec![Value::Var(state_var)];
                     self.fill_iter(&mut ls, code, is_type, false, true);
                     // Reset the reverse flag after both fill_iter calls so the second call
                     // also picks up the bit (fill_iter does not reset it itself).
                     self.reverse_iterator = false;
-                    let next_expr = self.cl("OpStep", &ls);
+                    let iter_base = iter_state_name
+                        .strip_suffix("#iter_state")
+                        .unwrap_or(&iter_state_name)
+                        .to_string();
+                    let mut setup =
+                        vec![v_set(state_var, iter_expr), v_set(iter_var, Value::Int(-1))];
+                    let next_expr = match keys_value {
+                        Some(keys) => {
+                            self.resume_by_key_step(ls, keys, is_type, &iter_base, &[], &mut setup)
+                        }
+                        None => self.cl("OpStep", &ls),
+                    };
                     let incr = self.op(
                         "Add",
                         Value::Var(iter_var),
@@ -917,10 +933,7 @@ impl Parser {
                     // Use Insert (not v_block+Void) so that state_var and iter_var are
                     // claimed at the outer For-block scope and their stack slots persist
                     // for the duration of the loop.  A Void block would free them on exit.
-                    *code = Value::Insert(vec![
-                        v_set(state_var, iter_expr),
-                        v_set(iter_var, Value::Int(-1)),
-                    ]);
+                    *code = Value::Insert(setup);
                     return iter_next;
                 }
                 _ => {
@@ -4161,7 +4174,12 @@ use #count instead"
             Box::new(Type::Null),
             crate::data::CursorKeeps::NONE,
         );
+        // `@FR-I-Resume` — this loop reads the key a resuming walk gives into the locals the
+        // walk keeps it in (`walk_keep`, applied by `parse_for` after the loop's null test).
+        self.walk_keep.clear();
+        let outer_by_key = std::mem::replace(&mut self.walk_by_key, true);
         let iter_next = self.iterator(&mut create_iter, in_type, &it, iter_var, pre_var);
+        self.walk_by_key = outer_by_key;
         Self::destructure_into_filter(&mut if_step, &mut destructure_setup);
         // Handed to the caller last, so a loop in the filter or the iterable cannot take it.
         self.loop_spelling = spelling;
@@ -4933,6 +4951,7 @@ use #count instead"
                     expr,
                     destructure_names.as_deref(),
                 );
+            let walk_keep = std::mem::take(&mut self.walk_keep);
             self.bind_loop_variable(&iterable_fact, for_var);
             // loft#1540 — a loop variable over a value-const value's elements is a view of it.
             self.mark_const_view(for_var, &orig_coll_expr, true);
@@ -5332,6 +5351,12 @@ use #count instead"
                     v_block(vec![Value::Break(0)], Type::Void, "break"),
                     Value::Null,
                 ));
+            }
+            // `@FR-I-Resume` — the key the walk gave, kept for its next step: read here, before
+            // the filter and the body, while the element is surely in the collection.
+            for (at, el, f_nr) in walk_keep {
+                let read = self.get_field(el, f_nr, Value::Var(for_var));
+                lp.push(v_set(at, read));
             }
             Self::push_filter_step(&mut lp, if_step);
             lp.push(block);
@@ -9436,4 +9461,65 @@ pub(crate) fn is_walkable_scalar(tp: &Type) -> bool {
 /// `LOFT_NO_LITERAL_WALK=1` keeps every `for x in [a, b, c]` a vector walk (BOTH backends).
 fn literal_walk_enabled() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LITERAL_WALK").is_none())
+}
+
+impl Parser {
+    /// `@FR-I-Resume` — the step of a walk over an index, a sorted or an ordered, which resumes by
+    /// KEY: `OpStepKey` with the key the walk gave last, kept in locals beside its state
+    /// (`{loop}#at0…`, one per key field, claimed with the state in `setup`), and the walk's end
+    /// bound `end` (its values, already in locals the caller set up; empty for none).  After a
+    /// step that gives an element, the kept key is that element's.  Any other walk (`on` 4, a
+    /// snapshot) keeps `OpStep`, as does a collection whose key fields cannot be read here.
+    /// `step` is `OpStep`'s operands (`state, data, on, arg`); `keys` the walk's key list.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resume_by_key_step(
+        &mut self,
+        step: Vec<Value>,
+        keys: Value,
+        coll: &Type,
+        base: &str,
+        end: &[Value],
+        setup: &mut Vec<Value>,
+    ) -> Value {
+        let on = match step.get(2) {
+            Some(Value::Int(on)) => *on,
+            _ => 0,
+        };
+        let (el, fields) = match coll.base() {
+            Type::Sorted(el, f, _) | Type::Index(el, f, _) => (*el, f.clone()),
+            _ => return self.cl("OpStep", &step),
+        };
+        if !self.walk_by_key || !matches!(on & 63, 1..=3) || fields.is_empty() {
+            return self.cl("OpStep", &step);
+        }
+        let mut keep = Vec::new();
+        for (name, _) in &fields {
+            let f_nr = self.data.attr(el, name);
+            if f_nr == usize::MAX {
+                return self.cl("OpStep", &step);
+            }
+            let tp = self.data.attr_type(el, f_nr).clone();
+            if self.tuple_elements(&tp).is_some() {
+                // A tuple key field carries several key parts; its walk keeps `OpStep`.
+                return self.cl("OpStep", &step);
+            }
+            keep.push((f_nr, tp));
+        }
+        let mut at_vars = Vec::new();
+        for (i, (f_nr, tp)) in keep.into_iter().enumerate() {
+            let v = self.create_var(&format!("{base}#at{i}"), &tp);
+            self.vars.defined(v);
+            let init = self.null_value(&tp);
+            setup.push(v_set(v, init));
+            at_vars.push((v, el, f_nr));
+        }
+        let mut ops = step;
+        ops.push(keys);
+        ops.push(Value::Int(at_vars.len() as i32));
+        ops.extend(at_vars.iter().map(|(v, _, _)| Value::Var(*v)));
+        ops.push(Value::Int(end.len() as i32));
+        ops.extend(end.iter().cloned());
+        self.walk_keep = at_vars;
+        self.cl("OpStepKey", &ops)
+    }
 }

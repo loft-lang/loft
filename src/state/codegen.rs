@@ -4803,6 +4803,15 @@ impl State {
                 was_stack = stack.position;
                 self.gather_key(stack, &parameters, 3, &mut tps);
             }
+            // `@FR-I-Resume` — the walk's collection stays below the kept key and the end bound,
+            // and is replaced by the element; both key lists trail as `OpIterate`'s bounds do.
+            "OpStepKey" => {
+                was_stack = stack.position;
+                if let Value::Int(n_at) = parameters[5] {
+                    self.gather_key(stack, &parameters, 5, &mut tps);
+                    self.gather_key(stack, &parameters, 6 + n_at, &mut tps);
+                }
+            }
             "OpIterate" => {
                 // @PLAN53 cluster 2 / S4 (2b+2c): OpIterate pushes the start+finish
                 // pair as ONE contiguous 8-byte i64 (see io.rs `iterate`) and
@@ -5029,6 +5038,12 @@ impl State {
                     && let Value::Int(from_count) = parameters[4]
                 {
                     (5 + from_count) as usize
+                } else if name == "OpStepKey"
+                    && a_nr == 6
+                    && let Value::Int(at_count) = parameters[5]
+                {
+                    // `end_key` follows the kept key's values, as OpIterate's `till_key` does.
+                    (6 + at_count) as usize
                 } else {
                     a_nr
                 };

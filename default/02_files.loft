@@ -1309,6 +1309,21 @@ fn OpCursorCount(gen: reference) -> integer;
 // the generator handle as `OpCoroutineNext` does (pushed ahead of the op).
 fn OpCursorPeek(value_size: const u16);
 #rust"s.cursor_peek(u32::from(@value_size));"
+// `@FR-I-Resume` — `OpStep` for a walk over an index (`on` 1), a sorted (2) or an ordered (3)
+// that resumes by KEY: the first step is `OpStep`'s; every later one steps from the walk's place
+// while that place still holds the key it gave last (`at_key` values, all the key's parts), and
+// else seeks the first key past it.  The walk ends at the end of the collection, or past its end
+// bound (`end_key` values: the `till` bound walking forward, the `from` bound walking `rev`).
+// The key values ride the stack above `data` as `OpIterate`'s bounds do.
+fn OpStepKey(
+  state_var: const u16,
+  data: reference,
+  on: const u8,
+  arg: const u16,
+  keys: const keys_definition,
+  at_key: const u8,
+  end_key: const u8
+) -> reference[data];
 
 // --- Path helpers ---
 

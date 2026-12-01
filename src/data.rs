@@ -2935,7 +2935,6 @@ impl Type {
             || (matches!(self, Type::Text(_)) && matches!(other, Type::Text(_)))
     }
 
-    #[must_use]
     /// `@FR-I-Break` — a cursor type written with `#break`: the parameter it types may end
     /// the loop walking it.
     #[must_use]
@@ -2952,6 +2951,7 @@ impl Type {
         }
     }
 
+    #[must_use]
     pub fn is_equal(&self, other: &Type) -> bool {
         // `Rewritten(T)` is a marker on a variable that has been rewritten
         // into append statements; semantically the type is still T.  Compare

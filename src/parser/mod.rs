@@ -1297,6 +1297,12 @@ pub struct Parser {
     cursor_param_edges: Vec<(u32, String, String, usize)>,
     /// `@FR-I-Last` — for each loop whose body is being parsed, innermost last: its element
     /// variable and what `x#last` reads (`Err` holds why the loop cannot answer it).
+    /// `@FR-I-Resume` — set while `parse_for` builds its iterator: a walk over an index, a
+    /// sorted or an ordered then resumes by key (`OpStepKey`), keeping the key it gave in the
+    /// locals `walk_keep` names (`(local, element type, field)`), which the loop assigns from its
+    /// variable after each step.  Unset, a keyed walk keeps `OpStep`.
+    pub(crate) walk_by_key: bool,
+    pub(crate) walk_keep: Vec<(u16, u32, usize)>,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2430,6 +2436,8 @@ impl Parser {
             whole_enum_range: false,
             break_checks: Vec::new(),
             cursor_param_edges: Vec::new(),
+            walk_by_key: false,
+            walk_keep: Vec::new(),
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
