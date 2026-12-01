@@ -1,0 +1,4 @@
+8761c8761
+< LOFT_HOT_INLINE double loft_i2f(loft_cx *cx, int64_t v) { return v == LOFT_NULL ? (double) NAN : (double) v; }
+---
+> LOFT_HOT_INLINE double loft_i2f(loft_cx *cx, int64_t v) { return (double) v; }

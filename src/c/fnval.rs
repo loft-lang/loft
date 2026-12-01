@@ -351,7 +351,7 @@ impl Cx<'_> {
     /// place twin: a text place goes to the IR's own store instance (`n_app@st1`,
     /// `parser/store_text.rs`), which reads and writes the field; any other place to the place
     /// twin of the function the arm calls.
-    fn arm_callee(&self, d: u32, mask: u64) -> Result<(u32, u64), String> {
+    fn arm_callee(&self, d: u32, mask: u64) -> Result<crate::twins::TwinKey, String> {
         let def = self.data.def(d);
         let text_bits = def
             .attributes()
@@ -374,10 +374,11 @@ impl Cx<'_> {
             }
         }
         let mask = mask & !text_bits;
-        if mask != 0 {
-            self.request_twin(callee, mask);
+        let key = crate::twins::TwinKey::from_places(callee, mask);
+        if !key.is_plain() {
+            self.request_twin(key.clone());
         }
-        Ok((callee, mask))
+        Ok(key)
     }
 
     /// The arm calling `d`: its visible parameters in order, the value's closure, a text
@@ -466,10 +467,10 @@ impl Cx<'_> {
                 ));
             }
         }
-        let (callee, mask) = self.arm_callee(d, mask)?;
+        let key = self.arm_callee(d, mask)?;
         let call = format!(
             "{}({})",
-            super::twin_name(self.data, callee, mask),
+            super::spell_twin(self.data, &key),
             super::cx_args(&args)
         );
         let _ = write!(out, "    case INT64_C({d}): {{");

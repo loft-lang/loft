@@ -36,7 +36,7 @@ The project's stages are taken in an order, each standing on ground the one befo
 owner's sequence): **the C backend is the one compiled target; the language stable before
 loft-in-loft** ([@PLN91](https://github.com/loft-lang/plans/issues/91)).  Each stage
 hands the next a settled thing rather than one to finish: the speed corpus @PLN157 and @PLN210
-built on the writers is harmonised into the front by [@PLN211](https://github.com/loft-lang/plans/issues/211)
+built on the writers is harmonised into the front by [@PLN211](plans/211-rule-phases/README.md) (finished)
 — every optimisation decided once, in the IR phase — so the C backend inherits it instead of
 re-implementing it, and the loft-written compiler ports it once instead of once per writer.  A
 plan that would carry unsettled work across a stage boundary — a rule built in one writer
@@ -49,7 +49,7 @@ implementation hides surface as disagreements.
 **One compiled backend: C.**  The C99 backend (`src/c/`, [C_BACKEND.md](C_BACKEND.md)) is the
 compiled target: every performance bar is measured on its lanes ([PERFORMANCE.md](PERFORMANCE.md)
 § the lanes), an optimisation is decided once, in the IR phase
-([@PLN211](https://github.com/loft-lang/plans/issues/211)), or in the C writer, and a library an
+([@PLN211](plans/211-rule-phases/README.md), finished), or in the C writer, and a library an
 interpreted program uses runs as its C unit, which each release ships
 ([@PLN206](https://github.com/loft-lang/plans/issues/206)).  A backend stays only while it answers
 every program as the others do (`@C170`); the rustc writer did not, and is gone with every rewrite
@@ -182,7 +182,6 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | Plan | status | What it is |
 |---|---|---|
 | [@PLN210](https://github.com/loft-lang/plans/issues/210) | active | The worst C ship routines to 2× their Rust twin — each hand-priced form kept as the target, then the mechanisms in yield order ([plan](plans/210-c-worst-to-2x/README.md)) |
-| [@PLN211](https://github.com/loft-lang/plans/issues/211) | next | Every rewrite rule at its proper phase — the applied-by register derived from the census and gated, then each rule that removes work moved from a writer into the IR phase so the interpreter stops doing it too ([plan](plans/211-rule-phases/README.md)) |
 | [@PLN185](https://github.com/loft-lang/plans/issues/185) | next | A slow routine is an ordinary bug — the measurement, the 3× bar and the classes before issue-driven performance work |
 | [@PLN158](https://github.com/loft-lang/plans/issues/158) | future | Release performance pass — every routine against an industry reference twin ([PERF_PORTAL.md](PERF_PORTAL.md)) |
 | [@PLN179](https://github.com/loft-lang/plans/issues/179) | future | Scripts in loft — the repo's Python/bash tooling ported, each port proven against its original |

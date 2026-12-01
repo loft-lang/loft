@@ -160,11 +160,29 @@ def forward_applies(commit, files, index_env):
     return r.returncode == 0
 
 
+WIP_SUBJECT = re.compile(r"(?i)(wip\b|fixup!|squash!)")
+
+
+def trailing_wip(commits):
+    """The checkpoints a source ends on: the run of `wip` / `fixup!` / `squash!` commits after
+    its last other commit.  Only these are left out of a join — a branch ending on a WIP is
+    taken without it, and nothing else.  A checkpoint with a commit after it is in the middle
+    of the branch: the commits after it were written on top of it and assume what it changed,
+    so leaving it out joins the dependants without what they depend on — a broken tree that
+    no conflict reports when they touch other files."""
+    tail = set()
+    for c in reversed(commits):
+        if not WIP_SUBJECT.match(git("log", "-1", "--format=%s", c).strip()):
+            break
+        tail.add(c)
+    return tail
+
+
 def uncarried(commits, registry, index_env):
     """The commits below a squash point that the squash did NOT carry.
 
     A squash carries the branch's tree only when it squashed that branch; a JOIN's squash
-    carries the commits the join picked: a join leaves a source's `wip` checkpoints out, and
+    carries the commits the join picked: a join leaves the `wip` checkpoints a source ends on out, and
     an older join left the whole run after one out too.  So a commit here whose diff
     still applies FORWARD, and not in reverse, is not in this tree; and one that applies
     neither way but changes a file such a commit changes builds on it.  Both go back to the
@@ -304,6 +322,10 @@ def cmd_survey(args):
     if not specs:
         print("join: no branch has commits this tree lacks — nothing to join")
         return 0
+    # `--take-wip NAME` (or `NAME=<sha>`, as the LEFT OUT line prints a source): that source's
+    # trailing checkpoints are taken too; a name no source carries is an error, not a no-op.
+    take_wip = {t.split("=", 1)[0].removeprefix("origin/") for t in args.take_wip}
+    seen_names = set()
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
         subprocess.run(["git", "read-tree", "HEAD"], cwd=ROOT, env=env, check=True)
@@ -346,16 +368,15 @@ def cmd_survey(args):
                                      "class": "SQUASHED" if s in carried else
                                      "SUBJECT" if s in ours else "CARRIED"})
                 commits = [c for c, _ in below if c in left] + commits[point + 1:]
+            tail = trailing_wip(commits)
+            seen_names.add(name)
             for c in commits:
                 r = classify(c, registry, env, scheduled, pending)
                 code = r.pop("code", [])
-                # A checkpoint its author has not verified is left out, and the source is taken
-                # WITHOUT it: the commits after it are classified as any other (owner,
-                # 2026-11-27: "a branch ending on a wip will be taken, just without the wip
-                # commits").  One that builds on the checkpoint stops `apply` at its conflict,
-                # in plain view, where it is resolved or dropped.
-                if r["class"] in ("NEW", "PARTIAL") and not args.take_wip and re.match(
-                        r"(?i)(wip\b|fixup!|squash!)", r["subject"]):
+                # Only the checkpoints a source ENDS on are left out (`trailing_wip`): a WIP
+                # commit with a commit after it is taken like any other, since what follows was
+                # written on top of it.
+                if r["class"] in ("NEW", "PARTIAL") and name not in take_wip and c in tail:
                     r["class"] = "WIP"
                     rows.append(r)
                     continue
@@ -370,8 +391,36 @@ def cmd_survey(args):
             mark_reverted(rows)
             plan["sources"].append({"name": name, "sha": sha, "on_base": on_base,
                                     "commits": rows})
+    if take_wip - seen_names:
+        sys.exit(f"join: --take-wip names no source of this join: "
+                 f"{', '.join(sorted(take_wip - seen_names))} (sources: "
+                 f"{', '.join(sorted(seen_names))})")
     save_plan(plan)
     print_plan(plan, verbose=args.verbose)
+    return 0
+
+
+def cmd_skipped(args):
+    """`join.py skipped` — the full message and the files of each commit the last survey
+    leaves out, so the call to take one (`survey --take-wip`) or leave it is made on what the
+    commit says, not its subject line.  By default the commits left off this tree (WIP,
+    UNDONE-PAIR); `--all` adds the ones skipped because their change is here already."""
+    plan = load_plan()
+    kinds = None if args.all else ("WIP", "UNDONE-PAIR")
+    shown = 0
+    for s in plan["sources"]:
+        for r in s["commits"]:
+            if r["class"] in ("NEW", "PARTIAL") or (kinds and r["class"] not in kinds):
+                continue
+            shown += 1
+            print(f"==== {s['name']}  {r['class']}  {r['sha'][:12]}")
+            print(git("show", "--no-patch", "--format=%an  %ad%n%n%B", "--date=short",
+                      r["sha"]).rstrip())
+            print(git("show", "--format=", "--stat=100", "--stat-count=8", r["sha"]).rstrip()
+                  + "\n")
+    if not shown:
+        print("join: the plan leaves no commit out" + ("" if args.all else
+              " (`--all` lists the ones skipped because they are here already)"))
     return 0
 
 
@@ -403,6 +452,8 @@ def print_plan(plan, verbose=False):
                 extra = "  [this branch has a commit of that subject — check it is the same change]"
             elif r.get("follows"):
                 extra = f"  [here on this tree, but {r['follows'][:9]} rewrites its file first]"
+            elif r["class"] == "WIP":
+                extra = "  [the branch ends on it]"
             print(f"  {marks[r['class']]:4} {r['class']:7} {r['sha'][:9]} {r['subject'][:92]}"
                   f"{extra}{done}")
     todo = sum(1 for s in plan["sources"] for r in s["commits"]
@@ -410,7 +461,26 @@ def print_plan(plan, verbose=False):
 
     print(f"\n{todo} commit(s) to pick; `scripts/join.py apply` picks them "
           f"(plan: {plan_path().relative_to(ROOT) if plan_path().is_relative_to(ROOT) else plan_path()})")
+    report_left_out(plan)
     survey_hook()
+
+
+def report_left_out(plan):
+    """Name the checkpoints the join leaves out — the `wip` commits a source ends on
+    (`trailing_wip`) — and the command that takes them, so leaving them out is a decision
+    someone sees and can reverse, never a silent drop.  Nothing is printed when there are
+    none."""
+    left = [(s["name"], r) for s in plan["sources"] for r in s["commits"]
+            if r["class"] == "WIP"]
+    if not left:
+        return
+    print(f"\nLEFT OUT  {len(left)} WIP checkpoint(s) a source ends on:")
+    for name, r in left:
+        print(f"  {name}  {r['sha'][:9]} {r['subject'][:88]}")
+    sources = " ".join(f"{s['name']}={s['sha'][:12]}" for s in plan["sources"])
+    names = " ".join(f"--take-wip {n}" for n in dict.fromkeys(n for n, _ in left))
+    print("  their messages: scripts/join.py skipped")
+    print(f"  to take them too: scripts/join.py survey {names} {sources}")
 
 
 def survey_hook():
@@ -953,6 +1023,7 @@ def cmd_run(args):
         print(f"\n#### {step.__name__[4:]}")
         if step(args) != 0:
             return 1
+    report_left_out(load_plan())
     print("\njoined, re-derived and verified — `scripts/ci-run.sh start` runs the gate")
     return 0
 
@@ -968,10 +1039,16 @@ def main():
         p.add_argument("--base", default="origin/main")
         p.add_argument("--days", type=int, default=2)
         p.add_argument("--verbose", action="store_true", help="list skipped commits too")
-        p.add_argument("--take-wip", action="store_true",
-                       help="take a source's `wip` checkpoints too (the owner's call, per join)")
+        p.add_argument("--take-wip", action="append", default=[], metavar="SOURCE",
+                       help="take the `wip` checkpoints SOURCE ends on too (its name, or "
+                            "name=<sha>; repeat for more sources; the owner's call, per join)")
 
     common(sub.add_parser("survey"))
+    p = sub.add_parser("skipped", help="the full message and files of each commit the plan "
+                                       "leaves out")
+    p.add_argument("--all", action="store_true",
+                   help="every skipped commit, not only the ones left off this tree "
+                        "(WIP, UNDONE-PAIR)")
     p = sub.add_parser("apply")
     p.add_argument("--no-check", action="store_true", help="skip cargo check between sources")
     p.add_argument("--skip", help="mark this commit (sha prefix) as deliberately not picked")
@@ -1005,7 +1082,7 @@ def main():
     args = ap.parse_args()
     fn = {"survey": cmd_survey, "apply": cmd_apply, "rederive": cmd_rederive,
           "verify": cmd_verify, "guards": cmd_guards, "quality-rows": cmd_quality_rows,
-          "run": cmd_run}[args.cmd]
+          "run": cmd_run, "skipped": cmd_skipped}[args.cmd]
     sys.exit(fn(args))
 
 

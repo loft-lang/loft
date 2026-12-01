@@ -1,0 +1,5 @@
+6236,6237c6236
+<     uint32_t held = h.room / size;
+<     return (loft_int) (h.len < held ? h.len : held);
+---
+>     (void) size; return (loft_int) h.len;

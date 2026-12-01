@@ -393,6 +393,8 @@ impl Run<'_> {
                 None => part,
             };
             st.stores.insert(old, merged);
+            super::pairs::forget_store(st, k);
+            super::pairs::forget_store(st, old);
             self.reminted.insert(old);
             let by = format!("the re-mint OpDatabase({})", self.var_name(x));
             let line = self.line;
@@ -628,8 +630,19 @@ impl Run<'_> {
                     {
                         sn.insert(FREED_NAME);
                     }
+                    // A record local reset to null names no record: a store said to be live
+                    // only where it names one says nothing any more, as at a bind.
+                    // `LOFT_RECORDS_NO_RESET_FORGETS_SOME=1` keeps it.
+                    if info.live_some.contains(&x)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_RECORDS_NO_RESET_FORGETS_SOME").is_some()
+                        )
+                    {
+                        info.live_some.clear();
+                    }
                 }
                 st.vars.remove(&x);
+                super::pairs::forget_var(&mut st, x);
             }
             // Reset where the guard let the free run: `x` names only what the witness may name
             // (the guard declined there), or null.
@@ -659,6 +672,7 @@ impl Run<'_> {
                 } else {
                     st.vars.insert(x, kept);
                 }
+                super::pairs::forget_var(&mut st, x);
             }
             return Some((st, Val::null()));
         }
@@ -1168,6 +1182,7 @@ impl Run<'_> {
             if let Some(merged) = merged {
                 for k in Self::stores_of(&Self::pts(&s, dst)) {
                     s.slots.insert(k, merged.clone());
+                    super::pairs::forget_store(&mut s, k);
                 }
             }
         }
@@ -1196,6 +1211,7 @@ impl Run<'_> {
         {
             let recs = Self::stores_of(&Self::pts(&s, w));
             let strong = recs.len() == 1;
+            self.pairs_slot_written(&mut s, w, Some(off), None, true);
             for k in recs {
                 if let Some(v) = s.slots.get_mut(&k).and_then(|m| m.get_mut(&off)) {
                     if strong {

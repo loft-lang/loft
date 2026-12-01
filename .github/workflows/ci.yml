@@ -708,13 +708,15 @@ jobs:
           python3 scripts/rule_tags.py phases --check
           python3 scripts/rewrite_census.py
 
-      # no-default-features check only needs to run on one OS — ubuntu
-      # covers it at a fraction of the Windows job's time.  `cargo check`,
-      # not `cargo build`: it validates the no-default-features compile
-      # without rebuilding the default-feature artefacts the tests run.
-      - name: Check (no default features)
+      # no-default-features clippy only needs to run on one OS — ubuntu
+      # covers it at a fraction of the Windows job's time.  Clippy, not
+      # `cargo build`: it validates the no-default-features compile without
+      # rebuilding the default-feature artefacts the tests run, and it is the
+      # same leg `make ship` runs, so an item only a feature reaches is gated
+      # here rather than left dead in the build without it.
+      - name: Clippy (no default features)
         if: runner.os == 'Linux'
-        run: cargo check --no-default-features
+        run: cargo clippy --no-default-features --all-targets -- -D warnings
 
       # `--html` compiles through the C and clang, but the html tests still skip
       # when `rustup target list --installed` lacks wasm32-unknown-unknown

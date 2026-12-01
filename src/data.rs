@@ -5917,7 +5917,7 @@ impl Definition {
     /// copies, so a candidate walk over function values must pass it by.
     #[must_use]
     pub fn is_store_text_instance(&self) -> bool {
-        self.name.starts_with("n_") && self.name.contains('@')
+        self.name.starts_with("n_") && self.name.contains("@st")
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
@@ -6328,11 +6328,10 @@ pub struct Data {
     /// `Type::Unknown` — sweeping by shape rewrote `vector<T>` and broke the stdlib.
     /// Drained by [`Data::resolve_adopted_stubs`] at the end of pass 1.
     adopted_stubs: Vec<u32>,
-    /// Each compiler-made VARIANT ([`Self::add_variant_fn`]) to the function it copies.  A
-    /// variant runs that function's code, so whatever was decided about the original at parse
-    /// time holds for it too; the sandbox designation is the case that needs this (loft#2158).
-    /// Not part of the program image: a sandboxed program is always parsed fresh.
-    pub variant_origin: HashMap<u32, u32>,
+    /// `@FR-Fact-Twin` — IR-materialised twins (`add_variant_fn`, `_tuple`, `_in`, `@st`) and
+    /// their origin definitions.  A twin runs its origin's code, so parse-time designations
+    /// (sandbox profiles, loft#2158) carry over through [`crate::twins::Twins::origin_of`].
+    pub twins: crate::twins::Twins,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -7145,7 +7144,7 @@ impl Data {
             ambiguous: HashMap::new(),
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
-            variant_origin: HashMap::new(),
+            twins: crate::twins::Twins::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             user_operator_conversions: false,
@@ -7318,7 +7317,7 @@ impl Data {
                     .collect()
             };
             self.definitions.truncate(keep as usize);
-            self.variant_origin.retain(|v, _| *v < keep);
+            self.twins.truncate_defs(keep);
             // `Disp-Key` (@PLN162): an overload that joined a set and is now dropped must
             // leave the set too, or the name's dispatcher carries a routine number nothing
             // defines — a stale member every later selection would rank.
@@ -7884,6 +7883,21 @@ impl Data {
     /// # Panics
     /// When a definition named `name` already exists in `of`'s source.
     pub fn add_variant_fn(&mut self, of: u32, name: &str, why: &'static str) -> u32 {
+        self.add_ir_twin(of, crate::twins::Assumption::Variant(why), name, why)
+    }
+
+    /// `@FR-Fact-Twin` — clone function `of` under `name` in `of`'s source and register it in
+    /// [`Self::twins`] under `assumption`.
+    ///
+    /// # Panics
+    /// When a definition named `name` already exists in `of`'s source.
+    pub fn add_ir_twin(
+        &mut self,
+        of: u32,
+        assumption: crate::twins::Assumption,
+        name: &str,
+        why: &'static str,
+    ) -> u32 {
         let rec = self.definitions();
         let mut def = self.definitions[of as usize].clone();
         assert!(
@@ -7901,8 +7915,8 @@ impl Data {
         def.pub_visible = false;
         def.synthetic = Some(why);
         self.definitions.push(def);
-        let origin = self.variant_origin.get(&of).copied().unwrap_or(of);
-        self.variant_origin.insert(rec, origin);
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
         rec
     }
 

@@ -232,6 +232,13 @@ graphics/native/src/window.rs
 graphics/native/tests/gold.rs
 graphics/src/glb.loft
 graphics/src/graphics.loft
+# --- C176 (@PLN236 C9) an operator is reached only through its form --------------
+# `compare(a, b)` on an `operator` definition is refused; these fixtures write `a <=> b`,
+# as time 0.4.3 and game_protocol 0.1.9 do.  Drop these lines and re-pin to those tags.
+game_protocol/examples/hello_server.loft
+game_protocol/examples/tictactoe_server.loft
+time/tests/02-datetime.loft
+time/tests/03-worked-examples.loft
 # --- C140 (@PLN187) fields are private by default --------------------------------
 # A field read from outside its package must be declared `pub`; the pinned tags predate
 # the rule, so these fixtures carry the `pub` the census named (2a3d46596).  Drop these

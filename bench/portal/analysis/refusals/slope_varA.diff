@@ -1,0 +1,100 @@
+39846a39847
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+39919c39920
+<     v18__walk_len_18 = loft_vec_len(cx, v10__vector_1);
+---
+>     h_w = loft_vh_of(cx, v10__vector_1); v18__walk_len_18 = (loft_int) h_w.len;
+39927,39928c39928,39929
+<         v12_sh_c = loft_vec_get(cx, v10__vector_1, 32, v19__walk_at_19);
+<         t10 = loft_get_int(cx, v12_sh_c, 0);
+---
+>         v12_sh_c = loft_vh_at_ref(cx, h_w, 32, v19__walk_at_19); pa_w = loft_vh_at_addr(cx, h_w, 32, v19__walk_at_19);
+>         t10 = loft_pa_i64(cx, pa_w, 0);
+39930c39931
+<             t11 = loft_get_int(cx, v12_sh_c, 8);
+---
+>             t11 = loft_pa_i64(cx, pa_w, 8);
+39936c39937
+<             t12 = loft_get_int(cx, v12_sh_c, 16);
+---
+>             t12 = loft_pa_i64(cx, pa_w, 16);
+39970a39972
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+40064c40066
+<     v26__walk_len_26 = loft_vec_len(cx, v10__vector_1);
+---
+>     h_w = loft_vh_of(cx, v10__vector_1); v26__walk_len_26 = (loft_int) h_w.len;
+40072,40073c40074,40075
+<         v12_gh_c = loft_vec_get(cx, v10__vector_1, 32, v27__walk_at_27);
+<         t11 = loft_get_int(cx, v12_gh_c, 0);
+---
+>         v12_gh_c = loft_vh_at_ref(cx, h_w, 32, v27__walk_at_27); pa_w = loft_vh_at_addr(cx, h_w, 32, v27__walk_at_27);
+>         t11 = loft_pa_i64(cx, pa_w, 0);
+40075c40077
+<             t12 = loft_get_int(cx, v12_gh_c, 8);
+---
+>             t12 = loft_pa_i64(cx, pa_w, 8);
+40081c40083
+<             t13 = loft_get_int(cx, v12_gh_c, 16);
+---
+>             t13 = loft_pa_i64(cx, pa_w, 16);
+47343a47346
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+47437c47440
+<     v26__walk_len_26 = loft_vec_len(cx, v10__vector_1);
+---
+>     h_w = loft_vh_of(cx, v10__vector_1); v26__walk_len_26 = (loft_int) h_w.len;
+47445,47446c47448,47449
+<         v12_gh_c = loft_vec_get(cx, v10__vector_1, 32, v27__walk_at_27);
+<         t11 = loft_get_int(cx, v12_gh_c, 0);
+---
+>         v12_gh_c = loft_vh_at_ref(cx, h_w, 32, v27__walk_at_27); pa_w = loft_vh_at_addr(cx, h_w, 32, v27__walk_at_27);
+>         t11 = loft_pa_i64(cx, pa_w, 0);
+47448c47451
+<             t12 = loft_get_int(cx, v12_gh_c, 8);
+---
+>             t12 = loft_pa_i64(cx, pa_w, 8);
+47454c47457
+<             t13 = loft_get_int(cx, v12_gh_c, 16);
+---
+>             t13 = loft_pa_i64(cx, pa_w, 16);
+47566a47570
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+47639c47643
+<     v18__walk_len_18 = loft_vec_len(cx, v10__vector_1);
+---
+>     h_w = loft_vh_of(cx, v10__vector_1); v18__walk_len_18 = (loft_int) h_w.len;
+47647,47648c47651,47652
+<         v12_sh_c = loft_vec_get(cx, v10__vector_1, 32, v19__walk_at_19);
+<         t10 = loft_get_int(cx, v12_sh_c, 0);
+---
+>         v12_sh_c = loft_vh_at_ref(cx, h_w, 32, v19__walk_at_19); pa_w = loft_vh_at_addr(cx, h_w, 32, v19__walk_at_19);
+>         t10 = loft_pa_i64(cx, pa_w, 0);
+47650c47654
+<             t11 = loft_get_int(cx, v12_sh_c, 8);
+---
+>             t11 = loft_pa_i64(cx, pa_w, 8);
+47656c47660
+<             t12 = loft_get_int(cx, v12_sh_c, 16);
+---
+>             t12 = loft_pa_i64(cx, pa_w, 16);
+47733a47738
+>     loft_vh h_w; uint8_t *pa_w = 0; uint8_t *pa_e = 0; int lk_e = 0;
+47827c47832
+<     v26__walk_len_26 = loft_vec_len(cx, v10__vector_1);
+---
+>     h_w = loft_vh_of(cx, v10__vector_1); v26__walk_len_26 = (loft_int) h_w.len;
+47835,47836c47840,47841
+<         v12_gh_c = loft_vec_get(cx, v10__vector_1, 32, v27__walk_at_27);
+<         t11 = loft_get_int(cx, v12_gh_c, 0);
+---
+>         v12_gh_c = loft_vh_at_ref(cx, h_w, 32, v27__walk_at_27); pa_w = loft_vh_at_addr(cx, h_w, 32, v27__walk_at_27);
+>         t11 = loft_pa_i64(cx, pa_w, 0);
+47838c47843
+<             t12 = loft_get_int(cx, v12_gh_c, 8);
+---
+>             t12 = loft_pa_i64(cx, pa_w, 8);
+47844c47849
+<             t13 = loft_get_int(cx, v12_gh_c, 16);
+---
+>             t13 = loft_pa_i64(cx, pa_w, 16);

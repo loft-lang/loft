@@ -45,6 +45,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import elab_gate  # noqa: E402  the front layer takes gate E's library directories
 
 
+def pinned_suite(root):
+    """The language suite at the commit `tests/loft-suite.pin` names (`scripts/suite_pin.py`):
+    a sibling `../loft-suite` on another commit lists cells the pin lacks or misses the ones it
+    has.  An explicit LOFT_SUITE_DIR, as CI sets, is kept."""
+    sys.path.insert(0, os.path.join(root, "scripts"))
+    import suite_pin
+    return suite_pin.ensure(quiet=True)
+
+
 def proc(cmd, env, timeout, cwd=None):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout, cwd=cwd)
@@ -197,7 +206,7 @@ def main():
     layer = ("front" if o.front else "written" if o.written else "image") + ("-functions" if o.functions else "")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     loft = o.loft or os.path.join(root, "target", "release", "loft")
-    suite = os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(root), "loft-suite"))
+    suite = pinned_suite(root)
     if o.check or o.write_baseline:
         pin = baseline.require_pin(root, suite, o.check)
     env = {**os.environ, "LOFT_NO_WARNINGS": "1"}

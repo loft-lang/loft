@@ -405,6 +405,10 @@ impl Parser {
                 .is_some_and(|(p, want_recv)| !self.data.param_fits(want_recv, &p.typedef))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one failure line per requirement of the interface, collected in order"
+    )]
     pub(crate) fn satisfaction_failures(&self, iface_nr: u32, concrete_nr: u32) -> Vec<String> {
         let concrete_name = self.data.def(concrete_nr).name().to_string();
         let concrete_type = self.data.def(concrete_nr).returned().clone();

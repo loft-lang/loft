@@ -1935,6 +1935,8 @@ or build a local and use that."
             self.data.set_returned(d_nr, result);
             self.data.definitions[d_nr as usize].returned_ref = ret_ref;
             self.data.definitions[d_nr as usize].returned_const = ret_const;
+        } else {
+            self.begin_final_body(d_nr);
         }
 
         self.vars
@@ -2009,7 +2011,7 @@ or build a local and use that."
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
         }
-        self.state_trace_fn_end(d_nr);
+        self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
             .variables
             .append(&mut self.vars);
@@ -2482,7 +2484,7 @@ or build a local and use that."
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
         }
-        self.state_trace_fn_end(d_nr);
+        self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
             .variables
             .append(&mut self.vars);

@@ -30,12 +30,7 @@ impl Parser {
     /// apply the totality / capability rules only to sandboxed defs.
     #[must_use]
     pub fn def_sandbox_profile(&self, def_nr: u32) -> Option<&str> {
-        let def_nr = self
-            .data
-            .variant_origin
-            .get(&def_nr)
-            .copied()
-            .unwrap_or(def_nr);
+        let def_nr = self.data.twins.origin_of(def_nr);
         self.def_sandbox.get(&def_nr).map(String::as_str)
     }
 
@@ -48,9 +43,9 @@ impl Parser {
     fn designations(&self) -> std::borrow::Cow<'_, HashMap<u32, String>> {
         let adopted: Vec<(u32, String)> = self
             .data
-            .variant_origin
-            .iter()
-            .filter_map(|(v, o)| self.def_sandbox.get(o).map(|p| (*v, p.clone())))
+            .twins
+            .ir_origins()
+            .filter_map(|(v, o)| self.def_sandbox.get(&o).map(|p| (v, p.clone())))
             .collect();
         if adopted.is_empty() {
             return std::borrow::Cow::Borrowed(&self.def_sandbox);

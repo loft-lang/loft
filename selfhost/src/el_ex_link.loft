@@ -461,8 +461,15 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         }
       },
       _ => {
-        el::refuse(e, "a nullable keyed local handed to a `&` parameter");
-        return null;
+        if len(el_types::deps(vt)) == 0 {
+          nkt = el_schema::keyed_type(e, el_types::base(vt));
+          if nkt >= 0 {
+            nmint = el_ir::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: nkt }]);
+            nmark = el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+            nkguard = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdInsert { items: [nmint, nmark] }, ir::NdNull);
+            return ir::NdInsert { items: [nkguard, el_ir::cl(e, "OpCreateStack", [arg])] };
+          }
+        }
       }
     }
   }

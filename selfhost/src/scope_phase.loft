@@ -28,6 +28,7 @@ use scope_closure_keep;
 use scope_view_walk;
 use scope_const_fn;
 use opt_names;
+use ir_pass_tree;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -104,6 +105,9 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     place_operand: false,
     fnref_bound: [],
     fnref_depth: 0,
+    keep_build_target: -1,
+    pending_fkeep: -1,
+    view_rebind: [],
     rbuf_buf: -1,
     rbuf_flag: -1,
     entry_buf: -1,
@@ -262,6 +266,32 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       function.variables[v].skip_free = true;
     }
   }
+  // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each views.
+  for v in view_rebind_locals(s, b, orig_code, function) {
+    w = scope_fn::add_temp_var(function, "__vrb_{scope_fn::name(function, v)}", scope_fn::without_deps(scope_fn::tp(function, v)));
+    function.variables[w].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, w), [w])];
+    scope_scan::set_scope_of(s, w, 0);
+    s.var_order += [w];
+    scope_scan::put(s.view_rebind, v, w);
+  }
+  // loft#2702 — plain heap parameters handed to a `&` callee that rebinds them to an owned store.
+  late_prb_p: vector<integer> = [];
+  late_prb_w: vector<integer> = [];
+  if (env_variable("LOFT_NO_AMP_PARAM_WITNESS") ?? "0") == "0" {
+    for p in scope_buffers::amp_rebind_params(b, s.ops.create_stack, orig_code, function, d_nr) {
+      w = scope_fn::add_temp_var(function, "__prb_{scope_fn::name(function, p)}", scope_fn::without_deps(scope_fn::tp(function, p)));
+      function.variables[w].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, w), [w])];
+      function.variables[w].skip_free = true;
+      if !scope_fn::has(function.inline_refs, w) {
+        function.inline_refs += [w];
+      }
+      function.variables[p].rebind_orig = w;
+      scope_scan::set_scope_of(s, w, 0);
+      s.var_order += [w];
+      late_prb_p += [p];
+      late_prb_w += [w];
+    }
+  }
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
@@ -354,6 +384,28 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // loft#1515 — and every hand-off flag: before the branch runs no copy has taken the source's
   // release.
   head = prepend_ops([for fl in scope_handoff::handoff_flags(s) { scope_fn::v_set(fl, ir::NdBoolean { b: false }) }], head);
+  if len(late_prb_w) > 0 {
+    prb_ops: vector<ir::Node> = [];
+    for k in 0..len(late_prb_w) {
+      p = late_prb_p[k]!;
+      w = late_prb_w[k]!;
+      prb_ops += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      prb_ops += [ir::NdCall { def_nr: s.ops.put_ref, args: [ir::NdVar { n: w }, ir::NdVar { n: p }] }];
+    }
+    head = prepend_ops(prb_ops, head);
+  }
+  if len(s.view_rebind) > 0 {
+    put_ref = scope_fn::def_nr(b, "OpPutRef");
+    vrb_ws: vector<integer> = [];
+    for w in s.view_rebind {
+      v = w#index;
+      if w >= 0 {
+        code = snapshot_after_bind(code, v, w, put_ref).node;
+        vrb_ws += [w];
+      }
+    }
+    head = prepend_ops([for w in vrb_ws { scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }], head);
+  }
   head = prepend_ops([for c in slot_cells { scope_fn::v_set(c, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }], head);
   // An owner witness starts at the null SENTINEL: before the local's first owning assignment
   // there is no store of its own to release (@FR-H-FreeNull).
@@ -526,33 +578,10 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
   if has_block(code, "text_mirror") {
     scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a text payload view");
   }
-  // `closure_keep_set` — the closure records this frame builds.
-  // A GATED keep set decides the frame's closure releases per run (`closure_keep_live`,
-  // `_detach`, `_pass_end`, …), which are not transcribed.
-  if s.closure_keep.gated {
-    scope_scan::refuse(s, "closure_keep::closure_keep_set: a frame whose closure releases are decided per run (gated)");
-  }
-  // `captured_record_stand_down` (get_free_vars) — a closure record that captures a fn-ref
-  // holding another of this frame's records: not transcribed.
-  if captures_record_fnref(b, code, f) {
-    scope_scan::refuse(s, "get_free_vars::captured_record_stand_down: a closure record capturing a fn-ref over another record");
-  }
   // `mixed_handle_views` — a handle local given a member's handle and one of its own: its
   // per-path flag (`mint_handoff_flag`) and the tagged leaves are not transcribed.
   if len(scope_handles::mixed_handle_views(b, code, f)) > 0 {
     scope_scan::refuse(s, "handles::mixed_handle_views: a handle view of a member and of its own (handle_views)");
-  }
-  // `(H-Copy-Lease)` — `lease_calls` runs a type's `OpCopy` on every copy of it: a record local
-  // of a type with a copy hook.
-  for v in f.variables {
-    rec = own::heap_def_nr(v.type_def[0] ?? ir::TyVoid);
-    if !v.argument && scope_fn::has(s.assigned, v#index) && rec != null && has_copy_hook(b, rec!) {
-      scope_scan::refuse(s, "use_analysis::lease_calls: a record type with a copy hook");
-    }
-  }
-  // `view_rebind_locals` (loft#2145) — a view local handed to a `&` heap parameter.
-  if amp_view_local(s, b, code, f) {
-    scope_scan::refuse(s, "phase::view_rebind_locals: a record view handed to a `&` parameter");
   }
   // `collect_views_to_materialise` — a keyed view (`keyed_payload_view` reads parser-only flags)
   // and a group-write view (`group_write_views` is not in the image) refuse where materialised.
@@ -704,52 +733,116 @@ fn captures_record_fnref(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean
   false
 }
 
-// A `t_<n><Type>_OpCopy` hook (or its cascade) for record type `d`.
-fn has_copy_hook(b: ir::Bundle, d: integer) -> boolean {
-  nm = b.data.definitions[d]!.name;
-  pre = "t_{nm.size()}{nm}_OpCopy";
-  for x in b.data.definitions {
-    if x.name == pre || x.name == "{pre}All" {
-      return true;
-    }
-  }
-  false
+struct SnapStep {
+  node: ir::Node,
+  done: boolean
 }
 
-// A record local with a dep on another variable handed as `OpCreateStack(Var(x))` to a call:
-// the superset of `view_rebind_locals`' candidates (`amp_rebound_locals` then asks whether the
-// callee reassigns the parameter).
-fn amp_view_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
-  match scope_fn::unspan(n) {
-    NdCall { args } => {
-      for a in args {
-        match scope_fn::unspan(a) {
-          NdCall { def_nr: cs, args: ca } => if cs == s.ops.create_stack && len(ca) == 1 {
-            match scope_fn::unspan(ca[0]!) {
-              NdVar { n: x } => {
-                if scope_fn::is_record(scope_fn::tp(f, x)) && !scope_fn::is_argument(f, x) {
-                  for d in scope_fn::deps(f, x) {
-                    if d != x {
-                      return true;
-                    }
-                  }
-                }
-              },
-              _ => {}
-            }
-          },
+// port: phase.rs fn view_rebind_locals
+fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+  rebound = scope_buffers::amp_rebound_locals(b, s.ops.create_stack, [code]);
+  if len(rebound) == 0 {
+    return [];
+  }
+  out: vector<integer> = [];
+  for v in rebound {
+    has_other_dep = false;
+    for d in scope_fn::deps(f, v) {
+      if d != v {
+        has_other_dep = true;
+      }
+    }
+    if !scope_fn::is_argument(f, v)
+      && !scope_fn::is_compiler_generated(f, v)
+      && scope_scan::get(s.owner_witness, v) < 0
+      && scope_fn::is_record(scope_fn::tp(f, v))
+      && has_other_dep
+      && count_sets_of(code, v) == 1
+      && bound_by_statement(code, v) {
+      out += [v];
+    }
+  }
+  scope_handles::sorted(out)
+}
+
+fn count_sets_of(n: ir::Node, v: integer) -> integer {
+  u = scope_fn::unspan(n);
+  c = match u { NdSet { var: x } => if x == v { 1 } else { 0 }, _ => 0 };
+  for ch in scope_fn::children(u) {
+    c += count_sets_of(ch, v);
+  }
+  c
+}
+
+// port: phase.rs fn bound_by_statement
+fn bound_by_statement(n: ir::Node, v: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        match scope_fn::unspan(op) {
+          NdSet { var: x } => if x == v { return true; },
           _ => {}
         }
       }
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if amp_view_local(s, b, c, f) {
+  for ch in scope_fn::children(u) {
+    if bound_by_statement(ch, v) {
       return true;
     }
   }
   false
+}
+
+// port: phase.rs fn snapshot_after_bind
+fn snapshot_after_bind(n: ir::Node, v: integer, w: integer, put: integer) -> SnapStep {
+  match n {
+    NdSpan { pos, inner } => {
+      r = snapshot_after_bind(inner, v, w, put);
+      return SnapStep { node: ir::NdSpan { pos: pos, inner: r.node }, done: r.done };
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      hit = -1;
+      for op in bl.operators {
+        if hit < 0 {
+          match scope_fn::unspan(op) {
+            NdSet { var: x } => if x == v { hit = op#index; },
+            _ => {}
+          }
+        }
+      }
+      if hit >= 0 {
+        ops: vector<ir::Node> = [];
+        for op in bl.operators {
+          ops += [op];
+          if op#index == hit {
+            ops += [ir::NdCall { def_nr: put, args: [ir::NdVar { n: w }, ir::NdVar { n: v }] }];
+          }
+        }
+        return SnapStep { node: ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }, done: true };
+      }
+    },
+    _ => {}
+  }
+  kids: vector<ir::Node> = [];
+  done = false;
+  for ch in scope_fn::children(n) {
+    if !done {
+      r = snapshot_after_bind(ch, v, w, put);
+      kids += [r.node];
+      done = r.done;
+    } else {
+      kids += [ch];
+    }
+  }
+  if done {
+    SnapStep { node: ir_pass_tree::with_children(n, kids), done: true }
+  } else {
+    SnapStep { node: n, done: false }
+  }
 }
 
 // port: phase.rs fn null_led_first_binds_in — the locals whose one real bind follows a null of

@@ -247,8 +247,6 @@ pub fn sorted(v: vector<integer>) -> vector<integer> {
 
 // What `retain_shared_handles` reads.
 struct RetainCx {
-  b: ir::Bundle,
-  f: ir::Function,
   retain: integer,
   set_dbref: integer,
   get_dbref: integer
@@ -262,37 +260,37 @@ pub fn retain_shared_handles(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir
   if retain < 0 || env_variable("LOFT_NO_HANDLE_RETAIN") != null {
     return code;
   }
-  cx = RetainCx { b: b, f: f, retain: retain, set_dbref: scope_fn::def_nr(b, "OpSetDbRef"), get_dbref: scope_fn::def_nr(b, "OpGetDbRef") };
-  out = rewrite(cx, code);
+  cx = RetainCx { retain: retain, set_dbref: scope_fn::def_nr(b, "OpSetDbRef"), get_dbref: scope_fn::def_nr(b, "OpGetDbRef") };
+  out = rewrite(b, f, cx, code);
   if scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) is TyTuple {
-    out = rewrite_tuple_members(cx, out);
+    out = rewrite_tuple_members(b, f, cx, out);
   }
   out
 }
 
-fn is_handle_var(cx: RetainCx, x: integer) -> boolean {
-  scope_fn::base(scope_fn::tp(cx.f, x)) is TyIterator
+fn is_handle_var(f: ir::Function, x: integer) -> boolean {
+  scope_fn::base(scope_fn::tp(f, x)) is TyIterator
 }
 
 // port: handles.rs fn RetainCx::kept — a handle whose source keeps its own hold.
-fn kept(cx: RetainCx, val: ir::Node) -> boolean {
+fn kept(b: ir::Bundle, f: ir::Function, cx: RetainCx, val: ir::Node) -> boolean {
   match scope_fn::unspan(val) {
-    NdVar { n: x } => is_handle_var(cx, x) && (scope_fn::is_argument(cx.f, x) || scope_fn::is_skip_free(cx.f, x)),
-    NdTupleGet { var: x, idx } => match scope_fn::base(scope_fn::tp(cx.f, x)) {
+    NdVar { n: x } => is_handle_var(f, x) && (scope_fn::is_argument(f, x) || scope_fn::is_skip_free(f, x)),
+    NdTupleGet { var: x, idx } => match scope_fn::base(scope_fn::tp(f, x)) {
       TyTuple { elems } => {
         e = elems[idx];
         e != null && scope_fn::base(e!) is TyIterator
       },
       _ => false
     },
-    NdCall { def_nr, args } => def_nr == cx.get_dbref && handle_field(cx, args),
+    NdCall { def_nr, args } => def_nr == cx.get_dbref && handle_field(b, f, args),
     _ => false
   }
 }
 
 // port: handles.rs fn RetainCx::handle_field — `OpGetDbRef(rec, off)` reads a generator-handle
 // field.
-fn handle_field(cx: RetainCx, args: vector<ir::Node>) -> boolean {
+fn handle_field(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>) -> boolean {
   if len(args) < 2 {
     return false;
   }
@@ -301,13 +299,13 @@ fn handle_field(cx: RetainCx, args: vector<ir::Node>) -> boolean {
   if r < 0 || off < 0 {
     return false;
   }
-  d = own::heap_def_nr(scope_fn::base(scope_fn::tp(cx.f, r)));
+  d = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, r)));
   if d == null {
     return false;
   }
-  def = cx.b.data.definitions[d!]!;
+  def = b.data.definitions[d!]!;
   for a in def.attributes {
-    if scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyIterator && position(cx.b, def.known_type, a.name) == off {
+    if scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyIterator && position(b, def.known_type, a.name) == off {
       return true;
     }
   }
@@ -337,8 +335,8 @@ fn wrap(cx: RetainCx, v: ir::Node) -> ir::Node {
   ir::NdCall { def_nr: cx.retain, args: [v] }
 }
 
-fn is_generator(cx: RetainCx, d: integer) -> boolean {
-  def = cx.b.data.definitions[d];
+fn is_generator(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d];
   if d < 0 || def == null {
     return false;
   }
@@ -346,38 +344,38 @@ fn is_generator(cx: RetainCx, d: integer) -> boolean {
 }
 
 // port: handles.rs fn RetainCx::rewrite_tuple_members
-fn rewrite_tuple_members(cx: RetainCx, v: ir::Node) -> ir::Node {
+fn rewrite_tuple_members(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
   match v {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tuple_members(cx, inner) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tuple_members(b, f, cx, inner) },
     // A block's value is its last operator — a function body's tail is its return.
     NdBlock { block } => {
       bl = block[0]!;
       k = len(bl.operators);
-      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [for o in bl.operators { if o#index == k - 1 { rewrite_tuple_members(cx, o) } else { o } }])] }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [for o in bl.operators { if o#index == k - 1 { rewrite_tuple_members(b, f, cx, o) } else { o } }])] }
     },
-    NdTuple { items } => ir::NdTuple { items: [for m in items { if kept(cx, m) { wrap(cx, m) } else { m } }] },
+    NdTuple { items } => ir::NdTuple { items: [for m in items { if kept(b, f, cx, m) { wrap(cx, m) } else { m } }] },
     _ => v
   }
 }
 
 // port: handles.rs fn RetainCx::rewrite — children first, then the node.
-fn rewrite(cx: RetainCx, v: ir::Node) -> ir::Node {
+fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
   kids = scope_fn::children(v);
-  n = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { rewrite(cx, c) }]) };
+  n = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { rewrite(b, f, cx, c) }]) };
   match n {
     NdCall { def_nr, args } => {
       if def_nr == cx.set_dbref && len(args) == 3 {
-        if kept(cx, args[2]!) {
+        if kept(b, f, cx, args[2]!) {
           return ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, wrap(cx, args[2]!)] };
         }
         return n;
       }
       // A generator HOLDS every handle it is handed, to its end or its abandonment.
-      if is_generator(cx, def_nr) {
+      if is_generator(b, def_nr) {
         return ir::NdCall { def_nr: def_nr, args: [for a in args {
           handle = match scope_fn::unspan(a) {
-            NdVar { n: x } => is_handle_var(cx, x),
-            _ => kept(cx, a)
+            NdVar { n: x } => is_handle_var(f, x),
+            _ => kept(b, f, cx, a)
           };
           if handle { wrap(cx, a) } else { a }
         }] };
@@ -386,15 +384,15 @@ fn rewrite(cx: RetainCx, v: ir::Node) -> ir::Node {
     },
     // A LOCAL that will release, bound from a parameter or a view VARIABLE.
     NdSet { var: x, inner } => {
-      if is_handle_var(cx, x) && !scope_fn::is_argument(cx.f, x) && !scope_fn::is_skip_free(cx.f, x) && scope_fn::unspan(inner) is NdVar && kept(cx, inner) {
+      if is_handle_var(f, x) && !scope_fn::is_argument(f, x) && !scope_fn::is_skip_free(f, x) && scope_fn::unspan(inner) is NdVar && kept(b, f, cx, inner) {
         return ir::NdSet { var: x, inner: wrap(cx, inner) };
       }
-      if scope_fn::base(scope_fn::tp(cx.f, x)) is TyTuple {
-        return ir::NdSet { var: x, inner: rewrite_tuple_members(cx, inner) };
+      if scope_fn::base(scope_fn::tp(f, x)) is TyTuple {
+        return ir::NdSet { var: x, inner: rewrite_tuple_members(b, f, cx, inner) };
       }
       n
     },
-    NdReturn { inner } => ir::NdReturn { inner: rewrite_tuple_members(cx, inner) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_tuple_members(b, f, cx, inner) },
     _ => n
   }
 }

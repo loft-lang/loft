@@ -8,10 +8,24 @@
 //! pass 2 can finish, and the H5 name-stability contract that checks pass 2 reproduced pass 1.
 
 use super::{
-    BTreeSet, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult, Parser,
-    Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
+    BTreeSet, BodyStart, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult,
+    Parser, Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
 };
 use std::io::Write;
+
+/// `@FR-O-Borrow-Final` — pass 2 runs at most once more (pass 3).  Pass 2 has all the information
+/// a program needs, so anything pass 3 changes is a defect in pass 2: a caller lowered above its
+/// callee read a return protocol pass 2 then changed.  Pass 3 is allowed while those defects are
+/// fixed, and the census (`scripts/return_drift.py`) counts each program it changes as a
+/// ratchet; it is not a cure to extend (plans/233 § Pass 3).
+const PASS2_REPEAT_BOUND: usize = 1;
+
+/// `@FR-O-Borrow-Final` — pass 3 is a debugging aid, off by default: `LOFT_PASS2_REPEAT=1` turns
+/// it on.  A program whose behaviour changes with it shows a pass-2 defect (DEBUG_STORES.md § the
+/// switch table).
+fn pass2_may_repeat() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
+}
 
 impl Parser {
     /// # Panics
@@ -214,25 +228,19 @@ impl Parser {
             crate::diagnostics::set_first_pass(false);
             self.reverse_iterator = false;
             self.iterable_context = false;
+            let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
+            let returns_read = self.return_protocols();
             self.reparse_main(filename, content, default);
-            // @PLN35 PC3 — reject a left-recursive sub-rule grammar (a cycle in the invocation
-            // graph) at compile time, before it can hang at runtime.  Post-parse over pass-2 edges.
-            self.check_subrule_wellformedness();
-            self.assert_pass2_def_attr_stable(&pass1_attr_counts);
-            self.after_pass2();
-            // `LOFT_PASS2_REPEAT=1` (a measurement for @PLN233): pass 2 once more, so every
-            // caller reads the returns pass 2 settled; reports whether they are then stable.
-            if std::env::var_os("LOFT_PASS2_REPEAT").is_some() {
-                let before: Vec<Vec<u16>> = (0..self.data.definitions())
-                    .map(|d| self.data.def(d).returned().depend())
-                    .collect();
-                self.reparse_main(filename, content, default);
-                self.after_pass2();
-                let changed = (0..before.len().min(self.data.definitions() as usize))
-                    .filter(|&d| self.data.def(d as u32).returned().depend() != before[d])
-                    .count();
-                eprintln!("pass2-repeat: {changed} return(s) changed on the repeat");
-            }
+            // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
+            // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
+            self.settle_returns(
+                filename,
+                content,
+                default,
+                diagnostics_at_pass2,
+                returns_read,
+            );
+            self.close_pass2(&pass1_attr_counts);
         }
         self.backfill_native_symbol_crates();
         // Plan-07 phase 4h — emit `not null` field-reminder hints
@@ -251,6 +259,216 @@ impl Parser {
         }
         self.diagnostics.fill(self.lexer.diagnostics());
         self.diagnostics.is_empty()
+    }
+
+    /// Close pass 2, after its final parse: the sub-rule grammar check (@PLN35 PC3 — a
+    /// left-recursive sub-rule grammar is refused at compile time, before it can hang at
+    /// runtime), the H5 attribute stability assert, and `after_pass2`'s promotions.  Those
+    /// change signatures in place (a text return gains its hidden `&text` buffer) and patch
+    /// their own callers, so they run once: a parse after them would read a signature already
+    /// promoted, and promote it again.
+    fn close_pass2(&mut self, pass1_attr_counts: &[usize]) {
+        self.check_subrule_wellformedness();
+        self.assert_pass2_def_attr_stable(pass1_attr_counts);
+        self.after_pass2();
+    }
+
+    /// `@FR-O-Borrow-Final` — a caller parsed before its callee read the
+    /// callee's return as the pass before left it; where pass 2 changed that return, the
+    /// caller's typing is stale (a borrow of a store it owns, a store it does not own read as
+    /// its own).  That is a defect in pass 2, which has the information to get it right; until
+    /// it is fixed, pass 2 runs once more (pass 3, `PASS2_REPEAT_BOUND`), reading the returns
+    /// it settled and reporting only its own diagnostics.  Pass 3 starts every body as pass 2
+    /// began it (`pass2_start`), so a body lowers as it did on pass 2 and only a caller reached
+    /// before its callee reads something new — the change the census counts as a defect.
+    fn settle_returns(
+        &mut self,
+        filename: &str,
+        content: Option<&str>,
+        default: bool,
+        diagnostics_at_pass2: (usize, Level),
+        mut returns_read: Vec<Vec<u16>>,
+    ) {
+        if !pass2_may_repeat() {
+            // Pass 3 is off: report a caller that read a return pass 2 then changed, which is
+            // the defect pass 3 would have hidden.  The census counts these programs.
+            if crate::keys::return_drift_enabled() && self.stale_return_read(&returns_read) {
+                eprintln!("return-drift\tunsettled after 0 repeat(s)");
+            }
+            return;
+        }
+        self.pass2_repeating = true;
+        let mut repeats = 0;
+        let mut settled = true;
+        while self.stale_return_read(&returns_read) {
+            if repeats == PASS2_REPEAT_BOUND {
+                settled = false;
+                // Not settled: a caller still reads a return the final parse changed.  The census
+                // (`scripts/return_drift.py`) counts these rows; the ratchet holds them at 0.
+                if crate::keys::return_drift_enabled() {
+                    eprintln!("return-drift\tunsettled after {repeats} repeat(s)");
+                }
+                break;
+            }
+            repeats += 1;
+            let repeat = repeats;
+            if crate::keys::return_drift_enabled() {
+                for d in 0..self.data.definitions() {
+                    let now = self.data.def(d).returned().depend();
+                    if (d as usize) < returns_read.len()
+                        && matches!(self.data.def_type(d), DefType::Function)
+                        && now != returns_read[d as usize]
+                    {
+                        eprintln!(
+                            "return-drift\trepeat {repeat}\t{}\t{:?} -> {now:?}",
+                            self.data.def(d).original_name(),
+                            returns_read[d as usize]
+                        );
+                    }
+                }
+            }
+            returns_read = self.return_protocols();
+            self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            self.reparse_main(filename, content, default);
+        }
+        if settled && repeats > 0 && crate::keys::return_drift_enabled() {
+            eprintln!("return-drift\tsettled after {repeats} repeat(s)");
+        }
+        self.pass2_repeating = false;
+        self.pass2_start.clear();
+    }
+
+    /// A pass-2 body begins (a function's or a lambda's): record the order the parse reached it
+    /// in, and on a repeat start it as pass 2 began it (`BodyStart`).
+    ///
+    /// `@FR-O-Borrow-Final`: a repeat is pass 2 again with only the callees'
+    /// returns settled, so everything else a body reads must be what pass 2 read — and each
+    /// run leaves behind what its bodies rewrote.  The return: loft#2660's `f`, declared below
+    /// its caller, read its own at its recursive call and flipped `[1]` → `[1, 0]` → `[1]` from
+    /// run to run.  The variable table: `strip_carried_deps` keeps the carried lists as pass 1's
+    /// lookahead (`viewed_in_pass_one`), and a repeat carried pass 2's, so a record literal
+    /// bound to a local a closure captures was built in a temp the closure record then freed a
+    /// second time.  The attributes: `ref_return` renames the hidden buffer onto the local it
+    /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
+    pub(super) fn begin_final_body(&mut self, d_nr: u32) {
+        self.body_order.push(d_nr);
+        let def = &mut self.data.definitions[d_nr as usize];
+        if self.pass2_repeating {
+            if let Some(start) = self.pass2_start.get(&d_nr) {
+                def.returned.clone_from(&start.returned);
+                def.attributes.clone_from(&start.attributes);
+                def.attr_names.clone_from(&start.attr_names);
+                def.variables.clone_from(&start.variables);
+            }
+            // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
+            // pass 2 began the body knowing none of them.  A read before its binding is recorded
+            // — a comprehension's filter, `[for b in v if b.x != 0 { … }]` — found the last
+            // run's ended block and was refused as `local-out-of-scope`.
+            self.bound_in_block
+                .retain(|&(first, ctx, _), _| first || ctx != d_nr);
+        } else if pass2_may_repeat() {
+            self.pass2_start.entry(d_nr).or_insert_with(|| BodyStart {
+                returned: def.returned.clone(),
+                attributes: def.attributes.clone(),
+                attr_names: def.attr_names.clone(),
+                variables: def.variables.clone(),
+            });
+        }
+    }
+
+    /// A body ends (a function's or a lambda's): on pass 1, a call to it reads a settled return
+    /// from here on.
+    pub(super) fn body_end(&mut self, d: u32) {
+        if self.first_pass && d != u32::MAX {
+            self.pass1_ended.insert(d);
+        }
+        self.state_trace_fn_end(d);
+    }
+
+    /// Pass 1 reads a call to the function named `def` with `args` of `types`.  Its return is
+    /// one nobody settled yet when it is the function being lowered or one not declared yet
+    /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
+    /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
+    /// parameter is the same borrow on both passes, while a borrow of a local view is copied
+    /// on pass 2.  Such a call is counted (`unsettled_calls`).
+    pub(super) fn note_unsettled_call(&mut self, def: &str, args: &[Value], types: &[Type]) {
+        if !self.first_pass
+            || self.context == u32::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
+        {
+            return;
+        }
+        let c = self.data.def_nr(def);
+        let unsettled = c == u32::MAX
+            || c == self.context
+            || (!self.pass1_ended.contains(&c)
+                && matches!(self.data.def_type(c), DefType::Function | DefType::Unknown)
+                && self.data.def(c).native.is_empty()
+                && self.data.def(c).rust.is_empty()
+                && self.data.def(c).source == self.data.def(self.context).source);
+        let attrs = &self.data.def(self.context).attr_names;
+        let local_ref = args.iter().zip(types).any(|(a, t)| {
+            matches!(
+                t.base(),
+                Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
+            ) && !matches!(a.unspan(), Value::Var(v)
+                    if *v < self.vars.count() && attrs.contains_key(self.vars.name(*v)))
+        });
+        if unsettled && local_ref {
+            self.unsettled_calls += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — the return site at `at` is about to be delivered; `mark` is
+    /// `unsettled_calls` before its value was read.  On pass 1 the site reads through an
+    /// unsettled call when the count moved, and is recorded; pass 2 reads the record, so both
+    /// passes deliver the site alike.
+    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: u32) {
+        let key = (self.context, at.line, at.pos);
+        self.ret_site_unsettled = if self.first_pass {
+            let moved = self.unsettled_calls > mark;
+            if moved {
+                self.unsettled_sites.insert(key);
+            }
+            moved
+        } else {
+            self.unsettled_sites.contains(&key)
+        };
+    }
+
+    /// Each definition's return protocol — the dependency list of what it returns — as the
+    /// next parse's callers will read it.
+    fn return_protocols(&self) -> Vec<Vec<u16>> {
+        (0..self.data.definitions())
+            .map(|d| self.data.def(d).returned().depend())
+            .collect()
+    }
+
+    /// Did a caller read a return the parse then changed?  A function whose protocol differs
+    /// from `read` (what the parse began with), called from a function whose body the parse
+    /// reached BEFORE it (`body_order`): that caller typed the call against the old protocol.
+    /// A caller reached after it read the new one.  A recursive call reads its own function's
+    /// old protocol, which the clean lists already keep from leaking (loft#2660's own
+    /// program).  Definition numbers are no order here: a call to a function declared below
+    /// mints its definition at the call, numbered before its caller's.
+    fn stale_return_read(&self, read: &[Vec<u16>]) -> bool {
+        let changed: Vec<u32> = (0..read.len().min(self.data.definitions() as usize))
+            .filter(|&d| {
+                matches!(self.data.def_type(d as u32), DefType::Function)
+                    && self.data.def(d as u32).returned().depend() != read[d]
+            })
+            .map(|d| d as u32)
+            .collect();
+        if changed.is_empty() {
+            return false;
+        }
+        let rank = |d: u32| self.body_order.iter().position(|&b| b == d);
+        self.body_order.iter().enumerate().any(|(at, &c)| {
+            self.data.def(c).code.any_node(&mut |n| {
+                matches!(n, Value::Call(d, _)
+                    if *d != c && changed.contains(d) && rank(*d).is_some_and(|r| r > at))
+            })
+        })
     }
 
     /// Parse the main file once more over the definitions the pass before left (`data.reset()`
@@ -471,7 +689,10 @@ impl Parser {
                 _ => continue,
             };
             let ret = self.data.def(d).returned().clone();
-            if !matches!(ret, Type::Tuple(_)) {
+            // A nullable tuple return stays as declared: `boxed_tuple_return` boxes the plain
+            // tuple only, so `(…)?` is not promoted here either (a nullability question,
+            // spelled — @FR-N-Shape).
+            if ret.peel_optional().1 || !matches!(ret.base(), Type::Tuple(_)) {
                 continue;
             }
             let mut resolved = ret;
@@ -494,7 +715,7 @@ impl Parser {
             } else {
                 self.boxed_tuple_return(resolved)
             };
-            if let Type::Reference(t, _) = &promoted {
+            if let Type::Reference(t, _) = promoted.base() {
                 crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
             }
             self.data.definitions[d as usize].returned = promoted;

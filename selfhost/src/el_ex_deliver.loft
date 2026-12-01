@@ -233,9 +233,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           el::refuse(e, "a vector `return` before the body's end");
           return code;
         }
-      } else if tail_buf < 0 && fresh_tail_call(e, vars, tail) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) {
-        // A tail call answering a fresh vector of its own, handed no buffer, and every early
-        // exit a fresh literal: nothing is promoted — each path returns its own store.
+      } else if tail_buf < 0 && (fresh_tail_call(e, vars, tail) || match tail { NdBlock { block: stb } => stb[0].name == "iter_vec", _ => false }) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + slice_returns(mids) {
+        // A tail call answering a fresh vector of its own, or a slice's `iter_vec`, handed no
+        // buffer, and every early exit a fresh literal or slice: nothing is promoted — each path
+        // returns its own store.
         return code;
       } else if tail_buf < 0 || row < 0 || el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], tail_buf) > 0 {
         el::refuse(e, "a vector `return` before the body's end");
@@ -770,7 +771,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   // own — a native's, or a function's that forwards one (`callee_forwards_foreign_store`) — is
   // returned as it stands; the buffer goes unused.
   tcd = match tail { NdCall { def_nr: tdn } => tdn, _ => -1 };
-  if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
+  if (tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0)) || match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec", _ => false } {
     return code;
   }
   // (A literal tail, a trailing `return v`, or a temporary-subject call whose callee had not
@@ -963,9 +964,14 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
       nargs = rca;
       nargs[-1] = ir::NdVar { n: rb };
       el_vars::unregister_work_ref(vars, rw);
-      bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_null::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
-      bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
-      bl.result = [el_types::without_deps(el_types::base(result))];
+      if result is TyOptional {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], ir::NdCall { def_nr: rcd, args: nargs });
+        bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+      } else {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_null::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
+        bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
+        bl.result = [el_types::without_deps(el_types::base(result))];
+      }
       d = e.context;
       ba = attr_nr(el::def(e, d), "__retbuf");
       ret = el::def(e, d).returned[0];
@@ -3251,7 +3257,7 @@ fn fresh_tail_call(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
     NdCall { def_nr: ftd, args: fta } => {
       frt = el::def(e, ftd).returned[0] ?? ir::TyVoid;
       lastbuf = match el_ir::unspan(fta[-1] ?? ir::NdNull) { NdVar { n: fln } => starts_with(el_vars::name_of(vars, fln), "__ref_") && el_types::base(el_vars::tp(vars, fln)) is TyVector, _ => false };
-      el_types::base(frt) is TyVector && len(el_types::deps(el_types::base(frt))) == 0 && !lastbuf && !starts_with(el::def(e, ftd).name, "Op")
+      el_types::base(frt) is TyVector && len(el_types::deps(el_types::base(frt))) == 0 && (!lastbuf || el_expressions::forwards_foreign_store(e, ftd, 0)) && !starts_with(el::def(e, ftd).name, "Op")
     },
     _ => false
   }

@@ -95,6 +95,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     }
   }
   frees = free_ops(b);
+  amp_rebound = amp_rebound_locals(b, s.ops.create_stack, ops);
   lazy_av: vector<integer> = [];
   lazy_guard: vector<ir::Node> = [];
   for av in guarded {
@@ -129,11 +130,9 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     if skip {
       continue;
     }
-    // `amp_rebound_locals` — a result local handed to a `&` heap parameter its callee may
-    // rebind (`parser::callee_param_reassigns`, not transcribed).
     for v in fed {
-      if handed_to_amp(s, ops, v) {
-        scope_scan::refuse(s, "buffers::amp_rebound_locals: a pooled buffer's result local handed to a `&` parameter");
+      if scope_fn::has(amp_rebound, v) {
+        skip = true;
       }
     }
     for v in fed {
@@ -188,33 +187,244 @@ fn sort_ints(v: vector<integer>) -> vector<integer> {
   out
 }
 
-// A `Var(v)` handed as `OpCreateStack(Var(v))` to any call: the superset of
-// `amp_rebound_locals`.
-fn handed_to_amp(s: scope_scan::Scopes, ops: vector<ir::Node>, v: integer) -> boolean {
+struct ParamReassigns {
+  fn_nr: integer,
+  flags: vector<boolean>
+}
+
+// port: data.rs fn is_amp_rebindable_heap
+pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
+  match t {
+    TyRefVar { inner } => scope_fn::has_heap_dep(inner),
+    _ => false
+  }
+}
+
+// port: buffers.rs fn amp_rebound_locals
+pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::Node>) -> vector<integer> {
+  cache: vector<ParamReassigns> = [];
+  out: vector<integer> = [];
   for op in ops {
-    if amp_walk(s, op, v) {
+    amp_rebound_walk(b, create_stack, op, cache, out);
+  }
+  out
+}
+
+fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: vector<ParamReassigns>, out: vector<integer>) {
+  u = scope_fn::unspan(v);
+  match u {
+    NdCall { def_nr: d, args } => {
+      attrs = b.data.definitions[d]!.attributes;
+      for a in args {
+        i = a#index;
+        match scope_fn::unspan(a) {
+          NdCall { def_nr: cs, args: cargs } => if cs == create_stack && len(cargs) > 0 {
+            match scope_fn::unspan(cargs[0]!) {
+              NdVar { n: x } => if i < len(attrs) && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
+                cr = callee_param_reassigns(b, d, cache);
+                if cr[i] ?? true {
+                  scope_scan::set_add(out, x);
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    amp_rebound_walk(b, create_stack, c, cache, out);
+  }
+}
+
+// port: parser/mod.rs fn callee_param_reassigns
+fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, cache: vector<ParamReassigns>) -> vector<boolean> {
+  for e in cache {
+    if e.fn_nr == fn_nr {
+      return [for f in e.flags { f }];
+    }
+  }
+  def = b.data.definitions[fn_nr]!;
+  n = len(def.attributes);
+  empty: vector<boolean> = [for _ in 0..n { false }];
+  idx = len(cache);
+  cache += [ParamReassigns { fn_nr: fn_nr, flags: empty }];
+  if len(def.code) == 0 || def.code[0]! is NdNull || n == 0 {
+    return [for _ in 0..n { false }];
+  }
+  out: vector<boolean> = [for _ in 0..n { false }];
+  collect_param_reassigns(b, def.code[0]!, n, out, cache);
+  prev = cache[idx]!.flags;
+  merged: vector<boolean> = [for k in 0..n { prev[k]! || out[k]! }];
+  cache[idx].flags = merged;
+  [for f in merged { f }]
+}
+
+// port: parser/closures.rs fn collect_param_reassigns
+fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out: vector<boolean>, cache: vector<ParamReassigns>) {
+  u = scope_fn::unspan(code);
+  match u {
+    NdSet { var: v } => if v < n_params {
+      out[v] = true;
+    },
+    NdCall { def_nr: fn_nr, args } => {
+      cd = b.data.definitions[fn_nr]!;
+      if len(cd.code) > 0 && !(cd.code[0]! is NdNull) {
+        callee = callee_param_reassigns(b, fn_nr, cache);
+        for arg in args {
+          i = arg#index;
+          if i < len(callee) && callee[i]! {
+            match scope_fn::unspan(arg) {
+              NdVar { n: v } => if v < n_params {
+                out[v] = true;
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for child in scope_fn::children(u) {
+    collect_param_reassigns(b, child, n_params, out, cache);
+  }
+}
+
+// port: phase.rs fn amp_rebind_params — loft#2702
+pub fn amp_rebind_params(b: ir::Bundle, create_stack: integer, code: ir::Node, f: ir::Function, d_nr: integer) -> vector<integer> {
+  cache: vector<ParamReassigns> = [];
+  own_ops = own::ops_of(b);
+  out: vector<integer> = [];
+  amp_rebind_params_walk(b, own_ops, create_stack, code, f, d_nr, cache, out);
+  out.sort();
+  out
+}
+
+fn is_hidden_param_var(b: ir::Bundle, f: ir::Function, d_nr: integer, v: integer) -> boolean {
+  def = b.data.definitions[d_nr];
+  if def == null {
+    return false;
+  }
+  for a in def!.attributes {
+    if a.hidden && scope_fn::var(f, a.name) == v {
       return true;
     }
   }
   false
 }
 
-fn amp_walk(s: scope_scan::Scopes, n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
-    NdCall { def_nr, args } => if def_nr == s.ops.create_stack && len(args) == 1 {
-      match scope_fn::unspan(args[0]!) {
-        NdVar { n: x } => if x == v { return true; },
-        _ => {}
+fn amp_rebind_params_walk(b: ir::Bundle, own_ops: own::Ops, create_stack: integer, n: ir::Node, f: ir::Function, d_nr: integer, cache: vector<ParamReassigns>, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      attrs = b.data.definitions[callee]!.attributes;
+      for a in args {
+        i = a#index;
+        match scope_fn::unspan(a) {
+          NdCall { def_nr: cs, args: cargs } => if cs == create_stack && len(cargs) > 0 {
+            match scope_fn::unspan(cargs[0]!) {
+              NdVar { n: v } => if !scope_fn::has(out, v)
+                && scope_fn::is_argument(f, v)
+                && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
+                && !scope_fn::is_compiler_generated(f, v)
+                && scope_fn::rebind_orig(f, v) < 0
+                && !is_hidden_param_var(b, f, d_nr, v)
+                && i < len(attrs)
+                && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
+                rb = callee_param_rebinds_owned(b, own_ops, callee, cache);
+                if rb[i] ?? false {
+                  out += [v];
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
       }
     },
     _ => {}
   }
-  for c in scope_fn::children(scope_fn::unspan(n)) {
-    if amp_walk(s, c, v) {
-      return true;
+  for c in scope_fn::children(u) {
+    amp_rebind_params_walk(b, own_ops, create_stack, c, f, d_nr, cache, out);
+  }
+}
+
+fn param_attr_of(b: ir::Bundle, fn_nr: integer, v: integer, n_params: integer) -> integer {
+  df = b.data.definitions[fn_nr]!;
+  vs = df.variables.variables;
+  if v < 0 || v >= len(vs) || !vs[v]!.argument {
+    return -1;
+  }
+  nm = vs[v]!.name;
+  for at in df.attributes {
+    if at#index < n_params && at.name == nm {
+      return if at.hidden { -1 } else { at#index };
     }
   }
-  false
+  -1
+}
+
+fn callee_param_rebinds_owned(b: ir::Bundle, own_ops: own::Ops, fn_nr: integer, cache: vector<ParamReassigns>) -> vector<boolean> {
+  for e in cache {
+    if e.fn_nr == fn_nr {
+      return [for f in e.flags { f }];
+    }
+  }
+  def = b.data.definitions[fn_nr]!;
+  n = len(def.attributes);
+  empty: vector<boolean> = [for _ in 0..n { false }];
+  idx = len(cache);
+  cache += [ParamReassigns { fn_nr: fn_nr, flags: empty }];
+  if len(def.code) == 0 || def.code[0]! is NdNull || n == 0 {
+    return [for _ in 0..n { false }];
+  }
+  out: vector<boolean> = [for _ in 0..n { false }];
+  collect_param_rebinds_owned(b, own_ops, def.code[0]!, fn_nr, n, out, cache);
+  prev = cache[idx]!.flags;
+  merged: vector<boolean> = [for k in 0..n { prev[k]! || out[k]! }];
+  cache[idx].flags = merged;
+  [for f in merged { f }]
+}
+
+fn collect_param_rebinds_owned(b: ir::Bundle, own_ops: own::Ops, code: ir::Node, fn_nr: integer, n_params: integer, out: vector<boolean>, cache: vector<ParamReassigns>) {
+  u = scope_fn::unspan(code);
+  match u {
+    NdSet { var: v, inner } => {
+      a = param_attr_of(b, fn_nr, v, n_params);
+      if a >= 0 && !(scope_fn::unspan(inner) is NdNull) && (own::ownership_of(b, own_ops, fn_nr, inner) is Owned) {
+        out[a] = true;
+      }
+    },
+    NdCall { def_nr: callee, args } => {
+      cd = b.data.definitions[callee]!;
+      if len(cd.code) > 0 && !(cd.code[0]! is NdNull) {
+        inner = callee_param_rebinds_owned(b, own_ops, callee, cache);
+        for arg in args {
+          i = arg#index;
+          if i < len(inner) && inner[i]! {
+            match scope_fn::unspan(arg) {
+              NdVar { n: v } => {
+                a = param_attr_of(b, fn_nr, v, n_params);
+                if a >= 0 {
+                  out[a] = true;
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for child in scope_fn::children(u) {
+    collect_param_rebinds_owned(b, own_ops, child, fn_nr, n_params, out, cache);
+  }
 }
 
 // port: buffers.rs fn free_ops

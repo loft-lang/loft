@@ -32,16 +32,36 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   guarded: vector<ir::Node> = [];
   guarded_hooks: vector<integer> = [];
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
+  // loft#2145 — the view locals among them a `&` callee may have rebound.
+  view_rebound: vector<integer> = [];
+  for v in vars {
+    vw = scope_scan::get(s.view_rebind, v);
+    if vw >= 0 {
+      view_rebound += [v * 65536 + vw];
+    }
+  }
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers.
   link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
   for v in vars {
     t = scope_fn::tp(f, v);
+    gated_record = env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null && s.closure_keep.plain_rebound && scope_fn::has(s.closure_keep.records, v);
     if v == ret_var {
       continue;
     }
-    if scope_fn::has(delivered.sources, v) && scope_fn::is_dbref(scope_fn::base(t)) {
+    if scope_fn::has(delivered.sources, v) && scope_fn::is_dbref(scope_fn::base(t)) && !gated_record {
       continue;
+    }
+    if s.closure_keep.gated && scope_fn::has(s.closure_keep.records, v) {
+      holders = scope_closure_keep::closure_keep_live(s, []);
+      kl = scope_closure_keep::closure_keep_links(s, f);
+      holders += kl.temps;
+      if len(holders) > 0 {
+        sent = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
+        ls += kl.pre;
+        ls += [scope_closure_keep::closure_keep_unless_shared(s, ir::NdVar { n: v }, holders, [], ir::NdNull, scope_fn::v_set(v, sent))];
+        ls += kl.post;
+      }
     }
     // `@FR-H-Drop`, the scope-end clause — a VECTOR local whose elements live in a backing of an
     // OUTER scope is released here through the backing's hook and emptied, unless a closure
@@ -178,7 +198,19 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       }
     }
   }
+  if len(view_rebound) > 0 {
+    put_ref = scope_fn::def_nr(b, "OpPutRef");
+    for p in view_rebound {
+      v = p / 65536;
+      w = p % 65536;
+      if v != ret_var && !scope_fn::has(delivered.sources, v) {
+        guarded += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: w }] }];
+        guarded += [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: w }, ir::NdVar { n: v }] }];
+      }
+    }
+  }
   fnref_stand_down(s, f, ls, releases);
+  captured_record_stand_down(s, b, f, ls);
   captured_view_stand_down(s, f, guarded);
   if len(guarded) > 0 {
     guarded += ls;
@@ -411,7 +443,8 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     TyEnum { is_ref } => is_ref,
     _ => true
   };
-  dep_delivers = scope_fn::has(scope_fn::depend(tp), v) && holds_closure;
+  keep_holder = s.closure_keep.gated && scope_fn::has(s.closure_keep.holders, v);
+  dep_delivers = scope_fn::has(scope_fn::depend(tp), v) && holds_closure && (!keep_holder || (scope_fn::base(tp) is TyFunction));
   leaves_frame = dep_delivers || ret_carries || link_carries || v == ret_var || scope_fn::has(delivered.sources, v);
   vs = scope_scan::get(s.var_scope, v);
   record_outlives = false;
@@ -433,11 +466,17 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     }
   }
   if !leaves_frame && !scope_fn::is_skip_free(f, v) && !record_outlives && !adopted && !arm_released {
+    keep = s.closure_keep.gated && scope_fn::has(s.closure_keep.holders, v);
+    if keep {
+      ls += scope_closure_keep::closure_keep_stand_down(s, v, f);
+    }
     if s.ops.any_closure_drop {
       ls += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] }];
     }
     ls += [scope_drops::free_ref(s, v)];
-    releases += [scope_scan::VarList { v: v, items: carried }];
+    if !keep {
+      releases += [scope_scan::VarList { v: v, items: carried }];
+    }
   }
 }
 
@@ -586,10 +625,11 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     && (promoted_holds_v || ret_backs) && only_ret_backs;
   // A closure record written out through a `&fn(…)` link (loft#1443) or delivered by the return
   // (`closure_record_leaves_frame`, loft#1474) leaves the frame.
-  leaves_frame = ret_borrows_v || backs_return_source && !promoted_by_identity
+  gated_record = env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null && s.closure_keep.plain_rebound && scope_fn::has(s.closure_keep.records, v);
+  leaves_frame = (ret_borrows_v || backs_return_source && !promoted_by_identity
     || (scope_fn::has(link_delivered, v) && !scope_closure_keep::decides_link(s.closure_keep, v))
     || promoted_holds_v && !promoted_by_identity
-    || scope_capture_adoption::closure_record_leaves_frame(s, b, f, v);
+    || scope_capture_adoption::closure_record_leaves_frame(s, b, f, v)) && !gated_record;
   nm = scope_fn::name(f, v);
   // A KEYED work-ref's null init mints a store of its own: a record work-ref is not one.
   // …or a KEYED work-ref, whose null init mints a store of its own (`keyed_null_mints`).
@@ -616,9 +656,37 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     }
     return;
   }
-  // @FR-L-CapOwn, loft#1464 — where the build that adopted the store sits in a branch, the
-  // frame's release is kept, conditional on the record existing.
-  if !emit && captured_ref && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  // @FR-L-CapOwn, loft#1464 / loft#2281 — per-run capture owners or conditional builds.
+  per_run: vector<integer> = if !emit && captured_ref && s.closure_keep.gated {
+    scope_capture_adoption::per_run_capture_owners(s, b, f, s.capture_build_backing, v)
+  } else {
+    []
+  };
+  if len(per_run) > 0 {
+    owners: vector<integer> = [];
+    pk = 0;
+    while pk < len(per_run) {
+      loc = per_run[pk]!;
+      rec = per_run[pk + 1]!;
+      at = per_run[pk + 2]!;
+      pk += 3;
+      off = scope_handles::position(b, b.data.definitions[rec]!.known_type, b.data.definitions[rec]!.attributes[at]!.name);
+      if off != scope_fn::NONE {
+        owners += [loc, off];
+      }
+    }
+    rets: vector<integer> = [];
+    for r in delivered.sources {
+      if r != scope_fn::NONE && r < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, r)) is TyFunction) {
+        scope_scan::set_add(rets, r);
+      }
+    }
+    if ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, ret_var)) is TyFunction) {
+      scope_scan::set_add(rets, ret_var);
+    }
+    rets = scope_tuple_members::sorted_ints(rets);
+    guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, owner_hook(s, b, f, v, guarded_hooks))];
+  } else if !emit && captured_ref && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       guarded += [scope_capture_builds::free_unless_record_built(s, v, records, -1, owner_hook(s, b, f, v, guarded_hooks))];
@@ -882,5 +950,118 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       continue;
     }
     i += 1;
+  }
+}
+
+struct FnRefCapSet {
+  big: integer,
+  off: integer,
+  h: integer
+}
+
+struct AdoptedRec {
+  big: integer,
+  off: integer,
+  r: integer
+}
+
+fn collect_fnref_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<FnRefCapSet>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr == s.ops.set_dbref && len(args) == 3 {
+        big = match args[0]! { NdVar { n: bv } => bv, _ => -1 };
+        off = match args[1]! { NdInt { n: oi } => oi, _ => -1 };
+        h = match scope_fn::unspan(args[2]!) {
+          NdCall { def_nr: cd, args: ca } => if cd == s.ops.fn_ref_closure && len(ca) > 0 {
+            match scope_fn::unspan(ca[0]!) { NdVar { n: hv } => hv, _ => -1 }
+          } else { -1 },
+          _ => -1
+        };
+        if big >= 0 && off >= 0 && h >= 0 {
+          out += [FnRefCapSet { big: big, off: off, h: h }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_fnref_sets(s, c, out);
+  }
+}
+
+fn plain_free_at(s: scope_scan::Scopes, ls: vector<ir::Node>, x: integer) -> integer {
+  for st in ls {
+    if frees_var(s, st, x) {
+      return st#index;
+    }
+  }
+  -1
+}
+
+fn hook_of_var(st: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(st) {
+    NdIf { t } => match scope_fn::unspan(t) {
+      NdCall { args } => len(args) == 1 && match scope_fn::unspan(args[0]!) { NdVar { n: y } => y == x, _ => false },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// port: get_free_vars.rs fn captured_record_stand_down
+fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>) {
+  if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
+    return;
+  }
+  sets: vector<FnRefCapSet> = [];
+  collect_fnref_sets(s, s.def_code, sets);
+  if len(sets) == 0 {
+    return;
+  }
+  adopted: vector<AdoptedRec> = [];
+  for fs in sets {
+    if !scope_fn::name(f, fs.big).starts_with("___clos_") {
+      continue;
+    }
+    for r in scope_fn::deps(f, fs.h) {
+      if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::name(f, r).starts_with("___clos_") {
+        dup = false;
+        for ad in adopted {
+          if ad.big == fs.big && ad.off == fs.off && ad.r == r {
+            dup = true;
+          }
+        }
+        if !dup {
+          adopted += [AdoptedRec { big: fs.big, off: fs.off, r: r }];
+        }
+      }
+    }
+  }
+  if len(adopted) == 0 {
+    return;
+  }
+  confined = scope_closure_keep::pass_confined_records(b, f, s.def_code);
+  store_live_nr = scope_fn::def_nr(b, "OpStoreLive");
+  for ad in adopted {
+    is_conf = match scope_fn::base(scope_fn::tp(f, ad.big)) {
+      TyReference { n: rec } => scope_fn::has(confined, rec),
+      _ => false
+    };
+    if is_conf {
+      continue;
+    }
+    big_at = plain_free_at(s, ls, ad.big);
+    r_at = plain_free_at(s, ls, ad.r);
+    if big_at <= 0 || r_at < 0 || !hook_of_var(ls[big_at - 1]!, ad.big) {
+      continue;
+    }
+    slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
+    hand_over = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: ad.r }, slot] },
+      t: ir::NdNull,
+      f: scope_fn::v_set(ad.r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+    };
+    live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
+    scope_scan::insert_node(ls, big_at - 1, ir::NdIf { cond: live, t: hand_over, f: ir::NdNull });
   }
 }

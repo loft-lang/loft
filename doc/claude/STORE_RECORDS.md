@@ -71,7 +71,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
 over the call graph, so a recursive function gets the same answer whichever order the
-parser reads it in.  A summary comes from the body, never from which parser pass ran.
+parser reads it in.  A summary comes from the body, never from which parser pass ran.  The
+compiler's own return protocol holds the same: every call reads its callee's final return,
+declared above or below (`@FR-O-Borrow-Final`), so the records and the code they check read one
+answer.
 
 ## The checks
 
@@ -649,6 +652,56 @@ interpreter arm it has no entry for.  The judgment is two tables in `scripts/bin
 A new arm on either side is added to the table it belongs in, with the rule that settles it.
 The nightly `Lowering census` job runs the whole suite; `tests/bind_census.rs` holds one
 program on every PR and proves the check can fail.
+
+## The pair relation
+
+The state keeps one value set per place, so a join pairs any value of one place with any value
+of another.  Where a loop pass rebinds a captured local on one arm only (`w = mk(); for … { if
+c { w = mk(); } … fn(…) { … w … } … }`), that pairing invents a path: "the record's owner slot
+names the older store" from the rebinding arm beside "`w` names that store" from the other.  The
+identity test that decides the record's give-back (`OpDistinctStore(OpGetDbRef(r, off), w)`,
+`@FR-L-CapKeep`) then has a DISTINCT arm on which the cascade ends the store `w` still names.
+
+`src/store_records/pairs.rs` keeps, for each pair of places an identity test in the function
+compares (two locals, or a record's slot and a local), the COMBINATIONS of what they name that
+occur together, each marked where the two are known to be one store (two equal keys of the older
+generation may be two stores).  A slot is also paired with the local written into it
+(`OpSetDbRef(r, off, __own_w)`), so the owner witness stays tied to the record: on the path
+that ran no pass no record exists and the witness names `w`'s store, on every other the record
+does and the witness is null.  Each combination carries the record its slot is read from, so a
+write lands per combination even where the local may name several records:
+
+| Event | The relation |
+|---|---|
+| a bind of a local | its pairs are forgotten (`bind`); a plain copy (`x = u`, `OpRefAlias(u)`) then takes `u`'s combinations, or the identity with `u` |
+| a bind from a slot read (`x = OpGetDbRef(r, off)`, a give-back) | `x` takes the slot's combinations; where they show `x` and a local naming ONE store on every path, `x` is a copy of that local (`copies`, its must-holder sets) |
+| a slot write `OpSetDbRef(r, off, u)` into one record | the slot's pairs take `u`'s combinations, read from that record |
+| any other change of what a place names | the pairs are forgotten; a narrowing needs nothing, as every read filters by the places' current values |
+| a join | each side's combinations, the product where a side kept none |
+| `demote` | the keys are renamed; two places that both named the current store name ONE older store |
+| the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run |
+| a cascade that ends a store the slot holds on SOME combinations | a MAY end: the store stays live where another name holds it, and the pair's local is no stale name of it unless a combination has both naming it |
+| any test that narrows the record local (`OpStoreLive(r)`, a null test) | each local paired with one of its slots is narrowed to the combinations the record still admits; one left naming ONE store holds it wherever it is live (`pairs_settle`) |
+
+A join of a nulled slot with a held one keeps only the held stores (`join_slots`); the relation,
+written where the null was, keeps a slot's null while its record is one the local names.  A
+missing entry reads as the product of the two places' values, so the relation only ever
+removes combinations a path cannot have.  `LOFT_RECORDS_NO_PAIRS=1` keeps none (the bisect
+switch); `LOFT_STORE_TRACE` prints each kept pair as `pairs: (slot,w)[#2:#0=#0 #2:#1',#1]`
+(`=` one store).  Guard: the suite cell
+`rules/closures/L-CapKeep/2719-a-rebind-on-one-arm-of-the-pass-leaves-the-other-arm-its-store.loft`,
+clean only with the relation.
+
+Two narrowings outside the relation serve it: the not-live arm of `OpStoreLive(r)` drops from
+`r` every store that cannot have ended or left (it is live wherever `r` names it;
+`LOFT_RECORDS_NO_DEAD_ARM_NARROW=1`), and a free that resets a record local to null drops the
+"a record names it wherever it is live" fact (`live_some`) as a bind does
+(`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`).  `LOFT_RECORDS_NO_PAIR_SETTLE=1` turns the settle off.
+
+Open: a BOUND closure built on the OTHER arm of the condition (`if c { w = mk(); } else { f =
+fn(…) { … w … }; t = t + f(1); }`) reads two false leaks at the return.  On a path whose record
+has died, the store its owner slot held died with it, but the records keep that store live
+there, so the witness's final release reads as a may-end.
 
 ## Phases
 

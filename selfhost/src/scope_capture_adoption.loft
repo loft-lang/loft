@@ -387,7 +387,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
 
 // port: backings.rs fn rotated_through_buffers — does the frame rotate `c` through its call
 // buffers (`OpPutRef(__ref_N, c)`)?
-fn rotated_through_buffers(code: ir::Node, ops: scope_scan::Ops, c: integer) -> boolean {
+pub fn rotated_through_buffers(code: ir::Node, ops: scope_scan::Ops, c: integer) -> boolean {
   u = scope_fn::unspan(code);
   match u {
     NdCall { def_nr: d, args } => if d == ops.put_ref && len(args) > 1 {
@@ -1127,6 +1127,59 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     }
     if len(locals) > 0 {
       return locals;
+    }
+  }
+  []
+}
+
+fn count_sets(n: ir::Node, v: integer) -> integer {
+  u = scope_fn::unspan(n);
+  k = match u { NdSet { var: x } => if x == v { 1 } else { 0 }, _ => 0 };
+  for c in scope_fn::children(u) {
+    k += count_sets(c, v);
+  }
+  k
+}
+
+// port: capture_adoption.rs fn per_run_capture_owners — flattened `[local, record, attr, …]`.
+pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> vector<integer> {
+  nm = scope_fn::name(f, v);
+  groups = capture_store_adopters(b, f, builds).groups;
+  for g in groups {
+    matched: vector<integer> = [];
+    for o in 0..len(g.locals) {
+      at = scope_capture_builds::capture_name(b, g.records[o]!, g.attrs[o]!);
+      av = scope_fn::var(f, at);
+      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+        matched += [g.locals[o]!, g.records[o]!, g.attrs[o]!];
+      }
+    }
+    if len(matched) > 0 && group_leaver_is_per_run(s, b, f, g) {
+      return matched;
+    }
+  }
+  u_locals: vector<integer> = [];
+  u_records: vector<integer> = [];
+  u_attrs: vector<integer> = [];
+  for g in groups {
+    for o in 0..len(g.locals) {
+      at = scope_capture_builds::capture_name(b, g.records[o]!, g.attrs[o]!);
+      av = scope_fn::var(f, at);
+      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+        u_locals += [g.locals[o]!];
+        u_records += [g.records[o]!];
+        u_attrs += [g.attrs[o]!];
+      }
+    }
+  }
+  if len(u_locals) > 1 && count_sets(s.def_code, v) == 1 {
+    ug = Adopters { capture: v, key: 0, locals: u_locals, records: u_records, attrs: u_attrs };
+    if group_leaver_is_per_run(s, b, f, ug) {
+      flat: vector<integer> = [];
+      for o in 0..len(u_locals) {
+        flat += [u_locals[o]!, u_records[o]!, u_attrs[o]!];
+      }
+      return flat;
     }
   }
   []

@@ -1,0 +1,50 @@
+39946,39959c39946,39954
+<                 t14 = (*v4_h).f0;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 0, t14, "bench.loft", 132);
+<                 t15 = (*v4_h).f1;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 8, t15, "bench.loft", 132);
+<                 t16 = (*v4_h).f2;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 16, t16, "bench.loft", 132);
+<                 t17 = (*v4_h).f3;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 24, t17, "bench.loft", 132);
+<                 t18 = (*v4_h).f4;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 32, t18, "bench.loft", 132);
+<                 t19 = (*v4_h).f5;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 40, t19, "bench.loft", 132);
+<                 t20 = (*v4_h).f6;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 48, t20, "bench.loft", 132);
+---
+>                 { uint8_t *loft_w = loft_rec_w(cx, v13__vr_dst_13); if (loft_w) {
+>                     memcpy(loft_w + 0, &(*v4_h).f0, 8);
+>                     memcpy(loft_w + 8, &(*v4_h).f1, 8);
+>                     memcpy(loft_w + 16, &(*v4_h).f2, 8);
+>                     memcpy(loft_w + 24, &(*v4_h).f3, 8);
+>                     memcpy(loft_w + 32, &(*v4_h).f4, 8);
+>                     memcpy(loft_w + 40, &(*v4_h).f5, 8);
+>                     memcpy(loft_w + 48, &(*v4_h).f6, 8);
+>                 } }
+47666,47679c47661,47669
+<                 t14 = (*v4_h).f0;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 0, t14, "bench.loft", 132);
+<                 t15 = (*v4_h).f1;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 8, t15, "bench.loft", 132);
+<                 t16 = (*v4_h).f2;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 16, t16, "bench.loft", 132);
+<                 t17 = (*v4_h).f3;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 24, t17, "bench.loft", 132);
+<                 t18 = (*v4_h).f4;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 32, t18, "bench.loft", 132);
+<                 t19 = (*v4_h).f5;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 40, t19, "bench.loft", 132);
+<                 t20 = (*v4_h).f6;
+<                 loft_set_int_at(cx, v13__vr_dst_13, 48, t20, "bench.loft", 132);
+---
+>                 { uint8_t *loft_w = loft_rec_w(cx, v13__vr_dst_13); if (loft_w) {
+>                     memcpy(loft_w + 0, &(*v4_h).f0, 8);
+>                     memcpy(loft_w + 8, &(*v4_h).f1, 8);
+>                     memcpy(loft_w + 16, &(*v4_h).f2, 8);
+>                     memcpy(loft_w + 24, &(*v4_h).f3, 8);
+>                     memcpy(loft_w + 32, &(*v4_h).f4, 8);
+>                     memcpy(loft_w + 40, &(*v4_h).f5, 8);
+>                     memcpy(loft_w + 48, &(*v4_h).f6, 8);
+>                 } }

@@ -3582,6 +3582,16 @@ pub fn pass_end_backing_detach() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
 }
 
+/// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
+/// the store its OWNER slot adopted even where the capture's local still names it
+/// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
+/// and the next pass reads freed memory (`@FR-L-CapKeep`).
+#[must_use]
+pub fn pass_end_owner_give_back() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_OWNER_GIVE_BACK"))
+}
+
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
 /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
 /// frame's arm release free the same store.

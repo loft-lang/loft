@@ -279,6 +279,16 @@ impl SlotLinks {
     }
 }
 
+/// `@FR-O-Borrow-Final` — what a body's own lowering rewrites on a definition (its return, the hidden
+/// attributes `ref_return` renames and retypes, its variable table), as pass 2 began the body.
+pub(crate) struct BodyStart {
+    pub(crate) returned: Type,
+    pub(crate) attributes: Vec<crate::data::Attribute>,
+    /// The name index beside `attributes`, restored with them.
+    pub(crate) attr_names: std::collections::HashMap<String, usize>,
+    pub(crate) variables: crate::variables::Function,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -1095,6 +1105,30 @@ pub struct Parser {
     /// may not grow its signature; one at or above it (a generic instance, a lazy wrapper, a
     /// bound stub) first exists on pass 2, which is its only parse.  `u32::MAX` during pass 1.
     pub(crate) pass1_defs: u32,
+    /// `@FR-O-Borrow-Final` — the functions whose bodies the current parse has begun, in the order
+    /// it reached them: a caller reached before its callee read the callee's return as the parse
+    /// before left it.  Cleared by `reparse_main`.
+    pub(crate) body_order: Vec<u32>,
+    /// `@FR-O-Borrow-Final` — each body as pass 2 began it, recorded by `begin_final_body` when pass 2
+    /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
+    /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
+    pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
+    pub(crate) pass2_repeating: bool,
+    /// `@FR-O-Borrow-Final` — the functions whose pass-1 body has ended: a call to one of them
+    /// reads a return pass 1 settled.  A call to the function itself, or to one whose body
+    /// comes later, reads a return nobody has settled yet (`reads_unsettled_return`).
+    pub(crate) pass1_ended: crate::fxhash::FxHashSet<u32>,
+    /// `@FR-O-Borrow-Final` — how many calls pass 1 has read whose return nobody settled yet and
+    /// that pass a reference other than a parameter (`note_unsettled_call`).  A return site
+    /// compares it before and after its value is read.
+    pub(crate) unsettled_calls: u32,
+    /// `@FR-O-Borrow-Final` — the return sites (function, line, column) whose value pass 1 read
+    /// through such a call: they copy into the buffer on BOTH passes, so the protocol pass 1
+    /// hands a caller lowered above is the one pass 2 keeps.
+    pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
+    /// The return site being delivered reads its value through such a call (`ret_site_reads`).
+    pub(crate) ret_site_unsettled: bool,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2359,6 +2393,13 @@ impl Parser {
             par_replay_body: None,
             late_text_tails: Vec::new(),
             pass1_defs: u32::MAX,
+            body_order: Vec::new(),
+            pass2_start: crate::fxhash::FxHashMap::default(),
+            pass2_repeating: false,
+            pass1_ended: crate::fxhash::FxHashSet::default(),
+            unsettled_calls: 0,
+            unsettled_sites: crate::fxhash::FxHashSet::default(),
+            ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),

@@ -6156,7 +6156,7 @@ impl Parser {
                     let as_text = matches!(tp.base(), Type::Text(_))
                         && !matches!(ctp.base(), Type::Text(_))
                         && !ctp.is_unknown()
-                        && !matches!(ctp, Type::Never | Type::Null);
+                        && !matches!(ctp.base(), Type::Never | Type::Null);
                     // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
                     let cursor = self.cursor_cast(code, cast_src, &tp);
                     let by_operator = if cursor.is_some() {

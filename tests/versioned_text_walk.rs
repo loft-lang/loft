@@ -54,3 +54,35 @@ fn the_cells_hold_under_the_falsifiers_with_each_switch() {
         }
     }
 }
+
+#[test]
+fn a_walk_that_writes_only_the_result_borrows_and_one_that_writes_its_parameter_does_not() {
+    let borrows = |env: &[(&str, &str)]| -> String {
+        let mut e = vec![("LOFT_TRACE_TEXT_BORROW", "1")];
+        e.extend_from_slice(env);
+        let out = loft(&["--emit-c", loft::platform::null_sink()], &e);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let on = borrows(&[]);
+    for (f, v) in [("n_lex", "arg"), ("n_measure", "a")] {
+        assert!(
+            on.contains(&format!(
+                "{f}: `{v}` borrows its element while `argv`'s store is not the buffer's"
+            )),
+            "{f} borrows while the stores differ:\n{on}"
+        );
+    }
+    assert!(
+        on.contains(
+            "n_logged: `w` no versioned borrow — a writer to a store the frame did not mint"
+        ),
+        "logged's walk writes its parameter's store:\n{on}"
+    );
+    // The C decides the clause where it sets up a body's texts; with the versioned copy
+    // switched off no walk is offered to it.
+    let off = borrows(&[("LOFT_NO_DISTINCT_VERSION", "1")]);
+    assert!(
+        !off.contains("is not the buffer's"),
+        "no versioned copy, no versioned borrow:\n{off}"
+    );
+}

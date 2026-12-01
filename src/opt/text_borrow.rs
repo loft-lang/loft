@@ -189,6 +189,120 @@ pub fn borrowed_text_walks(
     out
 }
 
+/// `@FR-R-TextBorrow`'s versioned clause — the walks [`borrowed_text_walks`] declined only for
+/// writing a store, where every writer in the loop's rest names a store this frame minted or
+/// the hidden return buffer (or a local bound from it), and the walked vector's dep chain ends
+/// at a PARAMETER.  While that parameter's store is not the return buffer's, no write of the
+/// loop can grow, free or rewrite the store the element's bytes live in — the walk clause's
+/// own condition, proven by a run-time test of the two store numbers instead of by the
+/// absence of writes (`@FR-R-Alias`'s versioned copy tests the same).  Answers each loop
+/// variable with that parameter.
+#[must_use]
+pub fn versioned_text_walks(
+    data: &Data,
+    def_nr: u32,
+    sliced: &BTreeSet<u16>,
+    tables: &BTreeMap<u16, SplitTable>,
+) -> HashMap<u16, u16> {
+    let def = data.def(def_nr);
+    let vars = def.variables();
+    let body = def.code();
+    let trace = std::env::var("LOFT_TRACE_TEXT_BORROW").is_ok();
+    let mut out = HashMap::new();
+    let Some(rb) = crate::opt::attrs::retbuf_var(data, def_nr) else {
+        return out;
+    };
+    if body.any_node(&mut |n| matches!(n, Value::Yield(_))) {
+        return out;
+    }
+    let minted = crate::opt::store_text_borrow::frame_minted_locals(data, vars, body, &[rb]);
+    // The parameter a variable's dep chain ends at, through single-dep views.
+    let root = |v: u16| -> Option<u16> {
+        let mut cur = v;
+        for _ in 0..16 {
+            if vars.is_argument(cur) {
+                return Some(cur);
+            }
+            let [d] = vars.tp(cur).depend()[..] else {
+                return None;
+            };
+            cur = d;
+        }
+        None
+    };
+    let mut fx = crate::opt::facts::Facts::fresh();
+    body.any_node(&mut |n| {
+        let Value::Loop(lp) = n else {
+            return false;
+        };
+        if lp.name != "For loop" || lp.operators.is_empty() {
+            return false;
+        }
+        let Some((p, _index, vec, _read)) = text_walk_head(&lp.operators[0], data) else {
+            return false;
+        };
+        if sliced.contains(&vec) || !matches!(vars.tp(p).base(), Type::Text(_)) {
+            return false;
+        }
+        let rest: Vec<Value> = lp.operators[1..]
+            .iter()
+            .map(|s| as_emitted_by_tables(s, tables, data))
+            .collect();
+        if !rest.iter().any(|s| may_write_store(s, data, &mut fx)) {
+            return false; // the walk clause's own: no test needed
+        }
+        let verdict = match root(vec) {
+            Some(r) if r != rb && crate::data::is_dbref(vars.tp(r).base()) => {
+                if let Some(why) = lp.operators[1..]
+                    .iter()
+                    .find_map(|s| text_escapes(s, p, data))
+                {
+                    Err(why)
+                } else if let Some(why) = rest.iter().find_map(|s| {
+                    crate::opt::store_text_borrow::foreign_store_writer(
+                        s,
+                        data,
+                        &minted,
+                        &mut fx,
+                        Some(vars),
+                    )
+                }) {
+                    Err(why)
+                } else {
+                    Ok(r)
+                }
+            }
+            _ => Err("the walked vector is no parameter's"),
+        };
+        match verdict {
+            Ok(r) => {
+                crate::rewrite_census::fired("R-TextBorrow/versioned", 1);
+                if trace {
+                    eprintln!(
+                        "[text-borrow] {}: `{}` borrows its element while `{}`'s store is not the buffer's",
+                        def.name(),
+                        vars.name(p),
+                        vars.name(r)
+                    );
+                }
+                out.insert(p, r);
+            }
+            Err(why) => {
+                crate::rewrite_census::declined_in("R-TextBorrow/versioned", def.name(), vars.name(p), why);
+                if trace {
+                    eprintln!(
+                        "[text-borrow] {}: `{}` no versioned borrow — {why}",
+                        def.name(),
+                        vars.name(p)
+                    );
+                }
+            }
+        }
+        false
+    });
+    out
+}
+
 /// The first mention of text variable `p` under `node` that is NOT a text-value read, as
 /// [`borrowed_text_walks`] defines one — or `None` when every mention is.  Walks the tree
 /// by hand rather than through `any_node` because the question is about a mention's

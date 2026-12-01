@@ -8249,24 +8249,19 @@ use a separate collection or add after the loop"
                 }
             }
         }
-        // @FR-O-Latest, loft#1466 — a CALL RESULT's borrow list is the CALLEE's answer, and on
-        // pass 1 the callee has not been read yet.  What pass 1 publishes for it is a guess
-        // about the shape the body will take; where the body MATERIALISES its answer
-        // (`return_projects_into_local` picking `MaterializeView`, which a nullable element
-        // binding needs because the tagged-slot read is not emittable on pass 1) the guess is a
-        // borrow of a parameter where the truth is a store of the callee's own.  `is_equal`
-        // collapses deps, so `change_var_type`'s equality early-return keeps the guess: the
-        // caller's local reads `-> S?["q"]`, `owns_freeable_store` sees a non-empty list, no
-        // free is emitted, and the record the callee minted is orphaned once per call.
+        // @FR-O-Latest, `(O-Witness)` — on pass 2 a binding's borrow list is rebuilt from its
+        // first assignment from a CALL: what the pass's earlier assignments to it contributed is
+        // cleared there.  A dep list is one per binding, flow-insensitively, so without the
+        // clear a local that viewed a store before it took a call's result (`x: H = s.h ?? b;
+        // x.id = 7; x = mk(9)`) still read as that view at the rebind, and the store it
+        // displaced was dropped one rebind late (loft-suite `H-Move/1628`, both backends).
+        // First, and not last: replacing at every assignment drops what the binding's other
+        // assignments contributed — that form freed the caller's vector under a sibling
+        // `t = head_dense(qd)` (loft#1466's dense control, `USE AFTER FREE`).
         //
-        // Pass 2 re-derives every assignment, so its union is the whole answer and pass 1's is
-        // redundant — the binding's list is therefore CLEARED at its first pass-2 assignment
-        // and rebuilt from there.  First, and not last: a dep list is flow-INsensitive, one
-        // list per binding for every assignment to it, so replacing at the LAST assignment
-        // drops what the binding's other assignments contributed.  Measured rather than
-        // reasoned — the replace-at-every-assignment form freed the caller's vector out from
-        // under a sibling `t = head_dense(qd)` in the same function, and this file's own dense
-        // control read `USE AFTER FREE store #13 type=main_vector<S66>`.
+        // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
+        // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
+        // for it to drop, and that cell passes without it.
         //
         // A CALL, and only a call, opens it: that is the producer whose deps are not the
         // caller's to know, the same bound loft#957 drew for the same reason.  Every other

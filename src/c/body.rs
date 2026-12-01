@@ -150,6 +150,9 @@ fn kind_of(c: CType) -> K {
     }
 }
 
+/// Admission bound on `__nn` parameter seeding per call (`@FR-R-NonSentinelParam`).
+const NN_TWIN_PARAMS: usize = 22;
+
 /// One function's body under construction.
 // Its flags are independent per-rewrite facts about one function, not one state to enumerate.
 #[allow(clippy::struct_excessive_bools)]
@@ -212,9 +215,9 @@ pub(crate) struct FnWriter<'a> {
     /// The grown headers the statement being emitted handed to a `__kh` twin, which kept them
     /// current: the refresh after it skips them.
     kh_passed: std::collections::HashSet<String>,
-    /// A `__nn` twin: the parameters its caller's arguments prove (`super::NN_MASK`).
+    /// A `__nn` twin (`Assumption::NonSentinel`): the parameters its caller's arguments prove.
     nn_seed: Vec<u16>,
-    /// A `__rg` twin (`super::RG_BIT`): its integer parameters seeded within `[-L, L]`, the
+    /// A `__rg` twin (`Assumption::Interval`): its integer parameters seeded within `[-L, L]`, the
     /// base of its range facts (`nn_facts`).
     rg_seed: crate::opt::range::Ranges,
     /// `@FR-R-RangedCall`'s guarded copy: the facts the copy being written runs under, which
@@ -307,7 +310,7 @@ pub(crate) struct FnWriter<'a> {
     /// chain operators, and the guard they branch on (`None` in the plain copy of an innermost
     /// loop, where every one is plain).
     plain_chains: Vec<(std::collections::HashSet<usize>, Option<String>)>,
-    /// `@FR-R-Version` — a fast twin's leaf plan (`super::VF_BIT`), and per enclosing loop the
+    /// `@FR-R-Version` — a fast twin's leaf plan (`Assumption::Fast`), and per enclosing loop the
     /// facts of an innermost counted one (`None` for any other loop).
     vf: Option<std::rc::Rc<crate::opt::version::Leaf>>,
     versions: Vec<Option<version::VLoop>>,
@@ -371,8 +374,6 @@ pub(crate) struct FnWriter<'a> {
     /// path, the header, the element size and whether its pushes write through the record
     /// address it holds (`@FR-R-Push`'s sole-growth clause), innermost last.
     push_heads: Vec<Vec<(crate::opt::writes::PathKey, String, u32, bool)>>,
-    /// The header gate's memo of which callees write a store.
-    hoist_cache: std::collections::HashMap<u32, bool>,
     /// The locals `(R-Place)` put in another record's store (`hoist::placed_locals`), for
     /// the store facts the loop verdict proves bases apart with.
     placed: std::collections::HashSet<u16>,
@@ -559,7 +560,9 @@ fn borrowed_texts(
         cx.data, d, &tables,
     ));
     // `@FR-R-SliceBorrow` rides on the same analysis: a value slice of a text parameter.
-    let store = crate::opt::store_text_borrow::borrowed_store_texts(cx.data, d, &walks, true);
+    let versioned = versioned_walks(cx, d, &sliced, &tables);
+    let already = with_versioned(&walks, &versioned);
+    let store = crate::opt::store_text_borrow::borrowed_store_texts(cx.data, d, &already, true);
     // Every variable the clause admits — the `?` / `??` temps it borrows a parameter's text
     // for as well as its statement-bound locals, as native's `walks.extend(store.borrows)`.
     let plain = store
@@ -577,22 +580,7 @@ fn borrowed_texts(
         } else {
             store.work.clone()
         };
-    // The tested clause: a local whose scope also writes the return buffer borrows while each
-    // root parameter's store is not the buffer's, tested at its bind, and copies into a text
-    // of its own (`loft_own<v>`) otherwise.  `LOFT_NO_C_TESTED_BORROW=1` keeps the copy.
-    let tested: std::collections::HashMap<u16, Vec<u16>> =
-        if crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
-            || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
-        {
-            std::collections::HashMap::new()
-        } else {
-            store
-                .tested
-                .iter()
-                .filter(|(v, _)| !store.work.contains(v))
-                .map(|(v, r)| (*v, r.clone()))
-                .collect()
-        };
+    let tested = tested_locals(cx, d, &store, versioned);
     for v in walks
         .keys()
         .copied()
@@ -638,6 +626,73 @@ fn borrowed_texts(
             return (b, tested, store.slices);
         }
     }
+}
+
+/// `@FR-R-TextBorrow`'s tested clause for the C: a local whose scope also writes the return
+/// buffer borrows while each root parameter's store is not the buffer's, tested at its bind,
+/// and copies into a text of its own (`loft_own<v>`) otherwise — with each versioned walk
+/// (`versioned_walks`) beside them, tested on its parameter.  `LOFT_NO_C_TESTED_BORROW=1`
+/// keeps the copy.
+fn tested_locals(
+    cx: &Cx,
+    d: u32,
+    store: &crate::opt::store_text_borrow::StoreTextBorrows,
+    versioned: std::collections::HashMap<u16, u16>,
+) -> std::collections::HashMap<u16, Vec<u16>> {
+    let mut tested: std::collections::HashMap<u16, Vec<u16>> =
+        if crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
+            || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
+        {
+            std::collections::HashMap::new()
+        } else {
+            store
+                .tested
+                .iter()
+                .filter(|(v, _)| !store.work.contains(v))
+                .map(|(v, r)| (*v, r.clone()))
+                .collect()
+        };
+    tested.extend(versioned.into_iter().map(|(p, r)| (p, vec![r])));
+    tested
+}
+
+/// The walks the store clauses see: `walks`, and each versioned walk (`versioned_walks`) beside
+/// them — it borrows its element too, on a run-time test, so a slice of it is a source
+/// (`@FR-R-SliceBorrow`'s walk clause).
+fn with_versioned(
+    walks: &std::collections::HashMap<u16, crate::opt::text_borrow::TextBorrow>,
+    versioned: &std::collections::HashMap<u16, u16>,
+) -> std::collections::HashMap<u16, crate::opt::text_borrow::TextBorrow> {
+    let mut already = walks.clone();
+    already.extend(
+        versioned
+            .keys()
+            .map(|&p| (p, crate::opt::text_borrow::TextBorrow { read: None })),
+    );
+    already
+}
+
+/// `@FR-R-TextBorrow`'s versioned clause for the C: a walk declined only for writing the return
+/// buffer or stores the frame minted borrows its element on the tested clause's run-time test —
+/// its parameter's store is not the buffer's — and copies into `loft_own<v>` when it is
+/// (`opt::text_borrow::versioned_text_walks`).  The test is `@FR-R-Alias`'s versioned copy's,
+/// made at each bind, so `LOFT_NO_DISTINCT_VERSION=1` keeps the copy, as
+/// `LOFT_NO_C_TESTED_BORROW=1` does for every tested bind.  Answers each walk variable with
+/// its parameter; the store clauses also see these walks as walks, so a slice of one borrows
+/// (`@FR-R-SliceBorrow`'s walk clause).
+fn versioned_walks(
+    cx: &Cx,
+    d: u32,
+    sliced: &std::collections::BTreeSet<u16>,
+    tables: &std::collections::BTreeMap<u16, crate::opt::text_borrow::SplitTable>,
+) -> std::collections::HashMap<u16, u16> {
+    if cx.switches.distinct_version_disabled
+        || crate::env_once!(std::env::var("LOFT_NO_C_TESTED_BORROW").is_ok_and(|v| v != "0"))
+        || crate::opt::hoist::retbuf_var(cx.data, d).is_none()
+    {
+        return std::collections::HashMap::new();
+    }
+    crate::opt::text_borrow::versioned_text_walks(cx.data, d, sliced, tables)
 }
 
 /// `LOFT_TRACE_TEXTS=1` — what the text analyses a body is set up with decided for function
@@ -840,8 +895,25 @@ fn view_bind(cx: &Cx, vars: &Function, borrowed: &[bool], x: &Value) -> bool {
                     && !matches!(vars.tp(*w).base(), crate::data::Type::RefVar(_)))
         }
         Value::Text(_) => true,
-        // A substring is left out: the C may copy its source into a statement temporary first,
-        // which a view would outlive (three corpus programs did).
+        // `@FR-R-SliceBorrow`: a substring of a VARIABLE that is itself a view — a text
+        // parameter or a borrowed local — is `loft_text_sub` over that view, a view of the same
+        // bytes with no temporary between.  A substring of any other expression is left out:
+        // the C may copy its source into a statement temporary first, which a view would
+        // outlive (three corpus programs did).
+        // Its bounds must be plain integer arithmetic too: a bound that calls a function or
+        // reads a text (`len(marker)`) can queue a statement temporary of its own.
+        Value::Call(d, args) if cx.data.def(*d).name() == "OpGetTextSub" => {
+            matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
+                && view_bind(cx, vars, borrowed, &args[0])
+                && args[1..].iter().all(|b| {
+                    !b.any_node(&mut |n| {
+                        matches!(n, Value::Call(g, _) if {
+                            let name = cx.data.def(*g).name();
+                            !name.starts_with("Op") || name.contains("Text")
+                        })
+                    })
+                })
+        }
         Value::Call(d, _) => cx.data.def(*d).name() == "OpGetText",
         _ => false,
     }
@@ -856,7 +928,7 @@ impl<'a> FnWriter<'a> {
             .iter()
             .filter(|v| borrowed.get(**v as usize).copied().unwrap_or(false))
             .count();
-        FnWriter {
+        let w = FnWriter {
             cx,
             d,
             vars: def.variables(),
@@ -968,7 +1040,6 @@ impl<'a> FnWriter<'a> {
             hoisted_memos: std::collections::HashSet::new(),
             sticky: Vec::new(),
             sticky_temps: Vec::new(),
-            hoist_cache: std::collections::HashMap::new(),
             placed: crate::opt::hoist::placed_locals(def.code(), cx.data),
             hosts: crate::opt::hoist::placed_hosts(def.code(), cx.data),
             assumed: Vec::new(),
@@ -1028,9 +1099,19 @@ impl<'a> FnWriter<'a> {
             yields: 0,
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
-        }
+        };
+        cx.facts.borrow_mut().enter_fn();
+        w
     }
+}
 
+impl Drop for FnWriter<'_> {
+    fn drop(&mut self) {
+        self.cx.facts.borrow_mut().leave_fn();
+    }
+}
+
+impl FnWriter<'_> {
     /// The parameters' declarations as the signature spells them (`param_decls`).
     pub(crate) fn param_decls(mut self, decls: std::collections::HashMap<u16, String>) -> Self {
         self.param_decls = decls;
@@ -1069,7 +1150,7 @@ impl<'a> FnWriter<'a> {
         )
     }
 
-    /// This is the place twin for `mask` (`twin_name`): each `&` parameter whose bit is set is
+    /// This is the place twin for `mask` (`spell_twin`): each `&` parameter whose bit is set is
     /// a store link — a `loft_ref` to the place — as a `&` local bound to a field is.
     pub(crate) fn places(mut self, mask: u64) -> Self {
         if mask != 0 {
@@ -1094,7 +1175,7 @@ impl<'a> FnWriter<'a> {
 
     /// This is an `__inv` twin (`@FR-R-Inputs`): `frame` is the headers its caller hands it,
     /// valid for the call, since an admitted callee grows no store.
-    /// An `__ap` twin (`super::AP_BIT`, `@FR-R-AppendTwin`): the return buffer is the caller's
+    /// An `__ap` twin (`Assumption::AppendBuf`, `@FR-R-AppendTwin`): the return buffer is the caller's
     /// vector, so none of its clears run and it is minted only where the caller handed none;
     /// the result never adopts the buffer (`@FR-R-RetAdopt` binds the result to it and clears
     /// it — the caller's elements).
@@ -1143,7 +1224,7 @@ impl<'a> FnWriter<'a> {
         self.tr.is_some() || self.ps_lean()
     }
 
-    /// A `__d` twin (`super::DS_BIT`, `@FR-R-Destination`): the return buffer is the caller's
+    /// A `__d` twin (`Assumption::Destination`, `@FR-R-Destination`): the return buffer is the caller's
     /// fresh element, a write to one of its scalar fields is the local the twin answers, and
     /// `return buf` answers those locals as a tuple.  The result never adopts the buffer.
     pub(crate) fn destination(mut self, on: bool) -> Self {
@@ -1154,7 +1235,7 @@ impl<'a> FnWriter<'a> {
         self
     }
 
-    /// A fast twin (`super::VF_BIT`, `@FR-R-Version`): each decided `if` its arm, each proven
+    /// A fast twin (`Assumption::Fast`, `@FR-R-Version`): each decided `if` its arm, each proven
     /// element access at its index, each tested operation plain.
     pub(crate) fn version_fast(mut self, on: bool) -> Result<Self, String> {
         if on {
@@ -1168,7 +1249,7 @@ impl<'a> FnWriter<'a> {
         Ok(self)
     }
 
-    /// A `__nk` twin (`super::NK_BIT`): the body without its keep statement.
+    /// A `__nk` twin (`Assumption::NoKeep`): the body without its keep statement.
     pub(crate) fn nokeep(mut self, on: bool) -> Result<Self, String> {
         if on {
             self.nk_skip = Some(
@@ -1179,7 +1260,7 @@ impl<'a> FnWriter<'a> {
         Ok(self)
     }
 
-    /// A `__kh` twin (`super::KH_BIT`): its caller's header `(*khp)`, in the input frame, is a
+    /// A `__kh` twin (`Assumption::Kept`): its caller's header `(*khp)`, in the input frame, is a
     /// grown header — derived again through the pointer after every growth statement.
     pub(crate) fn kept_growth(mut self, on: bool) -> Self {
         if on {
@@ -1188,14 +1269,13 @@ impl<'a> FnWriter<'a> {
         self
     }
 
-    /// A `__nn` twin (`super::NN_MASK`): its proof seeds the parameters the mask names.
-    pub(crate) fn nn_seed(mut self, mask: u64) -> Self {
-        let bits = (mask & super::NN_MASK) >> super::NN_SHIFT;
-        self.nn_seed = (0..26u16).filter(|i| bits & (1 << i) != 0).collect();
+    /// A `__nn` twin (`Assumption::NonSentinel`): its proof seeds the proven parameters.
+    pub(crate) fn nn_seed(mut self, seed: Vec<u16>) -> Self {
+        self.nn_seed = seed;
         self
     }
 
-    /// A `__rg` twin (`super::RG_BIT`): its range facts start from its parameters' seeds —
+    /// A `__rg` twin (`Assumption::Interval`): its range facts start from its parameters' seeds —
     /// and, for an `__inv` twin (`inv`), its scalar inputs' too, which its call site proved.
     pub(crate) fn ranged(mut self, on: bool, inv: bool) -> Self {
         if on {
@@ -2264,35 +2344,36 @@ impl<'a> FnWriter<'a> {
             text_set: false,
             address_only: false,
         };
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let facts = self.store_facts();
-        let memo = &mut *self.cx.hoist_memo.borrow_mut();
-        let v = crate::opt::hoist::hoistable(
-            b,
-            self.cx.data,
-            self.cx.stores,
-            self.d,
-            &mut crate::opt::facts::Facts::with(
-                &mut cache,
-                &mut memo.writes,
-                (!sw.callee_inputs_disabled).then_some(&mut memo.inputs),
-            )
-            .with_schema(self.cx.stores),
-            tiers,
-            None,
-            facts.as_ref(),
-        );
+        let v =
+            self.cx
+                .facts
+                .borrow_mut()
+                .fn_hoist(!sw.callee_inputs_disabled, self.cx.stores, |fx| {
+                    crate::opt::hoist::hoistable(
+                        b,
+                        self.cx.data,
+                        self.cx.stores,
+                        self.d,
+                        fx,
+                        tiers,
+                        None,
+                        facts.as_ref(),
+                    )
+                });
         // `@FR-R-Header`'s rebind clause: a bare vector the loop rebinds by navigating, held
         // apart and derived again after each rebind (`refresh_rebound_header`).
         let mut v = v;
-        let rebound = crate::opt::hoist::rebound_apart_headers(
-            b,
-            self.cx.data,
-            self.d,
-            facts.as_ref(),
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            None,
-        );
+        let rebound = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::rebound_apart_headers(
+                b,
+                self.cx.data,
+                self.d,
+                facts.as_ref(),
+                fx,
+                None,
+            )
+        });
         // Held alone — as the apart clause holds its own — the stores they live in grow
         // nowhere in the loop, so each carries its base; beside a verdict that holds other
         // paths the base is that verdict's to judge (`kept_bases`).
@@ -2317,14 +2398,16 @@ impl<'a> FnWriter<'a> {
             && v.scalars.is_empty()
             && (v.vectors.is_empty() || v.growth_free)
         {
-            let grown = crate::opt::hoist::grown_apart_headers(
-                b,
-                self.cx.data,
-                self.d,
-                facts.as_ref(),
-                &mut crate::opt::facts::Facts::over(&mut cache),
-                None,
-            );
+            let grown = self.cx.facts.borrow_mut().fn_stores(|fx| {
+                crate::opt::hoist::grown_apart_headers(
+                    b,
+                    self.cx.data,
+                    self.d,
+                    facts.as_ref(),
+                    fx,
+                    None,
+                )
+            });
             for (path, expr) in grown {
                 if !v.vectors.iter().any(|(p, _)| *p == path) {
                     pending.push(path.clone());
@@ -2333,7 +2416,6 @@ impl<'a> FnWriter<'a> {
                 }
             }
         }
-        self.hoist_cache = cache;
         // `@FR-R-Apart`: a path rooted at a value held apart names no record, so it takes no
         // header, base, push header or held scalar; the loop's other paths keep theirs.
         // `@FR-R-DeferredCopy`: a deferred local, and a view derived from one, moves to its copy
@@ -2614,18 +2696,18 @@ impl<'a> FnWriter<'a> {
         if self.windows.iter().any(|(p, _, _, _)| p == path) {
             return Ok(false);
         }
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let facts = self.store_facts();
-        let ok = crate::opt::hoist::deep_window_ok(
-            lp,
-            path,
-            data,
-            self.d,
-            Some(self.cx.stores),
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            facts.as_ref(),
-        );
-        self.hoist_cache = cache;
+        let ok = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::deep_window_ok(
+                lp,
+                path,
+                data,
+                self.d,
+                Some(self.cx.stores),
+                fx,
+                facts.as_ref(),
+            )
+        });
         if ok.is_err() {
             return Ok(false);
         }
@@ -2660,15 +2742,13 @@ impl<'a> FnWriter<'a> {
             if p.fill.is_some() || open(self, &p.path) {
                 return None;
             }
-            hoist::push_window_ok(
-                lp,
-                &p,
-                data,
-                self.d,
-                Some(self.cx.stores),
-                &mut crate::opt::facts::Facts::over(&mut self.hoist_cache),
-            )
-            .ok()?;
+            self.cx
+                .facts
+                .borrow_mut()
+                .fn_stores(|fx| {
+                    hoist::push_window_ok(lp, &p, data, self.d, Some(self.cx.stores), fx)
+                })
+                .ok()?;
             return Some(WindowLoop {
                 path: p.path,
                 vector: std::borrow::Cow::Borrowed(p.vector),
@@ -2694,15 +2774,11 @@ impl<'a> FnWriter<'a> {
         if open(self, &m.path) {
             return None;
         }
-        hoist::mint_window_ok(
-            lp,
-            &m,
-            data,
-            self.d,
-            Some(self.cx.stores),
-            &mut crate::opt::facts::Facts::over(&mut self.hoist_cache),
-        )
-        .ok()?;
+        self.cx
+            .facts
+            .borrow_mut()
+            .fn_stores(|fx| hoist::mint_window_ok(lp, &m, data, self.d, Some(self.cx.stores), fx))
+            .ok()?;
         Some(WindowLoop {
             path: m.path,
             vector: std::borrow::Cow::Owned(m.vector),
@@ -3753,16 +3829,16 @@ impl<'a> FnWriter<'a> {
         {
             return;
         }
-        let mut cache = std::mem::take(&mut self.hoist_cache);
-        let d = crate::opt::hoist::view_def_header(
-            ops,
-            at,
-            self.cx.data,
-            self.d,
-            &mut crate::opt::facts::Facts::over(&mut cache),
-            !self.cx.switches.write_hoist_disabled,
-        );
-        self.hoist_cache = cache;
+        let d = self.cx.facts.borrow_mut().fn_stores(|fx| {
+            crate::opt::hoist::view_def_header(
+                ops,
+                at,
+                self.cx.data,
+                self.d,
+                fx,
+                !self.cx.switches.write_hoist_disabled,
+            )
+        });
         let Some(d) = d else { return };
         let path: crate::opt::writes::PathKey = (d, Vec::new());
         if self.held_path(&path).is_some()
@@ -3823,23 +3899,23 @@ impl<'a> FnWriter<'a> {
             {
                 continue;
             }
-            let mut cache = std::mem::take(&mut self.hoist_cache);
             let verdict = {
                 let facts = self.store_facts();
-                crate::opt::hoist::param_view_ptr(
-                    stmts,
-                    p,
-                    data,
-                    self.cx.stores,
-                    self.d,
-                    &mut crate::opt::facts::Facts::over(&mut cache),
-                    true,
-                    &std::collections::HashSet::new(),
-                    facts.as_ref(),
-                    None,
-                )
+                self.cx.facts.borrow_mut().fn_stores(|fx| {
+                    crate::opt::hoist::param_view_ptr(
+                        stmts,
+                        p,
+                        data,
+                        self.cx.stores,
+                        self.d,
+                        fx,
+                        true,
+                        &std::collections::HashSet::new(),
+                        facts.as_ref(),
+                        None,
+                    )
+                })
             };
-            self.hoist_cache = cache;
             if let Err(why) = verdict {
                 if trace && why != "not a plain record" {
                     eprintln!(
@@ -3894,10 +3970,15 @@ impl<'a> FnWriter<'a> {
         {
             return;
         }
-        let Some(Value::Set(r, _)) = ops.get(at).map(Value::unspan) else {
+        // The bind is `hoist::view_bind`'s; a null `Set` a put-ref completes binds nothing.
+        let data = self.cx.data;
+        let Some((r, _)) = ops
+            .get(at)
+            .and_then(|s| crate::opt::hoist::view_bind(s, data))
+            .filter(|_| !crate::opt::hoist::put_ref_follows(ops, at, data))
+        else {
             return;
         };
-        let r = *r;
         if self.vr_local(r).is_some()
             || self.apr_holds(r)
             || self.rec_ptrs.iter().any(|(v, _, _)| *v == r)
@@ -3908,7 +3989,6 @@ impl<'a> FnWriter<'a> {
         // The address serves the view's field reads and writes alone (`rec_ptr_access`), so
         // only the statements up to the last of them are judged: what follows — an append's
         // finish, which may grow the store the element lives in — takes the reference.
-        let data = self.cx.data;
         let field_use = |op: &Value| {
             op.any_node(&mut |n| {
                 matches!(n, Value::Call(d, a) if (*d as usize) < data.definitions.len()
@@ -3929,25 +4009,25 @@ impl<'a> FnWriter<'a> {
         let text = !crate::env_once!(std::env::var("LOFT_NO_TEXT_FIELD").is_ok_and(|v| v != "0"))
             && held_elem
             && reads_text;
-        let mut cache = std::mem::take(&mut self.hoist_cache);
         let verdict = {
             let facts = self.store_facts();
             let remainder = apart_calls(data, facts.as_ref(), r, &ops[..=last], at);
-            crate::opt::hoist::record_view_ptr(
-                &remainder,
-                at,
-                self.cx.data,
-                self.cx.stores,
-                self.d,
-                &mut crate::opt::facts::Facts::over(&mut cache),
-                true,
-                &std::collections::HashSet::new(),
-                facts.as_ref(),
-                None,
-                text,
-            )
+            self.cx.facts.borrow_mut().fn_stores(|fx| {
+                crate::opt::hoist::record_view_ptr(
+                    &remainder,
+                    at,
+                    self.cx.data,
+                    self.cx.stores,
+                    self.d,
+                    fx,
+                    true,
+                    &std::collections::HashSet::new(),
+                    facts.as_ref(),
+                    None,
+                    text,
+                )
+            })
         };
-        self.hoist_cache = cache;
         let trace = crate::env_once!(std::env::var("LOFT_TRACE_RECPTR").is_ok_and(|v| v != "0"));
         if let Err(why) = verdict {
             if trace {
@@ -4421,6 +4501,9 @@ impl<'a> FnWriter<'a> {
     /// discharge's minted default); the address is the same either way, `LOFT_VERIFY` checks.
     fn record_ptr_line(&mut self, op: &Value, r: u16, pa: &str, rec: &str, ind: usize) {
         let Some((held, size, idx, ncc, raw)) = self.held_element_bind(op) else {
+            if let Some(why) = self.held_element_miss(op) {
+                crate::rewrite_census::declined("R-RecPtr/held", self.vars.name(r), why);
+            }
             self.line(ind, &format!("{pa} = loft_rec_ptr(cx, {rec});"));
             return;
         };
@@ -4452,8 +4535,9 @@ impl<'a> FnWriter<'a> {
     }
 
     /// `@FR-R-RecPtr`'s held-element clause: the bind `p = v[i]` (an `OpGetVector[Nullable]`),
-    /// a `for p in v` iterator's `{ i = i + 1; v[i] }`, or the `?` discharge
-    /// (`__ncc = v[i]; if __ncc { __ncc } else { a minted default }`), `v`
+    /// a `for p in v` iterator's `{ i = i + 1; v[i] }`, the `?` discharge
+    /// (`__ncc = v[i]; if __ncc { __ncc } else { a minted default }`), or the `!` discharge
+    /// (`__ncr = v[i]; if !__ncr { panic(…) }; __ncr`, [`Self::halts_on_null`]), `v`
     /// held for the loop and `i` a variable: the header, the element size, the index, and the
     /// discharge's tested temporary.  `None` for any other bind.
     fn held_element_bind(&self, op: &Value) -> Option<(String, i64, String, Option<String>, bool)> {
@@ -4518,6 +4602,18 @@ impl<'a> FnWriter<'a> {
         {
             return Some((header, size, idx, None, raw));
         }
+        // The `!` discharge (`handle_present`): `__ncr = v[i]; if !__ncr { panic(…) } else
+        // { null }; __ncr` — the halting statement leaves `__ncr` as the read left it, so the
+        // block answers the element itself, as the `?` form does on a hit.  The bind keeps its
+        // `rec != 0` test, so a miss after a panic that returned still resolves the store.
+        if let [first, halt, answer] = ops[..]
+            && let Value::Set(ncr, elem) = first.unspan()
+            && matches!(answer.unspan(), Value::Var(v) if v == ncr)
+            && self.halts_on_null(halt, *ncr)
+        {
+            let (header, size, idx, raw) = read(elem)?;
+            return Some((header, size, idx, Some(self.var(*ncr)), raw));
+        }
         let [first, last] = ops[..] else {
             return None;
         };
@@ -4534,6 +4630,71 @@ impl<'a> FnWriter<'a> {
             && matches!(args[0].unspan(), Value::Var(v) if v == ncc));
         let answers_ncc = matches!(Self::arm_value(hit).unspan(), Value::Var(v) if v == ncc);
         (tests_ncc && answers_ncc).then(|| (header, size, idx, Some(self.var(*ncc)), raw))
+    }
+
+    /// Why [`Self::held_element_bind`] answered `None` for a bind that reads a vector element
+    /// (`OpGetVector[Nullable]`) somewhere in its value — the census's reason, the first of
+    /// its tests that fails: the vector is not held for the loop, the index is neither a
+    /// variable nor a counter, or the element read stands in a bind the clause has no shape
+    /// for (a `!` discharge was one until the clause learnt it).  `None` when the bind reads
+    /// no element — that is not the clause's pattern — or the census is off.
+    fn held_element_miss(&self, op: &Value) -> Option<&'static str> {
+        if !crate::rewrite_census::declines_wanted()
+            || crate::env_once!(std::env::var("LOFT_NO_RECPTR_HELD").is_ok_and(|v| v != "0"))
+        {
+            return None;
+        }
+        let Value::Set(_, value) = op.unspan() else {
+            return None;
+        };
+        let data = self.cx.data;
+        let mut read: Option<&[Value]> = None;
+        value.any_node(&mut |n| {
+            if let Value::Call(d, args) = n
+                && args.len() == 3
+                && (*d as usize) < data.definitions.len()
+                && matches!(data.def(*d).name(), "OpGetVector" | "OpGetVectorNullable")
+            {
+                read = Some(args);
+                return true;
+            }
+            false
+        });
+        let args = read?;
+        let Some(header) = self.held_vector(&args[0]) else {
+            return Some("the element's vector is not held for the loop");
+        };
+        if !matches!(args[2].unspan(), Value::Var(_))
+            && self.counter_index(&args[2], &header).is_none()
+        {
+            return Some("the index is neither a variable nor a counter");
+        }
+        Some("the element read stands in a bind the clause has no shape for")
+    }
+
+    /// The `!` discharge's halting statement for `ncr`: `if !ncr { panic(…) } else { null }`
+    /// (`handle_present`).  Its only effect is the panic, which reads `ncr` and writes no
+    /// variable, so `ncr` holds the element the read bound.  Any other statement — another
+    /// test, a non-panic arm, an else arm that does something — may change what the block
+    /// answers, and is not this shape.
+    fn halts_on_null(&self, stmt: &Value, ncr: u16) -> bool {
+        let data = self.cx.data;
+        let named = |d: u32, name: &str| {
+            (d as usize) < data.definitions.len() && data.def(d).name() == name
+        };
+        let Value::If(cond, hit, miss) = stmt.unspan() else {
+            return false;
+        };
+        let tests_null = matches!(cond.unspan(), Value::Call(not, a) if a.len() == 1
+            && named(*not, "OpNot")
+            && matches!(a[0].unspan(), Value::Call(conv, b) if b.len() == 1
+                && named(*conv, "OpConvBoolFromRef")
+                && matches!(b[0].unspan(), Value::Var(v) if *v == ncr)));
+        let panics =
+            matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if named(*p, "n_panic"));
+        let nothing_else = matches!(Self::arm_value(miss).unspan(), Value::Null)
+            || matches!(miss.unspan(), Value::Block(b) if b.operators.iter().all(|o| matches!(o.unspan(), Value::Line(_))));
+        tests_null && panics && nothing_else
     }
 
     /// A scalar field read or in-place write of a record view whose address an enclosing block
@@ -8846,7 +9007,8 @@ impl<'a> FnWriter<'a> {
         }
         // `@FR-R-Header`'s kept-twin clause: a callee handed a vector this body holds a GROWN
         // header for takes that header by pointer and keeps it current; no refresh follows.
-        let mut mask = places;
+        use crate::twins::{Assumption, TwinKey};
+        let mut twin = TwinKey::from_places(d, places);
         let mut version: Option<String> = None;
         // A transient twin takes no other twin's arguments.
         if tr_name.is_none() {
@@ -8857,11 +9019,11 @@ impl<'a> FnWriter<'a> {
             {
                 xs.push(format!("&{h}"));
                 self.kh_passed.insert(h);
-                mask |= super::KH_BIT;
+                twin.insert(Assumption::Kept);
                 crate::rewrite_census::fired("R-Header/kept-twin", 1);
             }
             // `@FR-R-Inputs`: a callee whose every header input this body holds takes them.
-            if mask & super::KH_BIT == 0
+            if !twin.has(Assumption::Kept)
                 && super::native_c(route).is_none()
                 && args.len() < 64
                 && !self.apr_twin_call(d, args)
@@ -8872,75 +9034,74 @@ impl<'a> FnWriter<'a> {
                     version = self.version_flag(args, &inputs);
                 }
                 xs.extend(inputs);
-                mask |= super::INV_BIT;
+                twin.insert(Assumption::Inputs);
             }
-            crate::rewrite_census::fired("R-Inputs", usize::from(mask & super::INV_BIT != 0));
+            crate::rewrite_census::fired("R-Inputs", usize::from(twin.has(Assumption::Inputs)));
             if self.nk_call == Some(d) {
                 self.nk_call = None;
-                mask |= super::NK_BIT;
+                twin.insert(Assumption::NoKeep);
             }
             if self.append_call(d, args) {
-                mask |= super::AP_BIT;
+                twin.insert(Assumption::AppendBuf);
             }
             if self
                 .ds_site
                 .is_some_and(|(c, at)| c == d && at == args.as_ptr() as usize)
             {
                 self.ds_site = None;
-                mask |= super::DS_BIT;
+                twin.insert(Assumption::Destination(0));
                 crate::rewrite_census::fired("R-Destination", 1);
             }
             // `@FR-R-NonSentinelParam`'s twin clause: the parameters this call's arguments prove
             // beyond the program-wide fact go to a `__nn` twin that seeds them.
             if super::native_c(route).is_none()
-                && args.len() <= super::NN_PARAMS
+                && args.len() <= NN_TWIN_PARAMS
                 && !self.apr_twin_call(d, args)
             {
-                let bits = self.nn_twin_bits(d, args);
-                if bits != 0 {
-                    mask |= bits << super::NN_SHIFT;
+                for p in self.nn_twin_params(d, args) {
+                    twin.insert(Assumption::NonSentinel(p));
                 }
             }
             // `@FR-R-RangedCall`: a call whose integer arguments this body proves within
             // `[-L, L]` takes the callee's `__rg` twin, which seeds its parameters there.
             if super::native_c(route).is_none()
                 && !self.apr_twin_call(d, args)
-                && self.ranged_call(d, args, mask & super::INV_BIT != 0)
+                && self.ranged_call(d, args, twin.has(Assumption::Inputs))
             {
-                mask |= super::RG_BIT;
+                twin.insert(Assumption::Interval);
             }
             // `@FR-R-Apart` instance 4: an apart value handed over goes to the callee's `__apr` twin,
             // which takes it as its buffers (`expr` answered them at that argument).
             if self.apr_twin_call(d, args) {
-                mask |= super::APR_BIT;
+                twin.insert(Assumption::Apart);
             }
             // `@FR-R-DecodeView`: a region function called from a twin or a root is its `__dv`
             // twin, with whatever other variant this call takes.
             if self.dv_call(d) {
-                mask |= super::DV_BIT;
+                twin.insert(Assumption::DecodeView);
             }
         }
         let tr_named = tr_name.is_some();
         let name = if let Some(n) = tr_name {
             n
-        } else if mask == 0 {
+        } else if twin.is_plain() {
             name
         } else if super::native_c(route).is_some() || args.len() > 63 {
             return Err(format!("a store place handed to a & parameter of {callee}"));
         } else {
-            cx.request_twin(d, mask);
-            if mask & super::INV_BIT != 0
+            cx.request_twin(twin.clone());
+            if twin.has(Assumption::Inputs)
                 && let Some(calls) = self.loop_calls.last()
             {
                 cx.loop_callees.borrow_mut().extend(calls.iter().copied());
             }
-            super::twin_name(cx.data, d, mask)
+            super::spell_twin(cx.data, &twin)
         };
         // `@FR-R-AppendTwin`'s window clause: a twin that takes its caller's window gets this
         // twin's own where the buffer is one of its window paths, else one opened over the
         // buffer for the call and synced after it.
         let mut fresh = None;
-        if mask & super::AP_BIT != 0
+        if twin.has(Assumption::AppendBuf)
             && let Some(size) = cx.ap_window(d)
         {
             let at = def
@@ -8973,7 +9134,7 @@ impl<'a> FnWriter<'a> {
             }
         }
         // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-        let wr = self.wr_call == Some(args.as_ptr() as usize) && mask == 0 && !tr_named;
+        let wr = self.wr_call == Some(args.as_ptr() as usize) && twin.is_plain() && !tr_named;
         let name = if wr {
             self.wr_call = None;
             cx.work_twin(d).ok_or("no work twin")?
@@ -8982,20 +9143,24 @@ impl<'a> FnWriter<'a> {
         };
         // `@FR-R-Version`'s callee clause: inside a fast twin, a leaf it walked calls that
         // leaf's own fast twin (its decided tests are in this one's precondition).
-        let callee_fast =
-            mask & super::INV_BIT != 0 && self.vf.as_ref().is_some_and(|l| l.callees.contains(&d));
+        let callee_fast = twin.has(Assumption::Inputs)
+            && self.vf.as_ref().is_some_and(|l| l.callees.contains(&d));
         let call = match &version {
             _ if callee_fast => {
-                cx.request_twin(d, mask | super::VF_BIT);
-                let fast = super::twin_name(cx.data, d, mask | super::VF_BIT);
+                let fast_key = twin.with(Assumption::Fast);
+                let fast = super::spell_twin(cx.data, &fast_key);
+                cx.request_twin(fast_key);
                 format!("{fast}({})", super::cx_args(&xs))
             }
             // `@FR-R-Version`: the fast twin where the flag holds, the twin as written elsewhere.
             Some(flag)
-                if mask & super::INV_BIT != 0 && mask & super::AP_BIT == 0 && fresh.is_none() =>
+                if twin.has(Assumption::Inputs)
+                    && !twin.has(Assumption::AppendBuf)
+                    && fresh.is_none() =>
             {
-                cx.request_twin(d, mask | super::VF_BIT);
-                let fast = super::twin_name(cx.data, d, mask | super::VF_BIT);
+                let fast_key = twin.with(Assumption::Fast);
+                let fast = super::spell_twin(cx.data, &fast_key);
+                cx.request_twin(fast_key);
                 let xs = super::cx_args(&xs);
                 if self.versions_hold.contains(flag) {
                     format!("{fast}({xs})")
@@ -9026,15 +9191,15 @@ impl<'a> FnWriter<'a> {
         // through its `__wr` twin, and the call's value is a view of that buffer — what the
         // interpreter's text return is — not a copy of it taken on the way out.
         if ret == CType::Text
-            && mask == 0
+            && twin.is_plain()
             && !tr_named
             && !native
             && !crate::env_once!(std::env::var("LOFT_NO_BUFFER_RETURN").is_ok_and(|v| v != "0"))
             && let Some(p) = cx.answers_work(d, true)
             && xs.get(p).is_some_and(|x| plain_place(x))
-            && let Some(twin) = cx.work_twin(d)
+            && let Some(wt) = cx.work_twin(d)
         {
-            self.line(ind, &format!("{twin}({});", super::cx_args(&xs)));
+            self.line(ind, &format!("{wt}({});", super::cx_args(&xs)));
             crate::rewrite_census::fired("R-BufferReturn", 1);
             if call_site_buffer(&args[p])
                 && let Some(w) = xs[p].strip_prefix('&')
@@ -9054,18 +9219,18 @@ impl<'a> FnWriter<'a> {
         })
     }
 
-    /// `@FR-R-NonSentinelParam`'s twin clause: the bit set of `d`'s parameters this call's
+    /// `@FR-R-NonSentinelParam`'s twin clause: the parameter positions of `d` this call's
     /// arguments prove non-sentinel — under this function's own facts, a `__nn` twin's seed
     /// included — that the program-wide fact does not.  Only for a callee where the seed can
     /// buy a plain operator: one that divides or takes a remainder by a literal, itself or in a
-    /// function it calls directly.  0 under `LOFT_NO_NN_TWINS=1`.
-    fn nn_twin_bits(&mut self, d: u32, args: &[Value]) -> u64 {
+    /// function it calls directly.  Empty under `LOFT_NO_NN_TWINS=1`.
+    fn nn_twin_params(&mut self, d: u32, args: &[Value]) -> Vec<u16> {
         if crate::env_once!(std::env::var("LOFT_NO_NN_TWINS").is_ok_and(|v| v != "0")) {
-            return 0;
+            return Vec::new();
         }
         let data = self.cx.data;
         let Some(cand) = crate::opt::non_sentinel::candidate_params(data, d) else {
-            return 0;
+            return Vec::new();
         };
         let divides = |f: u32| {
             let mut hit = false;
@@ -9095,23 +9260,24 @@ impl<'a> FnWriter<'a> {
             hit
         };
         if !worth {
-            return 0;
+            return Vec::new();
         }
         let global = crate::opt::non_sentinel::proven_param_flags(data, d).unwrap_or_default();
         let facts = self.nn_facts();
-        let mut bits = 0u64;
-        for (i, a) in args.iter().enumerate().take(super::NN_PARAMS) {
+        let mut proven = Vec::new();
+        for (i, a) in args.iter().enumerate().take(NN_TWIN_PARAMS) {
             if cand.get(i).copied().unwrap_or(false)
                 && !global.get(i).copied().unwrap_or(false)
                 && crate::opt::non_sentinel::non_sentinel(data, &facts.0, a)
+                && let Ok(idx) = u16::try_from(i)
             {
-                bits |= 1 << i;
+                proven.push(idx);
             }
         }
-        if bits != 0 {
+        if !proven.is_empty() {
             crate::rewrite_census::fired("R-NonSentinelParam/twin", 1);
         }
-        bits
+        proven
     }
 
     /// The grown header (with its base) an enclosing frame holds for the vector argument of
@@ -9302,7 +9468,7 @@ impl<'a> FnWriter<'a> {
         let mut xs = vec![String::new(); shapes.len()];
         let mut values = Vec::new();
         // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) —
-        // the last reaches each function through its place twin (`twin_name`).
+        // the last reaches each function through its place twin (`spell_twin`).
         let mut modes = Vec::with_capacity(shapes.len());
         let flag_tp = crate::data::Type::RefVar(Box::new(crate::data::Type::Boolean));
         for (i, (c, link)) in sig_params.iter().enumerate() {

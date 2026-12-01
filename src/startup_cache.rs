@@ -496,6 +496,7 @@ pub fn native_lib_context(html: bool, open_world: bool) -> String {
 
 /// Hand the shim builder the dependency headers a cached parse declared (@C165), grouped by
 /// package.
+#[cfg(feature = "mmap")]
 fn declare_dep_headers(lines: Vec<(String, String, Vec<String>)>) {
     let mut by_pkg: Vec<(String, Vec<(String, Vec<String>)>)> = Vec::new();
     for (pkg_dir, dep, dirs) in lines {
@@ -943,6 +944,7 @@ pub fn save_program(
 
 /// Write a program manifest atomically, through a temp name of THIS process's own, and name the
 /// save under `LOFT_TRACE_WARM`.
+#[cfg(feature = "mmap")]
 fn publish_manifest(manifest: &std::path::Path, lines: &str) {
     let tmp = crate::file_access::with_extension(
         manifest,

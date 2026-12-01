@@ -75,6 +75,15 @@ diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
 index 14819645b0..f019ca988c 100644
 --- a/src/parser/monomorph.rs
 +++ b/src/parser/monomorph.rs
+@@ -8,7 +8,7 @@
+ //! type-variable placeholders.
+ 
+ use super::{
+-    Data, DefType, ElemRead, Function, HashMap, Level, Parser, Type, Value, diagnostic_format,
++    Data, DefType, Function, HashMap, Level, Parser, Type, Value, diagnostic_format,
+     v_block, v_set,
+ };
+ 
 @@ -1190,7 +1190,7 @@ impl Parser {
          val: Value,
          tv_nr: u32,

@@ -87,6 +87,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 (`viewed_in_pass_one`), asked where a bind needs it and never read as a borrow.
                 A temp pass 2 re-mints at pass 1's site takes pass 2's list; one pass 2 never
                 names is no variable of the body.
+                The same holds for a call: it reads its callee's FINAL return protocol, in
+                ONE pass 2.  A caller the parse reaches before its callee reads the protocol
+                pass 1 left, so pass 1's protocol must be the one pass 2 keeps.  Where pass 1
+                decided a return while reading one nobody had settled (a call to the
+                function itself, or to one declared below it), the return copies into its
+                buffer on both passes: a copy is sound whatever the callee answers.  Anything
+                a further pass would change is a defect of pass 2 (the opt-in pass 3,
+                `LOFT_PASS2_REPEAT=1`, and `LOFT_RETURN_DRIFT=1` name it).
   (O-Derived)   FREE PLACEMENT IS DERIVED, NOT DECIDED.  Free a local iff it owns its store
                 and does not transfer it out — once, at scope exit.  No per-site heuristic.
                 A VIEW owns nothing, so the derivation never frees one: a field hoisted out of a

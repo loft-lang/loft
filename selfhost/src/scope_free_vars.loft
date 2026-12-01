@@ -173,7 +173,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     // return builds (carried below); a keyed, fn-ref, tuple or generator return builds none.
     // Any other return refuses.
     record_or_vector = (scope_fn::is_record(tp) || scope_fn::base(tp) is TyVector) && !(scope_fn::base(tp) is TyRefVar);
-    if !record_or_vector && !scope_fn::is_plain(tp) && !scope_fn::is_text(tp) && !(scope_fn::base(tp) is TyFunction) && !scope_fn::is_keyed(tp) && !(scope_fn::base(tp) is TyTuple) && !(scope_fn::base(tp) is TyIterator) {
+    if !record_or_vector && !(scope_fn::base(tp) is TyRefVar) && !scope_fn::is_plain(tp) && !scope_fn::is_text(tp) && !(scope_fn::base(tp) is TyFunction) && !scope_fn::is_keyed(tp) && !(scope_fn::base(tp) is TyTuple) && !(scope_fn::base(tp) is TyIterator) {
       scope_scan::refuse(s, "returns::move_join_hooks_into_arms: a {scope_fn::kind_name(tp)} return");
     }
   }
@@ -218,6 +218,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   // the sources of a join return that own nothing.
   join_backings: vector<integer> = [];
   view_sources: vector<integer> = [];
+  rebound_sources: vector<integer> = [];
   if is_return {
     collect_return_sources(s, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
@@ -305,8 +306,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     }
     if is_return && to_scope == 1 {
       for v in 0..scope_fn::count(f) {
-        if scope_fn::rebind_orig(f, v) >= 0 && scope_fn::is_argument(f, v) && (v == ret_var || scope_fn::has(sources, v)) {
-          scope_scan::refuse(s, "free_vars: a rebound parameter returned (rebind_params)");
+        orig = scope_fn::rebind_orig(f, v);
+        if orig >= 0 && scope_fn::is_argument(f, v) && (v == ret_var || scope_fn::has(sources, v)) {
+          rebound_sources += [v * 65536 + orig];
         }
       }
     }
@@ -335,7 +337,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   expr_is_terminal = expr_ends_in_return(expr);
   // A null-arm or joined record return: hoist the value to `__ret_N`, run the sweep's frees
   // against it, then free each join source unless it is the value returned.
-  if is_return && !expr_is_terminal && (len(null_arm) > 0 || view_guarded) {
+  if is_return && !expr_is_terminal && (len(null_arm) > 0 || len(rebound_sources) > 0 || view_guarded) {
     s.ret_temp_counter += 1;
     tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
     scope_scan::set_scope_of(s, tmp, s.scope);
@@ -370,6 +372,17 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       result += [ir::NdIf {
         cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] },
         t: scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, src, w)),
+        f: ir::NdNull
+      }];
+    }
+    // A rebound parameter's own store (distinct from the one the caller handed) is released
+    // unless it is the value returned.
+    for rs in rebound_sources {
+      param = rs / 65536;
+      orig = rs % 65536;
+      result += [ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: param }, ir::NdVar { n: orig }] },
+        t: ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: param }, ir::NdVar { n: tmp }] },
         f: ir::NdNull
       }];
     }
@@ -597,23 +610,33 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     if null_arm_needs_the_value {
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_tail_{s.ret_temp_counter}", tp);
+      wrapped = wrap_ret_var(s, b, tmp, f);
       out = bind_return_temp(s, b, tmp, expr, f);
       out += ls;
-      out += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
+      out += [ir::NdReturn { inner: wrapped }];
     } else if ret_var != scope_fn::NONE {
-      out += [ir::NdReturn { inner: ir::NdVar { n: ret_var } }];
+      out += [ir::NdReturn { inner: wrap_ret_var(s, b, ret_var, f) }];
     } else if frees_follow && !(tp is TyVoid) && (call_tail || scope_fn::base(tp) is TyFunction) && !(scope_fn::base(tp) is TyIterator) {
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_tail_{s.ret_temp_counter}", tp);
+      wrapped = wrap_ret_var(s, b, tmp, f);
       bound = bind_return_temp(s, b, tmp, expr, f);
       out = bound;
       out += ls;
-      out += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
+      out += [ir::NdReturn { inner: wrapped }];
     } else {
       out += [ir::NdReturn { inner: ir::NdNull }];
     }
   }
   out
+}
+
+fn wrap_ret_var(s: scope_scan::Scopes, b: ir::Bundle, v: integer, f: ir::Function) -> ir::Node {
+  d = b.data.definitions[s.d_nr];
+  if d != null && d!.returned_ref && v >= 0 && v < scope_fn::count(f) && (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) {
+    return scope_fn::op(b, "OpVarRef", [ir::NdVar { n: v }]);
+  }
+  ir::NdVar { n: v }
 }
 
 // True when `expr` is an `if` whose condition is an `Insert` starting with a `__lift_N` bind.

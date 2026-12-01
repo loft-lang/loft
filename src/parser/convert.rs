@@ -1621,6 +1621,10 @@ impl Parser {
 
     /// Cast a type to another type when possible
     /// Returns false when impossible.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per source and target type pair the cast admits"
+    )]
     pub(super) fn cast(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
         if Self::cast_allocates(is_type, should) {
             self.cast_allocated(should);

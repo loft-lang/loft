@@ -1139,6 +1139,10 @@ impl Parser {
         // has, and a nested block must not inherit it.
         let mut pending_fit: Option<crate::parser::fit::FitFusion> = None;
         let mut fit_store_at = 0usize;
+        // `@FR-O-Borrow-Final` — where the block's last statement starts, and the count of
+        // unsettled calls before it: the tail's value reads through one when the count moved.
+        let mut tail_at = *self.lexer.pos();
+        let mut tail_mark = self.unsettled_calls;
         loop {
             let line = self.lexer.pos().line;
             if line > self.line {
@@ -1162,6 +1166,8 @@ impl Parser {
             }
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
+            tail_at = stmt_at;
+            tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
             // "Expect token ;" that named neither the decision nor the spelling to use.  Said
             // by name, then both blocks are skipped so nothing cascades.  Only `try` directly
@@ -2199,7 +2205,9 @@ impl Parser {
             l.push(Value::Var(tmp));
             t = result.clone();
         }
+        self.ret_site_reads(tail_at, tail_mark);
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
+        self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the
         // proof does not escape the block (see `nn_base` above).
         self.narrowed_non_null.truncate(nn_base);
@@ -14279,6 +14287,21 @@ impl Parser {
         // the returned borrow as owned and freed the CALLER's store).
         if let Some(a) = self.data.def(self.context).attr_names.get(n) {
             let a = *a as u16;
+            // `@FR-O-Borrow-Final` — a return that borrows a parameter here was decided reading a
+            // return nobody had settled (a call to this function, or to one declared below): pass
+            // 2 may decide otherwise, after a caller lowered above read this one.  A copy into
+            // the buffer is sound whatever the callee answers, so both passes deliver that.
+            if let Some((buf_attr, buf_var)) = self.return_buffer()
+                && a != buf_attr
+                && !self.data.def(self.context).attributes()[a as usize].hidden
+                && self.ret_site_unsettled
+            {
+                return RetPromotion::Bind {
+                    buf_attr,
+                    buf_var,
+                    substitute: false,
+                };
+            }
             // #356: pass 2 re-finds a pass-1-promoted site work ref by name
             // here — the site STILL needs its value made explicit each pass.
             let chain_site = ctx.site == RetSite::MidReturn
@@ -15485,6 +15508,8 @@ impl Parser {
             // T1.7: save the position of the first token in the return expression,
             // used to report `not null` violations at the tuple literal site.
             let expr_start = self.lexer.peek().clone();
+            let ret_at = *self.lexer.pos();
+            let ret_mark = self.unsettled_calls;
             // @P365: a `return [ … ]` vector literal needs the function's return
             // type threaded in as the element-type hint — exactly as an assignment
             // threads its declared LHS type (parse_assign_op → parse_operators).
@@ -15510,6 +15535,7 @@ impl Parser {
             } else {
                 self.expression(&mut v)
             };
+            self.ret_site_reads(ret_at, ret_mark);
             self.check_returned("return");
             if r_type == Type::Void {
                 diagnostic!(
@@ -16625,6 +16651,7 @@ impl Parser {
             def.push_str("n_");
             def.push_str(name);
             self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+            self.note_unsettled_call(&def, &list, &types);
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).

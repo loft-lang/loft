@@ -807,7 +807,7 @@ impl Parser {
                             u16::MAX,
                             if field == "peek" { "peek" } else { "next" },
                             &[receiver],
-                            &[recv.clone()],
+                            std::slice::from_ref(&recv),
                             &[],
                             &at,
                             &[],

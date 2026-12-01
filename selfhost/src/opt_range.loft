@@ -114,36 +114,59 @@ pub fn empty_ranges(count: integer) -> Ranges {
   Ranges { vars: [for _ in 0..count { Held { has: false, lo: 0, hi: 0 } }], fields: [], elems: [], bodies: [], steps: [for _ in 0..count { false }] }
 }
 
-pub fn var_range(rv: Ranges, v: integer) -> Range? {
-  if v < 0 || v >= len(rv.vars) || !rv.vars[v]!.has {
+fn no_rg() -> (boolean, integer, integer) {
+  (false, 0, 0)
+}
+
+fn mk_rg(lo: integer, hi: integer) -> (boolean, integer, integer) {
+  (true, lo, hi)
+}
+
+fn to_range(t: (boolean, integer, integer)) -> Range? {
+  if !t.0 {
     return null;
   }
-  Range { lo: rv.vars[v]!.lo, hi: rv.vars[v]!.hi }
+  Range { lo: t.1, hi: t.2 }
+}
+
+pub fn var_bounds(rv: Ranges, v: integer) -> (boolean, integer, integer) {
+  if v < 0 || v >= len(rv.vars) || !rv.vars[v]!.has {
+    return no_rg();
+  }
+  mk_rg(rv.vars[v]!.lo, rv.vars[v]!.hi)
+}
+
+pub fn var_range(rv: Ranges, v: integer) -> Range? {
+  to_range(var_bounds(rv, v))
 }
 
 pub fn set_var(rv: Ranges, v: integer, r: Range) {
+  set_var_bounds(rv, v, r.lo, r.hi);
+}
+
+pub fn set_var_bounds(rv: Ranges, v: integer, lo: integer, hi: integer) {
   if v >= 0 && v < len(rv.vars) {
     rv.vars[v]!.has = true;
-    rv.vars[v]!.lo = r.lo;
-    rv.vars[v]!.hi = r.hi;
+    rv.vars[v]!.lo = lo;
+    rv.vars[v]!.hi = hi;
   }
 }
 
-fn elem_of(rv: Ranges, tuple: integer, at: integer) -> Range? {
+fn elem_of(rv: Ranges, tuple: integer, at: integer) -> (boolean, integer, integer) {
   for e in rv.elems {
     if e.tuple == tuple && e.at == at {
-      return Range { lo: e.lo, hi: e.hi };
+      return mk_rg(e.lo, e.hi);
     }
   }
-  null
+  no_rg()
 }
 
 // `fits`: the range of two bounds, where both are values and in order.
-fn fits(lo: integer?, hi: integer?) -> Range? {
+fn fits(lo: integer?, hi: integer?) -> (boolean, integer, integer) {
   if lo == null || hi == null || lo > hi {
-    return null;
+    return no_rg();
   }
-  Range { lo: lo, hi: hi }
+  mk_rg(lo!, hi!)
 }
 
 fn least(a: integer, b: integer) -> integer {
@@ -154,21 +177,21 @@ fn most(a: integer, b: integer) -> integer {
   if a > b { a } else { b }
 }
 
-fn union(a: Range, b: Range) -> Range {
-  Range { lo: least(a.lo, b.lo), hi: most(a.hi, b.hi) }
+fn union_rg(alo: integer, ahi: integer, blo: integer, bhi: integer) -> (boolean, integer, integer) {
+  mk_rg(least(alo, blo), most(ahi, bhi))
 }
 
 // `type_range`: the range a value carries BY ITS STATIC TYPE — a non-nullable `Integer[lo,
-// hi]` other than the two full-integer templates — or null where the type is no fact.
-fn type_range(t: ir::TypeT) -> Range? {
+// hi]` other than the two full-integer templates — or absent where the type is no fact.
+fn type_range(t: ir::TypeT) -> (boolean, integer, integer) {
   match t {
     TyInteger { spec } => {
       if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == U32_MAX) {
-        return null;
+        return no_rg();
       }
       fits(spec.min, spec.max)
     },
-    _ => null,
+    _ => no_rg(),
   }
 }
 
@@ -198,38 +221,51 @@ fn statements(ops: vector<ir::Node>) -> vector<ir::Node> {
 }
 
 // `range`: the range of `v` under the non-sentinel facts `nn` and the ranges `rv`.  The
-// analysis recurses through this entry, so no step calls itself in tail position.
+// analysis recurses through `range_tuple` on stack tuples so zero `Range` heap stores are minted.
 pub fn range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, depth: integer) -> Range? {
+  to_range(range_tuple(b, p, c, nn, rv, v, depth))
+}
+
+pub fn range_tuple(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, depth: integer) -> (boolean, integer, integer) {
   answer = ranged(b, p, c, nn, rv, v, depth);
   answer
 }
 
-fn ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, depth: integer) -> Range? {
+fn ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, depth: integer) -> (boolean, integer, integer) {
   defs = b.data.definitions;
   match loop_shape::unspan(v) {
-    NdInt { n } => Range { lo: n, hi: n },
-    NdLong { n } => if n == null { null } else { Range { lo: n, hi: n } },
-    NdVar { n } => var_range(rv, n),
+    NdInt { n } => mk_rg(n, n),
+    NdLong { n } => if n == null { no_rg() } else { mk_rg(n, n) },
+    NdVar { n } => var_bounds(rv, n),
     NdTupleGet { var, idx } => elem_of(rv, var, idx),
     // An `if` merge is the union of its arms.
     NdIf { cond: _, t, f } => {
-      first = range(b, p, c, nn, rv, t, depth) ?? return null;
-      second = range(b, p, c, nn, rv, f, depth) ?? return null;
-      union(first, second)
+      first = range_tuple(b, p, c, nn, rv, t, depth);
+      if !first.0 {
+        return no_rg();
+      }
+      second = range_tuple(b, p, c, nn, rv, f, depth);
+      if !second.0 {
+        return no_rg();
+      }
+      union_rg(first.1, first.2, second.1, second.2)
     },
     // A block's RESULT TYPE is a fact about its value before its tail is read.
     NdBlock { block } => {
-      typed = if len(block[0].result) > 0 { type_range(block[0].result[0]!) } else { null };
-      if typed != null {
+      typed = if len(block[0].result) > 0 { type_range(block[0].result[0]!) } else { no_rg() };
+      if typed.0 {
         return typed;
       }
-      tail = last_statement(block[0].operators) ?? return null;
-      range(b, p, c, nn, rv, tail, depth)
+      tail = last_statement(block[0].operators);
+      if tail == null {
+        return no_rg();
+      }
+      range_tuple(b, p, c, nn, rv, tail!, depth)
     },
-    NdReturn { inner } => range(b, p, c, nn, rv, inner, depth),
+    NdReturn { inner } => range_tuple(b, p, c, nn, rv, inner, depth),
     NdCall { def_nr, args } => {
       if def_nr >= len(defs) {
-        return null;
+        return no_rg();
       }
       name = defs[def_nr]!.name;
       // A guarded field read: the run-time test in front of the code proved the field in
@@ -239,18 +275,18 @@ fn ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolea
         at = opt_non_sentinel::int_of(args[1]) ?? 0;
         for i in rev(0..len(rv.fields)) {
           if rv.fields[i]!.root == of && rv.fields[i]!.off == at {
-            return Range { lo: rv.fields[i]!.lo, hi: rv.fields[i]!.hi };
+            return mk_rg(rv.fields[i]!.lo, rv.fields[i]!.hi);
           }
         }
-        return null;
+        return no_rg();
       }
-      op = op_range(b, p, c, nn, rv, name, args, depth);
-      if op != null {
+      op = op_range_tuple(b, p, c, nn, rv, name, args, depth);
+      if op.0 {
         return op;
       }
       call_range(b, p, c, nn, rv, def_nr, args, -1, depth)
     },
-    _ => null,
+    _ => no_rg(),
   }
 }
 
@@ -263,40 +299,44 @@ fn literal(n: ir::Node) -> integer? {
   }
 }
 
-fn rem_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, args: vector<ir::Node>, depth: integer) -> Range? {
-  x = range(b, p, c, nn, rv, args[0]!, depth);
+fn rem_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, args: vector<ir::Node>, depth: integer) -> (boolean, integer, integer) {
+  x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
   divisor = literal(args[1]!);
-  if divisor != null && divisor != 0 && (x != null || opt_non_sentinel::non_sentinel(b, p, nn, args[0]!)) {
+  if divisor != null && divisor != 0 && (x.0 || opt_non_sentinel::non_sentinel(b, p, nn, args[0]!)) {
     m = (if divisor < 0 { -divisor } else { divisor }) - 1;
-    if x == null {
-      return Range { lo: -m, hi: m };
+    if !x.0 {
+      return mk_rg(-m, m);
     }
-    if x.lo >= 0 {
-      return Range { lo: 0, hi: least(x.hi, m) };
+    if x.1 >= 0 {
+      return mk_rg(0, least(x.2, m));
     }
-    return Range { lo: -m, hi: m };
+    return mk_rg(-m, m);
   }
-  if x == null {
-    return null;
+  if !x.0 {
+    return no_rg();
   }
-  y = range(b, p, c, nn, rv, args[1]!, depth) ?? return null;
-  if x.lo < 0 || y.lo <= 0 {
-    return null;
+  y = range_tuple(b, p, c, nn, rv, args[1]!, depth);
+  if !y.0 || x.1 < 0 || y.1 <= 0 {
+    return no_rg();
   }
-  Range { lo: 0, hi: least(x.hi, y.hi - 1) }
+  mk_rg(0, least(x.2, y.2 - 1))
 }
 
 // `a & lit` with a non-negative literal `m`: the result lies in [0, lit] when the other
 // operand is proven or ranged.
-fn masked(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, m: ir::Node, other: ir::Node, depth: integer) -> Range? {
-  k = literal(m) ?? return null;
+fn masked(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, m: ir::Node, other: ir::Node, depth: integer) -> (boolean, integer, integer) {
+  k = literal(m) ?? return no_rg();
   if k < 0 {
-    return null;
+    return no_rg();
   }
-  if opt_non_sentinel::non_sentinel(b, p, nn, other) || range(b, p, c, nn, rv, other, depth) != null {
-    return Range { lo: 0, hi: k };
+  if opt_non_sentinel::non_sentinel(b, p, nn, other) {
+    return mk_rg(0, k);
   }
-  null
+  org = range_tuple(b, p, c, nn, rv, other, depth);
+  if org.0 {
+    return mk_rg(0, k);
+  }
+  no_rg()
 }
 
 // `plain_form`: the plain form of an operator the range proof may write — `wrapping_*` for the
@@ -340,96 +380,118 @@ pub fn op_range_at_site(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn:
 }
 
 pub fn op_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, name: text, args: vector<ir::Node>, depth: integer) -> Range? {
+  to_range(op_range_tuple(b, p, c, nn, rv, name, args, depth))
+}
+
+fn op_range_tuple(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, name: text, args: vector<ir::Node>, depth: integer) -> (boolean, integer, integer) {
   n = len(args);
   if (name == "OpSizeText" || name == "OpLengthText" || name == "OpLengthVector" || name == "t_4text_size" || name == "t_4text_len" || name == "t_6vector_len") && n == 1 {
-    return Range { lo: 0, hi: U32_MAX };
+    return mk_rg(0, U32_MAX);
   }
   if name == "t_4text_byte_at" && n == 2 {
-    return Range { lo: 0, hi: 255 };
+    return mk_rg(0, 255);
   }
   if (name == "OpRemInt" || name == "OpRemIntNullable") && n == 2 {
     return rem_range(b, p, c, nn, rv, args, depth);
   }
   if name == "OpLandInt" && n == 2 {
     first = masked(b, p, c, nn, rv, args[1]!, args[0]!, depth);
-    if first != null {
+    if first.0 {
       return first;
     }
     second = masked(b, p, c, nn, rv, args[0]!, args[1]!, depth);
-    if second != null {
+    if second.0 {
       return second;
     }
-    x = range(b, p, c, nn, rv, args[0]!, depth) ?? return null;
-    y = range(b, p, c, nn, rv, args[1]!, depth) ?? return null;
-    if x.lo >= 0 && y.lo >= 0 {
-      return Range { lo: 0, hi: least(x.hi, y.hi) };
+    x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
+    if !x.0 {
+      return no_rg();
     }
-    return null;
+    y = range_tuple(b, p, c, nn, rv, args[1]!, depth);
+    if !y.0 {
+      return no_rg();
+    }
+    if x.1 >= 0 && y.1 >= 0 {
+      return mk_rg(0, least(x.2, y.2));
+    }
+    return no_rg();
   }
   if name == "OpSRightInt" && n == 2 {
-    k = opt_non_sentinel::int_of(args[1]!) ?? return null;
+    k = opt_non_sentinel::int_of(args[1]!) ?? return no_rg();
     if k < 0 || k >= 64 {
-      return null;
+      return no_rg();
     }
-    x = range(b, p, c, nn, rv, args[0]!, depth) ?? return null;
-    return Range { lo: x.lo >> k, hi: x.hi >> k };
+    x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
+    if !x.0 {
+      return no_rg();
+    }
+    return mk_rg(x.1 >> k, x.2 >> k);
   }
   if (name == "OpMinSingleInt" || name == "OpAbsInt") && n == 1 {
-    x = range(b, p, c, nn, rv, args[0]!, depth) ?? return null;
-    if name == "OpMinSingleInt" {
-      return fits(-x.hi, -x.lo);
+    x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
+    if !x.0 {
+      return no_rg();
     }
-    low = if x.lo < 0 { -x.lo } else { x.lo };
-    high = if x.hi < 0 { -x.hi } else { x.hi };
-    bottom = if x.lo >= 0 { x.lo } else if x.hi <= 0 { -x.hi } else { 0 };
+    if name == "OpMinSingleInt" {
+      return fits(-x.2, -x.1);
+    }
+    low = if x.1 < 0 { -x.1 } else { x.1 };
+    high = if x.2 < 0 { -x.2 } else { x.2 };
+    bottom = if x.1 >= 0 { x.1 } else if x.2 <= 0 { -x.2 } else { 0 };
     return fits(bottom, most(low, high));
   }
   binary = name == "OpAddInt" || name == "OpAddIntNullable" || name == "OpMinInt" || name == "OpMinIntNullable"
     || name == "OpMulInt" || name == "OpMulIntNullable" || name == "OpDivInt" || name == "OpDivIntNullable"
     || name == "OpLorInt" || name == "OpEorInt";
   if !binary || n != 2 {
-    return null;
+    return no_rg();
   }
-  x = range(b, p, c, nn, rv, args[0]!, depth) ?? return null;
-  y = range(b, p, c, nn, rv, args[1]!, depth) ?? return null;
+  x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
+  if !x.0 {
+    return no_rg();
+  }
+  y = range_tuple(b, p, c, nn, rv, args[1]!, depth);
+  if !y.0 {
+    return no_rg();
+  }
   if name == "OpAddInt" || name == "OpAddIntNullable" {
-    lo: integer? = x.lo + y.lo;
-    hi: integer? = x.hi + y.hi;
+    lo: integer? = x.1 + y.1;
+    hi: integer? = x.2 + y.2;
     return fits(lo, hi);
   }
   if name == "OpMinInt" || name == "OpMinIntNullable" {
-    lo: integer? = x.lo - y.hi;
-    hi: integer? = x.hi - y.lo;
+    lo: integer? = x.1 - y.2;
+    hi: integer? = x.2 - y.1;
     return fits(lo, hi);
   }
   if name == "OpMulInt" || name == "OpMulIntNullable" {
-    c1: integer? = x.lo * y.lo;
-    c2: integer? = x.lo * y.hi;
-    c3: integer? = x.hi * y.lo;
-    c4: integer? = x.hi * y.hi;
+    c1: integer? = x.1 * y.1;
+    c2: integer? = x.1 * y.2;
+    c3: integer? = x.2 * y.1;
+    c4: integer? = x.2 * y.2;
     if c1 == null || c2 == null || c3 == null || c4 == null {
-      return null;
+      return no_rg();
     }
     return fits(least(least(c1, c2), least(c3, c4)), most(most(c1, c2), most(c3, c4)));
   }
   if name == "OpDivInt" || name == "OpDivIntNullable" {
-    if y.lo <= 0 && y.hi >= 0 {
-      return null;
+    if y.1 <= 0 && y.2 >= 0 {
+      return no_rg();
     }
     // The divisor's range excludes zero and no bound is the sentinel: each quotient is a value.
-    d1 = (x.lo / y.lo)!;
-    d2 = (x.lo / y.hi)!;
-    d3 = (x.hi / y.lo)!;
-    d4 = (x.hi / y.hi)!;
+    d1 = (x.1 / y.1)!;
+    d2 = (x.1 / y.2)!;
+    d3 = (x.2 / y.1)!;
+    d4 = (x.2 / y.2)!;
     return fits(least(least(d1, d2), least(d3, d4)), most(most(d1, d2), most(d3, d4)));
   }
   // `|` and `^` over two non-negative ranges: below the next power of two.
-  if x.lo < 0 || y.lo < 0 {
-    return null;
+  if x.1 < 0 || y.1 < 0 {
+    return no_rg();
   }
-  top = most(x.hi, y.hi);
+  top = most(x.2, y.2);
   if top == 0 {
-    return Range { lo: 0, hi: 0 };
+    return mk_rg(0, 0);
   }
   power: integer? = 1;
   for _ in 0..64 {
@@ -439,9 +501,9 @@ pub fn op_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<
     power = power * 2;
   }
   if power == null {
-    return null;
+    return no_rg();
   }
-  Range { lo: 0, hi: power - 1 }
+  mk_rg(0, power - 1)
 }
 
 // The variable of `d` its parameter named `name` is (`Function::var`), or -1.
@@ -461,31 +523,31 @@ pub fn is_loft_defined(d: ir::Definition) -> boolean {
 
 // What exit `e` of a callee answers: its range, or that of its element `elem` when the call
 // is read as a tuple.
-fn answer_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, e: ir::Node, elem: integer, depth: integer) -> Range? {
+fn answer_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, e: ir::Node, elem: integer, depth: integer) -> (boolean, integer, integer) {
   if elem < 0 {
-    return range(b, p, c, nn, rv, e, depth);
+    return range_tuple(b, p, c, nn, rv, e, depth);
   }
   elem_range(b, p, c, nn, rv, e, elem, depth)
 }
 
 // The union of every `return` of `code` under the callee's facts; `ok[0]` is cleared where one
 // has no range.
-fn returns_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, code: ir::Node, elem: integer, depth: integer, ok: vector<boolean>) -> Range? {
+fn returns_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, code: ir::Node, elem: integer, depth: integer, ok: vector<boolean>) -> (boolean, integer, integer) {
   out = [Held { has: false, lo: 0, hi: 0 }];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdReturn { inner } => {
         if ok[0]! {
           r = answer_of(b, p, c, nn, rv, inner, elem, depth);
-          if r == null {
+          if !r.0 {
             ok[0] = false;
           } else if out[0]!.has {
-            out[0]!.lo = least(out[0]!.lo, r.lo);
-            out[0]!.hi = most(out[0]!.hi, r.hi);
+            out[0]!.lo = least(out[0]!.lo, r.1);
+            out[0]!.hi = most(out[0]!.hi, r.2);
           } else {
             out[0]!.has = true;
-            out[0]!.lo = r.lo;
-            out[0]!.hi = r.hi;
+            out[0]!.lo = r.1;
+            out[0]!.hi = r.2;
           }
         }
       },
@@ -493,21 +555,21 @@ fn returns_of(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
     }
   });
   if !out[0]!.has {
-    return null;
+    return no_rg();
   }
-  Range { lo: out[0]!.lo, hi: out[0]!.hi }
+  mk_rg(out[0]!.lo, out[0]!.hi)
 }
 
 // `call_range`: a call of a user function evaluated over its arguments' facts — a
 // one-expression body at the call site, a longer one through its own facts under the
 // parameters' seeds, kept per callee and argument ranges.
-fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, d: integer, args: vector<ir::Node>, elem: integer, depth: integer) -> Range? {
+fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, d: integer, args: vector<ir::Node>, elem: integer, depth: integer) -> (boolean, integer, integer) {
   if depth >= CALL_DEPTH {
-    return null;
+    return no_rg();
   }
   def = b.data.definitions[d]!;
   if !opt_non_sentinel::has_body(def) || len(def.attributes) != len(args) {
-    return null;
+    return no_rg();
   }
   count = len(def.variables.variables);
   nn2: vector<boolean> = [for _ in 0..count { false }];
@@ -517,13 +579,13 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   for at in def.attributes {
     param = named_var(def, at.name);
     if param < 0 || param >= count {
-      return null;
+      return no_rg();
     }
     arg = args[at#index]!;
-    r = range(b, p, c, nn, rv, arg, depth);
-    if r != null {
-      key += "{r.lo}..{r.hi},";
-      set_var(rv2, param, r);
+    r = range_tuple(b, p, c, nn, rv, arg, depth);
+    if r.0 {
+      key += "{r.1}..{r.2},";
+      set_var_bounds(rv2, param, r.1, r.2);
       nn2[param] = true;
       seeded = true;
     } else {
@@ -535,30 +597,30 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   }
   body = match def.code[0]! {
     NdBlock { block } => block[0].operators,
-    _ => return null,
+    _ => return no_rg(),
   };
   stmts = statements_raw(body);
   if len(stmts) == 0 {
-    return null;
+    return no_rg();
   }
   if len(stmts) == 1 {
     return answer_of(b, p, c, nn2, rv2, stmts[0]!, elem, depth + 1);
   }
   if (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || !seeded {
-    return null;
+    return no_rg();
   }
   for a in c.answers {
     if a.d == d && a.elem == elem && a.key == key {
       if !a.has {
-        return null;
+        return no_rg();
       }
-      return Range { lo: a.lo, hi: a.hi };
+      return mk_rg(a.lo, a.hi);
     }
   }
   // The memo entry is marked in progress (unranged) before the analysis, so a recursive
   // callee meets itself as unranged; the nesting count bounds what the depth cannot.
   if c.depth >= CALL_DEPTH {
-    return null;
+    return no_rg();
   }
   slot = len(c.answers);
   c.answers += [Answer { d: d, elem: elem, key: key, has: false, lo: 0, hi: 0 }];
@@ -566,29 +628,35 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   callee_nn = opt_non_sentinel::non_sentinel_vars(b, p, d);
   callee_rv = range_vars_seeded(b, p, c, d, callee_nn, [], rv2);
   ok = [true];
-  out = returns_of(b, p, c, callee_nn, callee_rv, def.code[0]!, elem, depth + 1, ok);
+  out0 = returns_of(b, p, c, callee_nn, callee_rv, def.code[0]!, elem, depth + 1, ok);
+  out_has = out0.0;
+  out_lo = out0.1;
+  out_hi = out0.2;
   if ok[0]! {
     tail = last_statement(body);
     falls = if tail == null { false } else { match loop_shape::unspan(tail) { NdReturn { inner: _ } => false, _ => true } };
     if falls {
       r = answer_of(b, p, c, callee_nn, callee_rv, tail!, elem, depth + 1);
-      if r == null {
+      if !r.0 {
         ok[0] = false;
-      } else if out == null {
-        out = r;
+      } else if !out_has {
+        out_has = true;
+        out_lo = r.1;
+        out_hi = r.2;
       } else {
-        out = union(out, r);
+        out_lo = least(out_lo, r.1);
+        out_hi = most(out_hi, r.2);
       }
     }
   }
   c.depth -= 1;
-  if ok[0]! && out != null {
+  if ok[0]! && out_has {
     c.answers[slot]!.has = true;
-    c.answers[slot]!.lo = out.lo;
-    c.answers[slot]!.hi = out.hi;
-    return out;
+    c.answers[slot]!.lo = out_lo;
+    c.answers[slot]!.hi = out_hi;
+    return mk_rg(out_lo, out_hi);
   }
-  null
+  no_rg()
 }
 
 // The statements of `ops` that are no line marks, as written (a span is a statement).
@@ -605,37 +673,46 @@ fn statements_raw(ops: vector<ir::Node>) -> vector<ir::Node> {
 
 // `elem_range`: the range of element `i` of a tuple value.  Recursed through this entry, as
 // `range` is.
-fn elem_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, i: integer, depth: integer) -> Range? {
+fn elem_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, i: integer, depth: integer) -> (boolean, integer, integer) {
   answer = elem_ranged(b, p, c, nn, rv, v, i, depth);
   answer
 }
 
-fn elem_ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, i: integer, depth: integer) -> Range? {
+fn elem_ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, v: ir::Node, i: integer, depth: integer) -> (boolean, integer, integer) {
   defs = b.data.definitions;
   match loop_shape::unspan(v) {
     NdTuple { items } => {
       if i >= len(items) {
-        return null;
+        return no_rg();
       }
-      range(b, p, c, nn, rv, items[i]!, depth)
+      range_tuple(b, p, c, nn, rv, items[i]!, depth)
     },
     NdIf { cond: _, t, f } => {
-      first = elem_range(b, p, c, nn, rv, t, i, depth) ?? return null;
-      second = elem_range(b, p, c, nn, rv, f, i, depth) ?? return null;
-      union(first, second)
+      first = elem_range(b, p, c, nn, rv, t, i, depth);
+      if !first.0 {
+        return no_rg();
+      }
+      second = elem_range(b, p, c, nn, rv, f, i, depth);
+      if !second.0 {
+        return no_rg();
+      }
+      union_rg(first.1, first.2, second.1, second.2)
     },
     NdBlock { block } => {
-      tail = last_statement(block[0].operators) ?? return null;
-      elem_range(b, p, c, nn, rv, tail, i, depth)
+      tail = last_statement(block[0].operators);
+      if tail == null {
+        return no_rg();
+      }
+      elem_range(b, p, c, nn, rv, tail!, i, depth)
     },
     NdReturn { inner } => elem_range(b, p, c, nn, rv, inner, i, depth),
     NdCall { def_nr, args } => {
       if def_nr >= len(defs) || !is_loft_defined(defs[def_nr]!) {
-        return null;
+        return no_rg();
       }
       call_range(b, p, c, nn, rv, def_nr, args, i, depth)
     },
-    _ => null,
+    _ => no_rg(),
   }
 }
 
@@ -722,10 +799,13 @@ fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, s
       continue;
     }
     for i in 0..arity {
-      if elem_of(rv, t, i) != null {
+      cur_el = elem_of(rv, t, i);
+      if cur_el.0 {
         continue;
       }
-      acc: Range? = null;
+      acc_has = false;
+      acc_lo = 0;
+      acc_hi = 0;
       ok = true;
       any = false;
       for s in sets {
@@ -734,16 +814,19 @@ fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, s
         }
         any = true;
         r = elem_range(b, p, c, nn, rv, s.value, i, 0);
-        if r == null {
+        if !r.0 {
           ok = false;
-        } else if acc == null {
-          acc = r;
+        } else if !acc_has {
+          acc_has = true;
+          acc_lo = r.1;
+          acc_hi = r.2;
         } else {
-          acc = union(acc, r);
+          acc_lo = least(acc_lo, r.1);
+          acc_hi = most(acc_hi, r.2);
         }
       }
-      if ok && any && acc != null {
-        rv.elems += [ElemRange { tuple: t, at: i, lo: acc.lo, hi: acc.hi }];
+      if ok && any && acc_has {
+        rv.elems += [ElemRange { tuple: t, at: i, lo: acc_lo, hi: acc_hi }];
       }
     }
   }
@@ -828,17 +911,17 @@ fn seed_while_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loop
       if mentions_var(s.value, i) {
         steps += 1;
       } else {
-        r = range(b, p, c, nn, rv, s.value, 0);
-        if r == null {
+        r = range_tuple(b, p, c, nn, rv, s.value, 0);
+        if !r.0 {
           ok = false;
         } else {
-          lo = if lo == null { r.lo } else { least(lo, r.lo) };
+          lo = if lo == null { r.1 } else { least(lo, r.1) };
         }
       }
     }
     // Each self-step is one shaped loop's step: a step anywhere else is a second write.
     if ok && steps == n && lo != null {
-      set_var(rv, i, Range { lo: lo, hi: I64_MAX });
+      set_var_bounds(rv, i, lo, I64_MAX);
       counters[i] = true;
     }
   }
@@ -870,7 +953,9 @@ fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vec
     }
     stepped = if rc.next >= 0 { rc.next } else { rc.index };
     // The seed: the one `Set` to the stepped counter that is not its own step.
-    seed: Range? = null;
+    seed_has = false;
+    seed_lo = 0;
+    seed_hi = 0;
     seeds = 0;
     for s in sets {
       if s.var != stepped {
@@ -881,41 +966,48 @@ fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vec
         continue;
       }
       seeds += 1;
-      seed = range(b, p, c, nn, rv, s.value, 0);
+      sr = range_tuple(b, p, c, nn, rv, s.value, 0);
+      if !sr.0 {
+        seed_has = false;
+      } else {
+        seed_has = true;
+        seed_lo = sr.1;
+        seed_hi = sr.2;
+      }
     }
-    end = range(b, p, c, nn, rv, rc.hi, 0);
+    end = range_tuple(b, p, c, nn, rv, rc.hi, 0);
     // An exclusive loop over an unranged end steps only after the test saw the counter below
     // the end, so the step cannot overflow: the open-end clause.
-    open_end = !rc.inclusive && open_ends && end == null;
+    open_end = !rc.inclusive && open_ends && !end.0;
     lo_var = 0;
-    if seed != null {
-      lo_var = if rc.next >= 0 || seed.lo == I64_MAX { seed.lo } else { seed.lo + 1 };
+    if seed_has {
+      lo_var = if rc.next >= 0 || seed_lo == I64_MAX { seed_lo } else { seed_lo + 1 };
     }
-    if seeds == 1 && open_end && (rc.next >= 0 || (seed != null && seed.hi < I64_MAX)) {
+    if seeds == 1 && open_end && (rc.next >= 0 || (seed_has && seed_hi < I64_MAX)) {
       rv.steps[stepped] = true;
-    } else if seeds == 1 && seed != null && end != null {
-      top = end.hi;
+    } else if seeds == 1 && seed_has && end.0 {
+      top = end.2;
       hi_var = if rc.inclusive || top == -I64_MAX { top } else { top - 1 };
-      set_var(rv, stepped, Range { lo: seed.lo, hi: most(top, seed.lo) });
+      set_var_bounds(rv, stepped, seed_lo, most(top, seed_lo));
       if rc.next >= 0 {
-        set_var(rv, rc.index, Range { lo: lo_var, hi: most(hi_var, lo_var) });
+        set_var_bounds(rv, rc.index, lo_var, most(hi_var, lo_var));
       }
-      set_var(rv, rc.loop_var, Range { lo: lo_var, hi: most(hi_var, lo_var) });
+      set_var_bounds(rv, rc.loop_var, lo_var, most(hi_var, lo_var));
     }
     // The END clause: an end copied from a variable `x` the loop never writes is above the
     // loop variable's lowest value throughout the body.
     end_var = loop_shape::var_of(rc.hi);
-    if seeds == 1 && !rc.inclusive && seed != null && end_var >= 0 {
+    if seeds == 1 && !rc.inclusive && seed_has && end_var >= 0 {
       x = end_source(sets, end_var);
-      held = var_range(rv, x);
-      if x >= 0 && held != null {
+      held = var_bounds(rv, x);
+      if x >= 0 && held.0 {
         written = 0;
         for o in lp.operators {
           written += writes_of(o, x, false) + writes_of(o, end_var, false);
         }
-        floor = most(if lo_var == I64_MAX { lo_var } else { lo_var + 1 }, held.lo);
-        if written == 0 && floor <= held.hi {
-          rv.bodies += [BodyRange { scope: lp.scope, var: x, lo: floor, hi: held.hi }];
+        floor = most(if lo_var == I64_MAX { lo_var } else { lo_var + 1 }, held.1);
+        if written == 0 && floor <= held.2 {
+          rv.bodies += [BodyRange { scope: lp.scope, var: x, lo: floor, hi: held.2 }];
         }
       }
     }
@@ -1069,8 +1161,11 @@ fn trips(b: ir::Bundle, walks: vector<Walk>, rv: Ranges, lp: ir::Block) -> integ
     }
   }
   rc = loop_shape::range_counters(lp, b.data.definitions) ?? return null;
-  held = var_range(rv, if rc.next >= 0 { rc.next } else { rc.index }) ?? return null;
-  width: integer? = held.hi - held.lo + 1;
+  held = var_bounds(rv, if rc.next >= 0 { rc.next } else { rc.index });
+  if !held.0 {
+    return null;
+  }
+  width: integer? = held.2 - held.1 + 1;
   if width == null {
     return null;
   }
@@ -1220,12 +1315,12 @@ fn ends_with_step(defs: vector<ir::Definition>, v: ir::Node, n: integer) -> bool
 // `step_down_by_trips`: `n` seeded from a non-negative `x`, then stepped down once per round
 // of `for _ in 0..x` and nowhere else — inside that loop `n` is at least 1.  The loop's scope
 // and `x`'s top, or null.
-fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integer, n: integer, seed: ir::Node) -> Range? {
+fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integer, n: integer, seed: ir::Node) -> (boolean, integer, integer) {
   defs = b.data.definitions;
   x = loop_shape::var_of(seed);
-  held = var_range(rv, x) ?? return null;
-  if x < 0 || held.lo < 0 {
-    return null;
+  held = var_bounds(rv, x);
+  if !held.0 || x < 0 || held.1 < 0 {
+    return no_rg();
   }
   // The statements between the seed and the loop write neither `n` nor `x`.
   at = k + 1;
@@ -1234,16 +1329,16 @@ fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integ
     if writes_of(ops[at]!, n, false) > 0 {
       found = at;
     } else if writes_of(ops[at]!, x, false) > 0 {
-      return null;
+      return no_rg();
     }
     at += 1;
   }
   if found < 0 {
-    return null;
+    return no_rg();
   }
   fb = match loop_shape::unspan(ops[found]!) {
     NdBlock { block } => block[0].operators,
-    _ => return null,
+    _ => return no_rg(),
   };
   // `_range_end = x; index = -1; loop { index = index + 1; if end <= index break; … }`
   end = -1;
@@ -1257,44 +1352,44 @@ fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integ
         } else if opt_non_sentinel::int_of(inner) == -1 {
           index_from = var;
         } else {
-          return null;
+          return no_rg();
         }
       },
       NdLoop { block } => {
         if lp != null {
-          return null;
+          return no_rg();
         }
         lp = block[0];
       },
       NdLine { n: _ } => {},
-      _ => return null,
+      _ => return no_rg(),
     }
   }
   if lp == null || end < 0 {
-    return null;
+    return no_rg();
   }
-  rc = loop_shape::range_counters(lp, defs) ?? return null;
+  rc = loop_shape::range_counters(lp, defs) ?? return no_rg();
   if rc.next >= 0 || rc.inclusive || rc.index != index_from || loop_shape::var_of(rc.hi) != end {
-    return null;
+    return no_rg();
   }
   body = statements([for o in lp.operators if o#index > 0 { o }]);
   for o in lp.operators {
     if o#index > 0 && (writes_of(o, x, false) > 0 || writes_of(o, end, false) > 0 || writes_of(o, rc.index, false) > 0) {
-      return null;
+      return no_rg();
     }
   }
   if len(body) == 0 {
-    return null;
+    return no_rg();
   }
   for o in body {
     if o#index + 1 < len(body) && writes_of(o, n, false) > 0 {
-      return null;
+      return no_rg();
     }
   }
   if !ends_with_step(defs, body[len(body) - 1]!, n) {
-    return null;
+    return no_rg();
   }
-  Range { lo: lp.scope, hi: held.hi }
+  mk_rg(lp.scope, held.2)
 }
 
 // `seed_accumulators`: a local seeded in range and then only stepped by literals (or through
@@ -1321,7 +1416,10 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
       if literal_step(defs, n, e) != null {
         continue;
       }
-      seed = range(b, p, c, nn, rv, e, 0) ?? continue;
+      seed = range_tuple(b, p, c, nn, rv, e, 0);
+      if !seed.0 {
+        continue;
+      }
       // Every write to `n` in the function: this seed, and the steps after it here.
       writes = writes_of(code, n, true);
       steps = [0];
@@ -1342,17 +1440,17 @@ fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks
         continue;
       }
       down = step_down_by_trips(b, rv, bl.operators, k, n, e);
-      if down != null && steps[0]! == 1 {
-        set_var(rv, n, Range { lo: least(seed.lo, 0), hi: seed.hi });
-        rv.bodies += [BodyRange { scope: down.lo, var: n, lo: 1, hi: down.hi }];
+      if down.0 && steps[0]! == 1 {
+        set_var_bounds(rv, n, least(seed.1, 0), seed.2);
+        rv.bodies += [BodyRange { scope: down.1, var: n, lo: 1, hi: down.2 }];
         counters[n] = true;
         continue;
       }
-      lo: integer? = seed.lo - bound;
-      hi: integer? = seed.hi + bound;
+      lo: integer? = seed.1 - bound;
+      hi: integer? = seed.2 + bound;
       r = fits(lo, hi);
-      if r != null {
-        set_var(rv, n, r);
+      if r.0 {
+        set_var_bounds(rv, n, r.1, r.2);
         counters[n] = true;
       }
     }
@@ -1367,16 +1465,16 @@ fn scan_sets(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, sets: vector<A
     if counters[nr]! {
       continue;
     }
-    r = if mentions_var(s.value, nr) { null } else { range(b, p, c, nn, rv, s.value, 0) };
-    if r == null {
+    r = if mentions_var(s.value, nr) { no_rg() } else { range_tuple(b, p, c, nn, rv, s.value, 0) };
+    if !r.0 {
       state[nr] = 2;
     } else if state[nr]! == 0 {
       state[nr] = 1;
-      acc[nr]!.lo = r.lo;
-      acc[nr]!.hi = r.hi;
+      acc[nr]!.lo = r.1;
+      acc[nr]!.hi = r.2;
     } else if state[nr]! == 1 {
-      acc[nr]!.lo = least(acc[nr]!.lo, r.lo);
-      acc[nr]!.hi = most(acc[nr]!.hi, r.hi);
+      acc[nr]!.lo = least(acc[nr]!.lo, r.1);
+      acc[nr]!.hi = most(acc[nr]!.hi, r.2);
     }
   }
 }
@@ -1425,14 +1523,14 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
   for s in seeds.vars {
     v = s#index;
     if s.has && writes_of(code, v, true) == 0 && !escaped[v]! {
-      set_var(rv, v, Range { lo: s.lo, hi: s.hi });
+      set_var_bounds(rv, v, s.lo, s.hi);
     }
   }
   // The type clause: every variable whose static type is a fact carries that range.
   for v in vars {
     typed = type_range(v.type_def[0]!);
-    if typed != null && !rv.vars[v#index]!.has {
-      set_var(rv, v#index, typed);
+    if typed.0 && !rv.vars[v#index]!.has {
+      set_var_bounds(rv, v#index, typed.1, typed.2);
     }
   }
   sets = assignments(code);
@@ -1454,7 +1552,7 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
       nr = s#index;
       // A parameter is never ranged by its assignments.
       if s == 1 && !escaped[nr]! && !counters[nr]! && !vars[nr]!.argument && !rv.vars[nr]!.has {
-        set_var(rv, nr, Range { lo: acc[nr]!.lo, hi: acc[nr]!.hi });
+        set_var_bounds(rv, nr, acc[nr]!.lo, acc[nr]!.hi);
         changed = true;
       }
     }
@@ -1491,7 +1589,7 @@ pub fn body_facts(rv: Ranges, scope: integer) -> Ranges? {
   over = Ranges { vars: rv.vars, fields: rv.fields, elems: rv.elems, bodies: rv.bodies, steps: rv.steps };
   for br in rv.bodies {
     if br.scope == scope {
-      set_var(over, br.var, Range { lo: br.lo, hi: br.hi });
+      set_var_bounds(over, br.var, br.lo, br.hi);
     }
   }
   over
@@ -1509,9 +1607,9 @@ pub fn merge_guarded(known: Ranges, copy: Ranges, keep: vector<boolean>, leaves:
     if merged.vars[v]!.has {
       lo = if merged.vars[v]!.lo > h.lo { merged.vars[v]!.lo } else { h.lo };
       hi = if merged.vars[v]!.hi < h.hi { merged.vars[v]!.hi } else { h.hi };
-      set_var(merged, v, Range { lo: lo, hi: hi });
+      set_var_bounds(merged, v, lo, hi);
     } else {
-      set_var(merged, v, Range { lo: h.lo, hi: h.hi });
+      set_var_bounds(merged, v, h.lo, h.hi);
     }
   }
   for e in copy.elems {

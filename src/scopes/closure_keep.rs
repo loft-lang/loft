@@ -336,6 +336,20 @@ impl Scopes<'_> {
                     ));
                 }
             }
+            // `@FR-L-CapKeep`, loft#2131 — a capture the record adopted through its OWNER slot
+            // goes back to the frame's holder where the local still names that store: the local
+            // is read after this pass, so the cascade below must not take the store along.  The
+            // same hand-back a rebuild makes (`owner_slot_give_back`), at this record's other
+            // release.
+            if crate::keys::pass_end_owner_give_back() {
+                for (rec, _, x) in &self.closure_keep.captures {
+                    if *rec == r
+                        && let Some(give_back) = self.owner_slot_give_back(function, data, r, *x)
+                    {
+                        release.push(give_back);
+                    }
+                }
+            }
             if let Some(hook) = drop_hook(function, r, data) {
                 release.push(hook);
             }
