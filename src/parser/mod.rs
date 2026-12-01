@@ -1306,6 +1306,11 @@ pub struct Parser {
     /// `@FR-I-Resume` — the collection a key range or a partial-key match walks, by the walk's
     /// state variable (`(function, variable)`): `iterator` resumes that walk by key.
     pub(crate) range_walks: HashMap<(u32, u16), Type>,
+    /// `@FR-I-Resume` — where a cast built the generator lambda that walks a keyed collection
+    /// (file, line, position), kept across the passes so the second parses it where the first
+    /// did; and the types that lambda's source names while it is parsed.
+    pub(crate) cursor_lambda_sites: HashSet<(String, u32, u32)>,
+    pub(crate) cursor_snippet: Option<(Type, Type)>,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2442,6 +2447,8 @@ impl Parser {
             walk_by_key: false,
             walk_keep: Vec::new(),
             range_walks: HashMap::new(),
+            cursor_lambda_sites: HashSet::new(),
+            cursor_snippet: None,
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,

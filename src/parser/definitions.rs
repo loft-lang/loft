@@ -5171,6 +5171,14 @@ impl Parser {
         // @PLN187 — this level's fact, set by the alias arm or `sub_type`'s vector; a
         // nested level takes its own before returning here.
         self.own_fact = None;
+        // `@FR-I-Resume` — the types a keyed collection's cursor lambda names (`cursor_lambda`).
+        if let Some((source, item)) = &self.cursor_snippet {
+            match type_name {
+                "__cursor_source" => return Some(source.clone()),
+                "__cursor_item" => return Some(item.clone()),
+                _ => {}
+            }
+        }
         let t = self.parse_type_inner(on_d, type_name, returned);
         self.type_fact = self.own_fact.take().unwrap_or_default();
         let t = t?;

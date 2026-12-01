@@ -334,7 +334,9 @@ it = arguments() as iterator<text[#last]>;
 for a in it { if a#last { … } }
 ```
 
-A keyed collection has no cursor: walk it with `for`.  A generic over a cursor bounds on
+A keyed collection is a cursor over its records in key order — `db.by_name as iterator<P>` —
+and, like its `for`, a cursor over a `sorted` or an `index` resumes by key when the collection
+changes between two steps.  A generic over a cursor bounds on
 `Steps` and names its item `C.Item`: `fn firsts<C: Steps>(c: C) -> iterator<C.Item>`.
 
 `c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function

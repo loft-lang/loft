@@ -216,7 +216,8 @@ items anyone took from `g` since it was made to keep the count.  `#break` on a p
 steps next; a cursor typed `iterator<T[#last]>` answers `c#last`, and a loop over it `x#last`.
 
 **`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a text's
-characters, a type with `operator next` — so a function handed it takes its parts.  `Steps` is
+characters, a type with `operator next`, a keyed collection's records in key order — so a
+function handed it takes its parts.  `Steps` is
 the bound for a generic over a cursor.
 
 **Display text and data text.**  A type's own `operator to_text` now renders it wherever a

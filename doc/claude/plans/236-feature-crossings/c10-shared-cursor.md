@@ -426,7 +426,7 @@ each failing on 5e6c8404b0:
   generator, so it hands a cursor on with `yield from c`.  Refused: a keyed collection, a
   range (not a value outside `for`).  Probes `probes/c10-shared-cursor/l4/`; suite
   `iteration/I-Cursor/every-source-…` (2), failing on 5e6c8404b0.
-- `#last` on a keyed collection: built in L6d (below); the conversion `c as iterator<T>` of one is open.
+- `#last` and cursors on a keyed collection: built in L6d (below).
 
 ## L3 — `peek(c)` and a cursor's `#last`: the design (2026-12-01)
 
@@ -567,10 +567,17 @@ collection written between two `next`s; `g5.loft`, a generator lambda over a `so
 - Suite: `iteration/I-Resume/` (2), `iteration/I-Last/a-walk-over-a-sorted-or-an-index-knows-its-last`,
   each failing on 5e6c8404b0.  Found and fixed on the way: two loops of one name over keys of
   different types shared one kept-key local (the C backend refused `store_image_sound`'s reader).
-- Open: the conversion `c as iterator<T>` of a keyed collection (refused with a hint; a
-  generator over it, `fn keys(db: Db) -> iterator<P> { for p in db.c { yield p; } }`, is that
-  cursor and resumes by key); an append written in the body to the walked sorted or index is
-  still refused at compile time, although the walk now defines it.
+- The conversion `c as iterator<T>` of a keyed collection: a generator lambda, `fn(c: <its
+  type>) -> iterator<T> { for e in c { yield e; } }`, parsed from that source by a lexer of its
+  own at the cast, its types handed to the type parser by name (`__cursor_source`,
+  `__cursor_item`), and called with `c` (`Parser::keyed_cursor_cast`).  Made on the first pass at
+  the same place as on the second, so a source the first pass cannot type yet (a struct declared
+  below, `@FR-F-Order`) takes the lambda too, and the second pass uses it only for a keyed
+  source.  A holder rebinding the collection's owner while the cursor lives leaves the cursor on
+  the collection it was made over.  Suite: `I-Cursor/a-keyed-collection-is-a-cursor-that-resumes-
+  by-key` (fails on 5e6c8404b0); the refusal cell now refuses a keyed cursor of another item.
+- Open: an append written in the body to the walked sorted or index is still refused at compile
+  time, although the walk now defines it (the owner's call).
 
 ## What it touches
 
