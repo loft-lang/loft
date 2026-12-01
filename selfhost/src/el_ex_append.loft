@@ -299,6 +299,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   at = ir::NdVar { n: elm };
   push = el_ex_pattern::push_op(inner);
   ls: vector<ir::Node> = [];
+  snap_lead: vector<ir::Node> = [];
+  field_snap_src = -1;
   // The first pass makes each item through the record (`OpNewRecord`), scalars too: what
   // `child_allocs` counts there.
   if e.first_pass && elm >= 0 && local {
@@ -569,6 +571,22 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if !e.first_pass && !el_ex_object::hands_to_call(e, x.code, rec) && el_ex_place::contains_place_node(x.code, place) {
+      if field_snap_src < 0 {
+        known_elem_s = el_types::elem_name(e, inner) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>") >= 0;
+        rows_s = if known_elem_s { vector_rows(e, inner, 0, true) } else { null };
+        row_s = if known_elem_s { el_ex_vector::append_row(e, inner) } else { -1 };
+        if rows_s != null && row_s >= 0 {
+          field_snap_src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
+          el_vars::set_defined(vars, field_snap_src);
+          sst_s = el_ex_pattern::literal_store(e, vars, field_snap_src, rows_s!);
+          snap_lead = sst_s + [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: field_snap_src }, place, ir::NdInt { n: row_s }])];
+        }
+      }
+      if field_snap_src >= 0 {
+        x = ex(el_ex_place::replace_place_node(x.code, place, field_snap_src), x.tp);
+      }
+    }
     // An item handing the record's own local to a function is evaluated before the append
     // (`parse_append_vector`'s staging into a `__ref_N`, a second-pass work ref): a scalar's or a
     // text's value held there, the append pushing the hold.  Any other item is not carried.
@@ -651,7 +669,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   if !e.first_pass && len(items) > 0 && keyed_kind(el_types::base(p.tp)) {
     el_ex_pattern::vector_of(e, inner);
   }
-  ex(ir::NdInsert { items: ls }, ir::TyVoid)
+  ex(ir::NdInsert { items: snap_lead + ls }, ir::TyVoid)
 }
 
 // A field write `OpSet<kind>(record, position, value)`, or a narrow one with a constant `min`

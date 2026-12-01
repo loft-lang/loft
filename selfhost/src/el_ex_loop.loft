@@ -1125,7 +1125,7 @@ pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });
   built = comprehension_into(e, vars, v, n, declared: declared, as_value: true);
   vt = if !(built.tp is TyVoid) { built.tp } else { el_vars::tp(vars, v) };
-  if e.first_pass || len(e.refused) > 0 {
+  if e.first_pass {
     return ex(ir::NdNull, vt);
   }
   items = match built.code { NdInsert { items: its } => its, _ => return ex(ir::NdNull, ir::TyUnknown { n: 0 }) };

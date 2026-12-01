@@ -2070,32 +2070,26 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   first = el_ir::unspan(a.code);
   // A fresh first operand (a slice's `iter_vec`, a built `Vector`) is ADOPTED by a bound
   // destination — `v = <block>`, no store of its own — and appended like any other in a value.
-  fresh = match first {
+  fresh = (dest < 0 || !el_ir::reads_var(first, dest)) && match first {
     NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector",
     _ => false
   };
   built_in_dest = dest >= 0 && ((first is NdInsert) || (e.first_pass && lit_first));
   self_concat = dest >= 0 && match first { NdVar { n: fnr } => fnr == dest, _ => false };
+  slice_or_vec_block = match first {
+    NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "Vector",
+    _ => false
+  };
   // (A place or a call — `h[0]`, `w.v`, `first(h)` — is appended as it stands, like a local:
   // the concatenation copies, never views.)
-  ok_first = fresh || built_in_dest || self_concat || match first {
+  ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
     _ => false
   };
-  if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText))) {
+  if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && struct_ref(e, elm) < 0)) {
     el::refuse(e, "a vector concatenation of this shape: a first operand that is no other local, or elements that are no plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  // A later operand that reads the destination is materialised into a `__trail_tmp_N` before the
-  // destination is cleared (`create_vector`'s trailing self-reference): not carried.
-  if !e.first_pass && dest >= 0 {
-    for p in parts {
-      if el_ir::reads_var(p.code, dest) {
-        el::refuse(e, "a vector concatenation whose later operand reads its destination");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
-    }
   }
   if e.first_pass {
     // (Pass 1 binds a local to the first operand's vector as it is read — a local, or the root
@@ -2119,14 +2113,49 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   r = rows!;
   // (A narrow element appends through its content row — `byte`, `short`, `int<…>` — which its
   // name, `integer(0, 255)`, does not find.)
-  rec = if match elm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false } { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
+  rec = if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if match elm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false } { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if dest >= 0 && (first is NdInsert) {
     elms = match first { NdInsert { items: fis } => fis, _ => [] };
-    for p in parts {
+    trail_pre: vector<ir::Node> = [];
+    reused_first_db = false;
+    cparts = parts;
+    for tp_i in cparts {
+      if el_ir::reads_var(tp_i.code, dest) {
+        ttmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
+        el_vars::set_defined(vars, ttmp);
+        first_db = if !reused_first_db && len(elms) >= 3 {
+          match el_ir::unspan(elms[0]!) {
+            NdCall { def_nr: odd, args: oda } => if el::def(e, odd).name == "OpDatabase" && len(oda) > 0 { match el_ir::unspan(oda[0]!) { NdVar { n: fdb } => fdb, _ => -1 } } else { -1 },
+            _ => -1
+          }
+        } else { -1 };
+        tdb = if first_db >= 0 { first_db } else { el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] }) };
+        el_vars::set_var_type(vars, ttmp, ir::TyVector { inner: elm, dep: [tdb] });
+        trail_pre += [
+          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: tdb }, ir::NdInt { n: r.main_known }]),
+          el_ir::v_set(ttmp, el_ir::cl(e, "OpGetField", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+          el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+          el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: ttmp }, tp_i.code, ir::NdInt { n: rec }])
+        ];
+        if first_db >= 0 {
+          reused_first_db = true;
+          ndb = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+          el_vars::set_var_type(vars, dest, ir::TyVector { inner: elm, dep: [ndb] });
+          elms = [
+            el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ndb }, ir::NdInt { n: r.main_known }]),
+            el_ir::v_set(dest, el_ir::cl(e, "OpGetField", [ir::NdVar { n: ndb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+            el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: ndb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+          ] + elms[3..];
+        }
+        cparts[tp_i#index] = ex(ir::NdVar { n: ttmp }, tp_i.tp);
+      }
+    }
+    elms = trail_pre + elms;
+    for p in cparts {
       elms += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
     return ex(ir::NdInsert { items: elms }, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
@@ -2165,9 +2194,42 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     }
     return ex(ir::NdInsert { items: hls }, ir::TyRewritten { inner: tt0 });
   }
+  trail_ops: vector<ir::Node> = [];
+  acode = a.code;
+  rparts = parts;
+  if dest >= 0 {
+    if !fresh && el_ir::reads_var(acode, dest) {
+      atmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
+      el_vars::set_defined(vars, atmp);
+      atdb = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+      el_vars::set_var_type(vars, atmp, ir::TyVector { inner: elm, dep: [atdb] });
+      trail_ops += [
+        el_ir::cl(e, "OpDatabase", [ir::NdVar { n: atdb }, ir::NdInt { n: r.main_known }]),
+        el_ir::v_set(atmp, el_ir::cl(e, "OpGetField", [ir::NdVar { n: atdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+        el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: atdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: atmp }, acode, ir::NdInt { n: rec }])
+      ];
+      acode = ir::NdVar { n: atmp };
+    }
+    for rp in rparts {
+      if el_ir::reads_var(rp.code, dest) {
+        rtmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
+        el_vars::set_defined(vars, rtmp);
+        rtdb = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+        el_vars::set_var_type(vars, rtmp, ir::TyVector { inner: elm, dep: [rtdb] });
+        trail_ops += [
+          el_ir::cl(e, "OpDatabase", [ir::NdVar { n: rtdb }, ir::NdInt { n: r.main_known }]),
+          el_ir::v_set(rtmp, el_ir::cl(e, "OpGetField", [ir::NdVar { n: rtdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
+          el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: rtdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+          el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: rtmp }, rp.code, ir::NdInt { n: rec }])
+        ];
+        rparts[rp#index] = ex(ir::NdVar { n: rtmp }, rp.tp);
+      }
+    }
+  }
   if dest >= 0 && fresh {
-    adopt: vector<ir::Node> = [el_ir::v_set(dest, a.code)];
-    for p in parts {
+    adopt: vector<ir::Node> = trail_ops + [el_ir::v_set(dest, a.code)];
+    for p in rparts {
       adopt += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
     atp = if el_ir::reads_var(a.code, dest) { el_types::with_deps(vt, el_types::deps(el_vars::tp(vars, dest))) } else { el_types::base(a.tp) };
@@ -2176,13 +2238,13 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   target = if dest >= 0 { dest } else { el_vars::create_unique(vars, "vec", vt) };
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   w = ir::NdVar { n: target };
-  ls: vector<ir::Node> = [
+  ls: vector<ir::Node> = trail_ops + [
     el_ir::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
     el_ir::v_set(target, el_ir::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
     el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-    el_ir::cl(e, "OpAppendVector", [w, a.code, ir::NdInt { n: rec }])
+    el_ir::cl(e, "OpAppendVector", [w, acode, ir::NdInt { n: rec }])
   ];
-  for p in parts {
+  for p in rparts {
     ls += [el_ir::cl(e, "OpAppendVector", [w, p.code, ir::NdInt { n: rec }])];
   }
   tt = ir::TyVector { inner: elm, dep: [db] };

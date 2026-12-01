@@ -3415,6 +3415,9 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
     }
+    if e.first_pass && el_types::is_unknown(result) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {
       el::refuse(e, "a `return` with a value of this type: {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);

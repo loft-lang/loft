@@ -859,8 +859,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
   // own — a native's, or a function's that forwards one (`callee_forwards_foreign_store`) — is
   // returned as it stands; the buffer goes unused.
   tcd = match tail { NdCall { def_nr: tdn } => tdn, _ => -1 };
-  if (tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0)) || match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec", _ => false } {
+  if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
     return code;
+  }
+  if match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec", _ => false } {
+    bl.result = [el_types::without_deps(el_types::base(result))];
+    return ir::NdBlock { block: [bl] };
   }
   // (A literal tail, a trailing `return v`, or a temporary-subject call whose callee had not
   // published its buffer on the first pass names the buffer on the second pass alone; so does a

@@ -37,6 +37,7 @@ loft-suite/rules/binding/B-Ref-Write/a-formatted-append-through-a-text-link.loft
 loft-suite/rules/binding/B-Ref-Write/a-link-to-a-borrowed-place-releases-nothing-its-owner-holds.loft
 loft-suite/rules/binding/B-Ref-Write/a-write-through-a-link-modifies-the-amp-parameter.loft
 loft-suite/rules/binding/B-RefType-Return/place-return-generics-interfaces-fnrefs.loft
+loft-suite/rules/binding/B-RefType-Return/place-return-lints.loft
 loft-suite/rules/binding/B-RefType/a-link-variable-reads-and-writes-its-place.loft
 loft-suite/rules/binding/B-Scope/1156-a-loop-body-local-read-after-the-loop-is-not-freed-per-iteration.loft
 loft-suite/rules/binding/B-Scope/1679-a-call-through-a-rebound-name-reaches-the-new-binding.loft
@@ -122,6 +123,7 @@ loft-suite/rules/closures/L-FnRef/a-keyed-collection-of-fn-refs-dispatches-by-na
 loft-suite/rules/collections/Col-Axis/a-biased-narrow-key-finds-every-record-its-iteration-yields.loft
 loft-suite/rules/collections/Col-Bucket/135-reserve-hash.loft
 loft-suite/rules/collections/Col-Bucket/pln110-size-hash.loft
+loft-suite/rules/collections/Col-Concat/2406-a-literal-after-a-site-only-the-second-pass-builds-keeps-its-elements.loft
 loft-suite/rules/collections/Col-Cons/2407-an-empty-literal-arm-takes-its-element-from-the-other-arm.loft
 loft-suite/rules/collections/Col-Cons/2409-an-empty-literal-arm-keeps-its-type-past-a-call-in-the-test.loft
 loft-suite/rules/collections/Col-Cons/a-nullable-keyed-collection-can-hold-a-value.loft
@@ -389,7 +391,9 @@ loft-suite/rules/ownership/O-Derived/1683-a-field-hoisted-out-of-a-literal-is-a-
 loft-suite/rules/ownership/O-Derived/1701-a-carried-record-passed-through-an-inline-rebuild-survives-the-next-allocation.loft
 loft-suite/rules/ownership/O-Derived/a-call-argument-a-recursive-join-answers-is-not-freed-before-the-return.loft
 loft-suite/rules/ownership/O-Detach/157-selfread-literal.loft
+loft-suite/rules/ownership/O-Detach/2261-a-tuple-rebuilt-from-its-own-members-reads-them-first.loft
 loft-suite/rules/ownership/O-Detach/2327-a-value-block-frees-after-its-tail-reads.loft
+loft-suite/rules/ownership/O-Detach/2402-a-chain-into-a-field-reads-the-field-before-its-build.loft
 loft-suite/rules/ownership/O-Detach/a-heap-parameter-rebound-to-itself-keeps-its-value.loft
 loft-suite/rules/ownership/O-Latest/1128-a-conditionally-assigned-return-buffer-frees-what-it-displaces.loft
 loft-suite/rules/ownership/O-Latest/1323-every-arm-of-a-value-branch-has-its-own-binding.loft

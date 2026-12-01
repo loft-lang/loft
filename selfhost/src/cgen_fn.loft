@@ -1139,7 +1139,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     refuse(w, "a call of a function without a loft body");
     return none();
   }
-  ret = if len(def.returned) == 0 { "" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
+  ret = if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, 0) ?? "" };
   // `@FR-R-ValueRecord`: an admitted callee answers its struct and takes no buffer; a tuple
   // parameter takes a struct.
   vr_dropped = -1;
@@ -1222,6 +1222,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
         return none();
       }
     }
+  }
+  if vr_key < 0 && native == "" && places != 0 {
+    ret = cgen_types::return_ctype(def, places) ?? ret;
   }
   // `@FR-R-ValueRecord`: each tuple parameter's struct, by pointer where the callee takes it so.
   vr_ptr = cgen_value::vr_ptr_params(x, d);
@@ -1450,6 +1453,54 @@ fn version_callee(x: Cx, w: W, d: integer) -> boolean {
   false
 }
 
+// `@FR-B-RefType-Return`: does argument `a` name a store `loft_ref` rather than a stack variable?
+fn arg_is_store_place_in(b: ir::Bundle, a: ir::Node, store: vector<boolean>) -> boolean {
+  match loop_shape::unspan(a) {
+    NdVar { n } => store[n] ?? false,
+    NdCall { def_nr, args } => {
+      cn = def_name(b, def_nr);
+      if cn == "OpCreateStack" {
+        false
+      } else if cn == "OpVarRef" {
+        lv = if len(args) == 1 { loop_shape::var_of(loop_shape::unspan(args[0]!)) } else { -1 };
+        lv >= 0 && (store[lv] ?? false)
+      } else if cn == "OpGetField" || cn == "OpGetVector" || cn == "OpVectorRef" {
+        true
+      } else {
+        call_returns_store_place_in(b, def_nr, args, store)
+      }
+    },
+    _ => false,
+  }
+}
+
+// `@FR-B-RefType-Return`: does a `-> &scalar` / `-> &text` call `def_nr(xs)` return a store `loft_ref`?
+fn call_returns_store_place_in(b: ir::Bundle, def_nr: integer, xs: vector<ir::Node>, store: vector<boolean>) -> boolean {
+  callee = b.data.definitions[def_nr]!;
+  if !callee.returned_ref || len(callee.returned) == 0 || !(cgen_types::base(callee.returned[0]!) is TyRefVar) {
+    return false;
+  }
+  p = cgen_types::returned_ref_param_of(callee);
+  if p >= 0 && p < len(callee.attributes) {
+    match cgen_types::base(callee.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+      TyRefVar { inner: pin } => {
+        pb = cgen_types::base(pin);
+        c = cgen_types::ctype(pb) ?? "";
+        stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
+        if stack_kind {
+          arg_vars: vector<integer> = [for v in callee.variables.variables if v.argument { v#index }];
+          if p < len(arg_vars) && callee.variables.variables[arg_vars[p]!]!.store_text_link {
+            return true;
+          }
+          return p < len(xs) && arg_is_store_place_in(b, xs[p]!, store);
+        }
+      },
+      _ => {},
+    }
+  }
+  true
+}
+
 // `place_arg`: a `&` argument that names a store place — a field (`OpGetField`), an element
 // (`OpGetVector`), a store link the caller holds — as the `loft_ref` of the place, for a
 // parameter of a kind a store link carries; "" for a variable.
@@ -1459,9 +1510,9 @@ fn place_arg(x: Cx, w: W, a: ir::Node, param: ir::TypeT, ind: integer) -> text {
   }
   match loop_shape::unspan(a) {
     NdVar { n } => if w.store_links[n] ?? false { return w.raw[n]!; },
-    NdCall { def_nr, args: _ } => {
+    NdCall { def_nr, args } => {
       name = def_name(x.b, def_nr);
-      if name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef" {
+      if name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef" || call_returns_store_place_in(x.b, def_nr, args, w.store_links) {
         e = expr(x, w, a, ind);
         t = temp(w, "ref");
         line(w, ind, "{t} = {as_ref(w, e)};");
@@ -1997,8 +2048,14 @@ fn assign_tuple(x: Cx, w: W, vals: vector<ir::Node>, target: text, shape: text, 
 pub fn shape_of(b: ir::Bundle, w: W, v: ir::Node) -> text {
   match loop_shape::unspan(v) {
     NdBlock { block } => {
+      if block[0].name == "place_ref_ret" {
+        return w.ret;
+      }
       if len(block[0].result) == 0 {
         return "";
+      }
+      if block[0].name == "place_ref_call" {
+        return cgen_types::ctype(opt_names::peel_link(block[0].result[0]!)) ?? "";
       }
       cgen_types::ctype(block[0].result[0]!) ?? ""
     },
@@ -2043,7 +2100,7 @@ pub fn shape_of(b: ir::Bundle, w: W, v: ir::Node) -> text {
       if def.name.starts_with("Op") {
         return op_shape(def.name);
       }
-      if len(def.returned) == 0 { "" } else { cgen_types::ctype(def.returned[0]!) ?? "" }
+      if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, 0) ?? "" }
     },
     _ => "",
   }
@@ -3097,7 +3154,8 @@ fn link_set_repoints(b: ir::Bundle, w: W, var: integer, value: ir::Node) -> bool
   match loop_shape::unspan(value) {
     NdCall { def_nr, args: _ } => {
       callee = b.data.definitions[def_nr]!;
-      answers_ref = len(callee.returned) > 0 && (match cgen_types::base(callee.returned[0]!) { TyReference { n: _, dep: _ } => true, _ => false });
+      ret_base = if len(callee.returned) == 0 { ir::TyVoid } else { cgen_types::base(callee.returned[0]!) };
+      answers_ref = (ret_base is TyReference) || (callee.returned_ref && (ret_base is TyRefVar));
       callee.name == "OpCreateStack" || callee.name == "OpVarRef" || (scalar_link && answers_ref) || def.variables.variables[var]!.store_text_link
     },
     _ => false,
@@ -3537,6 +3595,8 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Definition, seed: vector<integer>)
               if lv < 0 || !store[lv]! {
                 all_places = false;
               }
+            } else if cn != "OpGetField" && cn != "OpGetVector" && cn != "OpVectorRef" && !call_returns_store_place_in(b, def_nr, args, store) {
+              all_places = false;
             }
           },
           _ => {},
@@ -3801,7 +3861,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   if gen_elem != "" && !cgen_names::is_plain(twin) {
     return Written { text: "", refused: "a generator handed a store place for a & parameter" };
   }
-  ret = if work_ret >= 0 || len(helper) > 0 || gen_elem != "" { "void" } else if len(d.returned) == 0 { "" } else { cgen_types::ctype(d.returned[0]!) ?? "" };
+  ret = if work_ret >= 0 || len(helper) > 0 || gen_elem != "" { "void" } else if len(d.returned) == 0 { "" } else { cgen_types::return_ctype(d, twin.places) ?? "" };
   // `@FR-R-ValueRecord`: an admitted function returns its record's fields as a struct, and its
   // signature drops the return buffer.
   vr_dropped = -1;

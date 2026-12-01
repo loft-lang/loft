@@ -75,7 +75,7 @@ fn value_signature(b: ir::Bundle, d: integer) -> text {
     }
     parts += ["{shape}:{link}"];
   }
-  ret = if len(def.returned) == 0 { "void" } else { cgen_types::ctype(def.returned[0]!) ?? return "" };
+  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, 0) ?? return "" };
   "{parts.join(",")}->{ret}"
 }
 
