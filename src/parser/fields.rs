@@ -4204,6 +4204,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 }
             }
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             // A bounded range is the OTHER lowering of a keyed iteration, and this is its
             // cursor. Record it on the loop so `#remove` inside `for x in c[a..b]` reaches
             // the same local `OpStep` does (loft#1272).
@@ -4299,6 +4302,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             let inclusive = true;
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             let mut ls = Vec::new();
             if !self.first_pass {
                 // fill_iter calls set_loop which requires an active loop context.

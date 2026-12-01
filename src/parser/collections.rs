@@ -581,8 +581,13 @@ impl Parser {
         }
         if let Value::Iter(_, start, next, _) = code.clone() {
             if matches!(*next, Value::Block(_)) {
-                *code = *start;
-                return *next.clone();
+                let (start, next) = if self.walk_by_key {
+                    self.resume_range(*start, *next)
+                } else {
+                    (*start, *next)
+                };
+                *code = start;
+                return next;
             }
             diagnostic!(self.lexer, Level::Error, "Malformed iterator expression");
             return Value::Null;
@@ -9615,5 +9620,87 @@ impl Parser {
                 *d = step;
             }
         });
+    }
+}
+
+impl Parser {
+    /// `@FR-I-Resume` — a key range or a partial-key match (`Value::Iter`, built where the
+    /// subscript was read) resumed by key: its end bound — `till` walking forward, `from`
+    /// walking `rev` — evaluated once into locals (`{walk}#end0…`) that `OpIterate` and every
+    /// step read, and its `OpStep` an `OpStepKey`.  Anything not shaped as those two sites
+    /// build it stays as it is.
+    fn resume_range(&mut self, start: Value, next: Value) -> (Value, Value) {
+        let Value::Set(iter, iterate) = start.unspan() else {
+            return (start, next);
+        };
+        let iter = *iter;
+        let Some(coll) = self.range_walks.get(&(self.context, iter)).cloned() else {
+            return (start, next);
+        };
+        let iterate_nr = self.data.def_nr("OpIterate");
+        let step_nr = self.data.def_nr("OpStep");
+        let Value::Call(d, args) = iterate.unspan() else {
+            return (start, next);
+        };
+        let Value::Block(block) = &next else {
+            return (start, next);
+        };
+        let [Value::Call(sd, step)] = block.operators.as_slice() else {
+            return (start, next);
+        };
+        if *d != iterate_nr || *sd != step_nr || args.len() < 6 {
+            return (start, next);
+        }
+        let (Some(Value::Int(on)), Some(keys @ Value::Keys(_)), Some(Value::Int(n_from))) =
+            (args.get(1), args.get(3).cloned(), args.get(4))
+        else {
+            return (start, next);
+        };
+        let (on, n_from) = (*on, *n_from as usize);
+        let till_at = 5 + n_from;
+        let Some(Value::Int(n_till)) = args.get(till_at) else {
+            return (start, next);
+        };
+        let n_till = *n_till as usize;
+        let (el, fields) = match coll.base() {
+            Type::Sorted(el, f, _) | Type::Index(el, f, _) => (*el, f.clone()),
+            _ => return (start, next),
+        };
+        // The end bound's values, each into a local of its key field's type.
+        let (end_from, end_n) = if on & 64 != 0 {
+            (5, n_from)
+        } else {
+            (till_at + 1, n_till)
+        };
+        let mut args = args.clone();
+        let base = self.vars.name(iter).to_string();
+        let mut setup = Vec::new();
+        let mut end = Vec::new();
+        for i in 0..end_n {
+            let Some((name, _)) = fields.get(i) else {
+                return (start, next);
+            };
+            let f_nr = self.data.attr(el, name);
+            if f_nr == usize::MAX {
+                return (start, next);
+            }
+            let tp = self.data.attr_type(el, f_nr).clone();
+            let v = self.create_var(&format!("{base}#end{i}"), &tp);
+            self.vars.defined(v);
+            setup.push(v_set(
+                v,
+                std::mem::replace(&mut args[end_from + i], Value::Var(v)),
+            ));
+            end.push(Value::Var(v));
+        }
+        let stepped = self.resume_by_key_step(step.clone(), keys, &coll, &base, &end, &mut setup);
+        if self.walk_keep.is_empty() {
+            // Not resumed (a tuple key, a snapshot kind): the walk as it was.
+            return (start, next);
+        }
+        setup.push(v_set(iter, Value::Call(iterate_nr, args)));
+        let mut block = block.clone();
+        block.operators = vec![stepped];
+        (Value::Insert(setup), Value::Block(block))
     }
 }

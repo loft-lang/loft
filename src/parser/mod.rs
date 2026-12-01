@@ -1303,6 +1303,9 @@ pub struct Parser {
     /// variable after each step.  Unset, a keyed walk keeps `OpStep`.
     pub(crate) walk_by_key: bool,
     pub(crate) walk_keep: Vec<(u16, u32, usize)>,
+    /// `@FR-I-Resume` — the collection a key range or a partial-key match walks, by the walk's
+    /// state variable (`(function, variable)`): `iterator` resumes that walk by key.
+    pub(crate) range_walks: HashMap<(u32, u16), Type>,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2438,6 +2441,7 @@ impl Parser {
             cursor_param_edges: Vec::new(),
             walk_by_key: false,
             walk_keep: Vec::new(),
+            range_walks: HashMap::new(),
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
