@@ -320,6 +320,10 @@ impl Run<'_> {
     /// value's stores from here on — replacing what it held where `w` names one record and
     /// the offset is known (a null empties it: the code generator's give-up of a capture
     /// before a return, `@FR-L-CapOne`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a slot write's three cases (owner slot, view slot, closure record) on one state"
+    )]
     pub(super) fn hold(
         &self,
         st: &mut State,
