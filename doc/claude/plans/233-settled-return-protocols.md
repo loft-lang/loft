@@ -163,16 +163,22 @@ list.
 
 **Closed so far** (each measured by diffing the emitted IR with pass 3 off and on):
 
-- A return read through a call nobody settled (the function itself, one declared below, or a
-  parameter passed in another position, `twin(n, b, a)`) copies into the buffer on both passes.
-- A vector-returning function with a return site pass 1 left unbacked (`[lit]`, `q ?? [7, 8]`:
-  pass 2 backs it with `__vdb_N`) copies its parameter returns into the buffer on both passes.
+- A return read through a call nobody settled — the function itself, or one declared below
+  (a name with no definition whose call pass 1 left untyped; a method such as `len(v)` is
+  none) — copies into the buffer on both passes, when the call is handed a reference that is
+  not a parameter.
 - A closure factory publishes its callee-frame note on pass 1 as a placeholder
   (`Deps::callee_frame_seen`), and a caller reads the note in that one form: a caller reads only
   whether the fn-ref owns a closure record, never the callee's frame number.
 
-Corpus: pass 3 changes the IR of no program (21 still read a protocol that moves between "fresh"
-and "its own buffer" without a change of code; the census counts them).  **Open**: the
+Two cures were built and removed, because they changed answers (the curated cargo set, which
+the language suite does not run): copying where a vector-returning function's return site holds
+a vector pass 1 left unbacked (`return [lit]; … a`), which nested a copy inside the copy a vector
+return site already makes and appended the buffer to itself (`[4,5,6,4,5,6]`); and counting a
+parameter passed in another position (`twin(n, b, a)`), which turned `pick`'s borrow into a
+copy.  Neither changed an answer between the passes, only the IR.  The census counts 28
+programs that read a protocol pass 2 then changes (`index/return_drift.tsv`); the 7 whose code
+pass 3 changes are those two classes, and no answer differs in any of them.  **Open**: the
 self-hosted C generator (`selfhost/front/cgen.loft`).  There pass 3 still changes code, and a
 move between "fresh" and "its own buffer" does change a caller: `proven_params` places its
 `__ref_2` for `flags = candidate_params(b, d)` differently.  Its four remaining stale reads
