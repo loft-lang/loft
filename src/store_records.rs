@@ -846,6 +846,8 @@ struct ShapeOut {
     lines: Vec<String>,
     top: bool,
     top_at: Option<(u32, bool)>,
+    /// The records' findings the graphs vetoed (`ShapeRun::vetoes`).
+    vetoed: Vec<String>,
     max: usize,
     shadowed: usize,
 }
@@ -1897,20 +1899,27 @@ fn analyse_all(
                         top_at: run.shape.top_at,
                         max: run.shape.max,
                         shadowed: run.shape.shadowed,
+                        vetoed: Vec::new(),
                     };
-                    let lines: Vec<String> = run
-                        .findings
-                        .iter()
-                        .map(|(f, line)| {
-                            format!(
-                                "store-{} {}{}{}",
-                                f.kind,
-                                site_label(&run, f.site),
-                                f.detail,
-                                line_note(*line)
-                            )
-                        })
-                        .collect();
+                    let mut shape = shape;
+                    let mut lines: Vec<String> = Vec::new();
+                    for (f, line) in &run.findings {
+                        let text = format!(
+                            "store-{} {}{}{}",
+                            f.kind,
+                            site_label(&run, f.site),
+                            f.detail,
+                            line_note(*line)
+                        );
+                        // The heap graphs veto a store-lifetime finding about a local they
+                        // followed there with every target known (@PLN237 H2).
+                        let subject = f.detail.split('`').nth(1).unwrap_or_default();
+                        if shapes::on() && run.shape.vetoes(f.kind, subject, *line) {
+                            shape.vetoed.push(text);
+                        } else {
+                            lines.push(text);
+                        }
+                    }
                     (run.answer, run.imprecise, lines, shape)
                 };
                 runs += 1;
@@ -1994,7 +2003,8 @@ pub fn observe(data: &Data) {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut reds = 0usize;
-    let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed) = (0usize, 0, 0, 0);
+    let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
+        (0usize, 0, 0, 0, 0);
     for d in (0..data.definitions()).filter(|&d| is_analysed(data, d)) {
         let name = data.def(d).name().to_string();
         let shown = table
@@ -2017,6 +2027,12 @@ pub fn observe(data: &Data) {
         if check && let Some((_, imprecise, shape)) = found.get(&d) {
             shape_max = shape_max.max(shape.max);
             shadowed += shape.shadowed;
+            if !*imprecise {
+                for l in &shape.vetoed {
+                    eprintln!("VETO {name}: {l}");
+                    vetoed += 1;
+                }
+            }
             if shape.top || *imprecise {
                 shape_top += usize::from(shape.top);
                 if let Some((line, shadow)) = shape.top_at {
@@ -2042,7 +2058,8 @@ pub fn observe(data: &Data) {
         if shapes::on() {
             eprintln!(
                 "STORE-SHAPES: {shape_reds} finding(s); gave up in {shape_top} function(s); \
-                 at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs"
+                 at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs; \
+                 {vetoed} records finding(s) vetoed"
             );
         }
     }

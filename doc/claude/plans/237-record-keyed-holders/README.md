@@ -91,7 +91,7 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **G0** — a set of heap graphs beside the records | `shapes.rs`; the hooks in `eval` (bind, call, test, join) | `probes/shapes_compare.py` over the stash shapes and the suite: the records' results unchanged, every disagreement listed | Done — see below |
 | **G1** — the graphs over the lowerings | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0, no function gives up | Done — see below |
 | **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Done — see below |
-| **H2** — the graphs veto the records' false findings | `store_records.rs` (`observe`, `findings`) | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Open |
+| **H2** — the graphs veto the records' false findings | `store_records.rs` (`analyse_all`), `ShapeRun::vetoes` | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Done — see below |
 | **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Open |
 | **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
 | **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open |
@@ -273,6 +273,25 @@ of an older generation is a use after end.  The walk's hold comes from the lower
 `OpWalkBegin(collection, rev, site) -> handle` … `OpWalkEnd(handle)` on every walk over a
 collection and every exit path, once C10 lands it.  Findings name it in loft terms: "the walk
 at line 6 still reads `h`'s records (taken at its start); `hreset` at line 6 replaced them".
+
+## H2 — the graphs' veto
+
+The evidence is per event, not per function: each free or read the graphs evaluate logs its
+line, its local, and whether every graph knew that local's target there (a store or null,
+never unknown or maybe freed).  A records `use-after-end`, `re-free`, `double-end` or
+`wrong-end` about that local (the first name its text gives) at that line is dropped where the
+function's graphs ran fully (no give-up, no local forgotten) and found nothing at the line;
+it prints as `VETO` instead of `RED` (`LOFT_RECORDS_NO_VETO=1` vetoes none).
+
+Measured: the `every_before_*` stash shapes read clean (the records' last false finding with
+every cure on); every clean suite cell stays CLEAN; the catches gate stays green (119 pairs,
+78 CAUGHT, with the new cell).  One veto drops a records finding in a run with a fault: the
+every-pass cell with `LOFT_NO_KEPT_RECORD_HANDOVER`, a `double-end` at line 55 the graphs
+followed with every target known and the runtime does not see (its fault is a use after
+free, no re-free).  The fault is the read at line 57, which the graphs report, so the
+checker still catches the pair.  Guard:
+`L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`, clean
+only with the veto, its runtime half `@catches: LOFT_NO_KEPT_RECORD_HANDOVER`.
 
 ## Phase ordering
 

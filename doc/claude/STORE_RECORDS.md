@@ -838,6 +838,14 @@ Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines, with
 the arms the records rule out where a graph runs.  The checker is both layers: a `SHAPE`
 finding counts as a `RED` one does — in `scripts/own_sweep.py` (so the catches gate), and in
 the lifetime report (`LOFT_LIFETIME_CHECK`, the `leak-scan` job), tagged `(heap graphs)`.
+The graphs also VETO a records finding (`VETO <fn>:` in place of its `RED` line, counted in
+`STORE-SHAPES:`): a `use-after-end`, `re-free`, `double-end` or `wrong-end` about a local (the
+first name in its text) at a line where the graphs followed the whole function (none gave
+up, none forgot a local), saw a free or read of that local with every graph knowing its
+target (a store or null, never unknown or maybe freed), and found nothing at that line
+(`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  Guard:
+`rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
+reads clean only with the veto.
 [@PLN237](plans/237-record-keyed-holders/README.md) H1–H5 say what each layer judges;
 `probes/shapes_compare.py` compares the two.
 

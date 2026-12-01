@@ -118,6 +118,13 @@ pub(super) struct ShapeRun {
     pub(super) shadowed: usize,
     /// The debugging output is on for this function (`explain`).
     pub(super) explain: bool,
+    /// The local the free or read being evaluated is of (`event`), for the veto (@PLN237 H2).
+    pub(super) subject: Option<String>,
+    /// Per line and local: whether every graph knew its target at each free or read of it
+    /// there (a store or null, never unknown or maybe freed).
+    pub(super) events: BTreeMap<(u32, String), bool>,
+    /// The forget count when the walk started (`FORGETS`): the walk forgot a local if it moved.
+    pub(super) forgets_at: usize,
     /// The parameters the records say an `OpFreeRef`'s local may name, read before the free
     /// (`Run::shapes_pre_free`).
     pub(super) free_params: BTreeSet<u16>,
@@ -138,10 +145,35 @@ impl ShapeRun {
     pub(super) fn for_fn(name: &str) -> ShapeRun {
         ShapeRun {
             explain: on() && (explain(name) || super::traced(name)),
+            forgets_at: FORGETS.load(std::sync::atomic::Ordering::Relaxed),
             ..ShapeRun::default()
         }
     }
+
+    /// The walk forgot a local past the cap (`widen`): its silence says less.
+    pub(super) fn forgot(&self) -> bool {
+        FORGETS.load(std::sync::atomic::Ordering::Relaxed) != self.forgets_at
+    }
+
+    /// Whether the graphs may veto a records finding of `kind` about local `name` at `line`
+    /// (@PLN237 H2): they followed the whole function, saw a free or read of that local at
+    /// that line with every graph knowing its target, and found nothing at that line.
+    /// `LOFT_RECORDS_NO_VETO=1` vetoes none.
+    pub(super) fn vetoes(&self, kind: &str, name: &str, line: u32) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VETO").is_some())
+            && matches!(
+                kind,
+                "use-after-end" | "re-free" | "double-end" | "wrong-end"
+            )
+            && !self.top
+            && !self.forgot()
+            && self.events.get(&(line, name.to_string())) == Some(&true)
+            && !self.findings.keys().any(|(_, l)| *l == line)
+    }
 }
+
+/// How many times a graph set forgot a local past the cap (`widen`).
+static FORGETS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// What the records let a local name (`Run::shapes_bind`): the sites of its stores, `None`
 /// where they cannot say, and the parameters whose store (or one of its slots) it may be.
@@ -465,7 +497,10 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
         };
         let best = keys.iter().map(|k| (forget(&out, *k).len(), *k)).min();
         match best {
-            Some((n, k)) if n < out.len() => out = forget(&out, k),
+            Some((n, k)) if n < out.len() => {
+                FORGETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                out = forget(&out, k);
+            }
             _ => break,
         }
     }
@@ -668,7 +703,9 @@ impl Run<'_> {
                 && matches!(t, Tgt::Node(_) | Tgt::Null)
                 && old != t
             {
+                run.shape.subject = Some(xname.clone());
                 run.shape_free(&mut g, old, &format!("the stashed free of `{xname}`"));
+                run.shape.subject = None;
             }
             g.names.insert(x, t);
             g.names.remove(&RESULT);
@@ -696,6 +733,7 @@ impl Run<'_> {
         // they report it, `Run::end_only`): a nullable parameter or a buffer the callee fills
         // is kept.
         let param_alone = param_alone(&Self::pts(st, x));
+        self.shape.subject = Some(xname.clone());
         self.shapes_map(st, |run, mut g| {
             let old = g.get(x);
             let kept = witnesses
@@ -709,6 +747,7 @@ impl Run<'_> {
             }
             vec![g]
         });
+        self.shape.subject = None;
     }
 
     /// Block `scope` ended: its locals are dead, so the graphs forget them and the nodes only
@@ -1157,7 +1196,26 @@ impl Run<'_> {
     }
 
     /// Free what `t` names in `g`; a second free is a finding.
+    /// A free or read of the current subject (`ShapeRun::subject`) in `g`: whether its target
+    /// is known there (the veto's evidence).
+    fn event(&mut self, g: &Graph, t: Tgt) {
+        let Some(name) = self.shape.subject.clone() else {
+            return;
+        };
+        let known = match t {
+            Tgt::Null => true,
+            Tgt::Node(n) => g.nodes[n as usize].freed != MAYBE,
+            Tgt::Unknown => false,
+        };
+        self.shape
+            .events
+            .entry((self.line, name))
+            .and_modify(|k| *k &= known)
+            .or_insert(known);
+    }
+
     fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str) {
+        self.event(g, t);
         if let Tgt::Node(n) = t
             && g.nodes[n as usize].param != u16::MAX
             && !params_off()
@@ -1215,6 +1273,7 @@ impl Run<'_> {
     }
 
     fn shape_use(&mut self, g: &Graph, t: Tgt, what: &str) {
+        self.event(g, t);
         if g.freed(t) {
             self.shape_find(
                 "use-after-end",
@@ -1228,13 +1287,27 @@ impl Run<'_> {
         }
     }
 
-    /// A call, after the records ran it: its effect on each graph.
+    /// A call, after the records ran it: its effect on each graph (`shapes_call_effect`), with
+    /// the local its first operand names as the subject of the frees and reads it makes.
+    pub(super) fn shapes_call(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
+        if !st.shapes.active() {
+            return;
+        }
+        self.shape.subject = args
+            .first()
+            .filter(|a| matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..)))
+            .map(|a| self.render(a));
+        self.shapes_call_effect(st, node, d, args);
+        self.shape.subject = None;
+    }
+
+    /// A call's effect on each graph, one arm per op.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per op a closure's life runs"
     )]
     #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
-    pub(super) fn shapes_call(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
+    fn shapes_call_effect(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
         if !st.shapes.active() {
             return;
         }
@@ -1448,6 +1521,7 @@ impl Run<'_> {
                     args.first().into_iter().filter(named).collect()
                 };
                 for a in read {
+                    self.shape.subject = Some(self.render(a));
                     let what = format!("`{n}` on `{}`", self.render(a));
                     self.shapes_map(st, |run, g| {
                         let t = run.operand(&g, a);
@@ -1540,6 +1614,7 @@ impl Run<'_> {
             return;
         }
         let what = format!("a call through `{}`", self.var_name(f));
+        self.shape.subject = Some(self.var_name(f));
         self.shapes_map(st, |run, g| {
             let t = g.get(f);
             run.shape_use(&g, t, &what);
@@ -1551,6 +1626,7 @@ impl Run<'_> {
             }
             vec![g]
         });
+        self.shape.subject = None;
     }
 }
 
