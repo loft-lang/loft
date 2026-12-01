@@ -1967,7 +1967,7 @@ hex_fit	da81b94ad	c	R-InlineLeaf	348
 hex_fit	da81b94ad	c	R-Inputs	39
 hex_fit	da81b94ad	c	R-Invariant	7
 hex_fit	da81b94ad	c	R-Invariant/hoist	7
-hex_fit	da81b94ad	c	R-LiteralWalk	4
+hex_fit	da81b94ad	c	R-LiteralWalk	2
 hex_fit	da81b94ad	c	R-LoopBuffer	54
 hex_fit	da81b94ad	c	R-LoopRecord/refill	3
 hex_fit	da81b94ad	c	R-LoopSlot	566
@@ -2163,7 +2163,7 @@ hex_place	da81b94ad	c	R-InlineLeaf	277
 hex_place	da81b94ad	c	R-Inputs	112
 hex_place	da81b94ad	c	R-Invariant	29
 hex_place	da81b94ad	c	R-Invariant/hoist	29
-hex_place	da81b94ad	c	R-LiteralWalk	2
+hex_place	da81b94ad	c	R-LiteralWalk	1
 hex_place	da81b94ad	c	R-LoopBuffer	55
 hex_place	da81b94ad	c	R-LoopSlot	509
 hex_place	da81b94ad	c	R-Mint	29

@@ -97,7 +97,7 @@ R-KeyedEntry/subscript	ir	1	0	3	0	0
 R-LazySplit	c	3	0	0	0	8
 R-LiftReuse	ir	8	0	622	0	0
 R-LiteralAppend	ir	1	0	1	0	0
-R-LiteralWalk	parse	10	20	0	0	0
+R-LiteralWalk	parse	10	17	0	0	0
 R-LoopBuffer	ir	21	0	318	0	0
 R-LoopRecord	ir	4	0	6	0	0
 R-LoopRecord/refill	ir	2	0	6	0	0
