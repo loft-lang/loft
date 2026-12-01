@@ -746,8 +746,8 @@ Open:
   records hold one store, and a cascade that ends it on the alternatives naming its record
   depends on which generation of the record it reads first — false leaks instead.  Following
   it needs the holder model (`SInfo`'s name sets) to name a record by its STORE, with the older
-  generation standing for every earlier record.  Probe: the 24 stash shapes (stash every / one
-  / by parameter × rebind none / before / after / every pass × one or two fn-refs).
+  generation standing for every earlier record: [@PLN237](plans/237-record-keyed-holders/README.md),
+  whose `probes/stash_matrix.py` scores the 24 stash shapes.
 - With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
   pass, and the loop join reads the state of a pass that may not have run: a MISS.
 
