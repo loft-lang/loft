@@ -3040,6 +3040,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         literal_field_exprs(e, vars, it, holder: elm);
       }
       xs += [ex(ir::NdNull, ir::TyReference { n: sd, dep: [] })];
+    } else if e.p.nodes[it] is SComprehension && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0) {
+      // A comprehension item of a vector-of-vectors literal builds directly into its element.
+      nested += [it];
+      ncomp_inner = match el_types::base(nested_want) { TyVector { inner: nci } => nci, _ => ir::TyUnknown { n: 0 } };
+      if e.first_pass && elm >= 0 {
+        _ = el_ex_loop::comprehension_into(e, vars, elm, it, declared: ncomp_inner, append: true);
+      }
+      xs += [ex(ir::NdNull, el_types::without_deps(el_types::base(nested_want)))];
     } else if el_ex_place::vec_lit_len(e, it) > 0 || (e.p.nodes[it] is SVecLit && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0)) {
       // A nested vector literal is built into its element (`parse_item` with `elm`) — an empty
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.
@@ -3355,9 +3363,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // text element is evaluated into a `__ref_N` first, every call part of a record element into
   // a `__ref_p2_N` (its answer then copied into the new element).
   scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
-  record_elem = struct_ref(e, el_types::base(in_t)) >= 0;
+  record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_types::base(in_t) is TyVector;
   own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)) && may_read_vec_place(e, vars, v, xs, recs);
   route4 = false;
+  needs_append_snap = false;
   if !own_buf_append && reads_dest && !e.first_pass && (scalar_elem || record_elem) {
     for x in xs {
       if el_ir::reads_var(x.code, v) && (hands_to_writer(e, x.code, v) || (record_elem && match el_ir::unspan(x.code) { NdCall { def_nr: rcd } => !starts_with(el::def(e, rcd).name, "Op"), _ => false })) {
@@ -3374,28 +3383,36 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         s4 += [x];
         continue;
       }
-      tmp = if scalar_elem { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, el_types::without_deps(in_t)) };
+      p2_tp = if el_types::base(in_t) is TyVector {
+        cbuf = if el_ex_call::buffered_loft_call(e, x.code) {
+          match xc { NdCall { args: cfa } => match el_ir::unspan(cfa[-1] ?? ir::NdNull) { NdVar { n: cfb } => cfb, _ => -1 }, _ => -1 }
+        } else { -1 };
+        el_types::with_deps(el_types::without_deps(in_t), if cbuf >= 0 { [cbuf] } else { el_types::deps(x.tp) })
+      } else {
+        el_types::without_deps(in_t)
+      };
+      tmp = if scalar_elem { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, p2_tp) };
       staged += [el_ir::v_set(tmp, x.code)];
       s4 += [ex(ir::NdVar { n: tmp }, x.tp)];
     }
     xs = s4;
   } else if !own_buf_append && reads_dest {
     if !el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
-      el::refuse(e, "an appended item that reads the vector it is appended to, staged or snapshotted");
-      return refused_build();
-    }
-    carried: vector<Ex> = [];
-    for x in xs {
-      if el_ir::reads_var(x.code, v) {
-        tmp = el_vars::create_unique(vars, "build_val", in_t);
-        gval = if match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0, _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
-        staged += [el_ir::v_set(tmp, gval)];
-        carried += [ex(ir::NdVar { n: tmp }, x.tp)];
-      } else {
-        carried += [x];
+      needs_append_snap = true;
+    } else {
+      carried: vector<Ex> = [];
+      for x in xs {
+        if el_ir::reads_var(x.code, v) {
+          tmp = el_vars::create_unique(vars, "build_val", in_t);
+          gval = if match in_t { TyInteger { spec } => el_types::narrow_width(spec) > 0, _ => false } { el_convert::guard_discharge(e, vars, x.code, in_t) ?? x.code } else { x.code };
+          staged += [el_ir::v_set(tmp, gval)];
+          carried += [ex(ir::NdVar { n: tmp }, x.tp)];
+        } else {
+          carried += [x];
+        }
       }
+      xs = carried;
     }
-    xs = carried;
   }
   // A link (`v: &vector<T>`) names the vector it appends to: its own type stays.
   if !(el_vars::tp(vars, v) is TyRefVar) && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: in_t, dep: [] }) {
@@ -3457,6 +3474,21 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       codes1 += [x.code];
     }
     return Built { x: ex(ir::NdNull, if value { el_vars::tp(vars, v) } else { ir::TyVoid }), items: codes1, elem: in_t };
+  }
+  if needs_append_snap {
+    alinked = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+    ahoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0;
+    asrow = el_ex_vector::append_row(e, in_t);
+    if alinked || !ahoist || asrow < 0 || rows == null {
+      el::refuse(e, "an appended item that reads the vector it is appended to, staged or snapshotted");
+      return refused_build();
+    }
+    asrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+    el_vars::set_defined(vars, asrc);
+    asnap = literal_store(e, vars, asrc, rows!);
+    asnap += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: asrc }, ir::NdVar { n: v }, ir::NdInt { n: asrow }])];
+    staged += asnap;
+    xs = [for x in xs { ex(rename_reads(x.code, v, asrc), x.tp) }];
   }
   // A vector parameter holds the caller's store (`vector_may_own_db`): a literal bound into it
   // clears and refills it.
@@ -3763,6 +3795,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for it in nested {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if e.p.nodes[it] is SComprehension {
+        nc = el_ex_loop::comprehension_into(e, vars, elm, it, declared: inner_t, append: true);
+        match nc.code {
+          NdInsert { items: nci } => { ls += nci; },
+          NdNull => { return refused_build(); },
+          _ => { ls += [nc.code]; }
+        }
+        ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+        continue;
+      }
       if el_ex_place::vec_lit_len(e, it) == 0 {
         ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;

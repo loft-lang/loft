@@ -130,7 +130,22 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
   }
   // Any other item — a field, an element, a call that takes no buffer — is copied into the
   // fresh element, its store freed after when it is a call that gives it away.
-  [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if gives_away_its_store(e, x.code) { 32768 } else { 0 }) + 16384 }])]
+  give = gives_away_its_store(e, x.code);
+  out: vector<ir::Node> = [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if give { 32768 } else { 0 }) + 16384 }])];
+  // `@FR-H-FreeTwice` (`vectors.rs::object_work_ref`): when `OpCopyRecord` frees the source
+  // store of a record literal's `Object` block, disarm its work-ref so exit free skips it.
+  if give && !e.first_pass {
+    ow = match el_ir::unspan(x.code) {
+      NdBlock { block: ob } => if ob[0].name == "Object" && len(ob[0].operators) > 0 {
+        match el_ir::unspan(ob[0].operators[-1]!) { NdVar { n: ownr } => if el_vars::is_compiler_generated(vars, ownr) { ownr } else { -1 }, _ => -1 }
+      } else { -1 },
+      _ => -1
+    };
+    if ow >= 0 {
+      out += [el_ir::v_set(ow, el_ir::cl(e, "OpNullRefSentinel", []))];
+    }
+  }
+  out
 }
 
 // `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of

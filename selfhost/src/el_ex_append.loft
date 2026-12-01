@@ -564,6 +564,58 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
+    in2 = match inner { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+      subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
+      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
+      sxs: vector<Ex> = [];
+      for sb in subs {
+        sxs += [el_ex_assign::expression(e, vars, sb)];
+      }
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: [rec] });
+      if e.first_pass {
+        if it#index == 0 {
+          ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+        }
+        continue;
+      }
+      nbody: vector<ir::Node> = [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if len(subs) > 0 {
+        nbody += [el_ir::cl(e, "OpPreAllocVector", [at, ir::NdInt { n: len(subs) }, ir::NdInt { n: elem_size(in2) }])];
+      }
+      for sx in sxs {
+        sv = stored(e, vars, sx, in2);
+        if sv == null {
+          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        nbody += [el_ir::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, at, sv!))];
+      }
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nbody + [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+      continue;
+    }
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: [rec] });
+      nb2: vector<ir::Node> = [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if el_ex_place::vec_lit_len(e, it) > 0 {
+        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        if e.first_pass {
+          if it#index == 0 {
+            ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+          }
+          continue;
+        }
+        match vb2.x.code {
+          NdInsert { items: vbi } => { nb2 += vbi; },
+          NdNull => { return ex(ir::NdNull, ir::TyVoid); },
+          _ => { nb2 += [vb2.x.code]; }
+        }
+      } else if e.first_pass {
+        continue;
+      }
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+      continue;
+    }
     x = el_ex_assign::expression(e, vars, it);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector: Rust's append asks no type of it.)
@@ -658,6 +710,18 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       }
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
       ls += copy!;
+      ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+    } else if inner is TyVector {
+      inner_elem = match inner { TyVector { inner: ie } => ie, _ => ir::TyVoid };
+      ivt = el_schema::content_type(e, inner);
+      if ivt < 0 {
+        el::refuse(e, "a record item appended that is not a literal");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_elem, dep: [rec] });
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+      ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      ls += [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }])];
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
     } else {
       el::refuse(e, "a record item appended that is not a literal");
