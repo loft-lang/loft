@@ -6,9 +6,9 @@
 //! names for distinct stores (`OpDistinctStore`) — and the narrowing of each arm's state by it.
 
 use super::{
-    ABSENT, BTreeSet, Data, ENDED, HANDED, LIVE, Origin, Pt, Pts, Run, SKey, State, Summary, Value,
+    ABSENT, BTreeSet, ENDED, HANDED, LIVE, Origin, Pt, Pts, Run, SKey, State, Summary, Value,
     field_record_holds, info_of, join_opt_arms, member_key, rule_out_everywhere, rule_out_holder,
-    slot_corr_narrow, slot_dead_arm, slot_holders_off, slot_null, views_enabled,
+    slot_corr_narrow, slot_dead_arm, slot_holders_off, slot_null,
 };
 
 impl Run<'_> {
@@ -459,18 +459,6 @@ impl Run<'_> {
         }
     }
 
-    /// The variable a projection chain starts from (`a.b[0].c` → `a`), through spans.
-    pub(super) fn projection_root<'v>(data: &Data, v: &'v Value) -> &'v Value {
-        match v.unspan() {
-            Value::Call(op, a)
-                if crate::use_analysis::is_projection_op(data, *op) && !a.is_empty() =>
-            {
-                Self::projection_root(data, &a[0])
-            }
-            other => other,
-        }
-    }
-
     /// The variable an `OpDistinctStore` operand names a store through: the variable itself,
     /// or a fn-ref whose closure record it is (`OpFnRefClosure(g)`).
     pub(super) fn operand_var(&self, v: Option<&Value>) -> Option<u16> {
@@ -491,55 +479,7 @@ impl Run<'_> {
         args: &[Value],
         st: State,
     ) -> (Option<State>, Option<State>) {
-        // A view pair narrows `x` further on both sides of what the rest decides (`view_pair_arms`).
-        if let Some((x, w)) = Self::view_pair(args, &st) {
-            let wp = Self::pts(&st, w);
-            let (distinct, same) = self.decide_distinct_plain(args, st);
-            let distinct = distinct.and_then(|mut d| {
-                let xp: Pts = Self::pts(&d, x)
-                    .into_iter()
-                    .filter(|p| !matches!(p, Pt::Store(k) if wp.contains(&Pt::Store(*k))))
-                    .collect();
-                if xp.is_empty() {
-                    return None;
-                }
-                Self::narrow(&mut d, x, xp);
-                Some(d)
-            });
-            let same = same.and_then(|mut sm| {
-                let xp = Self::pts(&sm, x);
-                let keep: Pts = xp.iter().copied().filter(|p| wp.contains(p)).collect();
-                if keep.is_empty() {
-                    return None;
-                }
-                if keep != xp {
-                    Self::narrow(&mut sm, x, keep);
-                }
-                Some(sm)
-            });
-            return (distinct, same);
-        }
         self.decide_distinct_plain(args, st)
-    }
-
-    /// The view pair (`State::views`) an identity test of two variables reads, as `(view, base)`.
-    pub(super) fn view_pair(args: &[Value], st: &State) -> Option<(u16, u16)> {
-        if !views_enabled() {
-            return None;
-        }
-        let (Some(Value::Var(x)), Some(Value::Var(w))) = (
-            args.first().map(Value::unspan),
-            args.get(1).map(Value::unspan),
-        ) else {
-            return None;
-        };
-        if st.views.contains(&(*x, *w)) {
-            Some((*x, *w))
-        } else if st.views.contains(&(*w, *x)) {
-            Some((*w, *x))
-        } else {
-            None
-        }
     }
 
     /// `OpDistinctStore` without the view pairs: the identity test as the stores alone decide it.
@@ -592,9 +532,6 @@ impl Run<'_> {
             }
             _ => None,
         };
-        if let Some(arms) = self.slot_arms(args, &a, &b, &st) {
-            return arms;
-        }
         match (single(&a), single(&b)) {
             (Some(x), Some(y)) if x == y => (None, Some(st)),
             (Some(Pt::Store(_) | Pt::Null), Some(Pt::Store(_) | Pt::Null)) => (Some(st), None),
@@ -734,70 +671,6 @@ impl Run<'_> {
             Self::narrow(&mut distinct, w, keep);
         }
         Some(distinct)
-    }
-
-    /// On a path where `x` is known to name only `to`: a store it does not name there, and that
-    /// is live only where `x` names it, is not live on this path.
-    /// Keep, in the slot `off` of every record `w` names, only the stores `keep` admits — a
-    /// path-sensitive refinement of what the slot holds on one arm of an identity test.  Its
-    /// `corr` follows: a store dropped from the slot is not live through it.
-    /// `OpDistinctStore(OpGetDbRef(w, off), v)` where `v` names one store `y` and the slot may
-    /// hold `y` or others (a loop rebuild's guarded free of the record's old capture): where
-    /// DISTINCT, the slot does not hold `y`; where SAME, only `y` — as a variable first operand
-    /// is narrowed.  `LOFT_RECORDS_NO_SLOT_NARROW=1` keeps both arms unnarrowed.
-    pub(super) fn slot_arms(
-        &self,
-        args: &[Value],
-        a: &Pts,
-        b: &Pts,
-        st: &State,
-    ) -> Option<(Option<State>, Option<State>)> {
-        let Some(Value::Call(op, ga)) = args.first().map(Value::unspan) else {
-            return None;
-        };
-        let (Some(Value::Var(w)), Some(off)) =
-            (ga.first().map(Value::unspan), Self::const_offset(ga.get(1)))
-        else {
-            return None;
-        };
-        if *op != self.ops.get_dbref
-            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_NARROW").is_some())
-        {
-            return None;
-        }
-        let y = match b.iter().next() {
-            Some(y @ Pt::Store(_)) if b.len() == 1 => Some(*y),
-            _ => None,
-        };
-        let Some(y) = y.filter(|y| a.len() >= 2 && a.contains(y)) else {
-            // The other operand names several stores (or null): where SAME, the slot names only
-            // a store both may name; none at all, and the arm cannot run.
-            if !slot_corr_narrow()
-                || a.contains(&Pt::Unknown)
-                || b.contains(&Pt::Unknown)
-                || a.iter().any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
-                || b.iter().any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
-                || !a.iter().any(|p| matches!(p, Pt::Store(_)))
-            {
-                return None;
-            }
-            let both: Pts = a.intersection(b).copied().collect();
-            if both.len() == a.len() {
-                return None;
-            }
-            let same = if both.iter().any(|p| matches!(p, Pt::Store(_))) {
-                let mut same = st.clone();
-                Self::narrow_slot(&mut same, *w, off, |p| both.contains(p)).then_some(same)
-            } else {
-                None
-            };
-            return Some((Some(st.clone()), same));
-        };
-        let mut distinct = st.clone();
-        let d_ok = Self::narrow_slot(&mut distinct, *w, off, |p| *p != y);
-        let mut same = st.clone();
-        let s_ok = Self::narrow_slot(&mut same, *w, off, |p| *p == y);
-        Some((d_ok.then_some(distinct), s_ok.then_some(same)))
     }
 
     /// `OpStoreLive(OpGetDbRef(w, off))` (the frame end's let-go of a capture, `@FR-L-CapOwn`):
@@ -941,6 +814,9 @@ impl Run<'_> {
             })
     }
 
+    /// Keep, in the slot `off` of every record `w` names, only the stores `keep` admits — a
+    /// path-sensitive refinement of what the slot holds on one arm of an identity test.  Its
+    /// `corr` follows: a store dropped from the slot is not live through it.
     /// `false` where the narrowing leaves no path: a store live only where the slot names it,
     /// and live on every path, is dropped from the only record that could hold it.
     pub(super) fn narrow_slot(
@@ -986,6 +862,8 @@ impl Run<'_> {
         true
     }
 
+    /// On a path where `x` is known to name only `to`: a store it does not name there, and that
+    /// is live only where `x` names it, is not live on this path.
     pub(super) fn narrow(st: &mut State, x: u16, to: Pts) {
         let from = Self::pts(st, x);
         // A plain copy of `x` still naming exactly what `x` did is the same value: narrowed too.

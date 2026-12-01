@@ -92,7 +92,8 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **G1** — the graphs over the lowerings | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0, no function gives up | Done — see below |
 | **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Done — see below |
 | **H2** — the graphs veto the records' false findings | `store_records.rs` (`analyse_all`), `ShapeRun::vetoes` | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Done — see below |
-| **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Open |
+| **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Done for the lifetime kinds — 8 removed, 9 kept for leaks (below); H3b retires the rest |
+| **H3b** — the graphs judge leaks | `shapes.rs` (`shapes_return`, scope ends) | a store live at the return that no name, slot or answer reaches is a graph leak; then a records leak the graphs followed with every target known and do not reproduce is vetoed as H2 vetoes, and the 9 leak-guarding narrowings are measured again | Proposed |
 | **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
 | **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open — the vocabulary is in: each store's facts (`LOFT_STORE_FACTS`, STORE_RECORDS.md § The stores' facts) name its locals, holders and end causes with no temps; the findings still use the lowering's names |
 | **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
@@ -292,6 +293,27 @@ free, no re-free).  The fault is the read at line 57, which the graphs report, s
 checker still catches the pair.  Guard:
 `L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`, clean
 only with the veto, its runtime half `@catches: LOFT_NO_KEPT_RECORD_HANDOVER`.
+
+## H3 — the records' patches, measured
+
+`probes/shapes_compare.py --extra LOFT_RECORDS_NO_<X>` scores the combined checker (the records'
+findings the graphs did not veto, and the graphs' own) on the stash shapes, every `@catches`
+pair and every clean suite cell; `records_lifetime_ratchet` (`tests/scripts`, the self-hosted
+cells and the suite, ~3000 programs) on the lifetime report.  Baseline: stash 12 CAUGHT / 30
+CLEAN / 6 STATIC, catches 53 CAUGHT, clean 1778 CLEAN, ratchet 0.  Each switch alone, then the
+removable ones together:
+
+| Switch | Combined checker | Ratchet | Outcome |
+|---|---|---|---|
+| `CLOSURE_PLACE`, `COPY_PAIRS`, `PAIR_SETTLE`, `VIEW_PAIRS` (with `VAR_TAIL_VIEW`), `VAR_SETTLE`, `UNREACHED_SLOTS`, `SLOT_NARROW`, `NULL_COPY_JOIN` | unchanged, alone and all eight together | 0 | removed (472 lines); every measure identical after |
+| `PAIRS` | 1 clean cell STATIC: the graphs, given no pair, keep the lift temp `__ref_p2_1` after its store moved into `p` and free it twice | 6 (5 leaks) | kept |
+| `CASCADE_ALTS`, `JOIN_ALT_MEET`, `SLOT_CORR_JOIN`, `SLOT_CORR_NARROW`, `SLOT_DEAD_ARM`, `SLOT_LIVE_NARROW`, `EXACT_NULL_TEST`, `TAGGED_NULL_TEST` | unchanged | 1–5, leaks only | kept: the graphs judge no leak (H3b) |
+
+The line between the two groups is the class of finding a patch kept away: a false lifetime
+finding the veto now drops, or a false leak nothing vetoes.  The four Q1 switches
+(`CLOSURE_PLACE`, `COPY_PAIRS`, `VAR_SETTLE`, `UNREACHED_SLOTS`) were checked to reach the
+run: switched off on the build that had them, `one_none_1` and `par_none_1` bring their records
+finding back, as `VETO`.
 
 ## Phase ordering
 

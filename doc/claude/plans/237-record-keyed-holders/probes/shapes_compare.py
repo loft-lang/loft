@@ -11,13 +11,16 @@ MISS (a fault, no finding), STATIC (a finding, no fault), CLEAN, and for the gra
 do not look for one.
 
     probes/shapes_compare.py [--loft BIN] [--suite DIR] [--jobs N] [--stash] [--catches] [--clean]
+                             [--extra SWITCH[+SWITCH]]
 
   --stash    the 24 shapes of `stash_matrix.py`, with every cure on and with the hand-over off
   --catches  every `@catches` pair of the language suite, the cure switched off
   --clean    every suite cell with no switch (the false-finding side)
 
 With none of the three, all three.  Prints a table per group and every run where the two
-disagree.
+disagree, then the combined checker's verdict (the records' findings the graphs did not veto,
+with the graphs' own) per group.  `--extra` arms a switch in every run: a records patch
+switched off, measured on the combined checker (@PLN237 H3).
 """
 
 import argparse
@@ -45,7 +48,7 @@ CATCHES = re.compile(r"@catches:\s*(LOFT_[A-Z0-9_+]+)")
 STORE_KINDS = {"use-after-end", "double-end", "re-free", "wrong-end"}
 
 
-def run_one(loft, path, switch, tests, timeout):
+def run_one(loft, path, switch, tests, timeout, extra=""):
     env = dict(os.environ)
     env.update(LOFT_TIMEOUT=str(timeout), LOFT_STRICT_STORES="1", LOFT_POISON="1",
                LOFT_DOUBLE_FREE="1", LOFT_OWN_ORACLE="check-records", LOFT_NO_CACHE="1",
@@ -59,7 +62,7 @@ def run_one(loft, path, switch, tests, timeout):
                 env.update(own_sweep.ARMED_SWITCH.findall(line))
     except OSError:
         pass
-    for sw in filter(None, (switch or "").split("+")):
+    for sw in filter(None, f"{switch or ''}+{extra}".split("+")):
         env[sw] = "1"
     cmd = [loft, "--tests" if tests else "--interpret", path]
     try:
@@ -134,6 +137,7 @@ def main():
     ap.add_argument("--catches", action="store_true")
     ap.add_argument("--clean", action="store_true")
     ap.add_argument("--keep", default="")
+    ap.add_argument("--extra", default="")
     a = ap.parse_args()
     if not (a.stash or a.catches or a.clean):
         a.stash = a.catches = a.clean = True
@@ -141,10 +145,12 @@ def main():
     os.makedirs(work, exist_ok=True)
     todo = (jobs_stash(work) if a.stash else []) + jobs_suite(a.suite, a.catches, a.clean)
     table = collections.defaultdict(collections.Counter)
+    combined = collections.defaultdict(collections.Counter)
+    combined_runs = []
     disagree = []
     max_graphs = shadowed = timeouts = 0
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        futs = {pool.submit(run_one, a.loft, path, sw, tests, a.timeout): (grp, name, sw)
+        futs = {pool.submit(run_one, a.loft, path, sw, tests, a.timeout, a.extra): (grp, name, sw)
                 for grp, name, path, sw, tests in todo}
         for fut in concurrent.futures.as_completed(futs):
             grp, name, sw = futs[fut]
@@ -162,6 +168,9 @@ def main():
             # A function that gave up says nothing; the findings of the others still count.
             sv = "GAVE-UP" if gave_up and not shapes else verdict(faults, shapes)
             table[grp][(rv, sv)] += 1
+            cv = verdict(faults, reds | shapes)
+            combined[grp][cv] += 1
+            combined_runs.append((grp, cv, sw or "-", ",".join(sorted(reds | shapes)) or "-", name))
             if rv != sv or "?" in rv or "?" in sv:
                 disagree.append((grp, name, sw or "-", ",".join(sorted(faults)) or "-",
                                  rv, ",".join(sorted(reds)) or "-", sv,
@@ -178,6 +187,15 @@ def main():
     for row in sorted(disagree):
         grp, name, sw, fl, rv, rk, sv, sk = row
         print(f"  {grp:<7} {sw:<34} rt={fl:<10} records {rv:<7}{rk:<24} graphs {sv:<7}{sk:<24} {name}")
+    print("\n== the combined checker (records not vetoed, and the graphs)")
+    for grp in ("stash", "catches", "clean"):
+        if grp in combined:
+            row = "  ".join(f"{v} {n}" for v, n in sorted(combined[grp].items()))
+            print(f"  {grp:<8} {row}")
+    print("\n== combined verdicts other than CLEAN and CAUGHT (group, verdict, switch, findings)")
+    for grp, cv, sw, found, name in sorted(combined_runs):
+        if cv not in ("CLEAN", "CAUGHT"):
+            print(f"  {grp:<7} {cv:<8} {sw:<34} {found:<24} {name}")
     return 0
 
 

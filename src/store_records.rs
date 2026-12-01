@@ -162,11 +162,6 @@ struct State {
     /// Pairs of variables one a plain copy of the other (`k = h`, smaller number first): the
     /// same value until either is bound again, so a test that narrows one narrows both.
     copies: BTreeSet<(u16, u16)>,
-    /// `(x, w)`: `x` names the store `w` names, or none of the stores `w` may name — `x` bound
-    /// from a projection rooted at `w` (`x = __lift.code`), kept across a join whose other side
-    /// has `w` null or `x` apart from `w`.  An identity test of the two then settles which side they are on: distinct
-    /// only where `w` is null (`OpDistinctStore(x, __lift)` guarding `x`'s free).
-    views: BTreeSet<(u16, u16)>,
     /// The function's closure-record variables (`___clos_N`), the same on every path: the
     /// `live_some` candidates of a store no record captures (`live_some_candidates`).
     records: BTreeSet<u16>,
@@ -523,12 +518,6 @@ fn slot_dead_arm() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
 }
 
-/// `LOFT_RECORDS_NO_UNREACHED_SLOTS=1`: a join widens a slot with what it holds on a side
-/// where no name reaches its record (`join_slots`).
-fn unreached_on() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_UNREACHED_SLOTS").is_none())
-}
-
 /// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
 /// dropped at a re-mint of its store's site (the records' bisect switch).
 fn slot_corr_join() -> bool {
@@ -687,61 +676,9 @@ fn join_arms(a: &State, b: &State) -> State {
     join_state(a, b)
 }
 
-/// A copy pair survives a join where, on each side, it was kept or both names are null there:
-/// two nulls are the same value (`LOFT_RECORDS_NO_NULL_COPY_JOIN=1` keeps only kept pairs).
+/// A copy pair survives a join where it was kept on each side.
 fn join_copies(a: &State, b: &State) -> BTreeSet<(u16, u16)> {
-    let null = |st: &State, v: u16| {
-        st.vars
-            .get(&v)
-            .is_none_or(|p| p.iter().all(|x| *x == Pt::Null))
-    };
-    let holds = |st: &State, p: &(u16, u16)| {
-        st.copies.contains(p)
-            || (!crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_COPY_JOIN").is_some())
-                && null(st, p.0)
-                && null(st, p.1))
-    };
-    a.copies
-        .union(&b.copies)
-        .filter(|p| holds(a, p) && holds(b, p))
-        .copied()
-        .collect()
-}
-
-/// The stores `v` may name on a path.
-fn stores_named(st: &State, v: u16) -> Vec<SKey> {
-    st.vars
-        .get(&v)
-        .map(|p| {
-            p.iter()
-                .filter_map(|x| if let Pt::Store(k) = x { Some(*k) } else { None })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// A view pair survives a join where, on each side, it was kept, its base is null there, or
-/// the view names none of the base's stores there.
-fn join_views(a: &State, b: &State) -> BTreeSet<(u16, u16)> {
-    let null = |st: &State, v: u16| {
-        st.vars
-            .get(&v)
-            .is_none_or(|p| p.iter().all(|x| *x == Pt::Null))
-    };
-    // The pair's claim, as the identity test reads it: `x` names `w`'s store, or none of the
-    // stores `w` may name.  A side whose `x` shares no store with `w` (`x` rebound to a fresh
-    // answer there) keeps it, as does a side where `w` is null.
-    let disjoint = |st: &State, p: &(u16, u16)| {
-        let w = stores_named(st, p.1);
-        stores_named(st, p.0).iter().all(|k| !w.contains(k))
-    };
-    let holds =
-        |st: &State, p: &(u16, u16)| st.views.contains(p) || null(st, p.1) || disjoint(st, p);
-    a.views
-        .union(&b.views)
-        .filter(|p| holds(a, p) && holds(b, p))
-        .copied()
-        .collect()
+    a.copies.intersection(&b.copies).copied().collect()
 }
 
 fn join_state(a: &State, b: &State) -> State {
@@ -826,7 +763,6 @@ fn join_state(a: &State, b: &State) -> State {
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
-        views: join_views(a, b),
         records: a.records.union(&b.records).copied().collect(),
         placed: a.placed.union(&b.placed).copied().collect(),
         dropped: a.dropped.union(&b.dropped).copied().collect(),
@@ -867,41 +803,10 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
     // A record that does not exist on one side (never minted on that path) holds nothing there:
     // that side's slot map is stale and does not widen the other side's.
     let exists = |st: &State, k: &SKey| info_of(st, *k).status & (LIVE | ENDED) != 0;
-    // A record no name reaches on one side (no local, no other record's slot, no fn field
-    // names it) has no cascade or read left on that path: that side's slot map is dead and
-    // does not widen the other side's.  The kept-record hand-over's skip arm, where the
-    // displaced fn-ref held no record, joined with the take arm that emptied the slot
-    // (@FR-L-CapKeep).  `LOFT_RECORDS_NO_UNREACHED_SLOTS=1` joins them as before.
-    let unreached = |st: &State, k: &SKey| {
-        let p = Pt::Store(*k);
-        !st.vars.values().any(|v| v.contains(&p))
-            && !st.field_captures.values().any(|v| v.contains(&p))
-            && !st
-                .slots
-                .iter()
-                .any(|(r, m)| r != k && m.values().any(|v| v.pts.contains(&p)))
-    };
-    let (mut dead_a, mut dead_b) = (BTreeSet::new(), BTreeSet::new());
-    if unreached_on() {
-        for k in a.slots.keys().filter(|k| b.slots.contains_key(k)) {
-            match (unreached(a, k), unreached(b, k)) {
-                (true, false) => {
-                    dead_a.insert(*k);
-                }
-                (false, true) => {
-                    dead_b.insert(*k);
-                }
-                _ => {}
-            }
-        }
-    }
-    let a_has = |k: &SKey| a.slots.contains_key(k) && !dead_a.contains(k);
     let mut slots = a.slots.clone();
-    slots.retain(|k, _| {
-        !dead_a.contains(k) && (exists(a, k) || !b.slots.contains_key(k) || !exists(b, k))
-    });
+    slots.retain(|k, _| exists(a, k) || !b.slots.contains_key(k) || !exists(b, k));
     for (k, m) in &b.slots {
-        if dead_b.contains(k) || (!exists(b, k) && a_has(k) && exists(a, k)) {
+        if !exists(b, k) && a.slots.contains_key(k) && exists(a, k) {
             continue;
         }
         let Some(into) = slots.get_mut(k) else {
@@ -1385,7 +1290,6 @@ impl Run<'_> {
             val
         };
         st.copies.retain(|&(a, b)| a != v && b != v);
-        st.views.retain(|&(a, b)| a != v && b != v);
         pairs::forget_var(st, v);
         for k in Self::stores_of(&Self::pts(st, v)) {
             let info = info_of(st, k);
@@ -2198,61 +2102,6 @@ fn null_init_mints(
 
 /// The records driven from a hand-built function body: a shape no source spelling reaches
 /// (no loft source frees) can still be checked to be reported, and each rule gets a unit test.
-/// The view relation (`State::views`).  `LOFT_RECORDS_NO_VIEW_PAIRS=1` leaves it out.
-fn views_enabled() -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VIEW_PAIRS").is_some())
-}
-
-/// The paths a value can end on, as `(arm, tail)`: the arms of an `if`, and in a block its last
-/// statement, through spans.  `arm` is the whole arm, for asking what that path sets.
-fn value_tails<'v>(data: &Data, v: &'v Value, out: &mut Vec<(&'v Value, &'v Value)>) {
-    // A block's value is its last statement that is not a free: the frees the scan appends
-    // after the value answer nothing (`{ __lift = f(); __lift.x; OpFreeRef(__lift_1) }`).
-    fn is_free(data: &Data, op: &Value) -> bool {
-        matches!(op.unspan(), Value::Call(d, _)
-            if matches!(data.def(*d).name(),
-                "OpFreeRef" | "OpFreeRefIfDistinct" | "OpFreeRefUnlessEntry" | "OpFreeText"))
-    }
-    fn last_value<'v>(data: &Data, ops: &'v [Value]) -> Option<&'v Value> {
-        ops.iter().rev().find(|op| !is_free(data, op))
-    }
-    fn tail<'v>(data: &Data, v: &'v Value) -> &'v Value {
-        match v.unspan() {
-            Value::Block(bl) if !bl.operators.is_empty() => {
-                last_value(data, &bl.operators).map_or(v.unspan(), |l| tail(data, l))
-            }
-            other => other,
-        }
-    }
-    match v.unspan() {
-        Value::If(_, t, e) => {
-            value_tails(data, t, out);
-            value_tails(data, e, out);
-        }
-        Value::Block(bl) if !bl.operators.is_empty() => {
-            let last =
-                last_value(data, &bl.operators).unwrap_or_else(|| bl.operators.last().unwrap());
-            if matches!(last.unspan(), Value::If(..)) {
-                value_tails(data, last, out);
-            } else {
-                out.push((v, tail(data, v)));
-            }
-        }
-        _ => out.push((v, v)),
-    }
-}
-
-/// Does `v` assign `w` anywhere inside it?
-fn sets_var(v: &Value, w: u16) -> bool {
-    let mut found = false;
-    v.walk(&mut |n| {
-        if matches!(n, Value::Set(x, _) if *x == w) {
-            found = true;
-        }
-    });
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
