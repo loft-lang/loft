@@ -361,7 +361,7 @@ pub fn kind_name(t: ir::TypeT) -> text {
     TyOptional => "nested `?`",
     TyRewritten => "rewritten",
     TyRoutine => "routine",
-    TyUnknown => "unknown",
+    TyUnknown { n } => "unknown (type #{n})",
     TyNull => "null",
     TyVoid => "void",
     TyNever => "never",
