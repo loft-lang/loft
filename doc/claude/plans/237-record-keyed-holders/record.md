@@ -3,7 +3,12 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# 237 — The store records decide the kept-record hand-over's guards
+# 237 — the full record: design, measurements, and each phase's evidence
+
+The plan's working document as it stood when the plan closed (2026-12-01), kept as the record
+of how each phase was cut and measured.  [README.md](README.md) is the closure summary; the
+reference for what was built is [STORE_RECORDS.md](../../STORE_RECORDS.md).  The Status block
+below is the last one the plan carried while active.
 
 ## Status
 

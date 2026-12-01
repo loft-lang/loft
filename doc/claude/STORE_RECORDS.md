@@ -818,9 +818,12 @@ with a callee that writes its `&` parameter) is one they cannot vouch for: lost.
 `LOFT_STORE_EXPLAIN` each kept leak says which of these kept it, and a store let go live
 prints its path.  The records keep path precision only where the graphs read it back: the
 pair relation (whose lift resets they take) and the null tests (a graph never binds what the
-records rule out).  @PLN237 H3 and H3b measure each narrowing.
-[@PLN237](plans/237-record-keyed-holders/README.md) H1–H5 say what each layer judges;
-`probes/shapes_compare.py` compares the two.
+records rule out).  So each layer judges what it reads best: the records the lowering's own
+decisions, the leaks the pair relation settles and the scope check; the graphs the facts of
+several names on one path.  `doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py`
+gives the combined checker's verdict per suite pair (`--extra LOFT_RECORDS_NO_<X>` measures a
+narrowing switched off); [@PLN237's record](plans/237-record-keyed-holders/record.md) has each
+narrowing's measurement.
 
 **Debugging output.**  `LOFT_STORE_EXPLAIN=<fn>` (or `LOFT_STORE_TRACE=<fn>`) prints under
 each graph finding one path the code's guards allow to it, and the heap there:
@@ -924,6 +927,13 @@ function (`Definition::store_facts`), so the image's per-function state prints i
 variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
 `[state] fn=n_every store=mk@4 owners=w …`.  No other image carries it.  Guard:
 `tests/store_facts.rs`.
+
+## Open work
+
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
+  real heap should match one graph of that line's state; none matching is a fault of the
+  graphs, named there.  It would test the graphs against the run rather than the suite's
+  runtime detectors.  Not built; no trigger yet.
 
 ## Phases
 
