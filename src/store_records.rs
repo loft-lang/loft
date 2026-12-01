@@ -1966,9 +1966,18 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut out = Vec::new();
-    for (d, (lines, ok, _)) in &found {
-        if !ok {
+    for (d, (lines, imprecise, shape)) in &found {
+        if !imprecise {
             out.extend(lines.iter().map(|l| (*d, l.clone())));
+            // The graph set's findings where it followed the whole function, tagged (@PLN237 H1).
+            if !shape.top {
+                out.extend(shape.lines.iter().map(|l| {
+                    // `store-<kind> <detail>`, the witness after it left out.
+                    let first = l.lines().next().unwrap_or_default();
+                    let (kind, detail) = first.split_once(' ').unwrap_or((first, ""));
+                    (*d, format!("{kind} (heap graphs) {detail}"))
+                }));
+            }
         }
     }
     out

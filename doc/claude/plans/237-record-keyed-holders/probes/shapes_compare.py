@@ -152,8 +152,12 @@ def main():
             if res is None:
                 timeouts += 1
                 continue
-            faults, reds, shapes, gave_up, (mg, sh), _ = res
+            faults, reds, shapes, gave_up, (mg, sh), out = res
             max_graphs, shadowed = max(max_graphs, mg), shadowed + sh
+            if "panicked at src/store_records" in out:
+                table[grp][("CRASH", "CRASH")] += 1
+                disagree.append((grp, name, sw or "-", "checker-panic", "CRASH", "-", "CRASH", "-"))
+                continue
             rv = verdict(faults, reds)
             # A function that gave up says nothing; the findings of the others still count.
             sv = "GAVE-UP" if gave_up and not shapes else verdict(faults, shapes)

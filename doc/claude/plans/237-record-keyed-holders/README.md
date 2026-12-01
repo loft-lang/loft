@@ -90,7 +90,7 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
 | **G0** — a set of heap graphs beside the records | `shapes.rs`; the hooks in `eval` (bind, call, test, join) | `probes/shapes_compare.py` over the stash shapes and the suite: the records' results unchanged, every disagreement listed | Done — see below |
 | **G1** — the graphs over the lowerings | `shapes.rs` | `shapes_compare.py`: the records-only catches go to 0, the graphs' false findings on clean cells to 0, every stash shape as G0, no function gives up | Done — see below |
-| **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Active |
+| **H1** — one checker reports both layers | `shapes::on`, `lifetime_check`, `own_sweep.py` | the graphs run wherever the records do (`LOFT_RECORDS_NO_SHAPES=1` turns them off); a `SHAPE` finding counts as a finding for the sweep, the catches gate and the lifetime report; `records_lifetime_ratchet` (every program in `tests/scripts`, the selfhost cells and the suite) still reads clean, the sweep CLEAN, the catches gate green with the witness-off pair CAUGHT; the cost measured | Done — see below |
 | **H2** — the graphs veto the records' false findings | `store_records.rs` (`observe`, `findings`) | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Open |
 | **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Open |
 | **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
@@ -245,7 +245,24 @@ loss merges the most graphs — until the set fits: an unknown local draws no fi
 function keeps every finding it can still make instead of losing all of them.  No function
 gives up over the suite; no `@catches` pair was lost; the 1895-run comparison takes 69 s.
 
-Left for G1: the graphs as the checker.
+## H1 — one checker, two layers
+
+The graphs run wherever the records do — the records themselves run only under
+`LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK` and `LOFT_STORE_TABLE`, so an ordinary
+compile pays nothing.  A `SHAPE` finding counts as a finding in `own_sweep.py` (so the catches
+gate) and in the lifetime report, tagged `(heap graphs)`.
+
+Measured: `records_lifetime_ratchet` reads every program clean (127 s against 109 s without
+the graphs, 14.0 against 10.7 CPU minutes); all `ownership_oracle` tests pass; the sweep
+reads CLEAN 1777/1777; `catches_records.py` is green — 77 CAUGHT, the witness-off pair Q1 lost
+among them, 41 in the baseline.
+
+Found on the way: a throwaway walk (`shapes_shadow`) made allocation sites the walk itself
+did not have, so a node from such an arm named a site out of range (a panic in
+`cascade_frees`, `tests/scripts/505` and the `1447b` cell); the walk now adopts the copy's
+sites.  Since a checker panic kills the compile and would read CLEAN, `own_sweep.py` scores it
+as a `checker-panic` fault (a MISS) and `shapes_compare.py` as CRASH; a scan of every suite
+cell, `tests/scripts` and the selfhost cells finds none.
 
 Agreed with @PLN236 C10, not built (loft#2721, a walk reading a collection's records after a
 callee replaced them in place — the store survives, so a per-store checker is blind): a

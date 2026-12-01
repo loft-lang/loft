@@ -507,10 +507,13 @@ not a re-free.
 
 ## Measuring: the sweep
 
-`scripts/own_sweep.py` runs language-suite cells with the checker on (the store records and the scope check, `LOFT_OWN_ORACLE=check-records`) and the runtime
+`scripts/own_sweep.py` runs language-suite cells with the checker on (the store records, the
+heap graphs beside them and the scope check, `LOFT_OWN_ORACLE=check-records`) and the runtime
 detectors armed, once per lowering switch asked for, and gives each run a verdict:
 **MISS** (the runtime found a fault, the checker did not), **CAUGHT**, **STATIC** (the
-checker reported something the runtime did not see) or **CLEAN**.  A `LOFT_NO_*` switch from
+checker reported something the runtime did not see) or **CLEAN**.  A panic of the checker
+itself is a fault of its own (`checker-panic`, a MISS): the compile died, which would
+otherwise read CLEAN.  A `LOFT_NO_*` switch from
 [BOTH_BACKEND_SWITCHES.md](BOTH_BACKEND_SWITCHES.md) turns an ownership lowering off, so it
 re-creates a class of defect on today's build.
 
@@ -767,8 +770,8 @@ Open:
 
 ## The graph set beside the records
 
-`LOFT_RECORDS_SHAPES=1` carries, in each state, a set of heap graphs beside the records
-(`src/store_records/shapes.rs`): in one graph a local names one node or null, a closure
+Wherever the records run, each state also carries a set of heap graphs beside them
+(`src/store_records/shapes.rs`; `LOFT_RECORDS_NO_SHAPES=1` turns them off): in one graph a local names one node or null, a closure
 slot names one node or null, and a node is freed or not, so facts about several names hold on
 one path together.  A join keeps both sides' graphs, a node no local reaches is dropped, and
 past 256 graphs a state gives up.  The records drive the walk; the graphs refine each test,
@@ -832,9 +835,11 @@ most of them — an unknown local draws no finding, so this too only drops findi
 
 Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines, with
 `STORE-SHAPES:` counting them, the functions given up on, the most graphs one state held and
-the arms the records rule out where a graph runs.  Nothing reads them yet: the records'
-findings do not move.  [@PLN237](plans/237-record-keyed-holders/README.md) G0/G1 compare the
-two (`probes/shapes_compare.py`).
+the arms the records rule out where a graph runs.  The checker is both layers: a `SHAPE`
+finding counts as a `RED` one does — in `scripts/own_sweep.py` (so the catches gate), and in
+the lifetime report (`LOFT_LIFETIME_CHECK`, the `leak-scan` job), tagged `(heap graphs)`.
+[@PLN237](plans/237-record-keyed-holders/README.md) H1–H5 say what each layer judges;
+`probes/shapes_compare.py` compares the two.
 
 **Debugging output.**  `LOFT_STORE_EXPLAIN=<fn>` (or `LOFT_STORE_TRACE=<fn>`) prints under
 each graph finding one path the code's guards allow to it, and the heap there:

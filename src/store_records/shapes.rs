@@ -26,9 +26,10 @@ const CAP: usize = 256;
 /// The deepest slot chain a graph follows from a local; deeper targets are unknown.
 const DEPTH: usize = 4;
 
-/// `LOFT_RECORDS_SHAPES=1`: carry the graph set beside the records.
+/// The graph set runs beside the records wherever they run (`LOFT_OWN_ORACLE=check-records`,
+/// `LOFT_LIFETIME_CHECK`, `LOFT_STORE_TABLE`); `LOFT_RECORDS_NO_SHAPES=1` turns it off.
 pub(super) fn on() -> bool {
-    crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES").is_some())
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SHAPES").is_none())
 }
 
 /// The local the graphs keep the value of the expression evaluated last in: set by every node
@@ -1469,6 +1470,20 @@ impl Run<'_> {
         run.traced = false;
         run.shape.in_shadow = true;
         let out = run.eval(body, st);
+        // The sites the copy made: adopted (their origin only), so a node's site means the same
+        // site out here — the walk itself finds them under the same IR node later.
+        for (at, site) in &run.site_of {
+            if !self.site_of.contains_key(at) && (*site as usize) >= self.sites.len() {
+                while self.sites.len() < *site as usize {
+                    self.sites.push(super::SiteRec::default());
+                }
+                self.sites.push(super::SiteRec {
+                    origin: run.sites[*site as usize].origin.clone(),
+                    ..Default::default()
+                });
+                self.site_of.insert(*at, *site);
+            }
+        }
         for (k, d) in run.shape.findings {
             self.shape.findings.entry(k).or_insert(d);
         }

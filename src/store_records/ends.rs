@@ -460,7 +460,8 @@ impl Run<'_> {
     pub(super) fn cascade_frees(&self, k: SKey) -> Option<BTreeSet<i32>> {
         let function = &self.data.def(self.d_nr).variables;
         let mut out: Option<BTreeSet<i32>> = None;
-        for &v in &self.sites[k.site as usize].holders {
+        let site = self.sites.get(k.site as usize)?;
+        for &v in &site.holders {
             if v >= function.count() {
                 continue;
             }
