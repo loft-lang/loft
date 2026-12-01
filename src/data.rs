@@ -1495,6 +1495,16 @@ impl Deps {
     /// pointer/share markers stay unambiguous.
     const CALLEE_FRAME_BIT: u16 = 0x8000;
 
+    /// The frame-var note a CALLER sees (`@FR-O-Borrow-Final`): to a caller the note only says
+    /// "the returned fn-ref owns a closure record minted in the callee"; the callee's frame
+    /// number names nothing in the caller's frame.  Pass 1, which builds no closure record,
+    /// writes this placeholder where pass 2 writes the work var, so both passes hand a caller
+    /// lowered above the same type.  `0x7FFE` is no real frame variable.
+    #[must_use]
+    pub fn callee_frame_seen() -> Deps {
+        Self::callee_frame1(0x7FFE)
+    }
+
     /// One callee-internal frame-var note for a def-space list — the
     /// closure-factory shape: a returned fn-ref carries its closure work
     /// var so the defining function's scope analysis keeps the record
