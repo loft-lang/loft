@@ -32,6 +32,7 @@ use narrow;
 use el_ex_into;
 use el_ex_link;
 use el_ex_name;
+use el_ex_proof;
 
 // `Parser::write_to_file` (`f += value`): the value bound to a fresh `_wf_N` that borrows what it
 // borrows, then `OpWriteFile(f, OpCreateStack(_wf_N), row)` with the value's store row
@@ -1413,7 +1414,7 @@ pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: b
       }
       // A test proved the pair (`index_bounded`) — for the bare index only: the proof is
       // `v[i]`'s and does not survive `v[i * 2]`.
-      if !arith && el_ex_call::bounded_by_guard(e, vars, n, vec) {
+      if !arith && el_ex_proof::bounded_by_guard(e, vars, n, vec) {
         return true;
       }
       if arith {
@@ -1528,7 +1529,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   a = el_ex_assign::expression(e, vars, l);
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
   // holds, `a || b` where it fails — and reads with what that side proves.
-  facts = el_ex_call::assume_condition(e, vars, a.code, !is_or);
+  facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
   b = el_ex_assign::expression(e, vars, r);
   forget_facts(vars, facts);
   // `(E-Truthy)`: an operand of another type is its truth — absence alone is false (a vector
