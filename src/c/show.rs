@@ -209,7 +209,7 @@ impl Cx<'_> {
         }
         Some(format!(
             "static loft_text {}({});\n",
-            super::twin_name(self.data, o, 0),
+            super::spell_twin(self.data, &crate::twins::TwinKey::plain(o)),
             params.join(", ")
         ))
     }
@@ -240,7 +240,7 @@ impl Cx<'_> {
         }
         Some(format!(
             "    if (!(fmt & 2)) {{\n        loft_text w = {{ 0, 0, 0 }};\n        loft_text t = {}({});\n        loft_format_text(cx, s, loft_view(cx, &t), INT64_C(0), 2, 32);\n        loft_text_free(cx, &t);\n        loft_text_free(cx, &w);\n        return;\n    }}\n",
-            super::twin_name(self.data, o, 0),
+            super::spell_twin(self.data, &crate::twins::TwinKey::plain(o)),
             args.join(", ")
         ))
     }
