@@ -95,7 +95,7 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Done — 8 removed (below), 6 more by H3b |
 | **H3b** — the graphs judge leaks | `shapes.rs` (`shapes_exit`, `shapes_map`, `vetoes_leak`) | the graphs' leak evidence per site; a records leak they vouch for is vetoed; the leak-guarding narrowings measured again | Done — 6 removed, 3 kept (below) |
 | **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); loft#2721's walk: the graphs' walks over `is_walk_hold` | Walk done (below); stays open for the defects that come |
-| **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open — the vocabulary is in: each store's facts (`LOFT_STORE_FACTS`, STORE_RECORDS.md § The stores' facts) name its locals, holders and end causes with no temps; the findings still use the lowering's names |
+| **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Done — STORE_RECORDS.md § A finding in the program's terms |
 | **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
 
 ## What Q1 built
@@ -374,6 +374,21 @@ generator's `next`, read as a temporary, freed its fallback's store twice on the
 (both backends).  Fixed in `Scopes::lift_set` (the fallback's holder is the lift's join
 witness); guard `heap/H-FreeTwice/a-generators-next-with-a-fallback-frees-the-fallback-once.loft`;
 slot matrix ledger line `PLN237-H4-ncc`.
+
+## H5 — findings in loft terms
+
+Measured first: over every `@catches` pair with its cure off (136 pairs, 754 findings), the
+names in the findings were mostly the lowering's — `__ref_p2_1` 78 times, `__ncc_1` 53,
+`__lift_1` 32, `___clos_N`, `__ret_tail_N`, `_ncr_N`, `??.15` (a stash's key read as a tuple
+member) — beside op names (`OpFreeRef(__lift_1)`, `OpFreeRefIfDistinct`, "`OpGetField` on")
+and store numbers.  One rule covers every temp: say it by what it stands for in the source,
+from the function's own IR, the bind nearest before the finding's line winning
+(`Terms::of`); the ops and labels by a short vocabulary (`Terms::say`, `site_label`).  After:
+the same 754 findings carry no temp, op or store number; left are loft's own hook names
+(`OpCopy`, `OpDrop`, which a user writes) and two internal type names (`__cell_integer`,
+`__nullable<S>`).  The injected-defect tests now expect the source names (`buf`, `adopted`,
+`bview`).  Guard: `findings_name_the_programs_terms`, falsified by `terms::raw` answering
+true.
 
 ## Phase ordering
 

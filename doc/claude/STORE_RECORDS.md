@@ -853,6 +853,21 @@ the locals they differ on instead (`graphs[136], differing in: g ∈ {mk@102#4, 
 `SHAPE <fn>: gave up at line <n>` (with `in an arm the records rule out` where it was in a
 throwaway walk).
 
+**A finding in the program's terms** (@PLN237 H5, `store_records::terms`).  Both layers judge
+the lowered function, so their findings would name its temps and ops; each is said instead by
+what it stands for in the source, at the line of the finding.  A temp is described by, in this
+order: its own name (an owner witness `__own_x` is `x`); the source local whose type depends
+on it (a vector's buffer is its local); the literal its block builds ("the `P {…}` literal at
+line 5"); the fn-ref its closure is bound to ("`g`'s closure"); its first value-carrying bind
+("`get(…)`'s answer", "the next item of `it`", "a part of `ts`", "… or its fallback" for a
+`??`); the store made in it ("the `Ty` built at line 32", "a closure built at line 47"); or
+where it first appears ("a value made at line 12").  The ops read as words ("freeing `x`",
+"the guarded free of", "the rebind of", "a read of"), and a store's label says what made it
+and where ("[the store `mk(…)` answers at line 37]").  Over every `@catches` pair with its cure
+off (754 findings) no compiler temp, op name or store number is left.
+`LOFT_STORE_EXPLAIN_ALL=1` keeps the lowering's text.  Guard:
+`findings_name_the_programs_terms` in `tests/ownership_oracle.rs`.
+
 **A walk keeps the collection it started with** (`@FR-I-Replace`, @PLN237 H4).  A graph keeps
 the walks running in it (`Graph::holds`), keyed by the local a walk reads its collection
 through: its hold (`Function::is_walk_hold` — `_vector_N`, a keyed snapshot) or its iteration

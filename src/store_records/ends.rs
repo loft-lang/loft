@@ -40,7 +40,12 @@ impl Run<'_> {
             }
         }
         let pts = Self::pts(st, v);
-        let label = format!("{how}({})", self.var_name(v));
+        // A stash (`u16::MAX`, `Run::stashed_free`) has no local of its own: the cause alone.
+        let label = if v == u16::MAX {
+            how.to_string()
+        } else {
+            format!("{how}({})", self.var_name(v))
+        };
         for k in Self::stores_of(&pts) {
             if only.is_some_and(|o| !o.contains(&k)) {
                 continue;

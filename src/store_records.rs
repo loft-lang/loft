@@ -36,6 +36,7 @@ mod ends;
 mod eval;
 mod pairs;
 mod shapes;
+mod terms;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -942,6 +943,8 @@ fn buf_arg_summary() -> bool {
 #[derive(Clone, Default)]
 struct SiteRec {
     origin: Option<Origin>,
+    /// The line the site is first met at (`Run::site`), for a reader.
+    line: u32,
     holders: BTreeSet<u16>,
     uses: BTreeSet<String>,
     ends: BTreeSet<String>,
@@ -1151,6 +1154,7 @@ impl Run<'_> {
         let s = self.sites.len() as u32;
         self.sites.push(SiteRec {
             origin: Some(origin),
+            line: self.line,
             ..Default::default()
         });
         self.site_of.insert(key, s);
@@ -1783,12 +1787,15 @@ fn analyse_all(
                     let run = run_fn(data, ops, sum, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
+                    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
                     for (f, line) in &run.findings {
+                        let detail = terms
+                            .as_ref()
+                            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
                         let text = format!(
-                            "store-{} {}{}{}",
+                            "store-{} {}{detail}{}",
                             f.kind,
                             site_label(&run, f.site),
-                            f.detail,
                             line_note(*line)
                         );
                         // The heap graphs veto a store-lifetime finding about a local they
@@ -1906,6 +1913,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
 /// The graph set's part of one function's walk (`analyse_all`): its findings with their
 /// witness paths, the stores' facts where they are gathered, and how far it followed.
 fn shape_out(run: &Run) -> ShapeOut {
+    let terms = (!run.shape.findings.is_empty()).then(|| terms::Terms::of(run.data, run.d_nr));
     ShapeOut {
         lines: run
             .shape
@@ -1913,6 +1921,9 @@ fn shape_out(run: &Run) -> ShapeOut {
             .iter()
             .map(|(key, detail)| {
                 let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                let detail = terms
+                    .as_ref()
+                    .map_or_else(|| detail.clone(), |t| t.say(detail, key.1));
                 format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
             })
             .collect(),
@@ -2029,7 +2040,29 @@ pub fn observe(data: &Data) {
 }
 
 fn site_label(run: &Run, site: u32) -> String {
-    match run.sites.get(site as usize).and_then(|s| s.origin.as_ref()) {
+    let Some(rec) = run.sites.get(site as usize) else {
+        return String::new();
+    };
+    if !terms::raw() {
+        // In the source's terms (@PLN237 H5): what made the store, and where.
+        let at = if rec.line == 0 {
+            String::new()
+        } else {
+            format!(" at line {}", rec.line)
+        };
+        return match rec.origin.as_ref() {
+            Some(Origin::Mint | Origin::MintInto(_)) => format!("[the store made{at}] "),
+            Some(Origin::Copy) => format!("[a copy made{at}] "),
+            Some(Origin::Place) => format!("[the record placed{at}] "),
+            Some(Origin::Call(d)) => {
+                let f = run.data.def(*d).name();
+                let f = f.strip_prefix("n_").unwrap_or(f);
+                format!("[the store `{f}(…)` answers{at}] ")
+            }
+            None => String::new(),
+        };
+    }
+    match rec.origin.as_ref() {
         Some(Origin::Mint | Origin::MintInto(_)) => format!("[store #{site}, minted] "),
         Some(Origin::Copy) => format!("[store #{site}, copied] "),
         Some(Origin::Place) => format!("[store #{site}, placed] "),
