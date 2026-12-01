@@ -140,7 +140,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // (So is a field path of any depth rooted at a variable — a nested field, a loop element's.)
     // A vector that is itself an ELEMENT (`vs[0] ?? []`) is read out of its slot through the
     // nullable getter (`OpGetField(OpGetVectorNullable(vs, …), 0, <vector's type>)`).
-    elem_subject = element_of_path(e, el_ir::unspan(x.code)) && element_place_type(e, lhs) >= 0;
+    elem_subject = element_of_path(e, el_ir::unspan(x.code)) && (e.first_pass || element_place_type(e, lhs) >= 0);
     // A field of an element of a LINKED collection (a vector that shares its records with a
     // keyed sibling holds their ids: the element read is `OpVectorRef(v, i)`): the same hold.
     linked_field = match el_ir::unspan(x.code) {

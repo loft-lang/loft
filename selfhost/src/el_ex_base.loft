@@ -1243,6 +1243,15 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
               return null;
             }
           },
+          TyVector { inner: mvin } => {
+            if !(ta.typedef[0] is TyOptional) {
+              mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
+              items += [el_ir::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
+            } else {
+              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+              return null;
+            }
+          },
           _ => {
             if mop == "" {
               el::refuse(e, "a tuple field with a member that is no plain scalar or text");
