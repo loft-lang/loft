@@ -1295,22 +1295,20 @@ fn OpNewRecordNP(data: reference, parent_tp: const u16, fld: const u16) -> refer
 #impure(parent_write)
 // `@FR-I-Keep` — a generator made to keep its count (`iterator<T[#count]>`): from here each item
 // any holder takes from it is counted.  Answers the handle.  Declared last, so it renumbers no
-// earlier operator.
+// earlier operator.  The three cursor operators carry no `#loft` template: the self-hosted
+// runner's `State` has no cursor table yet, so it refuses them (@PLN91 owes the port).
 fn OpCursorKeepCount(gen: reference) -> reference;
 #cold
 #rust"s.cursor_keep_count(@gen)"
-#loft"s.cursor_keep_count(gen)"
 // `@FR-I-Keep` — `it#count`: the items taken from the generator since it was made to keep its
 // count, by any holder.
 fn OpCursorCount(gen: reference) -> integer;
 #cold
 #rust"s.cursor_count(&@gen)"
-#loft"s.cursor_count(gen)"
 // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor for that step.  Takes
 // the generator handle as `OpCoroutineNext` does (pushed ahead of the op).
 fn OpCursorPeek(value_size: const u16);
 #rust"s.cursor_peek(u32::from(@value_size));"
-#loft"s.cursor_peek(value_size);"
 
 // --- Path helpers ---
 

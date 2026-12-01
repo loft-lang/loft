@@ -82,6 +82,7 @@
 <li class="toc-indent"><a href="#stdlib-text-bytes-and-code-points">Text: bytes and code points</a></li>
 <li class="toc-indent"><a href="#stdlib-stack-traces">Stack traces</a></li>
 <li class="toc-indent"><a href="#stdlib-coroutines">Coroutines</a></li>
+<li class="toc-indent"><a href="#stdlib-cursors">Cursors</a></li>
 <li class="toc-indent"><a href="#stdlib-json">JSON</a></li>
 <li class="toc-indent"><a href="#stdlib-json-reading-values">JSON: reading values</a></li>
 <li class="toc-indent"><a href="#stdlib-json-building-values">JSON: building values</a></li>
@@ -5461,6 +5462,14 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="en">Exhausted</span>,
 }</code></pre>
 <p>Lifecycle state of a coroutine frame. Transitions: Created -&gt; Running -&gt; Suspended -&gt; Running -&gt; ... -&gt; Exhausted.</p>
+</div>
+<h2 id="stdlib-cursors">Cursors</h2>
+<div class="item">
+<pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-cursors.html">Steps</a></span> {
+  <span class="kw">type</span> <span class="en">Item</span>;
+  <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">next</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Item</span>?;
+}</code></pre>
+<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it: fn first_two&lt;C: Steps&gt;(c: C) -&gt; vector&lt;C.Item&gt; { … } (<code>@FR-I-Cursor</code>, <code>formal/iteration.md</code>.)</p>
 </div>
 <h2 id="stdlib-json">JSON</h2>
 <div class="item">

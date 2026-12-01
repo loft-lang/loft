@@ -42,6 +42,6 @@ fn __cursor_text(t: text) -> iterator<character> {
   for c in t { yield c; }
 }
 
-fn __cursor_steps<C: Steps>(c: C) -> iterator<C.Item> {
+fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
   for x in c { yield x; }
 }

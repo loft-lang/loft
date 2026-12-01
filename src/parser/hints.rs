@@ -450,6 +450,19 @@ impl Parser {
         self.data.source_nr(def.source, &mangled)
     }
 
+    /// `@FR-I-Cursor` — the lexer is at `as iterator`: a literal before it is a receiver.
+    /// Looked at, not consumed.
+    pub(crate) fn as_iterator_follows(&mut self) -> bool {
+        if !self.lexer.peek_token("as") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_token("as");
+        let it = matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "iterator");
+        self.lexer.revert(link);
+        it
+    }
+
     /// `@C177`, `(F-Mode)` — the format spec at the lexer is the DATA form, `j` or `#j`
     /// (JSON, `json` too): looked at, not consumed.
     pub(crate) fn spec_is_data(&mut self) -> bool {

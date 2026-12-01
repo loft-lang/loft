@@ -1307,11 +1307,12 @@ impl Parser {
             // settles: pass 2 builds the receiver in an accumulator of its own and never
             // types the LHS as the literal.  Runs in both passes so `create_unique`
             // numbering stays aligned.
-            // An `as` makes it a receiver too: `it = [1, 2] as iterator<integer>` (`@FR-I-Cursor`).
+            // An `as iterator<…>` makes it a receiver too: `it = [1, 2] as iterator<integer>`
+            // (`@FR-I-Cursor`).  Any other `as` types the literal (`[] as vector<text>`).
             if let Some(lhs) = orig_lhs
                 && (self.lexer.peek_token(".")
                     || self.lexer.peek_token("[")
-                    || self.lexer.peek_token("as"))
+                    || self.as_iterator_follows())
             {
                 // loft#945 — record it, so the NEXT pass knows this literal is a receiver
                 // before it starts building (see `known_receiver` above).  By the end of
