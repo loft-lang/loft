@@ -458,38 +458,48 @@ impl Parser {
         self.state_trace_fn_end(d);
     }
 
-    /// Pass 1 reads a call to the function named `def` with `args` of `types`.  Its return is
+    /// Pass 1 read a call to definition `c` (`u32::MAX`: a name no definition held yet) with
+    /// `args` of `types`, which answered `ret`.  Its return is
     /// one nobody settled yet when it is the function being lowered or one not declared yet
     /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
     /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
     /// parameter is the same borrow on both passes, while a borrow of a local view is copied
     /// on pass 2.  Such a call is counted (`unsettled_calls`).
-    pub(super) fn note_unsettled_call(&mut self, def: &str, args: &[Value], types: &[Type]) {
+    pub(super) fn note_unsettled_call(
+        &mut self,
+        c: u32,
+        args: &[Value],
+        types: &[Type],
+        ret: &Type,
+    ) {
         if !self.first_pass
             || self.context == u32::MAX
             || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
         {
             return;
         }
-        let c = self.data.def_nr(def);
-        let unsettled = c == u32::MAX
+        // A name no definition held before the call is a function declared below only when the
+        // call answered nothing pass 1 could type: `len(b.schemas)` names no `n_len` (it is a
+        // method) and answers `integer`.
+        let unsettled = (c == u32::MAX && ret.is_unknown())
             || c == self.context
-            || (!self.pass1_ended.contains(&c)
+            || (c != u32::MAX
+                && !self.pass1_ended.contains(&c)
                 && matches!(self.data.def_type(c), DefType::Function | DefType::Unknown)
                 && self.data.def(c).native.is_empty()
                 && self.data.def(c).rust.is_empty()
                 && self.data.def(c).source == self.data.def(self.context).source);
-        // A parameter passed in its own position is borrowed the same on both passes; one passed
-        // in another position (`twin(n, b, a)` calling back with the pair swapped) may change
-        // WHICH parameter the answer borrows once the callee's protocol is known.
+        // A parameter is borrowed the same on both passes.  One passed in another position
+        // (`twin(n, b, a)`) can change WHICH parameter the answer borrows, but copying there
+        // turns a borrow the caller relies on into a copy (`pick(b, a, n - 1)`, frame_vars),
+        // and no code differs between the passes for it — so it is not counted.
         let attrs = &self.data.def(self.context).attr_names;
-        let local_ref = args.iter().zip(types).enumerate().any(|(i, (a, t))| {
+        let local_ref = args.iter().zip(types).any(|(a, t)| {
             matches!(
                 t.base(),
                 Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
             ) && !matches!(a.unspan(), Value::Var(v)
-                    if *v < self.vars.count()
-                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p == i))
+                    if *v < self.vars.count() && attrs.contains_key(self.vars.name(*v)))
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;
@@ -500,29 +510,17 @@ impl Parser {
     /// `unsettled_calls` before its value was read.  On pass 1 the site reads through an
     /// unsettled call when the count moved, and is recorded; pass 2 reads the record, so both
     /// passes deliver the site alike.
-    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: (u32, u32)) {
+    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: u32) {
         let key = (self.context, at.line, at.pos);
-        if self.first_pass
-            && self.unbacked_vectors > mark.1
-            && self.context != u32::MAX
-            && !crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
-            && matches!(
-                self.data.def(self.context).returned().base(),
-                Type::Vector(..)
-            )
-        {
-            self.unbacked_fns.insert(self.context);
-        }
-        self.ret_site_unsettled = self.unbacked_fns.contains(&self.context)
-            || if self.first_pass {
-                let moved = self.unsettled_calls > mark.0;
-                if moved {
-                    self.unsettled_sites.insert(key);
-                }
-                moved
-            } else {
-                self.unsettled_sites.contains(&key)
-            };
+        self.ret_site_unsettled = if self.first_pass {
+            let moved = self.unsettled_calls > mark;
+            if moved {
+                self.unsettled_sites.insert(key);
+            }
+            moved
+        } else {
+            self.unsettled_sites.contains(&key)
+        };
     }
 
     /// Each definition's return protocol — the dependency list of what it returns — as the

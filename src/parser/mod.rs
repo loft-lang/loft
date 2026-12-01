@@ -1131,13 +1131,6 @@ pub struct Parser {
     pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
     /// The return site being delivered reads its value through such a call (`ret_site_reads`).
     pub(crate) ret_site_unsettled: bool,
-    /// `@FR-O-Borrow-Final` — how many vectors pass 1 left without the backing store pass 2 gives
-    /// them (`vector_db_init`): pass 1 reads such a vector as nobody's, pass 2 as owned.
-    pub(crate) unbacked_vectors: u32,
-    /// The vector-returning functions with a return site whose value pass 1 left unbacked: their
-    /// parameter returns copy into the buffer on both passes, as pass 2 decides for the owned
-    /// arm beside them.
-    pub(crate) unbacked_fns: crate::fxhash::FxHashSet<u32>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2397,8 +2390,6 @@ impl Parser {
             unsettled_calls: 0,
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             ret_site_unsettled: false,
-            unbacked_vectors: 0,
-            unbacked_fns: crate::fxhash::FxHashSet::default(),
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),
