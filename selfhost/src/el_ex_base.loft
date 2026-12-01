@@ -661,7 +661,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
 
 // The store a vector literal or comprehension block is built in (its one `__vdb_N` dep), or -1.
 pub fn literal_backing_store(b: ir::Block) -> integer {
-  if b.name != "Vector" && b.name != "Vector comprehension" {
+  if b.name != "Vector" && b.name != "Vector comprehension" && b.name != "Const fill comprehension" {
     return -1;
   }
   ds = el_types::deps(b.result[0] ?? ir::TyVoid);
@@ -3266,6 +3266,9 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
         c = if el_types::uint4(spec) { el_schema::schema_type(e, "int_raw<{spec.min},false>") } else { el_schema::narrow_element(e, spec) };
         return if c < 0 { -1 } else { el_schema::schema_type(e, "vector<{e.b.types[c].name}>") };
       }
+      if spec.forced_size == 0 {
+        return el_schema::schema_type(e, "vector<integer>");
+      }
     },
     _ => {}
   }
@@ -3298,7 +3301,7 @@ pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
 // through, or "".
 pub fn read_op(t: ir::TypeT) -> text {
   match t {
-    TyInteger { spec } => if el_types::narrow_width(spec) == 1 { "OpGetByte" } else if el_types::narrow_width(spec) == 2 { "OpGetShortRaw" } else if spec.forced_size == 0 { "OpGetInt" } else if el_types::int4(spec) { "OpGetInt4" } else if el_types::uint4(spec) { "OpGetInt4Full" } else { "" },
+    TyInteger { spec } => if el_types::narrow_width(spec) == 1 { "OpGetByte" } else if el_types::narrow_width(spec) == 2 { if spec.forced_size > 0 { "OpGetShortRaw" } else { "OpGetShortFull" } } else if spec.forced_size == 0 { "OpGetInt" } else if el_types::int4(spec) { "OpGetInt4" } else if el_types::uint4(spec) { "OpGetInt4Full" } else { "" },
     TyText { dep: _ } => "OpGetText",
     TyBoolean => "OpGetBoolean",
     TyFloat => "OpGetFloat",

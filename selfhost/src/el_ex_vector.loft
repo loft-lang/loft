@@ -1072,6 +1072,9 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     if fd >= 0 && !bare_field && link < 0 {
       el_vars::set_skip_free(vars, elm, "parse_vector_inner");
     }
+    if starts_with(el_vars::name_of(vars, v), "__kvb_") {
+      el_vars::mark_inline(vars, elm, "unique_elm_var");
+    }
   }
   kt = if e.first_pass { 65535 } else if fd >= 0 { el::def(e, fd).known_type } else { el_schema::keyed_type(e, ct) };
   kpos = if fd >= 0 { fnr } else { 65535 };

@@ -460,7 +460,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
   lambda = !place_ret && starts_with(el::def(e, e.context).name, "n___lambda_");
-  if rb < 0 && e.first_pass && el_types::base(result) is TyReference && lambda {
+  if rb < 0 && e.first_pass && (el_types::base(result) is TyReference || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
     r0 = el::def(e, e.context).returned[0];
     ds = el_types::deps(r0);
     for tv in el_types::deps(b.tp) {

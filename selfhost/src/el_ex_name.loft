@@ -526,18 +526,18 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   // untyped there, resolved — or refused — on the second.  (`parse_var_inner`'s unresolved arm:
   // the first pass makes a variable of that name, user-named, the forward reference it most
   // likely is — the second pass resolves the name past it, `name_expression`.)
-  if e.first_pass && d < 0 {
+  if e.first_pass && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
     // (Only a lower-case name, a function's spelling: a capitalised one the port cannot resolve
     // is a constant or a type variable it does not carry, which Rust resolves.)
     type_spelled = looks_like_a_type(name) || (starts_uppercase(name) && site_followed_by_dot(e, vars));
-    if !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
+    if d < 0 && !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
       uv = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
       el_vars::mark_user_named(vars, uv, "parse_var_inner");
     }
     // (A type's spelling — a variant written above its enum, `Two`, or a `.`-qualified enum name
     // `T.N` / `U.Ua` — leaves a stub of the name the declaration adopts in place, loft#801,
     // loft#1047; a foreign `<T>` placeholder occupies no name in this source, `@FR-G-Gen-Scope`.)
-    if type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
+    if d < 0 && type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
       e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

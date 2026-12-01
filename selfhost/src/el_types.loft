@@ -311,7 +311,7 @@ pub fn nullable_width(spec: ir::IntegerSpec) -> integer {
 pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
   match t {
     // (A 64-bit literal's own type, `IntegerSpec::wide`, is the plain integer's element too.)
-    TyInteger { spec } => if int4(spec) || (spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)) { "integer" } else if narrow_width(spec) > 0 || uint4(spec) { "integer({spec.min}, {spec.max})" } else { "" },
+    TyInteger { spec } => if int4(spec) || (spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)) { "integer" } else if narrow_width(spec) > 0 || uint4(spec) || spec.forced_size == 0 { "integer({spec.min}, {spec.max})" } else { "" },
     TyText { dep: _ } => "text",
     TyBoolean => "boolean",
     TyFloat => "float",
