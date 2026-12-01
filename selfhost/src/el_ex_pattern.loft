@@ -2357,7 +2357,7 @@ pub fn push_op(t: ir::TypeT) -> text {
     TyCharacter => "OpPushCharacter",
     TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpPushEnum" },
     // A nullable plain integer element is pushed as the integer it is stored as.
-    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TyBoolean => "OpPushBoolean", _ => "" },
+    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TyBoolean => "OpPushBoolean", TyCharacter => "OpPushCharacter", _ => "" },
     _ => ""
   }
 }
@@ -2993,7 +2993,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     TyRefVar { inner: li } => match li { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } },
     _ => ir::TyUnknown { n: 0 }
   };
-  nested_want = match declared { TyVector { inner: _ } => declared, _ => held_elem };
+  nested_want = match el_types::base(declared) { TyVector { inner: _ } => el_types::base(declared), _ => el_types::base(held_elem) };
   tsyn = match declared { TyEnum { n: tn } => if is_nullable_wrapper(e, declared) { tn } else { -1 }, _ => -1 };
   for it in items {
     if e.p.nodes[it] is SRepeat {
@@ -3310,6 +3310,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
     }
+    if in_t is TyOptional && el_types::base(in_t) is TyVector {
+      if x.tp is TyNull {
+        conv += [ex(ir::NdNull, ir::TyNull)];
+        continue;
+      }
+      if el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
+        conv += [x];
+        continue;
+      }
+    }
     if el_types::is_unknown(declared) && el_types::base(in_t) is TyInteger && el_types::base(x.tp) is TyFloat {
       wide: vector<Ex> = [];
       for y in conv {
@@ -3458,7 +3468,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // `literal_walk`, on this pass as on the second), a plain enum's among them (`[Hue.Blue]`
   // handed to a generic's `vector<U>` binds `U` to `Hue`, as Rust's `parse_vector` types it),
   // and a tuple's (`[(1, "a")]` handed to `vector<T>` binds `T` to `(integer, text)`).
-  if rows == null && e.first_pass && (struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || (value && (el_types::base(in_t) is TyVector || walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
+  if rows == null && e.first_pass && (struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || (in_t is TyOptional && el_types::base(in_t) is TyVector) || (value && (el_types::base(in_t) is TyVector || walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
     rcodes: vector<ir::Node> = [];
     for x in xs {
       rcodes += [x.code];
@@ -3789,10 +3799,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // A nested vector literal (`build_vector_list` with `elm` a vector): the element made through
   // the outer vector, its header zeroed, the inner literal appended into it, the element finished.
   if len(nested) > 0 {
-    inner_t = match in_t { TyVector { inner } => inner, _ => ir::TyVoid };
+    inner_t = match el_types::base(in_t) { TyVector { inner } => inner, _ => ir::TyVoid };
     el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_t, dep: [v] });
     at = ir::NdVar { n: elm };
-    for it in nested {
+    for it in items {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if e.p.nodes[it] is SComprehension {
@@ -3805,15 +3815,30 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
       }
-      if el_ex_place::vec_lit_len(e, it) == 0 {
+      if e.p.nodes[it] is SVecLit {
+        if el_ex_place::vec_lit_len(e, it) == 0 {
+          ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+          continue;
+        }
+        b = vector_build(e, vars, elm, it, inner_t, append: true);
+        match b.x.code {
+          NdInsert { items: bi } => { ls += bi; },
+          NdNull => { return refused_build(); },
+          _ => { ls += [b.x.code]; }
+        }
         ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
       }
-      b = vector_build(e, vars, elm, it, inner_t, append: true);
-      match b.x.code {
-        NdInsert { items: bi } => { ls += bi; },
-        NdNull => { return refused_build(); },
-        _ => { ls += [b.x.code]; }
+      nx = xs[it#index]!;
+      if nx.tp is TyNull || el_ir::unspan(nx.code) is NdNull {
+        ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if in_t is TyOptional { -1 } else { 0 } }])];
+      } else {
+        ivt = el_schema::content_type(e, el_types::base(in_t));
+        if ivt < 0 {
+          return refused_build();
+        }
+        ncopy = el_ir::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 }]);
+        ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [nx.code]), el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
       ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
@@ -3958,9 +3983,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // A vector item that is no literal (a local, a field) is copied into its element: the element
   // made through the outer vector, its header zeroed, the item copied in (`OpCopyRecord` with the
   // copy flag over the inner vector's store type), the element finished.
-  if in_t is TyVector && len(xs) > 0 && !e.first_pass {
-    inner_t = match in_t { TyVector { inner } => inner, _ => ir::TyVoid };
-    ivt = el_schema::content_type(e, in_t);
+  if el_types::base(in_t) is TyVector && len(xs) > 0 && !e.first_pass {
+    inner_t = match el_types::base(in_t) { TyVector { inner } => inner, _ => ir::TyVoid };
+    ivt = el_schema::content_type(e, el_types::base(in_t));
     if elm < 0 || ivt < 0 {
       el::refuse(e, "a vector element that is not a vector literal, appended or of this element type");
       return refused_build();
@@ -3970,7 +3995,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for x in xs {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-      ls += [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }])];
+      if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
+        ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if in_t is TyOptional { -1 } else { 0 } }])];
+      } else {
+        vcopy = el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }]);
+        ls += [if in_t is TyOptional && x.tp is TyOptional { el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [x.code]), el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcopy) } else { vcopy }];
+      }
       ls += [el_ir::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
     xs = [];
@@ -4352,7 +4382,7 @@ fn branch_bound_anywhere(e: el::El, n: integer, name: text, depth: integer) -> b
 // `snapshot_read_destination`'s `writes`: does `n` hand the vector `v` to a call that is
 // neither primitive nor `#pure`, in an argument at a parameter that is not `const`
 // (`value_const`, C124), or to a call through a function value?
-fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
+pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
     NdCallRef { args: cra } => {
       for a in cra {

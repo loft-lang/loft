@@ -597,8 +597,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // and pass 1 builds nothing: the value is read for its names alone.
   // A keyed subscript (`h[k] = S { … }`, `OpGetRecord`) is no such slot: its value is read.
   if op == "=" && e.first_pass && p.tp is TyOptional && el_schema::nullable_record_of(e, p.tp) >= 0 && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") && !calls(e, el_ir::unspan(p.code), "OpGetRecord") {
-    if !(e.p.nodes[rhs] is SStructLit) {
-      el_ex_assign::expression(e, vars, rhs);
+    match e.p.nodes[rhs] {
+      SStructLit { fields: p1fs } => { el_ex_pattern::first_pass_fields(e, vars, el_schema::nullable_record_of(e, p.tp), p1fs); },
+      _ => { el_ex_assign::expression(e, vars, rhs); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1025,7 +1026,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // A text into a vector's text element replaces it (`OpSetTextReplace`); so does one into a
     // text field of a nullable place (a `text?` field, a field of an `R?` local), a `null` as the
     // text null.
-    if op == "=" && pb is TyText && (el_types::base(x.tp) is TyText || (field_place && x.tp is TyNull)) {
+    if op == "=" && pb is TyText && (el_types::base(x.tp) is TyText || ((field_place || (!field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false })) && x.tp is TyNull)) {
       wt = place_write(e, rd_place, if x.tp is TyNull { el_ir::cl(e, "OpConvTextFromNull", []) } else { x.code });
       if wt != null {
         return ex(wt!, ir::TyVoid);
@@ -1664,6 +1665,41 @@ pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs:
   el_trace::route_after_literal(e, lat, if why == "" { "literal_into_place=in_place(place{notes})" } else { "literal_into_place=apart({why})" });
 }
 
+fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
+  for ra in el::def(e, rd).attributes {
+    rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
+    if rab is TyVector || rab is TyHash || rab is TyIndex || rab is TySorted || rab is TyRadix || rab is TyTrie {
+      return false;
+    }
+  }
+  if !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) || grouped_vector_elem(e, vars, place) {
+    return false;
+  }
+  args = match el_ir::unspan(place) { NdCall { args: pa } => pa, _ => [] };
+  if len(args) < 2 || !el_ex_name::repeatable_place(e, el_ir::unspan(args[0]!)) {
+    return false;
+  }
+  match el_ir::unspan(args[-1]!) {
+    NdInt { n: _ } => true,
+    NdVar { n: _ } => true,
+    _ => false
+  }
+}
+
+fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
+  match el_ir::unspan(place) {
+    NdVar { n: _ } => false,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord") || len(args) == 0 {
+        return false;
+      }
+      el_ir::unspan(args[0]!) is NdVar || projection_place_chain(e, args[0]!)
+    },
+    _ => false
+  }
+}
+
 // (`in_place`: a shared capture's record, `OpGetDbRef(__closure, pos)`, built where it is rather
 // than re-pointed — `@FR-H-RefSet` is a `reference<T>` field's.)
 pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer, rhs: integer, in_place: boolean = false) -> Ex {
@@ -1692,261 +1728,22 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     }
     // (…and a nullable scalar or text, `opt: integer?`, `ot: text?`, is written as its dense twin.)
     nscal = at is TyOptional && (el_convert::plain_scalar(el_types::base(at)) || el_types::base(at) is TyText);
-    if !nscal && !el_convert::plain_scalar(at) && !(at is TyText) && !(el_types::base(at) is TyVector) && !(el_types::base(at) is TyReference && struct_ref(e, at) >= 0) && !el_schema::out_of_line(e, rd, a#index) {
+    if !nscal && !el_convert::plain_scalar(at) && !(at is TyText) && !(el_types::base(at) is TyVector) && !keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyReference && struct_ref(e, at) >= 0) && !el_schema::out_of_line(e, rd, a#index) {
       el::refuse(e, "a record literal written into a field or an element: a field that is no plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
-  // A vector LITERAL as a field's value: `(R-InPlaceLiteral)` declines a record owning a
-  // collection field, so Rust builds the record apart (`__ref_p2_N`: the vector field emptied,
-  // one push per item, then the other fields) and copies it into the place (`OpCopyRecord`), its
-  // first pass leaving the literal's unused `_elm_N` declared (1a-parser.md § Rust accidents).
-  // Since the primed receivers stopped counting as reads (main 21992d3e3), that is only where
-  // an item reads the place itself (`v: [len(b.inner.v)]`): any other field place is built in
-  // place.  An element place (`vs.els[i] = …`) is still built apart.
-  apart = false;
-  // (Built apart from a field of a LOCAL, a comprehension field, a formatted item and an item
-  // indexing the place stay refused: Rust parses the literal twice there — the abandoned
-  // attempt's loop names (`x`, `_comp_1`), its work texts and the snapshot `_build_src_N` (a
-  // second-pass variable) are not carried.)
-  apart_hard = false;
   aroot = place_root(e, place);
   // (A shared capture's record, `OpGetDbRef(__closure, pos)`, is rooted at the closure record.)
   if aroot < 0 {
     match el_ir::unspan(place) {
-      NdCall { def_nr: gd, args: ga } => {
-        if el::def(e, gd).name == "OpGetDbRef" && len(ga) == 2 {
-          aroot = match el_ir::unspan(ga[0]!) { NdVar { n: gv } => gv, _ => -1 };
+      NdCall { def_nr: gd0, args: ga0 } => {
+        if el::def(e, gd0).name == "OpGetDbRef" && len(ga0) == 2 {
+          aroot = match el_ir::unspan(ga0[0]!) { NdVar { n: gv } => gv, _ => -1 };
         }
       },
       _ => {}
     }
-  }
-  element_place = calls(e, place, "OpGetVector");
-  for fi in fields {
-    match e.p.nodes[fi] {
-      SFieldInit { e: fe } => {
-        // (A record item writes its element, a nested write the mask leaves: built apart.)
-        rec_item = match e.p.nodes[fe ?? 0] { SVecLit { items: vits } => fe != null && len([for vi in vits if (e.p.nodes[vi] is SStructLit) { vi }]) > 0, _ => false };
-        // (`@FR-R-InPlaceLiteral`'s decline, `primed_reads_place`: an item whose write carries a
-        // receiver the mask does not take out — a formatted text's work text — reads the place,
-        // and so does a comprehension field's build: both built apart, as record items are.)
-        fmt_item = match e.p.nodes[fe ?? 0] { SVecLit { items: fits } => fe != null && len([for fi2 in fits if match e.p.nodes[fi2] { SString { parts } => len(parts) > 1, _ => false } { fi2 }]) > 0, _ => false };
-        comp_field = fe != null && e.p.nodes[fe!] is SComprehension;
-        // (…and a collection field given a local that views the place — `data: d2` where both
-        // `d2` and the place's root are parameters, which the caller may have handed one store,
-        // `store_viewers`: the primed field would read the headers it just zeroed.)
-        vfa = attr_nr(el::def(e, rd), match e.p.nodes[fi] { SFieldInit { name: vfn } => vfn, _ => "" });
-        vcoll = vfa >= 0 && match el_types::base(el::def(e, rd).attributes[vfa]!.typedef[0] ?? ir::TyVoid) { TyVector { inner: _ } => true, TyHash { n: _ } => true, TyIndex { n: _ } => true, TySorted { n: _ } => true, _ => false };
-        view_field = vcoll && fe != null && aroot >= 0 && match e.p.nodes[fe!] { SName { name: vsn, member: vsm } => vsm == "" && el_vars::var(vars, vsn) >= 0 && el_ex_copy::store_viewers(vars, aroot).contains(el_vars::var(vars, vsn)), _ => false };
-        if fe != null && ((e.p.nodes[fe!] is SVecLit && (element_place || rec_item || fmt_item || aroot < 0 || el_ex_into::syntax_names(e, fe!, el_vars::name_of(vars, aroot)))) || comp_field || view_field) {
-          apart = true;
-          if comp_field || fmt_item || (aroot >= 0 && e.p.nodes[fe!] is SVecLit && el_ex_into::indexes_name(e, fe!, el_vars::name_of(vars, aroot))) {
-            apart_hard = true;
-          }
-          // (`snapshot_read_destination`: an item INDEXING the destination's vector —
-          // `v: [len(b.inner.v), b.inner.v[0]]` — has Rust copy it first, `_build_src_N` and the
-          // store it is built in, the copy borrowing that store, before the build takes this road.)
-          sfa = attr_nr(el::def(e, rd), match e.p.nodes[fi] { SFieldInit { name: sfn } => sfn, _ => "" });
-          if aroot >= 0 && e.p.nodes[fe!] is SVecLit && sfa >= 0 && el_ex_into::indexes_name(e, fe!, el_vars::name_of(vars, aroot)) {
-            match el_types::base(el::def(e, rd).attributes[sfa]!.typedef[0]) {
-              TyVector { inner: svi } => {
-                smd = el::def_nr(e, "main_vector<{el_types::elem_name(e, svi)}>");
-                if smd >= 0 {
-                  ssrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: svi, dep: [] });
-                  el_vars::set_defined(vars, ssrc);
-                  sdb = el_vars::work_vec_db(vars, ir::TyReference { n: smd, dep: [] });
-                  el_vars::set_type(vars, ssrc, ir::TyVector { inner: svi, dep: [sdb] });
-                }
-              },
-              _ => {}
-            }
-          }
-        }
-      },
-      _ => {}
-    }
-  }
-  // (`literal_into_place`, as Rust's trace prints it at the literal's end — the projection
-  // road is the second pass's: every reason this port builds such a literal apart is a primed
-  // collection field reading the place.)
-  // (Built in place, the route is printed once the fields are, with their notes.)
-  // (`builds_into_element`: an ELEMENT of a record type holding any collection field is never
-  // built in place — the copy road, the literal apart and copied over the element.)
-  // (Only an element of a LOCAL vector: one reached through a parameter keeps its road.)
-  local_elem = element_place && aroot >= 0 && !vars.vars[aroot].argument;
-  coll_decline = false;
-  if local_elem && !apart {
-    for ra in el::def(e, rd).attributes {
-      rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
-      if rab is TyVector || rab is TyHash || rab is TyIndex || rab is TySorted || rab is TyRadix || rab is TyTrie {
-        coll_decline = true;
-      }
-    }
-  }
-  // (An ELEMENT place's primed field that reads the place is no decline in Rust's trace — it is
-  // noted, `cells:element_primed`, and the in-place line printed where the literal is built; the
-  // collection decline above takes the copy road.)
-  if apart && !local_elem {
-    place_literal_route(e, vars, place, rhs, "decline_place:primed_reads_place");
-  }
-  coll_decline = coll_decline || (apart && local_elem);
-  apart = apart || coll_decline;
-  staged_before_vec = false;
-  if apart_hard && aroot >= 0 {
-    seen_vec = false;
-    for sfi in fields {
-      match e.p.nodes[sfi] {
-        SFieldInit { e: sfe } => if sfe != null {
-          if e.p.nodes[sfe!] is SVecLit || e.p.nodes[sfe!] is SComprehension {
-            seen_vec = true;
-          } else if !seen_vec && el_ex_into::syntax_names(e, sfe!, el_vars::name_of(vars, aroot)) {
-            staged_before_vec = true;
-          }
-        },
-        _ => {}
-      }
-    }
-  }
-  if apart_hard && staged_before_vec && !e.first_pass && !(place_root(e, place) >= 0 && vars.vars[place_root(e, place)].argument) && !calls(e, place, "OpGetVector") {
-    el::refuse(e, "a record literal written into a field or an element: a vector literal field of a place in a local");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  // (Carried where the place is reached through a parameter, and from a field of a local where
-  // the items read the place without indexing it — the abandoned attempt's `_elm_N` an inline
-  // ref, `unique_elm_var`.)
-  // (Built apart from a place in a local, a scalar or text field reading the place is staged
-  // first, as in place — `k: v[1].k + 1` into a `__ref_N` ahead of the record's writes.  The
-  // ELEMENT form only: a field place keeps the refusal, Rust's head lists its unused `_elm_N` by
-  // when it was registered.)
-
-  if apart {
-    if e.first_pass {
-      el_ex_pattern::first_pass_fields(e, vars, rd, fields);
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    // Rust's head, mirrored: the field form declares the vector literal's first-pass `_elm_N`
-    // (unused); the element form mints a `__ref_p2_N` before the one it builds in (unused).
-    // (The element form's second buffer appears only where the place is reached through a
-    // parameter and a vector-literal field reads it.)
-    proot = place_root(e, place);
-    reads_place = false;
-    if proot >= 0 && vars.vars[proot].argument {
-      for fi in fields {
-        match e.p.nodes[fi] {
-          SFieldInit { e: rfe } => {
-            if rfe != null && e.p.nodes[rfe!] is SVecLit && el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, proot)) {
-              reads_place = true;
-            }
-          },
-          _ => {}
-        }
-      }
-    }
-    if calls(e, place, "OpGetVector") {
-      if reads_place {
-        el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
-      }
-    } else {
-      // (Typed as the literal's element record, `ref(boolean)` — definition 0 — for a scalar.)
-      eld = 0;
-      for fi in fields {
-        match e.p.nodes[fi] {
-          SFieldInit { name: fnm, e: rfe } => {
-            if rfe != null && e.p.nodes[rfe!] is SVecLit {
-              fa = attr_nr(el::def(e, rd), fnm);
-              ftv = if fa >= 0 { el_types::base(el::def(e, rd).attributes[fa].typedef[0] ?? ir::TyVoid) } else { ir::TyVoid };
-              match ftv { TyVector { inner: fin } => { if struct_ref(e, fin) >= 0 { eld = struct_ref(e, fin); } }, _ => {} }
-            }
-          },
-          _ => {}
-        }
-      }
-      // (Only where the literal has a vector-literal field: a viewing local, `data: d2`, made no
-      // first-pass element.)
-      if apart_hard && !(proot >= 0 && vars.vars[proot].argument) {
-        saved_wr = vars.work_ref;
-        saved_wp2 = vars.work_ref_p2;
-        saved_wrefs = [for sw in vars.work_refs { sw }];
-        for vlf in fields {
-          match e.p.nodes[vlf] {
-            SFieldInit { name: vln, e: vle } => if vle != null {
-              vfa2 = attr_nr(el::def(e, rd), vln);
-              vft2 = if vfa2 >= 0 { el_types::base(el::def(e, rd).attributes[vfa2]!.typedef[0] ?? ir::TyVoid) } else { ir::TyVoid };
-              vfin2 = match vft2 { TyVector { inner: vin2 } => vin2, _ => ir::TyVoid };
-              if e.p.nodes[vle!] is SComprehension {
-                vfp2 = if vfa2 >= 0 { el_ex_base::field_get(e, rd, vfa2, place) ?? ir::NdNull } else { ir::NdNull };
-                velm_next = (vars.unique["elm"].n ?? 0) + 1;
-                vars.comp_place = [vfp2];
-                el_ex_loop::comprehension_into(e, vars, -1, vle!, declared: vfin2);
-                vars.comp_place = [];
-                vev = el_vars::var(vars, "_elm_{velm_next}");
-                if vev >= 0 {
-                  el_vars::set_type(vars, vev, el_types::with_deps(el_vars::tp(vars, vev), []));
-                }
-              } else if e.p.nodes[vle!] is SVecLit {
-                el_ex_object::field_vector(e, vars, -1, place, rd, vln, vle!);
-              }
-            },
-            _ => {}
-          }
-        }
-        vars.work_ref = saved_wr;
-        vars.work_ref_p2 = saved_wp2;
-        vars.work_refs = saved_wrefs;
-      } else if len([for vlf in fields if match e.p.nodes[vlf] { SFieldInit { e: vle } => vle != null && (e.p.nodes[vle!] is SVecLit || e.p.nodes[vle!] is SComprehension), _ => false } { 1 }]) > 0 {
-        fe = el_vars::create_unique(vars, "elm", ir::TyReference { n: eld, dep: [] });
-        el_vars::register_work_ref(vars, fe);
-        // (The abandoned in-place attempt's element is an inline ref, `unique_elm_var`.)
-        el_vars::mark_inline(vars, fe, "unique_elm_var");
-      }
-    }
-    // (Named apart from the `built` below, so a loft without the `@FR-B-Scope` split fix
-    // (2e7b305c7) builds this file: the first pass types only the later binding there.)
-    aouter_place = vars.lit_place;
-    aouter_stage = vars.lit_stage;
-    aouter_notes = vars.lit_notes;
-    aouter_root = vars.lit_root;
-    if !e.first_pass {
-      vars.lit_place = [place];
-      vars.lit_stage = [];
-      vars.lit_notes = [];
-      vars.lit_root = aroot;
-    }
-    rec = el_ex_object::object_fresh(e, vars, rd, fields, ir::TyReference { n: rd, dep: [] });
-    vars.lit_root = aouter_root;
-    astage = vars.lit_stage;
-    anotes = vars.lit_notes;
-    vars.lit_place = aouter_place;
-    vars.lit_stage = aouter_stage;
-    vars.lit_notes = aouter_notes;
-    if el_types::is_unknown(rec.tp) {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    // (Rust's trace names the collection decline's literal as built in place, its staged
-    // fields noted: `in_place(place;n:staged)` — the copy road under the in-place road's line.)
-    if coll_decline {
-      // (In field order: a staged field, or a primed one reading the place.)
-      enotes: vector<text> = [];
-      for efi in fields {
-        match e.p.nodes[efi] {
-          SFieldInit { name: efn, e: efe } => {
-            if anotes.contains("{efn}:staged") {
-              enotes += ["{efn}:staged"];
-            } else if efe != null && e.p.nodes[efe!] is SVecLit && aroot >= 0 && el_ex_into::syntax_names(e, efe!, el_vars::name_of(vars, aroot)) {
-              enotes += ["{efn}:element_primed"];
-            }
-          },
-          _ => {}
-        }
-      }
-      place_literal_route(e, vars, place, rhs, "", notes: if len(enotes) == 0 { "" } else { ";{enotes.join(",")}" });
-    }
-    rcode = rec.code;
-    if len(astage) > 0 {
-      rcode = match rec.code { NdBlock { block: ob } => { obl = ob[0]; obl.operators = astage + obl.operators; ir::NdBlock { block: [obl] } }, _ => rec.code };
-    }
-    return ex(el_ir::cl(e, "OpCopyRecord", [rcode, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
   }
   // `@FR-H-RefSet`: a `reference<T>` field (`h.r`, the pointer read `OpGetDbRef(<owner>,
   // <pos>)`) is RE-POINTED by a literal: the record built apart in its own `__ref_p2_N` — its
@@ -1967,57 +1764,79 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     },
     _ => {}
   }
-  root = if in_place { aroot } else { place_root(e, place) };
-  element = calls(e, place, "OpGetVector");
-  index_ok = match el_ir::unspan(el_ir::last(match place { NdCall { args } => args, _ => [] })) {
-    NdInt { n: _ } => true,
-    NdVar { n: _ } => true,
-    _ => false
-  };
-  if root < 0 || !(calls(e, place, "OpGetField") || element || in_place) || (element && !index_ok) {
-    el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   if e.first_pass {
     el_ex_pattern::first_pass_fields(e, vars, rd, fields);
     return ex(ir::NdNull, ir::TyVoid);
   }
+  has_proj = aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
+  in_place_dest = in_place || calls(e, place, "OpGetField") || builds_into_element(e, vars, place, rd);
+  if !in_place_dest && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) {
+    el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rmark = vars.work_ref;
+  rmark_p2 = vars.work_ref_p2;
   outer_place = vars.lit_place;
   outer_lstage = vars.lit_stage;
   outer_notes = vars.lit_notes;
-  vars.lit_place = [place];
+  outer_root = vars.lit_root;
+  outer_decl = vars.lit_declined;
+  vars.lit_place = if has_proj { [place] } else { [] };
+  vars.lit_root = if has_proj { aroot } else { -1 };
   vars.lit_stage = [];
   vars.lit_notes = [];
-  built = el_ex_into::fields_at(e, vars, root, place, rd, fields);
+  vars.lit_declined = "";
+  built: vector<ir::Node>? = null;
+  rec: Ex = ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  if in_place_dest {
+    built = el_ex_into::fields_at(e, vars, if in_place { aroot } else { place_root(e, place) }, place, rd, fields);
+  } else {
+    rec = el_ex_object::object_fresh(e, vars, rd, fields, ir::TyReference { n: rd, dep: [] });
+  }
   lstage = vars.lit_stage;
   lnotes = vars.lit_notes;
+  ldecl = vars.lit_declined;
   vars.lit_place = outer_place;
   vars.lit_stage = outer_lstage;
   vars.lit_notes = outer_notes;
-  place_literal_route(e, vars, place, rhs, "", notes: if len(lnotes) == 0 { "" } else { ";{lnotes.join(",")}" });
-  if built == null {
-    return ex(ir::NdNull, ir::TyVoid);
+  vars.lit_root = outer_root;
+  vars.lit_declined = outer_decl;
+  if ldecl != "" && has_proj {
+    place_literal_route(e, vars, place, rhs, "decline_place:{ldecl}");
+    el_ex_into::abandon_work_refs(vars, rmark, rmark_p2);
+    vars.lit_place = [];
+    vars.lit_root = -1;
+    vars.lit_stage = [];
+    vars.lit_notes = [];
+    vars.lit_declined = "";
+    rec2 = el_ex_object::object_fresh(e, vars, rd, fields, ir::TyReference { n: rd, dep: [] });
+    vars.lit_place = outer_place;
+    vars.lit_stage = outer_lstage;
+    vars.lit_notes = outer_notes;
+    vars.lit_root = outer_root;
+    vars.lit_declined = outer_decl;
+    if el_types::is_unknown(rec2.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el_ir::cl(e, "OpCopyRecord", [rec2.code, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
   }
-  // (The place's old record, where a field reads it, is snapshot ahead of every field write.)
-  if len(lstage) > 0 {
+  if has_proj {
+    place_literal_route(e, vars, place, rhs, "", notes: if len(lnotes) == 0 { "" } else { ";{lnotes.join(",")}" });
+  }
+  if in_place_dest {
+    if built == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     return ex(ir::NdInsert { items: lstage + built! }, ir::TyVoid);
   }
-  ops = built;
-  viewers = el_ex_copy::store_viewers(vars, root) + [root];
-  for op in ops! {
-    match op {
-      NdCall { args } => {
-        for w in viewers {
-          if len(args) > 0 && el_ir::reads_var(args[-1] ?? ir::NdNull, w) {
-            el::refuse(e, "a record literal written into a field or an element: an initialiser that reads the place");
-            return ex(ir::NdNull, ir::TyVoid);
-          }
-        }
-      },
-      _ => {}
-    }
+  if el_types::is_unknown(rec.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
-  ex(ir::NdInsert { items: ops! }, ir::TyVoid)
+  rcode = rec.code;
+  if len(lstage) > 0 {
+    rcode = match rec.code { NdBlock { block: ob } => { obl = ob[0]; obl.operators = lstage + obl.operators; ir::NdBlock { block: [obl] } }, _ => rec.code };
+  }
+  ex(el_ir::cl(e, "OpCopyRecord", [rcode, place, ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
 }
 
 struct DisplacedClosure {
@@ -3467,7 +3286,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
 
 // An element read (`OpGetVector`), or an embedded field of one (`OpGetField` over it).
 fn element_rooted(e: el::El, n: ir::Node) -> boolean {
-  if calls(e, n, "OpGetVector") {
+  if calls(e, n, "OpGetVector") || calls(e, n, "OpVectorRef") {
     return true;
   }
   match n {

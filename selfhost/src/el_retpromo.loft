@@ -470,11 +470,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // A vector local bound to a branch join, rebound from a call into its own buffer inside a
   // loop or a branch, bound from a fresh call, or rebound by a call reading itself, is REBOUND,
   // not built into: it cannot carry the rename.  (`branch_sunk_vectors`: not carried.)
-  bound_to_vector_join = el_types::base(ctx.ret) is TyVector && (if e.first_pass {
+  bound_to_vector_join = el_types::base(ctx.ret) is TyVector && (vars.sunk_vectors.contains(v) || (if e.first_pass {
     syn_bound_to_branch(e, ctx.body, n) || syn_call_rebound_nested(e, ctx.body, n, false) || syn_bound_from_fresh_call(e, ctx.body, n) || syn_rebound_reading_itself(e, ctx.body, n)
   } else {
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
-  });
+  }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
   views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v);
   literal_backing = starts_with(n, "__vdb_");

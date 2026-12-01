@@ -37,6 +37,7 @@ use el_ex_assign;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
+use el_ex_copy;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -1281,7 +1282,7 @@ pub fn mentions_name(e: el::El, n: integer, name: text) -> boolean {
 // `views_of`: does `code` read a local whose borrows name `v` (a view of it)?
 pub fn reads_view_of(vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
   for w in 0..len(vars.vars) {
-    if w != v && el_types::deps(el_vars::tp(vars, w)).contains(v) && el_ir::reads_var(code, w) {
+    if w != v && el_ex_copy::dep_closure(vars, w).contains(v) && el_ir::reads_var(code, w) {
       return true;
     }
   }
@@ -1293,7 +1294,7 @@ pub fn syntax_reads_view_of(e: el::El, vars: el_vars::Vars, n: integer, v: integ
   match e.p.nodes[n] {
     SName { name, member } => {
       w = if member == "" { el_vars::var(vars, name) } else { -1 };
-      if w >= 0 && w != v && el_types::deps(el_vars::tp(vars, w)).contains(v) {
+      if w >= 0 && w != v && el_ex_copy::dep_closure(vars, w).contains(v) {
         return true;
       }
     },

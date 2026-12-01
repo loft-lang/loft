@@ -502,6 +502,7 @@ pub struct Vars {
   pub match_tail: boolean = false,
   // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of.
   pub rebuilt: vector<integer>,
+  pub sunk_vectors: vector<integer> = [],
   // The element type the context gives the vector literal at node `lit_hint_node` (an
   // operator's right operand takes its left's), or -1.
   pub lit_hint_node: integer = -1,

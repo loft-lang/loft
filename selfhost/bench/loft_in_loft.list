@@ -518,6 +518,7 @@ loft-suite/rules/rewrites/R-InPlaceLiteral/1834-a-user-name-starting-with-an-und
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-keyed-literal-is-written-into-its-slot.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-assigned-to-a-reference-field-repoints-it.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-field-of-plain-items-is-built-in-its-place.loft
+loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-reading-its-places-own-collection-keeps-it.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-local-that-views-another-store-on-one-path-is-not-rebuilt-in-place.loft
 loft-suite/rules/rewrites/R-InRange/a-record-read-at-a-proven-index-answers-the-element-and-the-rest-keep-their-fallback.loft
 loft-suite/rules/rewrites/R-InRange/an-element-at-a-range-counter-is-read-in-range.loft
@@ -707,6 +708,7 @@ loft-suite/rules/types/N-Coal/a-null-can-leave-the-loop-through-a-coalesce.loft
 loft-suite/rules/types/N-Decl/1380c-a-match-arm-answers-in-its-siblings-type.loft
 loft-suite/rules/types/N-Decl/a-comprehension-takes-its-declared-element-type.loft
 loft-suite/rules/types/N-Decl/a-null-test-on-an-inline-nullable-struct-narrows-it.loft
+loft-suite/rules/types/N-Decl/a-vector-literal-argument-takes-its-parameters-nullable-element.loft
 loft-suite/rules/types/N-Default/a-default-of-a-method-chain-is-a-collection-of-its-own.loft
 loft-suite/rules/types/N-Domain/1450e-the-last-element-idiom-is-a-trusted-index.loft
 loft-suite/rules/types/N-Domain/1450f-a-bounds-guard-is-read-in-both-its-spellings.loft
@@ -855,6 +857,7 @@ tests/scripts/164-buffer-is-the-place.loft
 tests/scripts/164-callee-disturb.loft
 tests/scripts/164-element-place.loft
 tests/scripts/164-forward-tuple.loft
+tests/scripts/164-in-place-literal.loft
 tests/scripts/164-plan53-fn-ref-slot-uninit.loft
 tests/scripts/164-view-field.loft
 tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft
@@ -907,6 +910,7 @@ tests/scripts/2499-a-match-with-a-leaving-arm-last-in-an-if-branch-runs.loft
 tests/scripts/25-index-elision-borrower.loft
 tests/scripts/25-nullable-character.loft
 tests/scripts/25-nullable-narrow-field-vector.loft
+tests/scripts/25-nullable-vector-scalar-element.loft
 tests/scripts/25-sorted-enum-variant-range.loft
 tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft
 tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft
@@ -1044,6 +1048,7 @@ tests/scripts/a-local-float-vector-lives-in-an-inline-buffer.loft
 tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft
 tests/scripts/a-loop-buffer-kept-in-the-ir-reads-as-a-fresh-vector.loft
 tests/scripts/a-loop-counts-a-text-length-once.loft
+tests/scripts/a-loop-holds-its-header-across-a-text-write.loft
 tests/scripts/a-loop-record-is-kept-across-its-whole-nest.loft
 tests/scripts/a-loop-record-kept-in-the-ir-reads-as-a-fresh-record.loft
 tests/scripts/a-loop-tests-at-its-bottom.loft
@@ -1054,6 +1059,7 @@ tests/scripts/a-narrowing-cure-compiles-where-it-is-offered.loft
 tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft
 tests/scripts/a-non-null-four-byte-element-reads-every-code-as-a-value.loft
 tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft
+tests/scripts/a-nullable-vector-result-returns-null-from-every-exit.loft
 tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft
 tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft
 tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft

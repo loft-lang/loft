@@ -32,7 +32,6 @@ tests/scripts/a-loop-reads-and-cuts-its-pushed-vector-through-the-header.loft
 tests/scripts/a-loop-that-returns-from-inside-keeps-its-holders.loft
 tests/scripts/a-loop-whose-one-growth-is-its-push-writes-through-the-record.loft
 tests/scripts/a-null-key-orders-first-in-every-keyed-collection.loft
-tests/scripts/a-nullable-vector-result-returns-null-from-every-exit.loft
 tests/scripts/a-rebind-from-a-fresh-result-moves-on-both-backends.loft
 tests/scripts/a-reference-to-a-removed-record-compares-as-null.loft
 tests/scripts/a-run-of-pushes-reserves-its-room-once.loft
