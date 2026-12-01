@@ -1168,11 +1168,18 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               }
               tbn = el_ex_pattern::rename_of(e, tpe);
               if tbn != "" && struct_enum_of(e, et) < 0 {
-                if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) {
+                if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) && !(el_types::base(et) is TyTuple) {
                   el::refuse(e, "a tuple pattern binding of a member of this type: {type_kind(et)}");
                   return null;
                 }
-                tbv = pattern_bind(vars, tbn, et, tnames);
+                clean_et = match el_types::base(et) {
+                  TyTuple { elems: btes } => {
+                    btp = ir::TyTuple { elems: [for btm in btes { el_types::without_deps(btm) }] };
+                    if et is TyOptional { ir::TyOptional { inner: btp } } else { btp }
+                  },
+                  _ => et
+                };
+                tbv = pattern_bind(vars, tbn, clean_et, tnames);
                 tbinds += [el_ir::v_set(tbv, tget)];
                 continue;
               }
@@ -1644,8 +1651,9 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     el_trace::route(e, "parse_vector_match");
   }
   void = ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  elem = match el_types::base(x.tp) { TyIterator { step } => step, _ => ir::TyVoid };
+  elem = match el_types::base(x.tp) { TyIterator { step } => el_types::without_deps(step), _ => ir::TyVoid };
   plain_int = match elem { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
+  plain_stream = plain_int || elem is TyFloat || elem is TyBoolean || elem is TyText;
   at = if node >= 0 { match e.p.nodes[node] { SMatch { at: ma } => ma, _ => -1 } } else { -1 };
   nm = el_types::elem_name(e, elem);
   md = if nm == "" { -1 } else { el::def_nr(e, "main_vector<{nm}>") };
@@ -1654,10 +1662,10 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   sen = el_types::struct_enum_def(elem);
   rec_enum = sen >= 0 && !(elem is TyOptional);
   // `materialise_stream`'s `vector_db(elm_tp, buf)`: the buffer's vector type is named where the
-  // match's body opens — past its `{` — on the second pass, whatever the element (register,
-  // then refuse what is not carried).
+  // match's body opens — past its `{` — on both passes for carried scalar/text streams and on the
+  // second pass for any other (register, then refuse what is not carried).
   md0 = md;
-  if !e.first_pass && nm != "" && md < 0 && at >= 0 {
+  if (!e.first_pass || (plain_stream && !plain_int)) && nm != "" && md < 0 && at >= 0 {
     open_at = at;
     depth = 0;
     while open_at < len(e.p.src) {
@@ -1670,10 +1678,13 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       }
       open_at += 1;
     }
+    if e.first_pass && !rec_enum {
+      el_schema::vector_store_type(e, elem, nm);
+    }
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, open_at), true);
     md = el::def_nr(e, "main_vector<{nm}>");
   }
-  if !(plain_int || rec_enum) || at < 0 || (plain_int && md0 < 0) || len(ops) == 0 {
+  if !(plain_stream || rec_enum) || at < 0 || (plain_int && md0 < 0) || len(ops) == 0 {
     el::refuse(e, "a match over an iterator of this element type: {type_kind(elem)}");
     return void;
   }
@@ -1722,7 +1733,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     pos = el::pos_at(e, at);
     append = el_ir::v_block([
       el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),
-      if rec_enum { el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ir::cl(e, "OpSetInt", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdVar { n: xv }]) },
+      if rec_enum { el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el_ir::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_pattern::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
       el_ir::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
     stop = el_ir::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
@@ -2835,6 +2846,8 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
             } else if sed < 0 && el_ex_pattern::plain_variant_ord(e, cpn, elm) >= 0 {
               nm = cn;
               vnode = cpn;
+            } else if sed < 0 && cpm == "" && !cpb && len(cpf) == 0 && cpnm == el_types::elem_name(e, elm) {
+              nm = cn;
             } else {
             cpsd = el_ex_base::struct_ref(e, el_types::base(elm));
             if sed >= 0 || cpsd < 0 || cpm != "" || cpnm != el::def(e, cpsd).name {

@@ -658,6 +658,8 @@ loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
 loft-suite/rules/tuples/T-Cons/2256-a-text-member-branch-is-copied-per-arm.loft
 loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are-written-in-place.loft
+loft-suite/rules/tuples/T-Record/a-link-to-a-narrow-tuple-member-writes-the-member.loft
+loft-suite/rules/tuples/T-Record/a-link-to-a-text-tuple-member-writes-the-member.loft
 loft-suite/rules/tuples/T-Record/a-text-member-write-copies-its-source.loft
 loft-suite/rules/types/C-Never/2388-a-local-bound-to-a-value-that-never-arrives-ends-the-block.loft
 loft-suite/rules/types/C-Never/2444-a-diverging-arm-does-not-type-the-match.loft
@@ -681,6 +683,7 @@ loft-suite/rules/types/N-Coal/019-a-halting-call-is-a-coalesce-default.loft
 loft-suite/rules/types/N-Coal/a-coalesce-proves-the-union-of-its-subject-and-default.loft
 loft-suite/rules/types/N-Coal/a-null-can-leave-the-loop-through-a-coalesce.loft
 loft-suite/rules/types/N-Decl/1380c-a-match-arm-answers-in-its-siblings-type.loft
+loft-suite/rules/types/N-Decl/a-comprehension-takes-its-declared-element-type.loft
 loft-suite/rules/types/N-Decl/a-null-test-on-an-inline-nullable-struct-narrows-it.loft
 loft-suite/rules/types/N-Default/a-default-of-a-method-chain-is-a-collection-of-its-own.loft
 loft-suite/rules/types/N-Domain/1450e-the-last-element-idiom-is-a-trusted-index.loft
@@ -689,6 +692,7 @@ loft-suite/rules/types/N-Domain/1450g-the-divisor-guard-is-read-in-every-spellin
 loft-suite/rules/types/N-Domain/1450h-the-math-guard-is-read-in-every-spelling.loft
 loft-suite/rules/types/N-Domain/1478-a-text-tuple-member-fits-its-owned-slot.loft
 loft-suite/rules/types/N-Guard/an-and-of-tests-proves-each-where-it-holds.loft
+loft-suite/rules/types/N-Idem/1771-a-nullable-type-argument-collapses-t-optional.loft
 loft-suite/rules/types/N-Intro/2450-a-nullable-return-of-a-type-declared-below-resolves.loft
 loft-suite/rules/types/N-Intro/a-null-single-is-null-on-every-backend.loft
 loft-suite/rules/types/N-Intro/a-nullable-variant-widens-into-its-enums-nullable-slot.loft
@@ -715,6 +719,7 @@ loft-suite/rules/types/N-Shape/an-operator-reads-the-type-under-a-literal-operan
 loft-suite/rules/types/N-Store/1413-a-nullable-argument-into-a-nullable-reference-parameter-is-silent.loft
 loft-suite/rules/types/N-Store/153-n-store-admitting-faces-hold.loft
 loft-suite/rules/types/N-Store/a-null-variant-handle-written-into-a-nullable-slot-clears-it.loft
+loft-suite/rules/types/P-Alt-Diff/an-absent-tuple-capture-of-an-alternative-is-the-all-null-tuple.loft
 loft-suite/rules/types/P-Cap-Ty/a-pattern-capture-takes-the-type-its-pattern-matched.loft
 loft-suite/rules/types/P-Opt-Ty/a-full-width-narrow-capture-keeps-its-top-value.loft
 loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft
@@ -886,6 +891,7 @@ tests/scripts/35f-alternation.loft
 tests/scripts/35h-optional.loft
 tests/scripts/35i-repetition.loft
 tests/scripts/35j-repetition-separator.loft
+tests/scripts/35p-iterator-match.loft
 tests/scripts/37-stress.loft
 tests/scripts/371-p375-forward-ref-positions.loft
 tests/scripts/388-p384-negative-slice-from-end.loft
@@ -980,6 +986,7 @@ tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft
 tests/scripts/a-function-value-answering-a-vector-is-carried-by-every-backend.loft
 tests/scripts/a-function-value-fills-its-callers-record.loft
 tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft
+tests/scripts/a-generic-body-writes-a-narrow-element-as-its-vector-reads-it.loft
 tests/scripts/a-grid-index-inside-its-rows-and-stride-is-read-plainly.loft
 tests/scripts/a-guarded-row-fill-writes-what-its-guard-admits.loft
 tests/scripts/a-hash-of-plain-entries-copies-whole.loft
@@ -1015,6 +1022,7 @@ tests/scripts/a-narrow-element-of-a-held-vector-is-read-through-its-base.loft
 tests/scripts/a-narrow-element-write-leaves-record-hoists-in-place.loft
 tests/scripts/a-narrowing-cure-compiles-where-it-is-offered.loft
 tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft
+tests/scripts/a-non-null-four-byte-element-reads-every-code-as-a-value.loft
 tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft
 tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft
 tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft

@@ -2408,6 +2408,11 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el_vars::drop_use(vars, v);
     return el_ex_pattern::vector_append(e, vars, v, rhs);
   }
+  if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension {
+    el_vars::drop_use(vars, v);
+    cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
+    return el_ex_loop::comprehension_into(e, vars, v, rhs, declared: cinner, append: true);
+  }
   // (A link to a keyed collection appends through the link as the collection would.)
   linked_keyed = match vt { TyRefVar { inner: lki } => keyed_kind(lki) && !(lki is TyOptional), _ => false };
   // (A NULLABLE keyed local takes the guarded mint first, `OpVectorIsNull`, as its bind does.)
@@ -3123,6 +3128,21 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         }
       },
       _ => {}
+    }
+  }
+  // `@FR-T-Ref-Rep`: a declared tuple local the first pass saw handed to a `&(…)` record
+  // parameter is built as that `__tuple<…>` record on the second, just like an inferred one.
+  if !e.first_pass && c != null && e.p.nodes[rhs!] is STupleLit && (declared! is TyTuple) && len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
+    rel = match declared! { TyTuple { elems: want0 } => want0, _ => [] };
+    rtd = el_types::tuple_def_of(e, rel);
+    if rtd >= 0 {
+      rw = el_vars::work_ref(vars, ir::TyReference { n: rtd, dep: [] });
+      rbuilt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(c!), rw, rtd);
+      if rbuilt != null {
+        el_vars::set_var_type(vars, v, ir::TyReference { n: rtd, dep: [rw] });
+        el_vars::drop_use(vars, v);
+        return ex(el_ir::v_set(v, rbuilt!), ir::TyVoid);
+      }
     }
   }
   // `@FR-T-Absent`: an in-flight `(τ₁, τ₂)?` into a declared tuple slot lands member by member.

@@ -1517,7 +1517,10 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     ht = have[i]!;
     wb2 = el_types::base(w);
     heap_member = !(is_scalar(wb2) || wb2 is TyText);
-    c = if heap_member && ht is TyNull { el_ir::cl(e, "OpNullRefSentinel", []) } else if heap_member { src } else if ht is TyNull { el_convert::null_of(e, el_types::without_deps(el_types::base(w))) } else { stored(e, vars, ex(src, ht), w) };
+    c = if heap_member && ht is TyNull { el_ir::cl(e, "OpNullRefSentinel", []) } else if heap_member { src } else if ht is TyNull {
+      nv0 = el_convert::null_of(e, el_types::without_deps(el_types::base(w)));
+      if nv0 != null && !e.first_pass && w is TyOptional { el_convert::guard_range(e, nv0!, w, ir::TyNull, true) } else { nv0 }
+    } else { stored(e, vars, ex(src, ht), w) };
     if c == null {
       return null;
     }

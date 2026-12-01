@@ -257,7 +257,7 @@ pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node)
       _ => false
     };
     if borrows {
-      el_vars::set_skip_free(vars, cw, "unbox_tuple_from_dbref");
+      el_vars::set_skip_free(vars, cw, "unbox_tuple_from_dbref_p2");
     }
   }
   cw
@@ -294,7 +294,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if e.first_pass {
     return null;
   }
-  el_vars::set_skip_free(vars, tmp, "unbox_tuple_from_dbref");
+  el_vars::set_skip_free(vars, tmp, "unbox_tuple_from_dbref_p2");
   dense = match el_ir::unspan(x.code) { NdCall { def_nr: dd, args: da } => if el::def(e, dd).name == "OpGetVectorNullable" { el_ir::cl(e, "OpGetVector", da) } else { el_ir::unspan(x.code) }, _ => x.code };
   items: vector<ir::Node> = [];
   local_tp_members: vector<ir::TypeT> = match el_types::base(x.tp) { TyTuple { elems: lme } => lme, _ => [] };
