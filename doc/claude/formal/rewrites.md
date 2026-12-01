@@ -1301,6 +1301,35 @@ falsified with the kill struck: a wrong sum on `--native-c`, and the verify buil
 guarded index").  Not yet: the else side, an early exit (`if e >= len(v) { return }`), a field
 vector, a hidden return buffer (a caller may hand a call its own destination).
 
+### A vector walk no move can reach does not register
+
+```
+  (R-WalkPlain)  a walk over a vector (iteration.md I-Position) registers in the table of
+                 active walks only where something it cannot see may move that vector's
+                 elements while it runs: a call through a function value, a `yield`, an
+                 operator not known to leave existing elements where they are, or a call
+                 of a function that could reach a vector (a parameter that is not a
+                 scalar, a text, a plain enum, or a tuple or nullable of those — loft has
+                 no mutable globals) whose own body may move one or cannot be read.  A
+                 walk whose body and filter hold none of these keeps its plain step and
+                 position, unregistered.  Known to leave the elements: a read, a
+                 computation, an append (the walk gives it in its turn), a field write or
+                 a record copied into its place (contents, not positions), a new record or
+                 store, a capacity reservation, a walk's own operators, and the walk's own
+                 `x#remove`, which steps that walk back itself.  What the walk gives is
+                 the same either way: registration only lets a move it cannot see correct
+                 its position.
+```
+
+**In words.**  The table of active walks costs a registered loop its fused end test and a
+stack link, so a walk registers only where a move it cannot see is possible.  The test is
+one walk over the body (`Parser::vector_move`, `src/parser/collections.rs`), reading each
+callee's body once; anything it does not know counts as a move, so a gap costs a
+registration, never a wrong answer.  Switch `LOFT_NO_WALK_PLAIN` registers every walk: the
+control, which must answer alike.  Refusals are counted with their reason
+(`make decline-census ARGS="--functions <prog>"`).  Guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
+
 ### A record local declared in a loop keeps its store
 
 ```

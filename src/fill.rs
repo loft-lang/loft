@@ -239,6 +239,10 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     ne_bool::<false>,
     iterate::<false>,
     step::<false>,
+    walk_begin::<false>,
+    walk_link::<false>,
+    walk_step::<false>,
+    walk_end::<false>,
     append_copy::<false>,
     place_record::<false>,
     move_record::<false>,
@@ -617,6 +621,10 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     ne_bool::<true>,
     iterate::<true>,
     step::<true>,
+    walk_begin::<true>,
+    walk_link::<true>,
+    walk_step::<true>,
+    walk_end::<true>,
     append_copy::<true>,
     place_record::<true>,
     move_record::<true>,
@@ -995,6 +1003,10 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     ne_bool_r,
     iterate_r,
     step_r,
+    walk_begin_r,
+    walk_link_r,
+    walk_step_r,
+    walk_end_r,
     append_copy_r,
     place_record_r,
     move_record_r,
@@ -5626,6 +5638,64 @@ fn step<const F: bool>(s: &mut State) {
 fn step_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     step::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_begin<const F: bool>(s: &mut State) {
+    let operands = s.operands(3);
+    let v_rev = operands.get::<u8>(0);
+    let v_site = operands.get::<u16>(1);
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = s.walk_begin(&v_vec, v_rev, v_site);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_begin_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_begin::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_link<const F: bool>(s: &mut State) {
+    let operands = s.operands(3);
+    let v_rev = operands.get::<u8>(0);
+    let v_site = operands.get::<u16>(1);
+    let v_token = s.get_stack_m::<F, DbRef>();
+    let v_at = s.get_stack_m::<F, DbRef>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    s.walk_link(&v_vec, &v_at, &v_token, v_rev, v_site);
+}
+
+fn walk_link_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_link::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_step<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let new_value = crate::walks::step(v_walk);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_step_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_step::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_end<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    crate::walks::end(v_walk);
+}
+
+fn walk_end_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_end::<true>(s);
     s.regs_out()
 }
 
