@@ -1303,6 +1303,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // (A keyed field binds as the collection the field holds, read in place — a view
                 // the binding never frees, its type borrowing nothing.)
                 ft = el_types::without_deps(ft);
+              } else if el_types::base(ft) is TyTuple {
+                ft = el_types::without_deps(ft);
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) {
                 el::refuse(e, "a variant field binding of this type: {type_kind(ft)}");
                 return null;
@@ -1410,8 +1412,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
       pt = ir::TyOptional { inner: pt };
       el_vars::set_type(vars, pv, pt);
     }
-    // (`Parser::null` of a `vector<T>?` is the bare null; a record's the reference sentinel.)
-    pnull = if match pt { TyOptional { inner: pvi } => pvi is TyVector, _ => false } { ir::NdNull } else { el_convert::null_of(e, match pt { TyOptional { inner: pti } => match pti { TyReference { n: _ } => pti, TyVector { inner: _ } => pti, TyText { dep: _ } => ir::TyText { dep: [] }, _ => el_types::without_deps(pti) }, _ => pt }) };
+    pnull = absent_capture(e, pt);
     if pnull == null {
       el::refuse(e, "a capture only some of the listed patterns bind, of this type: {type_kind(pt)}");
       return null;
@@ -2355,7 +2356,7 @@ pub fn push_op(t: ir::TypeT) -> text {
     TyCharacter => "OpPushCharacter",
     TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpPushEnum" },
     // A nullable plain integer element is pushed as the integer it is stored as.
-    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TyBoolean => "OpPushBoolean", _ => "" },
+    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::uint4(spec) { "" } else if el_types::int4(spec) { "OpPushInt4" } else { "OpPushInt" }, TyFloat => "OpPushFloat", TyBoolean => "OpPushBoolean", _ => "" },
     _ => ""
   }
 }

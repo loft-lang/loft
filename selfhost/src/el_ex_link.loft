@@ -318,7 +318,17 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
     // stack slot linked where it lies, `OpCreateStack(t.i)`; through a `&(…)` link only a wide
     // scalar is.)
     by_val_tuple = match place { NdTupleGet { var: btv } => el_types::base(el_vars::tp(vars, btv)) is TyTuple, _ => false };
-    if same && (!narrow || by_val_tuple) && el_convert::plain_scalar(el_types::base(inner)) && place is NdTupleGet {
+    tuple_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(at));
+    if tuple_same && (!narrow || by_val_tuple) && (el_convert::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
+      match place {
+        NdTupleGet { var: btv0, idx: bti0 } => {
+          if e.first_pass && vars.vars[btv0].argument && match el_types::base(el_vars::tp(vars, btv0)) { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
+            btv0 = el_vars::promote_tuple_param(vars, btv0);
+          }
+          return el_ir::cl(e, "OpCreateStack", [ir::NdTupleGet { var: btv0, idx: bti0 }]);
+        },
+        _ => {}
+      }
       return el_ir::cl(e, "OpCreateStack", [place]);
     }
     if same && !narrow && el_convert::plain_scalar(el_types::base(inner)) && !(place is NdTupleGet) {

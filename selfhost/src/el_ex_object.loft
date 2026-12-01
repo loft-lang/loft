@@ -2132,7 +2132,7 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       vars.bare_literal = node;
     }
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if el_ex_call::interpolation_target(e, hpt) >= 0 || (e.p.nodes[node] is SMatch && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    if el_ex_call::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
@@ -2817,9 +2817,10 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
 }
 
 pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT) -> ir::Node? {
-  it = el_types::without_deps(el_types::base(inner));
+  it = el_types::without_deps(inner);
+  ib = el_types::base(it);
   root = place_root(e, el_ir::unspan(vec));
-  if it is TyVector || it is TyTuple || (root >= 0 && el_ir::reads_var(elem.code, root)) {
+  if ib is TyVector || ib is TyTuple || (root >= 0 && el_ir::reads_var(elem.code, root)) {
     return null;
   }
   // (An insert through a group member links the record into the group: not carried.)
@@ -2829,16 +2830,16 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
   }
   val = stored(e, vars, elem, inner);
   stride = elem_stride(e, inner);
-  db = el_schema::content_type(e, it);
-  ed = type_def_nr(e, it);
+  db = el_schema::content_type(e, ib);
+  ed = type_def_nr(e, ib);
   if val == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
   tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: if root >= 0 { [root] } else { [] } });
   el_vars::set_defined(vars, tmp);
   at = ir::NdVar { n: tmp };
-  set = if struct_ref(e, it) >= 0 {
-    k = ir::NdInt { n: el::def(e, struct_ref(e, it)).known_type };
+  set = if struct_ref(e, ib) >= 0 {
+    k = ir::NdInt { n: el::def(e, struct_ref(e, ib)).known_type };
     el_ir::cl(e, "OpCopyRecord", [val!, el_ir::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k])
   } else {
     el_ex_call::primitive_setter(e, it, at, val!)

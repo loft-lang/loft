@@ -111,7 +111,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   record = match bound { TyReference { n } => el::def(e, n).def_type == el::DT_STRUCT && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`): its value is the scalar's
   // own slot with a sentinel (@FR-L-Null).
-  nullable_scalar = match bound { TyOptional { inner } => el_ex_object::scalar_type(inner) && !(match inner { TyEnum { n: _, is_ref: nr } => nr, _ => false }), _ => false };
+  nullable_scalar = match bound { TyOptional { inner } => (el_ex_object::scalar_type(inner) || inner is TyText) && !(match inner { TyEnum { n: _, is_ref: nr } => nr, _ => false }), _ => false };
   // A plain enum is a byte, a scalar like any other; a struct enum is the record its variants
   // share, bound as a record is.
   plain_enum = match bound { TyEnum { n: _, is_ref } => !is_ref, _ => false };
@@ -123,7 +123,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
   // content, `OpEqContent`).
   keyed = match bound { TyHash { n: _ } => true, _ => false };
-  if !(el_ex_object::scalar_type(bound) || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed) || (bound is TyOptional && !nullable_scalar) || el_dispatch::identity(e, bound) == "" {
+  if !(el_ex_object::scalar_type(bound) || nullable_scalar || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed) || (bound is TyOptional && !nullable_scalar) || el_dispatch::identity(e, bound) == "" {
     // A reference says which definition kind it names: a struct-enum variant, a tuple's or a
     // nullable's synthetic record, a type variable not yet bound.
     kind = match bound { TyReference { n } => "TyReference of a {def_kind(el::def(e, n))}", _ => type_kind(bound) };
@@ -375,22 +375,19 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // a later pass would rewrite.
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true) -> boolean {
   tmpl = el::def(e, g);
-  textual = bound is TyText;
+  textual = el_types::base(bound) is TyText;
   record = bound is TyReference;
+  has_fn_var = false;
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
-    // instance (`instance_vector_wrapper`): not carried.
+    // instance (`instance_vector_wrapper`).
     wrapper = match el_types::base(t) { TyReference { n } => el::def(e, n).name.starts_with("main_vector<") && type_mentions(el::def(e, n).attributes[0]!.typedef[0] ?? ir::TyVoid, h), _ => false };
     // A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
     // is not carried.
-    // `retarget_parametric_type_rows` asks `get_type` of each variable over the type variable —
-    // a function type's answer is the `int<0,false>` row, made here if it is new.
-    if t is TyFunction && type_mentions(t, h) && !e.first_pass {
-      el_schema::int_store(e, 0, false);
+    if t is TyFunction && type_mentions(t, h) {
+      has_fn_var = true;
     }
-    // (A wrapper is re-derived below, `instance_vector_wrapper`, where the bound element is
-    // one a vector write is rewritten for.)
     if !bare_over(t, h) || (t is TyFunction && !v.argument) || (wrapper && !writes_carried(e, bound)) {
       why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else if t is TyFunction { "a function-typed local" } else { "{type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
@@ -413,9 +410,17 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     TyHash { n: _ } => el_schema::keyed_type(e, el_types::without_deps(el_types::base(bound))),
     _ => el_ex_vector::append_row(e, el_types::base(bound))
   };
-  // (An instance at a narrow integer width has that width's `vector<…>` row made with it, as a
-  // parameter of that type has, `int4_rows`.)
-  int4_rows(e, el_types::base(bound));
+  // (An instance over a `vector<T>` signature parameter at a narrow integer width has that
+  // width's `vector<…>` row made with it, as a concrete parameter of that type has, `int4_rows`.)
+  sig_vec = type_mentions(tmpl.returned[0] ?? ir::TyVoid, h) && el_types::base(tmpl.returned[0] ?? ir::TyVoid) is TyVector;
+  for sa0 in tmpl.attributes {
+    if el_types::base(sa0.typedef[0] ?? ir::TyVoid) is TyVector && type_mentions(sa0.typedef[0] ?? ir::TyVoid, h) {
+      sig_vec = true;
+    }
+  }
+  if sig_vec {
+    int4_rows(e, el_types::without_deps(bound));
+  }
   // (A tuple's record is laid out where the pass ends, as Rust's is — `db_type` only reads its
   // number — so its row is not known here; its `==` is member by member and reads none.)
   rows_known = stale_row != el::NO_TYPE && ((fresh_row >= 0 && fresh_row != el::NO_TYPE) || el_types::base(bound) is TyTuple);
@@ -436,21 +441,32 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     t = el_ex_object::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
     wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
-      welem = match el_types::base(substitute(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid };
-      wr = vector_rows(e, el_types::without_deps(welem), 0, true);
-      if wr == null {
+      welem = el_types::without_deps(match el_types::base(substitute(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
+      wnm = el_types::elem_name(e, welem);
+      wpos = if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, g).position } };
+      if wnm != "" && el_schema::wants_vector_def(e, wnm) {
+        el_schema::make_vector_def(e, welem, wnm, wpos, true, narrow_early: false);
+      }
+      wmd = if wnm == "" { -1 } else { el::def_nr(e, "main_vector<{wnm}>") };
+      if wmd >= 0 && el::def(e, wmd).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, wmd);
+      }
+      if wmd < 0 || el::def(e, wmd).known_type == el_schema::NO_TYPE {
         mint_nested_of_refused(e, g, h, bound, closing);
         el::refuse(e, "a generic local over the type variable in another shape or of a function type");
         return false;
       }
-      t = el_types::with_deps(ir::TyReference { n: wr!.main_def, dep: [] }, el_types::deps(v.type_def[0] ?? ir::TyVoid));
+      t = el_types::with_deps(ir::TyReference { n: wmd, dep: [] }, el_types::deps(v.type_def[0] ?? ir::TyVoid));
       if el::def(e, wd).known_type != el::NO_TYPE {
-        wrap_rows += [el::def(e, wd).known_type, wr!.main_known];
+        wrap_rows += [el::def(e, wd).known_type, el::def(e, wmd).known_type];
       }
     }
     c = v;
     c.type_def = [t];
     f.variables += [c];
+  }
+  if has_fn_var && closing && !e.first_pass {
+    el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr }];
@@ -1128,7 +1144,7 @@ pub fn resolve_order_stubs(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
 // null the scalar's sentinel), a text, a plain enum, a record or a vector.
 pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
-  if bound is TyOptional && !el_convert::plain_scalar(b) {
+  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) {
     return false;
   }
   plain_enum = match b { TyEnum { n: _, is_ref } => !is_ref, _ => false };
@@ -1147,8 +1163,9 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       a2: vector<ir::Node> = [for a in args { rewrite_vector_writes(e, vars, a, stale, bound) }];
       // `rewrite_indexed_element_write`: `v[i] = x` over the variable — a copy into the element
       // at the variable's row — is the bound primitive's write into that element.
-      concrete = el_types::without_deps(el_types::base(bound));
-      primitive = !(concrete is TyReference) && !(concrete is TyVector) && !(concrete is TyTuple);
+      concrete = el_types::without_deps(bound);
+      cb0 = el_types::base(concrete);
+      primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple);
       if primitive && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
         dst = el_ir::unspan(a2[1]!);
@@ -1170,7 +1187,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       bl = block[0]!;
       // `parse_reverse` at the bound element: the vector reversed at its element's store size.
       if bl.name == "tvreverse" && len(bl.operators) == 1 {
-        rc = el_schema::content_type(e, el_types::without_deps(el_types::base(bound)));
+        rc = el_schema::content_type(e, el_types::without_deps(bound));
         if rc >= 0 && rc < len(e.b.types) {
           return el_ir::cl(e, "OpReverseVector", [rewrite_vector_writes(e, vars, bl.operators[0]!, stale, bound), ir::NdInt { n: e.b.types[rc]!.size }]);
         }
@@ -1178,7 +1195,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       // `parse_insert` at the bound element.
       if bl.name == "tvinsert" && len(bl.operators) == 3 {
         io: vector<ir::Node> = [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }];
-        iw = el_ex_object::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(el_types::base(bound)));
+        iw = el_ex_object::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(bound));
         if iw != null {
           return iw!;
         }
@@ -1204,9 +1221,9 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
 pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
-  match t {
+  match el_types::base(t) {
     TyInteger { spec } => {
-      if el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
+      if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
         return el_ex_pattern::elem_write(e, t, at, src);
       }
       // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
@@ -1231,7 +1248,8 @@ pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) ->
 
 fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: integer, bound: ir::TypeT) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
-  concrete = el_types::without_deps(el_types::base(bound));
+  concrete = el_types::without_deps(bound);
+  cb = el_types::base(concrete);
   skip = 0;
   for op in ops {
     if skip > 0 {
@@ -1285,9 +1303,9 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     w = ir::NdVar { n: outv };
     at = ir::NdVar { n: elm };
-    el_vars::set_var_type(vars, elm, match concrete {
+    el_vars::set_var_type(vars, elm, match cb {
       TyVector { inner: ci } => ir::TyVector { inner: ci, dep: [outv] },
-      _ => ir::TyReference { n: type_def_nr(e, concrete), dep: [outv] }
+      _ => ir::TyReference { n: type_def_nr(e, cb), dep: [outv] }
     });
     // (It REPLACES the template's own reservation of `out` directly in front, sized for the
     // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
@@ -1296,11 +1314,11 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     out += [el_ir::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
     out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
-    if concrete is TyVector {
+    if cb is TyVector {
       out += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el_ir::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
-    } else if concrete is TyReference {
-      out += [el_ir::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, type_def_nr(e, concrete)).known_type }])];
+    } else if cb is TyReference {
+      out += [el_ir::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, type_def_nr(e, cb)).known_type }])];
     } else {
       out += [primitive_setter(e, concrete, at, src)];
     }
