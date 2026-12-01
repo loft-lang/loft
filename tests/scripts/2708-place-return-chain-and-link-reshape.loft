@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @catches: LOFT_NO_CALLEE_DISTURB — the switch hides the callee's growth of an inner element's vector, so the view into that element is not materialised and reads what the growth moved: the `[1000] 2000` this program checks.
 //
 // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-B-RefType-Return`, `@FR-B-View`:
 // `compose_param_at` and `grown_containers` preserve the root container's field offset once an
