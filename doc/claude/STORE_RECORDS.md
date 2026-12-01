@@ -247,12 +247,6 @@ A bind that joins at run time, first or a reassignment, copies what lies in its 
 store and adopts the rest, so a store the value names while another variable holds it (a branch arm's call that
 answered into the frame's buffer) has both as holders, and a free through each is a second
 free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).
-A value whose tail projects a variable `w`, or is `w` itself (a branch arm answering its
-`?? return` chain's `_ncr_N`), where `w` is null before the value and set on no other tail's
-path, makes the bound variable a VIEW of `w`: it names `w`'s store or none `w` may name, so an
-identity test of the two (`if OpDistinctStore(r, _ncr_1)` guarding `r`'s free) decides which
-path it is on (`LOFT_RECORDS_NO_VIEW_PAIRS=1` keeps no views; `LOFT_RECORDS_NO_VAR_TAIL_VIEW=1`
-reads only a projection's root).
 A native is read by its declaration: `-> T[p]` answers a view of parameter `p`, and a public
 native none of whose parameters holds a store answers a store of its own; any other native's
 answer is not followed (`LOFT_RECORDS_NO_NATIVE_ANSWERS=1` follows none).
@@ -270,10 +264,8 @@ the capture slots the record type's live `_OpDropAll` frees (none for a retired 
 emitter's stand-down guard (`if OpDistinctStore(OpFnRefClosure(f), …)`) or while another name may hold the
 record (a `___clos_N` the frame releases, or a copy `k = h`), where that release, or the detach, decides it.
 A local `&fn` link (`pd: &fn() = &g`) is followed like a link to a record (`LOFT_RECORDS_NO_FN_LINK_INSTALL=1`).
-An identity test of a capture slot against a variable that names one store
-(`if OpDistinctStore(OpGetDbRef(___clos_1, 0), __vdb_1)`, a loop rebuild's guarded free of the old
-capture) narrows the slot on each arm, as it narrows a variable (`LOFT_RECORDS_NO_SLOT_NARROW=1`).  The shared detach also nulls a copy (`k = h`)
-wherever both names must-hold every store they name.
+The shared detach also nulls a copy (`k = h`) wherever both names must-hold every store they
+name.
 A store keeps `ended` (the names pointing into it on EVERY path where it is freed) and its MAY twin
 `stale` (on SOME such path); a re-free through a name that only MAY name the store needs the name in
 `stale` — a name rebound or reset on the paths that freed it is no second free.  An alias made
@@ -671,11 +663,7 @@ occur together, each marked where the two are known to be one store (two equal k
 generation may be two stores).  A slot is also paired with the local written into it
 (`OpSetDbRef(r, off, __own_w)`), so the owner witness stays tied to the record: on the path
 that ran no pass no record exists and the witness names `w`'s store, on every other the record
-does and the witness is null.  A fn-ref's closure (`OpFnRefClosure(f)`) is the place of the
-fn-ref's own local, which names its closure record (`LOFT_RECORDS_NO_CLOSURE_PLACE=1` gives it
-no place).  A local compared with `y` and written as a copy of `u` (`x = u`) also pairs `u`
-with `y`, so the copy carries what `u` names beside `y` (`copy_pairs`;
-`LOFT_RECORDS_NO_COPY_PAIRS=1`).  Each combination carries the record its slot is read from,
+does and the witness is null.  Each combination carries the record its slot is read from,
 so a write lands per combination even where the local may name several records:
 
 | Event | The relation |
@@ -688,14 +676,9 @@ so a write lands per combination even where the local may name several records:
 | `demote` | the keys are renamed; two places that both named the current store name ONE older store |
 | the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run |
 | a cascade that ends a store the slot holds on SOME combinations | a MAY end: the store stays live where another name holds it, and the pair's local is no stale name of it unless a combination has both naming it |
-| any test that narrows the record local (`OpStoreLive(r)`, a null test) | each local paired with one of its slots is narrowed to the combinations the record still admits; one left naming ONE store holds it wherever it is live (`pairs_settle`) |
-| any test that narrows one local of a pair of two locals | the other is narrowed to the combinations left (`LOFT_RECORDS_NO_VAR_SETTLE=1` narrows only the tested one) |
 
 A join of a nulled slot with a held one keeps only the held stores (`join_slots`); the relation,
 written where the null was, keeps a slot's null while its record is one the local names.  A
-record no name reaches on one side of a join (no local, no other record's slot, no fn field)
-has no cascade or read left on that path, so its slot map there does not widen the other
-side's (`LOFT_RECORDS_NO_UNREACHED_SLOTS=1` joins them).  A
 missing entry reads as the product of the two places' values, so the relation only ever
 removes combinations a path cannot have.  `LOFT_RECORDS_NO_PAIRS=1` keeps none (the bisect
 switch); `LOFT_STORE_TRACE` prints each kept pair as `pairs: (slot,w)[#2:#0=#0 #2:#1',#1]`
@@ -715,8 +698,7 @@ Around the relation, the holder sets follow a record that outlives a pass which 
 - A cascade drops the alternatives naming its record, whose paths it ends; one left becomes
   the must-holders, none left a certain end (`LOFT_RECORDS_NO_CASCADE_ALTS=1`).
 - A free that resets a record local to null drops `live_some` naming it, as a bind does
-  (`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`); `LOFT_RECORDS_NO_PAIR_SETTLE=1` turns the
-  settle off.
+  (`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`).
 
 Guard for these: the suite cell
 `rules/closures/L-CapKeep/2719-a-bound-closure-rebuilt-after-a-rebind-on-one-arm-gives-the-store-back.loft`
@@ -845,7 +827,11 @@ up, none forgot a local), saw a free or read of that local with every graph know
 target (a store or null, never unknown or maybe freed), and found nothing at that line
 (`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
-reads clean only with the veto.
+reads clean only with the veto.  The records keep path precision only where it does more than the veto: a narrowing that
+keeps a false LEAK away (the graphs judge no leak, so nothing vetoes one), or one the graphs
+read back (the pair relation, whose lift resets the graphs take).  A narrowing that only kept
+a false use after end, re-free, double end or wrong end away is the graphs' to settle
+(@PLN237 H3 measures each).
 [@PLN237](plans/237-record-keyed-holders/README.md) H1–H5 say what each layer judges;
 `probes/shapes_compare.py` compares the two.
 

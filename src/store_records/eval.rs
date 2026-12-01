@@ -129,42 +129,6 @@ impl Run<'_> {
                 {
                     Self::give_back_field_captures(&mut st, *x);
                 }
-                // The bases `x` will be a view pair of: a tail of the value projecting `w`, or
-                // `w` itself (a branch arm answering its `?? return` chain's `_ncr_N`, loft#2550),
-                // where `w` is null before the value runs and no other tail's path sets it — so
-                // where the value is not that tail, `w` is still null.
-                // `LOFT_RECORDS_NO_VAR_TAIL_VIEW=1` reads only a projection's root.
-                let var_tails =
-                    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VAR_TAIL_VIEW").is_some());
-                let view_bases: Vec<u16> = if views_enabled() {
-                    let mut tails = Vec::new();
-                    value_tails(self.data, val, &mut tails);
-                    let mut out = Vec::new();
-                    for (i, (_, t)) in tails.iter().enumerate() {
-                        let root = match t.unspan() {
-                            Value::Call(op, pargs)
-                                if crate::use_analysis::is_projection_op(self.data, *op) =>
-                            {
-                                pargs.first().map(|a| Self::projection_root(self.data, a))
-                            }
-                            Value::Var(_) if var_tails => Some(*t),
-                            _ => None,
-                        };
-                        if let Some(Value::Var(w)) = root.map(Value::unspan)
-                            && w != x
-                            && Self::pts(&st, *w).iter().all(|p| *p == Pt::Null)
-                            && !tails
-                                .iter()
-                                .enumerate()
-                                .any(|(j, (arm, _))| j != i && sets_var(arm, *w))
-                        {
-                            out.push(*w);
-                        }
-                    }
-                    out
-                } else {
-                    Vec::new()
-                };
                 let copied = self.copied_from(val);
                 // `x = f(…, x)` answering `x`'s own store (a value operator writing its result
                 // into the buffer `x` hands it): `x` still names, and must-holds, what it did.
@@ -217,13 +181,6 @@ impl Run<'_> {
                     st.copies.insert((q.min(*x), q.max(*x)));
                 }
                 let copied = copied.or(twin);
-                if views_enabled() {
-                    for w in view_bases {
-                        if w != *x {
-                            st.views.insert((*x, w));
-                        }
-                    }
-                }
                 if let Some(src) = copied
                     && src != *x
                 {
@@ -274,8 +231,6 @@ impl Run<'_> {
                         }
                     }
                 }
-                let then_st = then_st.map(|s| self.pairs_settle(s));
-                let else_st = else_st.map(|s| self.pairs_settle(s));
                 let guard = self.distinct_guard(cond);
                 if let Some(g) = guard {
                     self.distinct_guards.push(g);
@@ -336,7 +291,7 @@ impl Run<'_> {
                 self.shapes_pre_free(&st, *d, args);
                 let (mut s, val) = self.call(v, *d, args, st)?;
                 self.shapes_call(&mut s, v, *d, args);
-                // A release after a block's value leaves the value as it was (`value_tails`).
+                // A release after a block's value leaves the value as it was (its last statement that is not a free).
                 if !self.is_void_release(v) {
                     self.shapes_answer(&mut s, v, *d, args);
                 }
@@ -1638,12 +1593,6 @@ impl Run<'_> {
                 })
                 .collect();
             let _ = write!(o, " {}={{{}}}", self.var_name(*v), pts.join(","));
-        }
-        if !st.views.is_empty() {
-            o.push_str("\n    views:");
-            for (x, w) in &st.views {
-                let _ = write!(o, " {}~{}", self.var_name(*x), self.var_name(*w));
-            }
         }
         o.push_str("\n    stores:");
         for (k, i) in &st.stores {
