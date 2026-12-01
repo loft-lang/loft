@@ -63,12 +63,38 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
 binding `x` to each element, and stops exactly when the cursor reaches the length. The cursor is
 re-read each round, so it observes the length **as it is at that step** (loft does not snapshot
 the length of a collection it walks; a body cannot append to that collection — the parser refuses
-it — but it can remove the current element with `#remove`).  A `hash`, `spatial` or `trie` is
-walked through an ordered snapshot of its records (`Col-Order`), and the same holds there: a
-record removed by key before the walk reaches it is not visited.  The SOURCE is not re-read: see
-*The source is evaluated ONCE* below. The loop is a pure desugaring to
+it — but it can remove the current element with `#remove`).  A `sorted` or an `index` is walked
+by KEY, so a write between two steps is defined whoever makes it (I-Resume).  A `hash`, `spatial`
+or `trie` is walked through an ordered snapshot of its records (`Col-Order`): a record removed by
+key before the walk reaches it is not visited, and one added is not seen.  The SOURCE is not
+re-read: see *The source is evaluated ONCE* below. The loop is a pure desugaring to
 [operational.md](operational.md)'s `loop`/`break`/`if`, so its control flow is already pinned;
 `I-For` only fixes the ORDER and the stop condition.
+
+### A walk over a sorted or an index resumes by key
+
+```
+  (I-Resume)   for x in c { body }      over a `sorted` or an `index` — a key range `c[a..b]`, a
+                                        partial-key match `c[k]` and `rev` of each included: once
+                                        the walk gave key k, its next step gives the least key
+                                        ABOVE k (below k, walking `rev`) that c holds AT THAT STEP,
+                                        and the walk ends past c's last key or past its range's
+                                        end bound, compared by key (a bound shorter than the key
+                                        compares its prefix).  So a write between two steps — in
+                                        the body, through a call, by another holder of a cursor
+                                        over c — is defined: a key inserted past the walk's place
+                                        is given in its turn, one inserted behind it is not, a
+                                        removed one is not, and no key is given twice.
+```
+
+**In words.** The walk's place is the KEY it gave last, not a position: removing that record,
+removing or inserting before it, or growing the collection by many keys moves nothing the walk
+gives.  It keeps the key beside its state and steps from where it stands while that place still
+holds the key — one compare — and seeks the key otherwise.  A body that cannot write a keyed
+collection (no call, no function value, no `yield`, only operators that read, compute, format
+or write a scalar or text field) walks by position, which gives the same items there.  A
+`hash`, a `spatial` and a `trie` have no order to resume in and walk their snapshot (I-For).
+Guards: `loft-suite/rules/iteration/I-Resume/`.
 
 ### `while` tests before every round
 
