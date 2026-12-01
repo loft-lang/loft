@@ -845,6 +845,7 @@ fn join_state(a: &State, b: &State) -> State {
 struct ShapeOut {
     lines: Vec<String>,
     top: bool,
+    top_at: Option<(u32, bool)>,
     max: usize,
     shadowed: usize,
 }
@@ -1893,6 +1894,7 @@ fn analyse_all(
                             })
                             .collect(),
                         top: run.shape.top,
+                        top_at: run.shape.top_at,
                         max: run.shape.max,
                         shadowed: run.shape.shadowed,
                     };
@@ -2008,6 +2010,16 @@ pub fn observe(data: &Data) {
             shadowed += shape.shadowed;
             if shape.top || *imprecise {
                 shape_top += usize::from(shape.top);
+                if let Some((line, shadow)) = shape.top_at {
+                    eprintln!(
+                        "SHAPE {name}: gave up at line {line}{}: more graphs than the cap",
+                        if shadow {
+                            " (in an arm the records rule out)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
             } else {
                 for l in &shape.lines {
                     eprintln!("SHAPE {name}: {l}");

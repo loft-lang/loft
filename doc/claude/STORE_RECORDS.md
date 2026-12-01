@@ -773,7 +773,10 @@ slot names one node or null, and a node is freed or not, so facts about several 
 one path together.  A join keeps both sides' graphs, a node no local reaches is dropped, and
 past 256 graphs a state gives up.  The records drive the walk; the graphs refine each test,
 and go through an arm the records rule out only where they are sure it runs, on a throwaway
-copy of the walk.  What they follow:
+copy of the walk.  Past the cap, graphs that differ only in which nodes are freed merge into
+one whose differing nodes are MAYBE freed — a finding needs a node certainly freed, so the
+merge drops findings and never adds one (`LOFT_RECORDS_SHAPES_NO_WIDEN=1` gives up
+instead).  What they follow:
 
 - a bind takes the value's node: a local, a slot read, null, a fn-ref's closure, a new node
   where the records mint a store AT the bind (a copy the lowering makes, a call's answer),
@@ -789,7 +792,13 @@ copy of the walk.  What they follow:
   a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
   (`DisplacedFree::Stash`); a graph that cannot say keeps it
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
-- `OpInitRefSentinel(x)` nulls `x` (a lift let go once its store went on);
+- `OpInitRefSentinel(x)` nulls `x` (a lift let go once its store went on), and
+  `OpPutRef(x, v)` binds `x` to `v` (a write-back witness);
+- a lift temp or a reassigned owner is reset to null after its guarded free whether or not
+  the free ran (`Run::resets`), as after an `OpFreeRef`;
+- a return reads the value it hands out;
+- a block's end forgets the locals scoped to it, so two graphs that differ only in a dead
+  temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them);
 - a projection names its root's store;
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
@@ -831,7 +840,11 @@ A node reads `<origin>@<line>#<serial>`: `mk@39#2` the store `n_mk` answered at 
 the local written into it.  `(not read)`: a test the graphs cannot evaluate (an integer
 condition), so the path may be one the data forbids.  The path shows the source's steps; with
 `LOFT_STORE_EXPLAIN_ALL=1` also the lowering's own temps and guards.  Under
-`LOFT_STORE_TRACE` each state prints its graphs in the same form.
+`LOFT_STORE_TRACE` each state prints its graphs in the same form; past six graphs it prints
+the locals they differ on instead (`graphs[136], differing in: g ∈ {mk@102#4, mk@102#4
+(freed)}; …`), which names what multiplies them.  A function whose graphs give up prints
+`SHAPE <fn>: gave up at line <n>` (with `in an arm the records rule out` where it was in a
+throwaway walk).
 
 ## Phases
 

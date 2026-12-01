@@ -15,7 +15,8 @@ withdrawn.  G0 done: a set of heap graphs carried beside the records
 (`src/store_records/shapes.rs`, `LOFT_RECORDS_SHAPES=1`) and compared with them over the
 stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
 make them the checker): the value register, call summaries and the reduced product are in;
-the lifts are modelled; return buffers, coalesce temps and in-place copies are open.  The
+the lifts and the return buffers are modelled; the graphs read every clean suite cell clean.
+Coalesce temps and the owner witness's cures are open.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -170,20 +171,29 @@ a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the grap
 clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
 `_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-| `shapes_compare.py` | G0 | value register | lifts |
-|---|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 | 39 |
-| caught by the records only | 38 | 21 | 12 |
-| caught by the graphs only | 1 | 2 | 1 |
-| graph false findings, 1777 clean cells | 8 | 20 | 10 |
-| functions given up | 6 | 3 | 7 |
+| `shapes_compare.py` | G0 | value register | lifts | return buffers |
+|---|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 | 39 |
+| caught by the records only | 38 | 21 | 12 | 13 |
+| caught by the graphs only | 1 | 2 | 1 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 | 0 |
+| functions given up | 6 | 3 | 7 | 3 |
 
-The 10 false findings left are return buffers (`__ref_p2_N`, `__retbuf`, a buffer the callee
-fills or replaces), coalesce temps (`__ncc_N`) with their owner witness, and copies the
-runtime makes in the store the local already names: the next G1 steps, each with its
-`@catches` pairs as the proof it is modelled.  The functions given up rose with the
-per-argument values (a long argument list splits graphs before the call joins them): the
-cap's cost is measured with the next step.
+The return buffers: a lift temp's guarded free resets it whether or not it ran (the
+records' `resets`), `OpPutRef` (a write-back witness), a return reads what it hands out, and
+a parameter the graphs know nothing of is never one of this frame's nodes (every node is
+made here) — the comparison against a callee's buffer no longer opens a SAME arm the run
+cannot take.  Against the cap: a block's end forgets its locals, an unknown entry and a
+missing one are one graph, and past the cap graphs that differ only in freed bits merge into
+MAYBE freed.  The cures `LOFT_NO_JOIN_RETURN_BACKINGS` and
+`LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE` read CAUGHT by the graphs; `LOFT_NO_NCC_CHOICE_JOIN`
+reads MISS where it had read CAUGHT only through the false finding its cell then had with
+the cure on (a coalesce temp: the next step).
+
+Left for G1: the 13 records-only pairs — ten `LOFT_NO_OWNER_WITNESS` cells, a coalesce
+choice join (`__ncc_N`), a view tail bind, a rebind flag — and 3 functions given up (a
+recursive call whose guarded frees on an unknown comparison double the graphs past what
+the freed-bit merge can fold; `SHAPE <fn>: gave up at line <n>` names each).
 
 ## Phase ordering
 

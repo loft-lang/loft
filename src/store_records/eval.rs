@@ -65,7 +65,13 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
-            Value::Block(b) => self.seq(&b.operators, st),
+            Value::Block(b) => {
+                let out = self.seq(&b.operators, st);
+                out.map(|(mut s, val)| {
+                    self.shapes_scope_ends(&mut s, b.scope);
+                    (s, val)
+                })
+            }
             Value::Insert(ops) => self.seq(ops, st),
             Value::Loop(b) => self.run_loop(&b.operators, st),
             Value::Var(x) => {
@@ -264,6 +270,7 @@ impl Run<'_> {
             }
             Value::Return(val) => {
                 let (mut s, value) = self.eval(val, st)?;
+                self.shapes_return(&mut s);
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
