@@ -58,6 +58,9 @@ pub(super) struct Node {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
     names: BTreeMap<u16, Tgt>,
+    /// The value of each argument of the call being evaluated, by the argument's IR node:
+    /// a call's answer reads them (`Run::shapes_answer`), and the call drops them.
+    args: BTreeMap<usize, Tgt>,
     nodes: Vec<Node>,
     meta: Meta,
 }
@@ -75,7 +78,7 @@ pub(super) struct Meta {
 
 impl PartialEq for Graph {
     fn eq(&self, other: &Self) -> bool {
-        self.names == other.names && self.nodes == other.nodes
+        self.names == other.names && self.args == other.args && self.nodes == other.nodes
     }
 }
 
@@ -89,7 +92,7 @@ impl PartialOrd for Graph {
 
 impl Ord for Graph {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (&self.names, &self.nodes).cmp(&(&other.names, &other.nodes))
+        (&self.names, &self.args, &self.nodes).cmp(&(&other.names, &other.args, &other.nodes))
     }
 }
 
@@ -118,6 +121,12 @@ impl ShapeRun {
             ..ShapeRun::default()
         }
     }
+}
+
+/// `LOFT_RECORDS_SHAPES_NO_DISPLACED=1`: a reassignment frees nothing in the graphs (the
+/// lowering's displaced free, `Run::shapes_displaced`, `DisplacedFree::Stash`).
+fn displaced_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_DISPLACED").is_some())
 }
 
 /// `LOFT_STORE_EXPLAIN=<fn>`: the functions whose graph findings print the path that reaches
@@ -204,7 +213,7 @@ impl Graph {
                 order.push((n as usize, depth));
             }
         };
-        for t in self.names.values() {
+        for t in self.names.values().chain(self.args.values()) {
             visit(*t, 0, &mut order);
         }
         let mut i = 0;
@@ -238,6 +247,7 @@ impl Graph {
         Graph {
             meta,
             names: self.names.iter().map(|(k, t)| (*k, tr(*t))).collect(),
+            args: self.args.iter().map(|(k, t)| (*k, tr(*t))).collect(),
             nodes: order
                 .iter()
                 .map(|(n, _)| {
@@ -396,24 +406,41 @@ impl Run<'_> {
                 None => break,
             }
         }
-        let here: Vec<u32> = [node, val.unspan(), tail]
-            .iter()
-            .filter_map(|n| {
-                self.site_of
-                    .get(&(std::ptr::from_ref(*n) as usize))
-                    .copied()
-            })
-            .collect();
-        let fresh: Option<u32> = Self::stores_of(&Self::pts(st, x))
-            .into_iter()
-            .find(|k| {
-                !k.older && here.contains(&k.site) && st.mints.0.get(&k.site) != before.get(&k.site)
-            })
-            .map(|k| k.site);
+        // A store the records minted at this bind: at the bind itself (a copy the lowering
+        // makes), or at the call the value is (its answer, read after the value register,
+        // which carries a call's alternatives).
+        let minted_at = |n: &Value| -> Option<u32> {
+            let site = self
+                .site_of
+                .get(&(std::ptr::from_ref(n) as usize))
+                .copied()?;
+            Self::stores_of(&Self::pts(st, x))
+                .into_iter()
+                .find(|k| {
+                    !k.older && k.site == site && st.mints.0.get(&k.site) != before.get(&k.site)
+                })
+                .map(|k| k.site)
+        };
+        let fresh = minted_at(node);
+        // A join bind (`OpBindOrCopy`, `Run::join_bound`): it adopts the value's store where
+        // that is not the witness's (`base`; `u16::MAX` none), and copies it where it is.
+        let join_base = self.join_witness(node, x, val);
+        let call_fresh = minted_at(val.unspan()).or_else(|| minted_at(tail));
         let is_fn = matches!(
             self.data.def(self.d_nr).variables.tp(x),
             crate::data::Type::Function(..)
         );
+        // A reassignment whose lowering stashes the old store and frees it after the value,
+        // unless the value names that store (`DisplacedFree::Stash`, `Run::reassign`).
+        let stash = self
+            .rebinds
+            .get(&(std::ptr::from_ref(node) as usize))
+            .is_some_and(|rb| {
+                rb.free == crate::bind_lowering::DisplacedFree::Stash
+                    && rb.arm != crate::bind_lowering::ReArm::KeyedNull
+            })
+            && !displaced_off();
+        let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
         let pts = Self::pts(st, x);
@@ -421,11 +448,21 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_REDUCE").is_some()))
         .then(|| Self::stores_of(&pts).iter().map(|k| k.site).collect());
         self.shapes_map(st, |run, mut g| {
-            let t = match fresh {
-                Some(site) => run.mint(&mut g, site),
-                None => match run.rhs(&g, val, is_fn) {
-                    Tgt::Unknown => g.get(RESULT),
-                    t => t,
+            let adopted = match (join_base, g.get(RESULT)) {
+                (Some(b), Tgt::Node(n))
+                    if b == u16::MAX || same(Tgt::Node(n), g.get(b)) == Some(false) =>
+                {
+                    Some(Tgt::Node(n))
+                }
+                _ => None,
+            };
+            let t = match (fresh, adopted) {
+                (Some(_), Some(t)) => t,
+                (Some(site), None) => run.mint(&mut g, site),
+                (None, _) => match (run.rhs(&g, val, is_fn), g.get(RESULT), call_fresh) {
+                    (Tgt::Unknown, Tgt::Unknown, Some(site)) => run.mint(&mut g, site),
+                    (Tgt::Unknown, r, _) => r,
+                    (t, _, _) => t,
                 },
             };
             let t = match (t, &sites) {
@@ -437,6 +474,14 @@ impl Run<'_> {
                 }
                 _ => t,
             };
+            let old = g.get(x);
+            if stash
+                && matches!(old, Tgt::Node(_))
+                && matches!(t, Tgt::Node(_) | Tgt::Null)
+                && old != t
+            {
+                run.shape_free(&mut g, old, &format!("the displaced free of `{xname}`"));
+            }
             g.names.insert(x, t);
             g.names.remove(&RESULT);
             if run.shape.explain {
@@ -445,6 +490,60 @@ impl Run<'_> {
                 run.note(&mut g, main, |run, g| {
                     format!("`{xn}` = {}", run.label(g, t))
                 });
+            }
+            vec![g]
+        });
+    }
+
+    /// A reassignment whose lowering frees the old store before the value is built
+    /// (`DisplacedFree::Pre`): freed in each graph where no witness (a projection's
+    /// container, the buffer the call is handed) names that store.  A graph that cannot say
+    /// keeps it.
+    pub(super) fn shapes_displaced(&mut self, st: &mut State, x: u16, witnesses: &[u16]) {
+        if !st.shapes.active() || displaced_off() {
+            return;
+        }
+        let xname = self.var_name(x);
+        self.shapes_map(st, |run, mut g| {
+            let old = g.get(x);
+            let kept = witnesses
+                .iter()
+                .any(|w| !matches!(same(old, g.get(*w)), Some(false)));
+            if matches!(old, Tgt::Node(_)) && !kept {
+                run.shape_free(&mut g, old, &format!("the displaced free of `{xname}`"));
+            }
+            vec![g]
+        });
+    }
+
+    /// Argument `a` of a call was just evaluated: each graph keeps its value for the call.
+    pub(super) fn shapes_arg(&mut self, st: &mut State, a: &Value) {
+        if !st.shapes.active() {
+            return;
+        }
+        let key = std::ptr::from_ref(a) as usize;
+        self.shapes_map(st, |_, mut g| {
+            let t = g.get(RESULT);
+            g.args.insert(key, t);
+            vec![g]
+        });
+    }
+
+    /// A call is done: its arguments' values go.
+    pub(super) fn shapes_args_done(&mut self, st: &mut State, args: &[Value]) {
+        let Shapes::Set(gs) = &st.shapes else {
+            return;
+        };
+        if gs.iter().all(|g| g.args.is_empty()) {
+            return;
+        }
+        let keys: Vec<usize> = args
+            .iter()
+            .map(|a| std::ptr::from_ref(a) as usize)
+            .collect();
+        self.shapes_map(st, |_, mut g| {
+            for k in &keys {
+                g.args.remove(k);
             }
             vec![g]
         });
@@ -488,7 +587,14 @@ impl Run<'_> {
         let summary = self.summaries.get(&d).copied();
         let arg = |run: &Self, g: &Graph, i: u16| {
             args.get(i as usize)
-                .map_or(Tgt::Unknown, |a| run.operand(g, a))
+                .map_or(Tgt::Unknown, |a| match run.operand(g, a) {
+                    Tgt::Unknown => g
+                        .args
+                        .get(&(std::ptr::from_ref(a) as usize))
+                        .copied()
+                        .unwrap_or(Tgt::Unknown),
+                    t => t,
+                })
         };
         self.shapes_value(st, |run, g| {
             match name.as_str() {
@@ -498,7 +604,7 @@ impl Run<'_> {
                 n if crate::use_analysis::is_projection_op(run.data, d) && !n.is_empty() => {
                     return vec![args.first().map_or(Tgt::Unknown, |a| run.operand(g, a))];
                 }
-                n if n.starts_with("n_") => {}
+                _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
             }
             match summary {
@@ -535,6 +641,29 @@ impl Run<'_> {
                 _ => vec![Tgt::Unknown],
             }
         });
+    }
+
+    /// The witness of a join bind of `x` at `node` (`OpBindOrCopy`): `Some(base)` for a join
+    /// arm (`u16::MAX` an opaque fn-ref call, no witness), `None` for any other lowering.
+    fn join_witness(&self, node: &Value, x: u16, val: &Value) -> Option<u16> {
+        use crate::bind_lowering::{FirstArm, ReArm};
+        let at = std::ptr::from_ref(node) as usize;
+        if self.first_sets.contains(&at) {
+            let function = &self.data.def(self.d_nr).variables;
+            match crate::bind_lowering::first_arm(self.data, self.d_nr, function, x, val) {
+                FirstArm::CallJoin { base, .. }
+                | FirstArm::CallRefJoin { base, .. }
+                | FirstArm::NullableCallJoin { base, .. } => Some(base),
+                FirstArm::OpaqueCallRef { .. } => Some(u16::MAX),
+                _ => None,
+            }
+        } else {
+            match self.rebinds.get(&at).map(|rb| rb.arm) {
+                Some(ReArm::Join { base, .. }) => Some(base),
+                Some(ReArm::OpaqueCallRef { .. }) => Some(u16::MAX),
+                _ => None,
+            }
+        }
     }
 
     fn rhs(&self, g: &Graph, v: &Value, is_fn: bool) -> Tgt {
@@ -842,6 +971,14 @@ impl Run<'_> {
                     }
                 });
             }
+            // A local set to null in place (a lift let go once its store went on).
+            "OpInitRefSentinel" => {
+                let Some(x) = var0 else { return };
+                self.shapes_map(st, |_, mut g| {
+                    g.names.insert(x, Tgt::Null);
+                    vec![g]
+                });
+            }
             "OpDropFnRef" => {
                 let Some(f) = var0 else { return };
                 let fname = self.var_name(f);
@@ -875,8 +1012,11 @@ impl Run<'_> {
                     vec![g]
                 });
             }
-            n if n.starts_with("OpGet") || n.starts_with("OpSet") || n.starts_with("n_") => {
-                let read: Vec<u16> = if n.starts_with("n_") {
+            n if n.starts_with("OpGet")
+                || n.starts_with("OpSet")
+                || self.summaries.contains_key(&d) =>
+            {
+                let read: Vec<u16> = if self.summaries.contains_key(&d) {
                     args.iter()
                         .filter_map(|a| match a.unspan() {
                             Value::Var(x) => Some(*x),

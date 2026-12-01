@@ -779,11 +779,22 @@ copy of the walk.  What they follow:
   where the records mint a store AT the bind (a copy the lowering makes, a call's answer),
   or the value register — the value of the expression evaluated last, kept per graph, so an
   `if` or a call answers through it;
-- a user call answers through its summary (`Summary`): fresh, an argument's store, a slot, a
-  filled buffer, or one graph per alternative of a join;
+- a call to an analysed function or method answers through its summary (`Summary`): fresh,
+  an argument's store, a slot, a filled buffer, or one graph per alternative of a join; each
+  argument's value is kept per graph while the call is evaluated, so an argument that is an
+  expression (a coalesce block) is followed too;
+- a join bind (`OpBindOrCopy`, `Run::join_bound`) adopts the value's store where it is not
+  the witness's, and copies it where it is;
+- a reassignment frees the store it displaces as its lowering does: before the value unless
+  a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
+  (`DisplacedFree::Stash`); a graph that cannot say keeps it
+  (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
+- `OpInitRefSentinel(x)` nulls `x` (a lift let go once its store went on);
 - a projection names its root's store;
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
+- a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value
+  register unknown;
 - frees, the code generator's reset after one, cascades (`OpDropFnRef`, `_OpDropAll`),
   `OpDatabase` (in place where the local names a store), `OpCopyRecord`,
   `OpFnRefDetachShared`, and reads (`OpGet*`, `OpSet*`, a user call's arguments, a call

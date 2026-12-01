@@ -11,6 +11,35 @@ use super::*;
 impl Run<'_> {
     /// Run `v` from `st`: the state it ends in and its value; `None` when no path falls
     /// through (a `break`, `continue` or `return`).
+    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+        let mut out = self.eval_node(v, st);
+        if let (Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args), Some((s, _))) =
+            (v, &mut out)
+        {
+            self.shapes_args_done(s, args);
+        }
+        // A node whose value the graphs do not follow leaves their value register unknown,
+        // not the value of the last node inside it (`shapes.rs`, `RESULT`).
+        if matches!(
+            v,
+            Value::CallRef(..)
+                | Value::Tuple(..)
+                | Value::TupleGet(..)
+                | Value::TuplePut(..)
+                | Value::Loop(..)
+                | Value::Yield(..)
+                | Value::Iter(..)
+                | Value::Drop(..)
+        ) {
+            return out.map(|(mut s, val)| {
+                self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                (s, val)
+            });
+        }
+        out
+    }
+
+    /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per IR shape the records follow"
@@ -19,7 +48,7 @@ impl Run<'_> {
         clippy::many_single_char_names,
         reason = "one arm per Value variant, each binding its fields by the IR's own short names"
     )]
-    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+    fn eval_node(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         self.steps += 1;
         if self.steps > STEP_BUDGET {
             self.imprecise = true;
@@ -1246,6 +1275,8 @@ impl Run<'_> {
         if let DisplacedFree::Pre { witness } = rb.free
             && rb.arm != ReArm::KeyedNull
         {
+            let witnesses: Vec<u16> = witness.into_iter().chain(rb.entry_w).collect();
+            self.shapes_displaced(&mut st, x, &witnesses);
             let keep = witness
                 .into_iter()
                 .chain(rb.entry_w)
@@ -1840,7 +1871,8 @@ impl Run<'_> {
         let mut s = st;
         let mut vals = Vec::with_capacity(args.len());
         for a in args {
-            let (s2, value) = self.eval(a, s)?;
+            let (mut s2, value) = self.eval(a, s)?;
+            self.shapes_arg(&mut s2, a);
             if let Value::Var(x) = a.unspan() {
                 self.use_var(&s2, *x, "a call");
             } else if matches!(a.unspan(), Value::Block(_))

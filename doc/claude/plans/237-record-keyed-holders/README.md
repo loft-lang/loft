@@ -15,7 +15,7 @@ withdrawn.  G0 done: a set of heap graphs carried beside the records
 (`src/store_records/shapes.rs`, `LOFT_RECORDS_SHAPES=1`) and compared with them over the
 stash shapes and the suite (below).  G1 active (owner: grow the graphs over the lowerings and
 make them the checker): the value register, call summaries and the reduced product are in;
-the lowerings behind the remaining records-only catches are open.  The
+the lifts are modelled; return buffers, coalesce temps and in-place copies are open.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -161,19 +161,29 @@ takes a node of a site the records rule out for that local).  The debugging outp
 (STORE_RECORDS.md § The graph set beside the records) is the instrument: each finding prints
 a path to it.
 
-| `shapes_compare.py` | G0 | G1 now |
-|---|---|---|
-| `@catches` pairs the graphs catch | 15 | 32 |
-| caught by the records only | 38 | 21 |
-| caught by the graphs only | 1 | 2 |
-| graph false findings, 1777 clean cells | 8 | 20 |
-| functions given up | 6 | 3 |
+The lifts: a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves
+the value register unknown instead of the last inner value (a lift bound from `g(mint())`
+had aliased the buffer `n_mint` filled); each argument's value is kept per graph for the
+call; a join bind adopts or copies as `OpBindOrCopy` does; a reassignment's displaced free
+(`Pre`, `Stash`); `OpInitRefSentinel`; and an analysed method answers through its summary as
+a function does.  Every lift cure's `@catches` pair now reads CAUGHT by the graphs, and
+clean with the cure on: `LOFT_NO_LIFT_LET_GO`, `_DELIVERED_MOVE`, `_CALL_VIEW`,
+`_VIEW_GUARD` (two cells), `LOFT_NO_JOIN_ARG_LIFT`.
 
-The 20 false findings, read off their paths, are lowerings the graphs do not follow yet: a
-lifted call's temp (`__lift_N`) freed while the local bound from it reads on; a coalesce temp
-(`__ncc_N`) and its owner witness; a return buffer (`__ref_p2_N`, `__retbuf`) the callee
-fills or replaces; a copy the runtime makes in the store the local already names.  Each is
-the next G1 step, with its `@catches` pairs as the proof it is modelled.
+| `shapes_compare.py` | G0 | value register | lifts |
+|---|---|---|---|
+| `@catches` pairs the graphs catch | 15 | 32 | 39 |
+| caught by the records only | 38 | 21 | 12 |
+| caught by the graphs only | 1 | 2 | 1 |
+| graph false findings, 1777 clean cells | 8 | 20 | 10 |
+| functions given up | 6 | 3 | 7 |
+
+The 10 false findings left are return buffers (`__ref_p2_N`, `__retbuf`, a buffer the callee
+fills or replaces), coalesce temps (`__ncc_N`) with their owner witness, and copies the
+runtime makes in the store the local already names: the next G1 steps, each with its
+`@catches` pairs as the proof it is modelled.  The functions given up rose with the
+per-argument values (a long argument list splits graphs before the call joins them): the
+cap's cost is measured with the next step.
 
 ## Phase ordering
 
