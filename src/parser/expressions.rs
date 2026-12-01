@@ -1987,6 +1987,10 @@ impl Parser {
     }
 
     /// Check for iteration-safety violation on `+=` to collections; emit diagnostics.
+    /// A `sorted` or an `index` is not refused: its walk resumes by key (`@FR-I-Resume`), so
+    /// a key appended past the walk's place is visited and one before it is not, and nothing
+    /// is visited twice.  A vector walks by position and the snapshot kinds (`hash`,
+    /// `spatial`, `trie`) would not see the append (`@FR-I-For`), so those keep the refusal.
     pub(crate) fn check_iter_safety(&mut self, to: &Value, f_type: &Type, op: &str) {
         // `@FR-B-Ref-Uniform`: a `&` collection parameter is the collection it links — the
         // shape is asked of the peeled type, or an append to a walked `&vector` went unrefused.
@@ -1996,8 +2000,6 @@ impl Parser {
                 f_type.peel_link(),
                 Type::Vector(_, _)
                     | Type::Hash(_, _, _)
-                    | Type::Sorted(_, _, _)
-                    | Type::Index(_, _, _)
                     | Type::Radix(_, _, _)
                     | Type::Trie(_, _, _)
             )
@@ -2032,9 +2034,15 @@ use a separate collection or add after the loop"
     /// guard, so every route that lowers a write is covered.  A write through a callee is not
     /// seen: the loop's answer is still the rule's, only the notice is missing.
     fn check_loop_source_write(&mut self, to: &Value, op: &str, f_type: &Type) {
-        // An append to a collection a loop walks is refused outright (`check_iter_safety`);
-        // only a REPLACING write is this notice's.
-        if op != "=" && matches!(f_type.peel_link(), Type::Vector(..)) {
+        // An append to a vector a loop walks is refused outright (`check_iter_safety`), and
+        // one to a `sorted` or an `index` is seen by the walk (`@FR-I-Resume`); only a
+        // REPLACING write is this notice's.
+        if op != "="
+            && matches!(
+                f_type.peel_link(),
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
+            )
+        {
             return;
         }
         let Some((place, innermost)) = self.vars.loop_source_written(to) else {

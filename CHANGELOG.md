@@ -265,7 +265,9 @@ a function that adds records gave wrong answers with no error: an `index` loop s
 `c["b".."g"]` could run past its end.  A loop now continues from the key it gave last, so it
 gives each key once, in order, including keys added after its place, and a range stops at its
 bound.  The same holds for a comprehension, `map`, `filter`, `reduce` and a generator walking the
-collection while another part of the program changes it.
+collection while another part of the program changes it.  And the loop's body may add records
+to that collection directly (`for p in c { c += [P { k: p.k * 10 }]; }`); a vector, a `hash`,
+a `spatial` and a `trie` still refuse it.
 
 **A type may be declared below a tuple that names it.**  `fn pair() -> (Pt, integer)` and
 `fn bump(t: &(Pt, integer))` were refused with *"move the declaration of `Pt` above"* when

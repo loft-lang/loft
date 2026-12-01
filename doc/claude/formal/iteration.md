@@ -63,7 +63,8 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
 binding `x` to each element, and stops exactly when the cursor reaches the length. The cursor is
 re-read each round, so it observes the length **as it is at that step** (loft does not snapshot
 the length of a collection it walks; a body cannot append to that collection — the parser refuses
-it — but it can remove the current element with `#remove`).  A `sorted` or an `index` is walked
+it for a vector, a `hash`, a `spatial` and a `trie` — but it can remove the current element with
+`#remove`).  A `sorted` or an `index` is walked
 by KEY, so a write between two steps is defined whoever makes it (I-Resume).  A `hash`, `spatial`
 or `trie` is walked through an ordered snapshot of its records (`Col-Order`): a record removed by
 key before the walk reaches it is not visited, and one added is not seen.  The SOURCE is not
@@ -84,7 +85,9 @@ re-read: see *The source is evaluated ONCE* below. The loop is a pure desugaring
                                         the body, through a call, by another holder of a cursor
                                         over c — is defined: a key inserted past the walk's place
                                         is given in its turn, one inserted behind it is not, a
-                                        removed one is not, and no key is given twice.
+                                        removed one is not, and no key is given twice.  So the
+                                        body may append to c (`c += [r]`), which the other kinds
+                                        refuse.
 ```
 
 **In words.** The walk's place is the KEY it gave last, not a position: removing that record,
