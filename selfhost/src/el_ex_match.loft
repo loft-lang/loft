@@ -33,6 +33,7 @@ use el_ex_into;
 use el_ex_deliver;
 use el_ex_loop;
 use el_ex_tuple;
+use el_ex_proof;
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other
@@ -543,7 +544,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (An open tuple result — a `null` member, loft#1682 — expects nothing of the next arm:
         // the arms join member by member below.)
         expected = if unsettled(result) || el_ex_null::open_tuple(result) { ir::TyUnknown { n: 0 } } else { el_ex_null::arm_expectation(result) };
-        facts = el_ex_call::assume_guard(e, vars, ug);
+        facts = el_ex_proof::assume_guard(e, vars, ug);
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
@@ -1464,7 +1465,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           ug = g.code;
         }
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_null::arm_expectation(result) };
-        facts = el_ex_call::assume_guard(e, vars, ug);
+        facts = el_ex_proof::assume_guard(e, vars, ug);
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
         if b.tp is TyNull || (!e.first_pass && el_ir::is_null(b.code)) {
