@@ -1142,7 +1142,7 @@ impl Parser {
         // `@FR-O-Borrow-Final` — where the block's last statement starts, and the count of
         // unsettled calls before it: the tail's value reads through one when the count moved.
         let mut tail_at = *self.lexer.pos();
-        let mut tail_mark = (self.unsettled_calls, self.unbacked_vectors);
+        let mut tail_mark = self.unsettled_calls;
         loop {
             let line = self.lexer.pos().line;
             if line > self.line {
@@ -1167,7 +1167,7 @@ impl Parser {
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
             tail_at = stmt_at;
-            tail_mark = (self.unsettled_calls, self.unbacked_vectors);
+            tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
             // "Expect token ;" that named neither the decision nor the spelling to use.  Said
             // by name, then both blocks are skipped so nothing cascades.  Only `try` directly
@@ -2205,11 +2205,7 @@ impl Parser {
             l.push(Value::Var(tmp));
             t = result.clone();
         }
-        // Only a body's own tail is a return site; a loop body's or an arm's last statement
-        // is not, and is read as part of the statement that holds it.
-        if context == "return from block" {
-            self.ret_site_reads(tail_at, tail_mark);
-        }
+        self.ret_site_reads(tail_at, tail_mark);
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
         self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the
@@ -15513,7 +15509,7 @@ impl Parser {
             // used to report `not null` violations at the tuple literal site.
             let expr_start = self.lexer.peek().clone();
             let ret_at = *self.lexer.pos();
-            let ret_mark = (self.unsettled_calls, self.unbacked_vectors);
+            let ret_mark = self.unsettled_calls;
             // @P365: a `return [ … ]` vector literal needs the function's return
             // type threaded in as the element-type hint — exactly as an assignment
             // threads its declared LHS type (parse_assign_op → parse_operators).

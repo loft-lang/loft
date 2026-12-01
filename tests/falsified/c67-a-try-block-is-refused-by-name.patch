@@ -1,5 +1,5 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 68d5b95..61a521b 100644
+index 6e5e154..4951b5b 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
 @@ -925,19 +925,6 @@ impl Parser {
@@ -25,7 +25,7 @@ index 68d5b95..61a521b 100644
 @@ -1168,35 +1155,6 @@ impl Parser {
              let stmt_at = *self.lexer.pos();
              tail_at = stmt_at;
-             tail_mark = (self.unsettled_calls, self.unbacked_vectors);
+             tail_mark = self.unsettled_calls;
 -            // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
 -            // "Expect token ;" that named neither the decision nor the spelling to use.  Said
 -            // by name, then both blocks are skipped so nothing cascades.  Only `try` directly

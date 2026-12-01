@@ -2603,24 +2603,6 @@ or build a local and use that."
         } else {
             d_nr
         };
-        if closure_rec_d != u32::MAX
-            && self.first_pass
-            && self.context != u32::MAX
-            && !crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
-            && !self.data.def(self.context).returned().is_optional()
-            && let Type::Function(params, ret, _, consts) =
-                self.data.def(self.context).returned().base()
-        {
-            // `@FR-O-Borrow-Final` — pass 2 publishes the closure work var below; pass 1 builds no
-            // record, so it publishes the placeholder a caller reads in its place.
-            let tp = Type::Function(
-                params.clone(),
-                ret.clone(),
-                Deps::callee_frame_seen(),
-                *consts,
-            );
-            self.data.definitions[self.context as usize].returned = tp;
-        }
         if closure_rec_d != u32::MAX && !self.first_pass {
             // A5.6-1/2 (16-byte fn-ref + embedded closure):
             // Allocate and populate the closure record at lambda DEFINITION time.
@@ -9364,15 +9346,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // loft#703 — a keyed local already owns a keyed store; wrapping it in a
         // `vector<T>` backing repointed `h` at `OpGetField(__vdb, …)`, so the elements
         // went in through the keyed container and came back out through the vector one.
-        let unbacked_here = vec == u16::MAX
+        if self.first_pass
+            || vec == u16::MAX
             || (self.vars.is_argument(vec) && !rebind)
             || self.keyed_local(vec)
-            || self.is_amp_vector_local(vec);
-        if self.first_pass && !unbacked_here {
-            // `@FR-O-Borrow-Final` — pass 2 backs this vector, pass 1 does not.
-            self.unbacked_vectors += 1;
-        }
-        if self.first_pass || unbacked_here {
+            || self.is_amp_vector_local(vec)
+        {
             Vec::new()
         } else {
             let mut ls = Vec::new();

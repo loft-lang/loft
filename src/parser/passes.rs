@@ -293,15 +293,6 @@ impl Parser {
             // Pass 3 is off: report a caller that read a return pass 2 then changed, which is
             // the defect pass 3 would have hidden.  The census counts these programs.
             if crate::keys::return_drift_enabled() && self.stale_return_read(&returns_read) {
-                for (caller, callee) in self.stale_reads(&returns_read) {
-                    eprintln!(
-                        "return-drift\tstale\t{}\t{}\t{:?} -> {:?}",
-                        self.data.def(caller).name(),
-                        self.data.def(callee).name(),
-                        returns_read[callee as usize],
-                        self.data.def(callee).returned().depend()
-                    );
-                }
                 eprintln!("return-drift\tunsettled after 0 repeat(s)");
             }
             return;
@@ -339,21 +330,6 @@ impl Parser {
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
             self.reparse_main(filename, content, default);
-        }
-        if repeats > 0 && crate::keys::return_drift_enabled() {
-            // What pass 3 changed of pass 2's protocols: each is a pass-2 defect's footprint.
-            for d in 0..self.data.definitions().min(returns_read.len() as u32) {
-                let now = self.data.def(d).returned().depend();
-                if matches!(self.data.def_type(d), DefType::Function)
-                    && now != returns_read[d as usize]
-                {
-                    eprintln!(
-                        "return-drift\tpass3\t{}\t{:?} -> {now:?}",
-                        self.data.def(d).name(),
-                        returns_read[d as usize]
-                    );
-                }
-            }
         }
         if settled && repeats > 0 && crate::keys::return_drift_enabled() {
             eprintln!("return-drift\tsettled after {repeats} repeat(s)");
@@ -430,17 +406,13 @@ impl Parser {
                 && self.data.def(c).native.is_empty()
                 && self.data.def(c).rust.is_empty()
                 && self.data.def(c).source == self.data.def(self.context).source);
-        // A parameter passed in its own position is borrowed the same on both passes; one passed
-        // in another position (`twin(n, b, a)` calling back with the pair swapped) may change
-        // WHICH parameter the answer borrows once the callee's protocol is known.
         let attrs = &self.data.def(self.context).attr_names;
-        let local_ref = args.iter().zip(types).enumerate().any(|(i, (a, t))| {
+        let local_ref = args.iter().zip(types).any(|(a, t)| {
             matches!(
                 t.base(),
                 Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
             ) && !matches!(a.unspan(), Value::Var(v)
-                    if *v < self.vars.count()
-                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p == i))
+                    if *v < self.vars.count() && attrs.contains_key(self.vars.name(*v)))
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;
@@ -451,29 +423,17 @@ impl Parser {
     /// `unsettled_calls` before its value was read.  On pass 1 the site reads through an
     /// unsettled call when the count moved, and is recorded; pass 2 reads the record, so both
     /// passes deliver the site alike.
-    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: (u32, u32)) {
+    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: u32) {
         let key = (self.context, at.line, at.pos);
-        if self.first_pass
-            && self.unbacked_vectors > mark.1
-            && self.context != u32::MAX
-            && !crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
-            && matches!(
-                self.data.def(self.context).returned().base(),
-                Type::Vector(..)
-            )
-        {
-            self.unbacked_fns.insert(self.context);
-        }
-        self.ret_site_unsettled = self.unbacked_fns.contains(&self.context)
-            || if self.first_pass {
-                let moved = self.unsettled_calls > mark.0;
-                if moved {
-                    self.unsettled_sites.insert(key);
-                }
-                moved
-            } else {
-                self.unsettled_sites.contains(&key)
-            };
+        self.ret_site_unsettled = if self.first_pass {
+            let moved = self.unsettled_calls > mark;
+            if moved {
+                self.unsettled_sites.insert(key);
+            }
+            moved
+        } else {
+            self.unsettled_sites.contains(&key)
+        };
     }
 
     /// Each definition's return protocol — the dependency list of what it returns — as the
@@ -492,12 +452,6 @@ impl Parser {
     /// program).  Definition numbers are no order here: a call to a function declared below
     /// mints its definition at the call, numbered before its caller's.
     fn stale_return_read(&self, read: &[Vec<u16>]) -> bool {
-        !self.stale_reads(read).is_empty()
-    }
-
-    /// Each `(caller, callee)` behind [`Self::stale_return_read`]: the caller's body, reached
-    /// before the callee's, calls a callee whose protocol differs from `read`.
-    fn stale_reads(&self, read: &[Vec<u16>]) -> Vec<(u32, u32)> {
         let changed: Vec<u32> = (0..read.len().min(self.data.definitions() as usize))
             .filter(|&d| {
                 matches!(self.data.def_type(d as u32), DefType::Function)
@@ -505,25 +459,16 @@ impl Parser {
             })
             .map(|d| d as u32)
             .collect();
-        let mut out = Vec::new();
         if changed.is_empty() {
-            return out;
+            return false;
         }
         let rank = |d: u32| self.body_order.iter().position(|&b| b == d);
-        for (at, &c) in self.body_order.iter().enumerate() {
+        self.body_order.iter().enumerate().any(|(at, &c)| {
             self.data.def(c).code.any_node(&mut |n| {
-                if let Value::Call(d, _) = n
-                    && *d != c
-                    && changed.contains(d)
-                    && rank(*d).is_some_and(|r| r > at)
-                    && !out.contains(&(c, *d))
-                {
-                    out.push((c, *d));
-                }
-                false
-            });
-        }
-        out
+                matches!(n, Value::Call(d, _)
+                    if *d != c && changed.contains(d) && rank(*d).is_some_and(|r| r > at))
+            })
+        })
     }
 
     /// Parse the main file once more over the definitions the pass before left (`data.reset()`
