@@ -1644,9 +1644,15 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
               vft2 = if vfa2 >= 0 { el_types::base(el::def(e, rd).attributes[vfa2]!.typedef[0] ?? ir::TyVoid) } else { ir::TyVoid };
               vfin2 = match vft2 { TyVector { inner: vin2 } => vin2, _ => ir::TyVoid };
               if e.p.nodes[vle!] is SComprehension {
-                vars.comp_place = [ir::NdNull];
+                vfp2 = if vfa2 >= 0 { el_ex_base::field_get(e, rd, vfa2, place) ?? ir::NdNull } else { ir::NdNull };
+                velm_next = (vars.unique["elm"].n ?? 0) + 1;
+                vars.comp_place = [vfp2];
                 el_ex_loop::comprehension_into(e, vars, -1, vle!, declared: vfin2);
                 vars.comp_place = [];
+                vev = el_vars::var(vars, "_elm_{velm_next}");
+                if vev >= 0 {
+                  el_vars::set_type(vars, vev, el_types::with_deps(el_vars::tp(vars, vev), []));
+                }
               } else if e.p.nodes[vle!] is SVecLit {
                 el_ex_object::field_vector(e, vars, -1, place, rd, vln, vle!);
               }
@@ -2212,6 +2218,7 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
   match el_ir::unspan(n) {
     // `@FR-B-Ref-Uniform`: a `&` local is read as what it links.
     NdVar { n: v } => match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) },
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else { ir::TyVoid },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if (nm == "OpGetVector" && len(args) == 3) || (nm == "OpVectorRef" && len(args) == 2) {

@@ -1442,7 +1442,8 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
-      if !uniform {
+      non_place_call = match place { NdCall { def_nr: cpd } => !el::def(e, cpd).returned_ref && el::def(e, cpd).name != "OpGetField" && el::def(e, cpd).name != "OpGetVector" && el::def(e, cpd).name != "OpVectorRef", _ => false };
+      if !uniform && !non_place_call {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1463,6 +1464,13 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   partial = len(owning) < total;
+  if match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false } {
+    if len(offsets) < 2 {
+      return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
+    }
+    el::refuse(e, "a field of a struct enum read off something other than a local");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if len(offsets) < 2 {
     recv = if partial { el_ir::v_if(tag_in(e, place, owning), place, el_ir::cl(e, "OpNullRefSentinel", [])) } else { place };
     return ex(field_get(e, found, fa, recv) ?? ir::NdNull, t);
