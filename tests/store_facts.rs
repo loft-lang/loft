@@ -10,15 +10,20 @@
 //! go of it — the rebind of `first` on the next pass, or `first`'s end — and the store it
 //! captures once, by `w`'s end or the record's cascade.  The facts' own text is guarded by
 //! `store_facts_tell_each_store_in_the_sources_terms` (`tests/ownership_oracle.rs`); this
-//! guards that the image carries it, and that no lowering temp reaches it.
+//! guards that the image carries it, that no lowering temp reaches it, and that a view is told
+//! apart from an owner and an elided copy (`owners=` / `views=` / `elided=`, `Hold`).
 //!
 //! @falsified-at: hand-measured on 597215c9b + this change — by the run that wrote this test.
 //!   CHANNEL: `Definition::store_facts` read back from the image.
 //!   ARMED: LOFT_EMIT_SCOPED / LOFT_EMIT_PARSED (set by the test).
 //!   WITNESS: with main.rs's fill dropped (the facts computed, never stored), the first test
-//!   failed: left `[]`, right the two `n_every` lines pinned here.
+//!   failed: left `[]`, right the two `n_every` lines pinned here.  With the struct-projection
+//!   test off (`view_type` false), it failed: left `owners=b elided=c,v`, right
+//!   `owners=b views=v elided=c`.  With a borrow through a lowering temp always an owner (the
+//!   other-source-local test off), `n_walked` read `owners=e,ps`.
 
 const PROG: &str = "struct In { v: vector<integer> }
+struct Box { inner: In }
 fn mk(n: integer) -> In { In { v: [1, 2, n] } }
 fn every() -> integer {
   w = mk(3);
@@ -30,7 +35,19 @@ fn every() -> integer {
   first()
 }
 fn main() {
-  println(\"{every()}\");
+  println(\"{every()} {viewed()} {walked()}\");
+}
+fn viewed() -> integer {
+  b = Box { inner: mk(5) };
+  v = b.inner;
+  c = b.inner.v;
+  len(v.v) + len(c)
+}
+fn walked() -> integer {
+  ps = [In { v: [1] }, In { v: [2, 3] }];
+  n = 0;
+  for e in ps { n += len(e.v); }
+  n
 }
 ";
 
@@ -65,8 +82,8 @@ fn a_scoped_image_tells_what_each_store_does_in_the_sources_terms() {
     assert_eq!(
         lines,
         [
-            "store=mk@4 named=w in=record@7 ends=10:end(w),10:with(record@7)",
-            "store=record@7 named=f,first holds=mk@4 ends=8:rebind(first),10:end(first)",
+            "store=mk@5 owners=w in=record@8 ends=11:end(w),11:with(record@8)",
+            "store=record@8 owners=f,first holds=mk@5 ends=9:rebind(first),11:end(first)",
         ],
         "n_every's facts:\n{every}"
     );
@@ -76,7 +93,22 @@ fn a_scoped_image_tells_what_each_store_does_in_the_sources_terms() {
             "a lowering temp in a fact: {l}"
         );
     }
-    assert_eq!(facts(&data, "n_mk"), "store=new@2 returned");
+    assert_eq!(facts(&data, "n_mk"), "store=new@3 returned");
+    // `b` owns its record; `v = b.inner`, a struct-typed projection, views it (`@FR-B-View`);
+    // `c = b.inner.v` is a plain bind of a vector, a copy by `@FR-B-Copy`, which the lowering
+    // shares with `b`'s store instead (`elided=`).  The store ends once, with `b`.
+    let viewed = facts(&data, "n_viewed");
+    assert_eq!(
+        viewed.lines().nth(1),
+        Some("store=new@17 owners=b views=v elided=c ends=20:end(b)"),
+        "n_viewed's facts:\n{viewed}"
+    );
+    // A walk's loop variable views the element it was given (`@FR-I-Item`): it reaches `ps`'s
+    // store through the iterator, a lowering temp, and is a view of the store `ps` owns.
+    assert_eq!(
+        facts(&data, "n_walked"),
+        "store=new@23 owners=ps views=e ends=26:end(ps)"
+    );
 }
 
 #[test]

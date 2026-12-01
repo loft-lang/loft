@@ -535,8 +535,8 @@ fn store_facts_tell_each_store_in_the_sources_terms() {
     assert_eq!(
         store_facts_lines(Some("n_every")),
         [
-            "STATE n_every: store=mk@4 named=w in=record@7 ends=10:end(w),10:with(record@7)",
-            "STATE n_every: store=record@7 named=f,first holds=mk@4 ends=8:rebind(first),10:end(first)",
+            "STATE n_every: store=mk@4 owners=w in=record@7 ends=10:end(w),10:with(record@7)",
+            "STATE n_every: store=record@7 owners=f,first holds=mk@4 ends=8:rebind(first),10:end(first)",
         ],
         "n_every's store facts"
     );
