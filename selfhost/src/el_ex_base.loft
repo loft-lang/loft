@@ -3361,6 +3361,20 @@ pub fn struct_literal_def(e: el::El, n: integer) -> integer {
   }
 }
 
+pub fn literal_matches_struct(e: el::El, n: integer, sref: integer) -> boolean {
+  if sref < 0 {
+    return false;
+  }
+  if struct_literal_def(e, n) == sref {
+    return true;
+  }
+  tpl = el::def(e, sref).instance_of;
+  tpl >= 0 && match e.p.nodes[n] {
+    SStructLit { name, member, base } => base == null && el::qualified_def(e, name, member) == tpl,
+    _ => false
+  }
+}
+
 // The store type an element is read as in its slot (`OpGetField(…, 0, T)`): a struct enum's
 // own, a vector's inner vector's; -1 for an element read as it is.
 pub fn element_place_type(e: el::El, t: ir::TypeT) -> integer {

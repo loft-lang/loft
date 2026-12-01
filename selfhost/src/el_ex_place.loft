@@ -3079,7 +3079,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   }
   // A struct literal of the declared struct is built in place in the local, as without the
   // annotation (`parse_object`'s destination hint).
-  if e.p.nodes[rhs!] is SStructLit && struct_ref(e, el_types::base(declared!)) >= 0 && struct_literal_def(e, rhs!) == struct_ref(e, el_types::base(declared!)) {
+  if e.p.nodes[rhs!] is SStructLit && struct_ref(e, el_types::base(declared!)) >= 0 && literal_matches_struct(e, rhs!, struct_ref(e, el_types::base(declared!))) {
     vars.bind_declares = true;
     o = el_ex_into::object_into(e, vars, v, rhs!);
     vars.bind_declares = false;

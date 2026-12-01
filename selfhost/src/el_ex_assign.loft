@@ -2033,7 +2033,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // first, the detach where a local's build resets it, the record built into the slot.
   // A literal that reads a VIEW of the parameter is built apart (`rebuild_watch`'s
   // `build_apart`): the in-place road would free what the view still names.
-  if vars.vars[v].argument && struct_ref(e, pt0) >= 0 && !hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && e.p.nodes[rhs!] is SStructLit && struct_literal_def(e, rhs!) == struct_ref(e, pt0) && !el_ex_closure::syntax_reads_view_of(e, vars, rhs!, v) {
+  if vars.vars[v].argument && struct_ref(e, pt0) >= 0 && !hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && e.p.nodes[rhs!] is SStructLit && literal_matches_struct(e, rhs!, struct_ref(e, pt0)) && !el_ex_closure::syntax_reads_view_of(e, vars, rhs!, v) {
     orig = if e.first_pass { -1 } else { el_vars::rebind_witness(vars, v) };
     vars.vars[v].argument = false;
     vars.bind_declares = declaring;

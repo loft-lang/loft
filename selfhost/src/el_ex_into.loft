@@ -145,9 +145,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !el_ex_object::literal_def(e, d) {
-    _ = el_ex_object::literal_instance(e, vars, d, fields, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } });
-    el::refuse(e, "a literal of something other than a declared struct");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    li = el_ex_object::literal_instance(e, vars, d, fields, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } });
+    if li >= 0 && el::def(e, li).def_type == el::DT_STRUCT && !el_types::is_open_instance(e, li) {
+      d = li;
+    } else {
+      el::refuse(e, "a literal of something other than a declared struct");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
   }
   el_ex_pattern::name_fields(e, d, fields);
   vt = el_vars::tp(vars, v);

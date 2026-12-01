@@ -755,7 +755,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             // around the type (a vector over it, a typed local, a field) register what Rust
             // registers there (register, then refuse).
             if inst >= 0 && len(keys) == 0 && member == "" {
-              el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
+              if is_open_instance(e, inst) || el::def(e, inst).def_type != el::DT_STRUCT {
+                el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
+              }
               it = el::def(e, inst).returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
             }

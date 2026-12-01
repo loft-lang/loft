@@ -168,18 +168,18 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
       _ => ""
     };
     d = if plain_name == "" { -1 } else { el::def_nr(e, plain_name) };
+    tv_found = false;
     for tv in e.type_vars {
       if tv.spelling == plain_name {
-        el::refuse(e, "a `sizeof` of a type variable");
-        return ex(ir::NdNull, int_t);
+        tv_found = true;
       }
     }
-    if plain_name == "" || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
+    if plain_name == "" || tv_found || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
       t = el_types::parse_type(e, st!);
       if t == null {
         return ex(ir::NdNull, int_t);
       }
-      return sized(e, packed_size(e, t!, d), int_t);
+      return sizeof_value(e, t!, d, int_t);
     }
     value = st;
   }
@@ -189,7 +189,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
   }
   aft = assoc_field_type(e, vars, value!);
   if aft != null {
-    return sized(e, packed_size(e, aft!, -1), int_t);
+    return sizeof_value(e, aft!, -1, int_t);
   }
   x = match e.p.nodes[value!] { STy { name: nm } => name_expression(e, vars, nm, "", false), _ => el_ex_assign::expression(e, vars, value!) };
   en = match el_types::base(x.tp) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
@@ -199,11 +199,25 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
     }
     return ex(variant_size(e, vars, x.code, en, packed_size(e, x.tp, -1)), int_t);
   }
+  if el_types::type_var(e, el_types::base(x.tp)) >= 0 {
+    return sizeof_value(e, x.tp, -1, int_t);
+  }
   if !(el_types::base(x.tp) is TyTuple) && elm_def(e, x.tp) < 0 {
     el::refuse(e, "a `sizeof` of a value of this type: {type_kind(x.tp)}");
     return ex(ir::NdNull, int_t);
   }
-  sized(e, packed_size(e, x.tp, -1), int_t)
+  sizeof_value(e, x.tp, -1, int_t)
+}
+
+pub fn sizeof_value(e: el::El, tp: ir::TypeT, alias: integer, int_t: ir::TypeT) -> Ex {
+  if e.first_pass {
+    return ex(ir::NdNull, int_t);
+  }
+  tvh = el_types::type_var(e, el_types::base(tp));
+  if tvh >= 0 {
+    return ex(el_ir::cl(e, "OpSizeofRef", [ir::NdInt { n: -2147483647 }, ir::NdInt { n: tvh }]), int_t);
+  }
+  sized(e, packed_size(e, tp, alias), int_t)
 }
 
 pub fn sized(e: el::El, n: integer, int_t: ir::TypeT) -> Ex {
@@ -260,6 +274,9 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
     TyTrie { n: _ } => { return collection_size(e, t); },
     TyTuple { elems } => {
       d = el_types::tuple_def_of(e, elems);
+      if d >= 0 {
+        el_schema::lay_out_late(e, d);
+      }
       kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
       return if kt == el::NO_TYPE { -1 } else { e.b.types[kt]!.size };
     },

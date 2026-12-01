@@ -1171,7 +1171,9 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
 // `ls_can_be_record_buffer`: the local has the record result's own type (an unknown one passes).
 fn record_shaped(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
   vt = el_types::without_deps(el_types::base(el_vars::tp(vars, v)));
-  el_types::is_unknown(vt) || el_types::is_equal(e, vt, el_types::without_deps(el_types::base(ret)))
+  rb = el_types::without_deps(el_types::base(ret));
+  variant_of_ret = match vt { TyReference { n: vd } => el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == el_types::struct_enum_def(rb), _ => false };
+  el_types::is_unknown(vt) || variant_of_ret || el_types::is_equal(e, vt, rb)
 }
 
 // The body block's last statement's expression (its syntax), or -1.

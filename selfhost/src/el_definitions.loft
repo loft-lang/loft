@@ -54,8 +54,14 @@ pub fn elab_file(e: el::El, file: integer) {
   e.lambda_next = [];
   // (Each pass reads a file's field defaults into a struct context table of its own, from 0.)
   e.dflt_vars = 0;
+  if !e.default && e.file != "" {
+    el::note_source_file(e, e.source, e.file);
+  }
   match e.p.nodes[file] {
     SFile { items } => {
+      if !e.default && has_package_directive(e.p, items) {
+        el::note_package_file(e, e.file);
+      }
       claim_declared_type_names(e, items);
       use_region(e, items);
       for it in items {
@@ -194,17 +200,16 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
 // it and resumes this file afterwards — and every `use` queues the import it makes, applied
 // once the region is read (`apply_pending_imports`).
 fn use_region(e: el::El, items: vector<integer>) {
-  package = has_package_directive(e.p, items);
   for it in items {
     match e.p.nodes[it] {
-      SUse { at } => { use_decl(e, it, package); },
+      SUse { at } => { use_decl(e, it); },
       _ => {}
     }
   }
   apply_pending_imports(e);
 }
 
-fn use_decl(e: el::El, it: integer, package: boolean) {
+fn use_decl(e: el::El, it: integer) {
   public = false;
   own = false;
   lib = "";
@@ -221,11 +226,6 @@ fn use_decl(e: el::El, it: integer, package: boolean) {
       names = ns;
     },
     _ => { return; }
-  }
-  // (Refused, but read as Rust reads it — a package module's `use` loads its sibling — so the
-  // definitions it brings register as Rust's do: register, then refuse.)
-  if package {
-    el::refuse(e, "a `#package` file in a `use`");
   }
   if own {
     el::refuse(e, "a `use self::` of a package's own module");
@@ -319,9 +319,6 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   if tree == null {
     el::refuse(e, "a library that does not parse");
     return;
-  }
-  if has_package_directive(p, file_items(p, tree!)) {
-    el::refuse(e, "a `#package` file in a `use`");
   }
   // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
   // which the library's tree is about to overwrite (`@FR-B-View`).
@@ -732,32 +729,12 @@ fn shadowed(cand: text, id: text, root: text) -> boolean {
   if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
     return false;
   }
-  c = absolute(cand);
+  c = el::absolute(cand);
   rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel != "" && starts_with(c, "{absolute("{root}/{rel}")}/") {
+  if rel != "" && starts_with(c, "{el::absolute("{root}/{rel}")}/") {
     return false;
   }
-  starts_with(c, "{absolute(root)}/")
-}
-
-// A path as one space to compare in: relative to the working directory made absolute, `.` and
-// `..` steps folded (`plain_canonical`, without following links).
-fn absolute(p: text) -> text {
-  full = if starts_with(p, "/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
-  parts: vector<text> = [];
-  for seg in full.split('/') {
-    if seg == "" || seg == "." {
-      continue;
-    }
-    if seg == ".." {
-      if len(parts) > 0 {
-        parts = parts[..len(parts) - 1];
-      }
-      continue;
-    }
-    parts += [seg];
-  }
-  "/{join(parts, "/")}"
+  starts_with(c, "{el::absolute(root)}/")
 }
 
 // `Parser::find_sibling_file`: package `id` beside the package, `<parent>/<id>/src/<id>.loft`,
@@ -1126,10 +1103,11 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
   // (A `value struct` is a struct as any other in the parsed image: its register treatment is
   // a later pass's.)
   if len(tvars) > 0 {
-    // Refused, but the TEMPLATE is registered first, as Rust's `parse_struct` declares it —
-    // its header bound (`bind_type_header`), its fields read over the placeholders, at the
-    // token after the header — so every later definition keeps Rust's number.
-    if e.first_pass && !value && el::def_nr(e, name) < 0 {
+    if value {
+      el::refuse(e, "a value struct or a struct template");
+      return;
+    }
+    if e.first_pass {
       tnt = el::name_tok(e, at, name);
       hd = tnt + 1;
       depth = 0;
@@ -1145,7 +1123,17 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
         hd += 1;
       }
       tpos = el::pos_at(e, hd + 1);
-      td = el::add_def(e, name, tpos, el::DT_STRUCT);
+      td = if el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+      if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::def(e, td).source != el::STD_SOURCE {
+        e.b.data.definitions[td].def_type = el::DT_STRUCT;
+        e.b.data.definitions[td].position = tpos;
+        e.adopted += [td];
+      } else if td >= 0 {
+        el::refuse(e, "a struct over an existing name");
+        return;
+      } else {
+        td = el::add_def(e, name, tpos, el::DT_STRUCT);
+      }
       el::set_returned(e, td, ir::TyReference { n: td, dep: [] });
       saved_tv = e.type_vars;
       bound = true;
@@ -1165,17 +1153,33 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
         }
       }
       e.b.data.definitions[td].def_type = el::DT_TYPE_TEMPLATE;
-      // `bind_type_header`: the variables in HEADER order, which an instance's arguments bind
-      // by position — recorded only when every one of them bound.
       if len(params) == len(tvars) {
         e.b.data.definitions[td].type_params = params;
       }
       if bound {
         parse_fields(e, td, fields);
+      } else {
+        el::refuse(e, "a value struct or a struct template");
       }
       e.type_vars = saved_tv;
+      return;
     }
-    el::refuse(e, "a value struct or a struct template");
+    td = el::def_nr(e, name);
+    if td < 0 || el::def(e, td).def_type != el::DT_TYPE_TEMPLATE || len(el::def(e, td).type_params) != len(tvars) {
+      return;
+    }
+    saved_tv = e.type_vars;
+    tparams = el::def(e, td).type_params;
+    for tv in tvars {
+      match e.p.nodes[tv] {
+        STVar { name: tvn } => {
+          e.type_vars += [el::TypeVar { spelling: tvn, holder: tparams[tv#index]! }];
+        },
+        _ => {}
+      }
+    }
+    parse_fields(e, td, fields);
+    e.type_vars = saved_tv;
     return;
   }
   nt = el::name_tok(e, at, name);
@@ -3472,9 +3476,10 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       e.b.data.definitions[sd].operator_form = c.operator_form;
       e.b.data.definitions[sd].returned_ref = c.returned_ref;
       e.b.data.definitions[sd].returned_const = c.returned_const;
-      // (A `-> Self?` heap answer is not carried past its stub: registered as Rust registers it,
-      // then refused by name.)
-      if heap && rt is TyOptional {
+      // (A `-> Self?` vector answer is not carried past its stub: registered as Rust registers it,
+      // then refused by name.  Record and struct-enum `-> Self?` answers share their dense twin's
+      // `__retbuf` ABI, `@FR-N-Road`, loft#1934.)
+      if rb is TyVector && rt is TyOptional {
         el::refuse(e, "a bound method answering a tuple, a keyed collection or a nullable heap value");
         return false;
       }
