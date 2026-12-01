@@ -77,7 +77,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // A `par` loop over a keyed collection, an iterator or a text is materialised into a vector
   // first (`materialise_keyed_for_par`, `materialise_iter_for_par`): refused by name, as are a
   // destructure and a filter; a range is materialised below (`par_range`).
-  if par != null && (len(binds) > 1 || filter != null) {
+  if par != null && filter != null {
     el::refuse(e, "a `par` loop that destructures, filters or walks a range");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -284,7 +284,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     var_tp = ir::TyReference { n: td, dep: [vec] };
   }
   if par != null {
-    return el_par::par_for(e, vars, el_par::Walk { src_id: src_id, id: id, x: x, vec: vec, elem: elem, var_tp: var_tp, loop_nr: loop_nr }, par!, body!);
+    return el_par::par_for(e, vars, el_par::Walk { src_id: src_id, id: id, x: x, vec: vec, elem: elem, var_tp: var_tp, loop_nr: loop_nr, binds: if destructure { binds } else { [] }, members: members }, par!, body!);
   }
   // A function value's walk: the loop variable is the function type borrowing the walked vector.
   fn_walk = el_types::base(elem) is TyFunction && !rev && par == null;
@@ -543,6 +543,7 @@ pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, 
     }
     mv = loop_var(vars, if nm == "_" { "" } else { nm }, if nm == "_" { "_" } else { el_vars::loop_binding(vars, nm) }, mt);
     el_vars::set_name(vars, "{el_vars::name_of(vars, mv)}#member", mv);
+    vars.pending_loop_binders += [mv];
     bound += [mv];
   }
   bound

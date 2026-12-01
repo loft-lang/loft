@@ -264,7 +264,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // (An element type named by a forward reference — `default: vector<Value>` above `enum
   // Value` — is still the stub's on the first pass; it settles at the file's end.)
   forward_elem = e.first_pass && el_types::base(p.tp) is TyVector && el_types::is_unknown(inner);
-  if !forward_elem && ((fnr < 0 && !e.first_pass) || el_types::is_unknown(inner)) {
+  tuple_member_vec = fnr < 0 && pos >= 0 && el_ex_pattern::push_op(inner) != "" && !(el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0);
+  if !forward_elem && ((fnr < 0 && !tuple_member_vec && !e.first_pass) || el_types::is_unknown(inner)) {
     el::refuse(e, "an append to a collection of this type: {type_kind(p.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }

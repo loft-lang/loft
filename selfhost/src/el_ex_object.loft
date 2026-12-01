@@ -1053,7 +1053,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     mt = el_types::base(m);
     ht = el_types::base(vts[m#index]!);
     rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit;
+    vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit;
     item = items[m#index]!;
     // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
     plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
@@ -1069,6 +1070,20 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if rec_fit {
       rkt = ir::NdInt { n: el::def(e, struct_ref(e, mt)).known_type };
       ops += [el_ir::cl(e, "OpCopyRecord", [item, el_ir::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+    } else if vec_fit {
+      mvin2 = match mt { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
+      vkt = el_schema::vector_type(e, el_schema::content_type(e, mvin2));
+      fref = el_ir::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: vkt }]);
+      vempty = match el_ir::unspan(item) {
+        NdNull => true,
+        NdInsert { items: vii } => len([for vo in vii if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0,
+        _ => false
+      };
+      if vempty {
+        ops += [el_ir::cl(e, "OpClearVector", [fref])];
+      } else {
+        ops += [el_ir::cl(e, "OpReplaceVector", [fref, item, ir::NdInt { n: el_ex_vector::append_row(e, mvin2) }])];
+      }
     } else {
       ops += [write_at(e, ta, r, mpos, item)];
     }
@@ -1385,8 +1400,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
   proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(slot_code)) };
-  // A tagged `S?` slot spells its own absence (`wrap_projection_nullable`).
-  if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) {
+  // A tagged `S?` slot spells its own absence (`wrap_projection_nullable`, `@FR-N-Opt`: `has_null`).
+  if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
   }
   if e.first_pass {

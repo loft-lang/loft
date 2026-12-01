@@ -653,7 +653,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
   vdeps = el_types::deps(el_vars::tp(vars, v));
-  rebind = !keep && !starts && !vars.vars[v].argument && len(vdeps) > 0 && is_scalar(elem);
+  rebind = !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && is_scalar(elem);
   if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind {
     el::refuse(e, "a vector slice bound to a local that has a store");
     return null;

@@ -146,6 +146,8 @@ pub struct Vars {
   // The `SIndex` node an assignment is about to bind, whose vector slice it lowers itself
   // (`materialize_iterator`); -1 for none.
   pub slice_node: integer = -1,
+  // Destructured loop binders (`for (a, b) in …`) waiting for the loop body's block to open.
+  pub pending_loop_binders: vector<integer> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass
   pub unique: hash<UniqueCount[name]>,

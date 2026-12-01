@@ -223,8 +223,12 @@ pub fn bind_root(e: el::El, n: ir::Node, w: integer, rt: ir::TypeT) -> ir::Node 
 pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   el_vars::open_block(vars);
   // A loop's variable belongs to the loop's BODY: the `for` header binds it, this block is where.
-  if context == "for" && el_vars::current_loop(vars) >= 0 {
+  if (context == "for" || context == "parallel for") && el_vars::current_loop(vars) >= 0 {
     el_vars::record_binding(vars, el_vars::current_loop(vars));
+    for pb in vars.pending_loop_binders {
+      el_vars::record_binding(vars, pb);
+    }
+    vars.pending_loop_binders = [];
   }
   r = block_body(e, vars, n, context, result);
   el_vars::close_block(vars);
@@ -693,11 +697,11 @@ pub fn splice(l: vector<ir::Node>, items: vector<ir::Node>) -> vector<ir::Node> 
 // tuple's own on the second pass (`tuple_member_copy`), so the tuple does not borrow the
 // record.  A read taken member by member (`vars.tuple_raw`) stands as it is.
 fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
-  if n == vars.tuple_raw || e.first_pass || !(r.tp is TyTuple) {
+  if n == vars.tuple_raw || e.first_pass || !(el_types::base(r.tp) is TyTuple) {
     return r;
   }
   items = match el_ir::unspan(r.code) { NdTuple { items: ri } => ri, _ => [] };
-  elems = match r.tp { TyTuple { elems: re } => re, _ => [] };
+  elems = match el_types::base(r.tp) { TyTuple { elems: re } => re, _ => [] };
   if len(items) == 0 || len(items) != len(elems) {
     return r;
   }
@@ -708,17 +712,38 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
     if !reads {
       return r;
     }
-    if el_types::base(elems[it#index]!) is TyText {
-      w = el_vars::work_text_p2(vars);
-      owned = ir::TyText { dep: [w] };
-      out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
-      tps += [owned];
+    mt = elems[it#index]!;
+    mb = el_types::base(mt);
+    froot = place_root(e, it);
+    if mb is TyText {
+      if froot >= 0 && vars.vars[froot].argument {
+        out += [it];
+        tps += [ir::TyText { dep: [froot] }];
+      } else {
+        w = el_vars::work_text_p2(vars);
+        owned = ir::TyText { dep: [w] };
+        out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
+        tps += [owned];
+      }
+    } else if n == vars.expect_node && !(mt is TyOptional) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
+      if !(mb is TyReference) && froot >= 0 && vars.vars[froot].argument && !(el_vars::tp(vars, froot) is TyRefVar) {
+        out += [it];
+        tps += [el_types::with_deps(el_types::without_deps(mt), [froot])];
+      } else {
+        mc = el_ex_tuple::tuple_member_copy(e, vars, ex(it, el_types::without_deps(mt)));
+        if mc == null {
+          return r;
+        }
+        out += [mc!.code];
+        tps += [mc!.tp];
+      }
     } else {
       out += [it];
-      tps += [elems[it#index]!];
+      tps += [mt];
     }
   }
-  ex(ir::NdTuple { items: out }, ir::TyTuple { elems: tps })
+  res_tp = ir::TyTuple { elems: tps };
+  ex(ir::NdTuple { items: out }, if r.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp })
 }
 
 // `Parser::expression`: one expression node.  `e.at` names its first token while it is
@@ -1110,7 +1135,7 @@ fn append_place(e: el::El, vars: el_vars::Vars, n: integer) -> AppendPlace {
       td = match el_types::base(bt) { TyReference { n: tn } => if starts_with(el::def(e, tn).name, "__tuple<") { tn } else { -1 }, _ => -1 };
       // (…and so is a member of an ELEMENT of a vector of tuples, `y[0].1`: the element is its
       // `__tuple<…>` record in the vector's store, the member a field read rooted at the vector.)
-      if td < 0 && e.p.nodes[tin!] is SIndex {
+      if td < 0 && (e.p.nodes[tin!] is SIndex || e.p.nodes[tin!] is SMember) {
         match el_types::base(bt) {
           TyTuple { elems: tge } => {
             if index >= 0 && index < len(tge) {

@@ -43,6 +43,7 @@ loft-suite/rules/binding/B-Scope/1679-a-call-through-a-rebound-name-reaches-the-
 loft-suite/rules/binding/B-Scope/1700b-a-closure-captures-the-binding-its-name-spells-now.loft
 loft-suite/rules/binding/B-Scope/1700c-a-later-bind-splits-where-pass-one-cannot-type-the-ended-binding.loft
 loft-suite/rules/binding/B-Scope/1700d-a-split-binds-literal-is-built-into-the-new-binding.loft
+loft-suite/rules/binding/B-Scope/1802-a-par-loop-variable-ends-with-its-loop.loft
 loft-suite/rules/binding/B-Scope/1955b-a-rebind-reading-its-old-value-keeps-it.loft
 loft-suite/rules/binding/B-Scope/2389-a-local-first-bound-in-a-later-arm-is-in-scope-for-its-free.loft
 loft-suite/rules/binding/B-Scope/2401-a-capture-reassigned-in-a-nested-block-is-read-after-it.loft
@@ -669,6 +670,7 @@ loft-suite/rules/tuples/T-Cons/1230-a-keyed-tuple-element-owns-a-copy.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
 loft-suite/rules/tuples/T-Cons/1674-a-tuple-literal-copies-every-heap-member.loft
+loft-suite/rules/tuples/T-Cons/1689-a-tuples-heap-member-is-its-own-copy.loft
 loft-suite/rules/tuples/T-Cons/2256-a-text-member-branch-is-copied-per-arm.loft
 loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are-written-in-place.loft
 loft-suite/rules/tuples/T-Record/a-link-to-a-narrow-tuple-member-writes-the-member.loft
@@ -851,6 +853,7 @@ tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft
 tests/scripts/17-min-max-clamp.loft
 tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft
 tests/scripts/174-foreign-file.loft
+tests/scripts/174-foreign-view.loft
 tests/scripts/174-slice-copy.loft
 tests/scripts/177-reclaim-early-return.loft
 tests/scripts/1796-a-constant-a-nullable-narrow-slot-cannot-hold-is-refused.loft
@@ -965,6 +968,7 @@ tests/scripts/890-consumed-lift-double-free.loft
 tests/scripts/899-unbound-file-read-only-vector.loft
 tests/scripts/915-loop-variable-per-loop.loft
 tests/scripts/927-trie-spatial-linked-group.loft
+tests/scripts/953-call-result-into-nested-vector.loft
 tests/scripts/974-accessor-returned-record-borrows-its-container.loft
 tests/scripts/978-branch-join-carries-both-arms-borrows.loft
 tests/scripts/980-variant-field-answers-its-own-variant.loft
