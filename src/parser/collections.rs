@@ -7684,10 +7684,11 @@ use #count instead"
             crate::data::CursorKeeps::NONE,
         );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
 
         // for CallRef path, assign the fn-ref value before the loop.
         if let Some(fv) = fn_ref_var {
@@ -7695,12 +7696,21 @@ use #count instead"
         }
 
         let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let body = if let Some(d) = fn_d_nr {
+        let mut body = if let Some(d) = fn_d_nr {
             self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
         } else {
             let rt = fn_ret_type.clone();
             self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
         };
+        let body_tp = fn_ret_type.clone();
+        self.settle_walk_keep(
+            walk_keep,
+            for_var,
+            &mut for_next,
+            &mut Value::Null,
+            &mut body,
+            &body_tp,
+        );
 
         self.refuse_closure_carrying_collection(&out_elem);
         self.data.vector_def(&mut self.lexer, &out_elem);
@@ -7865,17 +7875,18 @@ use #count instead"
             crate::data::CursorKeeps::NONE,
         );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
 
         if let Some(fv) = fn_ref_var {
             fill = Value::Insert(vec![fill, v_set(fv, list[1].clone())]);
         }
 
         let (elem_arg, elem_arg_tp) = self.callback_element_arg(&in_type, for_var, &var_tp);
-        let if_step = if let Some(d) = fn_d_nr {
+        let mut if_step = if let Some(d) = fn_d_nr {
             self.callback_call(d, vec![elem_arg], vec![elem_arg_tp])
         } else {
             Value::CallRef(fn_ref_var.unwrap(), vec![elem_arg])
@@ -7886,7 +7897,15 @@ use #count instead"
         // loop variable's `Reference(__tuple<…>)` assigns a DbRef into a tuple slot.  A
         // second unbox rather than reusing the one above, because the two read at
         // different points of the loop — the collect runs only when the predicate passed.
-        let (body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
+        let (mut body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
+        self.settle_walk_keep(
+            walk_keep,
+            for_var,
+            &mut for_next,
+            &mut if_step,
+            &mut body,
+            &var_tp,
+        );
 
         if !Self::is_resolved_collection(&types[0]) {
             self.refuse_closure_carrying_collection(&out_elem);
@@ -8966,7 +8985,8 @@ use #count instead"
             crate::data::CursorKeeps::NONE,
         );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
         let for_next = v_set(for_var, iter_next);
@@ -8986,6 +9006,16 @@ use #count instead"
             )
         };
 
+        // `@FR-I-Resume` — the predicate is a call, which may write the collection walked: the
+        // key given is kept right after the end test.
+        let keep = self.keep_reads(walk_keep, for_var);
+        let break_if_done = if keep.is_empty() {
+            break_if_done
+        } else {
+            let mut ops = vec![break_if_done];
+            ops.extend(keep);
+            Value::Insert(ops)
+        };
         let mut preamble = vec![v_set(vec_var, list[0].clone())];
         if let Some(fv) = fn_ref_var {
             preamble.push(v_set(fv, list[1].clone()));
@@ -9702,5 +9732,84 @@ impl Parser {
         let mut block = block.clone();
         block.operators = vec![stepped];
         (Value::Insert(setup), Value::Block(block))
+    }
+}
+
+impl Parser {
+    /// [`Self::iterator`] for a walk that keeps the key it gives (`@FR-I-Resume`): the step,
+    /// and the locals its key goes into — empty when the walk does not resume by key.  The
+    /// caller hands both to [`Self::settle_walk_keep`] once the body is parsed.
+    pub(crate) fn iterator_by_key(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+        iter_var: u16,
+        pre_var: Option<u16>,
+    ) -> (Value, Vec<(u16, u32, usize)>) {
+        self.walk_keep.clear();
+        let outer = std::mem::replace(&mut self.walk_by_key, true);
+        let next = self.iterator(code, is_type, should, iter_var, pre_var);
+        self.walk_by_key = outer;
+        (next, std::mem::take(&mut self.walk_keep))
+    }
+
+    /// `@FR-I-Resume` — the statements that keep the key a walk gave, read off its loop variable
+    /// `for_var`, where any of `parts` (its body, its filter) may write a keyed collection; none,
+    /// and `for_next` stepping by position, where none can.
+    pub(crate) fn walk_keep_reads(
+        &mut self,
+        keep: Vec<(u16, u32, usize)>,
+        for_var: u16,
+        for_next: &mut Value,
+        parts: &[&Value],
+    ) -> Vec<Value> {
+        if keep.is_empty() {
+            return Vec::new();
+        }
+        if !parts
+            .iter()
+            .any(|p| Self::may_write_collections(&self.data, p))
+        {
+            self.step_by_position(for_next);
+            return Vec::new();
+        }
+        self.keep_reads(keep, for_var)
+    }
+
+    /// The statements that read the key a walk gave off its loop variable into the locals it
+    /// keeps it in (`@FR-I-Resume`).
+    pub(crate) fn keep_reads(&mut self, keep: Vec<(u16, u32, usize)>, for_var: u16) -> Vec<Value> {
+        let mut reads = Vec::new();
+        for (at, el, f_nr) in keep {
+            let read = self.get_field(el, f_nr, Value::Var(for_var));
+            reads.push(v_set(at, read));
+        }
+        reads
+    }
+
+    /// `@FR-I-Resume` — a walk built by [`Self::iterator_by_key`], once its body and filter are
+    /// parsed: where they may write a keyed collection, the key the walk gave is read off the
+    /// loop variable ahead of the filter (or, with none, at the head of the body); where they
+    /// cannot, the walk steps by position.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settle_walk_keep(
+        &mut self,
+        keep: Vec<(u16, u32, usize)>,
+        for_var: u16,
+        for_next: &mut Value,
+        if_step: &mut Value,
+        body: &mut Value,
+        body_tp: &Type,
+    ) {
+        let mut reads = self.walk_keep_reads(keep, for_var, for_next, &[&*body, &*if_step]);
+        if reads.is_empty() {
+            return;
+        }
+        if *if_step == Value::Null {
+            Self::prepend_destructure(body, reads, body_tp);
+        } else {
+            Self::destructure_into_filter(if_step, &mut reads);
+        }
     }
 }

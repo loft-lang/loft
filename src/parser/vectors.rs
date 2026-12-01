@@ -4166,7 +4166,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         );
         let errors_before_iterable = self.lexer.diagnostics().error_count();
         super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
-        let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
         if !self.first_pass && iter_next == Value::Null {
             // The `for` statement's two recovery rules (loft#1453): the fallback line only
             // when `iterator` reported nothing of its own — a nullable source is refused
@@ -4188,7 +4189,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // wrote.
             return Type::Never;
         }
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
         self.vars.loop_var(for_var);
         Self::destructure_into_filter(&mut if_step, &mut destructure_setup);
         let in_loop = self.in_loop;
@@ -4229,6 +4230,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.expected = saved_expected;
         self.restore_loop_spelling(spelling);
+        self.settle_walk_keep(
+            walk_keep,
+            for_var,
+            &mut for_next,
+            &mut if_step,
+            &mut body,
+            &body_type,
+        );
         Self::prepend_destructure(&mut body, destructure_setup, &body_type);
         // @PLN187 — the comprehension is a vector of what its body yields.
         if self.abstract_on() {

@@ -17999,10 +17999,11 @@ impl Parser {
             crate::data::CursorKeeps::NONE,
         );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
 
         let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(..))
             && let Value::Set(_, rhs) = for_next.unspan()
@@ -18104,7 +18105,9 @@ impl Parser {
             v_set(acc_var, fold_call)
         };
 
-        let loop_body = vec![for_next, break_if_null, fold_step];
+        // `@FR-I-Resume` — the fold may write the collection it walks: keep the key given.
+        let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&fold_step]);
+        let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
 
         // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
         // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.

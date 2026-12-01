@@ -4609,7 +4609,8 @@ impl Parser {
                 Box::new(Type::Null),
                 crate::data::CursorKeeps::NONE,
             );
-            let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
+            let (iter_next, walk_keep) =
+                self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
                 diagnostic!(
                     self.lexer,
@@ -4625,7 +4626,7 @@ impl Parser {
             {
                 create_iter = Value::Insert(vec![fill, create_iter]);
             }
-            let for_next = v_set(for_var, iter_next);
+            let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
             let in_loop = self.in_loop;
             self.in_loop = true;
@@ -4633,6 +4634,8 @@ impl Parser {
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
+            // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
+            let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&block, &if_step]);
             let mut lp = vec![for_next];
             let source = if pre_var.is_some() {
                 &create_iter
@@ -4648,6 +4651,7 @@ impl Parser {
                 &var_tp,
             );
             lp.extend(end);
+            lp.extend(keep);
             if if_step != Value::Null {
                 lp.push(v_if(if_step, Value::Null, Value::Continue(0)));
             }
