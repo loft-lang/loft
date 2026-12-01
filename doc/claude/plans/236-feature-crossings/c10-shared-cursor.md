@@ -576,8 +576,20 @@ collection written between two `next`s; `g5.loft`, a generator lambda over a `so
   source.  A holder rebinding the collection's owner while the cursor lives leaves the cursor on
   the collection it was made over.  Suite: `I-Cursor/a-keyed-collection-is-a-cursor-that-resumes-
   by-key` (fails on 5e6c8404b0); the refusal cell now refuses a keyed cursor of another item.
-- Open: an append written in the body to the walked sorted or index is still refused at compile
-  time, although the walk now defines it (the owner's call).
+- An append written in the body to the walked sorted or index compiles (owner: lift it);
+  `check_iter_safety` keeps the refusal for a vector, a hash, a spatial and a trie.  Suite:
+  `I-Resume/the-body-may-append-to-the-sorted-or-index-it-walks` (refused on b2518b0254).
+- **Open — the loop variable of a keyed walk is never materialised** (`(B-View)`,
+  `(H-Materialise)`; on main, both backends, no diagnostic).  A `sorted` walk's variable names
+  a POSITION: after a removal or insert before it (`s[2] = null`, `s += [..]`, or a call doing
+  either) it reads, and WRITES, another record (`p.v = "W"` lands in the inserted record).  An
+  `index` or `hash` walk's variable reads null once its record is removed or replaced by key.
+  Due: the value at the bind, writes after the disturbance reaching the copy only, the author
+  told.  `for p0 in s { p = p0; … }` already answers so (a copy each round).  Why the view walk
+  misses it: the variable is bound from the step block, which `view_place_in` does not read as
+  a projection; and the copy must land AFTER the walk's null test, which the bind-site copy
+  does not.  Matrix: kind × disturbance (remove/insert before, remove/replace current) × route
+  (inline, call) × use after (read, write, none) × consumer (for, comprehension, lambda body).
 
 ## What it touches
 
