@@ -504,7 +504,6 @@ t_5float_sin
 t_5float_sqrt
 t_5float_tan
 t_5index_size
-t_6C#1#g1_#next
 t_6K#1#g2_#compare
 t_6K#1#g2_OpLt
 t_6K#2#g2_#plus
@@ -515,6 +514,7 @@ t_6T#2#g2_OpLt
 t_6T#3#g2_#plus
 t_6T#3#g2_OpAdd
 t_6T#5#g1_children
+t_6T#6#g1_#next
 t_6single_#compare
 t_6single_#divided_by
 t_6single_#minus
