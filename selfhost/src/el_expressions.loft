@@ -48,6 +48,14 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       r = boxed_tail_into(e, vars, inner, w, td);
       return if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } };
     },
+    NdReturn { inner } => {
+      match el_ir::unspan(inner) {
+        NdBlock { block } => if block[0].name == "synthetic_tuple_return" { return n; },
+        _ => {}
+      }
+      r = boxed_tail_into(e, vars, inner, w, td);
+      return if r == null { null } else { ir::NdReturn { inner: r! } };
+    },
     NdIf { cond, t, f } => {
       a = boxed_tail_into(e, vars, t, w, td);
       b = boxed_tail_into(e, vars, f, w, td);
@@ -106,6 +114,18 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       vplace = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: vk }]);
       ops += [el_ir::cl(e, "OpAppendVector", [vplace, m, ir::NdInt { n: vrow }])];
+      continue;
+    }
+    if !e.first_pass && is_nullable_wrapper(e, full) {
+      syn = el_types::struct_enum_def(full);
+      already_some = match el_ir::unspan(m) { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
+      if already_some {
+        ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, m)];
+      } else {
+        nslot = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
+        nmval = if el_ir::unspan(m) is NdNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { m };
+        ops += el_ex_into::nullable_slot_write(e, vars, syn, nslot, nmval);
+      }
       continue;
     }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
@@ -404,8 +424,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       },
       _ => {}
     }
-    // (Minted on the second pass alone, after the body's own work refs.)
-    bw = if e.first_pass { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
+    // (Minted on the second pass alone, after the body's own work refs — only when the tail
+    // itself yields a tuple; an explicit `return (…)` was already boxed by `return_expr`.)
+    bw = if e.first_pass || (b.tp is TyNever) { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
     match code {
       NdBlock { block } => {
         bl = block[0];
@@ -414,15 +435,20 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           boxed_bad = true;
         }
         if !e.first_pass && !boxed_bad {
-          owned = ir::TyReference { n: btd, dep: [bw] };
-          nt = boxed_tail_into(e, vars, el_ir::last(bl.operators), bw, btd);
-          if nt == null {
-            el::refuse(e, "a boxed tuple answered by something other than a tuple literal: {el_ex_copy::tail_kind(e, vars, code)}");
-          } else {
-            // A branch tail is answered through a `return` (as Rust's `block_result` has it).
-            bl.operators[len(bl.operators) - 1] = if el_ir::unspan(nt!) is NdIf { el_ir::respan(nt!, ir::NdReturn { inner: el_ir::unspan(nt!) }) } else { nt! };
+          if b.tp is TyNever {
             bl.result = [ir::TyReference { n: btd, dep: [] }];
             code = ir::NdBlock { block: [bl] };
+          } else {
+            owned = ir::TyReference { n: btd, dep: [bw] };
+            nt = boxed_tail_into(e, vars, el_ir::last(bl.operators), bw, btd);
+            if nt == null {
+              el::refuse(e, "a boxed tuple answered by something other than a tuple literal: {el_ex_copy::tail_kind(e, vars, code)}");
+            } else {
+              // A branch tail is answered through a `return` (as Rust's `block_result` has it).
+              bl.operators[len(bl.operators) - 1] = if el_ir::unspan(nt!) is NdIf { el_ir::respan(nt!, ir::NdReturn { inner: el_ir::unspan(nt!) }) } else { nt! };
+              bl.result = [ir::TyReference { n: btd, dep: [] }];
+              code = ir::NdBlock { block: [bl] };
+            }
           }
         }
       },
@@ -529,12 +555,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     chained = el_ex_deliver::lambda_call_chain(e, vars, code, rb, result);
     code = if chained != null { chained! } else { el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result) };
   } else if lambda && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector && result is TyOptional {
-    // (A `vector<T>?` lambda's literal tail is copied into its late buffer the same way.)
-    code = el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result);
+    // (A `vector<T>?` lambda's call or literal tail is delivered through its late buffer.)
+    chained = el_ex_deliver::lambda_call_chain(e, vars, code, rb, result);
+    if chained != null {
+      code = chained!;
+      lam_done = true;
+    } else {
+      code = el_ex_deliver::lambda_vector_copy(e, vars, code, rb, result);
+    }
   }
-  // A nullable vector a CALL answers at the tail (`fn(k) -> vector<integer>? { g(k) }`): Rust
-  // renames the buffer onto the call's work ref (`__ref_N` the hidden parameter, the result
-  // `["??"]`), as `vector_return` refuses it for a named function — refused here alike.
   if lambda && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector && result is TyOptional && starts_with(el_ex_copy::tail_kind(e, vars, code), "call") {
     el::refuse(e, "a function returning a nullable vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
   }
@@ -549,10 +578,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     if cc != null {
       code = cc!;
     } else if el_ex_deliver::ncc_over_capture(e, code) {
-      // A nullable result keeps `__retbuf`, each arm materialised into it.  A dense one
-      // renames the buffer onto a work ref, the body borrowing the lambda's placeholder for the
-      // capture — a variable this port's lambdas do not keep: refused by name.
-      nc = if result is TyOptional { el_ex_deliver::ncc_capture_copy(e, vars, code, rb) } else { null };
+      nc = el_ex_deliver::ncc_capture_copy(e, vars, code, rb);
       if nc != null {
         code = nc!;
       } else {
@@ -2080,6 +2106,9 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       e.b.data.definitions[d].attributes += [na];
       el_vars::become_argument(vars, v);
       dep += [len(el::def(e, d).attributes) - 1];
+      if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
+        e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
       el_vars::set_var_type(vars, v, stack);
     }
   }

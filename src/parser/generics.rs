@@ -133,7 +133,8 @@ impl Parser {
             }
             None => return false,
         };
-        for &iface_nr in bounds {
+        let expanded = self.data.expand_interface_bounds(bounds);
+        for iface_nr in expanded {
             for child_nr in self.data.children_of(iface_nr) {
                 if Self::interface_method_name(&self.data, child_nr).as_deref() != Some(method) {
                     continue;
@@ -532,6 +533,12 @@ impl Parser {
             }
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
+            // A member still a forward stub mints no record yet (`Data::tuple_def`): keep the
+            // bare tuple, as `boxed_tuple_return` does.  `Reference(u32::MAX)` reached
+            // `data.def(u32::MAX)` — an internal compiler error (`@FR-F-Order`, D-call-33).
+            if synth == u32::MAX {
+                return returned;
+            }
             return Type::Reference(synth, crate::data::Deps::none());
         }
         let wide = u32::from(crate::variables::size(
@@ -542,6 +549,9 @@ impl Parser {
         if elems.iter().any(crate::data::has_lifetime_concern) || (wide && !has_fn) {
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
+            if synth == u32::MAX {
+                return returned;
+            }
             Type::Reference(synth, crate::data::Deps::none())
         } else {
             returned
@@ -1576,6 +1586,50 @@ impl Parser {
         });
     }
 
+    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — lower each marked `.to_text()` / `as text` call on a
+    /// `<T: Printable>` bound whose concrete type has no 1-argument `operator to_text` (a struct,
+    /// enum, vector, or 2-parameter `operator to_text(self, spec: text)`) through `append_data`
+    /// with the default empty spec, matching concrete `"{x}"`.
+    pub(super) fn resolve_pending_to_text(&mut self, code: &mut Value, bindings: &[(u32, Type)]) {
+        code.for_each_child_mut(&mut |c| self.resolve_pending_to_text(c, bindings));
+        if let Value::Call(_, args) = code.unspan_mut()
+            && args.len() == 4
+            && matches!(args[2].unspan(), Value::Int(Self::TO_TEXT_PENDING))
+            && let Value::Int(holder) = *args[3].unspan()
+        {
+            let concrete = bindings
+                .iter()
+                .find(|(h, _)| *h as i32 == holder)
+                .map_or(Type::Unknown(0), |(_, t)| t.clone());
+            let expr = args[0].clone();
+            let create_stack = self.data.def_nr("OpCreateStack");
+            let wv = if let Value::Block(bl) = args[1].unspan()
+                && let Some(Value::Call(op, a)) = bl.operators.last().map(Value::unspan)
+                && *op == create_stack
+                && let Some(Value::Var(w)) = a.first().map(Value::unspan)
+            {
+                *w
+            } else {
+                self.vars.work_text_p2(&mut self.lexer)
+            };
+            let append_value = match expr.unspan() {
+                Value::Var(v) => *v,
+                _ => u16::MAX,
+            };
+            let mut list = vec![v_set(wv, Value::Text(String::new()))];
+            self.append_data(
+                concrete,
+                &mut list,
+                wv,
+                append_value,
+                &expr,
+                crate::parser::OUTPUT_DEFAULT,
+            );
+            list.push(Value::Var(wv));
+            *code = crate::parser::v_block(list, Type::Text(Deps::frame1(wv)), "Formatted string");
+        }
+    }
+
     /// Lower each marked format hole of a fresh monomorph with the type the instance binds its
     /// type variable to: `append_data`, the lowering a concrete hole gets, spec checks and all.
     /// Run inside the instance's frame, as [`Self::resolve_content_eq`] is.
@@ -1595,9 +1649,24 @@ impl Parser {
                 .find(|(h, _)| *h as i32 == *holder)
                 .map_or(Type::Unknown(0), |(_, t)| t.clone());
             let (append, append_value) = (*append, *append_value as u16);
-            let (spec, token) = (spec.clone(), token.clone());
+            let (mut spec, token) = (spec.clone(), token.clone());
+            let mut eff_radix = *radix;
+            // `@PLN99` × `@FR-G-Mono` — when the concrete struct defines its own `operator
+            // to_text(self, spec: text)`, a single-letter spec like `:j` that the template parsed
+            // into `state.radix` belongs in `state.spec`, matching concrete `"{c:j}"`.
+            if spec.is_empty()
+                && eff_radix != 10
+                && let Type::Reference(fd, _) = concrete.base()
+                && self.data.def_type(*fd) == DefType::Struct
+            {
+                let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
+                if m != u32::MAX && self.data.def(m).operator_form() {
+                    spec = Self::radix_letter(eff_radix).to_string();
+                    eff_radix = 10;
+                }
+            }
             let state = OutputState {
-                radix: *radix,
+                radix: eff_radix,
                 width: args[2].clone(),
                 token: &token,
                 plus: *plus,
@@ -1613,6 +1682,162 @@ impl Parser {
             return;
         }
         code.for_each_child_mut(&mut |c| self.resolve_pending_formats(c, bindings));
+    }
+
+    /// `@FR-G-Mono` — specialise deferred `type_of`, `field_value`, and `type_name` markers inside
+    /// a fresh monomorph against the instance's concrete types.
+    pub(super) fn resolve_pending_reflection(
+        &mut self,
+        code: &mut Value,
+        bindings: &[(u32, Type)],
+    ) {
+        code.for_each_child_mut(&mut |c| self.resolve_pending_reflection(c, bindings));
+        let concrete_from = |this: &mut Self, expr: Option<Value>, idx: i32| -> Type {
+            if let Some(Value::Var(v)) = expr.as_ref().map(Value::unspan)
+                && (*v as usize) < this.vars.count() as usize
+            {
+                return this.vars.tp(*v).clone();
+            }
+            this.pending_reflect_types
+                .get(idx as usize)
+                .cloned()
+                .map_or(Type::Unknown(0), |t| {
+                    let sub = Self::substitute_all(t, bindings);
+                    this.close_open(&sub, bindings)
+                })
+        };
+        if let Value::Call(d_nr, args) = code.unspan() {
+            let d_nr = *d_nr;
+            if args.len() == 3
+                && matches!(args[0].unspan(), Value::Int(Self::REFLECT_TYPE_PENDING))
+                && let Value::Int(idx) = *args[2].unspan()
+            {
+                let a1 = args[1].clone();
+                let concrete = concrete_from(self, Some(a1), idx);
+                let kt = self.reflect_type_id(&concrete);
+                *code = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
+                return;
+            }
+            if args.len() == 4
+                && matches!(args[2].unspan(), Value::Int(Self::REFLECT_FIELD_PENDING))
+                && let Value::Int(packed) = *args[3].unspan()
+            {
+                let idx = packed & 0x00FF_FFFF;
+                let stride = (packed >> 24) & 0xFF;
+                let (a0, a1) = (args[0].clone(), args[1].clone());
+                let concrete = concrete_from(self, Some(a0.clone()), idx)
+                    .peel_link()
+                    .clone();
+                let is_record = matches!(&concrete, Type::Reference(cd, _)
+                    if !self.data.def(*cd).name().starts_with("__tuple<"));
+                let kt = if is_record {
+                    self.get_type(&concrete)
+                } else {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "field_value needs a record — {} has no fields to read",
+                            concrete.source_name(&self.data)
+                        );
+                    }
+                    u16::MAX
+                };
+                *code = Value::Call(
+                    d_nr,
+                    vec![a0, a1, Value::Int((stride << 16) | i32::from(kt))],
+                );
+                return;
+            }
+            if args.len() == 2
+                && matches!(args[0].unspan(), Value::Int(Self::TYPE_NAME_PENDING))
+                && let Value::Int(idx) = *args[1].unspan()
+            {
+                let concrete = concrete_from(self, None, idx);
+                *code = Value::Text(self.data.display_type_name(&concrete));
+            }
+        }
+    }
+
+    /// `@FR-G-Mono` — unroll each deferred `for f in x#fields` inside a fresh monomorph against
+    /// its concrete struct type, or refuse at instantiation when the bound type is not a struct.
+    pub(super) fn resolve_pending_fields(&mut self, code: &mut Value, bindings: &[(u32, Type)]) {
+        code.for_each_child_mut(&mut |c| self.resolve_pending_fields(c, bindings));
+        let pending = match code.unspan() {
+            Value::Block(bl)
+                if bl.name == "field_iter"
+                    && bl.operators.len() == 1
+                    && let Value::Call(_, args) = bl.operators[0].unspan()
+                    && args.len() == 5
+                    && matches!(args[0].unspan(), Value::Int(Self::FIELDS_PENDING))
+                    && let (Value::Int(holder), Value::Int(loop_var)) =
+                        (args[1].unspan(), args[2].unspan()) =>
+            {
+                Some((*holder, *loop_var, args[3].clone(), args[4].clone()))
+            }
+            Value::Call(_, args)
+                if args.len() == 5
+                    && matches!(args[0].unspan(), Value::Int(Self::FIELDS_PENDING))
+                    && let (Value::Int(holder), Value::Int(loop_var)) =
+                        (args[1].unspan(), args[2].unspan()) =>
+            {
+                Some((*holder, *loop_var, args[3].clone(), args[4].clone()))
+            }
+            _ => None,
+        };
+        if let Some((holder, loop_var, source_expr, body)) = pending {
+            let var_tp = match source_expr.unspan() {
+                Value::Var(v) if (*v as usize) < self.vars.count() as usize => {
+                    Some(self.vars.tp(*v).clone())
+                }
+                _ => None,
+            };
+            let concrete = if let Some(ref tp) = var_tp {
+                tp.peel_link().clone()
+            } else {
+                let tmpl = Type::Reference(holder as u32, Deps::none());
+                let sub = Self::substitute_all(tmpl, bindings);
+                self.close_open(&sub, bindings).peel_link().clone()
+            };
+            if let Type::Reference(concrete_nr, _) = &concrete
+                && self.data.def_type(*concrete_nr) == DefType::Struct
+                && !self.data.def(*concrete_nr).name().starts_with("__tuple<")
+            {
+                let before_refs: std::collections::HashSet<u16> =
+                    self.vars.work_references().into_iter().collect();
+                let mut unrolled = Value::Null;
+                self.unroll_field_iteration_blocks(
+                    *concrete_nr,
+                    loop_var as u16,
+                    &source_expr,
+                    &body,
+                    &mut unrolled,
+                );
+                for r in self.vars.work_references() {
+                    if !before_refs.contains(&r) {
+                        // Match pass 2's `uses = 0` reset (`Function::copy_names`) so the
+                        // monomorph lowers `f = __ref_k` identically to its concrete twin.
+                        self.vars.clear_uses(r);
+                        if !matches!(self.vars.tp(r).base(), Type::Text(_))
+                            && self.work_ref_takes_preamble(r)
+                        {
+                            self.set_call_refs.push(r);
+                        }
+                    }
+                }
+                *code = unrolled;
+            } else {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "#fields requires a struct variable, got {}",
+                        concrete.source_name(&self.data)
+                    );
+                }
+                *code = Value::Null;
+            }
+        }
     }
 
     /// `@FR-G-Mono` — size each pending `sizeof` of a fresh monomorph at the type its holder is
@@ -1860,6 +2085,9 @@ impl Parser {
         self.resolve_content_eq(&mut code, bindings);
         self.resolve_pending_sizeof(&mut code, bindings);
         self.resolve_pending_formats(&mut code, bindings);
+        self.resolve_pending_to_text(&mut code, bindings);
+        self.resolve_pending_reflection(&mut code, bindings);
+        self.resolve_pending_fields(&mut code, bindings);
         let returned = self.data.def(d_nr).returned().clone();
         if matches!(returned, Type::Optional(_)) && Self::every_result_is_a_tuple_read(&code, true)
         {

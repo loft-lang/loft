@@ -72,7 +72,8 @@ impl Parser {
                 .or_else(|| original.split_once("__sel_"))
                 .map_or_else(|| original.clone(), |(set, _)| set.to_string())
         } else {
-            original
+            // An operator's key shows as its form (`@FR-Op-Name`): `compare`, never `#compare`.
+            crate::data::Data::form_of_key(&original).to_string()
         };
         let callarg_nstore =
             crate::keys::callarg_nstore_enabled() && !Self::is_null_transparent(&callee_name);
@@ -436,7 +437,7 @@ impl Parser {
                     let context = format!(
                         "argument {} of call to {}",
                         nr + 1,
-                        self.data.def(d_nr).original_name()
+                        crate::data::Data::form_of_key(&self.data.def(d_nr).original_name())
                     );
                     // `arg_pos[nr]` is the argument's start, captured in
                     // `parse_call`; the lexer cursor has drifted to `)` / `,`.

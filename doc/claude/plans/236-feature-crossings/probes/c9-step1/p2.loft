@@ -1,0 +1,5 @@
+// @EXPECT: 5 7
+fn plus(a: integer, b: integer) -> integer { a + b }
+struct W { n: integer }
+fn plus(self: W, o: W) -> integer { self.n + o.n }
+fn main() { println("{plus(2, 3)} {W { n: 3 }.plus(W { n: 4 })}"); }

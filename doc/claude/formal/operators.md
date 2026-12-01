@@ -18,17 +18,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## The rules
 
 ```
-  (Op-Back)    form on a user type τ         is the call          the operator definition
-               a < b, a <= b, a > b, a >= b  a.compare(b)          operator compare(self: τ, other: U) -> Ordering
-               a + b                         a.plus(b)             operator plus(self: τ, other: U) -> V
-               a - b                         a.minus(b)            operator minus(self: τ, other: U) -> V
-               a * b                         a.times(b)            operator times(self: τ, other: U) -> V
-               a / b                         a.divided_by(b)       operator divided_by(self: τ, other: U) -> V
-               a % b                         a.remainder(b)        operator remainder(self: τ, other: U) -> V
-               -a                            a.negate()            operator negate(self: τ) -> V
-               x as T                        x.to_t()              operator to_t(self: S) -> T   (Op-Conv)
-               for e in x                    x.next()              operator next(self: τ) -> E?
-               "{x}", "{x:spec}"             x.to_text(), x.to_text(spec)
+  (Op-Back)    form on a user type τ         is ONE call of        the operator definition
+               a <=> b, a < b, a <= b, …     compare(a, b)         operator compare(self: τ, other: U) -> Ordering
+               a + b                         plus(a, b)            operator plus(self: τ, other: U) -> V
+               a - b                         minus(a, b)           operator minus(self: τ, other: U) -> V
+               a * b                         times(a, b)           operator times(self: τ, other: U) -> V
+               a / b                         divided_by(a, b)      operator divided_by(self: τ, other: U) -> V
+               a % b                         remainder(a, b)       operator remainder(self: τ, other: U) -> V
+               -a                            negate(a)             operator negate(self: τ) -> V
+               x as T                        to_t(x)               operator to_t(self: S) -> T   (Op-Conv)
+               for e in x                    next(x), per item     operator next(self: τ) -> E?
+               "{x}", "{x:spec}"             to_text(x), to_text(x, spec)
                                                                    operator to_text(self: τ) -> text,
                                                                    operator to_text(self: τ, spec: text) -> text
 
@@ -51,17 +51,27 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                an ordinary method; a use of the form on a type that has only such a method,
                and no other way to answer it, is refused naming the method and the keyword.
 
-  (Op-Name)    an `operator` definition is also an ordinary method: `a.compare(b)` and
-               `compare(a, b)` call it (F-OneBody).
+  (Op-Name)    an `operator` definition is reached only through its form: the calls of the
+               (Op-Back) table are what the form does, never a spelling a program writes.  A
+               written call of the name — `a.plus(b)`, `plus(a, b)`, `x.to_text()`, in a
+               generic through a bound too — is refused naming the form to write (`a + b`,
+               `-a`, `a <=> b`, `x as T`).  `next` is the one whose form IS a call: `next(c)` /
+               `c.next()` steps a cursor ((I-Cursor)) — it has no symbol, and `for` is the walk.  The name is not taken: a plain `fn` of it on
+               the same type and a free `fn` of it are ordinary functions beside the
+               definition (Op-Mark, F-OneBody), the stdlib's operators on the built-in types
+               included.  @C176.
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
                The right operand's type is never asked and no form is commuted; each operand
                is evaluated once, left to right.
 
-  (Op-Order)   the four order forms read ONE `compare` call:
-                 a < b  ≡ a.compare(b) == Less        a <= b ≡ a.compare(b) != Greater
-                 a > b  ≡ a.compare(b) == Greater     a >= b ≡ a.compare(b) != Less
+  (Op-Order)   `a <=> b` IS the `compare` call, its `Ordering`, at the precedence of the order
+               forms and like them not chained; the four order forms read that ONE call:
+                 a < b  ≡ (a <=> b) == Less           a <= b ≡ (a <=> b) != Greater
+                 a > b  ≡ (a <=> b) == Greater        a >= b ≡ (a <=> b) != Less
+               On a built-in type `<=>` is the stdlib's `operator compare`; inside a generic,
+               the bound's (`Ordered`).
 
   (Op-Result)  the form is the call: its type is the method's return type — no wrap is added for
                a nullable operand — and an operand of nullable type is discharged, and warned
@@ -92,16 +102,23 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                to_text`; a plain `fn next` / `fn to_text` is an ordinary method, and the form on
                a type with only such a method is refused naming it.
 
-  (Op-Conv)    `x as T` calls `x.to_t()` where `t` is T's name in snake case (`DateTime` →
+  (Op-Conv)    `x as T` is one call of `operator to_t(x)` where `t` is T's name in snake case (`DateTime` →
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
                exactly T.  T is one of the six base types or a non-generic struct or enum; a
                generic instance and a narrowed integer have no `to_` name.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
-               conversion.  `x as text` calls `to_text`, with an empty spec where the type
-               defines only the spec form.  A plain `fn to_<t>` is an ordinary method; an `as` it
+               conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or
+               the type's own `operator to_text` (Op-Fold) — and never null (an absent value
+               renders `null`); a text casts as itself.  A plain `fn to_<t>` is an ordinary method; an `as` it
                would have answered is refused naming it.
+
+  (Op-EnumNum) between a plain enum E (no variant carries fields) and an integer: `e as integer`
+               is e's variant number — declaration order, from 1 — and `i as E` is the variant
+               numbered i when 1 ≤ i ≤ n (E's n variants), `null` otherwise (0, a negative,
+               past the last, a null integer).  Both backends; the order the order forms and a
+               walk over E use ((I-Enum)).
 
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.
@@ -110,17 +127,20 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `Addable`'s `op +` by `operator plus(self: C, other: C) -> C`, `Subtractable`'s
                binary `op -` by `operator minus(…) -> C`, and `Numeric`'s `op *` by `operator
                times(…) -> C`; a monomorph's operator at such a `C` is that one call (`<` read
-               as `a.compare(b) == Less`).  `Numeric` also asks for unary `-`, which a user type
-               cannot define yet, so a user type does not meet `Numeric`.
+               as `(a <=> b) == Less`).  `Numeric` also asks for unary `-`, met by `operator
+               negate(self: C) -> C`, so a user type with `times` and `negate` meets `Numeric`.
 ```
 
 **In words.**  `operator compare(self: Date, other: Date) -> Ordering` makes `<`, `<=`, `>` and
 `>=` work on `Date`, each as one call of that method with the operands in the order they are
 written; `sort` and every generic bounded by `Ordered` read it too.  `operator plus`, `minus` and
-`times` do the same for `+`, `-` and `*`, and `a += b` is `a = a.plus(b)`; the left operand's
+`times` do the same for `+`, `-` and `*`, and `a += b` is `a = a + b`; the left operand's
 type decides, so `w * 3` can work where `3 * w` is refused.  The keyword is what opts a
 type in: the same method declared with `fn` is just a method, and `<` on that type is refused
-saying so.
+saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field order chains
+(`(self.a <=> o.a).then(self.b <=> o.b)`).  A definition is reached through its form alone:
+`a.plus(b)` is refused saying `a + b`, so the name `plus` stays free for a program's own
+`fn plus`.
 
 ## Where each rule is kept
 
@@ -131,7 +151,8 @@ saying so.
 | Op-Order, Op-Result | `Parser::order_through_compare` | the same script |
 | Op-Back (arithmetic), Op-Compound | `Parser::operator_member`, `arith_through_operator`, the arithmetic and compound sites (`parser/operators.rs`) | `loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-of-the-left-operand.loft`, `tests/parse_errors.rs` (`operator_plus_*`, `a_plain_plus_does_not_make_plus_work`) |
 | Op-Bound | `Data::operator_member_for` (a set's member counts only on its own receiver), `Parser::satisfaction_failures`, `substitute_type_in_value` | both scripts (`sort`, `min_of`, `max_of`, `sum`, user generics), `tests/parse_errors.rs` (`another_types_compare_set_does_not_meet_a_bare_variables_bound` and its control) |
-| Op-Name | the definition is an ordinary method | the same script |
+| Op-Name | the key an `operator` definition is registered under, `Data::op_key` (`#<form>`), read by every form site; the refusal, `Parser::operator_called_by_name` (`parser/visibility.rs`), at the method call (`parser/fields.rs`), the free call (`parser/calls.rs`) and the bound (`parser/fields.rs`) | `loft-suite/rules/operators/Op-Name/an-operator-is-not-called-by-name-refused.loft`, `…/an-operator-name-stays-free-for-a-program-s-own-function.loft` |
+| Op-Order (`<=>`) | the `<=>` token (`lexer.rs`), `Parser::three_way_compare` | `loft-suite/rules/operators/Op-Order/a-three-way-comparison-is-the-compare-call.loft` |
 | Op-Fold | the `next` lookups (`parser/collections.rs`, `parser/control.rs`) and the format route (`try_bound_to_text_call`, the spec reader in `parser/objects.rs`) | `loft-suite/attic/scripts/a-programs-own-iterator-works-like-a-built-in-one.loft` and the format guards, migrated; refusals in `tests/parse_errors.rs` |
 | Op-Conv | `Data::conversion_name`, `Parser::check_conversion_definition`, `Parser::operator_conversion` (the `as` site) | `loft-suite/rules/operators/Op-Fold/operator-next-to-text-and-to-type-drive-for-format-and-as.loft`, `tests/parse_errors.rs` (`operator_conversion_*`, `a_plain_to_integer_does_not_drive_as`) |
 | Op-Iface | the interface body (`parser/definitions.rs`), `Parser::satisfaction_failures` | `tests/scripts/845-generic-format.loft` (Printable through a user type) |

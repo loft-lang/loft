@@ -96,7 +96,8 @@ impl Run<'_> {
                 }
             }
             Value::Call(op, a) if *op == self.ops.distinct => {
-                let (distinct, mut same) = self.decide_distinct(a, st);
+                let (distinct, same) = self.decide_distinct(a, st);
+                let (distinct, mut same) = self.pair_arms(a, distinct, same);
                 // Where the two are the SAME, every name set holding one holds the other.
                 if let (Some(x), Some(w)) =
                     (self.operand_var(a.first()), self.operand_var(a.get(1)))
@@ -125,13 +126,22 @@ impl Run<'_> {
                         })
                         .map(|(v, _)| *v)
                         .collect();
-                    for k in Self::stores_of(&Self::pts(s, x)) {
-                        if let Some(info) = s.stores.get_mut(&k)
-                            && info.has(LIVE)
-                        {
+                    let x_stores = Self::stores_of(&Self::pts(s, x));
+                    let x_is_clos = self.is_closure_record(x);
+                    for (&k, info) in &mut s.stores {
+                        if !info.has(LIVE) {
+                            continue;
+                        }
+                        if x_stores.contains(&k) || (x_is_clos && info.live.contains(&x)) {
                             info.live.extend(names.iter().copied());
                             for alt in &mut info.alts {
                                 alt.extend(names.iter().copied());
+                            }
+                        } else if x_is_clos {
+                            for alt in &mut info.alts {
+                                if alt.contains(&x) {
+                                    alt.extend(names.iter().copied());
+                                }
                             }
                         }
                     }
@@ -343,6 +353,11 @@ impl Run<'_> {
             .iter()
             .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..) | Pt::Unknown));
         let stores: Vec<SKey> = Self::stores_of(&pts).into_iter().collect();
+        let may_end: Vec<SKey> = stores
+            .iter()
+            .copied()
+            .filter(|k| info_of(&st, *k).status & (ENDED | HANDED) != 0)
+            .collect();
         // Live: `x` names a store, and that store is live or handed on.
         let live_arm = {
             let mut s = st.clone();
@@ -382,6 +397,24 @@ impl Run<'_> {
                     }
                 } else {
                     possible = true;
+                }
+            }
+            // A store `x` names that cannot have ended or left is live wherever `x` names it
+            // (it exists there): on this arm `x` does not name it.  The pair relation reads the
+            // narrowed record local (`pairs.rs`).  `LOFT_RECORDS_NO_DEAD_ARM_NARROW=1` keeps `x`.
+            if followed
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEAD_ARM_NARROW").is_some())
+            {
+                let keep: Pts = pts
+                    .iter()
+                    .copied()
+                    .filter(|p| match p {
+                        Pt::Store(k) => may_end.contains(k),
+                        _ => true,
+                    })
+                    .collect();
+                if !keep.is_empty() && keep != pts {
+                    Self::narrow(&mut s, x, keep);
                 }
             }
             // Where no store `x` names can have ended, the dead arm is `x` null.

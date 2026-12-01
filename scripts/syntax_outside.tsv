@@ -28,7 +28,6 @@ fields	none: `s#fields` walks a type's fields at compile time
 @	none: binds a name to a pattern in a match arm; a pattern is not evaluated as an operand
 //	none: a comment
 :=	none: only looked for, to tell a block from a typed binding; it is not loft syntax
-not	decl: the deprecated `not null` modifier of a type
 const	decl: a modifier of a parameter's or a field's type
 limit	decl: a field's range, written with literals
 size	decl: a field's stored width, written with a literal

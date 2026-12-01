@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2708)
+// @PLN231 probe — REFUSED as expected (@GH2708 fixed in W0a)
 // Probe 63 — B-Ref-Reshape across a 2-hop `-> &T` chain: growing outer or inner vector while `&` link is live must be refused.
 struct Row { cells: vector<integer> }
 struct Grid { rows: vector<Row> }

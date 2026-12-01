@@ -184,8 +184,14 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
   }
   // A local built before is built again in place, as its first bind built it (`p = null`,
-  // its store, its fields); the scope pass frees the store it held.
-  if !matches {
+  // its store, its fields); the scope pass frees the store it held.  Where the local's current
+  // type does not match yet (`p = null` on pass 1, or an ended binding before `split_ended_bind`),
+  // pass 1 parses the fields and answers the rewritten record; pass 2 builds apart (`new_object`).
+  if !matches && e.first_pass {
+    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    return ex(ir::NdNull, ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
+  }
+  if !matches && vars.vars[v].argument {
     el::refuse(e, "a struct literal rebinding a local");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -201,7 +207,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
   }
   viewed_later = el_vars::viewed_in_pass_one(vars, v) && !el_vars::is_compiler_generated(vars, v);
-  if !e.first_pass && !vars.vars[v].argument && (len(el_types::deps(vt)) > 0 || viewed_before || viewed_later) {
+  if !e.first_pass && !vars.vars[v].argument && (!matches || len(el_types::deps(vt)) > 0 || viewed_before || viewed_later) {
     el_vars::mark_built(vars, v);
     // A variant's buffer is typed as its enum (`object_expr`'s `wt`), the record as the variant.
     wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };

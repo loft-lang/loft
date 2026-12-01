@@ -27,6 +27,8 @@ use binds;
 use own;
 use scope_value_struct;
 use scope_capture_adoption;
+use scope_closure_keep;
+use scope_lease_calls;
 use scope_text_replace;
 use scope_confinement;
 use scope_last_use;
@@ -58,6 +60,7 @@ use scope_const_fn;
 use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
+use scope_rebound_captures;
 
 // port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -70,6 +73,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free);
+  while len(free) < len(b.data.definitions) {
+    free += [true];
+  }
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
   scope_bound_append::rewrite_program(b, from);
   // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`), each
@@ -253,15 +259,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     code = scope_exit_record::rewrite(b, d, code, ph.function);
     // `(R-ForwardResult)` — a returned local bound from a call is built in the return buffer.
     code = scope_forward_result::rewrite(b, d_nr, code, ph.function);
-    // `@FR-R-MoveLast`'s host clause, then `(R-LiteralAppend)`.  A literal it would place
-    // where a stored reference may name the store refuses (`is_ref_named`, not in the image).
-    lh = scope_literal_host::refusal(b, d, code, ph.function);
-    if lh != "" {
-      refused += ["{d.name}: {lh}"];
-      refused_nrs += [d_nr];
-      continue;
-    }
-    code = scope_literal_host::rewrite(b, d, code, ph.function);
+    // `@FR-R-MoveLast`'s host clause, then `(R-LiteralAppend)`.
+    code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables);
     code = scope_literal_append::rewrite(b, d, code, ph.function);
     // `@FR-R-ReturnField`.
     code = scope_return_field::rewrite(b, d, code, ph.function);
@@ -339,26 +338,10 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
       refused += ["{d.name}: host_result::rewrite_program: a recursion answering its own calls' results"];
     }
   }
-  // loft#2357 (`rebound_captures::release_rebound_captures`, and its let-go point 5
-  // `detach_staying_record_backings`) and loft#2363 (`owner_handover::hand_over_owned_captures`)
-  // rewrite a settled body where a capture is rebound in a loop, or held by two records through
-  // owner slots: not transcribed, refused where they fire.
-  for d in b.data.definitions {
-    if d#index < from || !(settled[d#index] ?? false) || d.def_type != 1 || len(d.code) == 0 {
-      continue;
-    }
-    if env_variable("LOFT_NO_REBOUND_CAPTURES") == null {
-      rb: vector<integer> = [];
-      scope_capture_builds::captures_rebound_in_a_loop(d.code[0]!, ops.set_dbref, rb);
-      if len(rb) > 0 && record_slot_of(d.code[0]!, d.variables, ops.set_dbref, rb) {
-        refused += ["{d.name}: rebound_captures::release_rebound_captures: a capture rebound in a loop"];
-        continue;
-      }
-    }
-    if env_variable("LOFT_NO_OWNER_HANDOVER") == null && owner_holds_shared(d.code[0]!, d.variables, ops.set_dbref) {
-      refused += ["{d.name}: owner_handover::hand_over_owned_captures: a capture two records hold through owner slots"];
-    }
-  }
+  // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
+  // last of its names to let go, decided by store identity at each let-go point.
+  scope_rebound_captures::release_rebound_captures(b, from, settled, ops);
+  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // #682 — which closure captures a record ADOPTS, decided on the settled bodies
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
@@ -398,79 +381,15 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
       refused += ["{d.name}: capture_adoption::cascade_before_record_frees: a closure record released, its cascade one this pass refused"];
     }
   }
+  // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
+  scope_rebound_captures::detach_staying_record_backings(b, from, settled, ops);
+  // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
+  scope_lease_calls::lease_calls(b, from, settled);
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
   refused
-}
-
-// `rebound_facts`' slots, as a trigger: a closure record's slot `OpSetDbRef(___clos_N, off, c)`
-// filled from a capture `c` the loop rebinds (a superset of the slots it keeps).
-fn record_slot_of(n: ir::Node, f: ir::Function, set_dbref: integer, rebound: vector<integer>) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 2 {
-      w = ir_pass_tree::var_of(args[0]!);
-      off = ir_pass_tree::int_of(args[1]!);
-      c = ir_pass_tree::var_of(args[2]!);
-      if w != null && off != null && c != null && scope_fn::has(rebound, c!) && scope_fn::name(f, w!).starts_with("___clos_") {
-        return true;
-      }
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(u) {
-    if record_slot_of(ch, f, set_dbref, rebound) {
-      return true;
-    }
-  }
-  false
-}
-
-// port: owner_handover.rs fn owner_holds, as a trigger — is a captured local held by MORE THAN
-// ONE closure record through a capture slot with an owner slot beside it?
-fn owner_holds_shared(code: ir::Node, f: ir::Function, set_dbref: integer) -> boolean {
-  slots: vector<integer> = [];
-  owns: vector<text> = [];
-  owner_holds_walk(code, f, set_dbref, slots, owns);
-  holders: vector<scope_scan::VarList> = [];
-  for p in slots {
-    w = p / 65536;
-    c = p % 65536;
-    if owns.contains("{w}:{scope_fn::name(f, c)}") {
-      scope_scan::list_add(holders, c, w);
-    }
-  }
-  for h in holders {
-    if len(h.items) > 1 {
-      return true;
-    }
-  }
-  false
-}
-
-fn owner_holds_walk(n: ir::Node, f: ir::Function, set_dbref: integer, slots: vector<integer>, owns: vector<text>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 2 {
-      w = ir_pass_tree::var_of(args[0]!);
-      off = ir_pass_tree::int_of(args[1]!);
-      x = ir_pass_tree::var_of(args[2]!);
-      if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
-        xn = scope_fn::name(f, x!);
-        if xn.starts_with("__own_") {
-          owns += ["{w!}:{xn[6..]}"];
-        } else {
-          scope_scan::set_add(slots, w! * 65536 + x!);
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(u) {
-    owner_holds_walk(c, f, set_dbref, slots, owns);
-  }
 }
 
 // The callees and function values named in `code` whose ownership summary reaches, through

@@ -42,16 +42,30 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       // loft#1601 — a keyed collection whose records hold a generator releases their frames
       // through its type's walk; any other keyed type has no hook.
       if keyed_holds_generator(b, t) {
-        scope_scan::refuse(s, "drops::drop_hook: a keyed collection's generator walk");
+        nr = keyed_frames_walk_nr(b, t);
+      } else {
+        return null;
       }
-      return null;
     }
   }
-  if nr == opt_names::NONE {
+  if nr == opt_names::NONE || nr < 0 {
     return null;
   }
   live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
   ir::NdIf { cond: live, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
+}
+
+// port: data.rs fn keyed_frames_name — `__frames_<Type::name>` for a keyed collection type.
+pub fn keyed_frames_walk_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
+  kn = match scope_fn::base(t) {
+    TySorted { n, keys } => "sorted<{b.data.definitions[n]!.name},[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]>",
+    TyIndex { n, keys } => "index<{b.data.definitions[n]!.name},[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]>",
+    TyHash { n, names } => "hash<{b.data.definitions[n]!.name},[{join([for nm in names { "\"{nm.name}\"" }], ", ")}]>",
+    TyRadix { n, names } => "spatial<{b.data.definitions[n]!.name},[{join([for nm in names { "\"{nm.name}\"" }], ", ")}]>",
+    TyTrie { n, key } => "trie<{b.data.definitions[n]!.name}[{key}]>",
+    _ => ""
+  };
+  if kn == "" { -1 } else { opt_names::image_def_nr(b, "__frames_{kn}") }
 }
 
 // port: data.rs fn keyed_holds_generator — a keyed type whose records hold a generator handle.
@@ -200,6 +214,15 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   }
   code = b.data.definitions[cascade]!.code;
   len(code) > 0 && runs_hooks(code[0]!, release_only)
+}
+
+// port: drops.rs fn rebuild_releases_displaced
+pub fn rebuild_releases_displaced(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  d = own::heap_def_nr(scope_fn::tp(f, v));
+  if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
+    return false;
+  }
+  !scope_fn::name(f, v).starts_with("___clos_") || closure_cascade_has_hooks(b, d!)
 }
 
 fn runs_hooks(n: ir::Node, release_only: vector<integer>) -> boolean {

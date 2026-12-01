@@ -1824,17 +1824,28 @@ impl Parser {
         // A reassignment inside the body drops the proof at the write (`narrowed_non_null` is
         // retained-against on assignment), which is what keeps the `cur = cur.next` step
         // honest: the proof covers the reads BEFORE the advance, and nothing after it.
-        let narrow_base = self.narrowed_non_null.len();
-        for (v, p) in self.narrowings_from_condition(&cond) {
-            if p {
-                self.narrowed_non_null.push(v);
+        if !self.is_neg_captures.is_empty() {
+            let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
+            self.is_neg_capture_bindings.clear();
+            let pos = self.is_neg_capture_pos.take();
+            if !self.first_pass {
+                let msg = diagnostic_format(
+                    Level::Error,
+                    format_args!(
+                        "`is not … {{ {} }}` field capture is only supported in an `if` statement",
+                        names.join(", ")
+                    ),
+                );
+                if let Some(p) = pos {
+                    self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+                } else {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
             }
         }
-        let proj_narrow = self.projection_narrowing_from_condition(&cond);
-        let proj_base = self.narrowed_non_null_exprs.len();
-        if let Some((ref e, true)) = proj_narrow {
-            self.narrowed_non_null_exprs.push(e.clone());
-        }
+        let while_facts = self.assume_condition(&cond, true);
+        let while_is_aliases = std::mem::take(&mut self.is_capture_aliases);
+        let mut while_is_bindings = std::mem::take(&mut self.is_capture_bindings);
         let not_cond = self.cl("OpNot", &[cond]);
         let break_if = v_if(
             not_cond,
@@ -1847,8 +1858,20 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
-        self.narrowed_non_null.truncate(narrow_base);
-        self.narrowed_non_null_exprs.truncate(proj_base);
+        if !while_is_bindings.is_empty()
+            && let Value::Block(bl) = &mut body
+        {
+            while_is_bindings.append(&mut bl.operators);
+            bl.operators = while_is_bindings;
+        }
+        for (name, old) in &while_is_aliases {
+            if let Some(old_nr) = old {
+                self.vars.set_name(name, *old_nr);
+            } else {
+                self.vars.remove_name(name);
+            }
+        }
+        self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
@@ -8209,24 +8232,19 @@ use a separate collection or add after the loop"
                 }
             }
         }
-        // @FR-O-Latest, loft#1466 — a CALL RESULT's borrow list is the CALLEE's answer, and on
-        // pass 1 the callee has not been read yet.  What pass 1 publishes for it is a guess
-        // about the shape the body will take; where the body MATERIALISES its answer
-        // (`return_projects_into_local` picking `MaterializeView`, which a nullable element
-        // binding needs because the tagged-slot read is not emittable on pass 1) the guess is a
-        // borrow of a parameter where the truth is a store of the callee's own.  `is_equal`
-        // collapses deps, so `change_var_type`'s equality early-return keeps the guess: the
-        // caller's local reads `-> S?["q"]`, `owns_freeable_store` sees a non-empty list, no
-        // free is emitted, and the record the callee minted is orphaned once per call.
+        // @FR-O-Latest, `(O-Witness)` — on pass 2 a binding's borrow list is rebuilt from its
+        // first assignment from a CALL: what the pass's earlier assignments to it contributed is
+        // cleared there.  A dep list is one per binding, flow-insensitively, so without the
+        // clear a local that viewed a store before it took a call's result (`x: H = s.h ?? b;
+        // x.id = 7; x = mk(9)`) still read as that view at the rebind, and the store it
+        // displaced was dropped one rebind late (loft-suite `H-Move/1628`, both backends).
+        // First, and not last: replacing at every assignment drops what the binding's other
+        // assignments contributed — that form freed the caller's vector under a sibling
+        // `t = head_dense(qd)` (loft#1466's dense control, `USE AFTER FREE`).
         //
-        // Pass 2 re-derives every assignment, so its union is the whole answer and pass 1's is
-        // redundant — the binding's list is therefore CLEARED at its first pass-2 assignment
-        // and rebuilt from there.  First, and not last: a dep list is flow-INsensitive, one
-        // list per binding for every assignment to it, so replacing at the LAST assignment
-        // drops what the binding's other assignments contributed.  Measured rather than
-        // reasoned — the replace-at-every-assignment form freed the caller's vector out from
-        // under a sibling `t = head_dense(qd)` in the same function, and this file's own dense
-        // control read `USE AFTER FREE store #13 type=main_vector<S66>`.
+        // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
+        // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
+        // for it to drop, and that cell passes without it.
         //
         // A CALL, and only a call, opens it: that is the producer whose deps are not the
         // caller's to know, the same bound loft#957 drew for the same reason.  Every other
@@ -12251,6 +12269,8 @@ use a separate collection or add after the loop"
                     self.narrowed_non_null.retain(|&x| x != var_nr);
                     self.divisor_nonzero.retain(|&x| x != var_nr);
                     self.math_sign_proven.retain(|(slot, _)| *slot != var_nr);
+                    self.variant_proven
+                        .retain(|(subj, _)| !ir_mentions_var(subj, var_nr));
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     let lambda = self.last_closure_lambda;

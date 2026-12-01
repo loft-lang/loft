@@ -59,12 +59,16 @@ impl Parser {
         let link = self.lexer.link();
         self.lexer.cont();
         let literal = match self.lexer.has_identifier() {
-            Some(f) if self.data.attr(variant, &f) != usize::MAX && self.lexer.has_token(":") => {
-                match self.lexer.has_identifier() {
-                    Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
-                        .iter()
-                        .any(|tok| self.lexer.peek_token(tok)),
-                    _ => true,
+            Some(f) if self.data.attr(variant, &f) != usize::MAX => {
+                if self.lexer.has_token(":") {
+                    match self.lexer.has_identifier() {
+                        Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
+                            .iter()
+                            .any(|tok| self.lexer.peek_token(tok)),
+                        _ => true,
+                    }
+                } else {
+                    self.lexer.has_token(",")
                 }
             }
             _ => false,
@@ -731,13 +735,35 @@ impl Parser {
                 return t;
             } else if !self.first_pass {
                 // generic-specific error for field access on T.
-                if let Some(tv_name) = self.generic_type_name(&t) {
-                    let tv_name = crate::data::Data::type_var_spelling(tv_name);
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "generic type {tv_name}: field access requires a concrete type",
-                    );
+                if let Some(tv_name) = self.generic_type_name(&t).map(str::to_string) {
+                    let tv_name = crate::data::Data::type_var_spelling(&tv_name);
+                    let holder_nr = match &t {
+                        Type::Reference(d, _) => *d,
+                        _ => u32::MAX,
+                    };
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&t)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `it.next()` steps a bound cursor: the bound's stub.
+                        return self.parse_method(code, step, t.clone());
+                    } else if crate::data::Data::is_operator_form_name(&field)
+                        && self.has_bound_for_method(
+                            &crate::data::Data::op_key(&field),
+                            holder_nr,
+                            None,
+                        )
+                    {
+                        // `@FR-Op-Name` — the bound's member is an operator, reached by its form.
+                        let msg = self.operator_by_name_message(&field, None);
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "generic type {tv_name}: field access requires a concrete type",
+                        );
+                    }
                 } else {
                     // INC#8 / QUALITY-history.md 6c: if a free function `n_<field>` exists
                     // whose first parameter is compatible with the receiver
@@ -759,7 +785,51 @@ impl Parser {
                     // `for` / `map` / `filter` were fixed there, a METHOD CALL was not.  One
                     // home answers all of them.
                     let recv = t.clone();
-                    if self.nullable_collection_refusal(
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&recv)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
+                        return self.parse_method(code, step, t.clone());
+                    }
+                    if field == "next"
+                        && matches!(recv.base(), Type::Iterator(_, _))
+                        && self.lexer.has_token("(")
+                    {
+                        // A coroutine's `g.next()` is the built-in `next(g)` (`(F-Recv)`: a
+                        // call has two spellings), which answered "Unknown field" here.
+                        self.lexer.token(")");
+                        let at = *self.lexer.pos();
+                        let receiver = code.clone();
+                        return self.dispatch_call(
+                            code,
+                            u16::MAX,
+                            "next",
+                            &[receiver],
+                            std::slice::from_ref(&recv),
+                            &[],
+                            &at,
+                            &[],
+                            &at,
+                        );
+                    }
+                    if let Some((msg, op)) = self.operator_called_by_name(&field, &recv) {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                        // Typed as the form would type it — the overload its arguments select —
+                        // so the refusal is the one thing said about the call.
+                        if self.lexer.has_token("(") {
+                            return self.parse_method_selecting(
+                                code,
+                                op,
+                                t.clone(),
+                                &super::control::MethodSelect::ByName {
+                                    name: crate::data::Data::op_key(&field),
+                                    dispatch: t.clone(),
+                                    fallback: op,
+                                },
+                            );
+                        }
+                    } else if self.nullable_collection_refusal(
                         &recv,
                         &format!("call `.{field}` on"),
                         "has that method",
@@ -1320,17 +1390,29 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
-        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
-        if !guarded {
-            return recv;
-        }
         let mut discs: Vec<i32> = owning
             .iter()
             .map(|&v| self.variant_disc(enum_d, true, v, ""))
             .collect();
         discs.sort_unstable();
         discs.dedup();
+        if !discs.contains(&0)
+            && self
+                .variant_proven
+                .iter()
+                .rev()
+                .find(|(p, _)| Self::same_projection(p, &recv))
+                .is_some_and(|(_, proven)| {
+                    !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
+                })
+        {
+            return recv;
+        }
+        let guarded = recv.is_place_read(&self.data);
+        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
+        if !guarded {
+            return recv;
+        }
         // A disc of 0 is `variant_disc`'s "could not resolve" answer, not a real struct-enum
         // tag (they are +1-biased). Guarding on it would test against a tag no value carries
         // and turn every access into null, so leave the access unchecked instead.
@@ -1394,17 +1476,23 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => None,
         }
         .or_else(|| {
-            let at = place.unspan();
-            self.variant_proven
+            let proven = self
+                .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| p.unspan() == at)
-                .and_then(|(_, disc)| {
-                    owning
-                        .iter()
-                        .copied()
-                        .find(|v| self.variant_disc(enum_d, true, *v, "") == *disc)
-                })
+                .find(|(p, _)| Self::same_projection(p, place))
+                .map(|(_, proven)| proven.clone())?;
+            let matched: Vec<u32> = owning
+                .iter()
+                .copied()
+                .filter(|v| proven.contains(&self.variant_disc(enum_d, true, *v, "")))
+                .collect();
+            let first = *matched.first()?;
+            let pos0 = self.field_position(first, field);
+            matched
+                .iter()
+                .all(|v| self.field_position(*v, field) == pos0)
+                .then_some(first)
         });
         if let Some(v) = known.filter(|v| owning.contains(v)) {
             let a = self.data.attr(v, field);

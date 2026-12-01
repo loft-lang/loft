@@ -430,9 +430,9 @@ fn area(s: &Shape) -> f64 {
 }
 ```
 
-Upside Each variant's behaviour lives in its own small function — easy to read and extend. Adding a new type of shape only requires a new fn area(self: NewShape) without modifying the dispatch site. Feels like OOP method overriding without the inheritance.
+Upside Each variant's behaviour lives in its own small function — easy to read and extend. Adding a new type of shape only requires a new fn area(self: NewShape) without modifying the dispatch site. Feels like OOP method overriding without the inheritance, and inline checks support is / is not over variant alternations (if s is not Circle { r } | Sphere { r } { return 0.0; }) as loft's early-exit guard narrowing.
 
-Downside A variant needs its own implementation only once something calls the method on a value held as the enum — that call is refused until every variant has one or the enum has a fallback (fn area(self: Shape)) — so a missing one surfaces at the first such call, not where the variant is declared. An empty-body stub (fn area(self: NewShape) -\> float { }) answers the type's default, 0.0, which a caller cannot tell from a computed one; Rust's match makes that decision visible at every site.
+Downside A variant needs its own implementation only once something calls the method on a value held as the enum — that call is refused until every variant has one or the enum has a fallback (fn area(self: Shape)) — so a missing one surfaces at the first such call, not where the variant is declared. An empty-body non-void stub (fn area(self: NewShape) -\> float { }) answers the type's default (0.0) and emits warning\[empty-body-return\] (denied under LOFT\_DENY\_WARNINGS=1) so an intended default is written explicitly as { 0.0 }.
 
 === Closures — same-scope capture works
 
@@ -501,9 +501,9 @@ fn max<T: PartialOrd>(a: T, b: T) -> T {
 // One function works for all comparable types.
 ```
 
-Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box, and interface declarations can carry default fn method bodies that implementors inherit or override with zero runtime overhead. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
+Upside Basic generic functions (identity, pick\_second, wrappers) work out of the box; interface declarations can extend superinterfaces (interface Sub: Base), declare companion types (type Item, usable in parameters and returns as B.Item), and carry default fn method bodies that implementors inherit or override with zero runtime overhead; and \<T: Printable\> formats structs, enums and vectors structurally or as JSON ("{x:j}") without \#\[derive\]. Collections (vector\<T\>, hash\<T\>, sorted\<T\>) are generic at the engine level, covering the most common need. No dyn Trait or impl Trait to learn.
 
-Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods and operators (including Self.Item companion types), and there are no trait objects (dyn Trait) or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
+Downside Interface bounds (\<T: Ordered\>, \<T: Addable\>, \<T: Printable\>) are structural and static-dispatch only — a type satisfies an interface implicitly by defining the required methods and operators, and there are no runtime trait objects (dyn Trait) or blanket impls. Rust's nominal traits and dynamic dispatch reach cases loft's static interfaces cannot.
 
 === String formatting — embedded expressions
 
@@ -592,7 +592,7 @@ let k = take_min(&mut t.right);
 
 Upside The code reads as the textbook algorithm: no take(), no unwrap(), no as\_mut(), and about a third shorter.  A field is a place: handed to a & parameter, a whole write in the callee writes that field, so a user's own tree, trie or list is built and taken apart without an index arena.
 
-Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on.  The call take\_min(t.right) does not show that it writes, and the unlink copies the subtree into the field where Rust's take() moves a pointer.
+Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on.  The call take\_min(t.right) does not show that it writes.
 
 
 = vs Python
@@ -1746,7 +1746,7 @@ fn add(a:  & integer, b: integer, c: integer = 0) {
 
 === Early Return
 
-Use 'return value;' to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting.
+Use 'return value;' to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting. Every path through a non-empty '-\> T' function must produce a 'T'. An empty braced stub ('fn blank() -\> integer { }') returns 'T''s default value for quick prototyping and emits 'warning\[empty-body-return\]' so an unfinished stub is never silent.
 
 ```rust
 fn classify(n: integer) -> text {
@@ -2201,11 +2201,13 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   assert(product == 120, "reduce product: {product}");
 ```
 
-You can chain these calls: filter first, then map, then reduce.
+You can chain these calls: filter first, then map, then reduce. Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any accumulator type (such as 'text'), and all three also accept keyed collections ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator\<T\>' generators.
 
 ```rust
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
   assert(result == 18, "filter+map+reduce: {result}");
+  joined = nums.filter(is_even_n).reduce("", |acc, x| { "{acc}{x};" });
+  assert(joined == "2;4;", "method chain + text accumulator: {joined}");
 }
 ```
 
@@ -2387,10 +2389,12 @@ fn touch8(w8: vector<integer>) {
 fn main() {
 ```
 
-Constructing a struct: name the fields you want to set. Fields you leave out default to zero (or null for nullable fields).
+Constructing a struct: name the fields you want to set. When a variable already has the field's name, write 'Product { name, price, stock: 50 }' as shorthand for 'name: name, price: price'. Fields you leave out default to zero (or null for nullable fields).
 
 ```rust
-  apple = Product {name: "Apple", price: 120, stock: 50 };
+  name = "Apple";
+  price = 120;
+  apple = Product {name, price, stock: 50 };
   assert(apple.price == 120, "price field: {apple.price}");
   assert(apple.name == "Apple", "name field: {apple.name}");
 ```
@@ -2589,7 +2593,8 @@ Writing null removes a subtree.
 'Product { price: 90, ..apple }' is a copy of 'apple' with 'price' written — exactly 'sale = apple; sale.price = 90;' in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and '..base' is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or '..(s as Circle)' inside 'if s is Circle'.
 
 ```rust
-  sale = Product { price: 90, ..apple };
+  price = 90;
+  sale = Product { price, ..apple };
   assert(sale.price == 90 && sale.name == "Apple" && sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
 ```
@@ -2782,13 +2787,13 @@ Calling area() on a value held as a 'Shape' works like a match on its variant, a
 fn area(self: Shape) -> float { 0.0 }
 ```
 
-That version is the '\_' arm: a variant with its own area() still runs it, and every other variant runs this one. A method only some variants have is fine as long as nothing calls it on a value held as the enum. An empty-body stub for one variant also covers it:
+That version is the '\_' arm: a variant with its own area() still runs it, and every other variant runs this one. A method only some variants have is fine as long as nothing calls it on a value held as the enum. An explicit default stub for one variant also covers it without warning:
 
 ```
-fn area(self: SomeVariant) -> float { }
+fn area(self: SomeVariant) -> float { 0.0 }
 ```
 
-Give the stub a real body — '{ 0.0 }' — when anything reads its result. An empty body hands back the type's default (0.0 for a float, 0 for an integer, "" for text), which is the same on both backends. That is a real value, not a marker: it is not null, so there is nothing to test for, and a caller cannot tell it from a computed 0.0.
+Leaving a non-void body empty (`fn area(self: SomeVariant) -\> float { }`) still answers the type's default (0.0 for a float, 0 for an integer, "" for text) on both backends, and emits `warning\[empty-body-return\]` so the default return is written on purpose rather than by accident.
 
 === Match expressions on enums
 
@@ -5582,14 +5587,14 @@ By default, you can only assign and return T — no arithmetic, and no compariso
 Each bound guarantees EXACTLY the operations in this table, and no more — a `+` under `Numeric` is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: `\<`, `\<=`, `\>` and `\>=` all read `compare`, and `!=` comes from `==`.
 
 ```
-Ordered    — declares `compare`; gives you `<`, `<=`, `>`, `>=`
+Ordered    — declares `compare`; gives you `<=>`, `<`, `<=`, `>`, `>=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
 Subtractable — the BINARY `a - b`
 Scalable   — the method `scale(self, factor: integer) -> integer`.  Not an
              operator, and no built-in type satisfies it — it is for your own types
-Printable  — the method `to_text() -> text`, and `"{x}"` interpolation
+Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 Walkable   — the method `children() -> vector<Self>`.  The standard library's
              `tree_walk` is bounded by it, so defining `children` on your own
              type gets you a breadth-first walk without writing one
@@ -5615,7 +5620,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
   gen_x == gen_y
 }
 fn described<T: Printable>(gen_x: T) -> text {
-  gen_x.to_text()
+  gen_x as text
 }
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
@@ -5658,17 +5663,18 @@ Subtractable operator minus(self: T, other: T) -> T           (binary `-`)
 Numeric      operator times(self: T, other: T) -> T           (`*`)
              operator negate(self: T) -> T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -> integer
-Printable    operator to_text(self: T) -> text
+Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+             `operator to_text(self: T) -> text` overrides default `"{x}"`
 Walkable     fn children(self: T) -> vector<T>
 ```
 
-`compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has one, so `self.cents.compare(other.cents)` is the whole body for one field. `Equatable` is met by every type: `==` always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.
+`compare` answers `Less`, `Equal` or `Greater`, and `a \<=\> b` is that answer; every built-in ordered type has one, so `self.cents \<=\> other.cents` is the whole body for one field. `Equatable` is met by every type: `==` always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.
 
 The same definition serves the bare operator: once `Money` has `compare`, both `a \< b` and `\<T: Ordered\>` work on it.  Miss one and the error names it — "'Money' does not satisfy interface 'Ordered': missing `operator compare(self: Money, other: Money) -\> Ordering`" — at the CALL site, because that is where the concrete type is known.
 
 ```rust
 struct Money { cents: integer }
-operator compare(self: Money, other: Money) -> Ordering { self.cents.compare(other.cents) }
+operator compare(self: Money, other: Money) -> Ordering { self.cents <=> other.cents }
 operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
 operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents - other.cents } }
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
@@ -5716,18 +5722,35 @@ interface Summarizable {
   fn title(self: Self) -> text
   fn summary(self: Self) -> text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -> text { self.body }
+fn tag(self: Note) -> integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn check_tag<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}"
+}
+fn json_line<T: Printable>(x: T) -> text { "{x:j}" }
+fn field_names<T>(x: T) -> text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside <T>");
 }
 ```
 
@@ -5762,7 +5785,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
   for c in g.cells { out += [f(c)]; }
   Grid { w: g.w, cells: out }
 }
-fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c.to_text()}]"; } r }
+fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };
@@ -7299,7 +7322,7 @@ Calling the inner function directly does the same thing, and calling it twice is
 
 Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in `doc/features/` in the repository, where `\@F2` is `F2.md`.
 
-The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
+The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
 
 The catalogue is generated from the `loft-lang/features` issue tracker, which is the single source of truth: every entry is an issue, and `make features-check` regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.
 
@@ -7397,6 +7420,7 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F126\*\* — A store's failure arm — `place = value else { … }` runs when the write did not land
 - \*\*\@F127\*\* — Store upgrade — a changed struct converts its stored data, or says why it cannot
 - \*\*\@F128\*\* — Compiled libraries — a `use`d library runs as compiled C under the interpreter
+- \*\*\@F129\*\* — `x!` — a value that must be there, or a halt that names it
 
 === Tooling and infrastructure
 
@@ -8264,7 +8288,7 @@ pub interface Printable {
 }
 ```
 
-Types that can be converted to text via a `to\_text` method. User types satisfy Printable by defining `operator to\_text(self: T) -\> text`.
+Types that format in `"{x}"` and `.to\_text()`. Every scalar, `text`, struct (without a plain `fn to\_text`), enum, variant, and `vector` satisfies `Printable` structurally (`\@FR-G-Sat-Print`), using built-in structural or `:j` JSON formatting unless overridden by a custom `operator to\_text(self: T) -\> text` (or `operator to\_text(self: T, spec: text) -\> text`).
 
 == Math
 
@@ -9112,13 +9136,13 @@ Assert that two values DIFFER, naming the value both sides share when they do no
 
 ```rust
 pub enum FieldValue {
-  FvBool { v: boolean },
-  FvInt { v: integer },
-  FvLong { v: integer },
-  FvFloat { v: float },
-  FvSingle { v: single },
-  FvChar { v: character },
-  FvText { v: text },
+  FvBool { pub v: boolean },
+  FvInt { pub v: integer },
+  FvLong { pub v: integer },
+  FvFloat { pub v: float },
+  FvSingle { pub v: single },
+  FvChar { pub v: character },
+  FvText { pub v: text },
 }
 ```
 
@@ -10264,7 +10288,7 @@ pub fn reflect_type(kt: integer) -> TypeInfo
 The declared shape of `value`'s type.
 \*\*The argument is read for its TYPE and is not evaluated\*\* — the same contract C's `sizeof` has, and for the same reason: nothing about the answer depends on the value. Pass a variable, a field or a parameter; an expression with a side effect will not have it.
 ```loft t = type\_of(row); println("{t.name}:"); for f in t.fields { println("  {f.name}: {f.type\_name} \@{f.position}") } ```
-\*\*Not inside a generic.\*\* A generic body is parsed ONCE against its type variable, so `type\_of(v)` there answers a type-variable placeholder (`\_\_typevar\_T…`) — the same reason `"{v:j}"` in a generic body renders `{}`. Call it where the concrete type is known.
+\*\*Specialised per concrete type inside a generic (`\@FR-G-Mono`).\*\* Inside `fn f\<T\>(v: T)`, `type\_of(v)` resolves in each monomorph to the concrete type `T` binds to, answering the same `TypeInfo` a hand-written call on that concrete type answers.
 Describes a TYPE. To read what a VALUE holds at one of these positions, use `field\_value`. Reflection offers no way to WRITE a value by field.
 
 ```rust
@@ -10314,7 +10338,7 @@ The value `value` holds at byte `position` — the VALUE half of reflection.
 ```loft t = type\_of(row); for f in t.fields { v = field\_value(row, f.position); if v.is\_null { println("{f.name}=null") } else { println("{f.name}={v.t}") } } ```
 \*\*The position is CHECKED against the type's own descriptor, never trusted.\*\* A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers `OtherKind`. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.
 `kind` is the DESCRIPTOR's answer, not the caller's: passing the position of an `integer` field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.
-\*\*REFUSED inside a generic\*\*, and refused rather than merely unsupported. A generic body is parsed once against its type variable, so there is no concrete type to read positions out of — the same limit `type\_of` has. Left to answer, every call there reports `OtherKind`, which for an ORM's write half is an EMPTY ROW rather than an error: the write succeeds and the columns are missing. So it is a compile error naming the type variable. Call it one frame out, where the type is known, and pass the values in.
+\*\*Specialised per concrete type inside a generic (`\@FR-G-Mono`).\*\* Inside `fn f\<T\>(v: T, …)`, both `field\_value(v, pos)` and `field\_value(v, path)` resolve `v`'s concrete layout in each monomorph; instantiating `f` at a non-record type is a compile error naming that concrete type.
 
 ```rust
 pub fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo

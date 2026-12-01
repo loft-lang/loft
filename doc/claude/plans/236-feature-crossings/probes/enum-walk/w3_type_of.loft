@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: {name:"Color",kind:EnumKind,size:1,fields:[],variants:[{name:"Red",tag:1},{name:"Green",tag:2},{name:"Blue",tag:3}],elem
+// MEASURED --native: {name:"Color",kind:EnumKind,size:1,fields:[],variants:[{name:"Red",tag:1},{name:"Green",tag:2},{name:"Blue",tag:3}],elem
+enum Color { Red, Green, Blue }
+fn main() { t = type_of(Color.Red); println("{t}"); }

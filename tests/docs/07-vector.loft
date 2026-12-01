@@ -184,6 +184,11 @@ fn main() {
   product = reduce(nums, 1,  mul_acc);
   assert(product == 120, "reduce product: {product}");
   // You can chain these calls: filter first, then map, then reduce.
+  // Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any
+  // accumulator type (such as 'text'), and all three also accept keyed collections
+  // ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator<T>' generators.
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
   assert(result == 18, "filter+map+reduce: {result}");
+  joined = nums.filter(is_even_n).reduce("", |acc, x| { "{acc}{x};" });
+  assert(joined == "2;4;", "method chain + text accumulator: {joined}");
 }

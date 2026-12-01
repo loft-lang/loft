@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Loop attributes.
+// EXPECT: 3:0:T 2:1:F 1:2:F  (count, first)
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn main() { s = ""; for x in Cd { n: 3 } { s += " {x}:{x#count}:{if x#first {"T"} else {"F"}}"; } println(s.trim()); }

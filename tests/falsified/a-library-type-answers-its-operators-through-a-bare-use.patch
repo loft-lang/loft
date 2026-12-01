@@ -1,8 +1,8 @@
 diff --git a/src/data.rs b/src/data.rs
-index 668a7df3c..d13c8aee9 100644
+index f1d5afa2ed..1495398ad1 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -7091,47 +7091,6 @@ impl Data {
+@@ -7964,47 +7964,6 @@ impl Data {
          main != u32::MAX && self.def(main).def_type == DefType::Dynamic
      }
  
@@ -50,7 +50,16 @@ index 668a7df3c..d13c8aee9 100644
      /// Does `d_nr` declare the visible parameters `params` — compared by type definition, at
      /// every position whose wanted type is concrete (a type variable or an unknown there asks
      /// nothing)?
-@@ -12197,23 +12156,6 @@ impl Data {
+@@ -9612,7 +9571,7 @@ impl Data {
+     /// are read (`F-Recv`), so it already names one definition.
+     #[must_use]
+     pub fn receiver_shared_in_set(&self, name: &str, receiver: &Type) -> bool {
+-        let source = self.receiver_overload_source(name, receiver);
++        let source = u16::MAX;
+         let main = self.source_nr(source, name);
+         if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
+             return false;
+@@ -14288,23 +14247,6 @@ impl Data {
          }
      }
  
@@ -75,10 +84,10 @@ index 668a7df3c..d13c8aee9 100644
      /// what it `pub use`s — not what a plain `use` bound there for its own use (@C98).
      fn exported_names(&self, lib_source: u16) -> Vec<(String, u32)> {
 diff --git a/src/parser/compare.rs b/src/parser/compare.rs
-index f21150d37..be2facd49 100644
+index 6d2b74b7b4..44bf568926 100644
 --- a/src/parser/compare.rs
 +++ b/src/parser/compare.rs
-@@ -517,8 +517,7 @@ impl Parser {
+@@ -514,8 +514,7 @@ impl Parser {
          if m == u32::MAX {
              return Some(m);
          }
@@ -88,7 +97,7 @@ index f21150d37..be2facd49 100644
              if Self::visible_arity(&self.data, m) != types.len() {
                  m = self
                      .data
-@@ -528,7 +527,7 @@ impl Parser {
+@@ -525,7 +524,7 @@ impl Parser {
              return Some(m);
          }
          let routed = self.data.routed_types(types);
@@ -98,10 +107,10 @@ index f21150d37..be2facd49 100644
              sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
                  if !self.first_pass {
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 76e655ca7..dec0a34b3 100644
+index e86a24bf2c..262221bb0a 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -22705,12 +22705,10 @@ impl Parser {
+@@ -18685,12 +18685,10 @@ impl Parser {
                  with_receiver.push(dispatch.clone());
                  with_receiver.extend_from_slice(types.get(1..).unwrap_or(&[]));
                  let routed = self.data.routed_types(&with_receiver);
@@ -116,7 +125,7 @@ index 76e655ca7..dec0a34b3 100644
                              .unwrap_or(d);
                      }
                      sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
-@@ -22729,7 +22727,7 @@ impl Parser {
+@@ -18712,7 +18710,7 @@ impl Parser {
                      // for `parse_method_selecting`, which ends the call there as the bare
                      // spelling does rather than refusing the slot's routine on top of it.
                      sel @ crate::parser::dispatch::Selection::NoneApplicable => {
@@ -125,11 +134,25 @@ index 76e655ca7..dec0a34b3 100644
                              return dd;
                          }
                          // The slot holds the SET itself (a `self` set that dispatches past its
+diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
+index 3b87285cc2..57b44bc9a1 100644
+--- a/src/parser/dispatch.rs
++++ b/src/parser/dispatch.rs
+@@ -787,7 +787,8 @@ impl Parser {
+     pub(crate) fn unhinted_set_names(&self, name: &str, receiver: Option<&Type>) -> Option<String> {
+         let main = match receiver {
+             Some(r) if self.data.receiver_shared_in_set(name, r) => {
+-                let source = self.data.receiver_overload_source(name, r);
++                let _ = r;
++                let source = u16::MAX;
+                 self.data.source_nr(source, name)
+             }
+             _ if self.data.has_overload_set(name) => self.data.def_nr(name),
 diff --git a/src/parser/imports.rs b/src/parser/imports.rs
-index 87f2f000a..f960d0e90 100644
+index 06034cada0..cd57ef9b02 100644
 --- a/src/parser/imports.rs
 +++ b/src/parser/imports.rs
-@@ -91,7 +91,6 @@ impl Parser {
+@@ -93,7 +93,6 @@ impl Parser {
              // with overwrite semantics after a cyclic `use` has finished
              // registering the partner file's definitions.
              self.applied_imports.push(pi.clone());
@@ -137,7 +160,7 @@ index 87f2f000a..f960d0e90 100644
              match pi.spec {
                  ImportSpec::Wildcard => {
                      self.data.import_all(pi.lib_source, cur, pi.public);
-@@ -555,7 +554,7 @@ impl Parser {
+@@ -765,7 +764,7 @@ impl Parser {
              // Same rule as a bare `use`: only an explicit `::` spec brings names in
              // unqualified; without one the module is reached through its qualifier
              // (@C98).
@@ -147,10 +170,10 @@ index 87f2f000a..f960d0e90 100644
                  self.pending_imports.push(PendingImport {
                      for_source: self.data.source,
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index 297a78de4..96382ce29 100644
+index 1eb52f3ea6..1f1745da68 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -2343,9 +2343,7 @@ impl Parser {
+@@ -2974,9 +2974,7 @@ impl Parser {
                          // `use foo as m;` (`m::`): names come in unqualified only through
                          // an explicit `::*` or `::(…)` spec, so a library growing a name
                          // can never collide with the program's own (@C98).
@@ -162,26 +185,28 @@ index 297a78de4..96382ce29 100644
                              self.pending_imports.push(PendingImport {
                                  for_source: self.data.source,
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
-index 2f384a474..abde624ef 100644
+index 080cccb99e..40440481f1 100644
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
-@@ -1274,9 +1274,8 @@ impl Parser {
-             return None;
+@@ -1528,11 +1528,8 @@ impl Parser {
          }
          let routed = self.data.routed_types(types);
--        let set_source = self.data.receiver_overload_source(form, &types[0]);
--        let chosen = if self.data.has_overload_set_in(set_source, form) {
--            match self.select_overload(set_source, form, &routed) {
-+        let chosen = if self.data.has_overload_set(form) {
-+            match self.select_overload(u16::MAX, form, &routed) {
+         let op = crate::data::Data::op_key(form);
+-        let set_source = self.data.receiver_overload_source(&op, &types[0]);
+-        let chosen = if self.data.def(key).operator_form()
+-            && self.data.has_overload_set_in(set_source, &op)
+-        {
+-            match self.select_overload(set_source, &op, &routed) {
++        let chosen = if self.data.def(key).operator_form() && self.data.has_overload_set(&op) {
++            match self.select_overload(u16::MAX, &op, &routed) {
                  crate::parser::dispatch::Selection::One(d) => d,
                  crate::parser::dispatch::Selection::Ambiguous(_) => return None,
                  // The set is the NAME's, across receivers: none of its members applying says
 diff --git a/src/parser/passes.rs b/src/parser/passes.rs
-index c4a12663c..746b3b626 100644
+index 0800c6c48e..40bbb7f6fb 100644
 --- a/src/parser/passes.rs
 +++ b/src/parser/passes.rs
-@@ -1183,7 +1183,6 @@ impl Parser {
+@@ -1604,7 +1604,6 @@ impl Parser {
          // the now-registered real def in the library source.
          let applied = std::mem::take(&mut self.applied_imports);
          for pi in &applied {

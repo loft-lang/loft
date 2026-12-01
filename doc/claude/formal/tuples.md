@@ -217,8 +217,9 @@ included ([calls.md](calls.md) `F-ParamTuple`), where a record parameter shares 
               `boolean`, a value enum) or a type a struct FIELD can hold — `text`, a struct, a
               vector, a keyed collection, a struct-enum.  What the record cannot spell or lay
               out as a field is a STATIC error naming the element type: a NULLABLE element, a
-              fn-ref, a nested tuple.  A `&(…)` containing a type declared LATER in the file is
-              refused the way a tuple return is.  Never a runtime fault and never an ICE, and
+              fn-ref, a nested tuple.  A `&(…)` containing a type declared LATER in the file
+              is the record form it is with the type declared first (calls.md
+              `(F-Order)`).  Never a runtime fault and never an ICE, and
               asked wherever the `&` is WRITTEN, so a `&(…)` a signature refuses cannot be
               accepted at a local.
   (T-Ref-Src) the source of a `&(…)` is a tuple PLACE: a tuple variable, a vector element

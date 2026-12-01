@@ -54,6 +54,12 @@ Grep the mechanism, not the symptom — the op or the pass (`OpFreeRefIfDistinct
 already merged; `ownership.md` holds the rules and `ownership-history.md` the
 store-lifetime narrative (what was tried, measured, reverted).
 
+**A return protocol is settled — do not repair a caller for a stale one.**  Every call reads its
+callee's FINAL return, the callee declared above or below (`@FR-O-Borrow-Final`: pass 2 repeats
+until no caller read a return its callee then changed).  A caller that still reads a stale one
+is a defect of that settling (`settle_returns`; `LOFT_RETURN_DRIFT=1` names each change and
+`unsettled`), not a shape to patch at the call site.
+
 **A closure names where ITS unsound step was, not yours** — read the register for what was
 TRIED and measured; the next defect in the same machinery is measured, not inherited (an
 obvious repair the register had already recorded as reverted measured clean and still failed

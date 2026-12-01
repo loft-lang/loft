@@ -3,7 +3,8 @@
 **Status of this document:** a bar, not a plan. Companion to [OCAML_BAR.md](OCAML_BAR.md), same
 harness, different question. OCAML_BAR asks what the type system can say; this file asks what
 Lua's absence of declarations buys a game scripter, and whether loft has a typed answer whose
-use site is as short. Nothing here is a commitment to implement.
+use site is as short. Nothing here is a commitment to implement.  The dated measurements behind
+the rows are in [LUA_BAR-history.md](LUA_BAR-history.md).
 
 **Audience:** the coding agent. Read the whole file, then OCAML_BAR.md § 0, before touching any
 probe.
@@ -54,7 +55,7 @@ No probe file or harness is committed yet.
 | LD3 JSON asset | interpreter PASS · native FAIL — **loft#1584** | `lvl = Level.parse(src) ?? return;` does not build on native: any `x = <record> ?? return` reads an undeclared variable. The probe's JSON also needs `{{`/`}}` — a loft string is a format string |
 | LD4 defaults | **PASS** both | `advice[omitted-field-zero]` on `boss`, as intended |
 | LE1 tuple destructure | **PASS** both | one-line use site |
-| LF1 operator overloading | **PASS** both | |
+| LF1 operator overloading | **PASS** both | written with `operator plus` / `operator times`; `+` is backed by the `operator` definition, not by a `fn OpAdd` (@C132) |
 | LF2 default on miss | budget met, no declared form | `colours["enemy"].v ?? "grey"` at the use site, both backends; no declaration-level fallback exists (a decision still to record) |
 | LF3 intercept writes | validation half **PASS** both | the proxy half remains a decision to record |
 | LG1, LG2 | not measured | manual by definition |
@@ -697,8 +698,9 @@ its budget.
 ## Tier F — Metatables
 
 Lua's metatables carry three things games use: operator overloading, `__index` (prototype
-fallback / default on miss), and `__newindex` (intercept writes). Documented state: operator
-methods `OpAdd`/`OpEq`/`OpLt`/`OpIndex` (`25-generics.html`, INTERFACES.md measured table);
+fallback / default on miss), and `__newindex` (intercept writes). Documented state: `operator
+plus` / `compare` / … on a program's own type (`==` is structural for every type, `[…]` is
+built in only; formal/operators.md, INTERFACES.md measured table);
 `computed(expr)` fields and `assert(...)` field constraints (@F12); `OpDrop` (@F115); lazy store
 binding for a collection miss (@F108). No general "intercept field access".
 
@@ -707,8 +709,8 @@ binding for a collection miss (@F108). No general "intercept field access".
 ```
 # bar: pass budget 1
 struct V2 { x: float, y: float }
-fn OpAdd(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
-fn OpMul(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator times(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
 fn main() {
   a = V2 { x: 1.0, y: 2.0 }; b = V2 { x: 3.0, y: 4.0 };
   // use-site begin
@@ -718,7 +720,7 @@ fn main() {
 }
 ```
 
-Measured 2026-09-21: **PASS** both backends.
+**PASS** on both backends, in the `operator` spelling above (`2 3`).
 
 Documented 2026-09-21 (before measuring): PASS (documented). Pinned mainly because `00-vs-python.html` still says loft
 has "no operator overloading" — see doc bugs.

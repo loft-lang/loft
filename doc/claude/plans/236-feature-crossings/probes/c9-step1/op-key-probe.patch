@@ -1,0 +1,188 @@
+diff --git a/src/data.rs b/src/data.rs
+index ee52027e59..bcb2028751 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8134,6 +8134,8 @@ impl Data {
+         params: &[Type],
+         result: Option<&Type>,
+     ) -> Option<u32> {
++        let op = Self::op_key(form);
++        let form = op.as_str();
+         let first = params.first()?;
+         let shape = first.base();
+         if !matches!(shape, Type::Reference(_, _) | Type::Enum(_, _, _)) {
+@@ -8244,6 +8246,13 @@ impl Data {
+     /// The `operator` form a bound's operator member names: `OpLt` → `compare`, `OpAdd` →
+     /// `plus`, a two-operand `OpMin` → `minus`, `OpMul` → `times`, `OpDiv` → `divided_by`,
+     /// `OpRem` → `remainder`, a one-operand `OpMin` → `negate`.
++    /// PROBE (@PLN236 C9 step 1) — the key an `operator` definition is registered under: a
++    /// name no written call can spell.  Only `plus` for the probe.
++    #[must_use]
++    pub fn op_key(form: &str) -> String {
++        if form == "plus" { "#plus".to_string() } else { form.to_string() }
++    }
++
+     #[must_use]
+     pub fn operator_form_of_member(member: &str, arity: usize) -> Option<&'static str> {
+         match (member, arity) {
+@@ -11404,6 +11413,8 @@ impl Data {
+     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
+     #[must_use]
+     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
++        let op = Self::op_key(fn_name);
++        let fn_name = op.as_str();
+         let type_nr = self.referent_def_nr(tp);
+         if type_nr == u32::MAX {
+             return u32::MAX;
+diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
+index 91e192c4d1..35e0edc73e 100644
+--- a/src/parser/bounds.rs
++++ b/src/parser/bounds.rs
+@@ -272,6 +272,7 @@ impl Parser {
+         concrete: &Type,
+     ) -> String {
+         let arity = Self::visible_arity(&self.data, child_nr);
++        let method_suffix = method_suffix.trim_start_matches('#');
+         let t = concrete.source_name(&self.data);
+         // A member written `operator` IS its form; a symbolic one names it.
+         let form = if self.data.def(child_nr).operator_form() {
+@@ -352,6 +353,7 @@ impl Parser {
+         concrete: &Type,
+     ) -> bool {
+         let arity = Self::visible_arity(&self.data, child_nr);
++        let method_suffix = method_suffix.trim_start_matches('#');
+         let form = if self.data.def(child_nr).operator_form() {
+             Data::operator_form_of_member(method_suffix, arity).or(match method_suffix {
+                 "compare" => Some("compare"),
+diff --git a/src/parser/calls.rs b/src/parser/calls.rs
+index 18c5c2853e..9b342b1abc 100644
+--- a/src/parser/calls.rs
++++ b/src/parser/calls.rs
+@@ -166,6 +166,9 @@ impl Parser {
+             if source != u16::MAX && source != self.data.source {
+                 self.refuse_unpublished_method(d, true);
+             }
++            if d != u32::MAX {
++                self.refuse_operator_by_name(d);
++            }
+             // loft#788 — a bare CALL is ambiguous the same way a bare type is,
+             // and worse: both import orders compile and RUN, answering
+             // differently. The key is the mangled one, since that is what a
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index cbe28c892d..f93c382442 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -18885,6 +18885,7 @@ impl Parser {
+         if self.lexer.has_token(")") {
+             let selected = self.select_method_def(select, &types);
+             self.refuse_unpublished_method(selected, false);
++            self.refuse_operator_by_name(selected);
+             if std::mem::take(&mut self.reported_dynamic_refusal) {
+                 return if self.first_pass {
+                     Type::Unknown(0)
+@@ -19027,6 +19028,7 @@ impl Parser {
+         }
+         let selected = self.select_method_def(select, &types);
+         self.refuse_unpublished_method(selected, false);
++        self.refuse_operator_by_name(selected);
+         // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
+         // the whole answer, as `Parser::call` makes it for the bare spelling.
+         if std::mem::take(&mut self.reported_dynamic_refusal) {
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 723be0868e..befd10c44f 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -3106,6 +3106,11 @@ impl Parser {
+             } else {
+                 (fn_name, None)
+             };
++        let (fn_name, written_name) = if is_operator && fn_name == "plus" {
++            (crate::data::Data::op_key(&fn_name), Some(fn_name))
++        } else {
++            (fn_name, written_name)
++        };
+         // Marked or not: an unmarked `fn to_<t>` is what `as` names in its refusal (`@FR-Op-Mark`).
+         if !self.default && fn_name.starts_with("to_") && fn_name != "to_text" {
+             self.data.user_operator_conversions = true;
+@@ -7690,7 +7695,9 @@ impl Parser {
+                     self.lexer.cont();
+                     continue;
+                 }
+-                let Some(name) = self.lexer.has_identifier() else {
++                let Some(name) = self.lexer.has_identifier().map(|n| {
++                    if member_is_operator { crate::data::Data::op_key(&n) } else { n }
++                }) else {
+                     if !self.first_pass {
+                         diagnostic!(
+                             self.lexer,
+@@ -8325,7 +8332,7 @@ impl Parser {
+     /// The symbolic member an `operator` interface member stands for, and whether that member
+     /// answers `boolean` (the order and equality forms) rather than the form's own result.
+     fn symbolic_member(form: &str, arity: usize) -> Option<(&'static str, bool)> {
+-        match (form, arity) {
++        match (form.trim_start_matches('#'), arity) {
+             ("compare", 2) => Some(("OpLt", true)),
+             ("plus", 2) => Some(("OpAdd", false)),
+             ("minus", 2) => Some(("OpMin", false)),
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 4473d49710..96906a68ea 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1510,6 +1510,8 @@ impl Parser {
+             return None;
+         }
+         let routed = self.data.routed_types(types);
++        let op = crate::data::Data::op_key(form);
++        let form = op.as_str();
+         let set_source = self.data.receiver_overload_source(form, &types[0]);
+         let chosen = if self.data.has_overload_set_in(set_source, form) {
+             match self.select_overload(set_source, form, &routed) {
+diff --git a/src/parser/visibility.rs b/src/parser/visibility.rs
+index 0fc417937b..5ab34bbcfe 100644
+--- a/src/parser/visibility.rs
++++ b/src/parser/visibility.rs
+@@ -175,6 +175,44 @@ impl Parser {
+         diagnostic!(self.lexer, Level::Error, "{why}.\n  fix: {fix}");
+     }
+ 
++    /// `@FR-Op-Name` (owner, @PLN236 C9) — an `operator` definition backs its form and is not
++    /// called by name: `a.plus(b)` / `plus(a, b)` is `a + b`, `x.to_t()` is `x as T`, and
++    /// `x.to_text()` is `x as text`.  One spelling per operation keeps the language small.
++    /// `compare` and `next` are not refused: they answer what no form gives — an `Ordering`,
++    /// one item of a stream — so the call is their only spelling.  `d_nr` is the definition the
++    /// call SELECTED; the stdlib's own source is not judged.
++    pub(super) fn refuse_operator_by_name(&mut self, d_nr: u32) {
++        if self.first_pass || self.default || d_nr >= self.data.definitions() {
++            return;
++        }
++        let def = self.data.def(d_nr);
++        if !def.operator_form() {
++            return;
++        }
++        let name = crate::data::Data::split_key(&def.name)
++            .map_or_else(|| def.name.trim_start_matches("n_").to_string(), |k| k.rest.to_string())
++            .trim_start_matches('#')
++            .to_string();
++        let form = match name.as_str() {
++            "plus" => "a + b".to_string(),
++            "minus" => "a - b".to_string(),
++            "times" => "a * b".to_string(),
++            "divided_by" => "a / b".to_string(),
++            "remainder" => "a % b".to_string(),
++            "negate" => "-a".to_string(),
++            "to_text" => "x as text".to_string(),
++            n if n.starts_with("to_") => {
++                format!("x as {}", def.returned().base().source_name(&self.data))
++            }
++            _ => return,
++        };
++        diagnostic!(
++            self.lexer,
++            Level::Error,
++            "`{name}` is an `operator` definition and is not called by name — write `{form}`"
++        );
++    }
++
+     /// @FR-F-Surface (loft#2115) — a METHOD its library declares without `pub` is not on the
+     /// library's surface, so a call from outside its file reaches it by neither spelling:
+     /// `x.m(…)`, which finds it in the receiver type's attribute table (every method of the

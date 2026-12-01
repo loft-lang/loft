@@ -2414,11 +2414,30 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(el_ir::cl(e, "OpCoroutineExhausted", [list[0]]), ir::TyBoolean);
     }
     ops = el_ex_loop::next_operands(step);
-    // A tuple's advance is followed by the generator's own state (Rust's `next_tuple` block,
-    // an exhausted advance answering a tuple of nulls): not carried.
-    if len(ops) == 0 || step is TyTuple {
+    if len(ops) == 0 {
       el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if step is TyTuple {
+      members = match el_types::base(step) { TyTuple { elems } => elems, _ => [] };
+      nulls: vector<ir::Node> = [];
+      for m in members {
+        mn = el_convert::null_of(e, el_types::base(m));
+        if mn == null {
+          el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        nulls += [mn!];
+      }
+      handle = el_vars::create_unique(vars, "next_gen", types[0]);
+      el_vars::set_defined(vars, handle);
+      el_vars::set_skip_free(vars, handle, "next_tuple");
+      got = el_vars::create_unique(vars, "next_val", step);
+      el_vars::set_defined(vars, got);
+      el_vars::set_skip_free(vars, got, "next_tuple");
+      done = el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: handle }]);
+      adv = el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: handle }] + ops);
+      return ex(el_ir::v_block([el_ir::v_set(handle, list[0]), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
     }
     return ex(el_ir::cl(e, "OpCoroutineNext", [list[0]] + ops), step);
   }
@@ -2947,15 +2966,29 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     return code;
   }
   // A COMPOUND write to a vector element holds the element's place first (`__place_N`), read
-  // by the value and written through — not carried: refused by name.
+  // by the value and written through so index side effects run once.
+  vec_place = -1;
   if has_target && calls(e, target, "OpGetVector") {
+    needs_place = false;
     for ws in write_steps {
       wargs = match el_ir::unspan(steps[ws]!) { NdCall { args: wa } => wa, _ => [] };
       for wa1 in wargs {
         if wa1#index != (write_args[ws#index] ?? -1) && call_under(e, wa1, "OpGetVector") {
-          el::refuse(e, "a store `else` on a compound write to a vector element");
-          return code;
+          needs_place = true;
         }
+      }
+    }
+    if needs_place {
+      vec_place = el_vars::create_unique(vars, "_place", store_temp_type(e, vars, target));
+      el_vars::set_defined(vars, vec_place);
+      el_vars::set_skip_free(vars, vec_place, "parse_store_else");
+      psrc = borrow_source(target);
+      if psrc >= 0 {
+        el_vars::depend(vars, vec_place, psrc);
+      }
+      for ws in write_steps {
+        wi = write_args[ws#index] ?? -1;
+        steps[ws] = replace_other_args(steps[ws]!, wi, target, ir::NdVar { n: vec_place });
       }
     }
   }
@@ -2971,9 +3004,14 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     present = el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
     take_over = el_ir::v_if(el_ir::cl(e, "OpNot", [present]), ir::NdBoolean { b: true }, el_ir::cl(e, "n_get_store_lock", [ir::NdVar { n: wt }]));
     rd = match el_types::base(tp) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    bound = if target is NdVar && rd >= 0 { el_ir::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
+    bound = if vec_place >= 0 { ir::NdVar { n: vec_place } } else if target is NdVar && rd >= 0 { el_ir::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
+    head_ops: vector<ir::Node> = [];
+    if vec_place >= 0 {
+      head_ops += [el_ir::v_set(vec_place, target)];
+    }
+    head_ops += [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el_ir::cl(e, "OpNullReported", [])), ir::NdNull)];
     pre_at += [write_steps[0]!];
-    pre_ops += [[el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el_ir::cl(e, "OpNullReported", [])), ir::NdNull)]];
+    pre_ops += [head_ops];
     absent = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
   }
   misfit = ir::NdNull;
@@ -3099,6 +3137,26 @@ pub fn with_arg(st: ir::Node, i: integer, by: ir::Node) -> ir::Node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_arg(inner, i, by) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: with_arg(inner, i, by) },
     NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == i { by } else { a } }] },
+    _ => st
+  }
+}
+
+fn replace_target_node(n: ir::Node, target: ir::Node, by: ir::Node) -> ir::Node {
+  if el_ir::unspan(n) == target {
+    return by;
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_target_node(inner, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { replace_target_node(a, target, by) }] },
+    _ => n
+  }
+}
+
+fn replace_other_args(st: ir::Node, skip_arg: integer, target: ir::Node, by: ir::Node) -> ir::Node {
+  match st {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == skip_arg { a } else { replace_target_node(a, target, by) } }] },
     _ => st
   }
 }

@@ -134,8 +134,11 @@ pub interface Scalable {
   fn scale(self: Self, factor: integer) -> integer
 }
 
-/// Types that can be converted to text via a `to_text` method.
-/// User types satisfy Printable by defining `operator to_text(self: T) -> text`.
+/// Types that format in `"{x}"` and `.to_text()`.
+/// Every scalar, `text`, struct (without a plain `fn to_text`), enum, variant,
+/// and `vector` satisfies `Printable` structurally (`@FR-G-Sat-Print`), using
+/// built-in structural or `:j` JSON formatting unless overridden by a custom
+/// `operator to_text(self: T) -> text` (or `operator to_text(self: T, spec: text) -> text`).
 pub interface Printable {
   operator to_text(self: Self) -> text
 }
@@ -2873,9 +2876,9 @@ pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want:
   // `to_text` at all.
   if got != want {
     if what == "" {
-      assert(false, "got {got.to_text()}, want {want.to_text()}", file, line);
+      assert(false, "got {got}, want {want}", file, line);
     } else {
-      assert(false, "{what}: got {got.to_text()}, want {want.to_text()}", file, line);
+      assert(false, "{what}: got {got}, want {want}", file, line);
     }
   }
 }
@@ -2884,9 +2887,9 @@ pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want:
 pub fn assert_ne < AssertValue: Equatable + Printable > (got: AssertValue, want: AssertValue, what: text, file: text, line: integer) {
   if got == want {
     if what == "" {
-      assert(false, "both sides are {got.to_text()}", file, line);
+      assert(false, "both sides are {got}", file, line);
     } else {
-      assert(false, "{what}: both sides are {got.to_text()}", file, line);
+      assert(false, "{what}: both sides are {got}", file, line);
     }
   }
 }
@@ -2895,13 +2898,13 @@ pub fn assert_ne < AssertValue: Equatable + Printable > (got: AssertValue, want:
 
 /// Wraps a field value in a type-discriminated enum for compile-time field iteration.
 pub enum FieldValue {
-  FvBool { v: boolean },
-  FvInt { v: integer },
-  FvLong { v: integer },
-  FvFloat { v: float },
-  FvSingle { v: single },
-  FvChar { v: character },
-  FvText { v: text },
+  FvBool { pub v: boolean },
+  FvInt { pub v: integer },
+  FvLong { pub v: integer },
+  FvFloat { pub v: float },
+  FvSingle { pub v: single },
+  FvChar { pub v: character },
+  FvText { pub v: text },
 }
 
 /// Represents a single struct field during compile-time iteration.

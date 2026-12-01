@@ -160,6 +160,12 @@ b = 4         // writes a  →  a == 4
 a = 9         // b sees a's value  →  b == 9
 ```
 
+`b = &c` on a link RE-POINTS it to `c` and leaves the old source untouched; a plain `b = v` still
+writes through (`(B-Ref-Repoint)`).  A link can name a field that holds a child of the same type:
+`slot = &slot.left` steps down a tree, `slot = slot.right` writes the field (unlinking the node),
+and a `&Tree?` parameter takes a field directly (`take_min(t.right)`).  Inside a loop, a walk
+written without the `&` writes the field it stands on, and loft warns (`walk-or-write`).
+
 The KEYED collections are not an exception. A `&` alias to a `hash` / `sorted` / `index` /
 `trie` / `spatial` (`a = &h; a += [rec]`) is a live link, so the append lands in `h` and both
 names read the same length; a `&` keyed PARAMETER appends through to the caller's collection
@@ -526,8 +532,8 @@ The numbers the compiler gives definitions and hidden stores do follow the posit
 ## External function annotations (`#rust`, `#iterator`)
 
 Used only in the standard library (`default/`) to bind loft declarations to Rust
-implementations; anywhere else they are refused, and a library binds Rust with `#native` and a
-native crate instead ([PACKAGES.md § Function binding model](PACKAGES.md#function-binding-model), @C87):
+implementations; anywhere else they are refused, and a library binds native C with `#c` and a
+`[c] shim` instead ([PACKAGES.md § Function binding model](PACKAGES.md#function-binding-model), @C87):
 
 <!-- from default/03_text.loft -->
 ```loft
@@ -573,10 +579,14 @@ println(greeting)
 ```
 file         ::= { use_decl } { top_level_decl }
 use_decl     ::= 'use' identifier ';'
-top_level    ::= [ 'pub' ] ( fn_decl | struct_decl | enum_decl | type_decl | constant )
-fn_decl      ::= 'fn' ident '(' args ')' [ '->' type ] ( ';' | block )
-struct_decl  ::= 'struct' CamelIdent '{' field { ',' field } [ ',' ] '}'
-enum_decl    ::= 'enum' CamelIdent '{' variant { ',' variant } '}'
+top_level    ::= [ 'pub' ] ( fn_decl | op_decl | interface_decl | struct_decl | enum_decl | type_decl | constant )
+fn_decl      ::= 'fn' ident [ '<' type_params '>' ] '(' args ')' [ '->' type ] ( ';' | block )
+op_decl      ::= 'operator' ident '(' args ')' [ '->' type ] ( ';' | block )
+interface_decl ::= 'interface' CamelIdent [ ':' CamelIdent { '+' CamelIdent } ] '{' { iface_member } '}'
+iface_member ::= 'type' CamelIdent [ ':' CamelIdent { '+' CamelIdent } ]
+               | fn_decl | op_decl
+struct_decl  ::= [ 'value' ] 'struct' CamelIdent [ '<' type_params '>' ] '{' field { ',' field } [ ',' ] '}'
+enum_decl    ::= 'enum' CamelIdent [ '<' type_params '>' ] '{' variant { ',' variant } '}'
 variant      ::= CamelIdent [ '{' field { ',' field } '}' ]
 field        ::= ident ':' type { field_mod }
 field_mod    ::= 'limit' '(' expr ',' expr ')'
@@ -609,14 +619,16 @@ operators    ::= single { '.' ident [ '(' args ')' ] | '[' index ']' | '#' ident
                { binary_op operators }   // '?' is the @PLN116 postfix default-fallback (tightest)
 binary_op    ::= '??' | '||' | 'or' | '&&' | 'and'
                | '==' | '!=' | '<' | '<=' | '>' | '>='
+               | 'is' [ 'not' ] variant_alt { '|' variant_alt }
                | '|' | '^' | '&' | '<<' | '>>'
                | '+' | '-' | '*' | '/' | '%' | '**' | 'as'   // 'as' right operand is a type
 single       ::= '!' single | '-' single | '(' expr ')' | block | '[' vector_lit ']'
                | 'if' expr block [ 'else' ( single | block ) ]
                | 'for' ident 'in' range_expr [ 'if' expr ] block
-               | CamelIdent [ '{' field_init { ',' field_init } '}' ]
+               | [ pkg_or_enum '::' ] CamelIdent [ '{' field_init { ',' field_init } '}' ]
                | ident | integer | float | single | string | character
                | 'true' | 'false' | 'null'
+field_init   ::= ident [ ':' expr ] | '..' expr
 range_expr   ::= expr '..' [ '=' ] expr   // exclusive or inclusive end
                | expr '..'                 // open-ended
                | 'rev' '(' range_expr ')' // reverse

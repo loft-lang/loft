@@ -617,6 +617,7 @@ pub fn open_bundle(path: &str) -> std::io::Result<(Data, Vec<SchemaType>)> {
 }
 
 /// The program's C libraries a bundle carries (`ImageCLib`, `materialize_bundle`).
+#[cfg(feature = "mmap")]
 fn read_c_libraries(stores: &Stores, root: Record) -> Vec<crate::c_libs::CLibrary> {
     let v = root.field_recvec(ds::BUNDLE_C_LIBRARIES, ds::IMAGECLIB_STRIDE);
     (0..v.len(stores))

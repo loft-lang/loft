@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § Loop attributes.
+// EXPECT (if #last existed): a:false b:false c:true
+// MEASURED: refused, "Unknown loop attribute 'x#last'" — no loop has `#last` (the refusal named
+//   it `#x` and offered it until 0174d66000)
+fn main() { s = ""; for x in ["a", "b", "c"] { l = x#last; s += " {x}:{l}"; } println(s.trim()); }

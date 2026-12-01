@@ -82,7 +82,7 @@ method (`x.abs()`) or free (`abs(x)`) — the same function either way.
 | `max(self: N, b: N) -> N` | Larger of two values. Returns null if either is null. |
 | `clamp(self: N, lo: N, hi: N) -> N` | Clamps to `[lo, hi]`. Returns null if any arg is null. |
 | `compare(self: O, other: O) -> Ordering` | Where `self` stands against `other`: `Less`, `Equal` or `Greater`, in the order `<` uses (O = integer \| single \| float \| text \| character; text by bytes, a character by code point). An enum, not a signed number, so it never overflows the way `a - b` can. |
-| `then(self: Ordering, next: Ordering) -> Ordering` | `self`, or `next` when `self` is `Equal`: orders by several fields in turn, `a.year.compare(b.year).then(a.month.compare(b.month))`. |
+| `then(self: Ordering, next: Ordering) -> Ordering` | `self`, or `next` when `self` is `Equal`: orders by several fields in turn, `(a.year <=> b.year).then(a.month <=> b.month)`. |
 | `approx(self: F, b: F, eps: F) -> boolean` | True when `a`/`b` (F = single \| float) differ by ≤ `eps`. `==` on float/single is **exact IEEE** (@PLN102); use `approx` for tolerance. A null (NaN) operand → false. |
 | `floor_mod(self: integer, divisor: integer) -> integer?` | Floor modulo: the remainder that takes the sign of the **divisor**, so it lands in `[0, divisor)` for a positive `divisor`. `%` truncates and keeps the **dividend's** sign (`-1 % 3 == -1`); `floor_mod` wraps (`(-1).floor_mod(3) == 2`) — use it for circular indexing (`grid[(i - 1).floor_mod(w)]`). `floor_mod(x, 0)` is null (like `%`). Integer-only. |
 
@@ -366,7 +366,7 @@ and inside a generic all six comparisons work anyway:
 Each derivation evaluates every operand exactly once, and each agrees with the concrete
 operator on every value the bound's types can hold.
 
-| `contains<T: Equatable>(self: vector<T>, value: T) -> boolean` | Does the vector hold `value`?  Compared by content, as `==` compares every type (@C91); `changed.contains(path)` or `contains(changed, path)`; the empty vector holds nothing. |
+| `contains<T: Equatable>(self: vector<T>, value: T) -> boolean` | Does the vector hold `value`?  Compared by content, as `==` compares every type (@C91); `changed.contains(path)` or `contains(changed, path)`; the empty vector holds nothing; `null` matches a null element, as `==` does (a nullable argument is warned about).  A vector only: a keyed collection answers `h[k] != null`. |
 | `min_of<T: Ordered>(v: vector<T>) -> T?` | Smallest element, or **null** when the vector is empty (the type is honest about the empty case — @PLN102). |
 | `max_of<T: Ordered>(v: vector<T>) -> T?` | Largest element, or **null** when the vector is empty (@PLN102). |
 | `v.sort_by(key: fn(T) -> K)` | Sort in place by a key, ascending and stable; `K` is any `Ordered` value — a number, a `text`, or a type with an `operator compare` — so a struct sorts by whatever key one call names. |
@@ -722,13 +722,13 @@ to report precisely what was wrong.  Both are supported.
 
 ## Higher-order functions
 
-`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce a new vector or scalar.  The source is anything a `for` walks except a text: a vector, a `hash`, `sorted` or `index` (its records, in the order a `for` visits them) or a generator (its items), spelled `map(src, f)` or `src.map(f)`.  A text maps through the comprehension, `[for c in t { … }]`.  Over a source that is not a vector, `reduce` folds into a scalar or a `text`; a collection accumulator over one is written as the loop.
+`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce an eager `vector` (`map`, `filter`) or folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
 
 | Signature | Description |
 |---|---|
-| `map(v: vector<T>, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element and collects the results |
-| `filter(v: vector<T>, pred: fn(T) -> boolean) -> vector<T>` | Keeps only elements for which `pred` returns `true` |
-| `reduce(v: vector<T>, init: U, f: fn(U, T) -> U) -> U` | Left-folds `v` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text` or a COLLECTION; `U` is read off `f`'s first parameter, so `v.reduce([], f)` and an init spelled `vector<integer>` are the same fold |
+| `map(src, f: fn(T) -> U) -> vector<U>` | Applies `f` to each element of `src` and collects the results into a fresh `vector<U>` |
+| `filter(src, pred: fn(T) -> boolean) -> vector<T>` | Keeps only elements of `src` for which `pred` returns `true` in a fresh `vector<T>` |
+| `reduce(src, init: U, f: fn(U, T) -> U) -> U` | Left-folds `src` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text`, tuple, struct, enum or collection; when `init` is `[]`, `U` is read off `f`'s first parameter |
 
 <!-- from tests/reference/higher-order.loft -->
 ```loft

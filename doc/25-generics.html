@@ -69,14 +69,14 @@
 <h2 id="bounded-generics-with-interfaces">Bounded generics with interfaces</h2>
 <p>By default, you can only assign and return T — no arithmetic, and no comparison either: <code>a == b</code> on an unbounded T is refused. To use an operator on T, add an interface bound.</p>
 <p>Each bound guarantees EXACTLY the operations in this table, and no more — a <code>+</code> under <code>Numeric</code> is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> all read <code>compare</code>, and <code>!=</code> comes from <code>==</code>.</p>
-<pre><code>Ordered    — declares `compare`; gives you `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
+<pre><code>Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
 Subtractable — the BINARY `a - b`
 Scalable   — the method `scale(self, factor: integer) -&gt; integer`.  Not an
              operator, and no built-in type satisfies it — it is for your own types
-Printable  — the method `to_text() -&gt; text`, and `"{x}"` interpolation
+Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard library's
              `tree_walk` is bounded by it, so defining `children` on your own
              type gets you a breadth-first walk without writing one
@@ -95,7 +95,7 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
   gen_x == gen_y
 }
 <span class="kw">fn</span> described&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(gen_x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
-  gen_x.<span class="fn-call">to_text</span>()
+  gen_x <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">text</a></span>
 }
 <span class="kw">fn</span> <span class="fn-call">test_bounded</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">gen_max</span>(<span class="nm">3</span>, <span class="nm">7</span>) == <span class="nm">7</span>, <span class="st">"max int"</span>);
@@ -128,13 +128,14 @@ Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    operator to_text(self: T) -&gt; text
+Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+             `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
-<p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>; every built-in ordered type has one, so <code>self.cents.compare(other.cents)</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
+<p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>, and <code>a &lt;=&gt; b</code> is that answer; every built-in ordered type has one, so <code>self.cents &lt;=&gt; other.cents</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
 <p>The same definition serves the bare operator: once <code>Money</code> has <code>compare</code>, both <code>a &lt; b</code> and <code>&lt;T: Ordered&gt;</code> work on it.  Miss one and the error names it — "<code>Money</code> does not satisfy interface <code>Ordered</code>: missing <code>operator compare(self: Money, other: Money) -&gt; Ordering</code>" — at the CALL site, because that is where the concrete type is known.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Money</span> { cents: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
-<span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">compare</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en"><a href="stdlib-types.html">Ordering</a></span> { self.cents.<span class="fn-call">compare</span>(other.cents) }
+<span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">compare</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en"><a href="stdlib-types.html">Ordering</a></span> { self.cents &lt;=&gt; other.cents }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">plus</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: self.cents + other.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">minus</span>(self: <span class="en">Money</span>, other: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: self.cents - other.cents } }
 <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: <span class="en">Money</span>) -&gt; <span class="en">Money</span> { <span class="en">Money</span> { cents: <span class="nm">0</span> - self.cents } }
@@ -173,18 +174,35 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
   <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
 }
+interface <span class="en">Detailed</span>: <span class="en">Summarizable</span> {
+  <span class="kw">type</span> <span class="en">Tag</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>
+  <span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Tag</span>
+}
 <span class="kw">struct</span> <span class="en">Note</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
+<span class="kw">fn</span> <span class="fn-call">tag</span>(self: <span class="en">Note</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="bi"><a href="stdlib-text.html">len</a></span>(self.body) }
 <span class="kw">struct</span> <span class="en">Headline</span> { body: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { self.body }
 <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Headline</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"=== {self.body} ==="</span> }
 <span class="kw">fn</span> render_summary&lt;<span class="en">T</span>: <span class="en">Summarizable</span>&gt;(item: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { item.<span class="fn-call">summary</span>() }
+<span class="kw">fn</span> check_tag&lt;<span class="en">T</span>: <span class="en">Detailed</span>&gt;(item: <span class="en">T</span>, expected: <span class="en">T</span>.<span class="en">Tag</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  <span class="st">"{item.summary()}:{expected}"</span>
+}
+<span class="kw">fn</span> json_line&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{x:j}"</span> }
+<span class="kw">fn</span> field_names&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
+  out = <span class="st">"{type_of(x).name}:"</span>;
+  <span class="kw">for</span> f <span class="kw">in</span> x#fields { out += <span class="st">"{f.name},"</span>; }
+  out
+}
 <span class="kw">fn</span> <span class="fn-call">test_default_interface_methods</span>() {
   note = <span class="en">Note</span> { body: <span class="st">"buy milk"</span> };
   head = <span class="en">Headline</span> { body: <span class="st">"shipped"</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(note) == <span class="st">"[buy milk]"</span>, <span class="st">"inherited default"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">render_summary</span>(head) == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete override"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(note.<span class="fn-call">summary</span>() == <span class="st">"[buy milk]"</span> &amp;&amp; head.<span class="fn-call">summary</span>() == <span class="st">"=== shipped ==="</span>, <span class="st">"concrete call"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">check_tag</span>(note, <span class="nm">8</span>) == <span class="st">"[buy milk]:8"</span>, <span class="st">"sub-interface + T.Tag parameter"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">json_line</span>(note) == <span class="st">"{{\"</span>body\<span class="st">":\"</span>buy milk\<span class="st">"}}"</span>, <span class="st">"structural + :j Printable"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">field_names</span>(note) == <span class="st">"Note:body,"</span>, <span class="st">"type_of + #fields inside &lt;T&gt;"</span>);
 }</code></pre>
 <h2 id="generic-structs">Generic structs</h2>
 <p>A struct may declare type variables: <code>struct Box&lt;T&gt; { v: T }</code>.  <code>Box&lt;integer&gt;</code> names an INSTANCE — an ordinary struct whose <code>v</code> is an <code>integer</code>, laid out as a hand-written <code>struct BoxInteger { v: integer }</code> would be.  A literal builds the instance its annotation names, or else the one its field values bind: <code>Box { v: 1 }</code> is a <code>Box&lt;integer&gt;</code>, as <code>identity(1)</code> makes T an integer.  A literal with nothing to bind a variable from (<code>Box {}</code>, <code>Box { v: [] }</code> for a <code>vector&lt;T&gt;</code> field) is refused, naming the variable; give the binding its type.</p>
@@ -209,7 +227,7 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
   <span class="kw">for</span> c <span class="kw">in</span> g.cells { out += [<span class="fn-call">f</span>(c)]; }
   <span class="en">Grid</span> { w: g.w, cells: out }
 }
-<span class="kw">fn</span> show&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(g: <span class="en">Grid</span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { r = <span class="st">""</span>; <span class="kw">for</span> c <span class="kw">in</span> g.cells { r += <span class="st">"[{c.to_text()}]"</span>; } r }
+<span class="kw">fn</span> show&lt;<span class="en">T</span>: <span class="en"><a href="stdlib-interfaces.html">Printable</a></span>&gt;(g: <span class="en">Grid</span>&lt;<span class="en">T</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { r = <span class="st">""</span>; <span class="kw">for</span> c <span class="kw">in</span> g.cells { r += <span class="st">"[{c}]"</span>; } r }
 <span class="kw">fn</span> <span class="fn-call">show</span>(g: <span class="en">Grid</span>&lt;<span class="en">Tile</span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"tiles:{len(g.cells)}"</span> }
 <span class="kw">fn</span> <span class="fn-call">test_two_variables</span>() {
   tiles = <span class="en">Grid</span> { w: <span class="nm">2</span>, cells: [<span class="en">Tile</span> { height: <span class="nm">3</span>, name: <span class="st">"a"</span> }, <span class="en">Tile</span> { height: <span class="nm">5</span>, name: <span class="st">"b"</span> }] };
@@ -320,14 +338,14 @@ fn test_vector_generics() {
 // Each names the FEWEST methods it needs, because the operators are derived:
 // `&lt;`, `&lt;=`, `&gt;` and `&gt;=` all read `compare`, and `!=` comes from `==`.
 //
-//   Ordered    — declares `compare`; gives you `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
+//   Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
 //   Equatable  — declares nothing; every type has `==` and `!=`
 //   Addable      — `+` only.  NOT `-`
 //   Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
 //   Subtractable — the BINARY `a - b`
 //   Scalable   — the method `scale(self, factor: integer) -&gt; integer`.  Not an
 //                operator, and no built-in type satisfies it — it is for your own types
-//   Printable  — the method `to_text() -&gt; text`, and `"{x}"` interpolation
+//   Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 //   Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard library's
 //                `tree_walk` is bounded by it, so defining `children` on your own
 //                type gets you a breadth-first walk without writing one
@@ -352,7 +370,7 @@ fn same&lt;T: Equatable&gt;(gen_x: T, gen_y: T) -&gt; boolean {
   gen_x == gen_y
 }
 fn described&lt;T: Printable&gt;(gen_x: T) -&gt; text {
-  gen_x.to_text()
+  gen_x as text
 }
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
@@ -389,11 +407,13 @@ fn test_combined_bounds() {
 //   Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
 //                operator negate(self: T) -&gt; T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -&gt; integer
-//   Printable    operator to_text(self: T) -&gt; text
+//   Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
+//                `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
 //   Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 //
-// `compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has
-// one, so `self.cents.compare(other.cents)` is the whole body for one field.
+// `compare` answers `Less`, `Equal` or `Greater`, and `a &lt;=&gt; b` is that answer; every
+// built-in ordered type has one, so `self.cents &lt;=&gt; other.cents` is the whole body for
+// one field.
 // `Equatable` is met by every type: `==` always compares what two values hold — a
 // struct field by field — and no type can redefine it; a comparison of your own is a
 // named method.
@@ -404,7 +424,7 @@ fn test_combined_bounds() {
 // Money, other: Money) -&gt; Ordering`" — at the CALL site, because that is where
 // the concrete type is known.
 struct Money { cents: integer }
-operator compare(self: Money, other: Money) -&gt; Ordering { self.cents.compare(other.cents) }
+operator compare(self: Money, other: Money) -&gt; Ordering { self.cents &lt;=&gt; other.cents }
 operator plus(self: Money, other: Money) -&gt; Money { Money { cents: self.cents + other.cents } }
 operator minus(self: Money, other: Money) -&gt; Money { Money { cents: self.cents - other.cents } }
 operator negate(self: Money) -&gt; Money { Money { cents: 0 - self.cents } }
@@ -447,18 +467,35 @@ interface Summarizable {
   fn title(self: Self) -&gt; text
   fn summary(self: Self) -&gt; text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -&gt; Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -&gt; text { self.body }
+fn tag(self: Note) -&gt; integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -&gt; text { self.body }
 fn summary(self: Headline) -&gt; text { "=== {self.body} ===" }
 fn render_summary&lt;T: Summarizable&gt;(item: T) -&gt; text { item.summary() }
+fn check_tag&lt;T: Detailed&gt;(item: T, expected: T.Tag) -&gt; text {
+  "{item.summary()}:{expected}"
+}
+fn json_line&lt;T: Printable&gt;(x: T) -&gt; text { "{x:j}" }
+fn field_names&lt;T&gt;(x: T) -&gt; text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" &amp;&amp; head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside &lt;T&gt;");
 }
 // ## Generic structs
 // A struct may declare type variables: `struct Box&lt;T&gt; { v: T }`.  `Box&lt;integer&gt;`
@@ -493,7 +530,7 @@ fn map_grid&lt;T, U&gt;(g: Grid&lt;T&gt;, f: fn(T) -&gt; U) -&gt; Grid&lt;U&gt; 
   for c in g.cells { out += [f(c)]; }
   Grid { w: g.w, cells: out }
 }
-fn show&lt;T: Printable&gt;(g: Grid&lt;T&gt;) -&gt; text { r = ""; for c in g.cells { r += "[{c.to_text()}]"; } r }
+fn show&lt;T: Printable&gt;(g: Grid&lt;T&gt;) -&gt; text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid&lt;Tile&gt;) -&gt; text { "tiles:{len(g.cells)}" }
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };

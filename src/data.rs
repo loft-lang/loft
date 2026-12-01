@@ -5054,10 +5054,11 @@ impl Definition {
             name = parts.rest;
         }
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
-            return parts.rest;
+            return Data::form_of_key(parts.rest);
         }
-        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`.
-        name.strip_prefix("n_").unwrap_or(name)
+        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`; an
+        // operator's key as its form (`@FR-Op-Name`).
+        Data::form_of_key(name.strip_prefix("n_").unwrap_or(name))
     }
 
     /// Source-file id this definition was parsed from.
@@ -5833,7 +5834,7 @@ impl Definition {
     /// copies, so a candidate walk over function values must pass it by.
     #[must_use]
     pub fn is_store_text_instance(&self) -> bool {
-        self.name.starts_with("n_") && self.name.contains('@')
+        self.name.starts_with("n_") && self.name.contains("@st")
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
@@ -6244,11 +6245,10 @@ pub struct Data {
     /// `Type::Unknown` — sweeping by shape rewrote `vector<T>` and broke the stdlib.
     /// Drained by [`Data::resolve_adopted_stubs`] at the end of pass 1.
     adopted_stubs: Vec<u32>,
-    /// Each compiler-made VARIANT ([`Self::add_variant_fn`]) to the function it copies.  A
-    /// variant runs that function's code, so whatever was decided about the original at parse
-    /// time holds for it too; the sandbox designation is the case that needs this (loft#2158).
-    /// Not part of the program image: a sandboxed program is always parsed fresh.
-    pub variant_origin: HashMap<u32, u32>,
+    /// `@FR-Fact-Twin` — IR-materialised twins (`add_variant_fn`, `_tuple`, `_in`, `@st`) and
+    /// their origin definitions.  A twin runs its origin's code, so parse-time designations
+    /// (sandbox profiles, loft#2158) carry over through [`crate::twins::Twins::origin_of`].
+    pub twins: crate::twins::Twins,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -7061,7 +7061,7 @@ impl Data {
             ambiguous: HashMap::new(),
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
-            variant_origin: HashMap::new(),
+            twins: crate::twins::Twins::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             user_operator_conversions: false,
@@ -7234,7 +7234,7 @@ impl Data {
                     .collect()
             };
             self.definitions.truncate(keep as usize);
-            self.variant_origin.retain(|v, _| *v < keep);
+            self.twins.truncate_defs(keep);
             // `Disp-Key` (@PLN162): an overload that joined a set and is now dropped must
             // leave the set too, or the name's dispatcher carries a routine number nothing
             // defines — a stale member every later selection would rank.
@@ -7800,6 +7800,21 @@ impl Data {
     /// # Panics
     /// When a definition named `name` already exists in `of`'s source.
     pub fn add_variant_fn(&mut self, of: u32, name: &str, why: &'static str) -> u32 {
+        self.add_ir_twin(of, crate::twins::Assumption::Variant(why), name, why)
+    }
+
+    /// `@FR-Fact-Twin` — clone function `of` under `name` in `of`'s source and register it in
+    /// [`Self::twins`] under `assumption`.
+    ///
+    /// # Panics
+    /// When a definition named `name` already exists in `of`'s source.
+    pub fn add_ir_twin(
+        &mut self,
+        of: u32,
+        assumption: crate::twins::Assumption,
+        name: &str,
+        why: &'static str,
+    ) -> u32 {
         let rec = self.definitions();
         let mut def = self.definitions[of as usize].clone();
         assert!(
@@ -7817,8 +7832,8 @@ impl Data {
         def.pub_visible = false;
         def.synthetic = Some(why);
         self.definitions.push(def);
-        let origin = self.variant_origin.get(&of).copied().unwrap_or(of);
-        self.variant_origin.insert(rec, origin);
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
         rec
     }
 
@@ -8134,6 +8149,9 @@ impl Data {
         params: &[Type],
         result: Option<&Type>,
     ) -> Option<u32> {
+        let is_compare = form == "compare";
+        let op = Self::op_key(form);
+        let form = op.as_str();
         let first = params.first()?;
         let shape = first.base();
         if !matches!(shape, Type::Reference(_, _) | Type::Enum(_, _, _)) {
@@ -8173,7 +8191,7 @@ impl Data {
             self.def(d).operator_form
                 && self.def(d).def_type != DefType::Generic
                 && self.params_fit(d, params)
-                && if form == "compare" {
+                && if is_compare {
                     matches!(self.def(d).returned().base(), Type::Enum(e, false, _) if *e == ordering)
                 } else {
                     // By the type alone: a method handing back `self` carries a dep on it.
@@ -8244,6 +8262,39 @@ impl Data {
     /// The `operator` form a bound's operator member names: `OpLt` → `compare`, `OpAdd` →
     /// `plus`, a two-operand `OpMin` → `minus`, `OpMul` → `times`, `OpDiv` → `divided_by`,
     /// `OpRem` → `remainder`, a one-operand `OpMin` → `negate`.
+    /// `@FR-Op-Name`, @C176 — the key an `operator` definition is registered and looked up
+    /// under: its form behind a `#`, a name no written call can spell, so the definition is
+    /// reached only through the form it backs and the bare name stays free for a program's own
+    /// functions.  A name that is no form, and a key already made, pass through unchanged.
+    #[must_use]
+    pub fn op_key(form: &str) -> String {
+        if form.starts_with('#') || !Self::is_operator_form_name(form) {
+            form.to_string()
+        } else {
+            format!("#{form}")
+        }
+    }
+
+    /// `op_key("to_text")`, spelled once for the sites that match a bound stub's name per call
+    /// and must not allocate.
+    pub const TO_TEXT_KEY: &'static str = "#to_text";
+
+    /// The form a key names, as the author wrote it — what every diagnostic shows.
+    #[must_use]
+    pub fn form_of_key(key: &str) -> &str {
+        key.trim_start_matches('#')
+    }
+
+    /// Whether `name` is the name of an operator form (`@FR-Op-Back`): the table's names and
+    /// every conversion `to_<t>`.
+    #[must_use]
+    pub fn is_operator_form_name(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate" | "next"
+        ) || name.starts_with("to_")
+    }
+
     #[must_use]
     pub fn operator_form_of_member(member: &str, arity: usize) -> Option<&'static str> {
         match (member, arity) {
@@ -9706,7 +9757,8 @@ impl Data {
     /// only for the method's own first-parameter type, so "reserved whatever the parameters"
     /// would be false for it.
     fn redefinition_text(&self, lexer: &Lexer, winner: u32, fn_name: &str) -> String {
-        let name = fn_name.strip_prefix("n_").unwrap_or(fn_name);
+        // An operator's key reads as its form (`@FR-Op-Name`).
+        let name = Self::form_of_key(fn_name.strip_prefix("n_").unwrap_or(fn_name));
         let at = &self.def(winner).position;
         // …and an operator function the stdlib keeps under its own `Op…` name (`OpNot`).
         if (self.def(winner).name.starts_with("n_") || self.def(winner).is_operator())
@@ -10193,7 +10245,20 @@ impl Data {
             .iter()
             .filter(|a| !a.hidden)
             .count();
-        for &iface_nr in &self.def(holder_nr).bounds {
+        let expanded = self.expand_interface_bounds(&self.def(holder_nr).bounds);
+        for &iface_nr in &expanded {
+            if expanded.iter().any(|&other| {
+                other != iface_nr && self.interface_extends(other, iface_nr) && {
+                    let other_key = format!("__iface_{other}#{arity}_{method}");
+                    let oc = match self.source_nr(self.def(other).source, &other_key) {
+                        u32::MAX => self.any_source_nr(&other_key),
+                        found => found,
+                    };
+                    oc != u32::MAX && self.interface_default_fn(oc) != u32::MAX
+                }
+            }) {
+                continue;
+            }
             let stub_key = format!("__iface_{iface_nr}#{arity}_{method}");
             let child_nr = match self.source_nr(self.def(iface_nr).source, &stub_key) {
                 u32::MAX => self.any_source_nr(&stub_key),
@@ -10207,6 +10272,35 @@ impl Data {
             }
         }
         u32::MAX
+    }
+
+    /// `@FR-G-Iface` — transitive closure of interface bounds `roots` (each interface visited
+    /// before its superinterfaces, deduplicated and cycle-safe).
+    #[must_use]
+    pub fn expand_interface_bounds(&self, roots: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        fn visit(data: &Data, iface_nr: u32, out: &mut Vec<u32>) {
+            if (iface_nr as usize) >= data.definitions.len()
+                || data.def_type(iface_nr) != DefType::Interface
+                || out.contains(&iface_nr)
+            {
+                return;
+            }
+            out.push(iface_nr);
+            for &sup in &data.definitions[iface_nr as usize].bounds {
+                visit(data, sup, out);
+            }
+        }
+        for &r in roots {
+            visit(self, r, &mut out);
+        }
+        out
+    }
+
+    /// True when interface `sub` transitively extends `target` (`sub != target`).
+    #[must_use]
+    pub fn interface_extends(&self, sub: u32, target: u32) -> bool {
+        sub != target && self.expand_interface_bounds(&[sub]).contains(&target)
     }
 
     /// `@FR-G-Default` × `@C98` — every default-method template for `method_name` whose owning
@@ -10335,6 +10429,16 @@ impl Data {
     #[must_use]
     pub fn is_bound_stub_name(name: &str) -> bool {
         name.starts_with("t_") && name.contains(Self::HOLDER_MARK)
+    }
+
+    /// `@FR-G-Iface` — true when `d_nr` is an `interface` member declaration/default template or
+    /// a bound-holder dispatch stub (`t_<LEN><Holder>\x01_…`), neither of which is a concrete
+    /// runtime-callable function for a hosted C library unit.
+    #[must_use]
+    pub fn is_interface_or_bound_stub(&self, d_nr: u32) -> bool {
+        let def = self.def(d_nr);
+        Self::is_bound_stub_name(def.name())
+            || (def.parent != u32::MAX && matches!(self.def_type(def.parent), DefType::Interface))
     }
 
     /// Mark `d_nr` as a bound HOLDER, so every method key for it takes the stub spelling.
@@ -10939,7 +11043,19 @@ impl Data {
                     Type::Routine(nr) => *nr,
                     _ => u32::MAX,
                 };
-                if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
+                if existing_rt != u32::MAX
+                    && self.def(existing_rt).source == STD_SOURCE
+                    && fn_name.starts_with('#')
+                {
+                    // `@FR-Op-Name` — an operator is reached by its form, which can back only
+                    // one definition per type; named as written, never by its key.
+                    let form = Self::form_of_key(fn_name);
+                    diagnostic!(
+                        lexer,
+                        Level::Error,
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                    );
+                } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(
                         lexer,
                         Level::Error,
@@ -10949,7 +11065,8 @@ impl Data {
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "cannot redefine method `{fn_name}` on `{tname}` (already defined at {})",
+                        "cannot redefine method `{}` on `{tname}` (already defined at {})",
+                        Self::form_of_key(fn_name),
                         self.def(existing_rt).position
                     );
                 } else {
@@ -11362,6 +11479,13 @@ impl Data {
     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
     #[must_use]
     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
+        self.find_plain_method(source, &Self::op_key(fn_name), tp)
+    }
+
+    /// A method of `tp`'s type under exactly `fn_name` — for an operator form the PLAIN method
+    /// a program wrote, which `(Op-Mark)`'s hint names; `find_op_method` asks for the operator.
+    #[must_use]
+    pub fn find_plain_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
         let type_nr = self.referent_def_nr(tp);
         if type_nr == u32::MAX {
             return u32::MAX;
@@ -11483,8 +11607,8 @@ impl Data {
                 }
                 // …except that "pass 2 re-parses a signature" is not what `parse_function`
                 // does: it stores `returned` on pass 1 only.  The TUPLE case above is why a
-                // swept tuple return is unsound, and `refuse_forward_tuple_returns` refuses
-                // it; a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
+                // swept tuple return is unsound, and `promote_forward_tuple_returns` redoes
+                // its promotion with the members resolved (`@FR-F-Order`); a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
                 // declared below) has no promotion to redo and nothing else re-resolves it
                 // — `fill_all` peels only a bare `Unknown` and its `?`.  Left in place, every
                 // caller read the call as `vector<unknown>`: `for m in chains(k) { m.name }`

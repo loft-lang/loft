@@ -55,7 +55,7 @@ routine is an engine finding, not a cue for a fast-path rewrite
 | Functions, variables | `lower_case` | `my_fn`, `item_count` |
 | Types, structs, enums, variants | `CamelCase` | `Point`, `Color`, `Red` |
 | Constants (file-scope) | `UPPER_CASE` | `PI`, `MAX_SIZE` |
-| Operator definitions | `OpXxx` prefix | `OpAdd`, `OpEqInt` |
+| Operator definitions | `operator <name>` on your own type (`OpXxx` names are the stdlib's) | `operator plus`, `operator compare` |
 
 The parser **rejects** code that violates these rules.  `OpXxx` names are the stdlib's
 operator table only (@C132); to put an operator on your own type write `operator compare` /
@@ -100,9 +100,11 @@ when you discharge a `τ?` or parse text, or when the default `x?` picks matters
 
 ### Idioms for tree-walking and lookup code — reach for these before writing a `??`
 
-- **Bind a variant or leave:** `args = match c { NdCall { args } => args, _ => return null };`
-  — loft's `let … else` ([LOFT_CONTROL.md § Match](../../../doc/claude/LOFT_CONTROL.md#match-expressions)).
-  Inside one block, `if c is NdCall { args } { … }`.
+- **Bind a variant or leave:** `if c is not NdCall { args } { return null; }` (binds `args` for
+  the rest of the block when the `then` arm diverges, including `|` alternations `if s is not
+  Circle { r } | Sphere { r } { return 0.0; }`) or `args = match c { NdCall { args } => args, _ =>
+  return null };` ([LOFT_CONTROL.md § `is` variant check](../../../doc/claude/LOFT_CONTROL.md#is-variant-check)).
+  Inside one block, `if c is NdCall { args } { … }` or `if c is Dot | Pin { … }`.
 - **Bind a nullable or leave:** `x = lookup(k) ?? return null` (also `?? break`, `?? continue`).
 - **An index needs no `??` when the compiler trusts it:** a constant (`args[0]`, `v[-1]`),
   `v[len(v) - 1]`, a `for j in 0..len(v)` variable, `v[x#index]` inside `for x in v`, a length
@@ -277,7 +279,9 @@ reads the BASE, and the base must be an `Item` and present (discharge an `Item?`
 variant updates the same way when the base's type IS that variant (`..b` with `b: Bin`, or
 `..(n as Bin)` inside `if n is Bin`); a base typed as the enum is refused.
 
-Field names may overlap across structs — lookups are type-scoped.
+Field names may overlap across structs — lookups are type-scoped.  Named struct, generic-struct,
+variant, and `..base` literals also accept bare-identifier field-init shorthand: `Item { name,
+count }` and `Item { count, ..item }` desugar to `name: name` and `count: count` (`@FR-E-Record`).
 
 **A field may hold its own type** — `struct Tree { key: integer, left: Tree?, right: Tree? }`,
 `enum Expr { Num { v: integer }, Add { l: Expr, r: Expr } }`.  It is a CHILD: a value stored
@@ -285,7 +289,7 @@ out of line, copied on write, released by `t.left = null`, compared and rendered
 value (@C159).  Never write a one-element `vector<T>` or a `reference<T>` to break the cycle:
 `reference<T>` is for ONE node shared by two places.  A struct field on the cycle must be `T?`
 unless a nullable hop or an enum variant ends it.  Building a list by prepending
-(`h = List { v: i, next: h }`) copies the whole list each time; write into the tail instead.
+(`h = List { v: i, next: h }`) moves the old list into the new node; it does not copy it.
 
 ---
 
@@ -406,11 +410,14 @@ local is fine too.)
 ## Interfaces and bounded generics
 
 Structural: a type satisfies `interface Comparable { … }` when the required methods exist — no
-`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Plain `fn`
-members inside an `interface` may carry a default `{ … }` body (`fn ne_v(self: Self, o: Self) ->
-boolean { !self.eq_v(o) }`), inherited when omitted and overridden by a concrete `fn` on the type
-(`@FR-G-Default`); `operator` members stay signature-only.  Every type is `Equatable`.  Declaring
-one: [references/program-shape.md](references/program-shape.md).
+`impl` block; bound a generic with `fn find_min<T: Comparable>(v: vector<T>) -> T`.  Interfaces may
+refine base interfaces (`interface Sub: Base1 + Base2`, `@FR-G-Iface`), declare companion types
+usable in generic signatures (`type Item: Printable`; `fn check<B: Bag>(b: B, x: B.Item) -> B.Item`,
+`@FR-G-Companion`), and supply default `{ … }` bodies on plain `fn` members (`@FR-G-Default`;
+`operator` members stay signature-only).  Every type is `Equatable`, every struct/enum/collection is
+`Printable` structurally (`"{x}"` and `"{x:j}"`, `@FR-G-Sat-Print`), and `type_of(x)`,
+`field_value(x, pos)` and `for f in x#fields` specialise per concrete monomorph inside `<T>`
+generics (`@FR-G-Mono`).  Declaring one: [references/program-shape.md](references/program-shape.md).
 
 ---
 
@@ -463,7 +470,10 @@ if shape is Rect { width, height } {
 ```
 
 A unit variant has no fields and so no capture list: the `{` after `d is North` opens the
-block, whatever the block starts with.
+block, whatever the block starts with.  `is` also accepts `is not`, `|`-separated variant
+alternations (`s is Circle | Rect`, `if s is not Ball { r } | Orb { r } { return 0.0; }`), and
+`::`-qualified variant names (`Shape::Circle`, `lib::Ping`) — never `.` (`Shape.Circle` is a value
+expression, not an `is` pattern).
 
 ---
 
@@ -591,7 +601,7 @@ doubled  = map(nums, double);             // named function ref — bare name, n
 positive = filter(nums, |x| { x > 0 });  // inferred lambda
 total    = reduce(nums, 0, |a, b| { a + b });
 
-// Method form on vectors
+// Method form on vectors, keyed collections (hash/sorted/index/trie/spatial), and generators
 doubled  = nums.map(|x| { x * 2 });
 evens    = nums.filter(|x| { x % 2 == 0 });
 
@@ -684,7 +694,7 @@ width (`f += (n as i32)`).
   blocks and store lifetimes.  A field named `key` is NOT the cause; that works.
 - **The lost-write lint misses copies whose elements are also read.**  It warns on `w = v`
   followed by an unread `w[i] = …`, and `len(w)` does not count as a read, so `if i < len(w)`
-  still warns; reading an element of `w` before or after the write silences it.  Treat the
+  still warns; reading an element of `w` AFTER the write silences it (a read before it does not).  Treat the
   lint as a backstop: bind `w = &v` whenever you mean to write through (§ Copy or view).
 
 ---

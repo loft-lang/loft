@@ -170,8 +170,12 @@ fn touch8(w8: vector<integer>) {
 
 fn main() {
   // Constructing a struct: name the fields you want to set.
+  // When a variable already has the field's name, write 'Product { name, price, stock: 50 }'
+  // as shorthand for 'name: name, price: price'.
   // Fields you leave out default to zero (or null for nullable fields).
-  apple = Product {name: "Apple", price: 120, stock: 50 };
+  name = "Apple";
+  price = 120;
+  apple = Product {name, price, stock: 50 };
   assert(apple.price == 120, "price field: {apple.price}");
   assert(apple.name == "Apple", "name field: {apple.name}");
   // You can read and write individual fields after construction.
@@ -291,7 +295,8 @@ fn main() {
   // copy), and '..base' is the last entry. The base must be a Product and present. A
   // variant updates the same way when the base is known to be that variant: a local of the
   // variant's type, or '..(s as Circle)' inside 'if s is Circle'.
-  sale = Product { price: 90, ..apple };
+  price = 90;
+  sale = Product { price, ..apple };
   assert(sale.price == 90 && sale.name == "Apple" && sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
   // ## Comparing structs

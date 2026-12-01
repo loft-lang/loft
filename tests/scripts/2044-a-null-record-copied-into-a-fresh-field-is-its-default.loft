@@ -19,7 +19,8 @@
 // `LOFT_POISON=1`, `LOFT_POISON_CLAIM=1` and `LOFT_STRICT_STORES=1`.  Each loop's local has a
 // name of its own: one name for a call's element and a parameter's is loft#2045.
 //
-// @falsified-by: tests/falsified/2044-a-null-record-copied-into-a-fresh-field-is-its-default.patch — native exit 1 -> 0, native 1 assertion failures -> 0; interpret INERT (expected for a backend-divergence guard — only one side can move)
+// @falsified-at: none — no build left reintroduces the fault: the next line says why.
+// No patch receipt: its control is gone since 9c8f6a8e0 (R-CompleteWrite's coverage reads the same fresh-field marks the patch dropped, so dropping them restores the prefill and the field reads right).
 //   CHANNEL: the ASSERTIONS on native — the patch drops the fresh-field marks, so the copy has
 //     no null arm and the loop's push mints its element without the prefill.
 //   WITNESS: *p1 a loop's push: 3331520* where 3 330 102 is due: the two defaulted entries read

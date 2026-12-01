@@ -1758,6 +1758,22 @@ impl Function {
         self.loops[self.current_loop as usize].counter
     }
 
+    /// The current loop's counter, or `None` outside every loop — saved around a body that is
+    /// not a runtime loop (the unrolled `#fields` walk), whose `#count` registers here.
+    #[must_use]
+    pub fn current_loop_counter(&self) -> Option<u16> {
+        (self.current_loop != u16::MAX).then(|| self.loops[self.current_loop as usize].counter)
+    }
+
+    /// Put back what [`Self::current_loop_counter`] saved.
+    pub fn restore_current_loop_counter(&mut self, saved: Option<u16>) {
+        if let Some(counter) = saved
+            && self.current_loop != u16::MAX
+        {
+            self.loops[self.current_loop as usize].counter = counter;
+        }
+    }
+
     /// How many loops out `variable` names, counting from the innermost — the depth
     /// `#break` / `#continue` jump — or `None` when it names no enclosing loop.
     ///
@@ -2864,7 +2880,8 @@ impl Function {
     /// spelling when the spelling names it, and a plain one only when no other binding
     /// has taken its spelling.  In variable order, so the answer is the same on every run.
     pub fn all_names_and_types(&self) -> Vec<(String, Type)> {
-        self.variables
+        let mut out: Vec<(String, Type)> = self
+            .variables
             .iter()
             .enumerate()
             .filter_map(|(i, v)| {
@@ -2877,7 +2894,23 @@ impl Function {
                 };
                 offered.then(|| (spelling.to_string(), v.type_def.clone()))
             })
-            .collect()
+            .collect();
+        let mut aliases: Vec<(u16, String)> = self
+            .names
+            .iter()
+            .filter_map(|(alias, &idx)| {
+                let v = self.variables.get(idx as usize)?;
+                let spelling = v.name.split('#').next().unwrap_or(&v.name);
+                (alias != spelling).then(|| (idx, alias.clone()))
+            })
+            .collect();
+        aliases.sort_unstable();
+        for (idx, alias) in aliases {
+            if !out.iter().any(|(n, _)| n == &alias) {
+                out.push((alias, self.variables[idx as usize].type_def.clone()));
+            }
+        }
+        out
     }
 
     pub fn next_var(&self) -> u16 {
@@ -5175,6 +5208,10 @@ impl Function {
 
     pub fn mark_used(&mut self, v: u16) {
         self.variables[v as usize].uses += 1;
+    }
+
+    pub fn clear_uses(&mut self, v: u16) {
+        self.variables[v as usize].uses = 0;
     }
 
     pub fn var_source(&self, var_nr: u16) -> (u32, u32) {

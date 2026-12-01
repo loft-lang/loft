@@ -84,7 +84,8 @@ narrowing numeric cast that can miss uses `as u8?`).
 
 **`x!` when no default is right — the value, or a halt naming `x` (@C160).**  Write it for a
 read an invariant guarantees: a table entry by its own index, a record the input promises.
-`v[i]!.f` chains; it works on a reference and a bare enum, where `?` cannot.  Never write
+`v[i]!.f` chains; it works on a record whose bare-enum field has no default and on a `&T`
+reference, where `?` cannot.  Never write
 `?? panic("…")` for this — keep that spelling for a halt whose message must say MORE than
 "`x` is null".  Glue it to its operand: `x!`, never `x !` (that is a negation of what follows).
 

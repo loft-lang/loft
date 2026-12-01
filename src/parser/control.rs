@@ -1074,7 +1074,9 @@ impl Parser {
                     || self.lexer.peek_token(","));
             self.lexer.revert(link);
             if looks_like_struct_body {
+                let prev_anon = std::mem::replace(&mut self.in_anonymous_object, true);
                 self.parse_object(r, val);
+                self.in_anonymous_object = prev_anon;
                 return Type::Reference(r, Deps::none());
             }
         }
@@ -1124,6 +1126,8 @@ impl Parser {
         let dz_base = self.divisor_nonzero.len();
         // …and the MATH family's sign proofs, on the same block discipline.
         let ms_base = self.math_sign_proven.len();
+        let vp_base = self.variant_proven.len();
+        let mut block_capture_aliases: Vec<(String, Option<u16>)> = Vec::new();
         // T1.7: track the start-position of the last expression for not-null diagnostics.
         let mut last_expr_peek = self.lexer.peek().clone();
         self.block_tail_null_literal = false;
@@ -1135,6 +1139,10 @@ impl Parser {
         // has, and a nested block must not inherit it.
         let mut pending_fit: Option<crate::parser::fit::FitFusion> = None;
         let mut fit_store_at = 0usize;
+        // `@FR-O-Borrow-Final` — where the block's last statement starts, and the count of
+        // unsettled calls before it: the tail's value reads through one when the count moved.
+        let mut tail_at = *self.lexer.pos();
+        let mut tail_mark = self.unsettled_calls;
         loop {
             let line = self.lexer.pos().line;
             if line > self.line {
@@ -1158,6 +1166,8 @@ impl Parser {
             }
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
+            tail_at = stmt_at;
+            tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
             // "Expect token ;" that named neither the decision nor the spelling to use.  Said
             // by name, then both blocks are skipped so nothing cascades.  Only `try` directly
@@ -1532,8 +1542,24 @@ impl Parser {
                     {
                         self.math_sign_proven.push((v, sg));
                     }
+                    // …and the VARIANT twin (`@FR-N-Guard` × `@FR-E-Is`): `if s is not Circle {
+                    // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
+                    // (or in `V₁ | … | Vₖ`) for the rest of this block.
+                    if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
+                        self.variant_proven.push((subj, discs));
+                    }
                 }
             }
+            let guard_capture_binds =
+                if let Some((caps, binds)) = self.pending_guard_captures.take() {
+                    for (name, v_nr) in caps {
+                        let old = self.name_capture(&name, v_nr);
+                        block_capture_aliases.push((name, old));
+                    }
+                    binds
+                } else {
+                    Vec::new()
+                };
             // `@FR-N-Guard` — an `assert` proves its condition on the fall-through: a failed
             // assert halts, and it is checked in every build.  So it feeds the same four
             // families as the guard clause above, from the condition's THEN side.
@@ -1564,6 +1590,9 @@ impl Parser {
                     && !self.math_sign_proven.iter().any(|(slot, _)| *slot == v)
                 {
                     self.math_sign_proven.push((v, sg));
+                }
+                if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
+                    self.variant_proven.push((subj, discs));
                 }
             }
             if let Value::Insert(ls) = n {
@@ -1707,6 +1736,9 @@ impl Parser {
                         break;
                     }
                 }
+            }
+            if !guard_capture_binds.is_empty() {
+                l.extend(guard_capture_binds);
             }
         }
         self.lexer.token("}");
@@ -2173,13 +2205,23 @@ impl Parser {
             l.push(Value::Var(tmp));
             t = result.clone();
         }
+        self.ret_site_reads(tail_at, tail_mark);
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
+        self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the
         // proof does not escape the block (see `nn_base` above).
         self.narrowed_non_null.truncate(nn_base);
         self.index_bounded.truncate(ib_base);
         self.divisor_nonzero.truncate(dz_base);
         self.math_sign_proven.truncate(ms_base);
+        self.variant_proven.truncate(vp_base);
+        for (name, old) in block_capture_aliases.into_iter().rev() {
+            if let Some(old_nr) = old {
+                self.vars.set_name(&name, old_nr);
+            } else {
+                self.vars.remove_name(&name);
+            }
+        }
         // @PLN187 — a block's value carries its last expression's fact.
         if self.abstract_on() {
             self.operand_fact = last_fact.clone();
@@ -6956,8 +6998,10 @@ impl Parser {
         {
             self.math_sign_proven.push((v, sg));
         }
-        if side && let Some(pair) = self.variant_proof_from_condition(test) {
-            self.variant_proven.push(pair);
+        if let Some((subj, discs, pol)) = self.variant_proof_from_condition(test)
+            && pol == side
+        {
+            self.variant_proven.push((subj, discs));
         }
         let caps = std::collections::HashMap::new();
         let pairs = if side {
@@ -7317,31 +7361,65 @@ impl Parser {
         }
     }
 
-    /// The `(subject, discriminant)` an `is` test proves: the lowering `parse_is_variant`
-    /// gives a struct-enum subject, `OpEqInt(OpConvIntFromEnum(OpGetEnum(s, 0)), disc)`.
-    pub(super) fn variant_proof_from_condition(&self, test: &Value) -> Option<(Value, i32)> {
-        let Value::Call(eq, args) = test.unspan() else {
-            return None;
-        };
-        if self.data.def(*eq).name() != "OpEqInt" || args.len() != 2 {
-            return None;
+    /// The `(subject, discriminants, polarity)` an `is` / `is not` test proves: `polarity = true`
+    /// when `test` holds where `subject` is one of `discriminants`, `polarity = false` under `OpNot`
+    /// (`is not` / `!(… is …)`), where `subject` is one of `discriminants` on the FALSE side.
+    pub(super) fn variant_proof_from_condition(
+        &self,
+        test: &Value,
+    ) -> Option<(Value, Vec<i32>, bool)> {
+        match test.unspan() {
+            Value::Insert(ops) => ops
+                .last()
+                .and_then(|t| self.variant_proof_from_condition(t)),
+            Value::If(a, then_v, b) if matches!(then_v.unspan(), Value::Boolean(true)) => {
+                let (s1, mut d1, true) = self.variant_proof_from_condition(a)? else {
+                    return None;
+                };
+                let (s2, d2, true) = self.variant_proof_from_condition(b)? else {
+                    return None;
+                };
+                if !Self::same_projection(&s1, &s2) {
+                    return None;
+                }
+                for d in d2 {
+                    if !d1.contains(&d) {
+                        d1.push(d);
+                    }
+                }
+                Some((s1, d1, true))
+            }
+            Value::Call(op, args) => {
+                let op_name = self.data.def(*op).name();
+                if op_name == "OpNot" && args.len() == 1 {
+                    let (s, d, pol) = self.variant_proof_from_condition(&args[0])?;
+                    return Some((s, d, !pol));
+                }
+                if op_name != "OpEqInt" || args.len() != 2 {
+                    return None;
+                }
+                let Value::Int(disc) = args[1].unspan() else {
+                    return None;
+                };
+                let Value::Call(conv, conv_args) = args[0].unspan() else {
+                    return None;
+                };
+                if self.data.def(*conv).name() != "OpConvIntFromEnum" {
+                    return None;
+                }
+                let first = conv_args.first()?;
+                if let Value::Call(get, get_args) = first.unspan()
+                    && self.data.def(*get).name() == "OpGetEnum"
+                {
+                    get_args
+                        .first()
+                        .map(|s| (s.unspan().clone(), vec![*disc], true))
+                } else {
+                    Some((first.unspan().clone(), vec![*disc], true))
+                }
+            }
+            _ => None,
         }
-        let Value::Int(disc) = args[1].unspan() else {
-            return None;
-        };
-        let Value::Call(conv, conv_args) = args[0].unspan() else {
-            return None;
-        };
-        if self.data.def(*conv).name() != "OpConvIntFromEnum" {
-            return None;
-        }
-        let Some(Value::Call(get, get_args)) = conv_args.first().map(Value::unspan) else {
-            return None;
-        };
-        if self.data.def(*get).name() != "OpGetEnum" {
-            return None;
-        }
-        get_args.first().map(|s| (s.unspan().clone(), *disc))
     }
 
     pub(super) fn divisor_proof_from_condition(&self, test: &Value) -> Option<(u16, bool)> {
@@ -7435,6 +7513,7 @@ impl Parser {
         // same statement construct.
         let is_stmt = std::mem::replace(&mut self.stmt_if_pending, false);
         let outer_arms = std::mem::replace(&mut self.arms_of_statement_construct, is_stmt);
+        let outer_direct = std::mem::replace(&mut self.in_direct_stmt_if, is_stmt);
         // `@FR-E-Uncomp-Seen` — open the fused-fit window.  This is the one site that knows
         // STATEMENT position, which is what the adjacency rule is about: only an `if` that
         // IS the next statement stands where the preceding store's fit status is still
@@ -7443,6 +7522,7 @@ impl Parser {
         self.fit_in_condition = is_stmt && self.fit_armed.is_some();
         let r = self.parse_if_expecting(code, &Type::Unknown(0));
         self.fit_in_condition = false;
+        self.in_direct_stmt_if = outer_direct;
         self.arms_of_statement_construct = outer_arms;
         r
     }
@@ -7453,6 +7533,7 @@ impl Parser {
     /// at their tails exactly as a plain `else` block does (@FR-N-Decl, loft#1380).
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn parse_if_expecting(&mut self, code: &mut Value, expected: &Type) -> Type {
+        let is_direct_stmt_if = std::mem::replace(&mut self.in_direct_stmt_if, false);
         let mut test = Value::Null;
         // loft#986 — the `{` after this condition opens a BLOCK; an empty `{ }` must not
         // read as a struct literal here.
@@ -7468,6 +7549,9 @@ impl Parser {
         // the arms below, and an `else if` chain's own conditions, are past the pair.
         self.fit_in_condition = false;
         self.convert_condition_at(&mut test, &tp, Some(&cond_at));
+        let neg_captures = std::mem::take(&mut self.is_neg_captures);
+        let mut neg_bindings = std::mem::take(&mut self.is_neg_capture_bindings);
+        let neg_pos = self.is_neg_capture_pos.take();
         // `@FR-N-Guard`: the THEN branch reads with what the condition proves where it holds.
         let then_facts = self.assume_condition(&test, true);
         let is_aliases: Vec<(String, Option<u16>)> = std::mem::take(&mut self.is_capture_aliases);
@@ -7525,6 +7609,11 @@ impl Parser {
         // Where the else arm starts: a tuple arm pair that does not join is reported there.
         let else_pos = *self.lexer.pos();
         if had_else {
+            let mut neg_aliases: Vec<(String, Option<u16>)> = Vec::new();
+            for (name, v_nr) in &neg_captures {
+                let old = self.name_capture(name, *v_nr);
+                neg_aliases.push((name.clone(), old));
+            }
             self.vars.restore_write_state(&write_state);
             self.vars.clear_write_state();
             // A bare-`null` THEN arm has no type of its own — it adopts the sibling's,
@@ -7802,8 +7891,47 @@ impl Parser {
                 }
                 true_type = false_type.clone();
             }
+            if !neg_bindings.is_empty() {
+                if let Value::Block(bl) = &mut false_code {
+                    neg_bindings.append(&mut bl.operators);
+                    bl.operators = neg_bindings;
+                } else {
+                    neg_bindings.push(false_code);
+                    false_code = v_block(neg_bindings, false_type.clone(), "else_is_not");
+                }
+            }
+            for (name, old) in neg_aliases.into_iter().rev() {
+                if let Some(old_nr) = old {
+                    self.vars.set_name(&name, old_nr);
+                } else {
+                    self.vars.remove_name(&name);
+                }
+            }
         } else {
             self.vars.restore_write_state(&write_state);
+            if !neg_captures.is_empty() {
+                let diverges = matches!(&true_code, Value::Block(bl)
+                    if guard_cannot_fall_through(&self.data, &bl.operators))
+                    || matches!(true_type.base(), Type::Never);
+                if is_direct_stmt_if && diverges {
+                    self.pending_guard_captures = Some((neg_captures, neg_bindings));
+                } else if !self.first_pass {
+                    let names: Vec<&str> = neg_captures.iter().map(|(n, _)| n.as_str()).collect();
+                    let msg = crate::diagnostics::diagnostic_format(
+                        Level::Error,
+                        format_args!(
+                            "field capture `{{ {} }}` on `is not` requires an `else` branch or a \
+                             diverging body (`return`, `break`, `continue`, or `panic`)",
+                            names.join(", ")
+                        ),
+                    );
+                    if let Some(p) = neg_pos {
+                        self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+                    } else {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    }
+                }
+            }
             if !matches!(true_type, Type::Void | Type::Never) {
                 if !self.first_pass {
                     diagnostic!(
@@ -7926,399 +8054,6 @@ impl Parser {
         result_tp
     }
 
-    // <for> ::= <identifier> 'in' <expression> [ 'par' '(' <id> '=' <worker> ',' <threads> ')' ] '{' <block>
-    //
-    // The optional parallel clause `par(b=worker(a), N)` desugars to a parallel map
-    // followed by an index-based loop over the results.  Three worker call forms
-    // are supported — see `parse_parallel_for_loop` for details.
-    /// Set up iterator variables for a for-loop header and return
-    /// `(iter_var, pre_var, for_var, if_step, create_iter, iter_next)`.
-    /// `expr is VariantName` — generates a boolean discriminant check.
-    /// For plain enums: `OpConvIntFromEnum(expr) == disc`.
-    /// For struct-enums: `OpConvIntFromEnum(OpGetEnum(expr, 0)) == disc`.
-    // @F30 — is variant check (+ field capture)
-    #[expect(clippy::too_many_lines, reason = "inherited")]
-    pub(crate) fn parse_is_variant(
-        &mut self,
-        code: &mut Value,
-        subject_type: &Type,
-        variant_name: &str,
-    ) -> Type {
-        // `@FR-N-Chain` — a NULLABLE enum is TESTABLE.  `is` asks which variant a value
-        // carries, and *"none, it is absent"* is an answer to that question rather than a
-        // reason to refuse it: `Sh?` is `Optional(Enum(Sh, true))`, the same record behind a
-        // nullability marker (`@FR-L-Null`), so the variant test reads through the marker
-        // exactly as `match` does under `(N-Match)`.
-        //
-        // Without the peel an `Optional` subject fell to the `_` arm below, which answers
-        // `Boolean` WITHOUT consuming the `{ … }` payload — so the capture list was then read
-        // as a block and reported as *"Expect token ;"* at the first bound name: a message
-        // about punctuation for a program whose only fault was that its subject could be
-        // absent.  Reachable from a plain `s: Sh? = Box{…}` with no projection in sight, so it
-        // predates the chain widening that made the corpus meet it.
-        // A `&` subject is asked through its reference, as `match` asks it (loft#1526).
-        let subject_type = subject_type.peel_link();
-        let (e_nr, is_struct) = match subject_type {
-            Type::Enum(nr, true, _) => (*nr, true),
-            Type::Enum(nr, false, _) => (*nr, false),
-            // EnumValue variant type (e.g. `s = Circle { ... }` has type
-            // Reference(Circle_def_nr) where Circle's parent is Shape).
-            Type::Reference(d_nr, _)
-                if self.data.def_type(*d_nr) == DefType::EnumValue
-                    && matches!(
-                        self.data.def(self.data.def(*d_nr).parent).returned(),
-                        Type::Enum(_, true, _)
-                    ) =>
-            {
-                (self.data.def(*d_nr).parent(), true)
-            }
-            // Reference to an Enum itself (e.g. loop variable from
-            // vector<Shape> iteration gets Type::Reference(Shape_nr, _)).
-            Type::Reference(d_nr, _)
-                if self.data.def_type(*d_nr) == DefType::Enum
-                    && matches!(self.data.def(*d_nr).returned(), Type::Enum(_, true, _)) =>
-            {
-                (*d_nr, true)
-            }
-            _ => {
-                if !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "'is' requires an enum type, got {}",
-                        subject_type.source_name(&self.data)
-                    );
-                } else if matches!(subject_type, Type::Unknown(_)) {
-                    // A subject whose enum is declared further down is a forward stub on
-                    // pass 1, so nothing here can say which fields the variant has — but the
-                    // capture list is still in the stream, and left there it was read as the
-                    // body and reported as `Expect token ;` (loft#1790).  Step over it by its
-                    // shape; pass 2 knows the enum and binds it for real.
-                    if let Some(mut aliases) = self.bind_forward_capture_list(true) {
-                        self.is_capture_aliases.append(&mut aliases);
-                    }
-                }
-                return Type::Boolean;
-            }
-        };
-        // @PLN22 Phase 1 — resolve the variant against the subject enum via the
-        // variant_of chokepoint (the (enum, variant) scope key), not the bare
-        // global def_nr.  `is` is always enum-typed here (see the match above).
-        let variant_def_nr = self.data.variant_of(e_nr, variant_name);
-        if variant_def_nr != u32::MAX && self.data.def_type(variant_def_nr) == DefType::EnumValue {
-            self.check_visibility("variant", variant_def_nr, usize::MAX);
-        }
-        if variant_def_nr == u32::MAX || self.data.def_type(variant_def_nr) != DefType::EnumValue {
-            if !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "'{}' is not a variant of {}",
-                    variant_name,
-                    self.data.def(e_nr).name()
-                );
-            }
-            return Type::Boolean;
-        }
-        let disc: i32 = if is_struct {
-            let variant_attrs = self.data.def(variant_def_nr).attributes();
-            if let Some(first) = variant_attrs.first()
-                && let Value::Enum(nr, _) = first.value
-            {
-                i32::from(nr)
-            } else if let Some(a_nr) = self.data.def(e_nr).attr_names.get(variant_name) {
-                if let Value::Enum(nr, _) = self.data.def(e_nr).attributes()[*a_nr].value {
-                    i32::from(nr)
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        } else if let Some(a_nr) = self.data.def(e_nr).attr_names.get(variant_name) {
-            if let Value::Enum(nr, _) = self.data.def(e_nr).attributes()[*a_nr].value {
-                i32::from(nr)
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-        let subject_clone = code.clone();
-        let disc_expr = if is_struct {
-            let get_enum = self.cl("OpGetEnum", &[code.clone(), Value::Int(0)]);
-            self.cl("OpConvIntFromEnum", &[get_enum])
-        } else {
-            self.cl("OpConvIntFromEnum", std::slice::from_ref(code))
-        };
-        let disc_check = self.cl("OpEqInt", &[disc_expr, Value::Int(disc)]);
-        // loft#2168 — a UNIT variant has no fields, so it has no capture list: the `{` after
-        // its test opens the block that follows, however that block starts.  Asked of it, the
-        // capture reader took the block's first name for a field (`if t is A { v } …`) and
-        // sliced the attributes of a variant that has none — an internal compiler error on
-        // `if t is A { … }`.  A payload variant's `{` IS its capture list, as documented.
-        let has_fields = is_struct && self.data.def(variant_def_nr).attributes().len() > 1;
-        let is_field_capture = has_fields && self.lexer.peek_token("{") && {
-            let link = self.lexer.link();
-            self.lexer.token("{");
-            let first = self.lexer.has_identifier();
-            let is_capture = first.is_some()
-                && (self.lexer.peek_token(",")
-                    || self.lexer.peek_token("}")
-                    || self.is_capture_rename_attempt(variant_def_nr, first.as_deref()));
-            self.lexer.revert(link);
-            is_capture
-        };
-        if is_field_capture {
-            let mut condition: Vec<Value> = Vec::new();
-            let stable_subject = if matches!(subject_clone, Value::Var(_)) {
-                subject_clone
-            } else {
-                let tmp = self.create_unique("is_subj", subject_type);
-                if tmp != u16::MAX {
-                    self.vars.defined(tmp);
-                    condition.push(v_set(tmp, subject_clone));
-                }
-                Value::Var(tmp)
-            };
-            // The variant test reads the SAME value the captures read.  Built on the original
-            // expression, a subject that is not a place — a call, a literal — was evaluated
-            // twice: once into `_is_subj` for the captures and again for the test, so
-            // `if mk() is Vn { rs }` ran `mk()` twice on both backends.  A place (`w.st`) is
-            // free to repeat and keeps its own test, which is how the `variant-overwritten-
-            // binding` lint recognises the subject a later write gives another variant.
-            let stable_check = if Self::is_repeatable_place(&self.data, code) {
-                disc_check.clone()
-            } else {
-                let get_enum = self.cl("OpGetEnum", &[stable_subject.clone(), Value::Int(0)]);
-                let disc_expr = self.cl("OpConvIntFromEnum", &[get_enum]);
-                self.cl("OpEqInt", &[disc_expr, Value::Int(disc)])
-            };
-            self.lexer.token("{");
-            let mut seen_fields: HashSet<String> = HashSet::new();
-            while let Some(field_name) = self.lexer.has_identifier() {
-                if !self.first_pass && seen_fields.contains(&field_name) {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "duplicate field binding '{}' in is-capture",
-                        field_name
-                    );
-                }
-                // `is Circle { radius: r }` — a `match` field pattern renames, an `is` capture
-                // does not (its list is `{ ident, … }`, told from a body by lookahead, and a
-                // body may open with the declaration `x: T`).  Consumed so the refusal is the
-                // only message, rather than the body parse's `Undefined type r`.
-                let mut rename: Option<String> = None;
-                if self.lexer.has_token(":") {
-                    let alias = self.lexer.has_identifier().unwrap_or_default();
-                    rename = Some(alias.clone());
-                    if !self.first_pass {
-                        let vn = self.data.def(variant_def_nr).name().to_string();
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "an `is` capture binds a field under its own name — write `is {vn} \
-                             {{ {field_name} }}`; to bind it as `{alias}`, use `match`: \
-                             `{vn} {{ {field_name}: {alias} }} => …`"
-                        );
-                    }
-                }
-                seen_fields.insert(field_name.clone());
-                let attr_idx_and_type = {
-                    let variant_def = self.data.def(variant_def_nr);
-                    variant_def.attributes[1..]
-                        .iter()
-                        .enumerate()
-                        .find(|(_, a)| a.name == field_name)
-                        .map(|(i, a)| (i + 1, a.typedef.clone()))
-                };
-                match attr_idx_and_type {
-                    Some((attr_idx, field_type)) => {
-                        let field_read =
-                            self.get_field(variant_def_nr, attr_idx, stable_subject.clone());
-                        let v_nr = self.create_unique(&format!("mv_{field_name}"), &field_type);
-                        if v_nr != u16::MAX {
-                            self.vars.defined(v_nr);
-                            // loft#1160 — the field this binding projects, so a write spelled
-                            // through it takes the field path (see `mv_field_origin`).
-                            self.vars.mv_field_origin.insert(
-                                v_nr,
-                                (
-                                    field_read.clone(),
-                                    Type::Reference(variant_def_nr, Deps::none()),
-                                ),
-                            );
-                            // A HEAP capture binds a borrowed view into the subject's
-                            // record — scope cleanup must not emit OpFreeRef for it (see
-                            // the same note at parse_match_enum_field_bindings in this
-                            // file for the match-arm path).
-                            //
-                            // A TEXT payload is the exception, and it is the same
-                            // exception the match site already carries: `_mv_<f> =
-                            // OpGetText(subj, off)` is typed plain `text`, an OWNED copy
-                            // with its own allocation, so scope cleanup must free it.
-                            // `skip_free` there leaks that copy once per taken arm, which
-                            // is invisible to the store-leak gate (the buffer belongs to a
-                            // Rust `String`, not to a store record) and shows up only
-                            // under valgrind.  Freeing is safe in the NOT-taken arm for
-                            // the reason it is safe at the match site: the binding is
-                            // default-initialised to `""` at block entry, and
-                            // `OpFreeText("")` is a no-op that reads no garbage.
-                            // Registering the view is what gives a write spelled through
-                            // the binding its route back to the field, as `match` has.
-                            if matches!(field_type.base(), Type::Text(_)) {
-                                self.record_text_payload_view(v_nr, &field_read);
-                            } else {
-                                self.vars.set_skip_free(v_nr);
-                            }
-                            // ...and the borrow must be in the TYPE, which is the other half
-                            // of that note and was applied only to the `match` path.  #429
-                            // gave a HEAP payload binding a frame dep on its subject because
-                            // an empty dep list is the @FR-O-Proxy proxy for OWNED, and the
-                            // two backends then read the same bind differently: `--native`
-                            // deep-COPIES it and the interpreter aliases.  The `is` spelling
-                            // is the same bind and had no dep, so `if w.st is Holder { inner }
-                            // { w.st = Empty{…}; inner.a }` answered 1 natively and 0 on the
-                            // interpreter, with a leaked `Pay` record beside it — the same
-                            // divergence #429 closed for `match`, at the sibling site
-                            // (loft#1398).  Scalars carry no DbRef and need no dep, exactly as
-                            // there.
-                            // A nullable payload borrows as its dense twin does (`@FR-N-Shape`),
-                            // so the shape is asked of the base type, and the dep is added by
-                            // the one helper the `match` site uses.
-                            if matches!(
-                                field_type.base(),
-                                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                            ) && let Some(src) = self.match_borrow_source(&stable_subject)
-                            {
-                                let bound_tp =
-                                    Self::element_view_of(&self.vars.tp(v_nr).clone(), src);
-                                self.vars.set_type(v_nr, bound_tp);
-                            }
-                            let bound = self.pattern_field_value(
-                                variant_def_nr,
-                                attr_idx,
-                                stable_subject.clone(),
-                            );
-                            self.is_capture_bindings.push(v_set(v_nr, bound));
-                            let old = self.name_capture(&field_name, v_nr);
-                            self.is_capture_aliases.push((field_name.clone(), old));
-                            // The refused rename's name reads the same capture, so the body's
-                            // use of it adds no second error.
-                            if let Some(alias) = rename.as_ref().filter(|a| !a.is_empty()) {
-                                let old = self.name_capture(alias, v_nr);
-                                self.is_capture_aliases.push((alias.clone(), old));
-                            }
-                        }
-                    }
-                    None => {
-                        if !self.first_pass {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "variant {} has no field '{}'",
-                                self.data.def(variant_def_nr).name(),
-                                field_name
-                            );
-                        }
-                    }
-                }
-                if !self.lexer.has_token(",") {
-                    break;
-                }
-            }
-            self.lexer.token("}");
-            // loft#1007 — a capture list is only ever followed by the BODY it binds for, and
-            // this is the one place that knows the braces just consumed were a capture rather
-            // than a block.  Without saying so here the caller reports `Expect token {` at the
-            // `else`, naming neither `is`, the capture, nor the variant — and the spelling that
-            // provokes it is the one a reader writes first, `v = if c is Circle { radius } else
-            // { 0 }`, because `{ radius }` reads as the then-branch.
-            // Reported on BOTH passes on purpose: this is a SYNTAX fault, and pass 1 is where
-            // it is met — a `!self.first_pass` gate made the message unreachable, because the
-            // generic `Expect token {` the caller raises on pass 1 is the error the run stops
-            // on and pass 2 never sees the file (slice 7's fallback-parser lesson, from the
-            // other side).
-            // A capture followed by `and` / `or` is a different mistake with a different cure:
-            // the author wanted the captured name in a CONDITION, and the block-has-to-follow
-            // sentence above would only send them to write the same thing again.  The capture
-            // binds for the body alone, so the condition has to move inside it — or into a
-            // `match` guard, which is the construct built for exactly this.
-            if ["and", "or", "&&", "||"]
-                .iter()
-                .any(|op| self.lexer.peek_token(op))
-            {
-                let variant = self.data.def(variant_def_nr).name().to_string();
-                // The subject as the author wrote it when it is a plain name; a call or a
-                // projection was stabilised into a compiler temp, whose name means nothing.
-                let subject = match stable_subject.unspan() {
-                    Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
-                        self.vars.name(*v).to_string()
-                    }
-                    _ => "…".to_string(),
-                };
-                let names: Vec<&str> = seen_fields.iter().map(String::as_str).collect();
-                let captured = names.join(", ");
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "a field capture cannot be combined with a condition — `is {variant} \
-                     {{ {captured} }}` binds its fields for the body that follows it, and \
-                     nowhere else.  Nest the test, `if {subject} is {variant} {{ {captured} }} \
-                     {{ if … {{ … }} }}`, or use a `match` guard, `match {subject} {{ \
-                     {variant} {{ {captured} }} if … => …, _ => … }}`"
-                );
-            } else if !self.lexer.peek_token("{") {
-                let names: Vec<&str> = seen_fields.iter().map(String::as_str).collect();
-                let captured = names.join(", ");
-                let variant = self.data.def(variant_def_nr).name().to_string();
-                // A name the variant has no field of was never meant as a capture: the braces
-                // were the then-branch (`if t is Opt { t } else { … }`), and the test wants
-                // parentheses to end before them.
-                let not_fields: Vec<&str> = names
-                    .iter()
-                    .copied()
-                    .filter(|n| {
-                        !self.data.def(variant_def_nr).attributes[1..]
-                            .iter()
-                            .any(|a| a.name == *n)
-                    })
-                    .collect();
-                if not_fields.is_empty() {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "`{{ {captured} }}` after `is {variant}` is the field-capture list, not \
-                         the body — a block has to follow it. Write `is {variant} {{ {captured} \
-                         }} {{ … }}`, repeating the name if the body is just that value, or use \
-                         `match`, which takes captures and IS an expression"
-                    );
-                } else {
-                    let missing = not_fields.join(", ");
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "`{{ {captured} }}` after `is {variant}` reads as a field-capture list, \
-                         and `{variant}` has no field `{missing}` — to make the braces the \
-                         then-branch, put the test in parentheses: `if (… is {variant}) {{ \
-                         {captured} }} else {{ … }}`"
-                    );
-                }
-                self.capture_took_body = Some(self.lexer.peek().position);
-            }
-            if condition.is_empty() {
-                *code = stable_check;
-            } else {
-                condition.push(stable_check);
-                *code = Value::Insert(condition);
-            }
-        } else {
-            *code = disc_check;
-        }
-        Type::Boolean
-    }
-
     pub(crate) fn for_type(&mut self, in_type: &Type) -> Type {
         // unwrap &vector<T> so the element type resolves correctly.
         if let Type::RefVar(inner) = in_type {
@@ -8359,7 +8094,11 @@ impl Parser {
             if let Type::Tuple(ref elems) = t {
                 let elems_clone = elems.clone();
                 let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
-                t = Type::Reference(tuple_d, Deps::none());
+                // No record while a member is a forward stub (pass 1): the bare tuple stays,
+                // and pass 2 — with the member declared — builds the reference.
+                if tuple_d != u32::MAX {
+                    t = Type::Reference(tuple_d, Deps::none());
+                }
             }
             for d in dep {
                 t = t.depending(*d);
@@ -8399,7 +8138,9 @@ impl Parser {
             Type::Character
         } else if let Type::Reference(_, _) | Type::Integer(_) | Type::Enum(_, true, _) = in_type {
             // I13: check for custom iterator protocol before falling back.
-            let next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+            let next_d_nr =
+                self.data
+                    .find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
             // Only an `operator next` drives `for` (`@FR-Op-Mark`); the refusal is the
             // iteration's (`parse_for_iter_setup`).
             if next_d_nr != u32::MAX && self.data.def(next_d_nr).operator_form() {
@@ -14546,6 +14287,21 @@ impl Parser {
         // the returned borrow as owned and freed the CALLER's store).
         if let Some(a) = self.data.def(self.context).attr_names.get(n) {
             let a = *a as u16;
+            // `@FR-O-Borrow-Final` — a return that borrows a parameter here was decided reading a
+            // return nobody had settled (a call to this function, or to one declared below): pass
+            // 2 may decide otherwise, after a caller lowered above read this one.  A copy into
+            // the buffer is sound whatever the callee answers, so both passes deliver that.
+            if let Some((buf_attr, buf_var)) = self.return_buffer()
+                && a != buf_attr
+                && !self.data.def(self.context).attributes()[a as usize].hidden
+                && self.ret_site_unsettled
+            {
+                return RetPromotion::Bind {
+                    buf_attr,
+                    buf_var,
+                    substitute: false,
+                };
+            }
             // #356: pass 2 re-finds a pass-1-promoted site work ref by name
             // here — the site STILL needs its value made explicit each pass.
             let chain_site = ctx.site == RetSite::MidReturn
@@ -15752,6 +15508,8 @@ impl Parser {
             // T1.7: save the position of the first token in the return expression,
             // used to report `not null` violations at the tuple literal site.
             let expr_start = self.lexer.peek().clone();
+            let ret_at = *self.lexer.pos();
+            let ret_mark = self.unsettled_calls;
             // @P365: a `return [ … ]` vector literal needs the function's return
             // type threaded in as the element-type hint — exactly as an assignment
             // threads its declared LHS type (parse_assign_op → parse_operators).
@@ -15777,6 +15535,7 @@ impl Parser {
             } else {
                 self.expression(&mut v)
             };
+            self.ret_site_reads(ret_at, ret_mark);
             self.check_returned("return");
             if r_type == Type::Void {
                 diagnostic!(
@@ -16892,6 +16651,7 @@ impl Parser {
             def.push_str("n_");
             def.push_str(name);
             self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+            self.note_unsettled_call(&def, &list, &types);
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
@@ -16992,7 +16752,7 @@ impl Parser {
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
     #[expect(clippy::too_many_lines, reason = "inherited")]
-    fn dispatch_call(
+    pub(crate) fn dispatch_call(
         &mut self,
         val: &mut Value,
         source: u16,
@@ -17126,11 +16886,6 @@ impl Parser {
                 // answer what the author DECLARED where the descriptor can express
                 // it, so those two are named directly; everything else keeps the one
                 // derivation, because a second one would be a second thing to drift.
-                let kt = match &types[0] {
-                    Type::Boolean => self.database.name("boolean"),
-                    Type::Character => self.database.name("character"),
-                    other => self.get_type(&other.clone()),
-                };
                 let d_nr = self.data.def_nr("n_reflect_type");
                 let ti = self.data.def_nr("TypeInfo");
                 if d_nr == u32::MAX || ti == u32::MAX {
@@ -17141,6 +16896,20 @@ impl Parser {
                     );
                     return Type::Unknown(0);
                 }
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            Value::Int(Self::REFLECT_TYPE_PENDING),
+                            list[0].clone(),
+                            Value::Int(idx as i32),
+                        ],
+                    );
+                    return Type::Reference(ti, crate::data::Deps::none());
+                }
+                let kt = self.reflect_type_id(&types[0]);
                 *val = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
                 return Type::Reference(ti, crate::data::Deps::none());
             }
@@ -17171,29 +16940,11 @@ impl Parser {
                     // underneath — the same reason `type_of` does this.
                     return answer;
                 }
-                // Inside a generic the body is parsed ONCE against its type
-                // variable, so there is no concrete type to read positions out
-                // of and every call would answer `OtherKind` — an empty row
-                // rather than an error, which is the silent under-delivery this
-                // API exists to avoid. Say so where the author can see it.
-                if let Some(tv) = self.generic_type_name(&types[0]) {
-                    // The spelling the header wrote, not the placeholder's key (`T#4` where
-                    // a prepared stdlib already holds a `T`).
-                    let tv = crate::data::Data::type_var_spelling(tv).to_string();
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "field_value cannot read a value of the type variable `{tv}` — a generic \
-                         body is parsed once, so the concrete type is not known here. Call it \
-                         where the type is known, and pass the values in."
-                    );
-                    return answer;
-                }
-                // Only a record has fields to read. Refusing here beats
-                // answering `OtherKind` at run time: the author wrote a type
-                // that can never have a field at any position, and that is a
-                // mistake the compiler can see.
-                if !matches!(types[0], Type::Reference(_, _)) {
+                // Only a record (or a type variable / open generic instance that may specialise
+                // to a record under `@FR-G-Mono`) has fields to read. Refusing non-record types
+                // here beats answering `OtherKind` at run time; for a type variable, the check is
+                // repeated per monomorph in `resolve_pending_reflection`.
+                if !matches!(types[0].peel_link(), Type::Reference(_, _)) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -17208,7 +16959,15 @@ impl Parser {
                 // So the two share a name and the argument's type picks the
                 // lowering, which is the same decision `types.len()` already
                 // makes one line up.
-                let path_form = matches!(&types[1], Type::Vector(_, _));
+                let path_stride: u8 = match &types[1] {
+                    Type::Vector(elm, _)
+                        if matches!(elm.base(), Type::Integer(_) | Type::Unknown(_)) =>
+                    {
+                        crate::data::Data::narrow_vector_element(elm).map_or(8, |(_, _, w)| w)
+                    }
+                    _ => 0,
+                };
+                let path_form = path_stride != 0;
                 if !path_form && !matches!(types[1], Type::Integer(_)) {
                     diagnostic!(
                         self.lexer,
@@ -17218,7 +16977,6 @@ impl Parser {
                     );
                     return answer;
                 }
-                let kt = self.get_type(&types[0].clone());
                 let fname = if path_form {
                     "n_reflect_field_path"
                 } else {
@@ -17233,9 +16991,33 @@ impl Parser {
                     );
                     return answer;
                 }
+                let stride_bits = if path_form {
+                    i32::from(path_stride) << 16
+                } else {
+                    0
+                };
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            list[0].clone(),
+                            list[1].clone(),
+                            Value::Int(Self::REFLECT_FIELD_PENDING),
+                            Value::Int((idx as i32) | (i32::from(path_stride) << 24)),
+                        ],
+                    );
+                    return Type::Reference(fv, crate::data::Deps::none());
+                }
+                let kt = self.get_type(&types[0].peel_link().clone());
                 *val = Value::Call(
                     d_nr,
-                    vec![list[0].clone(), list[1].clone(), Value::Int(i32::from(kt))],
+                    vec![
+                        list[0].clone(),
+                        list[1].clone(),
+                        Value::Int(stride_bits | i32::from(kt)),
+                    ],
                 );
                 return Type::Reference(fv, crate::data::Deps::none());
             }
@@ -17362,7 +17144,7 @@ impl Parser {
             "type_name" if types.len() == 1 => {
                 self.state_route("call:type_name");
                 if !self.first_pass {
-                    *val = Value::Text(self.data.display_type_name(&types[0]));
+                    *val = self.type_name_value(&types[0]);
                 }
                 return Type::Text(Deps::none());
             }
@@ -18679,6 +18461,29 @@ impl Parser {
         self.lexer.peek_token("{") || self.lexer.peek_token("::")
     }
 
+    /// `@FR-G-Mono` — the store type id `type_of` resolves a concrete `tp` to.
+    pub(super) fn reflect_type_id(&mut self, tp: &Type) -> u16 {
+        match tp.peel_link() {
+            Type::Boolean => self.database.name("boolean"),
+            Type::Character => self.database.name("character"),
+            other => self.get_type(&other.clone()),
+        }
+    }
+
+    /// `@FR-G-Mono` — the value `type_name(tp)` lowers to: its display name, or a pending marker
+    /// resolved per monomorph when `tp` mentions a type variable.
+    fn type_name_value(&mut self, tp: &Type) -> Value {
+        if self.data.mentions_type_var(tp) {
+            let idx = self.pending_reflect_types.len();
+            self.pending_reflect_types.push(tp.clone());
+            return Value::Call(
+                0,
+                vec![Value::Int(Self::TYPE_NAME_PENDING), Value::Int(idx as i32)],
+            );
+        }
+        Value::Text(self.data.display_type_name(tp))
+    }
+
     pub(crate) fn parse_type_name(&mut self, val: &mut Value) -> Type {
         // The call answers a text on both passes.  Pass 2 writes the name below; pass 1 cannot
         // name every type yet, but left `*val` as the caller passed it, so a bind's place test
@@ -18697,10 +18502,14 @@ impl Parser {
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
                 && !self.first_pass
             {
-                *val = Value::Text(self.data.display_type_name(&tp));
+                *val = self.type_name_value(&tp);
             }
         } else if let Some(id) = self.lexer.has_identifier() {
-            let d_nr = self.data.def_nr(&id);
+            let d_nr = self
+                .cur_type_vars
+                .iter()
+                .find(|(n, _)| *n == id)
+                .map_or_else(|| self.data.def_nr(&id), |(_, h)| *h);
             if d_nr != u32::MAX
                 && self.data.def_type(d_nr) != DefType::EnumValue
                 && !self.type_word_starts_a_value()
@@ -18719,7 +18528,7 @@ impl Parser {
                 } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
                     found = true;
                     if !self.first_pass {
-                        *val = Value::Text(self.data.display_type_name(&tp));
+                        *val = self.type_name_value(&tp);
                     }
                 }
             }
@@ -18729,7 +18538,7 @@ impl Parser {
             self.lexer.revert(lnk);
             let tp = self.expression(&mut drop);
             if !self.first_pass {
-                *val = Value::Text(self.data.display_type_name(&tp));
+                *val = self.type_name_value(&tp);
             }
         }
         self.lexer.token(")");

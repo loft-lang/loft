@@ -109,7 +109,11 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  for a form the IR does not take, a writer recognising another phase's
                  output so that a further rule still applies, or a decision each
                  consumer recomputes is the rule in two places (`rule_tags.py sites
-                 @FR-R-<rule>` shows where it lives).
+                 @FR-R-<rule>` shows where it lives) — unless the rule states a
+                 writer-only clause for shapes whose IR spelling would remove no
+                 interpreter work (an open build that skips whole-program IR
+                 rewriting, or a leaf form whose IR spelling costs what the buffer
+                 form costs).
   (R-Escape)     the contract is SEMANTICS — what a program computes and can observe —
                  never a representation: how many stores or copies a value takes, or
                  where it lives, is the compiler's to change wherever the rule's
@@ -260,7 +264,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Phase)` | not counted — meta: says which phase applies each rule |
 | `(R-Place)` | `R-Place` ir |
 | `(R-Prefill)` | not counted — runtime: admitted per TYPE at its first mint |
-| `(R-PureReuse)` | `R-PureReuse` ir |
+| `(R-PureReuse)` | counted; admitted on no bench program |
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
@@ -283,7 +287,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-SharedCall)` | not counted — unbuilt: only its narrow case is built, counted as R-PureReuse/shared |
 | `(R-SingleUse)` | `R-SingleUse` parse |
 | `(R-SliceArg)` | `/range` ir |
-| `(R-SliceBorrow)` | `R-SliceBorrow` interp |
+| `(R-SliceBorrow)` | `R-SliceBorrow` interp, c |
 | `(R-SliceInto)` | `R-SliceInto` ir · `/transient` c |
 | `(R-SpecChain)` | `R-SpecChain` c |
 | `(R-SplitTable)` | `R-SplitTable` c |
@@ -295,7 +299,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
 | `(R-TailSelf)` | `R-TailSelf` parse |
-| `(R-TextBorrow)` | `R-TextBorrow` interp, c · `/tested` c |
+| `(R-TextBorrow)` | `R-TextBorrow` interp, c · `/tested` c · `/versioned` c |
 | `(R-TextLen)` | `R-TextLen` parse |
 | `(R-TextRun)` | counted; admitted on no bench program |
 | `(R-Transient)` | `R-Transient` c |
@@ -762,7 +766,9 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  of four cells fail when every argument is trusted, or when the
                  fixpoint never drops a parameter).
   (R-Header)     in a loop body that writes no store, a vector reached by a PURE
-                 PATH P — a variable, or const-offset fields over one — has one
+                 PATH P — a variable (a `&` parameter included: the link moves
+                 neither the record nor the length), or const-offset fields over
+                 one — has one
                  header (store, record, length) for the whole loop: the emitter
                  derives it once before the loop, and every element read, element
                  write and len(P) in the body uses it (R-State).  THE ROOM: the header
@@ -1636,7 +1642,9 @@ is cheaper through the runtime).  Switch `LOFT_NO_VIEW_HOIST`; falsifier
 
 ```
   (R-RecPtr)     a plain-record local r bound by a statement — `e = tbl[i]?`,
-                 `s = o.inner`, a copy of another view — has its DbRef FIXED at
+                 `s = o.inner`, a copy of another view, or the put-ref
+                 (R-ValueRecord) writes after declaring r null to name an
+                 existing element or field without copying it — has its DbRef FIXED at
                  the bind (B-View), so the address of r's first byte is one
                  address for as long as the place lives.  It may be derived once,
                  right after the binding, and serve every fusable scalar field
@@ -1906,12 +1914,14 @@ Cells `tests/scripts/158-enum-record.loft`, pins `tests/enum_record.rs`.  Sites:
 registry's `NewRecordEmitter`, `Output::write_elem_first_mint`.
 
 **The held-element clause (C).**  A record bound from an element of a vector held for the loop
-— `p = v[i]`, or its `?` discharge — takes its address from the held base on a hit
-(`loft_vh_addr`, or `loft_vh_at_addr` under `(R-Base)`'s counter clause), and the store lookup
-only on a miss, where the discharge minted a default record; the two are the same address, which
-`LOFT_VERIFY` checks.  Without it clang reloaded the store table on every round after the miss
+— `p = v[i]`, its `?` discharge, or its `!` discharge — takes its address from the held base on
+a hit (`loft_vh_addr`, or `loft_vh_at_addr` under `(R-Base)`'s counter clause), and the store
+lookup only on a miss, where `?` minted a default record and `!` has halted; the two are the same
+address, which `LOFT_VERIFY` checks.  The `!` form's halting statement reads the element and
+writes nothing, so the block answers the element the read bound.  Without it clang reloaded the store table on every round after the miss
 branch could have grown it.  Switch `LOFT_NO_RECPTR_HELD`.  Site: `FnWriter::held_element_bind`.
-Guard `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r7, r8).
+Guards `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r7, r8) and
+`loft-suite` `R-RecPtr/a-record-taken-by-index-with-bang-is-addressed-off-its-base.loft`.
 
 ### A stdlib one-op wrapper is its op
 
@@ -2801,7 +2811,10 @@ Cells `tests/scripts/158-split-table.loft`; pins `tests/split_table.rs`.  Sites:
                  (`OpCreateStack`, the slot a callee formats into) no writer.  The
                  copy runs only when the parameter's store is not the buffer's, so
                  no step of the loop can grow, free or rewrite the element's
-                 bytes; the plain copy keeps the copy of `p`.
+                 bytes; the plain copy keeps the copy of `p`.  The C makes that
+                 test at each bind of `p` instead, as the TESTED CLAUSE does: `p`
+                 views the element while the stores differ and copies it into a
+                 text of its own when they do not.
                  TESTED CLAUSE: a statement-bound text LOCAL the store-read clause
                  declines only because its scope also writes the function's RETURN
                  BUFFER is admitted when, over the innermost block holding its
@@ -3202,7 +3215,10 @@ writer (`src/c/body/transient.rs`), `loft_ta_vec_copy_range` (`src/c/loft_rt.h`)
   (R-SliceBorrow) a text LOCAL t whose every binding is a value slice s[a..b] (R-Slice-Value)
                   of a plain text PARAMETER s — not `&text`, not rebound by the body — or of a
                   local that itself borrows under this rule or (R-TextBorrow)'s store-read
-                  clause, and whose every mention is a text VALUE read by that clause's
+                  clause, or (the WALK CLAUSE) of a walk variable (R-TextBorrow)'s walk or
+                  versioned clause borrows, when t's every mention lies in that walk's loop
+                  body — the word's bytes are replaced only at the loop's head, and the walk's
+                  admission judged every writer of that body — and whose every mention is a text VALUE read by that clause's
                   reading (an operand at a `text` position, the source of a bind into another
                   slot, `size`, a comparison, a walk of its characters, its own release) —
                   never a rebind to a built text, an append, a `&t` link, a `&text` argument,
@@ -3212,8 +3228,10 @@ writer (`src/c/body/transient.rs`), `loft_ta_vec_copy_range` (`src/c/loft_rt.h`)
                   condition is not asked of it.  Declines, keeping the copy: a slice of an
                   OWNED local (its buffer can grow under the borrow; the path condition is a
                   later clause), of a `&text` or rebound parameter, a record FIELD bound from
-                  a slice (a store write), a generator.  Native only; the interpreter copies
-                  the slice into the local as the IR spells it and is the oracle.
+                  a slice (a store write), a generator.  The C views a slice whose source is a
+                  VARIABLE that is itself a view (a parameter, a borrowed local): `loft_text_sub`
+                  over it is a view of the same bytes; a slice of any other expression keeps the
+                  copy, since the C may first copy that source into a statement temporary.
 ```
 
 **In words.**  `t = line[2..5]` was `OpGetTextSub(line, 2, 5).to_string()`: the slice op
@@ -3228,8 +3246,9 @@ local that is appended to while the borrow lives — answers wrong; the planted
 defect that widens the source to any text variable turns the emission pins red (2 of 3) while
 every cell's VALUE holds.  Switch `LOFT_NO_SLICE_BORROW` (this clause alone;
 `LOFT_NO_TEXT_BORROW` keeps the copy everywhere); trace `LOFT_TRACE_TEXT_BORROW=1`
-names each local as "a slice of a parameter's text" or its decline.  Cells
-`tests/scripts/192-slice-borrow.loft` (t1–t12, both backends); pins `tests/slice_borrow.rs`.
+names each local as "a slice of a parameter's or a walk's text" or its decline.  Cells
+in `loft-suite` `rules/rewrites/R-SliceBorrow/` (`192-slice-borrow.loft` t1–t12, the
+borrowed-text, escape and walk cells), both backends.
 Sites: the slice arm of `hoist::borrowed_store_texts` (`plain_text_arg`, `slice_of`), the
 store-condition skip beside the format clause's, `Output::slice_borrow_count` for the census.
 What it does not do: the texts INSIDE a record — a `Match`'s `text`, a `Group`'s — are store
@@ -4562,7 +4581,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  without it, a record push that skipped the prefill kept the
                  slot's old bytes for a null source).  With that arm the copy
                  covers its field when `Sub` owns no heap, or when the copy is
-                 flagged FRESH for `Sub`.  An uncovered field — such a copy into
+                 flagged FRESH for `Sub`.  The same copy as the ABSENT arm of
+                 (R-ValueRecord)'s copy out of a nullable value record into that
+                 field (`if <present> { each member of Sub set through OpGetField(e,
+                 off) } else <the copy>`) is as fresh and is flagged so; the field is
+                 covered when the present arm sets every member of `Sub` as wide as
+                 it is.  An uncovered field — such a copy into
                  a declared local's field (a later `x.prev = p` writes a record
                  that exists, and the IR does not tell the two apart), a vector
                  field bound by an append, a `__nullable` element whose
@@ -4783,6 +4807,7 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  WRITES them: an out-of-order fill binds each value first, in that
                  order, so a field expression with an effect runs where the program put
                  it.  BOTH BACKENDS (@PLN180): where the whole shape is a flat record
+                 (or one whose heap fields are `(O-ViewField)` view references)
                  returned from an object literal to callers that only read its fields,
                  the decision is made in the IR (`value_record::rewrite_program`, at the
                  top of `byte_code_from`, so the closed program only): the callee
@@ -4796,7 +4821,11 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  (`value_records_twinned`) — no site runs other code than before.  A
                  return buffer followed only by hidden WORK buffers (a callee's own
                  vector the caller hoists) is dropped at its index, the work buffers
-                 kept.  Native finds only what the IR declined.  Switches
+                 kept.  Native finds only what the IR declined: an open build (where
+                 whole-program IR rewriting is skipped) and the leaf shapes (narrow
+                 scalar fields, inline sub-records, returned views, forwarding or
+                 materialising exits) whose IR spelling would remove no interpreter
+                 work.  Switches
                  `LOFT_NO_IR_VALUE_RECORD=1`, `LOFT_NO_VR_TWIN_SITES=1` (the operand
                  decline again); guards `a-small-record-returned-to-a-reader-is-a-tuple.loft`,
                  `a-small-record-handed-on-as-a-record-keeps-its-tuple-elsewhere.loft`,
@@ -8421,18 +8450,4 @@ Two instruments check the assumptions, and the chapter is not complete without b
 
 ## Deviations
 
-**OPEN: 1** — `(R-Phase)`'s ONE PLACE, left by @PLN211's moves.
-
-### D-phase-5 (OPEN, @PLN211) — `(R-ValueRecord)`'s view-leaf clause is the writers' alone
-- **Violates:** `R-Phase` (one place: a work-removing rule applied in the IR unless a stated
-  reason keeps it in a writer — the IR pass carries flat records only)
-- **Where:** `value_record::body_shape` declines a view in a result position; `c::FnWriter::value_records` (the C) computes `opt::value_records` with its
-  view leaves (`ViewPlan`, keyed by node address) and deliver the reference themselves
-- **Effect:** the interpreter returns the record through its buffer for those functions; the
-  plan is computed by each writer.  On the benches 3 functions (`R-ValueRecord/view`), drawing's
-  `parse_lock` and `parse_poly` among them.
-- **Removal:** the IR's value-record tuple carries a reference element on all three backends
-  (`c4-view-plan.md` S1) and takes every view leaf it can spell; the leaves it declines stay in
-  the writers by the owner's ruling (`c4-view-plan.md` § S2): an IR spelling that would not
-  speed the interpreter is no reason to move a form.  Open while the C writer and the IR both
-  apply `(R-ValueRecord)`.
+**OPEN: 0.**  Every closed entry is recorded in [rewrites-history.md](rewrites-history.md).

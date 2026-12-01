@@ -54,6 +54,16 @@ not errors to wait for.
   that lands on 4 as a double lands on 3.9999998. Where an answer is one of a few (which
   quarter of the compass, which cell, which frame of an animation), round to a whole number
   of a small unit first and decide on that. Count time in integers.
+
+  The worked example is the hex family's sub-lattice (`hex_field::SUB`, used by `hex_shape`
+  and `hex_edge`). Pick the unit so every point a decision meets is whole: 768 steps a
+  lattice unit (3·2⁸) makes edge midpoints and wall vertices integers. Round a float
+  position onto it once, at the door (`sub_of_x`, `sub_of_y`). Then let the irrational
+  cancel: a squared distance is `3·ΔX² + ΔY²`, a side is the sign of a cross product, and
+  the nearer of two crossings is `a·d < c·b` in `i64` — no division, no tolerance. One tie
+  rule (a centre on a line is on its positive side; of exact equals the first wins) settles
+  every boundary alike. A single still lands on its own step out to 2¹³ world units, where
+  its step doubles; past that the caller holds positions in steps.
 - **Where a result must match a reference bit for bit, say `f64`** for the part that
   decides it and keep it off the per-pixel and per-sample path: a resize works its weights
   out in `f64` once per row and adds pixels up in integers.

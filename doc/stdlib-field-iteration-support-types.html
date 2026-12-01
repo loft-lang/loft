@@ -25,13 +25,13 @@
 <article>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en"><a href="stdlib-field-iteration-support-types.html">FieldValue</a></span> {
-  <span class="en">FvBool</span> { v: <span class="ty"><a href="stdlib-types.html">boolean</a></span> },
-  <span class="en">FvInt</span> { v: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
-  <span class="en">FvLong</span> { v: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
-  <span class="en">FvFloat</span> { v: <span class="ty"><a href="stdlib-types.html">float</a></span> },
-  <span class="en">FvSingle</span> { v: <span class="ty"><a href="stdlib-types.html">single</a></span> },
-  <span class="en">FvChar</span> { v: <span class="ty"><a href="stdlib-types.html">character</a></span> },
-  <span class="en">FvText</span> { v: <span class="ty"><a href="stdlib-types.html">text</a></span> },
+  <span class="en">FvBool</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">boolean</a></span> },
+  <span class="en">FvInt</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
+  <span class="en">FvLong</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
+  <span class="en">FvFloat</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">float</a></span> },
+  <span class="en">FvSingle</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">single</a></span> },
+  <span class="en">FvChar</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">character</a></span> },
+  <span class="en">FvText</span> { <span class="kw">pub</span> v: <span class="ty"><a href="stdlib-types.html">text</a></span> },
 }</code></pre>
 <p>Wraps a field value in a type-discriminated enum for compile-time field iteration.</p>
 </div>

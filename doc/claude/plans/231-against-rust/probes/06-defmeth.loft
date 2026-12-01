@@ -1,5 +1,5 @@
-// @PLN231 probe — an interface method with a default body
-// Expect on both backends: refused: a syntax error at the body
+// @PLN231 Stage-A probe — an interface method with a default body
+// Historical baseline: refused before @PLN235; now PASSES on both backends (@FR-G-Default).
 interface Named { fn name(self: Self) -> text { "default" } }
 struct A { n: integer }
 fn main() { println("ok"); }

@@ -51,6 +51,12 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
                so v[x#index] reads x whichever part of v is walked.  (A text's c#index is
                its byte offset, (I-Text).)
+  (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
+               x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
+               a keyed collection, a generator, a type's `operator next`, a filtered loop (its
+               passes count the elements that matched), and the unrolled `for f in x#fields`
+               (the fields it walks).  It counts the loop's passes, not a cursor's items: one
+               a handler takes from the same cursor inside the body is not a pass.
 ```
 
 **In words.** `for x in src { … }` runs the body once per element, **in index order 0, 1, 2, …**,
@@ -96,6 +102,23 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         times.  A bound WRITTEN as `null` is refused at compile
                                         time — that loop can never run; a bound only known at
                                         run time is tested once, before the first round.
+  (I-Enum)     for c in E { body }      for a plain enum E (no variant carries fields) iterates
+                                        its variants in declaration order, the order of
+                                        (Op-EnumNum); a range of its variants (`A..B`, `A..=B`,
+                                        `A..`, reversed) iterates that run of them, `A..` to the
+                                        last.  Both ends are variants of ONE enum.  An enum whose
+                                        variants carry fields is refused: such a variant has no
+                                        value until its fields are given.
+  (I-Cursor)   a CURSOR — a generator, or a value whose type has `operator next` — is a
+                                        place.  `for x in c` steps c itself, as a handler
+                                        holding c and a later `next(c)` see: after the loop c is
+                                        where the loop left it (past its last item, or where a
+                                        `break` stopped it).  `next(c)` and its method spelling
+                                        `c.next()` step it once — the step form; `next` has no
+                                        symbol and `for` is the walk.  In a generic, a bound
+                                        that declares `operator next` steps T the same way.  A
+                                        value-`const` cursor is refused: walk a copy,
+                                        `d = c; for x in d`.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the

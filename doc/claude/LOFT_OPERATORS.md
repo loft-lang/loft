@@ -92,13 +92,13 @@ A type gets `<`, `<=`, `>` and `>=` from one method written with `operator` in p
 <!-- from tests/reference/operator-compare.loft -->
 ```loft
 value struct Date { ms: integer }
-pub operator compare(self: Date, other: Date) -> Ordering { self.ms.compare(other.ms) }
+pub operator compare(self: Date, other: Date) -> Ordering { self.ms <=> other.ms }
 
 fn test_a_date_is_ordered_by_its_operator_compare() {
   d1 = Date { ms: 1 };
   d2 = Date { ms: 2 };
-  assert(d1 < d2, "d1.compare(d2) == Less");
-  assert(!(d1 >= d2), "d1.compare(d2) != Less");
+  assert(d1 < d2 && (d1 <=> d2) == Less, "d1 <=> d2 is Less");
+  assert(!(d1 >= d2), "(d1 <=> d2) != Less");
   dates = [d2, d1];
   dates.sort();                // and every generic bounded by `Ordered`
   assert(dates[0] == d1, "sorted by compare");
@@ -106,7 +106,7 @@ fn test_a_date_is_ordered_by_its_operator_compare() {
 ```
 
 `operator plus`, `minus`, `times`, `divided_by` and `remainder` give `+`, `-`, `*`, `/` and `%`
-the same way, `operator negate` the unary `-x`, and `a += b` is `a = a.plus(b)`.  The LEFT operand's type decides, chosen by the right operand's
+the same way, `operator negate` the unary `-x`, and `a += b` is `a = a + b`.  The LEFT operand's type decides, chosen by the right operand's
 type among its definitions: `d - span` and `d - other_date` may be two `minus`, and `3 * w` is
 refused where `w * 3` is not.
 
@@ -122,8 +122,11 @@ on every type.
 
 Each form is one call of the LEFT operand's method, operands in the order they are written.
 A method declared with plain `fn` is an ordinary method, and the operator on that type is
-refused saying so; a function NAMED for an operator (`fn OpLt`, `fn OpAdd`) is ordinary too.  `x.compare(y)` and `Ordering.then` are in the stdlib for every built-in ordered type,
-so a field-by-field order is `self.a.compare(o.a).then(self.b.compare(o.b))`.  The rules:
+refused saying so; a function NAMED for an operator (`fn OpLt`, `fn OpAdd`) is ordinary too.
+An `operator` definition is reached only through its form: `a.plus(b)` is refused saying `a +
+b`, so the name stays free for a program's own `fn plus`.  `a <=> b` is the comparison itself,
+the `Ordering` of the left operand's `operator compare` — the stdlib's on every built-in ordered
+type — so a field-by-field order is `(self.a <=> o.a).then(self.b <=> o.b)`.  The rules:
 [formal/operators.md](formal/operators.md).
 
 ## The `??` operator (null-coalescing)
@@ -178,9 +181,10 @@ fn greet(name: text?) -> text {
 ```
 
 The test must be about one name (`v != null`, `if v`, or `v == null` on its failing side), and the
-proof lasts until the block ends or the name is assigned again.  The same tests also prove an
-index in bounds (`assert(i < len(v))` before `v[i]`), a divisor non-zero and a square root's
-operand non-negative.
+proof lasts until the block ends or the name is assigned again.  The same tests also prove a divisor
+non-zero, a square root's operand non-negative, and an index in bounds by contract
+(`assert(i < len(v))` before `v[i]`): a NEGATIVE index past the front still reads null
+(`(N-Index)`), so test `i >= 0` too when `i` can be negative.
 
 ## The `x?` operator (default-fallback) — @PLN116
 
@@ -245,7 +249,8 @@ Rule: `@FR-E-Asgn-Discharge`, [formal/operational.md](formal/operational.md).
 **`e!` takes no default:** the value when present, a halt when absent, its message quoting
 the operand (@C160, `(N-Present)`). For a read an invariant guarantees — a table entry by its
 own index — where any default would hide a corrupt input. Written against the operand (`x!`;
-`!x` with a space is a negation), and it reaches a reference or a bare enum, which `?` cannot:
+`!x` with a space is a negation), and it reaches a record whose bare-enum field has no default
+and a `&T` reference, which `?` cannot:
 
 <!-- from tests/reference/null-operators.loft -->
 ```loft

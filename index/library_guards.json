@@ -1,33 +1,37 @@
 {
  "repos": {
   "loft-libs-assets": {
-   "commit": "b3cb7445fbf96b5c3ead2f81a2b4f78cf1ae02c1",
+   "commit": "52556752178faff488edcf0c7061b45efec1db31",
    "files": []
   },
   "loft-libs-core": {
-   "commit": "1b28241a20f9ccb0e750ec8e7ca8235a84c910f1",
+   "commit": "bdc4293bf86ee79b103a44b10be714489f22b6a8",
    "files": []
   },
   "loft-libs-docs": {
-   "commit": "dd260f04c85ac2efa7d6cf0a180a1c9d5224c3de",
+   "commit": "cce32e4153f27480328b84fcd22a9054ef2c4c34",
    "files": []
   },
   "loft-libs-game": {
-   "commit": "45a0264196663af45ce2cdbc3aaf66a2b3a02725",
+   "commit": "6554fcd90e97c9d56974d490fc0e00862de8bbe7",
    "files": []
   },
   "loft-libs-graphics": {
-   "commit": "badee5f7a848697ae537756b03ab56340923901e",
+   "commit": "30b80cb99e5e8aefd9145bd5f224171bfa9b14b0",
    "files": []
   },
   "loft-libs-net": {
-   "commit": "0b6f24637ef62f478fbced165c2f1079d25494de",
+   "commit": "ed664157957856a3a1b09c9fb42b00db0483c4ef",
    "files": [
     {
      "cites": [
       {
        "line": 4,
        "tag": "@C84"
+      },
+      {
+       "line": 28,
+       "tag": "@C176"
       }
      ],
      "path": "server/tests/c84_surface.loft"
@@ -35,11 +39,11 @@
    ]
   },
   "loft-libs-plugins": {
-   "commit": "8aa6d4591fcefe005b738300f385556c64c35aa3",
+   "commit": "3e7c4dab372a24f81929fe5974152a5aaf2c5f46",
    "files": []
   },
   "loft-libs-world": {
-   "commit": "a931ce7b3e803157e530dbb77d0b494224c3e4d0",
+   "commit": "7cfb77ce0c65f4cfd825c10883f5b8e68ac2b5d3",
    "files": []
   }
  },

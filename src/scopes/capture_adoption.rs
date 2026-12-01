@@ -1387,28 +1387,23 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
     body.walk(&mut |n| {
         if let Value::Return(inner) = n.unspan() {
             collect_return_sources(inner, data, &mut sources);
-            // …and the `FnRef` spelling, which `collect_return_sources` has no arm for.  That
-            // decoder answers in VARIABLES, and a capturing lambda is not one: it is a `FnRef`
-            // naming its `___clos_N` directly.  So `return fn() { … }` written straight out
-            // contributed nothing, and the frame freed the record it had just handed over.
-            //
-            // The `delivered` stack below does read a `FnRef` — but it only reaches a block's
-            // LAST operator, so it sees the tail `return` and never one standing earlier in an
-            // `if` arm.  Two decoders for one question, and the blind one is on the route an
-            // explicit mid-body `return` takes (loft#1477, found by the loft2 session).
-            //
-            // Collected from the whole returned subtree: a `return` of an `if` delivers a
-            // different record per arm and every one of them outlives the frame on its own
-            // path.  A lambda BODY is a separate definition, so a closure the returned lambda
-            // builds internally cannot be swept in.
-            inner.walk(&mut |m| {
-                if let Value::FnRef(_, w, _) = m.unspan()
-                    && *w != u16::MAX
-                    && !out.contains(w)
-                {
-                    out.push(*w);
-                }
-            });
+            // `@FR-L-CapOwn` — only closures in the `return`'s RESULT position escape the frame
+            // (a direct `return fn() { … }`, an `if`/`match` arm, or a block tail).  Walking the
+            // entire `inner` subtree treated a synchronous callback argument in
+            // `return run(fn(x) { … });` as escaping and leaked its captures on both backends.
+            // `LOFT_NO_EXPLICIT_RETURN_DELIVERED=1` restores the full-subtree walk (`@catches`).
+            if crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
+                inner.walk(&mut |m| {
+                    if let Value::FnRef(_, w, _) = m.unspan()
+                        && *w != u16::MAX
+                        && !out.contains(w)
+                    {
+                        out.push(*w);
+                    }
+                });
+            } else {
+                delivered.push(inner);
+            }
         }
     });
     // The scope pass hoists a tail it must free things after into a return temp

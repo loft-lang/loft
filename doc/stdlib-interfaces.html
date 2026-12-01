@@ -68,7 +68,7 @@
 <pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Printable</a></span> {
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
 }</code></pre>
-<p>Types that can be converted to text via a <code>to_text</code> method. User types satisfy Printable by defining <code>operator to_text(self: T) -&gt; text</code>.</p>
+<p>Types that format in <code>&quot;{x}&quot;</code> and <code>.to_text()</code>. Every scalar, <code>text</code>, struct (without a plain <code>fn to_text</code>), enum, variant, and <code>vector</code> satisfies <code>Printable</code> structurally (<code>@FR-G-Sat-Print</code>), using built-in structural or <code>:j</code> JSON formatting unless overridden by a custom <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>).</p>
 </div>
 
   </article>

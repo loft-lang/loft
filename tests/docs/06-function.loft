@@ -53,6 +53,9 @@ fn add(a:  & integer, b: integer, c: integer = 0) {
 // Use 'return value;' to exit a function before reaching the end.
 // This is handy for guard clauses: handle the special cases first, then write the
 // normal path without extra nesting.
+// Every path through a non-empty '-> T' function must produce a 'T'. An empty braced
+// stub ('fn blank() -> integer { }') returns 'T''s default value for quick prototyping
+// and emits 'warning[empty-body-return]' so an unfinished stub is never silent.
 
 fn classify(n: integer) -> text {
   if n < 0 {

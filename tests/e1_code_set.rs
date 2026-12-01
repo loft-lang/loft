@@ -503,6 +503,12 @@ const CODES: &[(&str, &str)] = &[
          fn ap(f: fn(text) -> text) -> text { f(\"a\") }\n\
          fn main() { print(\"{ap(|x| { x })}\"); }",
     ),
+    // `@FR-F-Return` (`@C80`) — a braced non-void function with an empty `{ }` body answers the
+    // return type's default value silently unless explicitly written.
+    (
+        "empty-body-return",
+        "fn stub() -> float { }\nfn main() { print(\"{stub()}\"); }",
+    ),
 ];
 
 /// @PLN131 — codes with no MINIMAL trigger, each with why.

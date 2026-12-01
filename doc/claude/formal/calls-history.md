@@ -7,11 +7,36 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
+OPEN: **0** — `D-call-33` opened AND CLOSED 2026-11-30 (loft#2717, a tuple return or `&(…)` parameter refused a member type declared later, against `(F-Order)`, below); `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
 `D-call-9` under the release valgrind sweep), the same day as `D-call-10` and `D-call-11`
 (loft#1345, loft#1347), `D-call-9` (loft#1338) and `D-call-8` (loft#1337); before them
 `D-call-7` closed 2026-09-02 and `D-call-6` was opened and closed the same day by the
 reference review of chapter 31.
+
+### D-call-33 — OPENED AND CLOSED (2026-11-30, loft#2717, @PLN236 C4): a tuple return or `&(…)` parameter refused a later-declared member type
+
+`(F-Order)` was written on 2026-11-30, extending @C168 from functions to every item.  Its
+declaration-order matrix (44 cells, both orders, both backends) found one order dependence: the
+two between-passes checks in `src/parser/passes.rs` refuse `fn f() -> (Pt, integer)` and
+`fn f(t: &(Pt, integer))` when `Pt` is declared below, because pass 1 decides whether the
+tuple is boxed before the member's kind is known.  `formal/tuples.md` `(T-Ref-El)` had stated
+the refusal as accepted behaviour.
+
+**Closed the same day.**  The refusal stood because loft#944 had promoted such a return between
+the passes and still miscompiled: the boxed `__tuple<…>` record was minted after pass 1's
+`fill_all`, so pass 2 read its store type as `65535`.  The cure lays the record out the moment it
+is minted (`typedef::lay_out_late`), as `resolve_forward_generic_returns` already did for a
+forward generic return.  `promote_forward_tuple_returns` redoes `parse_function`'s boxing with
+the members resolved (a generic whose return shape depends on its type variable keeps the bare
+tuple, as there), and `promote_forward_ref_tuple_params` asks `ref_var_type` again for the
+record form, updating the parameter's attribute and variable.  The matrix that covered it found
+two more `(F-Order)` faults of the same class, both internal compiler errors since at least
+v2026.11.0, fixed with it: a generic `-> (T, S)` instantiated before `S` resolved, and a `for`
+over a `vector<(S, …)>` — both wrapped `tuple_def`'s not-yet answer as `Reference(u32::MAX)`
+(`tuple_return_rewrite`, the loop variable's type in `control.rs`).  The IR of the fixed program
+equals its declared-first twin's but for variable numbering, which @C168 allows.  Guards: 15
+cells in both orders on both backends (`loft-suite/rules/calls/F-Order/`),
+`tests/issues/reachability.rs` `a_boxed_tuple_return_with_a_later_member_answers_as_declared_first`.
 
 ### D-call-32 — OPENED (2026-11-27) AND CLOSED (2026-11-28, loft#2659, @PLN232): a `&T` return type was refused despite `(F-Ret)`'s carve-out
 

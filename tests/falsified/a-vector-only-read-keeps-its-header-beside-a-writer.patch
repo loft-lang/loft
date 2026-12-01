@@ -1,9 +1,10 @@
 diff --git a/src/opt/apart.rs b/src/opt/apart.rs
+index aa6c5c74c..c5c53061f 100644
 --- a/src/opt/apart.rs
 +++ b/src/opt/apart.rs
-@@ -240,9 +240,7 @@
+@@ -545,9 +545,7 @@ fn apart_headers_with(
              })
-             .flat_map(|x| probe.owners_of(x))
+             .flat_map(|x| owners_of_var(vars, &owners, x))
              .collect();
 -        for t in reached {
 -            owners.remove(&t);

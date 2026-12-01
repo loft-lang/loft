@@ -331,6 +331,8 @@ impl Run<'_> {
         uncover_all(st, &value.pts);
         let recs = Self::stores_of(&Self::pts(st, w));
         let strong = recs.len() == 1 && off.is_some();
+        let null = value.pts.iter().all(|p| *p == Pt::Null);
+        self.pairs_slot_written(st, w, off, src, null);
         // A closure slot keeps the caller's store (`Pt::Param`) beside this frame's own, so the
         // record's cascade can be asked whether it ends one (loft#2504).
         let pts: Pts = value
@@ -387,17 +389,18 @@ impl Run<'_> {
                 }
                 // A store the slot of a closure record now holds is held by that record wherever
                 // it is live: a path on which `w` names no record does not hold it there.
-                // Only an OWNER slot (`OpSetDbRef(w, off, __own_x)`, the capture hand-over)
-                // takes its store over; a view capture beside the store's backing does not.
-                let owner_src = src.is_some_and(|x| {
+                // Only an adopting OWNER slot (`__own_x` or a slot `k`'s `_OpDropAll` frees)
+                // takes its store over; a borrowed or view capture does not.
+                let owner_slot = src.is_some_and(|x| {
                     self.data
                         .def(self.d_nr)
                         .variables
                         .name(x)
                         .starts_with("__own_")
-                });
+                }) || (!held.pts.contains(&Pt::Null)
+                    && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
-                    && owner_src
+                    && owner_slot
                     && let [only] = Self::stores_of(&held.pts)[..]
                     && let Some(info) = st.stores.get_mut(&only)
                     && info.has(LIVE)
@@ -471,24 +474,55 @@ impl Run<'_> {
 
     /// End the stores the slots `offs` of closure record `k` hold — a fn-ref's drop cascade
     /// (`OpDropFnRef`), named after the fn-ref `name`.  A slot store already ended on every
-    /// path is ended twice.
+    /// path is ended twice.  When `may_skip` is true (`f` may have been nulled by stand-down
+    /// because another live record's slot still holds `k`), the cascade leaves `LIVE` set alongside
+    /// `ENDED` for that surviving record's cascade to finish.
     pub(super) fn end_record_slots(
         &mut self,
         st: &mut State,
         k: SKey,
         offs: &BTreeSet<i32>,
         name: &str,
+        may_skip: bool,
     ) {
-        let held: Vec<SKey> = st
+        let slot_targets = |st: &State, v: &super::Val| -> Vec<SKey> {
+            let ks = Self::stores_of(&v.pts);
+            if ks.len() > 1 && ks.iter().any(|&s| info_of(st, s).has(LIVE)) {
+                ks.into_iter()
+                    .filter(|&s| info_of(st, s).has(LIVE))
+                    .collect()
+            } else {
+                ks
+            }
+        };
+        let mut held: Vec<SKey> = st
             .slots
             .get(&k)
             .map(|m| {
                 m.iter()
                     .filter(|(o, _)| offs.contains(o))
-                    .flat_map(|(_, v)| Self::stores_of(&v.pts))
+                    .flat_map(|(_, v)| slot_targets(st, v))
                     .collect()
             })
             .unwrap_or_default();
+        let mut idx = 0;
+        while idx < held.len() {
+            let sub = held[idx];
+            idx += 1;
+            if let Some(sub_m) = st.slots.get(&sub) {
+                let sub_offs = self.cascade_frees(sub);
+                for (o, v) in sub_m {
+                    if sub_offs.as_ref().is_some_and(|f| !f.contains(o)) {
+                        continue;
+                    }
+                    for grand in slot_targets(st, v) {
+                        if !held.contains(&grand) {
+                            held.push(grand);
+                        }
+                    }
+                }
+            }
+        }
         let label = format!("its cascade({name})");
         for h in held {
             self.sites[h.site as usize].ends.insert(label.clone());
@@ -504,11 +538,15 @@ impl Run<'_> {
                 continue;
             }
             let mut next = info.clone();
-            next.ended.clone_from(&info.live);
-            next.stale = stale_on_end(st, h, &info);
-            next.status = (info.status & !LIVE) | ENDED;
-            next.live.clear();
-            next.alts.clear();
+            if may_skip {
+                next.status = info.status | ENDED;
+            } else {
+                next.ended.clone_from(&info.live);
+                next.stale = stale_on_end(st, h, &info);
+                next.status = (info.status & !LIVE) | ENDED;
+                next.live.clear();
+                next.alts.clear();
+            }
             st.stores.insert(h, next);
         }
     }
@@ -546,6 +584,10 @@ impl Run<'_> {
     /// Release the stores closure record `w`'s capture slots hold — its cascade
     /// (`<record>_OpDropAll(w)`), or a free of a slot read (`OpFreeRef(OpGetDbRef(w, off))`,
     /// `scopes::rebound_captures`).  A slot store already ended on every path is ended twice.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the cascade and the per-slot free are one walk over the record's slots"
+    )]
     pub(super) fn end_slots(&mut self, st: &mut State, w: u16, how: &str) {
         let mut held: Vec<SKey> = if how == "its cascade" {
             // The cascade frees the slots its record type's `_OpDropAll` frees (an owner slot,
@@ -632,6 +674,29 @@ impl Run<'_> {
                 );
             }
             if !info.has(LIVE) {
+                continue;
+            }
+            // A slot that holds `k` on some paths only, the pair relation shows (`pairs.rs`):
+            // `k` ends there and stays live where another name holds it.
+            if how == "its cascade"
+                && let Some((q, q_named)) = self.pair_slot_end(st, w, k)
+            {
+                let mut next = info.clone();
+                let was_stale =
+                    info.has(ENDED) && info.stale.as_ref().is_none_or(|s| s.contains(&q));
+                next.stale = stale_on_end(st, k, &info);
+                if !q_named
+                    && !was_stale
+                    && let Some(s) = next.stale.as_mut()
+                {
+                    s.remove(&q);
+                }
+                next.ended = BTreeSet::new();
+                next.status |= ENDED;
+                // Where it stays live no record holds it: no record test decides it any more.
+                next.live_some.clear();
+                next.live_null.clear();
+                st.stores.insert(k, next);
                 continue;
             }
             let mut next = info.clone();
@@ -752,6 +817,7 @@ impl Run<'_> {
         // A closure record that leaves takes what its slots hold with it (`@FR-L-CapOne`).
         for k in records {
             if let Some(m) = st.slots.remove(&k) {
+                super::pairs::forget_store(st, k);
                 let src = st.slot_src.remove(&k).unwrap_or_default();
                 for (off, mut v) in m {
                     v.corr.extend(
@@ -886,9 +952,24 @@ impl Run<'_> {
     }
 
     /// Drop what no later step can observe: a store that cannot be live any more once no
-    /// variable names it.
+    /// variable (or outer closure record's `<fn>__clos` slot) names it.
     pub(super) fn normalize(st: &mut State) {
-        let named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        let mut named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        let mut queue: Vec<SKey> = named.iter().copied().collect();
+        let mut i = 0;
+        while i < queue.len() {
+            let r = queue[i];
+            i += 1;
+            if let Some(m) = st.slots.get(&r) {
+                for v in m.values() {
+                    for k in Self::stores_of(&v.pts) {
+                        if st.slots.contains_key(&k) && named.insert(k) {
+                            queue.push(k);
+                        }
+                    }
+                }
+            }
+        }
         st.stores
             .retain(|k, s| s.status & LIVE != 0 || named.contains(k));
     }

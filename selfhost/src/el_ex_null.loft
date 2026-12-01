@@ -34,23 +34,33 @@ use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
 
-pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
-  // `@FR-B-Ref-Uniform`: a link to a scalar place is read as the value it names (`p ?? 0`
-  // on a `p: &integer?`).
-  match x.tp {
+pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
+  opt = x.tp is TyOptional;
+  match el_types::base(x.tp) {
     TyRefVar { inner: li } => {
-      if el_convert::plain_scalar(el_types::base(li)) {
-        return coalesce_with(e, vars, ex(x.code, li), d);
+      lb = el_types::base(li);
+      if el_convert::plain_scalar(lb) || el_convert::plain_enum(lb) || lb is TyText {
+        lt = if opt && !(li is TyOptional) { ir::TyOptional { inner: li } } else { li };
+        return ex(x.code, lt);
       }
-      lsd = struct_ref(e, el_types::base(li));
+      lsd = struct_ref(e, lb);
       if lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
         lcv = match el_ir::unspan(x.code) { NdVar { n: lv } => lv, _ => -1 };
         li_ref = if lcv >= 0 { el_types::with_deps(li, [lcv]) } else { li };
-        return coalesce_with(e, vars, ex(x.code, li_ref), d);
+        lt2 = if opt && !(li_ref is TyOptional) { ir::TyOptional { inner: li_ref } } else { li_ref };
+        return ex(x.code, lt2);
       }
     },
     _ => {}
   }
+  x
+}
+
+pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
+  // `@FR-B-Ref-Uniform`: a link to a scalar or text place is read as the value it names (`p ?? 0`
+  // on a `p: &integer?`, `got ?? "<null>"` on a `&text?`).
+  x = peel_coalesce_link(e, x0);
+  d = peel_coalesce_link(e, d0);
   if el_types::is_unknown(x.tp) || el_types::is_unknown(d.tp) {
     // `build_null_coalesce_default` holds a subject that is no local in a `__ncc_N` whatever
     // its type, so a call to a function declared below mints it on the first pass too: it
@@ -64,12 +74,15 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   if x.tp is TyNull {
     return d;
   }
+  fallback_nullable = (el_ir::unspan(d.code) is NdNull && d.tp is TyNull) || d.tp is TyOptional;
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {
+    d_text = el_types::base(d.tp) is TyText || d.tp is TyNull;
+    d_code = if d.tp is TyNull && !e.first_pass { el_ir::cl(e, "OpConvTextFromNull", []) } else { d.code };
     match x.code {
       NdVar { n: tv } => {
         // (A default that never finishes, a labelled `i#break`, fits too.)
-        if !(el_types::base(d.tp) is TyText) && !(d.tp is TyNever) {
+        if !d_text && !(d.tp is TyNever) {
           refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -77,13 +90,13 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         // (Built on both passes, as the held subject's below: a text tail's accumulator,
         // `do_if_acc`, is decided on the first, from this `if`.)
         has_text = el_ir::cl(e, "OpConvBoolFromText", [x.code]);
-        return ex(el_ir::v_if(has_text, x.code, d.code), tt);
+        return ex(el_ir::v_if(has_text, x.code, d_code), if fallback_nullable { ir::TyOptional { inner: tt } } else { tt });
       },
       _ => {
         // Anything else is held in a `__ncc_N` that borrows what the subject borrows, never
         // freed, minted on both passes as the Rust mints it; the "ncc" block answers it or the
         // default.
-        if (!(el_types::base(d.tp) is TyText) || d.tp is TyOptional) && !(d.tp is TyNever) {
+        if !d_text && !(d.tp is TyNever) {
           refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -99,8 +112,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
         }
         el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
         h = ir::NdVar { n: held };
-        test = el_ir::v_if(el_ir::cl(e, "OpConvBoolFromText", [h]), h, d.code);
-        return ex(el_ir::v_block([el_ir::v_set(held, if e.first_pass { x.code } else { nullable_arith(e, x.code, true) }), test], lhs, "ncc"), lhs);
+        test = el_ir::v_if(el_ir::cl(e, "OpConvBoolFromText", [h]), h, d_code);
+        return ex(el_ir::v_block([el_ir::v_set(held, if e.first_pass { x.code } else { nullable_arith(e, x.code, true) }), test], lhs, "ncc"), if fallback_nullable { ir::TyOptional { inner: lhs } } else { lhs });
       }
     }
   }
@@ -748,7 +761,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       }
       kl = vars.key_loops[kl_at]!;
       el_vars::in_use(vars, kl.iter, true);
-      return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl.coll, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
+      kl_node = if kl.cv >= 0 { ir::NdVar { n: kl.cv } } else if kl.fie >= 0 { el_ex_assign::expression(e, vars, kl.fie).code } else { ir::NdNull };
+      return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
     }
     // (A walk of an ORDERED keyed collection — `sorted`, `index` — removes through the walk's state:
     // `OpRemove(x#iter_state, c, <on>, <record>)`, `on` the walk's flags as `OpIterate` took
@@ -960,7 +974,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !(b is TyText) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !el_convert::struct_enum(b) {
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
     el::refuse(e, "a `!` on this type: {type_kind(b)}");
@@ -982,8 +996,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     }
     return ex(ir::NdNull, bt1);
   }
-  // A vector is tested with `OpVectorIsNull` (`handle_present`'s collection arm), held as read.
-  vec = b is TyVector;
+  // A vector or keyed collection is tested with `OpVectorIsNull`, held as read.
+  vec = b is TyVector || keyed_kind(b);
   // A struct enum is tested by its own null test (`null_test`'s enum arm), held as read.
   senum = el_convert::struct_enum(b);
   code = if record || vec || senum { x.code } else { nullable_arith(e, x.code, true) };
@@ -1151,7 +1165,7 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
       },
       _ => {}
     }
-    if !(ux is NdTupleGet) && place_root(e, ux) < 0 {
+    if !el_ex_name::repeatable_place(e, ux) {
       // A call result is a handle its callee built: read once.
       return el_ir::cl(e, "OpRefIsNull", [x]);
     }
@@ -2096,7 +2110,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   }
   // An arm already a record `τ?` beside a `null` one: the null arm answers the reference
   // sentinel, typed as that arm (`null_value`), and the join is that `τ?`.
-  if f.tp is TyNull && t.tp is TyOptional && struct_ref(e, el_types::base(t.tp)) >= 0 {
+  if f.tp is TyNull && t.tp is TyOptional && (struct_ref(e, el_types::base(t.tp)) >= 0 || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !is_nullable_wrapper(e, el_types::base(t.tp)))) {
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
@@ -3056,14 +3070,14 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
-      if e.first_pass && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
+      if e.first_pass && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       match el_ir::unspan(v.code) {
         NdBlock { block } => {
-          // A file read (`return f#read(n) as vector<T>`) is a fresh vector of its own: returned
-          // as it is, the tail's delivery copying it.
-          if block[0].name == "reading file" {
+          // A file read (`return f#read(n) as vector<T>`) or a slice (`return v[a..b]`) is a fresh
+          // vector of its own: returned as it is.
+          if block[0].name == "reading file" || block[0].name == "iter_vec" {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           if literal_backing_store(block[0]) >= 0 {

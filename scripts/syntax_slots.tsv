@@ -128,12 +128,15 @@ op-lt	operator	E-Left	once	1	int	if <S> < j { s = 1; }
 op-le	operator	E-Left	once	1	int	if <S> <= j { s = 1; }
 op-gt	operator	E-Left	once	1	int	if j > <S> { s = 1; }
 op-ge	operator	E-Left	once	1	int	if j >= <S> { s = 1; }
+op-cmp3	operator	E-Left	once	1	int	if (<S> <=> j) == Less { s = 1; }
 op-eq-text	operator	E-Eq	once	1	text	if <S> == x { s = 1; }
 op-concat	operator	E-Concat	once	1	text	o = x + <S>;
 op-concat-tail	operator	Col-Concat	once	1	vint	q = cat(<ARGS>); s = len(q);	fn cat(<ENV>) -> vector<integer> { <BIND> <S> + [9] }
 op-float	operator	E-Left	once	1	float	s = (fl + <S>) as integer;
 op-as	operator	N-Cast	once	1	float	s = <S> as integer;
 op-is	operator	E-Is	once	1	enum	if <S> is Green { s = 1; }
+op-is-alt	operator	E-Is	once	1	enum	if <S> is Red | Green { s = 1; }
+op-is-not	operator	E-Is	once	1	enum	if <S> is not Red | Blue { s = 1; }
 op-and-left	operator	E-And	once	1	bool	if <S> && b { s = 1; }
 op-and-right-taken	operator	E-And	cond	1	bool	if b && <S> { s = 1; }
 op-and-right-skipped	operator	E-And	cond	0	bool	if nb && <S> { s = 1; }
@@ -159,6 +162,8 @@ ct-yield	control	G-Yield	once	1	int	for n in gen(<ARGS: c h i j vi r nr fnv>) { 
 ct-parallel	control	C-Arms	once	1	int	parallel { add2(<S>, j); add2(i, j); }
 cn-field	construct	E-Record	once	1	int	p2 = P { k: <S>, t: "a" }; s = p2.k;
 cn-field-text	construct	E-Record	once	1	text	p2 = P { k: 1, t: <S> }; o = p2.t;
+cn-field-shorthand	construct	E-Record	once	1	int	k = <S>; p2 = P { k, t: "a" }; s = p2.k;
+cn-update-base	construct	E-Record	once	1	rec!rec-elem	n = 9; w2 = W { n, ..(<S>) }; s = w2.n + len(w2.items);
 cn-field-child	construct	E-Record	once	1	int	nd = mkhd(); nd.root.left = Nd { key: <S> }; s = nd.root.left.key ?? -1;
 cn-field-child-absent	construct	E-Record	once	1	int	nd = Hd { root: null }; nd.root.left = Nd { key: <S> }; s = nd.root.left.key ?? -1;
 cn-vector	construct	Col-Cons	once	1	int	q = [i, <S>, j]; s = len(q);

@@ -1,0 +1,11 @@
+--- world/hex_recover/src/formcensus.loft	2026-11-29 15:40:23.045736694 +0100
++++ formcensus_v1.loft	2026-11-30 11:54:20.789181085 +0100
+@@ -67,7 +67,7 @@
+ 
+ // Insertion sort on integers — the cell counts here are tens, and a sort that is obviously
+ // correct beats a fast one.
+-fn sort_keys(v: &vector<integer>) {
++fn sort_keys(v: vector<integer>) {
+   for si in 1..len(v) {
+     pos = si;
+     while pos > 0 && (v[pos - 1] ?? 0) > (v[pos] ?? 0) {

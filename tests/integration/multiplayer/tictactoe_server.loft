@@ -132,7 +132,7 @@ fn main() {
   println("registered: Click={h_click} Placement={h_placement} GameOver={h_gameover}");
 
   while true {
-    req = srv.next();
+    req = srv.receive();
     if req == null { continue; }
 
     ws = server::ws_upgrade();
@@ -149,7 +149,7 @@ fn main() {
     g = new_game();
 
     while g.winner == "" {
-      raw = ws.next();
+      raw = ws.receive();
       if raw == null { break; }
 
       id = parse_id(raw);

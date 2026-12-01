@@ -1859,10 +1859,12 @@ fn n_reflect_field(stores: &mut Stores, stack: &mut DbRef) {
 /// `field_value(x, path)` — read the value at the end of a chain of
 /// inline record fields.
 fn n_reflect_field_path(stores: &mut Stores, stack: &mut DbRef) {
-    let kt = stores.get::<i64>(stack) as u16;
+    let raw = stores.get::<i64>(stack);
+    let kt = raw as u16;
+    let stride = ((raw >> 16) & 0xFF) as u16;
     let path = stores.get::<DbRef>(stack);
     let value = stores.get::<DbRef>(stack);
-    let result = reflect_field_path_into(stores, &value, &path, kt);
+    let result = reflect_field_path_with_stride(stores, &value, &path, kt, stride);
     stores.put(stack, result);
 }
 
@@ -1922,15 +1924,38 @@ pub fn reflect_field_into(stores: &mut Stores, value: &DbRef, position: i64, kt:
 /// and answering the record itself would be a different operation wearing this
 /// one's name.
 pub fn reflect_field_path_into(stores: &mut Stores, value: &DbRef, path: &DbRef, kt: u16) -> DbRef {
+    reflect_field_path_with_stride(stores, value, path, kt, 0)
+}
+
+fn reflect_field_path_with_stride(
+    stores: &mut Stores,
+    value: &DbRef,
+    path: &DbRef,
+    kt: u16,
+    stride: u16,
+) -> DbRef {
     use crate::database::LayoutNode;
 
     let length = crate::vector::length_vector(path, &stores.allocations);
     if length == 0 {
         return reflect_field_at(stores, value, value.pos, kt, -1);
     }
+    let elem_bytes = if stride == 0 {
+        stores.field_bytes(stores.name("FieldInfo"), "position")
+    } else {
+        stride
+    };
     let inner = stores.store(path).get_u32_raw(path.rec, path.pos);
     let steps: Vec<i64> = (0..length)
-        .map(|i| stores.store(path).get_int(inner, 8 + i * 8))
+        .map(|i| {
+            let off = 8 + i * u32::from(elem_bytes);
+            match elem_bytes {
+                1 => i64::from(stores.store(path).get_byte(inner, off, 0)),
+                2 => i64::from(stores.store(path).get_short(inner, off, 0)),
+                4 => stores.store(path).get_int_sized(inner, off, 4),
+                _ => stores.store(path).get_int(inner, off),
+            }
+        })
         .collect();
 
     // Walk every step but the last, descending into inline records. `cur_kt`

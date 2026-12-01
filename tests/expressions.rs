@@ -1167,7 +1167,7 @@ fn p324_integer_generator_with_concurrent_store_mutation_no_longer_panics() {
 fn satisfaction_check_passes_with_implementing_type() {
     code!(
         "struct Score { value: integer }
-         operator compare(self: Score, other: Score) -> Ordering { self.value.compare(other.value) }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
          fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }"
     )
     .expr("pick_first(Score{value:3}, Score{value:7}).value")
@@ -1198,7 +1198,7 @@ fn bounded_method_call_in_generic_body() {
 fn bounded_operator_in_generic_body() {
     code!(
         "struct Score { value: integer }
-         operator compare(self: Score, other: Score) -> Ordering { self.value.compare(other.value) }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
          fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }"
     )
     .expr("pick_min(Score{value:7}, Score{value:3}).value")
@@ -1215,7 +1215,7 @@ fn bounded_operator_in_generic_body() {
 fn bounded_operator_self_return_type() {
     code!(
         "struct Score { value: integer }
-         operator compare(self: Score, other: Score) -> Ordering { self.value.compare(other.value) }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
          fn pick_max<T: Ordered>(a: T, b: T) -> T { if a < b { b } else { a } }"
     )
     .expr("pick_max(Score{value:3}, Score{value:9}).value")
@@ -1263,7 +1263,7 @@ fn bounded_unary_operator() {
 fn stdlib_ordered_interface() {
     code!(
         "struct Score { value: integer }
-         operator compare(self: Score, other: Score) -> Ordering { self.value.compare(other.value) }
+         operator compare(self: Score, other: Score) -> Ordering { self.value <=> other.value }
          fn pick_min<T: Ordered>(a: T, b: T) -> T { if a < b { a } else { b } }"
     )
     .expr("pick_min(Score{value:7}, Score{value:3}).value")
@@ -1521,7 +1521,7 @@ fn generic_text_returning_method() {
     code!(
         "struct Tag { label: text }
          operator to_text(self: Tag) -> text { self.label }
-         fn show<T: Printable>(v: T) -> text { v.to_text() }"
+         fn show<T: Printable>(v: T) -> text { v as text }"
     )
     .expr("show(Tag{label: \"hello\"})")
     .result(Value::Text("hello".to_string()));
@@ -1535,7 +1535,7 @@ fn stdlib_printable_interface() {
     code!(
         "struct Tag { label: text }
          operator to_text(self: Tag) -> text { self.label }
-         fn show<T: Printable>(v: T) -> text { v.to_text() }"
+         fn show<T: Printable>(v: T) -> text { v as text }"
     )
     .expr("show(Tag{label: \"world\"})")
     .result(Value::Text("world".to_string()));

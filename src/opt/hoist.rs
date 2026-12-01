@@ -689,7 +689,7 @@ fn apart_hoist(
         &|t| work_buffer_arg(data, def_nr, t),
         vector_candidates(body, data, def_nr),
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -794,7 +794,7 @@ pub(crate) fn rebound_apart_headers(
         &|t| work_buffer_arg(data, def_nr, t),
         candidates,
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -847,7 +847,7 @@ pub(crate) fn grown_apart_headers(
         &|t| work_buffer_arg(data, def_nr, t),
         candidates,
         super::apart::Callees {
-            cache: &mut fx.stores_written,
+            fx,
             owned,
             code: data.def(def_nr).code(),
         },
@@ -965,7 +965,7 @@ pub fn hoistable(
     // @PLN157 § V-p (`@FR-R-Inputs`) — what an admitted callee reads of a record the body
     // passes it as a plain variable joins the candidates, re-spelled over that variable; the
     // eviction below then judges each, since the write set carries what the callee writes.
-    if fx.inputs.is_some() {
+    if fx.has_inputs() {
         for op in &body.operators {
             op.any_node(&mut |n| {
                 if let Value::Call(f, args) = n
@@ -1775,6 +1775,42 @@ pub fn setter_kind(setter: &str) -> Option<&'static str> {
         .map(|(_, ty)| *ty)
 }
 
+/// The bind of a record view: `Set(r, rhs)`, or the put-ref `OpPutRef(r, place)` that
+/// `(R-ValueRecord)` writes after declaring `r` null, to name an existing record without the
+/// copy a record `Set` makes (`value_record::bind_ref`).  `place` is an element or field read
+/// of a record that already exists, so after the put-ref `r` names one fixed place exactly as
+/// a `Set` to that read would.  Any other put-ref — a mint, a call's fresh record — is no
+/// bind here: its place is not known to exist before the statement.
+pub fn view_bind<'a>(stmt: &'a Value, data: &Data) -> Option<(u16, &'a Value)> {
+    match stmt.unspan() {
+        Value::Set(r, rhs) => Some((*r, rhs.as_ref())),
+        Value::Call(d, args)
+            if (*d as usize) < data.definitions.len()
+                && data.def(*d).name() == "OpPutRef"
+                && let [Value::Var(r), place] = args.as_slice()
+                && matches!(place.unspan(), Value::Call(g, _) if (*g as usize) < data.definitions.len()
+                    && matches!(data.def(*g).name(), "OpGetVector" | "OpGetVectorNullable" | "OpGetField")) =>
+        {
+            Some((*r, place))
+        }
+        _ => None,
+    }
+}
+
+/// Statement `at` declares a view null and the next statement put-refs a place into the same
+/// view ([`view_bind`]): the null `Set` binds nothing, the put-ref is the bind.
+pub fn put_ref_follows(stmts: &[Value], at: usize, data: &Data) -> bool {
+    let Some(Value::Set(r, rhs)) = stmts.get(at).map(Value::unspan) else {
+        return false;
+    };
+    matches!(rhs.unspan(), Value::Null)
+        && stmts[at + 1..]
+            .iter()
+            .find(|o| !matches!(o.unspan(), Value::Line(_)))
+            .and_then(|o| view_bind(o, data))
+            .is_some_and(|(next, _)| next == *r)
+}
+
 /// `@FR-R-RecPtr` — does statement `at` of `stmts` bind a plain-record local whose ADDRESS
 /// the rest of the block may derive once, right after the binding?
 ///
@@ -1819,9 +1855,10 @@ pub fn record_view_ptr(
     owned: Option<&HoistOwned>,
     extra_use: bool,
 ) -> Result<u16, &'static str> {
-    let Some(Value::Set(r, rhs)) = stmts.get(at).map(Value::unspan) else {
+    let Some((r, rhs)) = stmts.get(at).and_then(|s| view_bind(s, data)) else {
         return Err("not a binding");
     };
+    let r = &r;
     let vars = data.def(def_nr).variables();
     // A NULLABLE view (`e = v[i]` without `?`, a `for e in v` loop variable whose null is
     // the loop's end signal) is the same record or the null DbRef: the address is null
@@ -1840,6 +1877,19 @@ pub fn record_view_ptr(
     // it were dropped, a library's `mk()` answering a record of zeros (loft's own 47 golden
     // and the #672 parity test).
     if matches!(rhs.unspan(), Value::Null) {
+        // Counted only for a view with a scalar field read or write after it — the uses the
+        // address would serve: most null binds are a buffer's or a database holder's
+        // pre-init whose only use is a projection, which is no site of this rule.
+        if crate::rewrite_census::declines_wanted()
+            && scalar_field_uses(&stmts[at + 1..], *r, data, &[]) > 0
+        {
+            crate::rewrite_census::declined_in(
+                "R-RecPtr",
+                data.def(def_nr).name(),
+                vars.name(*r),
+                "the view is bound null before its field uses",
+            );
+        }
         return Err("bound null");
     }
     view_extent_verdict(

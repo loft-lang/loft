@@ -467,11 +467,14 @@ pub fn total_days(self: Duration) -> integer {
 // ── DateTime operators (comparison + typed arithmetic) ──
 // `==` and `!=` compare the one field, so two DateTimes are equal at the same millisecond.
 // Orders instants, so dates compare with `<`, `<=`, `>`, `>=` like numbers.
-pub operator compare(self: DateTime, other: DateTime) -> Ordering { self.ms.compare(other.ms) }
+// By `<` and `>`, which every loft reads: an operator is not called by name (`self.ms.compare`).
+pub operator compare(self: DateTime, other: DateTime) -> Ordering {
+  if self.ms < other.ms { Less } else if self.ms > other.ms { Greater } else { Equal }
+}
 // DateTime - DateTime is the Duration BETWEEN them, which is why a span never has to be
 // spelled as a bare integer.
 pub operator minus(self: DateTime, other: DateTime) -> Duration { Duration { ms: self.ms - other.ms } }
-// DateTime - Duration moves backward by the span; `dt.minus(span)` is the same call.
+// DateTime - Duration moves backward by the span.
 pub operator minus(self: DateTime, span: Duration) -> DateTime { DateTime { ms: self.ms - span.ms } }
 // DateTime + Duration moves forward by the span.
 pub operator plus(self: DateTime, span: Duration) -> DateTime { DateTime { ms: self.ms + span.ms } }
@@ -481,7 +484,9 @@ pub operator negate(self: Duration) -> Duration { Duration { ms: 0 - self.ms } }
 // ── Duration operators ──
 // `==` and `!=` compare the length.
 // Orders spans by length.
-pub operator compare(self: Duration, other: Duration) -> Ordering { self.ms.compare(other.ms) }
+pub operator compare(self: Duration, other: Duration) -> Ordering {
+  if self.ms < other.ms { Less } else if self.ms > other.ms { Greater } else { Equal }
+}
 // Two spans add.
 pub operator plus(self: Duration, other: Duration) -> Duration { Duration { ms: self.ms + other.ms } }
 // One span less another.

@@ -197,10 +197,20 @@ pub(crate) fn indexed_vectors(body: &Block, data: &Data, def_nr: u32) -> Vec<(Pa
             {
                 // A bare var must TYPE as a vector (an odd non-vector shape stays out); a
                 // field path is shape-trusted — it is the first argument of an
-                // element-address op, which takes a vector.
+                // element-address op, which takes a vector.  A `&vector` parameter is a
+                // vector behind a link (`RefVar`), so the test looks through the link: the
+                // link moves neither the record nor the length, and a rebind through it
+                // lowers to a clear and an append, which the gate refuses.
                 let vector_typed =
-                    !path.1.is_empty() || matches!(vars.tp(path.0).base(), Type::Vector(_, _));
-                if vector_typed && !found.iter().any(|(p, _)| *p == path) {
+                    !path.1.is_empty() || matches!(vars.tp(path.0).peel_link(), Type::Vector(_, _));
+                if !vector_typed {
+                    crate::rewrite_census::declined_in(
+                        "R-Header",
+                        data.def(def_nr).name(),
+                        &format!("{}:{}", body.scope, vars.name(path.0)),
+                        "the indexed variable does not type as a vector",
+                    );
+                } else if !found.iter().any(|(p, _)| *p == path) {
                     found.push((path, args[0].clone()));
                 }
             }

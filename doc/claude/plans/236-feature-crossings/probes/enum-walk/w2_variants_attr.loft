@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F5 probe — walking an enum's values.
+// MEASURED --interpret: error: Expect token {
+// MEASURED --native: error: Expect token {
+enum Color { Red, Green, Blue }
+fn main() { s = ""; for c in Color#variants { s += " {c}"; } println(s.trim()); }

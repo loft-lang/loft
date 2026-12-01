@@ -1512,6 +1512,10 @@ impl Parser {
 
     /// Cast a type to another type when possible
     /// Returns false when impossible.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per source and target type pair the cast admits"
+    )]
     pub(super) fn cast(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
         if Self::cast_allocates(is_type, should) {
             self.cast_allocated(should);
@@ -1570,12 +1574,33 @@ impl Parser {
                 && self.data.def(dnr).returned().is_same(should)
             {
                 if let Type::Enum(tp, false, _) = should {
-                    *code = Value::Call(
-                        dnr,
-                        vec![
-                            code.clone(),
-                            Value::Int(i32::from(self.data.def(*tp).known_type())),
+                    // `@FR-Op-EnumNum` — an integer names a variant of a plain enum only in `1..=n` (the variants
+                    // in declaration order): outside it the cast answers null, as `0` and a
+                    // null integer already do.  Unchecked, `4 as Color` was a value that
+                    // printed `null` and was not null on the interpreter, and read past the
+                    // variant names on the C backend (SIGSEGV).  The operand is bound once; the
+                    // op takes the one operand it declares (a type number appended here was a
+                    // surplus the C backend refused, so `i as Color` ran on one backend, @C170).
+                    let variants = self
+                        .data
+                        .children_of(*tp)
+                        .filter(|&c| self.data.def_type(c) == crate::data::DefType::EnumValue)
+                        .count();
+                    let tmp = self.create_unique("_enum_of", is_type);
+                    let null = self.cl("OpConvIntFromNull", &[]);
+                    let below = self.cl("OpLtInt", &[Value::Var(tmp), Value::Int(1)]);
+                    let above = self.cl(
+                        "OpLtInt",
+                        &[
+                            Value::Int(i32::try_from(variants).unwrap_or(i32::MAX)),
+                            Value::Var(tmp),
                         ],
+                    );
+                    let named = v_if(below, null.clone(), v_if(above, null, Value::Var(tmp)));
+                    *code = v_block(
+                        vec![v_set(tmp, code.clone()), Value::Call(dnr, vec![named])],
+                        should.clone(),
+                        "enum of an integer",
                     );
                 } else {
                     *code = Value::Call(dnr, vec![code.clone()]);

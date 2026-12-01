@@ -1,0 +1,46 @@
+diff --git a/src/keys.rs b/src/keys.rs
+index af7595e63b..f7a24e3ada 100644
+--- a/src/keys.rs
++++ b/src/keys.rs
+@@ -3582,16 +3582,6 @@ pub fn pass_end_backing_detach() -> bool {
+     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
+ }
+ 
+-/// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
+-/// the store its OWNER slot adopted even where the capture's local still names it
+-/// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
+-/// and the next pass reads freed memory (`@FR-L-CapKeep`).
+-#[must_use]
+-pub fn pass_end_owner_give_back() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_OWNER_GIVE_BACK"))
+-}
+-
+ /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
+ /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
+ /// frame's arm release free the same store.
+diff --git a/src/scopes/closure_keep.rs b/src/scopes/closure_keep.rs
+index a0467c0d26..a5560bb562 100644
+--- a/src/scopes/closure_keep.rs
++++ b/src/scopes/closure_keep.rs
+@@ -336,20 +336,6 @@ impl Scopes<'_> {
+                     ));
+                 }
+             }
+-            // `@FR-L-CapKeep`, loft#2131 — a capture the record adopted through its OWNER slot
+-            // goes back to the frame's holder where the local still names that store: the local
+-            // is read after this pass, so the cascade below must not take the store along.  The
+-            // same hand-back a rebuild makes (`owner_slot_give_back`), at this record's other
+-            // release.
+-            if crate::keys::pass_end_owner_give_back() {
+-                for (rec, _, x) in &self.closure_keep.captures {
+-                    if *rec == r
+-                        && let Some(give_back) = self.owner_slot_give_back(function, data, r, *x)
+-                    {
+-                        release.push(give_back);
+-                    }
+-                }
+-            }
+             if let Some(hook) = drop_hook(function, r, data) {
+                 release.push(hook);
+             }

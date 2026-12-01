@@ -1,8 +1,8 @@
 diff --git a/src/data.rs b/src/data.rs
-index 9ee89dda35..5d99ae3dd8 100644
+index f1d5afa2ed..d66ab2ce7c 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -8062,36 +8062,9 @@ impl Data {
+@@ -8077,36 +8077,9 @@ impl Data {
      /// member was declared first (`@FR-F-Recv`, loft#1817).
      #[must_use]
      pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
@@ -43,10 +43,10 @@ index 9ee89dda35..5d99ae3dd8 100644
  
      /// @PLN99 Arc C — register `d_nr` into the `possible[prefix]` operator map.
 diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
-index bc82447fe6..1aa4206c43 100644
+index a0f307443e..8700865032 100644
 --- a/src/parser/bounds.rs
 +++ b/src/parser/bounds.rs
-@@ -469,28 +469,7 @@ impl Parser {
+@@ -498,30 +498,7 @@ impl Parser {
              let mut misfit = None;
              if found != u32::MAX {
                  let params = self.bound_params_at(child_nr, &concrete_type);
@@ -60,9 +60,11 @@ index bc82447fe6..1aa4206c43 100644
 -                    if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
 -                        found = member;
 -                    } else {
+-                        // A diagnostic names the form, never its key (`@FR-Op-Name`).
+-                        let shown = Data::form_of_key(&method_suffix);
 -                        misfit = Some(format!(
--                            "'{method_suffix}' is a template, and a bound takes a concrete \
--                             '{method_suffix}' of its signature; declare one for '{}'",
+-                            "'{shown}' is a template, and a bound takes a concrete \
+-                             '{shown}' of its signature; declare one for '{}'",
 -                            concrete_type.source_name(&self.data)
 -                        ));
 -                        // Refused outright, `==` included: the type HAS an `OpEq`, which the
@@ -77,10 +79,10 @@ index bc82447fe6..1aa4206c43 100644
                          found = member;
                      } else {
 diff --git a/src/parser/compare.rs b/src/parser/compare.rs
-index 00dd0b1ee1..70023e38fc 100644
+index 6d2b74b7b4..fd34c60188 100644
 --- a/src/parser/compare.rs
 +++ b/src/parser/compare.rs
-@@ -740,24 +740,6 @@ impl Parser {
+@@ -738,24 +738,6 @@ impl Parser {
                          Type::Never
                      };
                  };
@@ -106,10 +108,10 @@ index 00dd0b1ee1..70023e38fc 100644
                      let tp = self.call_nr(code, m, list, types, false, &[], None);
                      if tp != Type::Null {
 diff --git a/src/parser/monomorph.rs b/src/parser/monomorph.rs
-index a4d5ad2c33..20728fa7ab 100644
+index e98e7e4922..dc022a043e 100644
 --- a/src/parser/monomorph.rs
 +++ b/src/parser/monomorph.rs
-@@ -109,8 +109,7 @@ impl Parser {
+@@ -116,8 +116,7 @@ impl Parser {
                  // instantiate it: the concrete member of the set is the one to bind (loft#1826).
                  // Also consult `overload_with_params` when an overload set holds a narrower
                  // exact match (`u8` beside `integer`, `@FR-G-Mono`).
@@ -119,3 +121,28 @@ index a4d5ad2c33..20728fa7ab 100644
                      || data.has_overload_set(fn_name)
                  {
                      if let Some(by_params) = data.overload_with_params(fn_name, &params) {
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 080cccb99e..0193cd35b0 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1813,18 +1813,8 @@ impl Parser {
+         form: &str,
+         types: &[Type],
+     ) -> Result<u32, Type> {
+-        if m == u32::MAX || self.data.def_type(m) != crate::data::DefType::Generic {
+-            return Ok(m);
+-        }
+-        if self.first_pass {
+-            let predicted = self.predict_template_return(m, form, types);
+-            return if predicted.is_unknown() {
+-                Ok(u32::MAX)
+-            } else {
+-                Err(predicted)
+-            };
+-        }
+-        Ok(self.instantiate_template(m, form, types))
++        let _ = (form, types);
++        Ok(m)
+     }
+ 
+     /// `@FR-Op-Order` — `a ⊕ b` for an order form ⊕ is ONE call of `a.compare(b)`, read against

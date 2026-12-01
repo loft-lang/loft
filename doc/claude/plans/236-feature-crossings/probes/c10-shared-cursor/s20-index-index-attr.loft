@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// MEASURED: refused — "#index is not supported on index<T> collections (it holds an internal record number…)"
+// what #index answers on an index loop (a record number, per collections.rs)
+struct P { k: text, v: integer }
+struct Db { idx: index<P[k]> }
+fn main() { db = Db { idx: [P { k: "c", v: 3 }, P { k: "a", v: 1 }] }; s = ""; for p in db.idx { s += " {p.k}#{p#index}"; } println(s.trim()); }

@@ -70,10 +70,10 @@ fn pick_free_port() -> u16 {
 }
 
 /// Wait for the server child to print a marker line on its stdout.
-/// Single-client v5 servers (`srv.next()` blocking accept) cannot
+/// Single-client v5 servers (`srv.receive()` blocking accept) cannot
 /// tolerate the v2-style TCP-connect probe — accepting the probe
 /// socket counts as the test's "client", so the probe consumes the
-/// server's only `srv.next()` call and the server exits with
+/// server's only `srv.receive()` call and the server exits with
 /// "accept-failed" before the real client connects.  Reading stdout
 /// for "listening port=" is probe-free: the server prints it
 /// immediately after `tcp_listen` succeeds, before entering accept.

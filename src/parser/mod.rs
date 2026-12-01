@@ -279,6 +279,16 @@ impl SlotLinks {
     }
 }
 
+/// `@FR-O-Borrow-Final` — what a body's own lowering rewrites on a definition (its return, the hidden
+/// attributes `ref_return` renames and retypes, its variable table), as pass 2 began the body.
+pub(crate) struct BodyStart {
+    pub(crate) returned: Type,
+    pub(crate) attributes: Vec<crate::data::Attribute>,
+    /// The name index beside `attributes`, restored with them.
+    pub(crate) attr_names: std::collections::HashMap<String, usize>,
+    pub(crate) variables: crate::variables::Function,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -1095,6 +1105,30 @@ pub struct Parser {
     /// may not grow its signature; one at or above it (a generic instance, a lazy wrapper, a
     /// bound stub) first exists on pass 2, which is its only parse.  `u32::MAX` during pass 1.
     pub(crate) pass1_defs: u32,
+    /// `@FR-O-Borrow-Final` — the functions whose bodies the current parse has begun, in the order
+    /// it reached them: a caller reached before its callee read the callee's return as the parse
+    /// before left it.  Cleared by `reparse_main`.
+    pub(crate) body_order: Vec<u32>,
+    /// `@FR-O-Borrow-Final` — each body as pass 2 began it, recorded by `begin_final_body` when pass 2
+    /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
+    /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
+    pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
+    pub(crate) pass2_repeating: bool,
+    /// `@FR-O-Borrow-Final` — the functions whose pass-1 body has ended: a call to one of them
+    /// reads a return pass 1 settled.  A call to the function itself, or to one whose body
+    /// comes later, reads a return nobody has settled yet (`reads_unsettled_return`).
+    pub(crate) pass1_ended: crate::fxhash::FxHashSet<u32>,
+    /// `@FR-O-Borrow-Final` — how many calls pass 1 has read whose return nobody settled yet and
+    /// that pass a reference other than a parameter (`note_unsettled_call`).  A return site
+    /// compares it before and after its value is read.
+    pub(crate) unsettled_calls: u32,
+    /// `@FR-O-Borrow-Final` — the return sites (function, line, column) whose value pass 1 read
+    /// through such a call: they copy into the buffer on BOTH passes, so the protocol pass 1
+    /// hands a caller lowered above is the one pass 2 keeps.
+    pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
+    /// The return site being delivered reads its value through such a call (`ret_site_reads`).
+    pub(crate) ret_site_unsettled: bool,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -1221,6 +1255,17 @@ pub struct Parser {
     /// decided correctly. A vector rather than a set: the order is the order stubs were
     /// created, so the refresh is deterministic.
     bound_method_stubs: Vec<(u32, u32, u32)>,
+    /// `@FR-G-Iface` — direct superinterface names recorded per interface on pass 1 so
+    /// forward-declared superinterfaces can be wired between passes before stub refresh.
+    pub(crate) iface_super_names: HashMap<u32, Vec<(String, Position)>>,
+    /// `@FR-G-Companion` — declared bound names per associated-type placeholder (`Iface.Assoc`)
+    /// recorded on pass 1 so forward-declared bounds resolve between passes before callers above
+    /// the interface run pass 2.
+    pub(crate) assoc_bound_names: HashMap<u32, Vec<String>>,
+    /// `@FR-E-Record` — true while parsing the top-level fields of an anonymous `{ … }` record
+    /// body (`p: Pt = { x: 1 }`), keeping `{ a, b }` rejected (`INC#30`) while named `Pt { x, y }`
+    /// permits field-init shorthand.
+    pub(crate) in_anonymous_object: bool,
     /// Which interface METHOD each bound stub was minted from — durable across both passes.
     ///
     /// [`Parser::bound_method_stubs`] cannot answer this: `refresh_bound_method_stubs` takes
@@ -1238,6 +1283,9 @@ pub struct Parser {
     /// taken by `keyed_snapshot`, which then builds a hash's snapshot in slot order instead of
     /// key order.  Any other walk ignores it: key order is one of the orders `unordered` allows.
     unordered_iterator: bool,
+    /// `for c in Color` — the source named a whole enum: its range starts at the first variant
+    /// and ends at the last, with no `..` written (`parse_in_range_body` takes it, once).
+    whole_enum_range: bool,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -1474,6 +1522,9 @@ pub struct Parser {
     /// Set by `iter_op` when `#fields` is encountered. Holds the struct `def_nr`.
     /// Checked by `parse_for` to take the unrolling path. Reset after use.
     pub(crate) fields_of: u32,
+    /// Template operand types captured for deferred `type_of`, `field_value`, and `type_name`
+    /// inside generic bodies (`@FR-G-Mono`), indexed by the pending marker call's slot id.
+    pub(crate) pending_reflect_types: Vec<Type>,
     /// Outer-scope variable names and types, populated when parsing a lambda body.
     /// When a variable is not found in the lambda's scope but exists here, it is a capture.
     /// Empty when not inside a lambda.
@@ -1795,6 +1846,16 @@ pub struct Parser {
     /// Drained by `parse_if` and prepended to the if-body so they only
     /// execute when the discriminant matches.
     pub(crate) is_capture_bindings: Vec<Value>,
+    /// Deferred `(field_name, var_nr)` captures from `expr is not Variant { field }`.
+    pub(crate) is_neg_captures: Vec<(String, u16)>,
+    /// Deferred field-binding statements from `expr is not Variant { field }`.
+    pub(crate) is_neg_capture_bindings: Vec<Value>,
+    /// Source position of the `is not` capture list for diagnostics when misused.
+    pub(crate) is_neg_capture_pos: Option<crate::lexer::Position>,
+    /// Guard-clause `is not` captures promoted to the enclosing block after a diverging `then`.
+    pub(crate) pending_guard_captures: Option<(Vec<(String, u16)>, Vec<Value>)>,
+    /// True while `parse_if_expecting` is parsing a direct block-statement `if`.
+    pub(crate) in_direct_stmt_if: bool,
     /// `--show-types --trace`: when `true`, `parse_part` appends one
     /// trace line per resolved sub-expression (after each `.field`,
     /// `.tuple_idx`, `[idx]` step).  Surfaces dep-tracking flow that
@@ -1854,10 +1915,10 @@ pub struct Parser {
     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
     /// push/truncate/invalidate discipline as `narrowed_non_null`.
     pub(crate) divisor_nonzero: Vec<u16>,
-    /// `(subject, discriminant)` pairs an enclosing `if s is Variant { … }` proves in its THEN
-    /// branch — a variable or a projection (`code[b]`), compared by IR shape
-    /// (`same_projection`) — so a cast `s as Variant` there is checked directly.
-    pub(crate) variant_proven: Vec<(Value, i32)>,
+    /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
+    /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
+    /// and `s.field` are checked directly when every proven discriminant supports them.
+    pub(crate) variant_proven: Vec<(Value, Vec<i32>)>,
     /// `@FR-N-Domain`'s guard licence for the domain-partial MATH family — local-var slots
     /// proven `> 0` (`Pos`) or `>= 0` (`NonNeg`) by an enclosing comparison against zero.
     /// `domain_sign` reads it for a bare `Value::Var`, so a guarded `sqrt(x)` types non-null
@@ -1940,7 +2001,7 @@ static OPERATORS: &[&[&str]] = &[
     &["??"],
     &["||", "or"],
     &["&&", "and"],
-    &["==", "!=", "<", "<=", ">", ">="],
+    &["==", "!=", "<", "<=", ">", ">=", "<=>"],
     &["|"],
     &["^"],
     &["&"],
@@ -2300,6 +2361,9 @@ impl Parser {
             parse_depth: 0,
             depth_overflowed: false,
             depth_trip_mark: None,
+            iface_super_names: HashMap::new(),
+            assoc_bound_names: HashMap::new(),
+            in_anonymous_object: false,
             file: 1,
             diagnostics: Diagnostics::new(),
             default: false,
@@ -2317,6 +2381,13 @@ impl Parser {
             par_replay_body: None,
             late_text_tails: Vec::new(),
             pass1_defs: u32::MAX,
+            body_order: Vec::new(),
+            pass2_start: crate::fxhash::FxHashMap::default(),
+            pass2_repeating: false,
+            pass1_ended: crate::fxhash::FxHashSet::default(),
+            unsettled_calls: 0,
+            unsettled_sites: crate::fxhash::FxHashSet::default(),
+            ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             tuple_param_seeds: Vec::new(),
@@ -2344,6 +2415,7 @@ impl Parser {
             reverse_iterator: false,
             source_refused: false,
             unordered_iterator: false,
+            whole_enum_range: false,
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,
@@ -2434,6 +2506,7 @@ impl Parser {
             declared_fn_names: HashMap::new(),
             positionless_loops: HashSet::new(),
             fields_of: u32::MAX,
+            pending_reflect_types: Vec::new(),
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
@@ -2484,6 +2557,11 @@ impl Parser {
             assign_rhs_link: false,
             assign_target_taken: false,
             is_capture_bindings: Vec::new(),
+            is_neg_captures: Vec::new(),
+            is_neg_capture_bindings: Vec::new(),
+            is_neg_capture_pos: None,
+            pending_guard_captures: None,
+            in_direct_stmt_if: false,
             last_cast_alias: u32::MAX,
             dn4_checked_narrow: None,
             in_explicit_cast: false,
@@ -2672,6 +2750,17 @@ impl Parser {
     /// The marker a format hole over a bound type variable carries until its instance lowers
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
+    /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
+    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `(F-Render)`.
+    pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;
+    /// Pending `type_of(e)` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const REFLECT_TYPE_PENDING: i32 = i32::MIN + 3;
+    /// Pending `field_value(e, pos)` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const REFLECT_FIELD_PENDING: i32 = i32::MIN + 4;
+    /// Pending `for f in x#fields` inside a generic body (`@FR-G-Mono`).
+    pub(crate) const FIELDS_PENDING: i32 = i32::MIN + 5;
+    /// Pending `type_name(...)` over a parametric type inside a generic body (`@FR-G-Mono`).
+    pub(crate) const TYPE_NAME_PENDING: i32 = i32::MIN + 6;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);

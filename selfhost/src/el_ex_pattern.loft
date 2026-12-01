@@ -1678,10 +1678,6 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     },
     // `parse_scalar_match`'s `null` arm: the subject's null test, `!subject` (`null_pattern`).
     PNull => {
-      if enum_subject {
-        el::refuse(e, "a `null` pattern on an enum");
-        return null;
-      }
       r = call_op(e, vars, "!", [ir::NdVar { n: v }], [st]);
       if el_types::is_unknown(r.tp) {
         return null;
@@ -2621,8 +2617,16 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.expect_node = fe!;
             vars.expect = at;
           }
+          if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
+            vars.lambda_node = fe!;
+            vars.lambda_hint = el_types::base(at);
+          }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
           el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          if vars.lambda_node == fe! {
+            vars.lambda_node = -1;
+            vars.lambda_hint = ir::TyVoid;
+          }
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
             vars.expect_node = -1;
             vars.expect = ir::TyVoid;
@@ -3379,10 +3383,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // unless an item reads the local, which Rust stages through `_build_val_N` first.
   vdeps = el_types::deps(el_vars::tp(vars, v));
   has_store = len([for dv0 in vdeps if dv0 != v { 1 }]) > 0 || vars.vars[v].argument;
-  if append && !has_store && !value && !vars.vars[v].argument {
-    el::refuse(e, "a vector append to a local with no store yet");
-    return refused_build();
-  }
+  append_init_store = append && !has_store && !value && !vars.vars[v].argument;
   if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass {
     reads = false;
     for x in xs {
@@ -3470,6 +3471,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if len(items) == 0 && !typed && el_types::base(el_vars::tp(vars, v)) is TyVector && hidden_param(e, vars, v) {
       el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [v]));
     }
+  } else if append_init_store {
+    ls += [el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [w]), ir::NdInsert { items: literal_store(e, vars, v, r, rebind: true) }, ir::NdNull)];
   } else if !append && !late_store && len(borrows) == 0 {
     ls += literal_store(e, vars, v, r);
   }

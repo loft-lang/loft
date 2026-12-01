@@ -17,6 +17,7 @@ Literals, closures, string literals and string formatting.  Part of the language
 | Boolean          | `true`, `false`                     |
 | Null             | `null`                              |
 | String           | `"hello world"`                     |
+| Record / variant | `Pt { x: 1, y: 2 }`, `Pt { x, y }`, `Pt { x, ..base }` (`@FR-E-Record`) |
 | Function ref     | `double_score` (the bare name)      |
 | Lambda (long)    | `fn(x: integer) -> integer { x * 2 }` |
 | Lambda (short)   | `\|x\| { x * 2 }`                    |
@@ -116,11 +117,11 @@ assert("{doubled}" == "[2,-4,6]" and "{positive}" == "[1,3]" and total == 2, "by
 for a in items par(b=double(a), 4) { results += [b] }
 ```
 
-**`map(v, fn f) -> vector<U>`** — applies `f` to every element; returns a new vector of the return type of `f`.
+**`map(c, fn f) -> vector<U>`** — applies `f` to every element of a `vector`, keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), or `iterator<T>` generator; returns a new `vector<U>` (free or method `c.map(f)`).
 
-**`filter(v, fn pred) -> vector<T>`** — returns a new vector with only elements for which `pred` returns `true`.
+**`filter(c, fn pred) -> vector<T>`** — returns a new `vector<T>` with only elements of `c` (`vector`, keyed collection, or generator) for which `pred` returns `true`.
 
-**`reduce(v, init, fn f) -> U`** — left-folds: starts from `init`, applies `f(acc, elm)` for each element in order.
+**`reduce(c, init, fn f) -> U`** — left-folds over `c` (`vector`, keyed collection, or generator): starts from `init` of any type `U`, applies `f(acc, elm)` for each element in order.
 
 ### Closures
 
@@ -203,7 +204,7 @@ as a crash much later in an unrelated function that touched the same value.
 - A **collection cannot hold a capturing closure** — `vector<fn(…)>` and the keyed
   collections take non-capturing lambdas only, whatever their types (@P213/@P214: the
   closure record has no co-located layout yet).  One capturing element is enough to
-  refuse the literal, and so is a collection of a STRUCT whose field holds one.
+  refuse the literal (both typed `vector<fn(…)>` and untyped `[c1, c2]`, #318), and so is a collection of a STRUCT whose field holds one.
   A struct field on its own is fine: `Holder { f: fn(x: integer) -> integer { x + a } }`
   captures and calls normally — which is what makes the compiler's advice work, namely
   keep the captured state in a struct and store a non-capturing `fn` that reads it.

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// MEASURED: a syntax error, "Expect token >" (the spelling is free)
+fn f(it: iterator<text[#count, #last]>) -> integer { 0 }
+fn main() { println("x"); }

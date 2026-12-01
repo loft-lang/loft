@@ -6,7 +6,7 @@
 //! declaring file, the name-only types that cannot be built elsewhere, and the program types
 //! that shadow a standard-library name (@C101).
 
-use super::{DefType, Level, Parser, Type, diagnostic_format};
+use super::{Data, DefType, Level, Parser, Type, diagnostic_format};
 
 impl Parser {
     /// One `[visibility]` census line for [`Self::check_visibility`]: the use, its kind and item,
@@ -173,6 +173,72 @@ impl Parser {
             self.print_census_site(kind, d_nr, f_nr);
         }
         diagnostic!(self.lexer, Level::Error, "{why}.\n  fix: {fix}");
+    }
+
+    /// `@FR-Op-Name`, @C176 — an `operator` definition is keyed by its form behind a
+    /// `#` (`Data::op_key`) and reached only through the form, so a written call `a.plus(b)` /
+    /// `plus(a, b)` / `x.to_text()` finds no method of that name.  When `receiver`'s type HAS
+    /// the operator, this is the refusal to say instead of "unknown": the form to write.
+    /// `None` when `name` is no form or the type has no operator of it — the caller's own
+    /// message stands, since a name with no operator behind it is simply unknown.  Answers the
+    /// refusal and the operator, which the caller goes on typing the call as: one refusal,
+    /// never a cascade about the value it would have answered.
+    pub(super) fn operator_called_by_name(
+        &self,
+        name: &str,
+        receiver: &Type,
+    ) -> Option<(String, u32)> {
+        if !Data::is_operator_form_name(name) || name == "next" {
+            return None;
+        }
+        let d = self.data.find_op_method(u16::MAX, name, receiver);
+        if d == u32::MAX || !self.data.def(d).operator_form() {
+            return None;
+        }
+        Some((self.operator_by_name_message(name, Some(d)), d))
+    }
+
+    /// `@FR-I-Cursor` (@PLN236 C10) — the step a cursor of type `tp` takes: its `operator next`,
+    /// or, for a generic's type variable, the stub of its bound's `operator next`.  `next(x)`
+    /// and `x.next()` are THE step form — `next` has no symbol, `for` is the walk — so they
+    /// are not refused as calls by name (`@FR-Op-Name`).  `None`: `tp` is no cursor.
+    pub(super) fn cursor_step(&self, tp: &Type) -> Option<u32> {
+        let key = Data::op_key("next");
+        if let Type::Reference(tv, _) = tp.base()
+            && self.data.is_type_var_placeholder(*tv)
+        {
+            if !self.has_bound_for_method(&key, *tv, None) {
+                return None;
+            }
+            let stub = self.data.def_nr(&self.data.method_key(*tv, &key, 1));
+            return (stub != u32::MAX).then_some(stub);
+        }
+        let d = self.data.find_op_method(u16::MAX, "next", tp);
+        (d != u32::MAX && self.data.def(d).operator_form()).then_some(d)
+    }
+
+    /// The refusal of a call by name of the operator form `name`, naming the form to write;
+    /// `d` is the operator definition when known (a conversion names its target type).
+    pub(super) fn operator_by_name_message(&self, name: &str, d: Option<u32>) -> String {
+        let form = match name {
+            "plus" => "a + b".to_string(),
+            "minus" => "a - b".to_string(),
+            "times" => "a * b".to_string(),
+            "divided_by" => "a / b".to_string(),
+            "remainder" => "a % b".to_string(),
+            "negate" => "-a".to_string(),
+            "compare" => "a <=> b".to_string(),
+            "next" => "for x in it { … }".to_string(),
+            "to_text" => "x as text".to_string(),
+            _ => format!(
+                "x as {}",
+                d.map_or_else(
+                    || "…".to_string(),
+                    |d| self.data.def(d).returned().base().source_name(&self.data)
+                )
+            ),
+        };
+        format!("`{name}` is an `operator` definition and is not called by name — write `{form}`")
     }
 
     /// @FR-F-Surface (loft#2115) — a METHOD its library declares without `pub` is not on the

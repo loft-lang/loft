@@ -46,7 +46,7 @@ struct Rebound {
 fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> {
     let set_dbref = data.def_nr("OpSetDbRef");
     let mut rebound: HashSet<u16> = HashSet::default();
-    super::capture_builds::captures_rebound_in_a_loop(code, set_dbref, &mut rebound);
+    super::capture_builds::captures_rebound_in_a_loop(code, set_dbref, u32::MAX, &mut rebound);
     if rebound.is_empty() {
         return None;
     }

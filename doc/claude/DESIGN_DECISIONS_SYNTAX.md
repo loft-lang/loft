@@ -433,11 +433,14 @@ what to do with it is the default").
 `…/1720b-a-nullable-written-to-an-element-is-reported.loft` and `tests/heap_nstore.rs`.
 **Catalogue:** `formal/types.md` `(N-Default)`, § Defaults.
 
-## C168 — Where a function is declared changes nothing a program can observe; its internal numbers may differ
+## C168 — Where an item is declared changes nothing a program can observe; its internal numbers may differ
 
-**Decision.** A caller means the same whether the function it calls stands above or below it in
-the file: the values it computes and the order its release hooks run are those of its own
-locals.  The numbers the compiler gives definitions, variables and hidden stores are NOT part of
+**Decision.** A program means the same whatever order its items are declared in — a struct,
+an enum and its variants, an interface, a constant or a function used above its declaration
+gives every value, diagnostic and release order it gives with the item above its first use
+(`formal/calls.md` `(F-Order)`).  For a function that reads: a caller means the same whether
+the function it calls stands above or below it in the file, the values it computes and the
+order its release hooks run being those of its own locals.  The numbers the compiler gives definitions, variables and hidden stores are NOT part of
 that: a callee declared further down is typed on the second pass, so its caller's hidden buffer
 is numbered later and the frame declares its hidden stores in another order than its twin's.
 That difference is allowed and is not removed.  **Why.** Only the observable half is a promise to
@@ -445,12 +448,13 @@ the program; making the numbering independent of position was built and measured
 functions for no change in any value or release order, and a second front end that follows the
 numbering would have had to change with it (owner).
 
-**Revisit when.** A value, a diagnostic or a release order is found to depend on a callee's
+**Revisit when.** A value, a diagnostic or a release order is found to depend on an item's
 position — that is a defect of this decision's first half, not of its second.  Decided
 2026-11-18 (owner: "keep track of the observable side of reordering, raw definition ids do not
 have to be order independent") — [record](DESIGN_DECISIONS-history.md#c168--where-a-function-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ).
-**Holds at:** `@C168` — the frame-top declarations in `Parser::parse_code`
-(`src/parser/expressions.rs`); `formal/heap.md` `(H-Drop)`; guard
+**Holds at:** `@C168` — `formal/calls.md` `(F-Order)` and its cells
+`loft-suite/rules/calls/F-Order/` (every item kind, both orders); the frame-top declarations in
+`Parser::parse_code` (`src/parser/expressions.rs`); `formal/heap.md` `(H-Drop)`; guard
 `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and, for a compound assignment to a local bound from a later function,
 `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
@@ -505,3 +509,30 @@ time we can go further than today") —
 `an_interface_as_a_local_type_names_the_bound` in `tests/parse_errors.rs` and
 `loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft`.
 **Catalogue:** @F25 (generics), @F26 (interfaces & bounds).
+
+## C176 — An `operator` definition is reached only through its form
+
+**Decision.** An `operator` definition backs its form and is not called by name: `a.plus(b)`,
+`plus(a, b)` and `x.to_text()` are refused, naming the form to write (`a + b`, `x as text`).  The
+definition is registered under its form behind a `#` (`#plus`), a key no written call spells, so
+the name stays free: a plain `fn plus` on the same type and a free `fn plus` are ordinary
+functions beside it, the stdlib's operators on the built-in types included.  `compare` gets a
+form of its own, `a <=> b`, the `Ordering` itself; `next`'s form is the step call itself,
+`next(c)` / `c.next()`, beside `for` the walk — a cursor is a place (@PLN236 C10,
+`(I-Cursor)`).  This amends @PLN182 Q12,
+which kept the definitions callable.  **Why.** One spelling per operation keeps the language
+small (the owner: "I like the language to stay more or less clean"), and a definition that is
+also a method took its name from the program: a type with `operator plus` could not have a
+`fn plus` of another shape, and no program could have a free `plus` beside the stdlib's.
+Keeping the named definitions (Kotlin's model, which @PLN182 chose) and changing only their key
+keeps every form, bound and generic as it was; C# alone among the compared languages makes an
+operator uncallable, and C++20, Ruby and PHP spell the three-way comparison `<=>`.
+
+**Revisit when.** A program needs an operator's body as a function value, or a stream type has
+no plain method to step it by — and then as a question about that program, by giving the
+type the method, not by reopening the call.  Decided 2026-11-30 (owner, @PLN236 C9).
+**Guard:** `loft-suite/rules/operators/Op-Name/an-operator-is-not-called-by-name-refused.loft`,
+`…/an-operator-name-stays-free-for-a-program-s-own-function.loft`,
+`loft-suite/rules/operators/Op-Order/a-three-way-comparison-is-the-compare-call.loft`.
+**Catalogue:** @F124 (operators) · @F32 (`for` over a program's type) · `formal/operators.md`
+(Op-Name, Op-Order) · @C132.

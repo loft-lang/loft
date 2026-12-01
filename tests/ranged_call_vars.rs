@@ -39,7 +39,8 @@ fn emit_c(tag: &str, env: &[(&str, &str)]) -> String {
 
 /// The C writes the same guarded copy (`opt::ranged_call::guard_plan`): the walk's bounds
 /// tested once against `G` (`(uint64_t) x + G <= 2G`, a null failing it), and inside the copy
-/// the helper called as its `__rg` twin (`c::RG_BIT`), whose operators the seeds prove plain.
+/// the helper called as its `__rg` twin (`twins::Assumption::Interval`), whose operators the
+/// seeds prove plain.
 #[test]
 fn the_c_guards_the_walk_and_calls_the_ranged_twin() {
     let c = emit_c("c_on", &[]);

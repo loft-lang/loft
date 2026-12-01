@@ -64,7 +64,7 @@
 }</code></pre>
 <h2 id="sweeping-a-body">Sweeping a body</h2>
 <p><code>sweep_path(e, x0, y0, x1, y1)</code> walks a segment edge by edge and stops at the first marked one.  It answers <code>(t, q, r, dir)</code>: the fraction travelled, the cell it stopped in, and the direction of the wall — <code>dir &lt; 0</code> when nothing blocked.  There is no step size, so a fast body or a dropped frame cannot jump a wall.</p>
-<p>Centre to centre across the wall, the stop is exactly half way.  That stop lies ON the line between the two cells, and there <code>hex_at</code> names the FAR cell.  So a second <code>sweep_path</code> from the stop starts past the wall and walks straight through.  The sweep already told you the cell you are in: pass it back with <code>sweep_path_from</code>, and pressing on travels nothing.</p>
+<p>Centre to centre across the wall, the stop is exactly half way.  That stop lies ON the line between the two cells, and there the start point names the FAR cell.  So a second <code>sweep_path</code> from the stop starts past the wall and walks straight through.  The sweep already told you the cell you are in: pass it back with <code>sweep_path_from</code>, and pressing on travels nothing.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">sweeping_a_body</span>() {
   e = <span class="fn-call">edgeset_new</span>(-<span class="nm">4</span>, -<span class="nm">4</span>, <span class="nm">9</span>, <span class="nm">9</span>);
   <span class="fn-call">edge_block</span>(e, <span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">1</span>, <span class="nm">0</span>);

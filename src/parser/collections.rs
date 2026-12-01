@@ -926,7 +926,14 @@ impl Parser {
                 _ => {
                     // @F32 — custom iterators via fn next(self) -> T?
                     // I13: custom iterator protocol — check for fn next(&T) -> Item?
-                    let next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
+                    // The operator under its key (`@FR-Op-Name`), else a plain `next` the
+                    // refusal below names.
+                    let mut next_d_nr =
+                        self.data
+                            .find_fn(u16::MAX, &crate::data::Data::op_key("next"), is_type);
+                    if next_d_nr == u32::MAX {
+                        next_d_nr = self.data.find_fn(u16::MAX, "next", is_type);
+                    }
                     // `@FR-Op-Mark` (@PLN182) — `for` reaches only an `operator next`; a
                     // plain `fn next` is an ordinary method, and the loop is refused naming it.
                     if next_d_nr != u32::MAX && !self.data.def(next_d_nr).operator_form() {
@@ -943,11 +950,31 @@ impl Parser {
                         // A type's own `next()` yields values, not positions: there is no
                         // `v[i]` for `x#index`.
                         self.positionless_loops.insert((self.context, iter_var));
-                        // Store the iterable in a variable so .next() has a stable target.
-                        let iter_obj_var = self.create_unique("__iter_obj", is_type);
-                        self.vars.defined(iter_obj_var);
+                        // `@FR-I-Cursor` (@PLN236 C10) — a cursor is a place: a `for` over a
+                        // VARIABLE steps that variable, as a handler holding it and a later
+                        // `next(c)` see.  Bound to a fresh variable it was a COPY (a whole-value
+                        // bind copies, `(B-Copy)`), while a field or an element — a view — was
+                        // already stepped in place.  A value-`const` cursor cannot be stepped.
+                        // Any other source (a temporary, a call) is bound once, as before.
                         let obj_expr = code.clone();
-                        *code = v_set(iter_obj_var, obj_expr);
+                        let iter_obj_var = if let Value::Var(v) = *obj_expr.unspan() {
+                            if !self.first_pass && self.vars.is_value_const(v) {
+                                let n = self.vars.name(v).to_string();
+                                diagnostic!(
+                                    self.lexer,
+                                    Level::Error,
+                                    "a `for` steps the cursor it walks, and `{n}` is const: walk \
+                                     a copy — `d = {n}; for x in d {{ … }}`"
+                                );
+                            }
+                            *code = Value::Insert(Vec::new());
+                            v
+                        } else {
+                            let tmp = self.create_unique("__iter_obj", is_type);
+                            self.vars.defined(tmp);
+                            *code = v_set(tmp, obj_expr);
+                            tmp
+                        };
                         // The "next" expression is a method call: iter_obj.next().
                         //
                         // The declared `self` is not the whole call.  A `next` answering a
@@ -2420,6 +2447,8 @@ impl Parser {
         Value::Null
     }
 
+    /// `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, and
+    /// `x#first`, that count against 0.
     pub(crate) fn iter_op_count_or_first(
         &mut self,
         code: &mut Value,
@@ -2483,7 +2512,7 @@ impl Parser {
             } else {
                 self.vars.tp(var).clone()
             };
-            if let Type::Reference(d, _) = &var_type {
+            if let Type::Reference(d, _) = var_type.peel_link() {
                 self.fields_of = *d;
             } else if !self.first_pass {
                 diagnostic!(
@@ -2563,7 +2592,16 @@ use #count instead"
             }
         } else if self.lexer.has_token("break") {
             if !self.in_loop {
-                diagnostic!(self.lexer, Level::Error, "Cannot break outside a loop");
+                // `@FR-I-Cursor` — a function handed a loop's cursor may take items from it,
+                // and so end the loop's stream, but `break` is the loop's own: it cannot end
+                // its caller's loop.  Say so, and the two cures.
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot break outside a loop: `{name}#break` leaves a loop of this function, \
+                     and a function cannot end its caller's loop — answer a value the loop \
+                     tests (`if !step(c) {{ break; }}`), or take the rest of the cursor"
+                );
             }
             // loft#998 — `x#break` names the loop to leave by its VARIABLE, so a name that
             // is not one has no level to jump. `Value::Null` rather than a level: every
@@ -2808,10 +2846,14 @@ use #count instead"
                 *t = Type::Boolean;
             }
         } else {
+            // Name the attribute written, and take it, so nothing after it is read as a second
+            // mistake; list only the attributes this site answers (`#break` is the label's).
+            let attr = self.lexer.has_identifier().unwrap_or_default();
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '#{name}'; use #index, #count, #first, #last, or #break"
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #remove, or \
+                 #break"
             );
             *t = Type::Unknown(0);
         }
@@ -2821,7 +2863,7 @@ use #count instead"
     ///
     /// The inverse of [`crate::parser::radix_for`]; `10` is the decimal default, which no
     /// refusal reports, so it has no letter here.
-    fn radix_letter(radix: i32) -> &'static str {
+    pub(super) fn radix_letter(radix: i32) -> &'static str {
         match radix {
             -1 => "j",
             1 => "e",
@@ -2985,7 +3027,7 @@ use #count instead"
         // A CONCRETE struct keeps @PLN99 Arc B's widened behaviour untouched — its `to_text`
         // is its own and there is no bound to consult.
         if self.data.is_type_var_placeholder(d_nr)
-            && !self.has_bound_for_method("to_text", d_nr, None)
+            && !self.has_bound_for_method(&crate::data::Data::op_key("to_text"), d_nr, None)
         {
             return None;
         }
@@ -2996,8 +3038,15 @@ use #count instead"
         // loft#1153 — a HOLDER's stub and a concrete type's method have different spellings;
         // which to look up follows from which this is.  They used to collide, and a struct named
         // like a type variable then resolved to the stub and rendered EMPTY.
-        let stub_name = self.data.method_key(d_nr, "to_text", 1);
-        let stub_nr = self.data.def_nr(&stub_name);
+        let stub_name = self
+            .data
+            .method_key(d_nr, &crate::data::Data::op_key("to_text"), 1);
+        let mut stub_nr = self.data.def_nr(&stub_name);
+        if stub_nr == u32::MAX && !self.data.is_type_var_placeholder(d_nr) {
+            // A PLAIN `fn to_text` is not the operator's key (`@FR-Op-Name`); found by its
+            // name, it is the method `@FR-Op-Mark`'s refusal below names.
+            stub_nr = self.data.def_nr(&self.data.method_key(d_nr, "to_text", 1));
+        }
         if stub_nr == u32::MAX {
             return None;
         }
@@ -3231,7 +3280,7 @@ use #count instead"
         // whole spec; `Parser::resolve_pending_formats` lowers it inside the instance.
         if let &Type::Reference(tv, _) = tp.base()
             && self.data.is_type_var_placeholder(tv)
-            && self.has_bound_for_method("to_text", tv, None)
+            && self.has_bound_for_method(&crate::data::Data::op_key("to_text"), tv, None)
         {
             list.push(self.cl(
                 &(start.to_owned() + "Text"),
@@ -3646,7 +3695,12 @@ use #count instead"
         let Type::Reference(..) = in_type.base() else {
             return var_tp;
         };
-        let next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+        let mut next_d_nr =
+            self.data
+                .find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
+        if next_d_nr == u32::MAX {
+            next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+        }
         if next_d_nr == u32::MAX {
             return Type::Unknown(0);
         }
@@ -7565,7 +7619,52 @@ use #count instead"
         self.vars.defined(loop_var);
 
         let mut body = Value::Null;
+        // `@FR-I-Count` — the walk is unrolled, not a runtime loop, so a `f#count` / `f#first` in the body
+        // registers its counter on whatever loop encloses this one: kept for that loop, and
+        // the walk sets `f#count` itself, once per field block (below).
+        let enclosing_counter = self.vars.current_loop_counter();
         self.parse_block("fields", &mut body, &Type::Void);
+        self.vars.restore_current_loop_counter(enclosing_counter);
+
+        // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
+        // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete
+        // struct (`resolve_pending_fields`).
+        if self.data.is_type_var_placeholder(struct_def_nr)
+            || self.data.is_open_instance(struct_def_nr)
+        {
+            if self.first_pass {
+                *code = v_block(Vec::new(), Type::Void, "field_iter");
+            } else {
+                *code = v_block(
+                    vec![Value::Call(
+                        0,
+                        vec![
+                            Value::Int(Self::FIELDS_PENDING),
+                            Value::Int(struct_def_nr as i32),
+                            Value::Int(i32::from(loop_var)),
+                            source_expr.clone(),
+                            body,
+                        ],
+                    )],
+                    Type::Void,
+                    "field_iter",
+                );
+            }
+            return;
+        }
+
+        self.unroll_field_iteration_blocks(struct_def_nr, loop_var, source_expr, &body, code);
+    }
+
+    pub(super) fn unroll_field_iteration_blocks(
+        &mut self,
+        struct_def_nr: u32,
+        loop_var: u16,
+        source_expr: &Value,
+        body: &Value,
+        code: &mut Value,
+    ) {
+        let field_def_nr = self.data.def_nr("StructField");
 
         // @PLN85 45-field-iter — OWNED-text locals bound in the body (a text
         // match-payload binding `is FvText { v }`, or a `"{v}"` interpolation
@@ -7580,7 +7679,7 @@ use #count instead"
         // — an outer accumulator (`r += v`) is an `OpAppendText`, not a `Set`, so it
         // is left shared; a borrow/skip_free binding owns no allocation.
         let mut set_targets: Vec<u16> = Vec::new();
-        Self::collect_set_targets(&body, &mut set_targets);
+        Self::collect_set_targets(body, &mut set_targets);
         let owned_text_locals: Vec<u16> = set_targets
             .into_iter()
             .filter(|&v| {
@@ -7610,6 +7709,13 @@ use #count instead"
 
         let num_attrs = self.data.attributes(struct_def_nr);
         let mut blocks: Vec<Value> = Vec::new();
+        // `@FR-I-Count` — `f#count` / `f#first`: the walk numbers the fields it WALKS (a field
+        // with no scalar payload is skipped below and not counted), one set per block.
+        let count_var = {
+            let name = format!("{}#count", self.vars.name(loop_var));
+            self.vars.name_exists(&name).then(|| self.vars.var(&name))
+        };
+        let mut ordinal = 0;
 
         // work_checkpoint + clean_work_refs removed — see comment at the
         // end of this loop explaining why skip_free must NOT be set here.
@@ -7678,6 +7784,10 @@ use #count instead"
             blocks.push(fv_insert);
             blocks.push(sf_insert);
             blocks.push(v_set(loop_var, Value::Var(sf_work)));
+            if let Some(count) = count_var {
+                blocks.push(v_set(count, Value::Int(ordinal)));
+            }
+            ordinal += 1;
             // Fresh per-field copies of the owned-text bindings so each field-block
             // frees its own (see `owned_text_locals` above).
             let mut this_body = body.clone();

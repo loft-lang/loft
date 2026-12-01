@@ -381,6 +381,7 @@ stop.
 ## Cross-arc dependencies
 
 - **@PLN202** (the OCaml bar, for the compiler) — 1a's child: the bar rows a front end uses, measured, and the parser steps that close them.
+- **@PLN233** (settled return protocols, finished) — its last phase, the elaborator's settled returns, is 1a's open item ([1a-parser.md § Open](1a-parser.md#open)).
 - **@PLN200** (the interpreter and the code generators as defined parts) — strand 5's home (B5) and the seam 1a writes into (B3's `lower`); B6 is the minimal binary.
 - **@PLN179** (scripts in loft) — the findings register 1a files its language gaps on; its measured weights of the collection kinds are strand 3's input.
 - **@PLN11** (IR as stores) — `selfhost/src/ir.loft`, the type vocabulary of 1a and 1b.

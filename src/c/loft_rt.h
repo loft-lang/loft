@@ -7654,32 +7654,42 @@ static int64_t loft_vector_sum_int(loft_cx *cx, loft_ref v, int64_t acc) {
         int64_t stop = at + LOFT_SUM_BLOCK < n ? at + LOFT_SUM_BLOCK : n;
         uint64_t room = acc == LOFT_NULL ? 0 : (acc < 0 ? (uint64_t) 0 - (uint64_t) acc : (uint64_t) acc);
         if (acc == LOFT_NULL || room >= (uint64_t) INT64_MAX - (uint64_t) LOFT_SUM_BLOCK * (uint64_t) LOFT_SUM_BOUND) break;
-        /* Eight lane accumulators, so the vectorised body runs four independent add chains as
-         * LLVM's unrolled `sum_blocks_i64` does — one accumulator is one chain, which waits on
-         * itself every element pair.  Sums are modulo 2^64 and the bound test an OR: the lanes
-         * fold to the same answer. */
-        uint64_t hs[8] = { 0 }, ss[8] = { 0 };
-        int64_t i = at;
-        for (; i + 8 <= stop; i += 8) {
-            for (int j = 0; j < 8; j++) {
-                int64_t x;
-                memcpy(&x, base + (size_t) (i + j) * 8, 8);
-                hs[j] |= ((uint64_t) x + (uint64_t) LOFT_SUM_BOUND) >> 41;
-                ss[j] += (uint64_t) x;
-            }
-        }
+        /* The bound test ORs the biased elements and shifts once at the end: an OR of unsigned
+         * values is below 2^41 exactly when every value is, so `high` is non-zero exactly when
+         * an element lies outside [-2^40, 2^40) — a null (INT64_MIN) included.  Sums are modulo
+         * 2^64, so any split into lanes folds to the same answer.  The body is the form each
+         * compiler runs fastest (bench/portal/analysis/refusals.md § sum, timed): gcc two pairs
+         * of two-lane vector accumulators, four independent add chains with no shuffles (eight
+         * scalar lanes made it vectorise ACROSS them, shuffling and spilling); clang the plain
+         * loop unrolled four times, which it vectorises itself; any other compiler the plain
+         * loop. */
         uint64_t high = 0, sum = 0;
-        for (int j = 0; j < 8; j++) {
-            high |= hs[j];
-            sum += ss[j];
+        int64_t i = at;
+#if defined(__GNUC__) && !defined(__clang__)
+        typedef uint64_t loft_sum_v2 __attribute__((vector_size(16)));
+        const loft_sum_v2 bias = { (uint64_t) LOFT_SUM_BOUND, (uint64_t) LOFT_SUM_BOUND };
+        loft_sum_v2 h0 = { 0, 0 }, h1 = { 0, 0 }, s0 = { 0, 0 }, s1 = { 0, 0 };
+        for (; i + 4 <= stop; i += 4) {
+            loft_sum_v2 x0, x1;
+            memcpy(&x0, base + (size_t) i * 8, 16);
+            memcpy(&x1, base + (size_t) (i + 2) * 8, 16);
+            s0 += x0;
+            s1 += x1;
+            h0 |= x0 + bias;
+            h1 |= x1 + bias;
         }
+        high = h0[0] | h0[1] | h1[0] | h1[1];
+        sum = s0[0] + s0[1] + s1[0] + s1[1];
+#elif defined(__clang__)
+        _Pragma("GCC unroll 4")
+#endif
         for (; i < stop; i++) {
             int64_t x;
             memcpy(&x, base + (size_t) i * 8, 8);
-            high |= ((uint64_t) x + (uint64_t) LOFT_SUM_BOUND) >> 41;
+            high |= (uint64_t) x + (uint64_t) LOFT_SUM_BOUND;
             sum += (uint64_t) x;
         }
-        if (high != 0) break;
+        if ((high >> 41) != 0) break;
         acc = (int64_t) ((uint64_t) acc + sum);
         at = stop;
     }

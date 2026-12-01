@@ -34,11 +34,11 @@ it.
 | A2 fold | **PASS** | as written |
 | A3 variable not in first param | **PASS** | `zip<T, U>` building a `vector<(T, U)>`, both backends (guard `a-generic-over-a-vector-of-tuples-of-its-type-variables.loft`; loft#1868, fixed pending merge).  `empty_of<T>() -> vector<T>` stays refused: *"Generic function must have at least one parameter of type T"* <!-- doc-lint: ok --> |
 | A4 generic struct | **PASS** | as written |
-| A5 generic recursive enum | **PASS** | through `reference<Tree<T>>` — written `>>` or `> >` — with the nodes bound to typed locals (`n1: Tree<integer> = Node { left: &l, value: 1, right: &l }`), instantiated at `integer` and at `text` (suite `heap/H-RefHome`); the bar's BY-VALUE spelling (`left: Tree<T>`) is refused by design (*"Enum 'Tree<integer>' contains itself — use reference<Tree<integer>>"*), and a constructor nested behind `&` is A5b's refusal (loft-lang/plans#202) |
+| A5 generic recursive enum | **PASS** | as written, by value: `enum Tree<T> { Leaf, Node { left: Tree<T>, value: T, right: Tree<T> } }` compiles (@C159, `(T-Recursive)`) and answers at `integer` and at `text`; `reference<Tree<T>>` remains the form for sharing one node between two places (suite `heap/H-RefHome`), and a constructor nested behind `&` is A5b's refusal (loft-lang/plans#202) |
 | A5b recursive enum, monomorphic | **PASS** | `Add { l: reference<Expr>, r: reference<Expr> }`, each node bound to a local and linked with `&`; nesting the constructors inline is refused (*"Cannot assign ref(Lit) to field Add.l"*) |
-| A6 user `Result` | **PASS** | two spellings fixed: field-init shorthand does not exist (`Err { error: error }`), and a text parse is discharged at the cast (`s as integer ?? 0`) |
+| A6 user `Result` | **PASS** | field-init shorthand works (`Err { error }`), and a text parse is discharged at the cast (`s as integer ?? 0`) |
 | A7 user-declared interface | **PASS** | the spelling is `fn area(self: Self) -> float` (INTERFACES.md) |
-| A8 associated type | PARTIAL | the companion works inside a generic (`type Rows: Cursor`, `Self.Rows`, @PLN125); naming it in the generic's OWN signature (`-> vector<S.Item>`) does not parse, as INTERFACES.md documents |
+| A8 associated type | **PASS** | `type Rows: Cursor`, `Self.Rows` inside the interface, and `S.Rows` / `S.Item` across a generic's parameters, return (`-> vector<S.Item>`) and body (`@FR-G-Companion`) |
 | B1 closures in a vector | FAIL | named refusal: *"a capturing closure cannot be stored in a collection …"* |
 | B2 handler table | FAIL | B1, and `hash<(…)>` has no tuple element type |
 | B3 two closures, one written scalar | FAIL | named refusal: *"mutated through a closure and captured by 2 closures"* — design-negotiable |
@@ -48,29 +48,29 @@ it.
 | C1 nested constructor pattern | **PASS** | non-recursive nesting, and the recursive shape through a `reference<Expr>` field, both backends (guard `a-field-sub-pattern-asks-the-record-a-reference-field-points-at.loft`; loft#1870, fixed pending merge) <!-- doc-lint: ok --> |
 | C2 literal in field position | **PASS** | `Circle { r: 0.0 } => "point"` |
 | C3 field rename + as-binding | **PASS** | the as-binding is spelled `whole: Rect { w: width, h }` (`@FR-P-Cap` at the arm root, @PLN186): a view of the subject beside its renamed field.  `@` is not loft's spelling |
-| C4 tuple of variants | **PASS** | as written once the arm BODY spells `Playing { hp: hp }` (no field-init shorthand) |
+| C4 tuple of variants | **PASS** | as written (`Playing { hp }` field-init shorthand works) |
 | C5 or-pattern with bindings | **PASS** | as written: `Circle { r } \| Sphere { r } => r` (`@FR-P-Multi`; `\|` and `,` are one separator, LOFT_CONTROL.md § Match expressions).  An or-pattern stands at every position: a tuple subject, a tuple element, a field, a plain-struct subject (@PLN186) |
-| C6 exhaustiveness through nesting | PARTIAL | the hole is refused, named by its outer variant (*"missing: X"*), not as `X { i: B }` |
+| C6 exhaustiveness through nesting | PARTIAL | sound but conservative: the hole is refused, named by its outer variant (*"missing: X"*), not as `X { i: B }`, and coverage spread over nested arms is not counted — arms that together cover `X` are refused the same way unless one `X { … }` arm is total |
 | C7 scalar-match hole diagnosed | **PASS** | the `match-scalar-hole` advice at the match (*"this `match` over character names 2 values and no `_` arm — a value none of them names selects no arm, and the statement does nothing"*; `LOFT_NO_SCALAR_HOLE` silences it), and the `text?` warning where the null reaches a non-null sink.  The uncovered VALUE is not named — a scalar domain is not finite, so the hole is named by what the arms cover (loft-lang/plans#202 P3) |
 | C8 head/tail pattern | **PASS** | as written: `[]` with `[x, ..rest]` covers every length, `(M-Total)`'s vector clause (loft-lang/plans#202 P4; suite `matching/M-Total`).  The probe's `fn sum` still collides with the reserved stdlib name — spell it `total` |
 | D1 generic return smuggles null | FAIL — a DECIDED edge | `formal/types.md` (N-Index) trusts a constant index by contract (@C80) |
-| D2 empty-stub default | FAIL | silent `0.0`, both backends |
+| D2 empty-stub default | **PASS (warns)** | emits `warning[empty-body-return]` (denied under `LOFT_DENY_WARNINGS=1`), steering stubs to `{ 0.0 }` while keeping `@C80` default semantics |
 | E1, E2 structural sharing | not measured | `memory_used()` does not exist; a recursive enum links nodes bound to locals (A5b), so the probes need a new design before they measure sharing |
 | F1 missing combination named | changed | a definition over a plain-enum VALUE is refused at the declaration (*"'Rock' is a value of the plain enum 'Hand', not a type … take a 'Hand' and 'match' on its value"*) |
 | F2 enum-level fallback | **PASS** | `match (a, b) { (Rock, Scissors) => true, …, _ => false }` over the plain enum |
-| H1 functional record update | **PASS** | `Unit { hp: 0, ..u }` as written: a copy of `u` with `hp` written, `u` kept, lowered to `d = u; d.hp = 0;` (loft-lang/plans#202 P2; suite `binding/B-Copy`).  A VARIANT is not updated this way — its tag would need checking against the base's (P2b) |
+| H1 functional record update | **PASS** | `Unit { hp: 0, ..u }` as written: a copy of `u` with `hp` written, `u` kept, lowered to `d = u; d.hp = 0;` (loft-lang/plans#202 P2; suite `binding/B-Copy`).  A variant updates the same way when the base's static type IS that variant (`c: Circle`, or `..(s as Circle)` inside `if s is Circle`); an enum-typed base is refused |
 | H2 immutable binding | **PASS** | `total: const integer = 5; total = 6;` → *"Cannot modify const variable 'total'"*.  The default is the opposite of OCaml's: a binding is mutable unless declared `const` |
 | H3 abstract type | **PASS** | `p.x` on a `geo::Pt` from outside `geo` → *"field `x` of `Pt` is not `pub` in `geo`"*, naming the cure (`pub x`); a field is private to its file (@C140).  A non-`pub` `type` alias named by a `pub` fn is OCaml's `type t` (`tests/pub_visibility.rs`). |
 | H4 phantom type parameter | **PASS** | `Door<Closed>` into a `Door<Open>` parameter → *"expected Door<Open>, got Door<Closed>"* |
 | H5 structural equality | **PASS** | `==` on structs and on enum variants with fields compares by value |
 | H6 recursion as the loop | pass | a self-call in tail position of a scalar function is a jump to its entry (`(R-TailSelf)`): `count(100000, 0)` answers 100000 on both backends; a frame that owns a store jumps too (a text or store-held local, a parameter passed through, a result held in a store); a shape the frame cannot reuse stays a call and `warning[tail-call-not-jumped]` names it (@C155) |
 | H7 match guard | **PASS** | `Circle { r } if r > 10 => …` |
-| H8 option chaining | **PASS** | `h = half(n)?;` returns null from the function when `half` does — OCaml's `let*` over `option` |
+| H8 option chaining | **PASS** | `h = half(n) ?? return null;` returns null from the function when `half` does — OCaml's `let*` over `option`.  (`half(n)?` is the type's DEFAULT, `0`, not an early return) |
 | H9 mutually recursive types | **PASS** | `Dir` holds `vector<Entry>`, `Entry` holds `Dir?`, either declared first.  The first spelling named the type `File` and hit [loft#1882](https://github.com/loft-lang/loft/issues/1882) <!-- doc-lint: ok --> |
 | H10 partial application | FAIL | `fire = damage(10, 3, _)` → *"`_` discards the value assigned to it"*; a closure says it today (`fn(a: integer) -> integer { damage(10, 3, a) }`), and an untyped `\|a\|` there is refused (*"Cannot infer type for lambda parameter 'a'"*) because nothing gives `a` its type.  Storing such closures in a collection is B1 |
 | G1–G13 regression floor | covered | every cited page is a test: `tests/docs/*.loft` generate the reference pages and run in `make ci` |
 
-**Score (capability, both backends):** A 6/8 + 1 partial (and A5b's monomorphic form passes) · B 2/6 ·
+**Score (capability, both backends):** A 7/8 (and A5b's monomorphic form passes) · B 2/6 ·
 C 6/8 + 2 partial · D 0/2 · E not measured · F 1/2 · H 7/10 + 1 partial.
 
 ### Open defects
@@ -86,8 +86,7 @@ C 6/8 + 2 partial · D 0/2 · E not measured · F 1/2 · H 7/10 + 1 partial.
 A probe that does not parse is a FAIL only when no current spelling expresses the capability.
 Rewrite it first:
 
-- **No field-init shorthand** in an expression: `Playing { hp: hp }`, not `Playing { hp }`.
-  It exists in a PATTERN.
+- **Field-init shorthand works in named record and variant literals** (`Playing { hp }`, `Pt { x, ..base }`), as well as in patterns (`@FR-E-Record`); anonymous `{ a, b }` without a type name stays refused.
 - **One arm for several variants with bindings is `|` or `,`** — the same separator.
 - **An as-binding is `whole: Pattern`**, not `whole @ Pattern`.
 - **A typed lambda is `fn(n: integer) -> integer { … }`**; `|n: integer|` is refused.
@@ -897,8 +896,8 @@ OCaml expresses: `let* h = half n in half h` over `option`.
 ```loft
 // @BAR: pass
 fn half(n: integer) -> integer? { if n % 2 == 0 { n / 2 } else { null } }
-fn quarter(n: integer) -> integer? { h = half(n)?; half(h) }
-fn main() { assert(quarter(12) == 3, "12"); assert(!quarter(6), "6 is not a quarter"); }
+fn quarter(n: integer) -> integer? { h = half(n) ?? return null; half(h) }
+fn main() { assert(quarter(12) == 3, "12"); assert(!quarter(6), "6 is not a quarter"); assert(!quarter(5), "5: half(5) is null"); }
 ```
 
 ### H9_mutually_recursive_types

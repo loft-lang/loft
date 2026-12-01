@@ -39,6 +39,12 @@ fn census(switch: Option<&str>) -> Option<(bool, String)> {
         .env_remove("LOFT_DISCHARGE_BLOCK_JOIN");
     if let Some(s) = switch {
         cmd.env(s, "1");
+        // The falsifier breaks the hand-over arm (`R1/b2=pre`); the conservative copy of a
+        // return read through an unsettled call (`LOFT_NO_UNSETTLED_COPY`, @PLN233) currently
+        // takes this cell's reassignments before they reach it, although their callees are
+        // declared first.  Switched off here so the switch still meets the arm it breaks; the
+        // copy reaching settled calls is open with @PLN233.
+        cmd.env("LOFT_NO_UNSETTLED_COPY", "1");
     }
     // No python3 on this host: the nightly job is the census then.
     let out = cmd.output().ok()?;

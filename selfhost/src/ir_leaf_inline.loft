@@ -688,16 +688,17 @@ fn copy_facts(x: Facts) -> Facts {
   Facts { has: [for h in x.has { h }], lo: [for l in x.lo { l }], hi: [for h in x.hi { h }] }
 }
 
-fn put(x: Facts, v: integer, r: opt_range::Range?) {
-  if v < 0 || v >= len(x.has) {
-    return;
-  }
-  if r == null {
+fn clear_fact(x: Facts, v: integer) {
+  if v >= 0 && v < len(x.has) {
     x.has[v] = false;
-  } else {
+  }
+}
+
+fn set_fact(x: Facts, v: integer, lo: integer, hi: integer) {
+  if v >= 0 && v < len(x.has) {
     x.has[v] = true;
-    x.lo[v] = r!.lo;
-    x.hi[v] = r!.hi;
+    x.lo[v] = lo;
+    x.hi[v] = hi;
   }
 }
 
@@ -710,14 +711,14 @@ struct Reduce {
   count: integer
 }
 
-fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> opt_range::Range? {
+fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> (boolean, integer, integer) {
   rv = opt_range::empty_ranges(len(x.has));
   for h in x.has {
     if h {
-      opt_range::set_var(rv, h#index, opt_range::Range { lo: x.lo[h#index]!, hi: x.hi[h#index]! });
+      opt_range::set_var_bounds(rv, h#index, x.lo[h#index]!, x.hi[h#index]!);
     }
   }
-  opt_range::range(b, r.p, r.calls, r.nn, rv, v, 0)
+  opt_range::range_tuple(b, r.p, r.calls, r.nn, rv, v, 0)
 }
 
 struct Counts { masks: integer, singles: integer, scales: integer }
@@ -727,7 +728,12 @@ fn masks(b: ir::Bundle, r: Reduce, v: ir::Node, x: Facts, k: Counts) -> ir::Node
   match v {
     NdSet { var, inner } => {
       e = masks(b, r, inner, x, k);
-      put(x, var, range_of(b, r, x, e));
+      rg = range_of(b, r, x, e);
+      if !rg.0 {
+        clear_fact(x, var);
+      } else {
+        set_fact(x, var, rg.1, rg.2);
+      }
       return ir::NdSet { var: var, inner: e };
     },
     NdBlock { block } => {
@@ -762,7 +768,7 @@ fn masks(b: ir::Bundle, r: Reduce, v: ir::Node, x: Facts, k: Counts) -> ir::Node
         of = ir_pass_tree::args_of(u);
         if u is NdCall && len(of) == 1 && ir_pass_tree::def_name(b, ir_pass_tree::call_def(u)) == "OpCreateStack" {
           match of[0]! {
-            NdVar { n } => put(x, n, null),
+            NdVar { n } => clear_fact(x, n),
             _ => {}
           }
         }
@@ -796,7 +802,7 @@ fn redundant_mask(b: ir::Bundle, r: Reduce, x: Facts, args: vector<ir::Node>) ->
       continue;
     }
     rg = range_of(b, r, x, args[o]!);
-    if rg != null && rg!.lo >= 0 && rg!.hi <= mask! {
+    if rg.0 && rg.1 >= 0 && rg.2 <= mask! {
       return o;
     }
   }
@@ -832,7 +838,11 @@ fn coalesce(b: ir::Bundle, r: Reduce, node: ir::Node, x: Facts) -> ir::Node {
     return ir::NdNull;
   }
   divisor = match scope_fn::unspan(dargs[1]!) { NdFloat { f } => f, _ => return ir::NdNull };
-  if !finite(divisor) || divisor == 0.0 || range_of(b, r, x, cargs[0]!) == null {
+  if !finite(divisor) || divisor == 0.0 {
+    return ir::NdNull;
+  }
+  crg = range_of(b, r, x, cargs[0]!);
+  if !crg.0 {
     return ir::NdNull;
   }
   targs = ir_pass_tree::args_of(test);
@@ -1146,7 +1156,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     count = len(f.variables);
     base = Facts { has: [for _ in 0..count { false }], lo: [for _ in 0..count { 0 }], hi: [for _ in 0..count { 0 }] };
     for v in 0..count {
-      put(base, v, opt_range::var_range(rv, v));
+      vrg = opt_range::var_bounds(rv, v);
+      if vrg.0 {
+        set_fact(base, v, vrg.1, vrg.2);
+      }
     }
     k = Counts { masks: 0, singles: 0, scales: 0 };
     nc = reduce_in(b, nc, r, base, fresh, k);

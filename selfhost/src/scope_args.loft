@@ -1140,21 +1140,27 @@ fn sets_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: args.rs fn amp_writeback_owned_copy, its decision: a computed-lvalue `&` argument whose
-// callee whole-reassigns the parameter takes an owned copy and a copy-back.
-fn amp_writeback_applies(b: ir::Bundle, items: vector<ir::Node>, arg_idx: integer, outer_call: integer, f: ir::Function) -> boolean {
+// port: args.rs fn amp_writeback_owned_copy — a computed-lvalue `&` argument whose callee
+// whole-reassigns the parameter takes an owned copy and a copy-back.
+fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, arg_idx: integer, outer_call: integer, f: ir::Function, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   if outer_call < 0 || len(items) != 2 {
     return false;
   }
   wv = -1;
+  orig = ir::NdNull;
   orig_ok = false;
   match items[0]! {
     NdSet { var, inner } => {
       wv = var;
-      orig_ok = match scope_fn::unspan(inner) {
+      orig = scope_fn::unspan(inner);
+      orig_ok = match orig {
         NdCall { def_nr } => {
           nm = def_name(b, def_nr);
-          nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetField"
+          nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetField" || b.data.definitions[def_nr]!.returned_ref
+        },
+        NdCallRef { var: fn_var } => match scope_fn::base(scope_fn::tp(f, fn_var)) {
+          TyFunction { consts } => (consts & (1 << 32)) != 0,
+          _ => false
         },
         _ => false
       };
@@ -1176,11 +1182,35 @@ fn amp_writeback_applies(b: ir::Bundle, items: vector<ir::Node>, arg_idx: intege
     return false;
   }
   shape = match scope_fn::tp(f, wv) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(scope_fn::tp(f, wv)) };
+  struct_d = -1;
+  is_enum = false;
   match shape {
-    TyReference => true,
-    TyEnum { is_ref } => is_ref,
-    _ => false
+    TyReference { n } => { struct_d = n; },
+    TyEnum { n, is_ref } => if is_ref { struct_d = n; is_enum = true; },
+    _ => {}
   }
+  if struct_d < 0 {
+    return false;
+  }
+  type_val = ir::NdInt { n: b.data.definitions[struct_d]!.known_type };
+  inner_tp = if is_enum { ir::TyEnum { n: struct_d, is_ref: true, dep: [] } } else { ir::TyReference { n: struct_d, dep: [] } };
+  tmp = scope_scan::new_lift_var(s, f, inner_tp);
+  preamble += [
+    ir::NdCall { def_nr: s.ops.database, args: [ir::NdVar { n: tmp }, type_val] },
+    ir::NdCall { def_nr: s.ops.copy_record, args: [orig, ir::NdVar { n: tmp }, type_val] }
+  ];
+  ls += [ir::NdCall { def_nr: s.ops.create_stack, args: [ir::NdVar { n: tmp }] }];
+  copy_back = ir::NdCall { def_nr: s.ops.copy_record, args: [ir::NdVar { n: tmp }, orig, type_val] };
+  if is_enum {
+    postamble += [ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: tmp }] },
+      t: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpSetInt4"), args: [orig, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }] },
+      f: copy_back
+    }];
+  } else {
+    postamble += [copy_back];
+  }
+  true
 }
 
 // port: args.rs fn lift_owned_coalesce_arm — `if c { v } else { call }` (either order) whose
@@ -1219,22 +1249,43 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
   ir::NdIf { cond: cond, t: then, f: lifted }
 }
 
-// A tuple-literal argument `lift_tuple_call_members` would change: a member an inline lift types,
-// one built inline at a borrowing call, or a nested tuple holding such a member.
-fn tuple_lifts(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, outer_call: integer, borrows: boolean, f: ir::Function) -> boolean {
+// port: args.rs fn lift_tuple_call_members — lift inline struct/collection returns and inline-built
+// borrow sources inside a tuple literal argument; null when no member changed.
+fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, f: ir::Function, outer_call: integer, borrows: boolean) -> vector<ir::Node>? {
+  lifted = false;
+  out: vector<ir::Node> = [];
+  no_tuple_name = env_variable("LOFT_NO_TUPLE_ARG_NAME") != null;
   for m in members {
-    if scope_inline_returns::inline_struct_return(s, b, m, outer_call, f) != null {
-      return true;
+    tp = scope_inline_returns::inline_struct_return(s, b, m, outer_call, f);
+    if tp != null {
+      tmp = scope_scan::new_lift_var(s, f, tp!);
+      mark_lift_handoff(s, tmp, arg_idx, transfer_copy, moved_arg);
+      preamble += [scope_scan::lift_set(s, b, tmp, m, f)];
+      out += [ir::NdVar { n: tmp }];
+      lifted = true;
+      continue;
     }
-    if borrows && scope_fn::unspan(m) is NdBlock {
-      return true;
+    built = if no_tuple_name { null } else { inline_built_borrow_source(s, m, borrows) };
+    if built != null {
+      hoist_built_block(s, m, built!.absorb, preamble);
+      out += [ir::NdVar { n: built!.w }];
+      lifted = true;
+      continue;
     }
     match scope_fn::unspan(m) {
-      NdTuple { items } => if tuple_lifts(s, b, items, outer_call, borrows, f) { return true; },
+      NdTuple { items } => {
+        sub = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        if sub != null {
+          out += [ir::NdTuple { items: sub! }];
+          lifted = true;
+          continue;
+        }
+      },
       _ => {}
     }
+    out += [m];
   }
-  false
+  if lifted { out } else { null }
 }
 
 // `Value::any_node` asking for a call or a fn-ref call.
@@ -1466,7 +1517,7 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
 
 // The A5.6 / P135 / P179 / @C118 hoist of an argument's preamble, and the lift of the value
 // left behind.
-fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>) -> boolean {
+fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   k = len(items);
   is_a56 = is_null_init_preamble(items, f);
   is_p135 = k >= 2;
@@ -1487,8 +1538,8 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
     return false;
   }
   final_val = items[k - 1]!;
-  if is_p179 && amp_writeback_applies(b, items, arg_idx, outer_call, f) {
-    scope_scan::refuse(s, "args::amp_writeback_owned_copy: a computed `&` place the callee rebinds");
+  if is_p179 && amp_writeback_owned_copy(s, b, items, arg_idx, outer_call, f, preamble, ls, postamble) {
+    return true;
   }
   for op in items[0..k - 1] {
     preamble += [op];
@@ -1529,6 +1580,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     _ => false
   };
   hoisted_from: vector<integer> = [];
+  amp_foreign: vector<integer> = [];
   consumed_from = len(s.consumed_lifts);
   is_place = s.place_operand;
   s.place_operand = false;
@@ -1568,10 +1620,18 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     match scanned {
       NdCall { def_nr: cs, args: cargs } => {
         // loft#1287 / loft#2145 — a `&` argument of a rebound parameter or a view local.
-        if cs == s.ops.create_stack && outer_call >= 0 {
+        if cs == s.ops.create_stack && outer_call >= 0 && callee != null && arg_idx < len(callee!.attributes)
+          && amp_rebindable_heap(callee!.attributes[arg_idx]!.typedef[0] ?? ir::TyVoid) {
           match scope_fn::unspan(cargs[0] ?? ir::NdNull) {
-            NdVar { n: v } => if scope_fn::rebind_orig(f, v) >= 0 {
-              scope_scan::refuse(s, "args::scan_args: a `&` argument of a rebound parameter (protect_store_frees)");
+            NdVar { n: v } => {
+              orig = scope_fn::rebind_orig(f, v);
+              if orig >= 0 {
+                amp_foreign += [orig];
+              }
+              vw = scope_scan::get(s.view_rebind, v);
+              if vw >= 0 {
+                amp_foreign += [vw];
+              }
             },
             _ => {}
           }
@@ -1581,7 +1641,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     }
     match scanned {
       NdInsert { items } => {
-        if hoist_insert(s, b, items, f, outer_call, arg_idx, transfer_copy, moved_arg, preamble, ls) {
+        if hoist_insert(s, b, items, f, outer_call, arg_idx, transfer_copy, moved_arg, preamble, ls, postamble) {
           continue;
         }
         k = len(items);
@@ -1629,8 +1689,12 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       continue;
     }
     match scope_fn::unspan(scanned) {
-      NdTuple { items } => if tuple_lifts(s, b, items, outer_call, borrows, f) {
-        scope_scan::refuse(s, "args::lift_tuple_call_members: a tuple literal's member lifted");
+      NdTuple { items } => {
+        tl = lift_tuple_call_members(s, b, items, arg_idx, transfer_copy, moved_arg, preamble, f, outer_call, borrows);
+        if tl != null {
+          ls += [ir::NdTuple { items: tl! }];
+          continue;
+        }
       },
       _ => {
         // loft#1029 — an argument built inline that the callee's return may borrow: its
@@ -1688,6 +1752,14 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     rest: vector<integer> = [for x in s.consumed_lifts[0..consumed_from] { x }];
     s.consumed_lifts.clear();
     s.consumed_lifts += rest;
+  }
+  if len(amp_foreign) > 0 {
+    protect_nr = scope_fn::def_nr(b, "n_protect_store_frees");
+    unprotect_nr = scope_fn::def_nr(b, "n_unprotect_store_frees");
+    for orig in amp_foreign {
+      scope_scan::insert_node(preamble, orig#index, ir::NdCall { def_nr: protect_nr, args: [ir::NdVar { n: orig }] });
+      postamble += [ir::NdCall { def_nr: unprotect_nr, args: [ir::NdVar { n: orig }] }];
+    }
   }
 }
 
@@ -1838,7 +1910,7 @@ fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integ
           NdVar { n: v } => {
             at = d!.attributes[arg#index];
             if at != null && !scope_fn::has(kept, v) && amp_rebindable_heap(at!.typedef[0] ?? ir::TyVoid)
-              && !scope_fn::is_argument(f, v) && scope_fn::rebind_orig(f, v) < 0
+              && !scope_fn::is_argument(f, v) && scope_fn::rebind_orig(f, v) < 0 && scope_scan::get(s.view_rebind, v) < 0
               && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) {
               viewed = false;
               for other in ls {
@@ -1881,10 +1953,7 @@ fn keep_viewed_displaced(s: scope_scan::Scopes, b: ir::Bundle, outer_call: integ
 
 // `is_amp_rebindable_heap`: a `&` over a heap value.
 fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
-  match scope_fn::base(t) {
-    TyRefVar { inner } => scope_fn::is_dbref(scope_fn::base(inner)),
-    _ => false
-  }
+  scope_buffers::is_amp_rebindable_heap(t)
 }
 
 fn root_var(b: ir::Bundle, v: ir::Node) -> integer {

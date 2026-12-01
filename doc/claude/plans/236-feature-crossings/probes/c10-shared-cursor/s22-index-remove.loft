@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// #remove during the walk (the supported write)
+// EXPECT: a c | a c
+struct P { k: text, v: integer }
+struct Db { idx: index<P[k]> }
+fn main() { db = Db { idx: [P { k: "a", v: 1 }, P { k: "b", v: 2 }, P { k: "c", v: 3 }] }; s = ""; for p in db.idx { if p.k == "b" { p#remove; } else { s += " {p.k}"; } } s += " |"; for p in db.idx { s += " {p.k}"; } println(s.trim()); }

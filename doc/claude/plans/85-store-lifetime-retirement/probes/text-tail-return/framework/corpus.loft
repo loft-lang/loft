@@ -27,6 +27,11 @@ struct A { v: (text, text) }
 struct D { ts: vector<text> }
 struct G { fmt: fn(integer) -> text }
 
+// A bound's plain method that answers text: the generic cases below call it, as they once
+// called `to_text` by name, which an operator definition no longer is (`@FR-Op-Name`).
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: integer) -> text { "{self}" }
+
 // ── Fixed by 2d / 3a / 3b / 3c (Owned → promote) ──────────────────────────
 
 // VERDICT: Owned:NativeCall
@@ -92,9 +97,9 @@ fn f_identity(s: text) -> text { s }
 fn f_literal_only() -> text { "just a literal" }
 
 // generic to_text() operand leak (plan17) — the RETURN is a clean built-local
-// concat; the leak is the generic monomorph's to_text() buffer, NOT the return.
+// concat; the leak is the generic monomorph's shown() buffer, NOT the return.
 // VERDICT: Owned:BuiltLocal
-fn f_generic_concat<T: Printable>(x: T) -> text { x.to_text() + "!" }
+fn f_generic_concat<T: Shown>(x: T) -> text { x.shown() + "!" }
 
 // local_dropped — return is a literal; the leak is the dropped local `j` /
 // struct_to_json internal, NOT the return delivery.
@@ -115,11 +120,11 @@ fn tri_text(self: Tri) -> text { return "item-{self.id}"; }
 // classifier as a `Value::Tuple`, so there is no `TupleElement` verdict (the leak
 // is gone; see probes/generic-tuple-return/).  No VERDICT annotation: a `__tuple`
 // return is not a text return.
-fn f_tuple_ctor<T: Printable>(x: T) -> (text, text, text) { return (x.to_text(), "middle", x.to_text()); }
+fn f_tuple_ctor<T: Shown>(x: T) -> (text, text, text) { return (x.shown(), "middle", x.shown()); }
 
 // A generic 2-tuple whose first element delivers owned text (p330_pair) — same
 // `__tuple` delivery as f_tuple_ctor above (@PLN85), no text-return verdict.
-fn f_tuple_pair<T: Printable>(x: T) -> (text, text) { return (x.to_text(), "sentinel"); }
+fn f_tuple_pair<T: Shown>(x: T) -> (text, text) { return (x.shown(), "sentinel"); }
 
 // A generic tuple of ONLY literals — no owned element to promote — but its
 // (text, text) return still has lifetime-bearing element TYPES, so @PLN85 routes it

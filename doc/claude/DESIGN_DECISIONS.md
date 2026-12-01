@@ -69,6 +69,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
 - [C134](DESIGN_DECISIONS_SYNTAX.md#c134---is-always-structural-no-type-defines-its-own) — `==` is always structural; no type defines its own
+- [C176](DESIGN_DECISIONS_SYNTAX.md#c176--an-operator-definition-is-reached-only-through-its-form) — an `operator` definition is reached only through its form; `a <=> b` is `compare`'s
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
@@ -92,7 +93,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C161](DESIGN_DECISIONS_SYNTAX.md#c161--a-capture-of-a-pattern-group-binds-the-sub-slice-the-group-matched) — a capture of a pattern group binds the sub-slice the group matched
 - [C162](DESIGN_DECISIONS_SYNTAX.md#c162--a-guard-on-a-multi-pattern-arm-is-asked-of-each-listed-pattern-that-matches) — a guard on a multi-pattern arm is asked of each listed pattern that matches
 - [C163](DESIGN_DECISIONS_SYNTAX.md#c163--a-null-written-into-a-dense-slot-is-the-slot-types-default) — a null written into a dense slot is the slot type's default
-- [C168](DESIGN_DECISIONS_SYNTAX.md#c168--where-a-function-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ) — where a function is declared changes nothing a program can observe; its internal numbers may differ
+- [C168](DESIGN_DECISIONS_SYNTAX.md#c168--where-an-item-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ) — where an item is declared changes nothing a program can observe; its internal numbers may differ
 - [C174](DESIGN_DECISIONS_SYNTAX.md#c174--no-syntax-or-ast-macros-compile-time-metaprogramming-uses-types-reflection-and-generics) — no syntax or AST macros; compile-time metaprogramming uses types, reflection and generics
 - [C175](DESIGN_DECISIONS_SYNTAX.md#c175--interfaces-have-no-runtime-vtable-representation-compile-time-generics-may-grow-onto-existing-structures) — interfaces have no runtime vtable representation; compile-time generics may grow onto existing structures
 

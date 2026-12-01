@@ -627,6 +627,71 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
   ir::NdIf { cond: present, t: ir::NdNull, f: release }
 }
 
+// port: capture_builds.rs fn free_unless_leaver_holds — `owners` is flattened `[local, off, …]`.
+pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vector<integer>, rets: vector<integer>, hook: ir::Node?) -> ir::Node {
+  out: vector<ir::Node> = [];
+  k = 0;
+  while k < len(owners) {
+    r = owners[k]!;
+    off = owners[k + 1]!;
+    k += 2;
+    present_r = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: r }] },
+      t: ir::NdBoolean { b: false },
+      f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] }
+    };
+    detach: ir::Node = ir::NdCall {
+      def_nr: s.ops.set_dbref,
+      args: [ir::NdVar { n: r }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }]
+    };
+    ri = len(rets) - 1;
+    while ri >= 0 {
+      h = rets[ri]!;
+      ri -= 1;
+      detach = ir::NdIf {
+        cond: ir::NdCall {
+          def_nr: s.ops.distinct_store,
+          args: [ir::NdVar { n: r }, ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: h }] }]
+        },
+        t: detach,
+        f: ir::NdNull
+      };
+    }
+    out += [ir::NdIf { cond: present_r, t: detach, f: ir::NdNull }];
+  }
+  kept: ir::Node = ir::NdBoolean { b: false };
+  first = true;
+  j = len(owners) - 2;
+  while j >= 0 {
+    r = owners[j]!;
+    off = owners[j + 1]!;
+    j -= 2;
+    present_r = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: r }] },
+      t: ir::NdBoolean { b: false },
+      f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] }
+    };
+    fld = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, ir::NdInt { n: off }] };
+    one = ir::NdIf {
+      cond: present_r,
+      t: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [fld] },
+      f: ir::NdBoolean { b: false }
+    };
+    if first {
+      kept = one;
+      first = false;
+    } else {
+      kept = ir::NdIf { cond: one, t: ir::NdBoolean { b: true }, f: kept };
+    }
+  }
+  release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
+  if hook != null {
+    release = ir::NdInsert { items: [hook!, release] };
+  }
+  out += [ir::NdIf { cond: kept, t: ir::NdNull, f: release }];
+  ir::NdInsert { items: out }
+}
+
 // Does the body capture a local or build a closure record?  Only then has it a closure-build
 // fact a reader asks about.
 pub fn builds_closures(f: ir::Function) -> boolean {

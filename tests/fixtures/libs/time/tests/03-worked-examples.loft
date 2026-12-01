@@ -52,8 +52,8 @@ fn test_a_reminder_three_days_before_a_deadline() {
     // above is unspellable here.  Same instants, bridged by `as`.
     rd_dt = time::datetime(2026, 5, 25, 9, 0, 0);
     assert((rd_dt as integer) == rd_deadline, "the two doors are the same instant");
-    assert(rd_dt.minus(time::days(3)) == time::datetime(2026, 5, 22, 9, 0, 0),
-           "minus(days(3)) is the typed spelling of add_days(-3)");
+    assert(rd_dt - time::days(3) == time::datetime(2026, 5, 22, 9, 0, 0),
+           "- days(3) is the typed spelling of add_days(-3)");
 
     // ⚠ And a DIFFERENCE is milliseconds too, not days: the typed door
     // answers a Duration, which has to be asked for its unit.

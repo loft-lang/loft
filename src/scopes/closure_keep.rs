@@ -85,6 +85,10 @@ impl Scopes<'_> {
     /// kept), the record local lets go of it instead — the record is that holder's from here on
     /// — and the build mints a new one.  So do the literal backings the record's captures
     /// reach: the kept record still reads them, and the next pass's literal would refill them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "detaches loop-rebuilt closure records across live fn-ref holders, backings, and captured fn slots in one pass"
+    )]
     pub(super) fn closure_keep_detach(
         &self,
         stmt: &Value,
@@ -150,7 +154,10 @@ impl Scopes<'_> {
         let except: Vec<u16> = target.into_iter().collect();
         let mut holders = self.closure_keep_live(&except);
         holders.extend_from_slice(links);
-        if holders.is_empty() && self.closure_keep.links.is_empty() {
+        if holders.is_empty()
+            && self.closure_keep.links.is_empty()
+            && k.captured_fn_slots.is_empty()
+        {
             return Vec::new();
         }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
@@ -172,16 +179,34 @@ impl Scopes<'_> {
             detach.push(v_set(r, sentinel()));
             let detach = Value::Insert(detach);
             // A holder naming the record is the whole condition; nobody naming it keeps it.
+            let mut body = Value::Null;
+            for (big, off) in k.captured_fn_slots.iter().filter(|(rec, _)| *rec != r) {
+                let slot = Value::Call(
+                    data.def_nr("OpGetDbRef"),
+                    vec![Value::Var(*big), off.clone()],
+                );
+                let check = v_if(
+                    Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), slot]),
+                    body,
+                    detach.clone(),
+                );
+                body = v_if(
+                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*big)]),
+                    check,
+                    Value::Null,
+                );
+            }
+            let unless = Self::closure_keep_unless_shared(
+                &Value::Var(r),
+                &holders,
+                &[],
+                body,
+                &detach,
+                data,
+            );
             out.push(v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(r)]),
-                Self::closure_keep_unless_shared(
-                    &Value::Var(r),
-                    &holders,
-                    &[],
-                    Value::Null,
-                    &detach,
-                    data,
-                ),
+                unless,
                 Value::Null,
             ));
         }
@@ -309,6 +334,20 @@ impl Scopes<'_> {
                         Value::Null,
                         v_set(b, sentinel()),
                     ));
+                }
+            }
+            // `@FR-L-CapKeep`, loft#2131 — a capture the record adopted through its OWNER slot
+            // goes back to the frame's holder where the local still names that store: the local
+            // is read after this pass, so the cascade below must not take the store along.  The
+            // same hand-back a rebuild makes (`owner_slot_give_back`), at this record's other
+            // release.
+            if crate::keys::pass_end_owner_give_back() {
+                for (rec, _, x) in &self.closure_keep.captures {
+                    if *rec == r
+                        && let Some(give_back) = self.owner_slot_give_back(function, data, r, *x)
+                    {
+                        release.push(give_back);
+                    }
                 }
             }
             if let Some(hook) = drop_hook(function, r, data) {
@@ -649,6 +688,8 @@ pub(crate) struct ClosureKeep {
     owning: HashSet<u16>,
     /// Every capture a build writes: `(record, offset, captured local)`.
     captures: Vec<(u16, Value, u16)>,
+    /// Every fn-ref closure half a build writes: `(record, offset)`.
+    captured_fn_slots: Vec<(u16, Value)>,
     /// The fn-ref locals each record's build is bound to directly (`f = fn() {…}`).
     targets: HashMap<u16, Vec<u16>>,
     /// The `&fn(…)` parameters: a record written through one is the CALLER's name for it.
@@ -842,21 +883,35 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         return ClosureKeep::default();
     }
     let set_dbref = data.def_nr("OpSetDbRef");
+    let fn_closure = data.def_nr("OpFnRefClosure");
     let mut captures = Vec::new();
+    let mut captured_fn_slots = Vec::new();
     code.walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
-            && let (Some(Value::Var(r)), Some(off), Some(Value::Var(x))) = (
+            && let (Some(Value::Var(r)), Some(off), Some(third)) = (
                 args.first().map(Value::unspan),
                 args.get(1),
                 args.get(2).map(Value::unspan),
             )
             && out.records.contains(r)
         {
-            captures.push((*r, off.clone(), *x));
+            match third {
+                Value::Var(x) => captures.push((*r, off.clone(), *x)),
+                Value::Call(c, _)
+                    if *c == fn_closure
+                        && !crate::env_once!(crate::keys::env_set(
+                            "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+                        )) =>
+                {
+                    captured_fn_slots.push((*r, off.clone()));
+                }
+                _ => {}
+            }
         }
     });
     out.captures = captures;
+    out.captured_fn_slots = captured_fn_slots;
     out.owning = out
         .holders
         .iter()

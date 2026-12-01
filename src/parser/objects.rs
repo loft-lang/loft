@@ -3253,7 +3253,7 @@ impl Parser {
         if d_nr == u32::MAX
             && !self.vars.name_exists(name)
             && self.lexer.peek_token("{")
-            && self.peek_struct_literal_body()
+            && self.peek_struct_literal_body(super::is_camel(name))
         {
             // Pass 1 leaves a forward-reference STUB for the name, the same one a written
             // type would leave (`r: Roofs = …` goes through `parse_type`, which registers
@@ -3378,7 +3378,7 @@ impl Parser {
     /// braces inside a call, an index or a vector in the condition, where they can only be
     /// a literal (loft#1768: `if w(v[0] ?? Helper { })` read the `{` as the `if`'s body).
     /// The flag cannot say that itself — it does not reset inside nested delimiters.
-    fn peek_struct_literal_body(&mut self) -> bool {
+    fn peek_struct_literal_body(&mut self, is_camel_name: bool) -> bool {
         let link = self.lexer.link();
         self.lexer.token("{");
         let empty = self.lexer.peek_token("}");
@@ -3390,10 +3390,12 @@ impl Parser {
                     .any(|t| self.lexer.peek_token(t))
             });
         let looks_like_struct = empty_literal
+            || (!empty && self.lexer.peek_token(".."))
             || (!empty
                 && self.lexer.has_identifier().is_some()
                 && ((self.lexer.peek_token(":") && !self.lexer.peek_token(":="))
-                    || self.lexer.peek_token(",")));
+                    || self.lexer.peek_token(",")
+                    || (is_camel_name && self.lexer.peek_token("}"))));
         self.lexer.revert(link);
         looks_like_struct
     }
@@ -3769,7 +3771,7 @@ impl Parser {
             // (`append_user_text_unless_null`).
             let custom_fmt = if let Type::Reference(fd, _) = tp.base() {
                 self.data.def_type(*fd) == DefType::Struct && {
-                    let m = self.type_method(*fd, "to_text");
+                    let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                     // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
                     m != u32::MAX && self.data.def(m).operator_form()
                 }
@@ -3923,6 +3925,23 @@ impl Parser {
         } else {
             Type::Text(crate::data::Deps::none())
         }
+    }
+
+    /// `@FR-Op-Conv` — `x as text` IS `"{x}"` (owner, @PLN236 C6): the canonical text of any
+    /// value, a type's own `operator to_text` included.  Built from the pieces a format hole
+    /// uses — the hole's `un_ref`, a fresh work text, `append_data` with the default spec, the
+    /// same `Formatted string` block — so the two spellings lower to one IR and cannot drift.
+    pub(crate) fn format_as_text(&mut self, code: &mut Value, tp: &Type) -> Type {
+        let mut tp = tp.clone();
+        let mut value = code.clone();
+        self.un_ref(&mut tp, &mut value);
+        let var = self.vars.work_text(&mut self.lexer);
+        let mut list = vec![v_set(var, Value::str(""))];
+        self.append_data(tp, &mut list, var, u16::MAX, &value, OUTPUT_DEFAULT);
+        list.push(Value::Var(var));
+        let result = Type::Text(crate::data::Deps::frame1(var));
+        *code = v_block(list, result.clone(), "Formatted string");
+        result
     }
 
     /// `@FR-R-FormatAppend` — a format string appended to a text is written INTO it.
@@ -4825,7 +4844,9 @@ impl Parser {
         // counter past every value the loop variable's type holds.  A computed `integer`
         // keeps `i64::MAX`: its spec's `max` describes a value, not the type's storage.
         let mut open_end_tp = None;
-        if *data == Value::Null && !incl && self.lexer.peek_token("{") {
+        let open_end = std::mem::take(&mut self.whole_enum_range)
+            || (*data == Value::Null && !incl && self.lexer.peek_token("{"));
+        if open_end {
             incl = true;
             till = Value::Long(i64::MAX);
             if let Type::Integer(spec) = in_type.base()
@@ -4851,6 +4872,58 @@ impl Parser {
         } else {
             till_at = Some(*self.lexer.peek_pos());
             self.expression(&mut till)
+        };
+        // `@FR-I-Enum` — a range of a plain enum's variants (`Red..=Blue`, `Green..`) walks
+        // them in declaration order: the range runs over their ordinals `1..=n`, and only the
+        // value the loop binds is the variant again (below).  An open end is the last variant.
+        // The counters were enum-typed and stored integers, which the C backend refused.
+        let enum_range = match in_type.base() {
+            Type::Enum(e, struct_enum, _) if *data == Value::Null => {
+                if *struct_enum {
+                    // A variant that carries fields has no value until its fields are given,
+                    // so there is nothing to bind it to: name what lists them instead.
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`for` walks the variants of an enum without fields, and `{}`'s variants \
+                         carry fields — `type_of(x).variants` lists their names",
+                        in_type.base().source_name(&self.data)
+                    );
+                }
+                Some((in_type.clone(), *e))
+            }
+            _ => None,
+        };
+        let in_type = if let Some((etp, e)) = &enum_range {
+            let variants = self
+                .data
+                .children_of(*e)
+                .filter(|&c| self.data.def_type(c) == crate::data::DefType::EnumValue)
+                .count();
+            // Which enum, not only "an enum": `is_same` answers the shape, and any two enums
+            // share it.
+            let same_enum = matches!(till_tp.base(), Type::Enum(t, _, _) if t == e);
+            if !open_end && !till_tp.is_unknown() && !same_enum {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a range of `{}` ends at a `{}`: both ends are variants of one enum",
+                    etp.base().source_name(&self.data),
+                    till_tp.base().source_name(&self.data)
+                );
+            }
+            let start = std::mem::replace(expr, Value::Null);
+            *expr = self.cl("OpConvIntFromEnum", &[start]);
+            till = if open_end {
+                Value::Int(i32::try_from(variants).unwrap_or(i32::MAX))
+            } else {
+                let end = std::mem::replace(&mut till, Value::Null);
+                self.cl("OpConvIntFromEnum", &[end])
+            };
+            till_tp = crate::data::I64.clone();
+            crate::data::I64.clone()
+        } else {
+            in_type
         };
         // The end's type as written, for the element type's join below (`till_tp` is moved
         // into the lowering).
@@ -5283,7 +5356,11 @@ impl Parser {
                 ls.push(v_if(test, Value::Break(0), Value::Null));
             }
         }
-        ls.push(Value::Var(ivar));
+        ls.push(if enum_range.is_some() {
+            self.cl("OpCastEnumFromInt", &[Value::Var(ivar)])
+        } else {
+            Value::Var(ivar)
+        });
         // The loop init runs once before iteration.  For a slice it carries the
         // bound-clamp prelude (len/lo/hi temps) ahead of the iterator-var reset;
         // `iterator()` keeps this init slot (it drops only `extra_init`), so the
@@ -5315,7 +5392,9 @@ impl Parser {
             Type::Optional(inner) => *inner,
             plain => plain,
         };
-        let elm_type = if plain_range && !end_fits_start {
+        let elm_type = if let Some((etp, _)) = &enum_range {
+            etp.base().clone()
+        } else if plain_range && !end_fits_start {
             self.integer_arm_union(&elm_type, &end_tp)
                 .map_or(elm_type, |joined| match joined {
                     Type::Optional(inner) => *inner,
@@ -5405,6 +5484,27 @@ impl Parser {
         let prev_iterable_context = self.iterable_context;
         self.iterable_context = true;
         let mut start_at = None;
+        // `@FR-I-Enum` — `for c in Color`: the type is the set of its values, a range from
+        // the first variant to the last (an enum whose variants carry fields is refused there).
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            self.lexer.has_identifier();
+            if let Some(tp @ Type::Enum(e, _, _)) = self.parse_type_inner(u32::MAX, &n, false) {
+                *expr = self
+                    .data
+                    .def(e)
+                    .attributes()
+                    .first()
+                    .map_or(Value::Null, |a| a.value.clone());
+                self.iterable_context = prev_iterable_context;
+                self.whole_enum_range = true;
+                return self.parse_in_range_body(expr, data, subject_tp, name, tp, reverse);
+            }
+        }
         let in_type = if self.lexer.peek_token("..") || self.lexer.peek_token("..=") {
             // Open-start range: treat missing start as 0.
             *expr = Value::Int(0);
@@ -5959,17 +6059,26 @@ impl Parser {
         self_read_root: Option<(u16, u32)>,
         sinks: &mut FieldSinks,
     ) -> bool {
-        // Accept both bare identifiers and JSON-style quoted strings as field names.
-        let field = if let Some(id) = self.lexer.has_identifier() {
-            id
+        // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
+        // JSON-style quoted strings (`"field": expr`) as field names.
+        let field_link = self.lexer.link();
+        let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+            (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
-            s
+            (s, false)
         } else {
             return false;
         };
-        if !self.lexer.has_token(":") {
+        let shorthand = if self.lexer.has_token(":") {
+            false
+        } else if is_ident
+            && !self.in_anonymous_object
+            && (self.lexer.peek_token(",") || self.lexer.peek_token("}"))
+        {
+            true
+        } else {
             return false;
-        }
+        };
         let nr = self.data.attr(td_nr, &field);
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
@@ -5994,9 +6103,14 @@ impl Parser {
             // next `,`/`}` instead of choking on the orphaned value and cascading
             // ("Expect token }" / "Expect token ;").  Only runs on an already-
             // errored unknown field, so valid literals are unaffected.
-            let mut discard = Value::Null;
-            self.expression(&mut discard);
+            if !shorthand {
+                let mut discard = Value::Null;
+                self.expression(&mut discard);
+            }
         } else {
+            if shorthand {
+                self.lexer.revert(field_link);
+            }
             let td = self.data.attr_type(td_nr, nr);
             // @PLN25 — whether the field carries a record-pointer HEADER is a question
             // about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel the
@@ -6199,6 +6313,7 @@ impl Parser {
                 // value builds (`(T-Chk-Vec)`): an `if`'s then arm `[]` asks this channel for its
                 // element, as it does under a declared local or a field assignment, which push it.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+                let saved_anon = std::mem::replace(&mut self.in_anonymous_object, false);
                 // `@FR-W-Lit` — a wide integer field in a regime file: a literal past i32 for it
                 // checks at the field's width.
                 if Self::seeds_lambda_hint(&td)
@@ -6278,10 +6393,12 @@ impl Parser {
                 }
                 if !self.first_pass && sinks.demote_field.as_deref() == Some(field.as_str()) {
                     self.expected = saved_expected;
+                    self.in_anonymous_object = saved_anon;
                     self.amp_head = AmpHead::No;
                     return true;
                 }
                 self.expected = saved_expected;
+                self.in_anonymous_object = saved_anon;
                 self.amp_head = AmpHead::No;
                 // The field store below IS the binding a `reference<T>` field's `&` annotates,
                 // so the `&` is consumed here.  Left pending, it reached the enclosing
@@ -6536,15 +6653,20 @@ impl Parser {
         let mut lambdas: Vec<String> = Vec::new();
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
             if !self.lexer.has_token(":") {
-                break;
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    break;
+                }
             }
             let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
             let skipped = std::mem::replace(&mut self.discovery_skipped_lambda, false);
@@ -6670,14 +6792,21 @@ impl Parser {
         let mut fields = vec![Value::Int(open as i32)];
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
-            self.lexer.token(":");
+            if !self.lexer.has_token(":") {
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    self.lexer.token(":");
+                }
+            }
             let nr = self.data.attr(open, &field);
             if nr == usize::MAX && !self.first_pass {
                 let shown = self.data.def(open).name().to_string();
@@ -7685,11 +7814,12 @@ impl Parser {
             if self.lexer.peek_token("..") {
                 break;
             }
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "Expect a field name or `..base`");
                 }
@@ -7697,7 +7827,14 @@ impl Parser {
                 *code = Value::Null;
                 return Type::Never;
             };
-            self.lexer.token(":");
+            let shorthand = if self.lexer.has_token(":") {
+                false
+            } else if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                true
+            } else {
+                self.lexer.token(":");
+                false
+            };
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {
@@ -7711,9 +7848,14 @@ impl Parser {
                         diagnostic!(self.lexer, Level::Error, "Unknown field {name}.{field}");
                     }
                 }
-                let mut discard = Value::Null;
-                self.expression(&mut discard);
+                if !shorthand {
+                    let mut discard = Value::Null;
+                    self.expression(&mut discard);
+                }
             } else {
+                if shorthand {
+                    self.lexer.revert(field_link);
+                }
                 self.check_visibility("literal-field", td_nr, nr);
                 let f_type = self.data.attr_type(td_nr, nr);
                 let to = self.get_field(td_nr, nr, Value::Var(dest));

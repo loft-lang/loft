@@ -32,12 +32,13 @@ only that variant's body.
 An **empty-body stub** also covers a variant:
 
 ```
-fn area(self: Rect) -> float { }   // covers Rect; answers the return type's default
+fn area(self: Rect) -> float { 0.0 }   // covers Rect explicitly
 ```
 
-A stub with an empty body `{ }` and a `self` parameter is treated as an intentional
-no-op: it emits no warnings, is callable at runtime (it answers its return type's default —
-`""` for `text`, `0` for `integer`), and suppresses the unused-`self` warning.
+A braced empty body `{ }` on a `void` method (`fn visit(self: Dot) { }`) emits no warnings
+and suppresses the unused-`self` warning; on a value-returning function or method (`-> float { }`)
+it returns the result type's default (`@C80`) and emits `warning[empty-body-return]` so an
+unfinished stub is visible — write `{ 0.0 }` or `{ "" }` when that return is intended.
 
 ### Multiple dispatch — one name, a definition per parameter types
 
@@ -96,7 +97,9 @@ fn pick_second<T>(a: T, b: T) -> T { _x = a; b }
   refused naming both.
 - The compiler creates a specialised copy per concrete type automatically.
 
-**Allowed on T:** assign, return, store in variables.
+**Allowed on T:** assign, return, store in variables, and compile-time reflection — `type_of(x)`,
+`type_name(x)`, `field_value(x, pos)` (refused at compile time if instantiated at a non-record
+type), and `for f in x#fields` (unrolled per concrete struct monomorph).
 
 **Disallowed on T (compile-time errors):**
 - Arithmetic: `x + y` → *"generic type T: operator '+' requires a concrete type"*
@@ -250,12 +253,13 @@ fn describe(self: Circle) -> text { "r={self.radius}" }
 fn describe(self: Rect)   -> text { "{self.width}x{self.height}" }
 ```
 
-If a variant does not implement a method, declare an empty stub with `self` as the
-first parameter to suppress the warning and return null:
+If a variant has no meaningful value to compute, write its default return explicitly to
+keep `warning[empty-body-return]` quiet (an empty `void` stub `fn visit(self: Dot) { }`
+needs nothing):
 
 <!-- from tests/reference/methods.loft -->
 ```loft
-fn name(self: Dot) -> text { }   // stub: answers the type's default (""), no warning
+fn name(self: Dot) -> text { "" }   // explicit default stub: answers "", no warning
 ```
 
 ---
@@ -329,9 +333,29 @@ fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 ```
 
+**Interface inheritance and associated types (`@FR-G-Iface`, `@FR-G-Mono`):** An interface may
+refine one or more base interfaces with `interface Sub: Base1 + Base2`, inheriting their required
+methods, default methods, operator bounds and `type Name` companion declarations (diamonds
+deduplicate; cycles are refused).  A generic function bounded by `<T: Detailed>` can name a
+companion as `T.Tag` in parameter, return and local positions:
+
+<!-- from tests/reference/interfaces.loft -->
+```loft
+interface Detailed: Summarizable + Printable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
+fn tag(self: Note) -> integer { len(self.body) }
+fn describe_tagged<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}:{item:j}"
+}
+```
+
 **Stdlib interfaces** (defined in `default/01_code.loft`): `Ordered`, `Equatable`,
-`Addable`, `Numeric`, `Scalable`, `Printable`.  Built-in types (`integer`, `float`,
-`text`) satisfy them automatically via their existing operator definitions.
+`Addable`, `Subtractable`, `Numeric`, `Scalable`, `Printable`, `Walkable`.  Built-in types
+(`integer`, `float`, `text`) satisfy them automatically via their existing operator definitions, and
+every struct, enum and collection satisfies `Printable` structurally (for both `"{x}"` and JSON
+`"{x:j}"`; defining `operator to_text(self: T) -> text` overrides default `"{x}"`).
 
 Bounded generics work with for-loops, method calls, and operator dispatch
 on all types including structs.
@@ -441,9 +465,9 @@ fn main() { … }
 ```
 
 A third directive, `#package`, is not about running or linking: it lets the other files of
-the file's own directory, and of the directory above it, see its private items (LOFT_DECLARATIONS.md, `(F-Package)`).  It is
-the only directive a file a program `use`s may carry; `#cwd` and `#link` belong to the
-program's own file.
+the file's own directory, and of the directory above it, see its private items (LOFT_DECLARATIONS.md, `(F-Package)`).  It and
+`#width` (a file's own integer regime) are the directives a file a program `use`s may carry;
+`#cwd` and `#link` belong to the program's own file.
 
 `--static` / `--dynamic` on the command line win over the directive.  The interpreter
 ignores it — an interpreted run loads libraries the same way either way.  A library written

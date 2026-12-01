@@ -28,6 +28,15 @@ pub struct Out {
   pub code: vector<u8>,
 }
 
+// Whole-image state for `OpConstStoreText` (`src/state/codegen.rs::gen_text`,
+// `src/ir_store.rs::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
+// 1 counts record numbers on pass 1, 2 writes the constant-store bytes on pass 2.
+pub struct ConstTexts {
+  pub mode: integer,
+  pub next_rec: integer,
+  pub bytes: vector<u8>,
+}
+
 // `State::code_add::<u8>` and its wider forms: little-endian, as the runner reads them.
 fn put_u8(o: Out, v: integer) {
   o.code += [(v & 255) as u8];
@@ -122,6 +131,9 @@ pub struct Gen {
   // `@FR-T-Record`: the narrow tuple members a `&` names, as `var * 64 + member`
   // (`tuple_links::linked_narrow_members`); each holds its field encoding.
   linked: vector<integer>,
+  text_mode: integer,
+  text_rec: integer,
+  text_strs: vector<text>,
   why: text,
 }
 
@@ -2485,7 +2497,18 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     }
     NdText { s } => {
       if s.size() >= 256 {
-        stop(g, "a long text constant");
+        if g.text_mode == 0 {
+          stop(g, "a long text constant");
+        } else {
+          rec = g.text_rec;
+          g.text_rec += (s.size() + 15) / 8;
+          if g.text_mode == 2 {
+            g.text_strs += [s];
+          }
+          add_op(g, "OpConstStoreText");
+          put_i64(g.o, rec);
+          put_i64(g.o, 0);
+        }
       } else {
         add_op(g, "OpConstText");
         put_str(g.o, s);
@@ -2871,9 +2894,14 @@ fn adopted_bind(g: Gen, v: integer, value: ir::Node) -> boolean {
 // `State::def_code` for definition `d`: its bytes, or null for a function this writer does
 // not write yet (`why[0]` says what stopped it).  `starts` and `natives` are the image's.
 pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>) -> vector<u8>? {
+  texts = ConstTexts { mode: 0, next_rec: 101, bytes: [] };
+  function_texts(b, ops, d, starts, natives, why, texts)
+}
+
+pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>, texts: ConstTexts) -> vector<u8>? {
   def = b.data.definitions[d]!;
   ret = def.returned[0] ?? ir::TyVoid;
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], why: "" };
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], why: "" };
   if !body_null(def) {
     g.defs = own::function_defs(b, d, ops);
     if def.code[0] != null {
@@ -3001,5 +3029,26 @@ pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, n
   if g.why != "" {
     return null;
   }
+  if g.text_mode == 2 && len(g.text_strs) > 0 {
+    r = texts.next_rec;
+    for s in g.text_strs {
+      nb = s.size();
+      at = r * 8;
+      while len(texts.bytes) < at + 4 {
+        texts.bytes += [0 as u8];
+      }
+      texts.bytes += [
+        (nb & 255) as u8,
+        ((nb >> 8) & 255) as u8,
+        ((nb >> 16) & 255) as u8,
+        ((nb >> 24) & 255) as u8,
+      ];
+      for i in 0..nb {
+        texts.bytes += [(s.byte_at(i) & 255) as u8];
+      }
+      r += (nb + 15) / 8;
+    }
+  }
+  texts.next_rec = g.text_rec;
   g.o.code
 }

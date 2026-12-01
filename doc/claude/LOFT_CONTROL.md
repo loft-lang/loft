@@ -40,6 +40,18 @@ for i in 1..=10 { }           // 1 to 10 (inclusive end)
 for i in 0.. { }              // 0, 1, 2, … until the body breaks out (as Rust's `0..`)
 ```
 
+An enum without fielded variants walks its variants in declaration order — the type is the
+set of its values — and a range of variants walks that run of them:
+```
+for c in Color { }            // Red, Green, Blue
+for c in Green.. { }          // Green, Blue — an open range ends at the last variant
+for c in rev(Color) { }       // Blue, Green, Red
+```
+An enum whose variants carry fields is refused (`type_of(x).variants` lists their names), and
+both ends of a range are variants of one enum.  `i as Color` is the variant numbered `i` from
+1, `null` for an integer that numbers none; `c as integer` is the number back
+([formal/iteration.md](formal/iteration.md) `(I-Enum)`, [formal/operators.md](formal/operators.md) `(Op-EnumNum)`).
+
 Text iteration yields characters:
 ```
 for c in some_text { }    // c: character
@@ -65,7 +77,9 @@ A plain `for e in h` walks a hash in key order, which costs a sort of its entrie
 the walk starts.  `unordered(h)` skips the sort.  The order it gives is not promised (it is
 not the insertion order once an entry has been removed), but it does not change between runs
 of the same program.  On a vector, `sorted`, `index`, `spatial` or `trie` it changes nothing:
-those walk in their own order without a sort.
+those walk in their own order without a sort.  A hash whose element type has another keyed
+collection over it walks in key order even under `unordered`.  `unordered` on a range or a
+text is refused: those already walk in their own order.
 
 Inside a loop, the iteration variable supports several attributes using `#`:
 
@@ -274,8 +288,12 @@ ended by the time `next` answers null, so the body never binds one.
 to `v[i]` to read the same element again, and an iterator's values have no such position —
 `#count` numbers them.  `#remove` is not available either.
 
-The loop walks a COPY of the iterator value, as any bind of a struct copies: after
-`for x in c { }` the caller's `c` is where it was, and `c.next()` starts from there.
+A cursor is a place: the loop steps `c` itself, so after `for x in c { }` it is where the loop
+left it, and a function handed `c` inside the loop takes its items from the same stream.
+`next(c)` (or `c.next()`) takes one item — `x = next(c) ?? break` in a `while` — on a type with
+`operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
+`d = c; for x in d { }`.  A `const` cursor cannot be stepped
+([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for
@@ -538,7 +556,7 @@ never be reached.
 
 **A slice pattern can fail, so a match on a vector ends with a catch-all — or with arms that
 together cover every length.** One slice arm is never complete on its own, because some length
-escapes it.  The arms are complete when an exact arm covers each short length and a rest arm
+escapes it — except `[..rest]`, which takes every length.  The arms are complete when an exact arm covers each short length and a rest arm
 every length from there on, each with plain element bindings and no guard — `[]` with
 `[x, ..rest]` is the list recursion:
 
@@ -665,6 +683,29 @@ for item in shapes {
   if item is Circle { radius } {
     total += radius;
   }
+}
+```
+
+**`is not`, multi-variant `|`, and early-exit guard narrowing (`@FR-E-Is`, `@FR-N-Guard`):**
+`is` accepts contextual `not` immediately after `is` (`s is not Circle`), `::`-qualified variant
+names (`Shape::Circle`, `pkg::Variant`), and `|`-separated
+variant alternations (`s is Dot | Pin`, `s is Ball { r } | Orb { r }` when every listed variant
+binds the same field set with compatible types).  When `if s is not V { field } { … }` has no
+`else` and its `then` arm diverges (`return`, `break`, `continue`, `panic` or `exit`), the captured
+fields stay in scope for the rest of the enclosing block (`let … else` style), and `s` is
+narrowed to `{V₁ … Vₖ}` (silencing `variant-field-unchecked` on fields shared across the proven
+variants):
+
+<!-- from tests/reference/is-check.loft -->
+```loft
+fn round_radius(s: Solid) -> float {
+  if s is Dot | Pin {
+    return 0.0;
+  }
+  if s is not Ball { r } | Orb { r } {
+    return 0.0;
+  }
+  r
 }
 ```
 

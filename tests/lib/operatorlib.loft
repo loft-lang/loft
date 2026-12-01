@@ -9,7 +9,7 @@ pub fn mark(at: integer) -> Mark { Mark { at: at } }
 pub fn span(n: integer) -> Span { Span { n: n } }
 pub fn walk(from: integer, to: integer) -> Walk { Walk { at: from, end: to } }
 
-pub operator compare(self: Mark, other: Mark) -> Ordering { self.at.compare(other.at) }
+pub operator compare(self: Mark, other: Mark) -> Ordering { self.at <=> other.at }
 // Two members of one form: the right operand's type chooses (`Disp-Select`).
 pub operator minus(self: Mark, other: Mark) -> Span { Span { n: self.at - other.at } }
 pub operator minus(self: Mark, by: Span) -> Mark { Mark { at: self.at - by.n } }

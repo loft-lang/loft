@@ -323,10 +323,11 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     }
     return ex(ir::NdNull, ir::TyBoolean);
   }
-  sd = el_ex_match::struct_enum_of(e, x.tp);
-  en = if sd >= 0 { sd } else if el_convert::plain_enum(x.tp) { match x.tp { TyEnum { n } => n, _ => -1 } } else { -1 };
+  stp = el_types::peel_link(x.tp);
+  sd = el_ex_match::struct_enum_of(e, stp);
+  en = if sd >= 0 { sd } else if el_convert::plain_enum(stp) { match stp { TyEnum { n } => n, _ => -1 } } else { -1 };
   if en < 0 || (captures && (sd < 0 || !capture_ok || len(caps) == 0)) {
-    refuse_known(e, x.tp, "an `is` on this subject, or with captures: {type_kind(x.tp)}");
+    refuse_known(e, stp, "an `is` on this subject, or with captures: {type_kind(stp)}");
     return ex(ir::NdNull, ir::TyBoolean);
   }
   a = attr_nr(el::def(e, en), variant);
@@ -338,7 +339,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   subj = if sd >= 0 { el_ir::cl(e, "OpGetEnum", [x.code, ir::NdInt { n: 0 }]) } else { x.code };
   test = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpConvIntFromEnum", [subj]), ir::NdInt { n: ord }]);
   if captures {
-    return capture_test(e, vars, x, el::variant_of(e, en, variant), test, caps);
+    return capture_test(e, vars, ex(x.code, stp), el::variant_of(e, en, variant), test, caps);
   }
   ex(test, ir::TyBoolean)
 }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// a keyed collection as a cursor: yield its records' keys.
+// EXPECT: a | b c
+struct E { k: text, v: integer }
+fn keys(h: hash<E[k]>) -> iterator<text> { for e in h { yield e.k; } }
+fn main() { h: hash<E[k]> = [E { k: "b", v: 2 }, E { k: "a", v: 1 }, E { k: "c", v: 3 }]; it = keys(h); s = "{next(it)} |"; for k in it { s += " {k}"; } println(s); }

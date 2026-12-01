@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F4 probe — the order of an enum.
+// MEASURED (both backends): error: No matching operator '<' on 'S' and 'Line'; declare `operator compare(self: S, other: Line) -> Ordering`
+enum S { Dot, Line { n: integer } }
+fn main() { a = S.Dot; b = Line { n: 2 }; println("{a < b}"); }

@@ -40,3 +40,18 @@ fn head_of(self: Row) -> Cell { self.first }
 
 fn head_size<C: HasHead>(c: C) -> integer { c.head_of().size() }
 assert(head_size(Row { first: Cell { w: 7 } }) == 7, "companion type Item deduced structurally");
+
+interface MeasuredHead: Sizable + HasHead {
+    fn total_weight(self: Self, extra: Self.Item) -> integer {
+        self.size() + self.head_of().size() + extra.size()
+    }
+}
+
+fn size(self: Row) -> integer { self.first.w }
+fn with_extra<M: MeasuredHead>(m: M, extra: M.Item) -> integer { m.total_weight(extra) }
+fn as_json<T: Printable>(x: T) -> text { "{x:j}" }
+
+w = 5;
+c_shorthand = Cell { w };
+assert(with_extra(Row { first: c_shorthand }, Cell { w: 3 }) == 13, "superbound + companion parameter + field shorthand");
+assert(as_json(c_shorthand) == "{{\"w\":5}}", "structural Printable formats JSON in generics");
