@@ -2475,7 +2475,7 @@ impl Parser {
         if v == u16::MAX || self.vars.loop_nr(name).is_some() {
             return None;
         }
-        let tp = self.vars.tp(v).clone();
+        let tp = self.vars.tp(v).peel_link().clone();
         let cursor = matches!(tp.base(), Type::Iterator(..)) || self.cursor_step(&tp).is_some();
         cursor.then_some(v)
     }
@@ -2561,7 +2561,7 @@ impl Parser {
     /// read where it is asked.  The type must keep `#last` (reading it runs the source one item
     /// early); the message completes `` `c#last` …``.
     pub(crate) fn cursor_last(&mut self, c: u16) -> Result<Value, &'static str> {
-        let tp = self.vars.tp(c).clone();
+        let tp = self.vars.tp(c).peel_link().clone();
         let Type::Iterator(item, _, keeps) = tp.base() else {
             return Err(
                 "looks one item ahead, and a type with `operator next` cannot — walk it \
@@ -2613,7 +2613,7 @@ impl Parser {
     /// the cursor type with `#break` added, or why a struct cursor cannot say it yet.
     pub(crate) fn break_declaration(&self, v: u16) -> String {
         let name = self.vars.name(v);
-        match self.vars.tp(v).base() {
+        match self.vars.tp(v).peel_link().base() {
             Type::Iterator(elem, inner, keeps) => {
                 let tp = Type::Iterator(
                     elem.clone(),
@@ -2825,7 +2825,7 @@ use #count instead"
             // it by any holder, kept by a cursor whose type says `#count`.
             self.lexer.has_keyword("count");
             *t = self.count_type();
-            match self.vars.tp(cursor).base() {
+            match self.vars.tp(cursor).peel_link().base() {
                 Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::COUNT) => {
                     *code = self.cl("OpCursorCount", &[Value::Var(cursor)]);
                 }
@@ -5122,7 +5122,7 @@ use #count instead"
             // per-iteration release is exactly right.  A tuple or keyed collection is not
             // handed over yet and keeps the borrow.
             if gen_var != u16::MAX
-                && matches!(in_type, Type::Iterator(..))
+                && matches!(in_type.peel_link().base(), Type::Iterator(..))
                 && crate::data::holds_dbref(&var_tp)
                 && !crate::coroutine_layout::yield_handed_over(&var_tp)
             {
@@ -5357,7 +5357,8 @@ use #count instead"
                 for step in self.text_loop_break(&coll, idx) {
                     lp.push(step);
                 }
-            } else if !matches!(in_type, Type::Iterator(..)) || is_coroutine_loop {
+            } else if !matches!(in_type.peel_link().base(), Type::Iterator(..)) || is_coroutine_loop
+            {
                 // `item_absent`: the type's null test.  A custom iterator's loop variable is
                 // typed as the non-null item (@PLN102 D1), so a truthiness test of it ended a
                 // vector or struct-enum loop before its first iteration (loft#1310).
@@ -5412,8 +5413,10 @@ use #count instead"
         source_expr: &Value,
         loop_nr: u16,
     ) -> Option<(Value, u16, Type)> {
-        if !matches!(in_type, Type::Iterator(..) | Type::Text(_))
-            && !crate::parser::vectors::is_keyed(in_type)
+        if !matches!(
+            in_type.peel_link().base(),
+            Type::Iterator(..) | Type::Text(_)
+        ) && !crate::parser::vectors::is_keyed(in_type)
         {
             return None;
         }
@@ -9279,7 +9282,7 @@ impl Parser {
             let past = self.cl("OpLeInt", &[len, step]);
             return Ok(crate::data::v_if(below, Value::Boolean(true), past));
         }
-        if matches!(in_type.base(), Type::Iterator(..)) {
+        if matches!(in_type.peel_link().base(), Type::Iterator(..)) {
             // `@FR-I-Peek` — over a cursor VARIABLE whose type keeps `#last`, the cursor's own.
             let stepped = self.data.def_nr("OpCoroutineNext");
             let mut cursor = None;

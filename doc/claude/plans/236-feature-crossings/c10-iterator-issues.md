@@ -44,44 +44,38 @@ I builds on F and G.
 
 ---
 
-## J — a cursor or generator borrows its heap inputs (`(I-Cursor)` × `(L-Escape)`)
+## J — a cursor or generator outliving its caller keeps its source (`(G-Arg-Rebind)` × `(R-WorkBuffer)` / `(R-ExitVector)`), and `&iterator<T>`
 
 **Measured** on `ef807d22da`, both backends:
 - `fn make_wrap(b: integer) -> Wrap { v = [b + 1, b + 2]; Wrap { iv: v as iterator<integer> } }`
-  (and the hand-written generator twin `Wrap { iv: my_gen(v) }`, or a tuple return
-  `(v as iterator<integer>, 0)`) compiles with zero diagnostics, frees `v`'s store on return,
-  and silently reads a later call's `[901, 902]` on both backends;
-- `fn f(out: &iterator<integer>)` panics the compiler at `src/state/codegen.rs:6523`
-  (`Unknown reference variable type`).
+  (and `Wrap { iv: my_gen(v) }` or `(v as iterator<integer>, 0)`) promotes `v` to a shared caller
+  work buffer (or co-places `__vdb` into `__retbuf` and calls `OpFreeRecordIn`), so a second call
+  clears or poisons `v` while the live frame still walks it;
+- `fn f(out: &iterator<integer>)` fails in parser cursor builtins (`next`, `peek`, `#count`, `#last`)
+  and panics codegen at `src/state/codegen.rs:5865` / `6523` (`Unknown reference variable type`).
 
 **Cause.**
-- Earlier prose assumed "the generator-tail rule" (`fn bad() -> iterator<T>` is parsed as a
-  `yield`-only generator) already prevented returning a cursor over a local.  Returning one
-  inside a struct, tuple, collection or generic `id(v as iterator<integer>)` bypasses that
-  syntax rule completely.
-- `Type::Iterator(item, state, keeps)` already carries `state: Box<Type>` and participates in
-  `renumber_frame_deps` (`src/data.rs:1897`), yet `Type::depend()` (`src/data.rs:2841`),
-  `depending` and `without_deps` ignore `Type::Iterator`, so `cursor_cast`, `keyed_cursor_cast`
-  and generator calls attach no source dependencies and no escape check runs.
-- `codegen.rs:6523` omits `Type::Iterator` from `&T` stack-reference sizing (an `iterator<T>`
-  handle is a `DbRef`, like `Reference` and `Vector`).
+- `(G-Arg-Rebind)` (`loft#2067`) specifies that a generator/cursor frame holds its heap argument's
+  store (`Stores::hold_for_frame` / `alloc_coroutine_held`) even when the frame outlives its caller.
+  Three rewrite passes — `work_buffer.rs:1068` (`loft_callee_admits`), `exit_vector.rs:585`, and
+  `literal_host.rs:481` — excluded `Type::Function` callees because a closure holds its argument
+  past the call, and omitted `Type::Iterator`.
+- `&iterator<T>` (`Type::RefVar(Box(Type::Iterator(..)))`) was not peeled in `next`/`peek`/cursor
+  attributes, omitted from `OpGetStackRef` / `OpSetStackRef` / C `link_rebind`, and needed
+  `retain_shared_handles` + `OpFreeRef` / `loft_free_ref` on displacing writes.
 
 **Design.**
-- Populate `Type::Iterator`'s `state` dependency slot from the heap arguments of a generator
-  call, `cursor_cast` and `keyed_cursor_cast`, and expose it through `Type::depend()`,
-  `depending` and `without_deps`.
-- Refuse returning or storing into an outliving `&` parameter any `Type::Iterator` (directly or
-  inside a struct, tuple or collection) whose dependencies name a local owned by the returning
-  frame — the exact `(L-Escape)` / `(B-RefType-Return)` rule (a cursor rooted in a caller
-  parameter stays legal to return in a wrapper).
-- Handle `Type::Iterator` in `&T` parameter codegen (`codegen.rs:6523` and C twin).
+- Decline `Type::Iterator` alongside `Type::Function` in `work_buffer.rs`, `exit_vector.rs` (plus
+  requiring `!moves.is_empty()`), and `literal_host.rs`, and peel `.base()` in `gen_facts.rs` text
+  offsets.
+- Peel `.peel_link().base()` in cursor builtins/attributes, retain shared RHS handles on releasing
+  `&iterator<T>` writes (`handles.rs`), and emit `OpGetStackRef` / `OpSetStackRef` + displaced
+  `OpFreeRef` / `loft_free_ref` on both backends.
 
 **Steps.**
-- **J1 — cells.** `iteration/I-Cursor/a-cursor-cannot-outlive-its-source-refused.loft` (struct,
-  tuple, vector and generic-helper escape refused; caller-parameter wrapper allowed) and a
-  `&iterator<T>` parameter cell advancing/rebinding a caller cursor.
-- **J2 — `Type::Iterator` dependencies + `&iterator<T>` codegen.**
-- **J3 — the escape refusal** at `return` and `&` out-params, naming the local source.
+- **J1 — cells.** `coroutines/G-Arg-Rebind/a-vector-cursor-or-generator-outliving-its-caller-keeps-its-source.loft`
+  and `iteration/I-Cursor/a-ref-iterator-parameter-steps-and-rebinds.loft`.
+- **J2 — rewrite-pass exclusions + `&iterator<T>` parser, handle-retain and codegen.**
 
 ---
 

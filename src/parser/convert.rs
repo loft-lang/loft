@@ -418,13 +418,14 @@ impl Parser {
         if let Some(made) = self.keyed_cursor_cast(code, from, to, want) {
             return Some(made);
         }
-        if from.is_unknown() || matches!(from.base(), Type::Iterator(..)) {
+        let from_val = from.unrewritten();
+        if from_val.is_unknown() || matches!(from_val.base(), Type::Iterator(..)) {
             return None;
         }
-        let (name, item) = match from.base() {
+        let (name, item) = match from_val.base() {
             Type::Vector(e, _) => ("__cursor_vector", (**e).clone()),
             Type::Text(_) => ("__cursor_text", Type::Character),
-            Type::Reference(..) => match self.cursor_step(from) {
+            Type::Reference(..) => match self.cursor_step(&from_val) {
                 Some(step) => (
                     "__cursor_steps",
                     self.data.def(step).returned().base().clone(),
@@ -435,7 +436,7 @@ impl Parser {
         };
         if !item.is_equal(want) && !want.is_unknown() {
             if !self.first_pass {
-                let f = from.source_name(&self.data);
+                let f = from_val.source_name(&self.data);
                 let i = item.source_name(&self.data);
                 diagnostic!(
                     self.lexer,
@@ -447,16 +448,7 @@ impl Parser {
         }
         let pos = *self.lexer.peek_pos();
         let arg = std::mem::replace(code, Value::Null);
-        let made = self.call(
-            code,
-            u16::MAX,
-            name,
-            &[arg],
-            &[from.clone()],
-            &[],
-            &[pos],
-            &pos,
-        );
+        let made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
         // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
         self.convert_cursor_keeps(code, &made, to);
         Some(true)
@@ -579,7 +571,7 @@ impl Parser {
     /// other cursor cannot make up the items already taken, and is refused.
     pub(crate) fn convert_cursor_keeps(&mut self, code: &mut Value, is_type: &Type, should: &Type) {
         let (Type::Iterator(_, _, have), Type::Iterator(_, _, want)) =
-            (is_type.base(), should.base())
+            (is_type.peel_link().base(), should.peel_link().base())
         else {
             return;
         };
@@ -1526,7 +1518,9 @@ impl Parser {
         // `Value::Null`, which writes nothing, and the scope-exit `OpFreeRef` then read
         // the untouched bytes as store #0 and tried to free the STACK ("a stack-record
         // ref was treated as an owned heap store", BUG #306).
-        if *is_type == Type::Null && matches!(should.base(), Type::Enum(_, true, _)) {
+        if *is_type == Type::Null
+            && matches!(should.base(), Type::Enum(_, true, _) | Type::Iterator(..))
+        {
             let sentinel_nr = self.data.def_nr("OpNullRefSentinel");
             *code = Value::Call(sentinel_nr, vec![]);
             return true;

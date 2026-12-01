@@ -5955,10 +5955,14 @@ use a separate collection or add after the loop"
             *code = Value::Null;
         }
         // An ended LOOP variable views an element of the collection it walked, so building
-        // into it would write that element: it starts from nothing too.
-        let build_into = if ended_bind == Some(var_nr)
-            && (crate::data::is_scalar(self.vars.tp(var_nr).base())
-                || self.vars.was_loop_var(var_nr))
+        // into it would write that element: it starts from nothing too.  So does an
+        // `iterator<T>` (or `&iterator<T>`) target: a `[…]` or `S { … }` at the head of its
+        // RHS is an operand of `as iterator<…>` or a method call, never built into the cursor.
+        let cursor_target = matches!(place_tp.base(), Type::Iterator(..));
+        let build_into = if cursor_target
+            || (ended_bind == Some(var_nr)
+                && (crate::data::is_scalar(self.vars.tp(var_nr).base())
+                    || self.vars.was_loop_var(var_nr)))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;

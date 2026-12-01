@@ -2933,19 +2933,20 @@ impl Type {
             || (matches!(self, Type::Vector(_, _)) && matches!(other, Type::Vector(_, _)))
             || (matches!(self, Type::Integer(_)) && matches!(other, Type::Integer(_)))
             || (matches!(self, Type::Text(_)) && matches!(other, Type::Text(_)))
+            || (matches!(self, Type::Iterator(..)) && matches!(other, Type::Iterator(..)))
     }
 
     /// `@FR-I-Break` — a cursor type written with `#break`: the parameter it types may end
     /// the loop walking it.
     #[must_use]
     pub fn declares_break(&self) -> bool {
-        matches!(self.base(), Type::Iterator(_, _, k) if k.has(CursorKeeps::BREAK))
+        matches!(self.peel_link().base(), Type::Iterator(_, _, k) if k.has(CursorKeeps::BREAK))
     }
 
     /// `@FR-I-Keep` — what a cursor of this type keeps (none for anything else).
     #[must_use]
     pub fn cursor_keeps(&self) -> CursorKeeps {
-        match self.base() {
+        match self.peel_link().base() {
             Type::Iterator(_, _, k) => *k,
             _ => CursorKeeps::NONE,
         }

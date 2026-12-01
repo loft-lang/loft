@@ -263,11 +263,11 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         key order, the generator that is the `for` over it, so a
                                         sorted or an index resumes by key (I-Resume) and a hash
                                         walks its snapshot (I-Snapshot); `it#remove` removes what
-                                        it gave last, at the statement that asks (I-Remove).  A
-                                        cursor (or generator) over a heap argument borrows that
-                                        source (binding.md B-View) and cannot escape the scope that
-                                        owns it — returning it directly, in a struct field, in a
-                                        tuple or in a collection is refused (closures.md L-Escape).
+                                        it gave last, at the statement that asks (I-Remove).  Its
+                                        frame holds the store of every heap source for its life
+                                        (coroutines.md G-Arg-Rebind), so it may outlive the scope
+                                        that made the source and ignores a whole rebind of the
+                                        caller's variable.
                                         A generic bounds on `Steps` (`type
                                         Item; operator next`) to walk any type with `operator
                                         next`.

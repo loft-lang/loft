@@ -5856,7 +5856,7 @@ impl State {
                 {
                     stack.add_op("OpGetSlotRef", self);
                 }
-                Type::Reference(_, _) | Type::Enum(_, true, _) => {
+                Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Iterator(..) => {
                     stack.add_op("OpGetStackRef", self);
                 }
                 other if crate::parser::vectors::is_collection(other) => {
@@ -6418,8 +6418,12 @@ impl State {
             // lives in it.  `slot = slot.right` keeps the store (a view of its own child); the
             // write that ends a drain, `slot = slot.right` reading null, releases it.
             let releases = stack.function.link_write_releases(var);
+            // `@FR-G-Hold` — a releasing `&iterator<T>` write replaces one coroutine hold:
+            // `retain_shared_handles` retains any shared handle on the RHS, so the displaced
+            // hold is released once unconditionally (`OpFreeRef`).
+            let amp_iter_displaces = matches!(*tp, Type::Iterator(..)) && releases;
             let amp_displaces = (amp_owned_writeback || tp.heap_def_nr().is_some()) && releases;
-            if amp_displaces {
+            if amp_displaces || amp_iter_displaces {
                 // stash OLD = *o (by value — survives the SetStackRef below)
                 let var_pos = stack.var_pos(var);
                 stack.add_op("OpVarRef", self);
@@ -6445,7 +6449,19 @@ impl State {
             let var_pos = stack.var_pos(var);
             stack.add_op("OpVarRef", self);
             self.code_add(var_pos);
-            self.generate(value, stack, false);
+            if matches!(value.unspan(), Value::Null)
+                && (matches!(
+                    *tp,
+                    Type::Vector(_, _)
+                        | Type::Reference(_, _)
+                        | Type::Enum(_, true, _)
+                        | Type::Iterator(..)
+                ) || crate::parser::vectors::is_keyed(&tp))
+            {
+                self.emit_push_sentinel(stack);
+            } else {
+                self.generate(value, stack, false);
+            }
             // @PLN167 — a link to a NARROW integer place writes the field encoding through the
             // kind's own op (its `min` follows the field offset); the slot's nullability is
             // read off the link's inner type before the peel below took it.
@@ -6512,7 +6528,10 @@ impl State {
                     self.code_add(kt);
                     false
                 }
-                Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, true, _) => {
+                Type::Vector(_, _)
+                | Type::Reference(_, _)
+                | Type::Enum(_, true, _)
+                | Type::Iterator(..) => {
                     stack.add_op("OpSetStackRef", self);
                     false
                 }
@@ -6530,7 +6549,9 @@ impl State {
             {
                 self.code_add(slot.min);
             }
-            if amp_displaces {
+            if amp_iter_displaces {
+                stack.add_op("OpFreeRef", self);
+            } else if amp_displaces {
                 // free OLD unless the install kept it (witness = *o's NEW store)
                 let var_pos = stack.var_pos(var);
                 stack.add_op("OpVarRef", self);
