@@ -34,6 +34,7 @@ use el_ex_closure;
 use el_ex_into;
 use el_ex_deliver;
 use el_ex_match;
+use el_ex_tuple;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -232,6 +233,13 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   match x.code {
     NdVar { n } => { in_type = el_types::with_deps(in_type, [n]); },
     _ => {}
+  }
+  if !e.first_pass && in_type is TyVector && el_ex_match::getter_place(e, x.code) {
+    sroot = place_root(e, el_ir::unspan(x.code));
+    if sroot >= 0 && e.loop_sources_replaced.contains("{e.context}:{el_vars::name_of(vars, sroot)}") {
+      mx = el_ex_call::materialize_collection(e, vars, x.code, el_types::without_deps(in_type));
+      x = ex(mx.code, x.tp);
+    }
   }
   // Only a source typed as a vector is hoisted (`matches!(in_type, Type::Vector)`): one the first
   // pass cannot type yet — a match capture's field — mints no `_vector_N` there, and the temps
@@ -1827,7 +1835,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   elem_tp = if in_t is TyText || made_vec { b.tp } else { rec_t };
-  if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && (in_t is TyText || made_vec) { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
+  has_decl = !el_types::is_unknown(declared) && !(declared is TyVoid);
+  if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && has_decl { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2345,8 +2354,21 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   out_ok = (el_convert::plain_scalar(out) || opt_scalar_out) && (push != "" || opt_narrow_out) || text_out || rec_out || vec_out;
   in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
   in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
+  in_tup_elems: vector<ir::TypeT> = [];
+  if !(in_elem is TyOptional) && in_elem is TyTuple {
+    match in_elem {
+      TyTuple { elems: ite } => {
+        for te0 in ite {
+          in_tup_elems += [te0];
+        }
+      },
+      _ => {}
+    }
+  }
+  in_tup_def = if len(in_tup_elems) > 0 { el_types::tuple_def_of(e, in_tup_elems) } else { -1 };
+  in_tup = !(in_elem is TyOptional) && in_tup_def >= 0;
   opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));
-  in_ok = el_convert::plain_scalar(in_elem) || opt_scalar_in || in_text || in_rec;
+  in_ok = el_convert::plain_scalar(in_elem) || opt_scalar_in || in_text || in_rec || in_tup;
   // A function VALUE (a local, a lambda with captures) is held in `_map_fn_N` first, minted
   // before the walk's own temporaries, and called through it (`callback_call_ref`).
   by_value = d < 0;
@@ -2363,7 +2385,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   el_vars::set_defined(vars, mv);
   idx = el_vars::create_unique(vars, "map_idx", int_t);
   el_vars::set_defined(vars, idx);
-  elm_t = if in_text || in_rec { el_types::with_deps(el_types::without_deps(in_elem), [mv]) } else { in_elem };
+  elm_t = if in_tup { ir::TyReference { n: in_tup_def, dep: [mv] } } else if in_text || in_rec { el_types::with_deps(el_types::without_deps(in_elem), [mv]) } else { in_elem };
   elm_v = el_vars::create_unique(vars, "map_elm", elm_t);
   el_vars::set_defined(vars, elm_v);
   rt = ir::TyVector { inner: out, dep: [] };
@@ -2381,6 +2403,12 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   call: ir::Node = ir::NdNull;
   if by_value {
     call = ir::NdCallRef { var: fv, args: [ir::NdVar { n: elm_v }] };
+  } else if in_tup {
+    tc = tuple_callback_call(e, vars, at, d, elm_v, in_tup_def, in_tup_elems, in_elem, out);
+    if tc == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    call = tc!;
   } else {
     cc = callback_call(e, vars, at, d, elm_v, elm_t);
     if cc == null {
@@ -2439,6 +2467,22 @@ fn walked_type(src: ir::Node, t: ir::TypeT) -> ir::TypeT {
     NdVar { n } => el_types::with_deps(el_types::base(t), [n]),
     _ => t
   }
+}
+
+fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, ttd: integer, elems: vector<ir::TypeT>, in_elem: ir::TypeT, out: ir::TypeT) -> ir::Node? {
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, ttd, elems);
+  if ub == null {
+    el::refuse(e, "a `map` over or to an element of this kind: {type_kind(in_elem)} to {type_kind(out)}");
+    return null;
+  }
+  vars.call_at = at;
+  vars.call_tok = at;
+  cr = el_ex_call::call_args(e, vars, d, [ub!.code], [ub!.tp]);
+  vars.call_at = -2;
+  if cr == null {
+    return null;
+  }
+  cr!.code
 }
 
 fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, elm_t: ir::TypeT) -> ir::Node? {
@@ -2565,9 +2609,37 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   ex(el_ir::v_block(ops, bt, "Vector comprehension"), bt)
 }
 
+// `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
+// (`struct`, `vector`, …) route to the stdlib's generic `reduce<T, U>` unless open on a type var.
+pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
+  if len(types) != 3 {
+    return true;
+  }
+  init = types[1]!;
+  if !el_types::is_unknown(init) {
+    ab0 = el_types::base(init);
+    if !(el_types::is_heap_record(ab0) || el_types::is_collection(ab0)) || ab0 is TyText {
+      return true;
+    }
+    return el_types::type_var(e, ab0) >= 0;
+  }
+  fbase = el_types::base(types[2]!);
+  match fbase {
+    TyFunction { args } => if len(args) > 0 {
+      ab1 = el_types::base(args[0]!);
+      if !(el_types::is_heap_record(ab1) || el_types::is_collection(ab1)) || ab1 is TyText {
+        return true;
+      }
+      return el_types::type_var(e, ab1) >= 0;
+    },
+    _ => {}
+  }
+  true
+}
+
 // `Parser::parse_reduce`: `v.reduce(init, f)` folds in place — the accumulator set to `init`,
 // then `acc = f(acc, elm)` for each element — in a "reduce" block answering it.
-pub fn reduce_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
   el_ex_base::start_loop(e, vars);
   if el_trace::on() {
     el_trace::route(e, "parse_reduce");
@@ -2582,30 +2654,54 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
     el::refuse(e, "a `reduce` through a function value");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if len(el::def(e, d).attributes) != 2 || !el_convert::plain_scalar(in_elem) || !el_convert::plain_scalar(out) || !el_types::is_equal(e, el_types::base(types[1]!), el_types::base(out)) {
+  text_acc = el_types::base(out) is TyText && !(out is TyOptional);
+  in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
+  in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
+  vis_attrs = len([for ra in el::def(e, d).attributes if !ra.hidden { 1 }]);
+  if vis_attrs != 2 || !(el_convert::plain_scalar(in_elem) || in_text || in_rec) || !(el_convert::plain_scalar(out) || text_acc) || !el_types::is_equal(e, el_types::base(types[1]!), el_types::base(out)) {
     el::refuse(e, "a `reduce` over or to a value that is no plain scalar, or by a function with hidden parameters");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   int_t = count_type(e);
-  acc = el_vars::create_unique(vars, "reduce_acc", el_types::without_deps(out));
+  bt = el_types::without_deps(out);
+  acc = if text_acc { el_vars::work_text_p2(vars) } else { el_vars::create_unique(vars, "reduce_acc", bt) };
   el_vars::set_defined(vars, acc);
   mv = el_vars::create_unique(vars, "reduce_vec", walked_type(list[0]!, types[0]!));
   el_vars::set_defined(vars, mv);
   idx = el_vars::create_unique(vars, "reduce_idx", int_t);
   el_vars::set_defined(vars, idx);
-  elm_v = el_vars::create_unique(vars, "reduce_elm", in_elem);
+  elm_t = if in_text || in_rec { el_types::with_deps(el_types::without_deps(in_elem), [mv]) } else { in_elem };
+  elm_v = el_vars::create_unique(vars, "reduce_elm", elm_t);
   el_vars::set_defined(vars, elm_v);
   nx = vector_step(e, mv, idx, in_elem);
   if nx == null {
     el::refuse(e, "a `reduce` over or to a value that is no plain scalar, or by a function with hidden parameters");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  fcall: ir::Node = ir::NdNull;
+  if len(el::def(e, d).attributes) == 2 && !text_acc {
+    fcall = ir::NdCall { def_nr: d, args: [ir::NdVar { n: acc }, ir::NdVar { n: elm_v }] };
+  } else {
+    vars.call_at = at;
+    vars.call_tok = at;
+    fcr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: acc }, ir::NdVar { n: elm_v }], [bt, elm_t]);
+    vars.call_at = -2;
+    if fcr == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    fcall = fcr!.code;
+  }
+  fstep = if text_acc {
+    fwork = el_vars::work_text_p2(vars);
+    ir::NdInsert { items: [el_ir::cl(e, "OpClearText", [ir::NdVar { n: fwork }]), el_ir::cl(e, "OpAppendText", [ir::NdVar { n: fwork }, fcall]), el_ir::v_set(acc, ir::NdVar { n: fwork })] }
+  } else {
+    el_ir::v_set(acc, fcall)
+  };
   steps: vector<ir::Node> = [
     el_ir::v_set(elm_v, nx!),
     ir::NdInsert { items: [vector_past_end(e, mv, idx)] },
-    el_ir::v_set(acc, ir::NdCall { def_nr: d, args: [ir::NdVar { n: acc }, ir::NdVar { n: elm_v }] })
+    fstep
   ];
-  bt = el_types::without_deps(out);
   ex(el_ir::v_block([el_ir::v_set(acc, list[1]!), el_ir::v_set(mv, list[0]!), el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "reduce loop"), ir::NdVar { n: acc }], bt, "reduce"), bt)
 }
 

@@ -127,6 +127,7 @@ loft-suite/rules/collections/Col-Group-Dup/2257-every-displaced-record-leaves-a-
 loft-suite/rules/collections/Col-Group/1160-a-variant-binding-write-means-the-field-write.loft
 loft-suite/rules/collections/Col-Group/1226-a-group-member-never-frees-a-record-its-sibling-holds.loft
 loft-suite/rules/collections/Col-Index/1910-an-index-holds-every-record-past-tree-depth-thirty.loft
+loft-suite/rules/collections/Col-Insert/1159-a-keyed-collection-filled-from-a-vector-value.loft
 loft-suite/rules/collections/Col-Insert/1914-a-trie-key-names-one-record.loft
 loft-suite/rules/collections/Col-Insert/a-repeated-hash-key-takes-the-bucket-it-displaces.loft
 loft-suite/rules/collections/Col-Len/1915-an-index-answers-len-in-both-spellings.loft
@@ -265,6 +266,8 @@ loft-suite/rules/iteration/I-Comp/two-discard-comprehensions-each-bind-their-own
 loft-suite/rules/iteration/I-For/2573-a-for-evaluates-its-sorted-or-index-source-once.loft
 loft-suite/rules/iteration/I-For/2579-a-comprehension-and-a-format-loop-evaluate-their-source-once.loft
 loft-suite/rules/iteration/I-For/a-filtered-destructure-reads-the-current-element.loft
+loft-suite/rules/iteration/I-For/a-write-the-loop-leaves-right-after-is-not-reported.loft
+loft-suite/rules/iteration/I-Map/map-filter-reduce-are-their-comprehensions.loft
 loft-suite/rules/iteration/I-Range/157-next-counter.loft
 loft-suite/rules/iteration/I-RangeFrom/1813-an-open-range-counts-until-the-body-breaks-out.loft
 loft-suite/rules/iteration/I-RangeIncl/an-inclusive-fast-path-never-forms-the-end-plus-one.loft
@@ -693,6 +696,7 @@ loft-suite/rules/types/N-Domain/1450h-the-math-guard-is-read-in-every-spelling.l
 loft-suite/rules/types/N-Domain/1478-a-text-tuple-member-fits-its-owned-slot.loft
 loft-suite/rules/types/N-Guard/an-and-of-tests-proves-each-where-it-holds.loft
 loft-suite/rules/types/N-Idem/1771-a-nullable-type-argument-collapses-t-optional.loft
+loft-suite/rules/types/N-Intro/2341-an-arm-that-returns-beside-a-null-arm-still-runs.loft
 loft-suite/rules/types/N-Intro/2450-a-nullable-return-of-a-type-declared-below-resolves.loft
 loft-suite/rules/types/N-Intro/a-null-single-is-null-on-every-backend.loft
 loft-suite/rules/types/N-Intro/a-nullable-variant-widens-into-its-enums-nullable-slot.loft
@@ -843,6 +847,7 @@ tests/scripts/184-nested-narrow-int-vector.loft
 tests/scripts/19-files.loft
 tests/scripts/191-source-dir.loft
 tests/scripts/1954-a-sibling-rebind-keeps-the-pooled-buffer.loft
+tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft
 tests/scripts/20-binary.loft
 tests/scripts/2016-a-chain-site-whose-callee-returns-its-parameter-copies-what-it-hands-up.loft
 tests/scripts/2017-a-nullable-local-rebound-from-its-own-field-frees-the-store-it-built.loft

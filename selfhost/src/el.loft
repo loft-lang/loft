@@ -257,7 +257,10 @@ pub struct El {
   // The standard library's `#loft"…"` operator templates, by definition (`create.loft` writes
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
-  pub referenced_locals: vector<integer>
+  pub referenced_locals: vector<integer>,
+  // `Parser::loop_sources_replaced` (`"{context}:{name}"`): root variables of walked collection
+  // places that a body write replaces whole — pass 2 materialises the walked source first.
+  pub loop_sources_replaced: vector<text>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -356,7 +359,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     adopted: [],
     speculative: [],
     loft_ops: [],
-    referenced_locals: []
+    referenced_locals: [],
+    loop_sources_replaced: []
   }
 }
 
