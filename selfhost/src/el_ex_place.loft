@@ -201,11 +201,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // The place, read as a value: its code names the record and position the write takes.
   vars.tuple_raw = target;
   keep_pts = vars.place_tuple_subject;
+  keep_pto = vars.place_tuple_opt;
   vars.place_tuple_subject = match e.p.nodes[target] { STupleGet { e: pte } => pte ?? -1, _ => -1 };
+  vars.place_tuple_opt = false;
   p = el_ex_assign::expression(e, vars, target);
+  pto = vars.place_tuple_opt;
   // (`read_target_type`: a `#read` in the value reads the field's type.)
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;
   vars.place_tuple_subject = keep_pts;
+  vars.place_tuple_opt = keep_pto;
   // A tuple member of an element whose index runs a user call (`v[tick(c)].1 += 5`): the
   // element is bound ONCE to a `__place_N` view of its `__tuple<…>` record, read and written
   // through that.
@@ -214,7 +218,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       NdCall { def_nr: tgd, args: tga } => {
         el0 = el_ir::unspan(tga[0] ?? ir::NdNull);
         if starts_with(el::def(e, tgd).name, "OpGet") && len(tga) == 2 && calls(e, el0, "OpGetVector") && el_ex_into::any_user_call(e, [el0]) && place_root(e, el0) >= 0 {
-          ttd = match el0 { NdCall { args: ea } => match el_types::base(el_vars::tp(vars, place_root(e, el0))) { TyVector { inner: vin } => match vin { TyTuple { elems: tes } => el_types::tuple_def_of(e, tes), _ => -1 }, _ => -1 }, _ => -1 };
+          pt0 = el_types::base(place_type(e, vars, match el0 { NdCall { args: ea } => ea[0] ?? ir::NdNull, _ => ir::NdNull }));
+          pt1 = match pt0 { TyRefVar { inner: rvi0 } => el_types::base(rvi0), _ => pt0 };
+          ttd = match pt1 { TyVector { inner: vin } => match vin { TyTuple { elems: tes } => el_types::tuple_def_of(e, tes), _ => -1 }, _ => -1 };
           if ttd >= 0 {
             f3 = el_vars::create_unique(vars, "_place", ir::TyReference { n: ttd, dep: [place_root(e, el0)] });
             vars.place_setup = [el_ir::v_set(f3, el0)];
@@ -557,7 +563,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
   // field by field, a record there or a fault.)
   // (So is an embedded struct field of such an element, `os[k].f = It { … }`.)
-  if op == "=" && e.p.nodes[rhs] is SStructLit && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && struct_ref(e, el_types::base(p.tp)) >= 0 {
+  if op == "=" && e.p.nodes[rhs] is SStructLit && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local that takes the
@@ -565,7 +571,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // The text is appended as it is, a formatted one too (no local append's flattening); any other
   // value is refused by name.
   // (An element at an index nothing proves reads as `text?`: its `_field_N` is `text?` too.)
-  unproven = p.tp is TyOptional && el_types::base(p.tp) is TyText && calls(e, el_ir::unspan(p.code), "OpGetText") && match el_ir::unspan(p.code) { NdCall { args: ua } => len(ua) == 2 && calls(e, el_ir::unspan(ua[0]!), "OpGetVector"), _ => false };
+  unproven = ((p.tp is TyOptional && calls(e, el_ir::unspan(p.code), "OpGetText") && match el_ir::unspan(p.code) { NdCall { args: ua } => len(ua) == 2 && calls(e, el_ir::unspan(ua[0]!), "OpGetVector"), _ => false }) || pto) && el_types::base(p.tp) is TyText;
   if op == "+=" && (p.tp is TyText || unproven) {
     f = el_vars::create_unique(vars, "field", if unproven { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     x = el_ex_assign::expression(e, vars, rhs);
@@ -987,7 +993,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // A record into a vector's record element is copied into the element (`copy_ref`), whatever
     // the index proves: the place is the element read (`OpGetVector`), a record there or a fault.
     // A literal is written field by field into the element instead: refused below.
-    if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && !(e.p.nodes[rhs] is SStructLit) {
+    if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || grouped_vector_elem(e, vars, rd_place)) {
       return record_place_write(e, vars, rd_place, pb, x);
     }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
@@ -1374,9 +1380,99 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
     },
     _ => {}
   }
+  if !e.first_pass {
+    gw = group_elem_record_write(e, vars, place, pt, x.code, bit);
+    if gw != null {
+      return ex(gw!, ir::TyVoid);
+    }
+  }
   src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
   dst_place = if e.first_pass { place } else { release_displaced_closures(e, vars, raw_place, place, pt) };
   ex(el_ir::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
+}
+
+fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  match place {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) >= 2 {
+        coll = el_ir::unspan(args[0]!);
+        site = el_ex_object::keyed_field_site(e, vars, coll);
+        return site != null && len(el_ex_object::keyed_group_members(e, site!.tp, site!.off)) >= 2;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
+  rd = struct_ref(e, pt);
+  kt = el::def(e, rd).known_type;
+  d_nr = -1;
+  args: vector<ir::Node> = [];
+  match place {
+    NdCall { def_nr, args: ca } => {
+      nm = el::def(e, def_nr).name;
+      if nm != "OpVectorRef" && nm != "OpVectorRefNullable" {
+        return null;
+      }
+      d_nr = def_nr;
+      args = ca;
+    },
+    _ => return null
+  }
+  if len(args) < 2 {
+    return null;
+  }
+  coll = el_ir::unspan(args[0]!);
+  site = el_ex_object::keyed_field_site(e, vars, coll);
+  if site == null {
+    return null;
+  }
+  members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
+  if len(members) < 2 {
+    return null;
+  }
+  base = match coll { NdCall { args: gfa } => if len(gfa) > 0 { gfa[0]! } else { return null }, _ => return null };
+  ops: vector<ir::Node> = [];
+  to = place;
+  idx = el_ir::unspan(args[-1]!);
+  if !(idx is NdVar || idx is NdInt) {
+    itmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));
+    el_vars::set_defined(vars, itmp);
+    ops += [el_ir::v_set(itmp, args[-1]!)];
+    nargs = [for a in args { if a#index == len(args) - 1 { ir::NdVar { n: itmp } } else { a } }];
+    to = ir::NdCall { def_nr: d_nr, args: nargs };
+  }
+  croot = place_root(e, coll);
+  elem_tp = el_types::with_deps(el_types::without_deps(pt), if croot >= 0 { [croot] } else { [] });
+  found = el_vars::work_ref(vars, elem_tp);
+  el_vars::set_var_type(vars, found, elem_tp);
+  el_vars::mark_inline(vars, found, "group_elem_write");
+  el_vars::set_skip_free(vars, found, "group_elem_write");
+  ops += [el_ir::v_set(found, to)];
+  for m in members {
+    if m.off != site!.off {
+      ops += [el_ir::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+    }
+  }
+  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
+  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
+  ops += [el_ir::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])];
+  fld = -1;
+  for sf in el_schema::struct_fields(e, site!.tp) {
+    if fld < 0 && sf.position == site!.off {
+      fld = sf#index;
+    }
+  }
+  if fld >= 0 {
+    ops += [el_ir::cl(e, "OpLinkRecord", [base, ir::NdVar { n: found }, ir::NdInt { n: site!.tp }, ir::NdInt { n: fld }])];
+  }
+  ir::NdInsert { items: ops }
 }
 
 // `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first

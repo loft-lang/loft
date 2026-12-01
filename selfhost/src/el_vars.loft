@@ -216,6 +216,7 @@ pub struct Vars {
   // The subject node of a tuple member an assignment writes (`v[i].1 += 5`): its element is
   // read dense there, the write's place.
   pub place_tuple_subject: integer = -1,
+  pub place_tuple_opt: boolean = false,
   // `MemberWalk::only_read`'s answer, approximated: the tuple shadows a body writes a heap
   // member of (their seed is the copy; any other is the alias).
   pub heap_member_written: vector<integer>,

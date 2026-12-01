@@ -3277,6 +3277,13 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   if el_types::narrow_vector(t) {
     return el_schema::vector_type(e, el_schema::content_type(e, t));
   }
+  match t {
+    TyTuple { elems: tes } => {
+      ttd = el_types::tuple_def_of(e, tes);
+      return if ttd < 0 || el::def(e, ttd).known_type == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, el::def(e, ttd).known_type) };
+    },
+    _ => {}
+  }
   el_schema::schema_type(e, "vector<{nm}>")
 }
 

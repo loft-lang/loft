@@ -51,6 +51,19 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
   for n in elems {
+    if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) {
+      tsyn = el_types::struct_enum_def(want_elems[n#index]!);
+      tpay = el_ex_into::nullable_payload(e, tsyn);
+      if el_ex_into::literal_of(e, n, tpay) {
+        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, n);
+        if nb == null {
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        items += [nb!];
+        tps += [ir::TyOptional { inner: ir::TyReference { n: tpay, dep: [] } }];
+        continue;
+      }
+    }
     if n#index < len(want_elems) && keyed_kind(el_types::base(want_elems[n#index]!)) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
@@ -699,6 +712,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
   vars.boxed_tuple_at = tg_outer_boxed;
   // The element of a member an assignment writes is its place: read dense (`OpGetVector`).
   if te! == vars.place_tuple_subject && x.tp is TyOptional && el_types::base(x.tp) is TyTuple {
+    vars.place_tuple_opt = true;
     match el_ir::unspan(x.code) {
       NdCall { def_nr: nd, args: na } => {
         if el::def(e, nd).name == "OpGetVectorNullable" || el::def(e, nd).name == "OpGetVector" {
@@ -839,7 +853,24 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
         _ => {}
       }
     },
-    _ => {}
+    _ => {
+      match xlt {
+        TyReference { n: cbd } => {
+          if starts_with(el::def(e, cbd).name, "__tuple<") && index >= 0 && index < len(el::def(e, cbd).attributes) {
+            cmt = el::def(e, cbd).attributes[index]!.typedef[0] ?? ir::TyVoid;
+            if e.first_pass && (cmt is TyOptional) && struct_ref(e, el_types::base(cmt)) >= 0 {
+              return ex(ir::NdNull, el_types::without_deps(cmt));
+            }
+            if !e.first_pass && is_nullable_wrapper(e, cmt) {
+              csyn = el_types::struct_enum_def(cmt);
+              cnslot = el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, cbd, el::def(e, cbd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, csyn).known_type }]);
+              return ex(cnslot, el_types::without_deps(cmt));
+            }
+          }
+        },
+        _ => {}
+      }
+    }
   }
   // (An element read by a variable index is a `τ?` tuple: its member is read off the element
   // as a dense one's is — `(T-Absent)`: an absent element's members are null.)

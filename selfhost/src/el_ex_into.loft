@@ -37,6 +37,7 @@ use el_ex_deliver;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
+use el_ex_name;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -1864,11 +1865,91 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if place_root(e, x.code) >= 0 {
     return ex(nullable_pick(e, x.code, pp, s_kt), rt);
   }
+  scall_d = slot_call_def(e, x.code);
+  if scall_d >= 0 {
+    shd = match el_types::base(el::def(e, scall_d).returned[0] ?? ir::TyVoid) { TyReference { n: shn } => shn, _ => -1 };
+    if shd >= 0 {
+      owner = el_vars::work_ref(vars, ir::TyReference { n: shd, dep: [] });
+      el_vars::set_defined(vars, owner);
+      scall = slot_call_node(e, x.code);
+      rooted = replace_slot_root(e, x.code, ir::NdVar { n: owner });
+      viewed = ir::TyOptional { inner: ir::TyReference { n: sd, dep: [owner] } };
+      return ex(el_ir::v_block([el_ir::v_set(owner, scall), nullable_pick(e, rooted, pp, s_kt)], viewed, "nullable_slot_read"), viewed);
+    }
+  }
   // Anything else is named first, in a work-ref that borrows the slot's store.
   named = el_vars::work_ref(vars, x.tp);
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
   ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt)], rt, "nullable_slot_read"), rt)
+}
+
+fn slot_call_def(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: cd } => if starts_with(el::def(e, cd).name, "Op") { slot_call_def(e, args[0]!) } else { cd },
+        _ => slot_call_def(e, args[0]!)
+      }
+    } else { -1 },
+    _ => -1
+  }
+}
+
+fn slot_call_node(e: el::El, n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: cd } => if starts_with(el::def(e, cd).name, "Op") { slot_call_node(e, args[0]!) } else { args[0]! },
+        _ => slot_call_node(e, args[0]!)
+      }
+    } else { ir::NdNull },
+    _ => ir::NdNull
+  }
+}
+
+fn replace_slot_root(e: el::El, n: ir::Node, rep: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_slot_root(e, inner, rep) },
+    NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
+      na = args;
+      na[0] = match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: cd } => if starts_with(el::def(e, cd).name, "Op") { replace_slot_root(e, args[0]!, rep) } else { rep },
+        _ => replace_slot_root(e, args[0]!, rep)
+      };
+      ir::NdCall { def_nr: d, args: na }
+    } else { n },
+    _ => n
+  }
+}
+
+pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
+  if e.first_pass || !wanted || el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
+    return -1;
+  }
+  match el_ir::unspan(value) {
+    NdCall { def_nr: gd, args: ga } => {
+      if el::def(e, gd).name != "OpGetField" || len(ga) != 3 {
+        return -1;
+      }
+      match el_ir::unspan(ga[0]!) {
+        NdCall { def_nr: cd } => {
+          hd = match el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
+          if hd < 0 {
+            return -1;
+          }
+          nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
+          el_vars::mark_inline(vars, nv, "read_through_enum_slot");
+          if el_ex_base::projection_op(el::def(e, cd).name) {
+            el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
+          }
+          nv
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
 }
 
 // `read_through_enum_slot` (`@FR-L-Null-Which`, loft#1529): a struct enum's `E?` FIELD read
@@ -1889,8 +1970,18 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
       }
     },
     NdCall { def_nr: gd, args: ga } => {
-      if el::def(e, gd).name == "OpGetField" && len(ga) == 3 && place_root(e, el_ir::unspan(ga[0]!)) >= 0 {
-        return el_ir::v_if(el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el_ir::cl(e, "OpNullRefSentinel", []), code);
+      if el::def(e, gd).name == "OpGetField" && len(ga) == 3 {
+        if el_ex_name::repeatable_place(e, el_ir::unspan(code)) {
+          return el_ir::v_if(el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el_ir::cl(e, "OpNullRefSentinel", []), code);
+        }
+        if vars != null {
+          named = enum_slot_name(e, vars!, code, true);
+          if named >= 0 {
+            slot = el_ir::cl(e, "OpGetField", [ir::NdVar { n: named }, ga[1]!, ga[2]!]);
+            absent = el_ir::cl(e, "OpEqInt", [el_ir::cl(e, "OpGetInt4", [ir::NdVar { n: named }, ga[1]!]), ir::NdInt { n: 0 }]);
+            return el_ir::v_block([el_ir::v_set(named, ga[0]!), el_ir::v_if(absent, el_ir::cl(e, "OpNullRefSentinel", []), slot)], el_types::with_deps(tp, [named]), "enum_slot_read_named");
+          }
+        }
       }
     },
     _ => {}

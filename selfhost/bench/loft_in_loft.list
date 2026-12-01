@@ -128,6 +128,7 @@ loft-suite/rules/collections/Col-Group/1160-a-variant-binding-write-means-the-fi
 loft-suite/rules/collections/Col-Group/1226-a-group-member-never-frees-a-record-its-sibling-holds.loft
 loft-suite/rules/collections/Col-Index/1910-an-index-holds-every-record-past-tree-depth-thirty.loft
 loft-suite/rules/collections/Col-Insert/1159-a-keyed-collection-filled-from-a-vector-value.loft
+loft-suite/rules/collections/Col-Insert/1572-an-ordered-collection-displaces-a-repeated-key.loft
 loft-suite/rules/collections/Col-Insert/1914-a-trie-key-names-one-record.loft
 loft-suite/rules/collections/Col-Insert/a-repeated-hash-key-takes-the-bucket-it-displaces.loft
 loft-suite/rules/collections/Col-Len/1915-an-index-answers-len-in-both-spellings.loft
@@ -220,6 +221,7 @@ loft-suite/rules/heap/H-Drop/an-unbound-literal-of-struct-enum-variants-releases
 loft-suite/rules/heap/H-Free/2526-a-text-match-arm-that-may-return-keeps-its-value.loft
 loft-suite/rules/heap/H-Free/a-captured-view-of-a-call-result-is-released-once-past-an-early-exit.loft
 loft-suite/rules/heap/H-FreeTwice/2576-a-tuple-member-built-from-a-literal-is-freed-once.loft
+loft-suite/rules/heap/H-FreeTwice/2577-a-nullable-member-of-a-calls-tuple-is-a-view-held-while-it-is-read.loft
 loft-suite/rules/heap/H-FreeTwice/2675-a-join-call-arm-in-a-loop-releases-its-buffer-once.loft
 loft-suite/rules/heap/H-FreeTwice/2680-a-local-rebound-by-a-join-after-a-conditional-literal-releases-each-store-once.loft
 loft-suite/rules/heap/H-Handle/a-copied-file-reads-at-its-own-cursor.loft
@@ -261,6 +263,7 @@ loft-suite/rules/interfaces/G-Mono/a-generic-record-parameter-reassigns-like-its
 loft-suite/rules/interfaces/G-Mono/a-generic-reserves-at-its-elements-width.loft
 loft-suite/rules/interfaces/G-Mono/a-spec-part-only-some-instances-execute-renders-on-those.loft
 loft-suite/rules/interfaces/G-Sat/1818-a-bound-is-satisfied-only-by-a-member-that-takes-its-parameters.loft
+loft-suite/rules/iteration/I-Comp/2663-a-comprehension-over-a-destination-cleared-in-place-reads-what-it-held.loft
 loft-suite/rules/iteration/I-Comp/a-comprehension-destructures-its-element.loft
 loft-suite/rules/iteration/I-Comp/two-discard-comprehensions-each-bind-their-own-variable.loft
 loft-suite/rules/iteration/I-For/2573-a-for-evaluates-its-sorted-or-index-source-once.loft
@@ -276,6 +279,7 @@ loft-suite/rules/layout/L-Align/pln110-size-struct.loft
 loft-suite/rules/layout/L-Narrow-Spare/1634-a-narrow-types-default-is-the-same-at-every-frame-boundary.loft
 loft-suite/rules/layout/L-Narrow-Spare/two-aliases-one-value-apart-answer-an-overflow-alike.loft
 loft-suite/rules/layout/L-Null-Tag/a-pattern-binds-a-nullable-record-field-through-its-tag.loft
+loft-suite/rules/layout/L-Null-Which/2443-a-struct-enum-element-read-off-a-call-borrows-the-vector.loft
 loft-suite/rules/layout/L-Null-Which/2572-a-join-of-a-nullable-field-with-null-reads-its-tag.loft
 loft-suite/rules/layout/L-Null-Which/2609-a-literal-written-under-a-tagged-holder-is-the-field-s-value.loft
 loft-suite/rules/layout/L-Null-Which/2618-the-child-of-an-absent-holder-reads-null.loft
@@ -394,6 +398,7 @@ loft-suite/rules/ownership/O-Latest/a-tail-call-frees-the-store-its-buffer-var-s
 loft-suite/rules/ownership/O-Latest/a-whole-value-copy-of-a-droppable-releases-once.loft
 loft-suite/rules/ownership/O-LazyBuffer/1647-a-moved-call-result-is-released-once.loft
 loft-suite/rules/ownership/O-LazyBuffer/a-path-that-makes-no-call-frees-only-the-null-sentinel.loft
+loft-suite/rules/ownership/O-Move/1625-an-explicit-return-of-an-element-records-its-borrow.loft
 loft-suite/rules/ownership/O-Move/1884-a-call-bound-after-an-argument-preamble-is-copied-or-adopted.loft
 loft-suite/rules/ownership/O-Move/2385-a-call-with-a-unit-variant-argument-answers-and-releases-its-fresh-record.loft
 loft-suite/rules/ownership/O-Move/2674-a-local-bound-from-a-call-that-may-answer-its-literal-argument-owns-one-store.loft
@@ -787,6 +792,7 @@ tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft
 tests/scripts/1512-a-tuple-argument-call-member-releases-once.loft
 tests/scripts/1513-a-rebound-adoption-hooks-live-memory.loft
 tests/scripts/1522-a-rebind-releases-the-buffer-it-adopted.loft
+tests/scripts/1523-a-displaced-free-asks-the-container-it-came-from.loft
 tests/scripts/1549-a-pooled-buffer-releases-its-previous-occupant.loft
 tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft
 tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft
