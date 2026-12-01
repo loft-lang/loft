@@ -741,13 +741,14 @@ Open:
   owner slot is null at run time (the store went into the kept record, or the hand-over moves
   it); `hold` keeps only a slot's stores, so the records find the slot never null, the take
   unreachable, and the displaced record's cascade ending the store on every path.  Keeping the
-  null is not enough: the store's holders are the NAMES reaching a record (`first`,
-  `___clos_1`, `__kept_N`, `__fkeep_N`), so after a join `[w, first, ___clos_1]` claims two
-  records hold one store, and a cascade that ends it on the alternatives naming its record
-  depends on which generation of the record it reads first — false leaks instead.  Following
-  it needs the holder model (`SInfo`'s name sets) to name a record by its STORE, with the older
-  generation standing for every earlier record: [@PLN237](plans/237-record-keyed-holders/README.md),
-  whose `probes/stash_matrix.py` scores the 24 stash shapes.
+  null is not enough: the checker also cannot decide the hand-over's guards, so it follows
+  arms the program never takes — a fn-ref's closure against a local
+  (`distinct(OpFnRefClosure(__fkeep_N), __kept_N)`; `pairs::place_of` has no place for it) and
+  a slot against a slot (`distinct(slot(r, 0), slot(k, 12))`; `pair_places` drops the pair).
+  Naming records by their store instead of by the names reaching them does not help: one
+  shape's exit end runs through a single earlier record, which the older-generation key cannot
+  name and the name `first` can.  [@PLN237](plans/237-record-keyed-holders/README.md) adds the
+  two place kinds; its `probes/stash_matrix.py` scores the 24 stash shapes.
 - With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
   pass, and the loop join reads the state of a pass that may not have run: a MISS.
 

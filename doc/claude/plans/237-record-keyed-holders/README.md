@@ -3,11 +3,13 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# 237 — A record holds a captured store by its store key
+# 237 — The store records decide the kept-record hand-over's guards
 
 ## Status
 
-Open, `status:future` — design partial, nothing built.  Tracked by
+Active — P0 done: it FALSIFIED the record-keyed holder this plan opened with
+([`probes/answer.md`](probes/answer.md)); re-cut around what the three shapes need.  The
+directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
 The store records ([STORE_RECORDS.md](../../STORE_RECORDS.md)) say who holds a store by the
@@ -33,14 +35,22 @@ one store and the end depended on which generation of the record the drop read f
 
 ## Goal
 
-The records name a record that holds a captured store by the record's STORE key, so the
+The records decide every guard the hand-over runs (`scopes::closure_keep_handover`), so the
 three shapes read clean, nothing in the suite moves, and no `@catches` pair stops reading
 CAUGHT.
+
+P0's verdict: neither false finding is a lost holder.  Both are hand-over guards the checker
+cannot decide, so it follows arms the program never takes — a fn-ref's closure against a
+local (`distinct(OpFnRefClosure(__fkeep_5), __kept_2)`: `pairs::place_of` has no place for
+`OpFnRefClosure(x)`) and a slot against a slot (`distinct(slot(___clos_1, 0),
+slot(__kept_2, 12))`: `pair_places` drops slot-to-slot pairs).  And one exit's certain end
+runs through ONE earlier record (`one_none_1`: `first` names R1 after R2 was built), which an
+older-generation key cannot carry and the name `first` can.
 
 ## Effort + design
 
 - **Effort:** MH
-- **Design:** ~ (the holder; the older-generation question is open, P0 decides it)
+- **Design:** ~ (the pair relation's two missing place kinds; Q1 decides their shape)
 
 ## Composition matrix — Stage A
 
@@ -58,38 +68,30 @@ No crossing pass: the work is internal to the checker and ships no language surf
 
 | Item | Source | Verify | Status |
 |---|---|---|---|
-| **P0** — the answer by hand | this file § Open questions 1 | `probes/answer.md`: the holder state at the take, the pass-end join, the displaced cascade and the exit for `every_before_1` and `one_none_1`, each certain end named with the holder that carries it; falsified if one rests on a summary (older-generation) holder | Open |
-| **P1** — a holder type | `SInfo` in `src/store_records.rs` | every holder set keyed by `Holder::{Var, Record}`, only `Var` used: `stash_matrix.py`, the suite sweep, `catches_records.py` and `own_sweep.py --chapter closures` with each `LOFT_NO_KEPT_*` switch all byte-identical to before | Open |
-| **P2** — record holders | `Run::hold`, `demote`, `end_record_slots`, `end_slots` | an owner-slot write holds by `Record(k)`; `demote` renames `Record(k)` to the older key; a record's end (its cascade, its free) ends by `Record(k)` as `end_only` ends by a name, alternatives included; a slot keeps its null.  `stash_matrix.py` reads 0 false findings; sweep CLEAN; no CAUGHT pair lost; `LOFT_RECORDS_NO_RECORD_HOLDERS=1` gives back today's table | Open |
-| **P3a** — retire the name stand-in on a reset | the substitution that makes a fn-ref a holder when `___clos_N` is reset | removed with the P1 comparison against P2: identical findings | Open |
-| **P3b** — a null slot write forgets by record | `NULL_SLOT_FORGETS` (forgets the variable written through) | the same comparison | Open |
-| **P3c** — `__kept_N` no record name | `decide::is_record_name` | the same comparison | Open |
-| **P4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
+| **P0** — the answer by hand | [`probes/answer.md`](probes/answer.md) | falsified if a certain end rests on the older-generation summary | Done — falsified the record-keyed holder |
+| ~~P1–P3~~ — a holder type, record holders, the name stand-ins retired | — | — | Withdrawn by P0 |
+| **Q1** — a place for a fn-ref's closure | `pairs::place_of`, `pair_places` | `OpFnRefClosure(x)` compared with a local is a pair the relation keeps, through the copy `__kept_N = ___clos_1` under `!distinct(OpFnRefClosure(first), ___clos_1)`; `one_none_1` and `par_none_1` read clean in `stash_matrix.py` with Q3, sweep CLEAN, no CAUGHT pair lost | Open |
+| **Q2** — slot-to-slot pairs | `pair_places` (`(Slot, Slot) => {}`) | the hand-over's `distinct(slot(r, 0), slot(k, 12))` decided; `every_before_*` read clean with Q3, the same gates | Open |
+| **Q3** — a slot keeps its null | `Run::hold` | a closure slot written from a value that may be null keeps `Pt::Null`, so the take arm is reachable; alone it moves no cell (measured), so it lands with Q1 and Q2, each under its own switch | Open |
+| **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
 
 ## Phase ordering
 
-1. P0 first: it can kill the design for the cost of a page.  A certain end that needs one
-   earlier record — not every earlier one — means the older generation cannot carry it,
-   and P2 needs a key per pass or the pair relation over slot places instead.
-2. P1 before P2, so P2's diff is the semantics alone.
-3. P3's three removals one at a time, each against P2's table: a stand-in the record
-   holders make redundant is deleted, one that still decides a finding stays and says why.
-4. P4 last: it reads what P2 made visible.
+1. Q3 is a precondition of both Q1 and Q2 and can go red on neither alone, so it lands with
+   the first of them, behind a switch of its own.
+2. Q1 before Q2: `one_none_1` is the smaller program and its guard (a closure against a
+   local) is the simpler place.
+3. Q4 last: it reads what Q1 and Q2 made visible.
 
 ## Open design questions
 
-1. **The older generation as a holder.**  `SKey { older: true }` stands for every earlier
-   record of a build site.  A cascade of ONE earlier record ends what that record holds,
-   so it can end `Record(older)`'s stores only maybe — which is the false leak the measured
-   cure produced.  Under `@FR-L-CapKeep` (one owner per captured store) the exit's certain
-   end may come from the store's other holder instead (`__own_w` or the current record);
-   P0 checks that for each shape.
-2. **Which name sets take record holders.**  `live` and `alts` do; `ended` and `stale`
-   answer a READ of a name, which a record holder never is (a read through a record is
-   `use_points`); `handed_by` and `cover` likewise.  P1 settles each.
-3. **The pair relation.**  `pairs::Place::Slot(var, off)` keys a slot by the variable naming
-   its record — the same churn.  Keyed by the record store as well, or left: decided by
-   whether P2 needs a slot pair at all.
+1. **The closure's place.**  `Place::Var` of a fn-ref names the fn-ref, whose closure is a
+   record store; `OpFnRefClosure(x)` compared by identity reads that store.  A place of its
+   own (`Place::Closure(x)`), or the fn-ref's `Place::Var` read through its record — decided
+   by which keeps the copy `__kept_N = ___clos_1` correlated with `first`.
+2. **Slot-to-slot combinations.**  A combination today carries the record a SLOT place is
+   read from (`Combo.0`); two slot places need both records.  Widening `Combo`, or a second
+   relation for slot pairs — decided by how much of `pairs.rs` reads `Combo.0`.
 
 ## Cross-arc dependencies
 
@@ -100,9 +102,8 @@ No crossing pass: the work is internal to the checker and ships no language surf
 
 ## Documentation
 
-- `STORE_RECORDS.md` § The record: the holder model (a name or a record store), and
-  § The pair relation, Open: the first item removed, the second re-scored by P4.
-- `STORE_RECORDS.md`: the `LOFT_RECORDS_NO_RECORD_HOLDERS` switch beside the others.
+- `STORE_RECORDS.md` § The pair relation: the two new place kinds and their switches, and
+  § Open: the first item removed, the second re-scored by Q4.
 - `../loft-suite/rules/closures/L-CapKeep/`: a cell for each of the three shapes, read clean
   by the records.
 - `tests/catches_records.baseline`: re-measured, shorter only.
