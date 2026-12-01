@@ -395,13 +395,15 @@ impl Run<'_> {
                 // it is live: a path on which `w` names no record does not hold it there.
                 // Only an adopting OWNER slot (`__own_x` or a slot `k`'s `_OpDropAll` frees)
                 // takes its store over; a borrowed or view capture does not.
-                let owner_slot = src.is_some_and(|x| {
+                let owner_src = src.is_some_and(|x| {
                     self.data
                         .def(self.d_nr)
                         .variables
                         .name(x)
                         .starts_with("__own_")
-                }) || (!held.pts.contains(&Pt::Null)
+                });
+                let owner_slot = owner_src
+                    || (!held.pts.contains(&Pt::Null)
                     && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
                     && owner_slot
