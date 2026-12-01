@@ -729,7 +729,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A body whose type borrows nothing — a fresh call, a join of one and a null — answers the
   // collection as it is.)
   if !e.first_pass && keyed_kind(el_types::base(result)) && !kparam && !kcopied && len(el_types::deps(b.tp)) > 0 {
-    kv = match body_tail(code) { NdVar { n } => if !vars.vars[n].argument && keyed_kind(el_types::base(el_vars::tp(vars, n))) { n } else { -1 }, _ => -1 };
+    ktail_peeled = el_ex_deliver::peel_tail_blocks(body_tail(code));
+    kv = match ktail_peeled { NdVar { n } => if !vars.vars[n].argument && keyed_kind(el_types::base(el_vars::tp(vars, n))) { n } else { -1 }, _ => -1 };
     // (…and a join whose every leaf is such a local or a keyed literal: each arm hands up its own
     // store, the body typed without a borrow and each arm keeping its own.)
     if kv < 0 && !(result is TyOptional) && body_tail(code) is NdIf && keyed_owned_leaves(e, vars, body_tail(code)) {
@@ -850,14 +851,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       rename_onto(e, vars, rb, vmw);
     }
   }
-  if rb >= 0 && e.first_pass && !mat_tail && el_convert::struct_enum(el_types::base(result)) && match body_tail(code) { NdBlock { block: tvb3 } => tvb3[0].name == "vector_match" && !el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
+  if rb >= 0 && e.first_pass && !mat_tail && (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && match body_tail(code) { NdBlock { block: tvb3 } => tvb3[0].name == "vector_match" && !el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
+    vm_binds = false;
     for vmd in el_types::deps(b.tp) {
-      if vmd >= 0 && vmd < len(vars.vars) && !vars.vars[vmd].argument {
+      if vmd >= 0 && vmd < len(vars.vars) && !vars.vars[vmd].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd) || !el_types::is_equal(e, el_types::base(el_vars::tp(vars, vmd)), el_types::base(result))) {
         el_trace::retpromo(e, vars, vmd, "Bind");
+        vm_binds = true;
       }
     }
     vmba = attr_nr(el::def(e, e.context), "__retbuf");
-    if vmba >= 0 {
+    if vmba >= 0 && (el_convert::struct_enum(el_types::base(result)) || vm_binds) {
       vmret = el::def(e, e.context).returned[0] ?? result;
       if !el_types::deps(vmret).contains(vmba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(vmret, el_types::deps(vmret) + [vmba])];
@@ -1075,6 +1078,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // …and so does a slice `match` whose every arm is such a literal: each built in its own
       // work ref, handed up as it is (`ref_return` takes no promotion: `last=vector_match`).
       if built == null && match el_ir::unspan(body_tail(code)) { NdBlock { block: vmt } => vmt[0].name == "vector_match", _ => false } && cursor_arms_answer(e, vars, body_tail(code)) && view_arm_param(e, vars, body_tail(code)) < 0 {
+        built = code;
+        arms_answer = true;
+      }
+      // (A nested value `"block"` whose tail is a local of that block, `{ b = mkb(n); b }`, or a
+      // `vector_match` whose arm is such a block, `match p { [a, ..] => { x = a; x }, _ => null }`,
+      // stays `AsIs` in the parser where the buffer was not bound: `(H-Materialise)` in `scopes`
+      // materialises the dying inner local into `__ref_p2_N`.)
+      if built == null && !buffer_bound(e) && nested_block_local_tail(e, vars, body_tail(code)) {
         built = code;
         arms_answer = true;
       }
@@ -1935,6 +1946,9 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
         e.view_renamed += [d];
       }
     } else {
+      if !enum_result {
+        el_trace::retpromo(e, vars, w, "Bind");
+      }
       el_vars::unregister_work_ref(vars, w);
       ba = attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_null::return_buffer(e, vars)));
       ret = el::def(e, d).returned[0];
@@ -1957,6 +1971,9 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
     return null;
   }
   if w != buf {
+    if !enum_result {
+      el_trace::retpromo(e, vars, w, "Bind");
+    }
     el_vars::unregister_work_ref(vars, w);
   }
   owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]);
@@ -2813,9 +2830,9 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   if arms == null {
     return null;
   }
-  if el_convert::struct_enum(el_types::base(result)) && !el_ex_null::match_subject_is_local(vars, tail) {
+  if (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && !el_ex_null::match_subject_is_local(vars, tail) {
     for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
-      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument {
+      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
         el_trace::retpromo(e, vars, vmd2, "Bind");
       }
     }
@@ -4003,6 +4020,46 @@ fn has_fresh_bind_site(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     NdBlock { block } => { for o in block[0].operators { if has_fresh_bind_site(e, vars, o) { return true; } } false },
     NdLoop { block } => { for o in block[0].operators { if has_fresh_bind_site(e, vars, o) { return true; } } false },
     NdInsert { items } => { for it in items { if has_fresh_bind_site(e, vars, it) { return true; } } false },
+    _ => false
+  }
+}
+
+fn nested_block_local_tail(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      b0 = block[0];
+      if b0.name == "block" {
+        p = el_ex_deliver::peel_tail_blocks(u);
+        return match p {
+          NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && !vars.vars[bv].argument,
+          NdBlock { block: mb0 } => mb0[0].name == "materialized_view_return",
+          NdIf { cond: _, t: it, f: ifalse } => (match el_ir::unspan(it) { NdBlock { block: tb0 } => tb0[0].name == "materialized_view_return", _ => false }) || (match el_ir::unspan(ifalse) { NdBlock { block: fb0 } => fb0[0].name == "materialized_view_return", _ => false }),
+          _ => false
+        };
+      }
+      if b0.name == "vector_match" && len(b0.operators) > 0 {
+        return vm_nested_block_arms(e, vars, b0.operators[-1]!);
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn vm_nested_block_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdIf { cond: _, t, f } => vm_nested_block_arms(e, vars, t) && vm_nested_block_arms(e, vars, f),
+    NdNull => true,
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel",
+    NdBlock { block } => {
+      ab = block[0];
+      if ab.name == "slice_binding" && len(ab.operators) > 0 {
+        return nested_block_local_tail(e, vars, ab.operators[-1]!);
+      }
+      nested_block_local_tail(e, vars, u)
+    },
     _ => false
   }
 }
