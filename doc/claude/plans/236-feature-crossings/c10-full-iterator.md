@@ -5,6 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN236 C10 — the fully functional iterator: the design
 
+The known issues, each with its design and its steps: [c10-iterator-issues.md](c10-iterator-issues.md).
+
 The design for finishing C10 ([c10-shared-cursor.md](c10-shared-cursor.md)): every source a `for`
 walks is a cursor, and a loop and its cursor answer alike on every question, whether the
 source is a vector, a slice of one, a text, a slice of one, a range like `0..20` or a keyed
