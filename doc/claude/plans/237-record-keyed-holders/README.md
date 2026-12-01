@@ -11,7 +11,9 @@ Active — P0 done: it FALSIFIED the record-keyed holder this plan opened with
 ([`probes/answer.md`](probes/answer.md)); re-cut around what the three shapes need.  Q1 done:
 the two one-pass shapes read clean; it costs one CAUGHT pair that was caught only through a
 path the program never takes (below).  Q3 built and measured: it adds false findings and is
-withdrawn.  Q2 is next.  The
+withdrawn.  G0 done: a set of heap graphs carried beside the records
+(`src/store_records/shapes.rs`, `LOFT_RECORDS_SHAPES=1`) and compared with them over the
+stash shapes and the suite (below); Q2 waits on what G0 decides.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -78,6 +80,7 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **Q2** — slot-to-slot pairs | `pair_places` (`(Slot, Slot) => {}`) | the hand-over's `distinct(slot(r, 0), slot(k, 12))` decided; `every_before_*` read clean, the same gates | Open |
 | ~~Q3~~ — a slot keeps its null | `Run::hold`, `join_slots` | built: a mixed null-or-store write keeps the null, a join of a held slot with an empty one adds it.  It brings back the one-pass shapes' false finding, adds one to the suite cell `L-CapOne/2281-…`, and removes none | Withdrawn by measurement |
 | **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
+| **G0** — a set of heap graphs beside the records | `shapes.rs`; the hooks in `eval` (bind, call, test, join) | `probes/shapes_compare.py` over the stash shapes and the suite: the records' results unchanged, every disagreement listed | Done — see below |
 
 ## What Q1 built
 
@@ -103,10 +106,54 @@ the store) caught it, and was withdrawn: it also fires on three suite cells wher
 generator owns a capture twice for a moment and gives one up before any cascade
 (`L-CapOne/2281-…`, `L-CapOwn/1476-…`, `L-CapOwn/a-rebuild-in-a-loop-…`).
 
+## G0 — the graph set beside the records
+
+The records keep one value set per local and per slot and merge them at every join, so a
+fact about several names on ONE path (`first` names R1, `second` names R2, both slots hold
+`w`'s store) is lost; every mechanism Q1 needed puts a piece of that back.  G0 carries,
+inside each `State`, a set of heap graphs instead: in one graph each local names one node or
+null, each slot names one node or null, each node is freed or not.  A join keeps both sides'
+graphs; a node no local reaches is dropped, so a record is told apart by the names that
+reach it, not by its build site; past 256 graphs a state gives up.  The records still drive
+the walk (which arms run, the loop fixpoint); the graphs refine each test by their own
+reading, and where the records rule out an arm a graph is SURE runs, the graphs go through it
+on a throwaway copy of the walk.  The records' own results do not move: off, nothing runs; on,
+`own_sweep.py` still reads CLEAN 1777/1777 and `catches_records.py` 76 of 118.
+
+Measured with `probes/shapes_compare.py` (a leak is not counted: the graphs do not look for
+one):
+
+| Group | Records and graphs agree | Graphs only | Records only |
+|---|---|---|---|
+| 24 stash shapes, cures on and hand-over off (48 runs) | 34 | CAUGHT 8 (every MISS of the records); 4 STATIC | 2 STATIC (`every_before_*`, the graphs read clean) |
+| 118 `@catches` pairs, cure off | 74 | CAUGHT 1 (the witness-off pair Q1 lost); 2 STATIC; 1 gave up | CAUGHT 38; 5 STATIC |
+| 1777 suite cells, no switch | 1763 CLEAN | 8 STATIC; 6 gave up | — |
+
+What the numbers say:
+
+- **On closures the graphs are what the records approximate.**  They catch the 8 misses, the
+  witness-off double free (two cascades through `first` and `second` at the exit), and read
+  the remaining `every_before_*` false finding clean, with no mechanism of their own for any
+  of it.  At most 65 graphs in a stash shape.
+- **The 4 stash STATIC are a policy question, not a modelling error.**  Traced (`one_before_1`
+  with the hand-over off): the graph stashes on passes 0 and 1, which `if i == 1` forbids; the
+  graphs do not read integer conditions.  A graph finding means "on a path the code's own
+  guards allow".
+- **The 38 records-only catches are lowerings the graphs do not model yet**: lifts, coalesce
+  temps, buffer witnesses, retbufs, views of projections.  The graphs track locals, closure
+  slots, `OpDatabase`, the frees and cascades, and a mint the records place at a bind.
+- **The records rule out arms the graphs are sure run** (376 in the stash shapes): one traced
+  is `OpFnRefDetachShared`, which nulls a fn-ref the records still read as naming its record.
+  Each is a records arm-pruning the graphs contradict.
+- Reading a value copy (`c = a` of a value struct) as an alias was the largest false-finding
+  class (129 → 8): a bind takes a new node wherever the records mint a store AT it.
+
 ## Phase ordering
 
-1. Q2 next: `every_before_*` is the remaining false finding.
-2. Q4 last: it reads what Q1 and Q2 made visible, and the witness-off pair Q1 lost.
+1. Decide G0's direction (the owner's call): grow the graphs over the lowerings behind the
+   38 records-only catches (G1) and make them the checker, or keep them a comparison.  Q2
+   is unneeded if G1 goes ahead: the graphs already read `every_before_*` clean.
+2. Q4 reads what the chosen direction made visible, and the witness-off pair Q1 lost.
 
 ## Open design questions
 
@@ -143,4 +190,5 @@ generator owns a capture twice for a moment and gives one up before any cascade
 - [STORE_RECORDS.md](../../STORE_RECORDS.md) — the records and the checker this plan changes.
 - [formal/closures.md](../../formal/closures.md) — `@FR-L-CapKeep`.
 - `probes/stash_matrix.py` — the instrument; run from the repo root.
+- `probes/shapes_compare.py` — G0's comparison of the records and the graph set.
 - loft#2719 — the kept-closure defect whose hand-over the records follow.

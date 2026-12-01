@@ -35,6 +35,7 @@ mod decide;
 mod ends;
 mod eval;
 mod pairs;
+mod shapes;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,6 +199,19 @@ struct State {
     /// The pair relation (`pairs.rs`): per pair of places an identity test compares, the
     /// combinations of what they name that occur together.
     rel: pairs::Rel,
+    /// The graph set beside the records (`shapes.rs`, `LOFT_RECORDS_SHAPES=1`).
+    shapes: shapes::Shapes,
+}
+
+impl State {
+    /// A function's state at its start: nothing named yet, and the graph set's one empty
+    /// graph where it is on (`shapes.rs`).
+    fn start() -> State {
+        State {
+            shapes: shapes::Shapes::start(),
+            ..State::default()
+        }
+    }
 }
 
 /// A set that holds a fact about a store on every path where the store is live: kept where
@@ -822,7 +836,17 @@ fn join_state(a: &State, b: &State) -> State {
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
         rel: pairs::join_rel(a, b),
+        shapes: shapes::join(&a.shapes, &b.shapes),
     }
+}
+
+/// The graph set's part of one function's run (`shapes.rs`): its findings, whether a state
+/// gave up, and the most graphs one state held.
+struct ShapeOut {
+    lines: Vec<String>,
+    top: bool,
+    max: usize,
+    shadowed: usize,
 }
 
 /// The closure records' part of a state: slots, their source variables, fn-field captures.
@@ -1052,7 +1076,7 @@ fn buf_arg_summary() -> bool {
 }
 
 /// One record per creation site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SiteRec {
     origin: Option<Origin>,
     holders: BTreeSet<u16>,
@@ -1151,6 +1175,7 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
 /// The evaluation steps one function may take before it is marked imprecise.
 const STEP_BUDGET: usize = 4_000_000;
 
+#[derive(Clone)]
 struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
@@ -1239,6 +1264,8 @@ struct Run<'a> {
     member_tuple: bool,
     /// The pairs of places this function's identity tests compare (`pairs.rs`).
     pairs: BTreeSet<(pairs::Place, pairs::Place)>,
+    /// The graph set's part of the walk (`shapes.rs`).
+    shape: shapes::ShapeRun,
 }
 
 impl Run<'_> {
@@ -1514,7 +1541,7 @@ fn run_fn<'a>(
 ) -> Run<'a> {
     let def = data.def(d_nr);
     let params = def.variables.arguments();
-    let mut st = State::default();
+    let mut st = State::start();
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
     }
@@ -1556,6 +1583,7 @@ fn run_fn<'a>(
         par_sources: Vec::new(),
         member_tuple: false,
         pairs: BTreeSet::new(),
+        shape: shapes::ShapeRun::default(),
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
@@ -1832,7 +1860,7 @@ fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
-) -> BTreeMap<u32, (Vec<String>, bool)> {
+) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
         .collect();
@@ -1843,7 +1871,7 @@ fn analyse_all(
     let t_all = std::time::Instant::now();
     let mut slow: Vec<(u128, u32)> = Vec::new();
     let mut runs = 0usize;
-    let mut found: BTreeMap<u32, (Vec<String>, bool)> = BTreeMap::new();
+    let mut found: BTreeMap<u32, (Vec<String>, bool, ShapeOut)> = BTreeMap::new();
     for comp in components(data, &fns) {
         for _ in 0..8 {
             let mut changed = false;
@@ -1852,8 +1880,21 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines) = {
+                let (answer, imprecise, lines, shape) = {
                     let run = run_fn(data, ops, sum, d);
+                    let shape = ShapeOut {
+                        lines: run
+                            .shape
+                            .findings
+                            .iter()
+                            .map(|((kind, line), detail)| {
+                                format!("store-{kind} {detail}{}", line_note(*line))
+                            })
+                            .collect(),
+                        top: run.shape.top,
+                        max: run.shape.max,
+                        shadowed: run.shape.shadowed,
+                    };
                     let lines: Vec<String> = run
                         .findings
                         .iter()
@@ -1867,7 +1908,7 @@ fn analyse_all(
                             )
                         })
                         .collect();
-                    (run.answer, run.imprecise, lines)
+                    (run.answer, run.imprecise, lines, shape)
                 };
                 runs += 1;
                 if profile {
@@ -1890,7 +1931,7 @@ fn analyse_all(
                     sum.insert(d, new);
                     changed = true;
                 }
-                found.insert(d, (lines, imprecise));
+                found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
                 break;
@@ -1922,7 +1963,7 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut out = Vec::new();
-    for (d, (lines, ok)) in &found {
+    for (d, (lines, ok, _)) in &found {
         if !ok {
             out.extend(lines.iter().map(|l| (*d, l.clone())));
         }
@@ -1941,6 +1982,7 @@ pub fn observe(data: &Data) {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut reds = 0usize;
+    let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed) = (0usize, 0, 0, 0);
     for d in (0..data.definitions()).filter(|&d| is_analysed(data, d)) {
         let name = data.def(d).name().to_string();
         let shown = table
@@ -1953,15 +1995,34 @@ pub fn observe(data: &Data) {
             let run = run_fn(data, &ops, &sum, d);
             print_records(&run, &name, sum[&d]);
         }
-        if check && let Some((lines, false)) = found.get(&d) {
+        if check && let Some((lines, false, _)) = found.get(&d) {
             for l in lines {
                 eprintln!("RED {name}: {l}");
                 reds += 1;
             }
         }
+        // The graph set's findings (`shapes.rs`), where it followed the whole function.
+        if check && let Some((_, imprecise, shape)) = found.get(&d) {
+            shape_max = shape_max.max(shape.max);
+            shadowed += shape.shadowed;
+            if shape.top || *imprecise {
+                shape_top += usize::from(shape.top);
+            } else {
+                for l in &shape.lines {
+                    eprintln!("SHAPE {name}: {l}");
+                    shape_reds += 1;
+                }
+            }
+        }
     }
     if check {
         eprintln!("STORE-RECORDS: {reds} RED finding(s)");
+        if shapes::on() {
+            eprintln!(
+                "STORE-SHAPES: {shape_reds} finding(s); gave up in {shape_top} function(s); \
+                 at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs"
+            );
+        }
     }
 }
 
@@ -2135,7 +2196,7 @@ mod tests {
         let mut sum = BTreeMap::new();
         analyse_all(&p.data, &ops, &mut sum)
             .remove(&d)
-            .map(|(lines, _)| lines)
+            .map(|(lines, _, _)| lines)
             .unwrap_or_default()
     }
 

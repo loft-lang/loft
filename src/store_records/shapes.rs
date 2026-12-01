@@ -1,0 +1,747 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! The graph-set state (@PLN237 G0): a disjunction of small heap graphs carried beside the
+//! records in every `State`, switched on by `LOFT_RECORDS_SHAPES=1` to compare its findings
+//! with the records' own (`SHAPE` lines beside `RED`).
+//!
+//! One graph stands for a set of paths and says, together, what each tracked local names (a
+//! node, null or unknown), what each node's reference slots name, and whether each node was
+//! freed.  A join keeps the graphs of both sides instead of merging them, so facts about
+//! several names hold on one path at once.  A node is told apart by the names that reach it,
+//! not by its build site: a node no name reaches is dropped, as no cascade or read can reach it
+//! again.  Past `CAP` graphs a state gives up (`Top`): no findings, both arms of every test.
+//!
+//! The records evaluate the program and decide which arms run; the graphs follow the same
+//! walk through the hooks in `eval`, and refine each test by their own reading of it.
+
+use super::{Run, SKey, State};
+use crate::data::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The most graphs one state keeps before it gives up.
+const CAP: usize = 256;
+/// The deepest slot chain a graph follows from a local; deeper targets are unknown.
+const DEPTH: usize = 4;
+
+/// `LOFT_RECORDS_SHAPES=1`: carry the graph set beside the records.
+pub(super) fn on() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES").is_some())
+}
+
+/// What a local or a slot names.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Tgt {
+    Null,
+    Node(u16),
+    Unknown,
+}
+
+/// A store: the site that made it (`u32::MAX` unknown), whether it was freed, and what its
+/// reference slots name (an unwritten slot is null).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) struct Node {
+    site: u32,
+    freed: bool,
+    slots: BTreeMap<i32, Tgt>,
+}
+
+/// One heap graph: a local missing from `names` is unknown.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub(super) struct Graph {
+    names: BTreeMap<u16, Tgt>,
+    nodes: Vec<Node>,
+}
+
+/// The graph set's part of one function's walk: its findings per kind and line, whether a
+/// state gave up, the most graphs one state held, and the arms the records rule out where a
+/// graph runs (`Run::shapes_shadow`).
+#[derive(Clone, Default)]
+pub(super) struct ShapeRun {
+    pub(super) findings: BTreeMap<(&'static str, u32), String>,
+    pub(super) top: bool,
+    pub(super) max: usize,
+    pub(super) shadowed: usize,
+}
+
+/// The graph set of a state.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) enum Shapes {
+    #[default]
+    Off,
+    Top,
+    Set(BTreeSet<Graph>),
+}
+
+impl Graph {
+    fn get(&self, x: u16) -> Tgt {
+        self.names.get(&x).copied().unwrap_or(Tgt::Unknown)
+    }
+
+    fn add(&mut self, site: u32) -> Tgt {
+        self.nodes.push(Node {
+            site,
+            freed: false,
+            slots: BTreeMap::new(),
+        });
+        Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX))
+    }
+
+    fn slot(&self, t: Tgt, off: i32) -> Tgt {
+        match t {
+            Tgt::Node(n) => self.nodes[n as usize]
+                .slots
+                .get(&off)
+                .copied()
+                .unwrap_or(Tgt::Null),
+            _ => Tgt::Unknown,
+        }
+    }
+
+    fn node(&mut self, t: Tgt) -> Option<&mut Node> {
+        match t {
+            Tgt::Node(n) => self.nodes.get_mut(n as usize),
+            _ => None,
+        }
+    }
+
+    fn freed(&self, t: Tgt) -> bool {
+        matches!(t, Tgt::Node(n) if self.nodes[n as usize].freed)
+    }
+
+    /// The canonical form: nodes numbered breadth-first from the locals in order, then by slot
+    /// offset; a node no local reaches is dropped, one deeper than `DEPTH` is unknown.  Two
+    /// graphs that differ only in node numbering get one form.
+    fn canon(&self) -> Graph {
+        let mut map: Vec<Option<u16>> = vec![None; self.nodes.len()];
+        let mut order: Vec<(usize, usize)> = Vec::new();
+        let mut visit = |t: Tgt, depth: usize, order: &mut Vec<(usize, usize)>| {
+            if let Tgt::Node(n) = t
+                && map[n as usize].is_none()
+                && depth <= DEPTH
+            {
+                map[n as usize] = u16::try_from(order.len()).ok();
+                order.push((n as usize, depth));
+            }
+        };
+        for t in self.names.values() {
+            visit(*t, 0, &mut order);
+        }
+        let mut i = 0;
+        while i < order.len() {
+            let (n, depth) = order[i];
+            for t in self.nodes[n].slots.values() {
+                visit(*t, depth + 1, &mut order);
+            }
+            i += 1;
+        }
+        let tr = |t: Tgt| match t {
+            Tgt::Node(n) => map[n as usize].map_or(Tgt::Unknown, Tgt::Node),
+            other => other,
+        };
+        Graph {
+            names: self.names.iter().map(|(k, t)| (*k, tr(*t))).collect(),
+            nodes: order
+                .iter()
+                .map(|(n, _)| {
+                    let old = &self.nodes[*n];
+                    Node {
+                        site: old.site,
+                        freed: old.freed,
+                        slots: old.slots.iter().map(|(o, t)| (*o, tr(*t))).collect(),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// One line for the trace: `w=0 first=1 | 0:#3 1:#5{12:0} 2:#5!` (`!` freed).
+    fn show(&self) -> String {
+        let t = |t: &Tgt| match t {
+            Tgt::Null => "null".to_string(),
+            Tgt::Node(n) => n.to_string(),
+            Tgt::Unknown => "?".to_string(),
+        };
+        let names: Vec<String> = self
+            .names
+            .iter()
+            .filter(|(_, x)| **x != Tgt::Unknown)
+            .map(|(k, x)| format!("v{k}={}", t(x)))
+            .collect();
+        let nodes: Vec<String> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let slots: Vec<String> = n
+                    .slots
+                    .iter()
+                    .map(|(o, x)| format!("{o}:{}", t(x)))
+                    .collect();
+                format!(
+                    "{i}:#{}{}{}",
+                    n.site,
+                    if slots.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{{{}}}", slots.join(","))
+                    },
+                    if n.freed { "!" } else { "" }
+                )
+            })
+            .collect();
+        format!("{} | {}", names.join(" "), nodes.join(" "))
+    }
+}
+
+impl Shapes {
+    /// The state at a function's start: one graph that knows nothing yet.
+    pub(super) fn start() -> Shapes {
+        if on() {
+            Shapes::Set([Graph::default()].into())
+        } else {
+            Shapes::Off
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        !matches!(self, Shapes::Off)
+    }
+
+    pub(super) fn has_graphs(&self) -> bool {
+        match self {
+            Shapes::Set(gs) => !gs.is_empty(),
+            Shapes::Top => true,
+            Shapes::Off => false,
+        }
+    }
+
+    fn from_graphs(gs: impl IntoIterator<Item = Graph>) -> Shapes {
+        let mut out = BTreeSet::new();
+        for g in gs {
+            out.insert(g.canon());
+            if out.len() > CAP {
+                return Shapes::Top;
+            }
+        }
+        Shapes::Set(out)
+    }
+
+    /// The trace's line: the number of graphs, and each graph while there are few.
+    pub(super) fn show(&self) -> String {
+        match self {
+            Shapes::Off => String::new(),
+            Shapes::Top => "shapes: gave up".to_string(),
+            Shapes::Set(gs) if gs.len() <= 6 => {
+                let lines: Vec<String> = gs.iter().map(Graph::show).collect();
+                format!("shapes[{}]: {}", gs.len(), lines.join(" || "))
+            }
+            Shapes::Set(gs) => format!("shapes[{}]", gs.len()),
+        }
+    }
+}
+
+/// The graph set at a join: both sides' graphs.
+pub(super) fn join(a: &Shapes, b: &Shapes) -> Shapes {
+    match (a, b) {
+        (Shapes::Off, x) | (x, Shapes::Off) => x.clone(),
+        (Shapes::Top, _) | (_, Shapes::Top) => Shapes::Top,
+        (Shapes::Set(x), Shapes::Set(y)) => {
+            if x.len() + y.len() > CAP {
+                let all: BTreeSet<&Graph> = x.iter().chain(y).collect();
+                if all.len() > CAP {
+                    return Shapes::Top;
+                }
+            }
+            Shapes::Set(x.union(y).cloned().collect())
+        }
+    }
+}
+
+/// Whether two targets name one store: `None` where the graph cannot say.
+fn same(a: Tgt, b: Tgt) -> Option<bool> {
+    match (a, b) {
+        (Tgt::Unknown, _) | (_, Tgt::Unknown) => None,
+        (x, y) => Some(x == y),
+    }
+}
+
+impl Run<'_> {
+    fn op_name(&self, d: u32) -> &str {
+        if (d as usize) < self.data.definitions.len() {
+            self.data.def(d).name()
+        } else {
+            ""
+        }
+    }
+
+    fn shape_find(&mut self, kind: &'static str, detail: String) {
+        self.shape
+            .findings
+            .entry((kind, self.line))
+            .or_insert(detail);
+    }
+
+    /// What an operand names in `g`: a local, a fn-ref's closure, a record's slot, null.
+    #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
+    fn operand(&self, g: &Graph, v: &Value) -> Tgt {
+        match v.unspan() {
+            Value::Var(x) => g.get(*x),
+            Value::Null => Tgt::Null,
+            Value::Call(d, a) => match self.op_name(*d) {
+                "OpNullRefSentinel" => Tgt::Null,
+                "OpFnRefClosure" | "OpRefAlias" => {
+                    a.first().map_or(Tgt::Unknown, |x| self.operand(g, x))
+                }
+                "OpGetDbRef" => {
+                    match (a.first().map(Value::unspan), Self::const_offset(a.get(1))) {
+                        (Some(Value::Var(r)), Some(off)) => g.slot(g.get(*r), off),
+                        _ => Tgt::Unknown,
+                    }
+                }
+                _ => Tgt::Unknown,
+            },
+            _ => Tgt::Unknown,
+        }
+    }
+
+    /// Record what the graphs gave up on and their largest count.
+    fn shapes_note(&mut self, st: &State) {
+        match &st.shapes {
+            Shapes::Top => self.shape.top = true,
+            Shapes::Set(gs) => self.shape.max = self.shape.max.max(gs.len()),
+            Shapes::Off => {}
+        }
+    }
+
+    /// Apply `f` to each graph of the state.
+    fn shapes_map(&mut self, st: &mut State, mut f: impl FnMut(&mut Self, Graph) -> Vec<Graph>) {
+        let Shapes::Set(gs) = std::mem::take(&mut st.shapes) else {
+            return;
+        };
+        let mut out = Vec::new();
+        for g in gs {
+            out.extend(f(self, g));
+        }
+        st.shapes = Shapes::from_graphs(out);
+        self.shapes_note(st);
+    }
+
+    /// `x = val` (the bind `node`), after the records bound it.  A store the records minted AT
+    /// this bind — a copy the lowering makes (`c = a` of a value struct), or the answer of the
+    /// call the value is — is a new node, whatever the value's form; a mint nested inside the
+    /// value (a closure's record built in its block) is not this bind's.  `before`: the mint
+    /// counts before the bind.
+    pub(super) fn shapes_bind(
+        &mut self,
+        st: &mut State,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        before: &BTreeMap<u32, u32>,
+    ) {
+        if !st.shapes.active() {
+            return;
+        }
+        let mut tail = val.unspan();
+        while let Value::Block(b) = tail {
+            match b.operators.last() {
+                Some(l) => tail = l.unspan(),
+                None => break,
+            }
+        }
+        let here: Vec<u32> = [node, val.unspan(), tail]
+            .iter()
+            .filter_map(|n| {
+                self.site_of
+                    .get(&(std::ptr::from_ref(*n) as usize))
+                    .copied()
+            })
+            .collect();
+        let fresh: Option<u32> = Self::stores_of(&Self::pts(st, x))
+            .into_iter()
+            .find(|k| {
+                !k.older && here.contains(&k.site) && st.mints.0.get(&k.site) != before.get(&k.site)
+            })
+            .map(|k| k.site);
+        let is_fn = matches!(
+            self.data.def(self.d_nr).variables.tp(x),
+            crate::data::Type::Function(..)
+        );
+        self.shapes_map(st, |run, mut g| {
+            let t = match fresh {
+                Some(site) => g.add(site),
+                None => run.rhs(&g, val, is_fn),
+            };
+            g.names.insert(x, t);
+            vec![g]
+        });
+    }
+
+    fn rhs(&self, g: &Graph, v: &Value, is_fn: bool) -> Tgt {
+        match v.unspan() {
+            Value::Block(b) => b
+                .operators
+                .last()
+                .map_or(Tgt::Unknown, |l| self.rhs(g, l, is_fn)),
+            Value::Var(u) => g.get(*u),
+            Value::FnRef(_, w, _) if *w == u16::MAX => Tgt::Null,
+            Value::FnRef(_, w, _) => g.get(*w),
+            Value::Null => Tgt::Null,
+            Value::Int(_) if is_fn => Tgt::Null,
+            Value::Call(d, _)
+                if matches!(
+                    self.op_name(*d),
+                    "OpNullRefSentinel" | "OpRefAlias" | "OpFnRefClosure" | "OpGetDbRef"
+                ) =>
+            {
+                self.operand(g, v)
+            }
+            _ => Tgt::Unknown,
+        }
+    }
+
+    /// The two arms of a test: per arm, every graph that may take it, and those of them the
+    /// graphs are sure take it (no unknown target and no test the graphs cannot read decided
+    /// it).  An arm the records rule out runs only its sure graphs (`shapes_shadow`).
+    pub(super) fn shapes_split(&self, cond: &Value, sh: &Shapes) -> [(Shapes, Shapes); 2] {
+        let Shapes::Set(gs) = sh else {
+            return [(sh.clone(), Shapes::Off), (sh.clone(), Shapes::Off)];
+        };
+        let (mut t, mut f) = (Vec::new(), Vec::new());
+        for g in gs {
+            let (a, b) = self.split_graph(cond, g.clone());
+            t.extend(a);
+            f.extend(b);
+        }
+        let arm = |v: Vec<(Graph, bool)>| {
+            let sure: Vec<Graph> = v
+                .iter()
+                .filter(|(_, s)| *s)
+                .map(|(g, _)| g.clone())
+                .collect();
+            (
+                Shapes::from_graphs(v.into_iter().map(|(g, _)| g)),
+                Shapes::from_graphs(sure),
+            )
+        };
+        [arm(t), arm(f)]
+    }
+
+    #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
+    fn split_graph(&self, cond: &Value, g: Graph) -> (Vec<(Graph, bool)>, Vec<(Graph, bool)>) {
+        let yes = |g: Graph| (vec![(g, true)], Vec::new());
+        let no = |g: Graph| (Vec::new(), vec![(g, true)]);
+        let both = |t: Graph, f: Graph| (vec![(t, false)], vec![(f, false)]);
+        let set = |mut g: Graph, v: &Value, t: Tgt| {
+            if let Value::Var(x) = v.unspan() {
+                g.names.insert(*x, t);
+            }
+            g
+        };
+        match cond.unspan() {
+            Value::Boolean(true) => yes(g),
+            Value::Boolean(false) => no(g),
+            Value::If(c, then_v, else_v) => {
+                let (gt, gf) = self.split_graph(c, g);
+                let (mut t, mut f) = (Vec::new(), Vec::new());
+                for (arm, part) in [(&**then_v, gt), (&**else_v, gf)] {
+                    for (x, sx) in part {
+                        let (a, b) = self.split_graph(arm, x);
+                        t.extend(a.into_iter().map(|(y, sy)| (y, sx && sy)));
+                        f.extend(b.into_iter().map(|(y, sy)| (y, sx && sy)));
+                    }
+                }
+                (t, f)
+            }
+            Value::Call(d, a) => {
+                let arg = |i: usize| a.get(i).map_or(Tgt::Unknown, |v| self.operand(&g, v));
+                match self.op_name(*d) {
+                    "OpNot" if a.len() == 1 => {
+                        let (t, f) = self.split_graph(&a[0], g);
+                        (f, t)
+                    }
+                    "OpRefIsNull" => match arg(0) {
+                        Tgt::Null => yes(g),
+                        Tgt::Node(_) => no(g),
+                        Tgt::Unknown => both(set(g.clone(), &a[0], Tgt::Null), g),
+                    },
+                    "OpConvBoolFromRef" => match arg(0) {
+                        Tgt::Null => no(g),
+                        Tgt::Node(_) => yes(g),
+                        Tgt::Unknown => both(g.clone(), set(g, &a[0], Tgt::Null)),
+                    },
+                    "OpStoreLive" => match arg(0) {
+                        Tgt::Node(_) if !g.freed(arg(0)) => yes(g),
+                        Tgt::Unknown => both(g.clone(), g),
+                        _ => no(g),
+                    },
+                    "OpDistinctStore" if a.len() == 2 => {
+                        let (x, y) = (arg(0), arg(1));
+                        match same(x, y) {
+                            Some(true) => no(g),
+                            Some(false) => yes(g),
+                            // Where one side is unknown, the SAME arm learns it.
+                            None => {
+                                let sm = match (x, y) {
+                                    (Tgt::Unknown, Tgt::Unknown) => g.clone(),
+                                    (Tgt::Unknown, t) => set(g.clone(), &a[0], t),
+                                    (t, _) => set(g.clone(), &a[1], t),
+                                };
+                                both(g, sm)
+                            }
+                        }
+                    }
+                    _ => both(g.clone(), g),
+                }
+            }
+            _ => both(g.clone(), g),
+        }
+    }
+
+    /// Free what `t` names in `g`; a second free is a finding.
+    fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str) {
+        let Some(n) = g.node(t) else {
+            return;
+        };
+        if n.freed {
+            self.shape_find("double-end", format!("{how} frees a store already freed"));
+            if self.traced {
+                eprintln!(
+                    "[shape-finding] line {}: {how} frees freed {t:?} in {}",
+                    self.line,
+                    g.show()
+                );
+            }
+        } else {
+            n.freed = true;
+        }
+    }
+
+    /// A record's cascade: each slot its type's drop frees.
+    fn shape_cascade(&mut self, g: &mut Graph, t: Tgt, name: &str) {
+        let Tgt::Node(n) = t else {
+            return;
+        };
+        let site = g.nodes[n as usize].site;
+        if site == u32::MAX {
+            return;
+        }
+        let Some(offs) = self.cascade_frees(SKey { site, older: false }) else {
+            return;
+        };
+        for off in offs {
+            let s = g.slot(t, off);
+            self.shape_free(g, s, &format!("the cascade of `{name}`"));
+        }
+    }
+
+    fn shape_use(&mut self, g: &Graph, t: Tgt, what: &str) {
+        if g.freed(t) {
+            self.shape_find(
+                "use-after-end",
+                format!("{what} reads a store after it was freed"),
+            );
+            if self.traced {
+                eprintln!(
+                    "[shape-finding] line {}: {what} reads freed {t:?} in {}",
+                    self.line,
+                    g.show()
+                );
+            }
+        }
+    }
+
+    /// A call, after the records ran it: its effect on each graph.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per op a closure's life runs"
+    )]
+    #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
+    pub(super) fn shapes_call(&mut self, st: &mut State, node: &Value, d: u32, args: &[Value]) {
+        if !st.shapes.active() {
+            return;
+        }
+        let name = self.op_name(d).to_string();
+        let var0 = Self::first_var(args, 0);
+        let at = std::ptr::from_ref(node) as usize;
+        let reset = self.resets.contains(&at);
+        let cond_reset = self.cond_resets.contains(&at);
+        match name.as_str() {
+            "OpDatabase" | "OpDatabaseNP" => {
+                let Some(r) = var0 else { return };
+                let site = Self::stores_of(&Self::pts(st, r))
+                    .into_iter()
+                    .find(|k| !k.older)
+                    .map_or(u32::MAX, |k| k.site);
+                self.shapes_map(st, |_, mut g| {
+                    // A store the local still names is re-initialised in place.
+                    if let Tgt::Node(n) = g.get(r) {
+                        let node = &mut g.nodes[n as usize];
+                        node.freed = false;
+                        node.slots.clear();
+                        node.site = site;
+                    } else {
+                        let t = g.add(site);
+                        g.names.insert(r, t);
+                    }
+                    vec![g]
+                });
+            }
+            "OpSetDbRef" => {
+                let (Some(r), Some(off), Some(v)) =
+                    (var0, Self::const_offset(args.get(1)), args.get(2))
+                else {
+                    return;
+                };
+                let rn = self.var_name(r);
+                self.shapes_map(st, |run, mut g| {
+                    let t = run.operand(&g, v);
+                    let rec = g.get(r);
+                    run.shape_use(&g, rec, &format!("a write into `{rn}`"));
+                    if let Some(n) = g.node(rec) {
+                        n.slots.insert(off, t);
+                    }
+                    vec![g]
+                });
+            }
+            "OpCopyRecord" => {
+                let (Some(src), Some(dst)) = (var0, Self::first_var(args, 1)) else {
+                    return;
+                };
+                self.shapes_map(st, |_, mut g| {
+                    if let (Tgt::Node(a), Tgt::Node(b)) = (g.get(src), g.get(dst)) {
+                        let slots = g.nodes[a as usize].slots.clone();
+                        g.nodes[b as usize].slots = slots;
+                    }
+                    vec![g]
+                });
+            }
+            "OpFreeRef" => {
+                let Some(x) = var0 else { return };
+                let xn = self.var_name(x);
+                self.shapes_map(st, |run, mut g| {
+                    let t = g.get(x);
+                    run.shape_free(&mut g, t, &format!("`OpFreeRef({xn})`"));
+                    if reset {
+                        g.names.insert(x, Tgt::Null);
+                    }
+                    vec![g]
+                });
+            }
+            "OpFreeRefIfDistinct" => {
+                let (Some(x), Some(w)) = (var0, args.get(1)) else {
+                    return;
+                };
+                let xn = self.var_name(x);
+                self.shapes_map(st, |run, g| {
+                    let (t, u) = (g.get(x), run.operand(&g, w));
+                    let free = |run: &mut Self, mut g: Graph| {
+                        run.shape_free(&mut g, t, &format!("the guarded free of `{xn}`"));
+                        if cond_reset {
+                            g.names.insert(x, Tgt::Null);
+                        }
+                        g
+                    };
+                    match same(t, u) {
+                        Some(true) => vec![g],
+                        Some(false) => vec![free(run, g)],
+                        None => vec![g.clone(), free(run, g)],
+                    }
+                });
+            }
+            "OpDropFnRef" => {
+                let Some(f) = var0 else { return };
+                let fname = self.var_name(f);
+                self.shapes_map(st, |run, mut g| {
+                    let t = g.get(f);
+                    run.shape_cascade(&mut g, t, &fname);
+                    vec![g]
+                });
+            }
+            "OpFnRefDetachShared" => {
+                let (Some(old), Some(new)) = (var0, Self::first_var(args, 1)) else {
+                    return;
+                };
+                self.shapes_map(st, |_, g| {
+                    let (o, n) = (g.get(old), g.get(new));
+                    let mut nulled = g.clone();
+                    nulled.names.insert(old, Tgt::Null);
+                    match (o, same(o, n)) {
+                        (Tgt::Null, _) | (_, Some(true)) => vec![nulled],
+                        (_, Some(false)) => vec![g],
+                        (_, None) => vec![g, nulled],
+                    }
+                });
+            }
+            n if n.ends_with("_OpDropAll") => {
+                let Some(r) = var0 else { return };
+                let rn = self.var_name(r);
+                self.shapes_map(st, |run, mut g| {
+                    let t = g.get(r);
+                    run.shape_cascade(&mut g, t, &rn);
+                    vec![g]
+                });
+            }
+            n if n.starts_with("OpGet") || n.starts_with("OpSet") || n.starts_with("n_") => {
+                let read: Vec<u16> = if n.starts_with("n_") {
+                    args.iter()
+                        .filter_map(|a| match a.unspan() {
+                            Value::Var(x) => Some(*x),
+                            _ => None,
+                        })
+                        .collect()
+                } else {
+                    var0.into_iter().collect()
+                };
+                for x in read {
+                    let what = format!("`{n}` on `{}`", self.var_name(x));
+                    self.shapes_map(st, |run, g| {
+                        let t = g.get(x);
+                        run.shape_use(&g, t, &what);
+                        vec![g]
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// An arm the records rule out where some graph runs: the graphs go through it on a copy of
+    /// this walk, whose records' state and findings are thrown away, so the records' own
+    /// reading is unchanged.  A `break` or `return` inside it loses those graphs.
+    pub(super) fn shapes_shadow(&mut self, body: &Value, st: State) -> Shapes {
+        self.shape.shadowed += 1;
+        let mut run = self.clone();
+        run.loops = Vec::new();
+        run.traced = false;
+        let out = run.eval(body, st);
+        for (k, d) in run.shape.findings {
+            self.shape.findings.entry(k).or_insert(d);
+        }
+        self.shape.top |= run.shape.top;
+        self.shape.max = self.shape.max.max(run.shape.max);
+        self.shape.shadowed = run.shape.shadowed;
+        out.map_or(Shapes::Off, |(s, _)| s.shapes)
+    }
+
+    /// A call through the fn-ref `f`: it reads its record and every capture the record holds.
+    pub(super) fn shapes_call_ref(&mut self, st: &mut State, f: u16) {
+        if !st.shapes.active() {
+            return;
+        }
+        let what = format!("a call through `{}`", self.var_name(f));
+        self.shapes_map(st, |run, g| {
+            let t = g.get(f);
+            run.shape_use(&g, t, &what);
+            if let Tgt::Node(n) = t {
+                let slots: Vec<Tgt> = g.nodes[n as usize].slots.values().copied().collect();
+                for s in slots {
+                    run.shape_use(&g, s, &what);
+                }
+            }
+            vec![g]
+        });
+    }
+}

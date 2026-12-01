@@ -49,6 +49,11 @@ impl Run<'_> {
             }
             Value::Set(x, val) => {
                 let mut st = st;
+                let mints_before = if st.shapes.active() {
+                    st.mints.0.clone()
+                } else {
+                    BTreeMap::new()
+                };
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -181,11 +186,30 @@ impl Run<'_> {
                         }
                     }
                 }
+                self.shapes_bind(&mut st, v, *x, val, &mints_before);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
-                let (then_st, else_st) = self.decide(cond, s);
+                let arms = s
+                    .shapes
+                    .active()
+                    .then(|| self.shapes_split(cond, &s.shapes));
+                let pre = arms.is_some().then(|| s.clone());
+                let (mut then_st, mut else_st) = self.decide(cond, s);
+                // The arms the records rule out where a graph runs (`shapes_shadow`).
+                let mut shadow = Vec::new();
+                if let (Some([t, f]), Some(pre)) = (arms, pre) {
+                    for (arm, (all, sure), body) in
+                        [(&mut then_st, t, &**then_v), (&mut else_st, f, &**else_v)]
+                    {
+                        match arm {
+                            Some(s) => s.shapes = all,
+                            None if sure.has_graphs() => shadow.push((body, sure, pre.clone())),
+                            None => {}
+                        }
+                    }
+                }
                 let then_st = then_st.map(|s| self.pairs_settle(s));
                 let else_st = else_st.map(|s| self.pairs_settle(s));
                 let guard = self.distinct_guard(cond);
@@ -198,6 +222,11 @@ impl Run<'_> {
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
                 let mut out = join_out(then_out, else_out)?;
+                for (body, sh, mut pre) in shadow {
+                    pre.shapes = sh;
+                    let more = self.shapes_shadow(body, pre);
+                    out.0.shapes = super::shapes::join(&out.0.shapes, &more);
+                }
                 Self::normalize(&mut out.0);
                 Some(out)
             }
@@ -238,9 +267,14 @@ impl Run<'_> {
                 None
             }
             Value::Drop(x) => self.eval(x, st).map(|(s, _)| (s, Val::null())),
-            Value::Call(d, args) => self.call(v, *d, args, st),
+            Value::Call(d, args) => {
+                let (mut s, val) = self.call(v, *d, args, st)?;
+                self.shapes_call(&mut s, v, *d, args);
+                Some((s, val))
+            }
             Value::CallRef(g, args) => {
-                let (s, _) = self.args(args, st)?;
+                let (mut s, _) = self.args(args, st)?;
+                self.shapes_call_ref(&mut s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
@@ -1569,6 +1603,9 @@ impl Run<'_> {
                     .collect();
                 let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
             }
+        }
+        if st.shapes.active() {
+            let _ = write!(o, "\n    {}", st.shapes.show());
         }
         eprintln!("[store-trace] {o}");
     }

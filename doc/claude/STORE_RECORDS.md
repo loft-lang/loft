@@ -765,6 +765,22 @@ Open:
 - With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
   pass, and the loop join reads the state of a pass that may not have run: a MISS.
 
+## The graph set beside the records
+
+`LOFT_RECORDS_SHAPES=1` carries, in each state, a set of heap graphs beside the records
+(`src/store_records/shapes.rs`): in one graph a local names one node or null, a closure
+slot names one node or null, and a node is freed or not, so facts about several names hold on
+one path together.  A join keeps both sides' graphs, a node no local reaches is dropped, and
+past 256 graphs a state gives up.  The records drive the walk; the graphs refine each test,
+and go through an arm the records rule out only where they are sure it runs, on a throwaway
+copy of the walk.  Their findings print as `SHAPE <fn>: store-<kind>` beside the `RED` lines,
+with `STORE-SHAPES:` counting them, the functions given up on, the most graphs one state held
+and the arms the records rule out where a graph runs; under `LOFT_STORE_TRACE` each state
+prints its graphs (`v<local>=<node>`, `<node>:#<site>{<offset>:<node>}`, `!` freed) and each
+finding the graph it fired on.  Nothing reads them yet: the records' findings do not move.
+[@PLN237](plans/237-record-keyed-holders/README.md) G0 compares the two
+(`probes/shapes_compare.py`).
+
 ## Phases
 
 1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
