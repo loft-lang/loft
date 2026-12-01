@@ -12,6 +12,20 @@ use super::{
     v_if, v_set,
 };
 
+pub(crate) fn slice_iter_ivar(code: &Value) -> Option<u16> {
+    let Value::Iter(_, init, _, _) = code.unspan() else {
+        return None;
+    };
+    match init.unspan() {
+        Value::Set(iv, _) => Some(*iv),
+        Value::Insert(ops) => match ops.last().map(Value::unspan) {
+            Some(Value::Set(iv, _)) => Some(*iv),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Parser {
     /// Bring a CONDITION to `boolean` — the `if` / `while` position, where LOFT.md
     /// § Conversions promises the coercion for every type: *"`false` and null are falsy;
@@ -412,27 +426,71 @@ impl Parser {
     /// `operator next` (stepped in place: a cursor is a place).  `Some(true)` made, `Some(false)`
     /// refused with its own message, `None` for a cast this is not.
     pub(crate) fn cursor_cast(&mut self, code: &mut Value, from: &Type, to: &Type) -> Option<bool> {
+        let rev_pending = std::mem::take(&mut self.rev_cursor_pending);
         let Type::Iterator(want, _, _) = to.base() else {
             return None;
         };
-        if let Some(made) = self.keyed_cursor_cast(code, from, to, want) {
+        if let Some(made) = self.keyed_cursor_cast(code, from, to, want, rev_pending) {
             return Some(made);
         }
-        let from_val = from.unrewritten();
+        if let Some(made) = self.slice_cursor_cast(code, to, want) {
+            return Some(made);
+        }
+        let mut from_val = from.unrewritten();
+        if !matches!(code.unspan(), Value::Iter(..))
+            && Self::slice_shaped(code)
+            && let Type::Iterator(elm, ..) = from_val.base().clone()
+        {
+            let vec_want = Type::Vector(elm, crate::data::Deps::none());
+            if let Some(vt) = self.iterator_as_vector(code, &from_val, &vec_want) {
+                from_val = vt;
+            }
+        }
+        if matches!(code.unspan(), Value::Iter(..)) {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "this iterator expression is a `for`-loop source, not a cursor — cast a \
+                     collection or slice directly (`v[a..b] as {}`)",
+                    to.source_name(&self.data)
+                );
+            }
+            *code = Value::Null;
+            return Some(false);
+        }
         if from_val.is_unknown() || matches!(from_val.base(), Type::Iterator(..)) {
             return None;
         }
-        let (name, item) = match from_val.base() {
-            Type::Vector(e, _) => ("__cursor_vector", (**e).clone()),
-            Type::Text(_) => ("__cursor_text", Type::Character),
-            Type::Reference(..) => match self.cursor_step(&from_val) {
+        let (name, item) = match from_val.peel_link().base() {
+            Type::Vector(e, _) => (
+                if rev_pending {
+                    "__cursor_vector_rev"
+                } else {
+                    "__cursor_vector"
+                },
+                (**e).clone(),
+            ),
+            Type::Text(_) if !rev_pending => ("__cursor_text", Type::Character),
+            Type::Reference(..) if !rev_pending => match self.cursor_step(&from_val) {
                 Some(step) => (
                     "__cursor_steps",
                     self.data.def(step).returned().base().clone(),
                 ),
                 None => return None,
             },
-            _ => return None,
+            _ => {
+                if rev_pending && !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "rev() on a non-range expression must wrap a sorted, index, or vector collection"
+                    );
+                    *code = Value::Null;
+                    return Some(false);
+                }
+                return None;
+            }
         };
         if !item.is_equal(want) && !want.is_unknown() {
             if !self.first_pass {
@@ -450,12 +508,68 @@ impl Parser {
         let arg = std::mem::replace(code, Value::Null);
         let arg_for_replace = arg.clone();
         let made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
-        if name == "__cursor_vector"
+        if matches!(name, "__cursor_vector" | "__cursor_vector_rev")
             && let Value::Call(cursor_dnr, _) = code.unspan()
         {
             self.record_cursor_replace(&arg_for_replace, from, *cursor_dnr);
         }
         // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
+        self.convert_cursor_keeps(code, &made, to);
+        Some(true)
+    }
+
+    /// `@FR-I-Cursor` — `v[a..b] as iterator<T>` (including `rev(v[a..b])`): rewrite the raw slice
+    /// `Value::Iter` recorded by `parse_vector_index` into `__cursor_slice(v, from, till,
+    /// inclusive, open_end, rev)`.
+    fn slice_cursor_cast(&mut self, code: &mut Value, to: &Type, want: &Type) -> Option<bool> {
+        let ivar = slice_iter_ivar(code)?;
+        let spec = self.slice_cursors.remove(&(self.context, ivar))?;
+        if !spec.elm_tp.is_equal(want) && !want.is_unknown() && !spec.elm_tp.is_unknown() {
+            if !self.first_pass {
+                let f = spec.subject_tp.source_name(&self.data);
+                let i = spec.elm_tp.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a `{f}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                );
+            }
+            *code = Value::Null;
+            return Some(false);
+        }
+        let pos = *self.lexer.peek_pos();
+        let subj_for_replace = spec.subject.clone();
+        let subj_tp_for_replace = spec.subject_tp.clone();
+        let args = [
+            spec.subject,
+            spec.from,
+            spec.till,
+            Value::Boolean(spec.inclusive),
+            Value::Boolean(spec.open_end),
+            Value::Boolean(spec.rev),
+        ];
+        let arg_types = [
+            spec.subject_tp,
+            spec.from_tp,
+            spec.till_tp,
+            Type::Boolean,
+            Type::Boolean,
+            Type::Boolean,
+        ];
+        let positions = [pos; 6];
+        let made = self.call(
+            code,
+            u16::MAX,
+            "__cursor_slice",
+            &args,
+            &arg_types,
+            &[],
+            &positions,
+            &pos,
+        );
+        if let Value::Call(cursor_dnr, _) = code.unspan() {
+            self.record_cursor_replace(&subj_for_replace, &subj_tp_for_replace, *cursor_dnr);
+        }
         self.convert_cursor_keeps(code, &made, to);
         Some(true)
     }
@@ -474,6 +588,7 @@ impl Parser {
         from: &Type,
         to: &Type,
         want: &Type,
+        rev_pending: bool,
     ) -> Option<bool> {
         let keyed_item = match from.peel_link().base() {
             Type::Hash(el, _, _)
@@ -483,6 +598,22 @@ impl Parser {
             | Type::Trie(el, _, _) => Some(Type::Reference(*el, crate::data::Deps::none())),
             _ => None,
         };
+        if rev_pending
+            && matches!(
+                from.peel_link().base(),
+                Type::Hash(..) | Type::Radix(..) | Type::Trie(..)
+            )
+        {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "rev() on a non-range expression must wrap a sorted, index, or vector collection"
+                );
+            }
+            *code = Value::Null;
+            return Some(false);
+        }
         let at = *self.lexer.peek_pos();
         let site = (at.file.as_str().to_string(), at.line, at.pos);
         if self.first_pass {
@@ -495,7 +626,11 @@ impl Parser {
         }
         // The lambda yields what the collection walks; a cursor asked of another item is refused
         // below, naming the one to write.
-        let d = self.cursor_lambda(from.peel_link(), keyed_item.as_ref().unwrap_or(want));
+        let d = self.cursor_lambda(
+            from.peel_link(),
+            keyed_item.as_ref().unwrap_or(want),
+            rev_pending,
+        );
         let Some(item) = keyed_item else {
             // Pass 1, the source not typed yet; or pass 2, a source that is not keyed after
             // all: the lambda stays unused and the cast is decided as any other.
@@ -538,11 +673,13 @@ impl Parser {
     /// of its own, its parameter and item types handed to the type parser under the names it
     /// writes (`__cursor_source`, `__cursor_item`) rather than spelled — a library's type need
     /// not be nameable where the cast is.  The definition, or `u32::MAX` when it was not made.
-    fn cursor_lambda(&mut self, source: &Type, item: &Type) -> u32 {
+    fn cursor_lambda(&mut self, source: &Type, item: &Type, rev: bool) -> u32 {
         const WALK: &str =
             "(c: __cursor_source) -> iterator<__cursor_item> { for e in c { yield e; } }";
+        const WALK_REV: &str =
+            "(c: __cursor_source) -> iterator<__cursor_item> { for e in rev(c) { yield e; } }";
         let mut lexer = crate::lexer::Lexer::default();
-        lexer.parse_string(WALK, "<cursor>");
+        lexer.parse_string(if rev { WALK_REV } else { WALK }, "<cursor>");
         let outer = std::mem::replace(&mut self.lexer, lexer);
         let outer_types = self.cursor_snippet.replace((source.clone(), item.clone()));
         let mut made = Value::Null;

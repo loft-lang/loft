@@ -576,6 +576,10 @@ hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free
 releases the source's frame.  The store records read that free as the caller's store
 released (`wrong-end`; a `match` over an iterator parameter, `tests/scripts/35p-…`).
+**`LOFT_NO_INLINE_GEN_LIFT=1`** (`@FR-G-Hold`, default-ON, scope pass, BOTH backends) leaves an
+inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or a
+tuple member `(gen(), 1)`) unlifted in `scopes::args::scan_args`, so an unexhausted coroutine
+frame and the stores its `frame_holds` retain leak past the call (`unfreed` in the store records).
 
 **`LOFT_NO_CAPREBIND_MINT=1`** (`@FR-L-CapRebind`, default-ON, parse time and scope pass, BOTH
 backends) lets a rebind of a captured vector local that reads the local itself (`a = a + [3]`,

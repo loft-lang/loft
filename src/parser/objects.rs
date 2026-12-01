@@ -4926,11 +4926,13 @@ impl Parser {
         }
         // Where the end bound was WRITTEN, for a diagnostic about it; an open end has none.
         let mut till_at: Option<Position> = None;
+        let mut slice_open_end = false;
         let mut till_tp = if let Some(tp) = open_end_tp {
             tp
         } else if till != Value::Null {
             crate::data::I64.clone()
         } else if self.lexer.peek_token("]") {
+            slice_open_end = *data != Value::Null;
             till = if *data == Value::Null {
                 Value::Int(i32::MAX)
             } else {
@@ -5152,6 +5154,25 @@ impl Parser {
         // end reads OOB nulls/garbage in raw iteration.  Both bounds are bound to
         // temps (evaluated once) and clamped; the slice then runs as a plain
         // exclusive range, so pure ranges keep their raw bounds untouched.
+        let raw_slice_bounds = (*data != Value::Null).then(|| {
+            (
+                expr.clone(),
+                in_type.clone(),
+                if slice_open_end {
+                    Value::Int(0)
+                } else {
+                    till.clone()
+                },
+                if slice_open_end {
+                    self.count_type()
+                } else {
+                    till_tp.clone()
+                },
+                incl,
+                slice_open_end,
+                reverse || self.reverse_iterator,
+            )
+        });
         if *data != Value::Null {
             let len_var = self.create_unique("slice_len", &self.count_type());
             let lo_var = self.create_unique("slice_lo", &self.count_type());
@@ -5471,6 +5492,7 @@ impl Parser {
         } else {
             elm_type
         };
+        self.last_slice_bounds = raw_slice_bounds;
         *expr = Value::Iter(
             u16::MAX,
             Box::new(iter_init),
@@ -5522,6 +5544,21 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    /// `@FR-I-Cursor` — parse `rev(…)` when followed by `as iterator<…>` in expression position.
+    pub(crate) fn parse_rev_cursor_source(&mut self, val: &mut Value) -> Type {
+        self.lexer.has_identifier();
+        self.lexer.token("(");
+        let outer_rev = std::mem::replace(&mut self.reverse_iterator, true);
+        let tp = self.expression(val);
+        let unconsumed_rev = self.reverse_iterator;
+        self.reverse_iterator = outer_rev;
+        self.lexer.token(")");
+        if unconsumed_rev {
+            self.rev_cursor_pending = true;
+        }
+        tp
     }
 
     pub(crate) fn parse_in_range(

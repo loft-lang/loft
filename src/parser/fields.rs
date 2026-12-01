@@ -1981,10 +1981,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // an inline call's FIELD (`make_bag().rows[i]`) views into the bag's store,
             // and the bag has no name until one is bound here.
             let dep = self.container_dep(code, &t);
+            let mut subj_tp = if matches!(tp.base(), Type::RefVar(_)) {
+                tp.unrewritten()
+            } else {
+                t.unrewritten()
+            };
             if let Some(cv) = dep {
                 elm_type = elm_type.depending(cv);
+                subj_tp = subj_tp.depending(cv);
             }
-            let iter_value = self.parse_vector_index(code, &elm_type, etp);
+            let iter_value = self.parse_vector_index(code, &elm_type, etp, &subj_tp);
             // A `v[i]` read is nullable — an out-of-bounds index yields the
             // null sentinel (exactly what the OOB defensive-check warns
             // about).  Clear `expr_not_null` (mirroring the keyed-collection
@@ -2574,8 +2580,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         code: &mut Value,
         elm_type: &Type,
         etp: &Type,
+        full_subject_tp: &Type,
     ) -> Option<Type> {
         let mut p = Value::Null;
+        let orig_subject = code.clone();
+        self.last_slice_bounds = None;
         // The subject's own type, so the slice's once-only naming (loft#1521) has something to
         // declare the name with.  Rebuilt from the element type rather than threaded down: this
         // is the vector arm, so `etp` IS the element and the dep list belongs to the name's
@@ -2584,6 +2593,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // The index's first token, for a diagnostic about a value with no span of its own.
         let index_start = *self.lexer.peek_pos();
         let index_t = self.parse_in_range(&mut p, code, &subject_tp, "$");
+        let raw_slice = self.last_slice_bounds.take();
         // @PLN25 — a nullable `τ?` INDEX is ACCEPTED (not an (N-Store) violation): `v[i]`
         // is already `τ?` (out-of-bounds → null), so the caller must null-check the result
         // regardless, and a null index just propagates to that null result. (N-Store) governs
@@ -2698,6 +2708,25 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                     Box::new(v_block(vec![op], etp.clone(), "Vector Index")),
                     extra_init,
                 );
+                if let Some((from, from_tp, till, till_tp, inclusive, open_end, rev)) = raw_slice
+                    && let Some(ivar) = crate::parser::convert::slice_iter_ivar(code)
+                {
+                    self.slice_cursors.insert(
+                        (self.context, ivar),
+                        crate::parser::SliceCursorSpec {
+                            subject: orig_subject,
+                            subject_tp: full_subject_tp.clone(),
+                            elm_tp: etp.clone(),
+                            from,
+                            from_tp,
+                            till,
+                            till_tp,
+                            inclusive,
+                            open_end,
+                            rev,
+                        },
+                    );
+                }
                 return Some(Type::Iterator(
                     Box::new(elm_type.clone()),
                     Box::new(Type::Null),

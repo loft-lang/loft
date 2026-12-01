@@ -1407,6 +1407,14 @@ impl Run<'_> {
             }
             _ => {}
         }
+        // `@FR-G-Hold` — an inline generator handle passed to a call that does not adopt it
+        // (`inline_handle_needs_holder`) has no holder to release an unexhausted frame once
+        // `LOFT_NO_INLINE_GEN_LIFT=1` leaves it unlifted.
+        if crate::use_analysis::inline_handle_needs_holder(self.data, d) {
+            for a in args {
+                self.check_unlifted_inline_generator_arg(a);
+            }
+        }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if def.returned().heap_dep().is_none() && !fn_answer {
             if bodied {
@@ -1847,6 +1855,42 @@ impl Run<'_> {
             if let Some(kept) = kept {
                 *s = join_arms(s, &kept);
             }
+        }
+    }
+
+    fn check_unlifted_inline_generator_arg(&mut self, arg: &Value) {
+        match arg.unspan() {
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.check_unlifted_inline_generator_arg(last);
+                }
+            }
+            Value::Tuple(members) => {
+                for m in members {
+                    self.check_unlifted_inline_generator_arg(m);
+                }
+            }
+            Value::Call(g_nr, cargs) => {
+                if (*g_nr as usize) < self.data.definitions.len() {
+                    let gdef = self.data.def(*g_nr);
+                    if gdef.name().starts_with("OpCursorKeep") {
+                        if let Some(inner) = cargs.first() {
+                            self.check_unlifted_inline_generator_arg(inner);
+                        }
+                    } else if gdef.is_loft_defined()
+                        && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
+                    {
+                        let site = self.site(arg, Origin::Call(*g_nr));
+                        self.find(
+                            "leak",
+                            site,
+                            "an inline generator handle argument has no holder to release its frame"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

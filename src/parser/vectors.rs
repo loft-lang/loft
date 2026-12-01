@@ -1231,7 +1231,10 @@ impl Parser {
             let declared_dest = (is_field || orig_lhs.is_some_and(|n| self.author_declared(n)))
                 && !var_tp.is_unknown();
             let subscript_seed = match follow {
-                Some(Ls::Slice) if subscripted && declared_dest => Some(var_tp.clone()),
+                Some(Ls::Slice) if subscripted && declared_dest => Some(match var_tp.base() {
+                    Type::Iterator(e, ..) => Type::Vector(e.clone(), crate::data::Deps::none()),
+                    _ => var_tp.clone(),
+                }),
                 Some(Ls::Index) if subscripted && declared_dest => Some(Type::Vector(
                     Box::new(var_tp.clone()),
                     crate::data::Deps::none(),
@@ -1388,6 +1391,8 @@ impl Parser {
         } else if self.lexer.has_token("panic") {
             self.lexer.token("(");
             self.parse_intrinsic_call(val, "panic")
+        } else if !self.vars.name_exists("rev") && self.rev_as_iterator_follows() {
+            self.parse_rev_cursor_source(val)
         } else if let Some((name, name_pos)) = self.lexer.has_identifier_pos() {
             // @PLN22 Phase 1 — when the receiver context (`parent_tp`) is not
             // itself an enum, supply the operand's expected enum so a bare
