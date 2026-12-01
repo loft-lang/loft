@@ -576,6 +576,10 @@ hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free
 releases the source's frame.  The store records read that free as the caller's store
 released (`wrong-end`; a `match` over an iterator parameter, `tests/scripts/35p-…`).
+**`LOFT_NO_INLINE_GEN_LIFT=1`** (`@FR-G-Hold`, default-ON, scope pass, BOTH backends) leaves an
+inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or a
+tuple member `(gen(), 1)`) unlifted in `scopes::args::scan_args`, so an unexhausted coroutine
+frame and the stores its `frame_holds` retain leak past the call (`unfreed` in the store records).
 
 **`LOFT_NO_CAPREBIND_MINT=1`** (`@FR-L-CapRebind`, default-ON, parse time and scope pass, BOTH
 backends) lets a rebind of a captured vector local that reads the local itself (`a = a + [3]`,
@@ -931,6 +935,11 @@ place-returning call.
 **`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
+
+**`LOFT_NO_WALK_REPLACE_COPY=1`** (`@FR-I-Replace`, default-ON, post-pass-2, BOTH backends)
+skips copying a walked or cursor-cast collection whose source place is replaced with `=` during
+the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
+switched-collection faults caught by `rules/iteration/I-Replace/`.
 
 ## Runtime policies
 

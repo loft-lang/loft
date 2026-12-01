@@ -476,9 +476,28 @@ impl Cx<'_> {
         }
         let loft_defined =
             (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+        // `@FR-G-Arg-Rebind` — a generator or closure callee holds its heap argument past the call.
+        let transient_loft_arg = |idx: usize| {
+            if !loft_defined {
+                return false;
+            }
+            let callee = self.data.def(d);
+            if callee
+                .attributes()
+                .get(idx)
+                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+            {
+                return false;
+            }
+            let p = idx as u16;
+            !callee.returned().any_node(&mut |t| {
+                t.heap_dep().is_some_and(|deps| deps.contains(&p))
+                    || matches!(t.base(), Type::Iterator(..) | Type::Function(..))
+            })
+        };
         for (i, a) in args.iter().enumerate() {
             if is_var(a, self.cur) {
-                if i == 0 || loft_defined {
+                if (!loft_defined && i == 0) || transient_loft_arg(i) {
                     continue;
                 }
                 return Err("the literal is an argument the op may keep");

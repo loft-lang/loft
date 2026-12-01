@@ -38,6 +38,39 @@ fn __cursor_vector<T>(v: vector<T>) -> iterator<T> {
   for e in v { yield e; }
 }
 
+fn __cursor_vector_rev<T>(v: vector<T>) -> iterator<T> {
+  for e in rev(v) { yield e; }
+}
+
+fn __cursor_slice<T>(
+  v: vector<T>,
+  from: integer?,
+  till: integer?,
+  inclusive: boolean,
+  open_end: boolean,
+  rev_dir: boolean
+) -> iterator<T> {
+  if from != null && (open_end || till != null) {
+    n = len(v);
+    f0 = from ?? 0;
+    lo = if f0 < 0 { n + f0 } else { f0 };
+    if lo < 0 { lo = 0; }
+    if lo > n { lo = n; }
+    hi = if open_end {
+      n
+    } else {
+      t0 = till ?? 0;
+      t1 = (if t0 < 0 { n + t0 } else { t0 }) + (if inclusive { 1 } else { 0 });
+      if t1 < 0 { 0 } else if t1 > n { n } else { t1 }
+    };
+    if rev_dir {
+      for e in rev(v[lo..hi]) { yield e; }
+    } else {
+      for e in v[lo..hi] { yield e; }
+    }
+  }
+}
+
 fn __cursor_text(t: text) -> iterator<character> {
   for c in t { yield c; }
 }

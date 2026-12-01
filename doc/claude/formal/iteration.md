@@ -124,15 +124,16 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         An element removed is not given; a removal at or before
                                         the place — x#remove, `remove`, `clear` — leaves the next
                                         step on the element that followed, so none is skipped.
-                                        An element inserted at or before the place is not given,
-                                        and the element given last is not given again; one
-                                        inserted or appended past the place is given in its
-                                        turn, so a walk whose every step appends does not end.
-                                        After `clear` nothing is ahead, and an element appended
-                                        later is given.  "Before" and "past" are in the walk's
-                                        direction (`rev` walks down).  A slice's end follows the
-                                        element it ends before: an insert or a removal ahead of
-                                        it moves it.
+                                        An element inserted behind the walk (`i <= place` forward;
+                                        `i > place` walking `rev`, since `insert(i, x)` inserts
+                                        before index `i`) is not given, and the element given last
+                                        is not given again; one inserted or appended ahead of the
+                                        walk (`i > place` forward; `i <= place` walking `rev`) is
+                                        given in its turn, so a forward walk whose every step
+                                        appends does not end.  After `clear` nothing is ahead, and
+                                        an element appended later is given by a forward walk.
+                                        A slice's end follows the element it ends before: an insert
+                                        or a removal ahead of it moves it.
                                         A REORDER — `sort`, `sort_by`, `reverse` — moves elements
                                         across the place, which no walk can follow: it is refused
                                         at compile time where the walk can step again after it
@@ -262,7 +263,12 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         key order, the generator that is the `for` over it, so a
                                         sorted or an index resumes by key (I-Resume) and a hash
                                         walks its snapshot (I-Snapshot); `it#remove` removes what
-                                        it gave last (I-Remove).  A generic bounds on `Steps` (`type
+                                        it gave last, at the statement that asks (I-Remove).  Its
+                                        frame holds the store of every heap source for its life
+                                        (coroutines.md G-Arg-Rebind), so it may outlive the scope
+                                        that made the source and ignores a whole rebind of the
+                                        caller's variable.
+                                        A generic bounds on `Steps` (`type
                                         Item; operator next`) to walk any type with `operator
                                         next`.
   (I-Break)    c#break                  ends the loop that walks the cursor VARIABLE c.  Inside
@@ -307,10 +313,15 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         end); a type with `operator next` is looked into as `c as
                                         iterator<T[#last]>`.
   (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
-                                        `#count`, `#last`, `#break`.  `#count` is KEPT by the cursor:
+                                        `#count`, `#index`, `#last`, `#break`.  `#count` is KEPT by the cursor:
                                         `it#count` is the items taken from it by any holder since
-                                        it was made, read only through a type that keeps it.  A
-                                        generator is made by a call — the generator's return
+                                        it was made, read only through a type that keeps it.
+                                        `#index` is KEPT the same way on a cursor made by `as` from
+                                        a positioned source (vector, slice, text, text slice):
+                                        `it#index` is the position of the item last TAKEN (never a
+                                        peeked one, I-Peek), and on a text cursor `it#next` is the
+                                        byte offset past that codepoint (`it#index + width`, I-Text).
+                                        A generator is made by a call — the generator's return
                                         type, a binding's declared type or `gen() as
                                         iterator<T[#count]>` may say it keeps the count there;
                                         any other cursor arriving where more is kept than it
@@ -438,15 +449,11 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 5.**  Each in full, and the record of the closed entries, is in the companion
+**OPEN: 3.**  Each in full, and the record of the closed entries, is in the companion
 [iteration-history.md](iteration-history.md).
 
-- **D-iter-20** (loft#2721) — a replaced collection is walked as the new one, or freed under the
-  walk (`(I-Replace)`).
 - **D-iter-21** (loft#2722) — a snapshot walk never gives a key replaced ahead of it
   (`(I-Snapshot)`).
-- **D-iter-22** (loft#2723) — the loop variable is not materialised when its collection is
-  disturbed (`(I-Item)`).
 - **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
   `#remove` (`(I-Remove)`).
 - **D-iter-24** (loft#2725) — a vector walk does not follow its elements, so a move under it

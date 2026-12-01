@@ -158,6 +158,9 @@ fn admitted(data: &Data, d_nr: u32, ops: &Ops) -> Option<(Vec<Plan>, u16, Value)
             if cx.frees.is_empty() {
                 return Err("the wrapper is freed nowhere");
             }
+            if cx.moves.is_empty() {
+                return Err("the vector is never moved into the exit literal");
+            }
             Ok(())
         });
         match verdict {
@@ -577,12 +580,34 @@ impl Cx<'_> {
         }
         let loft_defined =
             (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+        // `@FR-G-Arg-Rebind`, `@FR-R-ExitVector` — a generator frame (`Type::Iterator`) or
+        // closure (`Type::Function`) holds its heap argument past the call; only a plain
+        // non-`&` loft callee whose answer cannot carry a suspended frame or borrow `i`
+        // releases the argument when the call returns.
+        let transient_loft_arg = |idx: usize| {
+            if !loft_defined {
+                return false;
+            }
+            let callee = self.data.def(d);
+            if callee
+                .attributes()
+                .get(idx)
+                .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+            {
+                return false;
+            }
+            let p = idx as u16;
+            !callee.returned().any_node(&mut |t| {
+                t.heap_dep().is_some_and(|deps| deps.contains(&p))
+                    || matches!(t.base(), Type::Iterator(..) | Type::Function(..))
+            })
+        };
         for (i, a) in args.iter().enumerate() {
             if is_var(a, self.vdb) {
                 return Err("the wrapper is named outside its admitted sites");
             }
             if is_var(a, self.v) {
-                if i == 0 || loft_defined {
+                if (!loft_defined && i == 0) || transient_loft_arg(i) {
                     continue;
                 }
                 return Err("the local is an argument the op may keep");

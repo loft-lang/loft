@@ -291,6 +291,22 @@ pub(crate) struct BodyStart {
     pub(crate) code: Value,
 }
 
+pub(crate) type RawSliceBounds = (Value, Type, Value, Type, bool, bool, bool);
+
+#[derive(Clone)]
+pub(crate) struct SliceCursorSpec {
+    pub(crate) subject: Value,
+    pub(crate) subject_tp: Type,
+    pub(crate) elm_tp: Type,
+    pub(crate) from: Value,
+    pub(crate) from_tp: Type,
+    pub(crate) till: Value,
+    pub(crate) till_tp: Type,
+    pub(crate) inclusive: bool,
+    pub(crate) open_end: bool,
+    pub(crate) rev: bool,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -1199,11 +1215,6 @@ pub struct Parser {
     /// Set while an argument for a record-backed `&(…)` parameter parses: a struct field of
     /// tuple type is then read with its address, as under `amp_pending` (loft#1883).
     pub(crate) tuple_place_wanted: bool,
-    /// loft#1695 — `(function, root variable)` of every COLLECTION loop source a body
-    /// replaced (`for p in d.rs { d = … }`), recorded on pass 1 so pass 2 walks a copy taken
-    /// at loop start (`@FR-I-For`: the source is evaluated once).  Keyed by the root's NAME,
-    /// which both passes agree on; two loops over one root both copy, which is conservative.
-    loop_sources_replaced: std::collections::HashSet<(u32, String)>,
     /// A `loop-source-written` notice held to the end of its statement
     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
     /// innermost loop, the depth of the block whose statement wrote it)`.
@@ -1317,6 +1328,11 @@ pub struct Parser {
     /// did; and the types that lambda's source names while it is parsed.
     pub(crate) cursor_lambda_sites: HashSet<(String, u32, u32)>,
     pub(crate) cursor_snippet: Option<(Type, Type)>,
+    /// `@FR-I-Cursor` — raw slice operands recorded by `parse_vector_index` per `(function, ivar)`
+    /// before negative-index clamping, so `v[a..b] as iterator<T>` calls `__cursor_slice`.
+    pub(crate) slice_cursors: HashMap<(u32, u16), SliceCursorSpec>,
+    pub(crate) last_slice_bounds: Option<RawSliceBounds>,
+    pub(crate) rev_cursor_pending: bool,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2194,6 +2210,7 @@ pub(super) mod store_text;
 mod suggest;
 pub(super) mod vectors;
 mod visibility;
+pub(crate) mod walk_replace;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2434,7 +2451,6 @@ impl Parser {
             pending_arg_posts: Vec::new(),
             pending_tuple_args: Vec::new(),
             tuple_place_wanted: false,
-            loop_sources_replaced: std::collections::HashSet::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
@@ -2456,6 +2472,9 @@ impl Parser {
             range_walks: HashMap::new(),
             cursor_lambda_sites: HashSet::new(),
             cursor_snippet: None,
+            slice_cursors: HashMap::new(),
+            last_slice_bounds: None,
+            rev_cursor_pending: false,
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,

@@ -7,9 +7,9 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **5** — D-iter-20 to D-iter-24, opened 2026-12-01 with the rules under *Writes while a walk
-runs* (below, each with its issue).  Before them the count was 0, and that zero was new, not the
-one this line used to carry. That one was
+OPEN: **3** — D-iter-21, D-iter-23 and D-iter-24, opened 2026-12-01 with the rules under *Writes
+while a walk runs* (below, each with its issue; D-iter-20 and D-iter-22 closed 2026-12-01).  Before
+them the count was 0, and that zero was new, not the one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
 TYPE (`tests/scripts/1074-combinators-over-tuple-elements.loft`) but never varies what the
 comprehension READS. Every cell drew from a source the destination does not name, so
@@ -28,21 +28,24 @@ snapshot walk of a keyed kind yielded a record removed ahead of it, and accepted
 D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE element whole.
 
 
-### D-iter-20 — OPEN (2026-12-01, loft#2721): a replaced collection is walked as the new one, or freed under the walk
-- **Violates:** `(I-Replace)`, `(I-For)` (the source is evaluated once).
-- **Where:** `Parser::loop_sources_replaced` / `check_loop_source_write` (`src/parser/expressions.rs`)
-  take the start-of-loop copy (loft#1695) only for a direct `=` in the body that pass 1 sees, and
-  not at all for a keyed source.
-- **Effect:** measured on main @ 0526fcd0e2, both backends.  A vector replaced by a call is walked
-  as the new one (`1 7 7 7 7` for `1 2 3`).  A `sorted` replaced by a call, in the body, or through
-  its holder ends the walk early (`2` for `2 4 6`); on `tuxedo-loft2` it walks the new one
-  (`2 100`).  A `hash` replaced by a call after a walk that grew it reads a FREED store: an
-  interpreter panic (`Store access out of bounds … the reference is corrupt`), and `SIGSEGV`
-  natively under `LOFT_POISON=1`.  Probes `c10-shared-cursor/full/r03`, `r07`, `r08`.
-- **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2r.
-- **Removal:** take the start-of-loop copy also where a call in the body may replace the source
-  (`reassigned_ref_params`, `src/scopes/view_walk.rs`), and for every collection kind.  A
-  store-lifetime defect, so it is closed in the compiler, the store records and `own_sweep.py`.
+> **D-iter-20 — OPENED AND CLOSED (2026-12-01, loft#2721). A replaced collection was walked as
+> the new one, or freed under the walk.**  `(I-Replace)`, `(I-For)`: the source is evaluated once.
+> **Effect.**  Measured on main @ 0526fcd0e2, both backends: a vector replaced by a call was
+> walked as the new one (`1 7 7 7 7` for `1 2 3`); a `sorted` replaced by a call, in the body, or
+> through its holder ended the walk early (`2` for `2 4 6`); a `hash` replaced by a call, a
+> forward-declared callee (`@FR-F-Order`), a `fn(&hash)` `CallRef`, or inside a comprehension read
+> a FREED store (`Store access out of bounds … the reference is corrupt` on `--interpret`,
+> `SIGSEGV` natively under `LOFT_POISON=1`); a cursor over a struct field (`b.nums as iterator<T>`)
+> switched to the new field contents when `b.nums = …` overwrote the field in place.  **Where.**
+> `Parser::loop_sources_replaced` checked pass-1 writes before parsing the body, missed forward
+> callees, `CallRef` and closure captures, skipped keyed sources, and did not cover comprehensions,
+> combinators or cursors.  **Fix.**  `src/parser/walk_replace.rs` runs a post-pass-2 whole-program
+> `ReplacedMap` fixpoint across `&` parameters, closure capture slots and local `&` links, copies
+> any walk or cursor source that may be replaced while live (`LOFT_NO_WALK_REPLACE_COPY` bisect
+> switch), refuses passing both a cursor viewing `c` and `&c` to a replacing callee, and records
+> co-located keyed snapshots in `src/store_records/` (`own_sweep.py` CAUGHT).  Guards
+> `loft-suite/rules/iteration/I-Replace/a-walk-keeps-the-collection-it-started-with.loft`,
+> `loft-suite/rules/iteration/I-Replace/a-cursor-and-replacing-ref-argument-is-refused.loft`.
 
 ### D-iter-21 — OPEN (2026-12-01, loft#2722): a snapshot walk never gives a key replaced ahead of it
 - **Violates:** `(I-Snapshot)` (a same-key replace takes the replaced record's place).
@@ -54,20 +57,18 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 - **Removal:** the replacing record takes the replaced one's snapshot entry (or keeps its
   identity, as `(Col-Group)` says a vector member's element write does).
 
-### D-iter-22 — OPEN (2026-12-01, loft#2723): the loop variable is not materialised when its collection is disturbed
-- **Violates:** `(I-Item)`, binding.md `(B-View)`, heap.md `(H-Materialise)`.
-- **Where:** `collect_views_to_materialise` (`src/scopes/view_walk.rs`) never names a loop
-  variable: it is bound from the walk's step block, which `view_place_in`
-  (`src/scopes/places.rs`) does not read as a projection.  A copy at that bind would also land
-  before the walk's null test.
-- **Effect:** a vector or `sorted` loop variable re-aims at another record after a removal or insert
-  before it, and a write through it lands in that record (`ps.remove(0); p.v = "W"` writes the
-  record after `p`).  An `index` or `hash` loop variable reads null once its record is removed or
-  replaced.  Inline and through a call.  Probes `full/f12`–`f14`.
-- **Status:** OPEN — § S2.
-- **Removal:** bind the step to a hidden `x#cur`, test it, then `x = x#cur` as a view of the walked
-  collection, where the view walk's existing strip copies it.  Only in loops whose body may
-  write a collection.
+> **D-iter-22 — OPENED AND CLOSED (2026-12-01, loft#2723). The loop variable was not materialised
+> when its collection was disturbed.**  `(I-Item)`, binding.md `(B-View)`, heap.md
+> `(H-Materialise)`: a vector or `sorted` loop variable re-aimed at another record after a removal
+> or insert before it, and a write through it landed in that record; an `index` or `hash` loop
+> variable read null (or a freed store when replaced) once its record was removed or replaced.
+> **Fix.**  Loops whose body or filter may write a collection bind the step into `__cur_{id}#@…`
+> (`Type::RefVar`), test it for the end, read kept keys off it, and bind `x = __cur_{id}#@…` as a
+> view of the walked collection (`loop_step_views`), so `ViewWalk` leaves undisturbed loops as
+> zero-copy views (`(B-View)`) and strips `x`'s deps to copy into `x`'s own store when disturbed
+> while `x` is still used (`LOFT_NO_LOOP_ITEM_MATERIALISE` bisect switch; `own_sweep.py` CAUGHT).
+> Guards `loft-suite/rules/binding/B-View/a-loop-variable-is-a-view-of-the-item.loft`,
+> `loft-suite/rules/heap/H-Materialise/a-disturbed-loop-variable-keeps-its-value.loft`.
 
 ### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector walk does not follow its elements
 - **Violates:** `(I-Position)` (the place is the element given last, followed through every move;

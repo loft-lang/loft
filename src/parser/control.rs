@@ -17068,7 +17068,7 @@ impl Parser {
                 // returns a `String` where Rust expected a tuple.
                 // A nullable handle is one too — an element read with a computed index
                 // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
-                if let Type::Iterator(inner, ..) = types[0].base() {
+                if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
                     let yield_tp = (**inner).clone();
                     let byte_size = i32::from(crate::variables::size(
                         &yield_tp,
@@ -17103,7 +17103,8 @@ impl Parser {
                         && !args.is_empty()
                     {
                         let members = members.clone();
-                        let handle = self.create_unique("next_gen", &types[0]);
+                        let handle_tp = types[0].peel_link().clone();
+                        let handle = self.create_unique("next_gen", &handle_tp);
                         self.vars.defined(handle);
                         // A view of the caller's handle: advancing it must not release it.
                         self.vars.set_skip_free(handle);
@@ -17143,8 +17144,11 @@ impl Parser {
             // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
             // record it answers is a view of the one the cursor keeps (the step that takes it
             // hands it over); a text is a copy.
-            "peek" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
-                let Type::Iterator(inner, ..) = types[0].base() else {
+            "peek"
+                if types.len() == 1
+                    && matches!(types[0].peel_link().base(), Type::Iterator(..)) =>
+            {
+                let Type::Iterator(inner, ..) = types[0].peel_link().base() else {
                     return Type::Unknown(0);
                 };
                 let yield_tp = (**inner).clone();
@@ -17176,7 +17180,10 @@ impl Parser {
                     _ => yield_tp,
                 };
             }
-            "exhausted" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
+            "exhausted"
+                if types.len() == 1
+                    && matches!(types[0].peel_link().base(), Type::Iterator(..)) =>
+            {
                 self.state_route("call:exhausted");
                 // CO1.3c: exhausted(gen) on a coroutine iterator.
                 let op = self.data.def_nr("OpCoroutineExhausted");
@@ -18026,6 +18033,26 @@ impl Parser {
             u16::MAX
         };
 
+        let step_var = if coroutine_gen_var == u16::MAX {
+            self.split_loop_item_view_unconditional(
+                for_var,
+                &var_tp,
+                &in_type,
+                &[&list[0]],
+                &mut for_next,
+            )
+        } else {
+            for_var
+        };
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &source_fill,
+            held,
+            for_var,
+            step_var,
+        );
+
         // loft#1000 / loft#2415 — match `build_comprehension_code`'s loop termination:
         // a vector ends on its length, a coroutine generator on `OpCoroutineExhausted`, a
         // slice/range iterator inside `for_next`, and every other source on `item_absent`
@@ -18036,7 +18063,7 @@ impl Parser {
         {
             Value::Insert(self.vector_loop_break(&Value::Var(v), iter_var, false))
         } else if !matches!(in_type.base(), Type::Iterator(..)) {
-            let test_for = self.item_absent(for_var, &var_tp);
+            let test_for = self.item_absent(step_var, &var_tp);
             v_if(
                 test_for,
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
@@ -18116,7 +18143,10 @@ impl Parser {
         };
 
         // `@FR-I-Resume` — the fold may write the collection it walks: keep the key given.
-        let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&fold_step]);
+        let mut keep = self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&fold_step]);
+        if step_var != for_var {
+            keep.push(v_set(for_var, Value::Var(step_var)));
+        }
         let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
 
         // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an

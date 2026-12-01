@@ -1095,6 +1095,11 @@ struct Run<'a> {
     /// The guarded frees of one variable against another, after which the code generator resets
     /// the variable where the free ran (`Codegen::generate_call`, `@FR-O-NoDiverge`).
     cond_resets: BTreeSet<usize>,
+    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`(G-Hold)`,
+    /// `scopes::handles`): each mints a hold of its own for the destination (including inside an
+    /// `if` / `match` branch), whereas a retain passed straight to a generator call is the
+    /// callee's hold.
+    retain_binds: BTreeSet<usize>,
     /// The `OpDropFnRef(f)` nodes inside the emitter's stand-down guard
     /// (`if OpDistinctStore(OpFnRefClosure(f), …)`, `get_free_vars::fnref_stand_down`): the
     /// fn-ref's own release, which runs only for a closure no local record releases, so its
@@ -1435,6 +1440,7 @@ fn run_fn<'a>(
         rebinds: BTreeMap::new(),
         resets: BTreeSet::new(),
         cond_resets: BTreeSet::new(),
+        retain_binds: BTreeSet::new(),
         standdown_drops: BTreeSet::new(),
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
@@ -1455,11 +1461,38 @@ fn run_fn<'a>(
     let mut owned_reassigned: BTreeSet<u16> = BTreeSet::new();
     let unconditional = data.def_nr("OpFreeRef");
     let if_distinct = data.def_nr("OpFreeRefIfDistinct");
+    let coro_retain = data.def_nr("OpCoroutineRetain");
+    fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
+        let inner = rhs.unspan();
+        match inner {
+            Value::If(_, t, e) => {
+                mark_retain_leaves(t, retain, out);
+                mark_retain_leaves(e, retain, out);
+            }
+            Value::Block(bl) => {
+                if let Some(tail) = bl.operators.last() {
+                    mark_retain_leaves(tail, retain, out);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(tail) = ops.last() {
+                    mark_retain_leaves(tail, retain, out);
+                }
+            }
+            Value::Call(op, _) if *op == retain => {
+                out.insert(std::ptr::from_ref(inner) as usize);
+            }
+            _ => {}
+        }
+    }
     let vars = &def.variables;
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
             Value::Set(x, val) => {
+                if coro_retain != u32::MAX {
+                    mark_retain_leaves(val, coro_retain, &mut run.retain_binds);
+                }
                 if seen.insert(*x) {
                     run.first_sets.insert(at);
                 } else {

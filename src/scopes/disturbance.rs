@@ -52,7 +52,7 @@ pub(super) fn report_materialised_view(
     if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
         eprintln!("[materialise] {fname} `{vname}` out of `{cname}` ({cause:?})");
     }
-    if !observable {
+    if !observable || vname.starts_with('_') || cname.starts_with('_') {
         return;
     }
     match cause {
@@ -204,31 +204,19 @@ pub(super) fn reshaped_containers_except_slot(
         "OpHashRemove" => Some(0),
         _ => None,
     }) {
-        if place.1 != ANY_FIELD || at.depth != 0 {
+        if at.depth != 0 {
             continue;
         }
-        // `sorted` is collected WHOLE, for the reason above: it is the inline kind, so a
-        // removal shifts every later position and ends every place the container holds.
-        //
-        // The record-per-element kinds are collected too, and that is loft#1460 — leaving
-        // them out entirely meant a `&` view of the record a removal FREES was never
-        // refused, and a later insert reusing that record read the stale write (measured on
-        // both backends: `c = &h[30]; h[30] = null; h[70] = …; c.tag = 999` put 999 into
-        // k70).  What keeps this from becoming the over-approximation the comment above
-        // rejects is `shake_places`, which drops a view whose OWN key is a literal differing
-        // from the removal's: `c = h[2]; h[1] = null` keeps aliasing, `c = &h[30];
-        // h[30] = null` does not.  Collecting without that filter was measured and is
-        // strictly wrong — it materialises the corpus's four `…_is_not_a_reshape` controls
-        // and turns a plain view's write into a lost one, which trades one silent-wrong for
-        // another.
-        if matches!(
-            function.tp(place.0).base(),
-            Type::Sorted(_, _, _)
-                | Type::Hash(_, _, _)
-                | Type::Index(_, _, _)
-                | Type::Radix(_, _, _)
-                | Type::Trie(_, _, _)
-        ) {
+        if place.1 != ANY_FIELD
+            || matches!(
+                function.tp(place.0).peel_link().base(),
+                Type::Sorted(_, _, _)
+                    | Type::Hash(_, _, _)
+                    | Type::Index(_, _, _)
+                    | Type::Radix(_, _, _)
+                    | Type::Trie(_, _, _)
+            )
+        {
             out.insert(place, at);
         }
     }
@@ -569,6 +557,7 @@ pub(super) fn grown_containers(
             && !matches!(
                 name,
                 "OpNewRecord"
+                    | "OpFillKeyed"
                     | "OpPreAllocVector"
                     | "OpAppendVector"
                     | "OpInsertVector"
@@ -589,11 +578,17 @@ pub(super) fn grown_containers(
             return;
         };
         let index = crate::use_analysis::root_element_index(data, arg);
-        if fused || name != "OpNewRecord" {
+        if fused || !matches!(name, "OpNewRecord" | "OpFillKeyed") {
             add(parent, depth, index);
             return;
         }
-        // `OpNewRecord(parent, tp, fld)` names its container in TWO parts: `fld == u16::MAX`
+        let (tp_arg, fld_arg) = if name == "OpFillKeyed" {
+            (args.get(3), args.get(4))
+        } else {
+            (args.get(1), args.get(2))
+        };
+        // `OpNewRecord(parent, tp, fld)` / `OpFillKeyed(parent, src, ktp, tp, fld)` names its
+        // container in TWO parts: `fld == u16::MAX`
         // is an append to `parent` itself (`v += [x]`), any other `fld` an append to that
         // FIELD of it (`w.a += [x]` emits `OpNewRecord(w, tp, 1)`).  The field is a NUMBER and
         // a place carries a byte OFFSET, so it is converted — `Stores::field_position` on
@@ -603,7 +598,7 @@ pub(super) fn grown_containers(
         // left UNCOLLECTED rather than widened to the parent: reading the parent alone shakes
         // every view rooted at it whichever field it names, which silently emptied
         // `moros_editor`'s undo stack when loft#1373 first shipped.
-        let fld = match args.get(2).map(Value::unspan) {
+        let fld = match fld_arg.map(Value::unspan) {
             Some(Value::Int(f)) => *f,
             _ => return,
         };
@@ -612,13 +607,18 @@ pub(super) fn grown_containers(
             return;
         }
         let Some(db) = database else { return };
-        let tp = match (arg.unspan(), args.get(1).map(Value::unspan)) {
-            (Value::Var(c), _) => {
+        let tp = match (arg.unspan(), tp_arg.map(Value::unspan)) {
+            (Value::Var(c), fallback) => {
                 let def = data.type_def_nr(function.tp(*c).base());
-                if def == u32::MAX {
+                if def != u32::MAX && data.def(def).known_type() != u16::MAX {
+                    data.def(def).known_type()
+                } else if let Some(Value::Int(tp)) = fallback
+                    && let Ok(tp) = u16::try_from(*tp)
+                {
+                    tp
+                } else {
                     return;
                 }
-                data.def(def).known_type()
             }
             (_, Some(Value::Int(tp))) => match u16::try_from(*tp) {
                 Ok(tp) => tp,
@@ -899,6 +899,10 @@ impl Disturbance {
 /// same reach. This is the fact the materialise was missing; see [`ViewWalk::disturb`].
 pub type DisturbedParams = HashMap<u32, HashMap<ParamPlace, ParamDisturbance>>;
 
+/// Bit tagging a [`ParamPlace`]'s slot as a closure capture offset (`CAPTURE_SLOT_BIT | (off / 4)`)
+/// rather than a visible argument index (`< CAPTURE_SLOT_BIT`).
+pub(crate) const CAPTURE_SLOT_BIT: u16 = 0x8000;
+
 /// What a definition does to one place of a parameter: the cause, and where the container
 /// sits inside the parameter ([`ContainerAt`]) — `p[0].remove(0)` is a container one element
 /// read deep, which ends the caller's views INTO that element and not its view of the element
@@ -1068,7 +1072,133 @@ fn disturbed_param_places(
             record_param(&mut out, w.place, d);
         }
     }
+    if def.closure_record() != u32::MAX {
+        for (place, d) in closure_capture_places(data, d_nr, database).0 {
+            record_param(&mut out, place, d);
+        }
+    }
     out
+}
+
+/// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
+/// inline disturbance producers and call-forwarding edges answer for captured containers too.
+fn closure_capture_places(
+    data: &Data,
+    d_nr: u32,
+    database: Option<&crate::database::Stores>,
+) -> (
+    HashMap<ParamPlace, ParamDisturbance>,
+    Vec<(u32, u16, ParamPlace, ContainerAt)>,
+) {
+    let def = data.def(d_nr);
+    let function = &def.variables;
+    let Some(clos_var) =
+        (0..function.count()).find(|&v| function.is_argument(v) && function.name(v) == "__closure")
+    else {
+        return (HashMap::default(), Vec::new());
+    };
+    let get_dbref = data.def_nr("OpGetDbRef");
+    let mut fn_caps = Function::copy(function);
+    let mut slot_of_var: HashMap<u16, u16> = HashMap::default();
+    let mut var_of_off: HashMap<i32, u16> = HashMap::default();
+    let mut code = def.code.clone();
+    let cap_tp = Type::Sorted(0, Vec::new(), crate::data::Deps::none());
+    code.map_nodes(&mut |n| {
+        if let Value::Call(cd, args) = n
+            && *cd == get_dbref
+            && args.len() >= 2
+            && matches!(args[0].unspan(), Value::Var(v) if *v == clos_var)
+            && let Value::Int(off) = args[1].unspan()
+            && *off >= 0
+            && let Ok(q) = u16::try_from(*off / 4)
+        {
+            let off = *off;
+            let cv = *var_of_off
+                .entry(off)
+                .or_insert_with(|| fn_caps.add_unique("cap", &cap_tp, 0));
+            slot_of_var.insert(cv, CAPTURE_SLOT_BIT | q);
+            *n = Value::Var(cv);
+        }
+    });
+    if slot_of_var.is_empty() {
+        return (HashMap::default(), Vec::new());
+    }
+    let mut out: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
+    for (place, at) in grown_containers(&code, data, &fn_caps, database) {
+        if let Some(&slot) = slot_of_var.get(&place.0) {
+            record_param(
+                &mut out,
+                (slot, place.1),
+                ParamDisturbance {
+                    cause: ViewCause::Grown,
+                    at,
+                    span: None,
+                },
+            );
+        }
+    }
+    for (place, at) in reshaped_containers(&code, data, &fn_caps) {
+        if let Some(&slot) = slot_of_var.get(&place.0) {
+            record_param(
+                &mut out,
+                (slot, place.1),
+                ParamDisturbance {
+                    cause: ViewCause::Reshaped,
+                    at,
+                    span: None,
+                },
+            );
+        }
+    }
+    code.walk(&mut |v| {
+        let Value::Call(cd, args) = v else { return };
+        if data.def(*cd).name() == "OpClearVector"
+            && let Some(arg) = args.first()
+            && let Some((place, depth)) = named_place_depth(arg, data)
+            && let Some(&slot) = slot_of_var.get(&place.0)
+        {
+            let index = crate::use_analysis::root_element_index(data, arg);
+            record_param(
+                &mut out,
+                (slot, place.1),
+                ParamDisturbance {
+                    cause: ViewCause::Reshaped,
+                    at: ContainerAt { depth, index },
+                    span: None,
+                },
+            );
+        }
+    });
+    for w in overwritten_records(&code, data, database) {
+        if let Some(&slot) = slot_of_var.get(&w.place.0) {
+            record_param(
+                &mut out,
+                (slot, w.place.1),
+                ParamDisturbance {
+                    cause: ViewCause::Overwritten,
+                    at: w.at,
+                    span: w.size,
+                },
+            );
+        }
+    }
+    let mut fwd = Vec::new();
+    code.walk(&mut |v| {
+        let Value::Call(callee, args) = v else { return };
+        if !data.def(*callee).is_loft_defined() {
+            return;
+        }
+        for (i, arg) in args.iter().enumerate() {
+            let Ok(i) = u16::try_from(i) else { continue };
+            let Some((place, at)) = call_arg_at(arg, data) else {
+                continue;
+            };
+            if let Some(&slot) = slot_of_var.get(&place.0) {
+                fwd.push((*callee, i, (slot, place.1), at));
+            }
+        }
+    });
+    (out, fwd)
 }
 
 /// [`DisturbedParams`] for the whole program.
@@ -1101,11 +1231,15 @@ pub fn disturbed_params_map(
             format!("+{off}")
         };
         let via = via.map_or(String::new(), |c| format!(", via {}", data.def(c).name()));
+        let pname = if slot & CAPTURE_SLOT_BIT != 0 {
+            format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
+        } else {
+            def.variables.name(slot).to_string()
+        };
         eprintln!(
-            "[disturb] {} {:?} through parameter `{}` ({field}, depth {}){via}",
+            "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
             def.name(),
             d.cause,
-            def.variables.name(slot),
             d.at.depth
         );
     };
@@ -1156,6 +1290,14 @@ pub fn disturbed_params_map(
                 }
             }
         });
+        if def.closure_record() != u32::MAX {
+            for (callee, i, place, at) in closure_capture_places(data, d_nr, database).1 {
+                forwards
+                    .entry((callee, i))
+                    .or_default()
+                    .push((d_nr, place, at));
+            }
+        }
     }
     while let Some((callee, (slot, inner))) = work.pop() {
         let Some(ups) = forwards.get(&(callee, slot)) else {

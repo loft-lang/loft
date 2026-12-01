@@ -428,6 +428,16 @@ else { P { … } }`) keeps the value form at a first bind of a local assigned ag
 `??` to its owner slot; `LOFT_NO_WRITE_OUT_NCC_ARM=1` writes the bind out per arm, and the frame
 frees the `??`'s stores under the escaping closure: the records report a closure record handed
 back whose capture slot names a store the frame already released (`leaving_captures`).
+A collection walk or `as iterator<T>` cursor whose source place is replaced with `=` during the
+walk (inline, through a `&` or holder callee, or through `CallRef`) copies the source at walk
+start (`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`); `LOFT_NO_WALK_REPLACE_COPY=1`
+skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+`n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
+(inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
+An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
+`(gen(), 1)`) is lifted into a `__lift_N` holder (`Scopes::inline_generator_return`, `@FR-G-Hold`);
+`LOFT_NO_INLINE_GEN_LIFT=1` leaves the handle unlifted, and the records report `leak` on an
+unlifted generator call at a non-generator callee (`check_unlifted_inline_generator_arg`).
 
 A stored reference only points (`@FR-H-RefHome`): the holder the place is rooted at (`h`,
 `h.f`, a struct enum's variant inline in `h`) records the store it names, a copy of the

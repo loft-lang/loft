@@ -172,7 +172,14 @@ fn view_place_in<'a>(
         Value::Block(b) => block_tail_place(&b.operators, data, function, env, depth, out),
         Value::Insert(ops) => block_tail_place(ops, data, function, env, depth, out),
         Value::Var(x) => {
-            if let Some((_, bound)) = env.iter().rev().find(|(v, _)| v == x) {
+            if let Some(places) = function.loop_step_view_places(*x) {
+                for &(place, elems) in places {
+                    match out.iter_mut().find(|(p, _)| *p == place) {
+                        Some((_, d)) => *d = (*d).max(elems),
+                        None => out.push((place, elems)),
+                    }
+                }
+            } else if let Some((_, bound)) = env.iter().rev().find(|(v, _)| v == x) {
                 view_place_in(bound, data, function, env, depth + 1, out);
             }
         }

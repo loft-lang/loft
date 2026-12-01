@@ -7,9 +7,9 @@
 //! that may move.
 
 use super::disturbance::{
-    ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause, cleared_tagged_slots,
-    grown_containers, named_place, overwritten_records, released_children, reshaped_containers,
-    reshaped_containers_except_slot, value_write_clears,
+    CAPTURE_SLOT_BIT, ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause,
+    cleared_tagged_slots, grown_containers, named_place, overwritten_records, released_children,
+    reshaped_containers, reshaped_containers_except_slot, value_write_clears,
 };
 use super::places::{
     ParamPlace, add_offset, call_arg_at, compose_param_at, get_record_literal_keys,
@@ -61,6 +61,7 @@ fn keyed_removal_keys(
     code: &Value,
     data: &Data,
     function: &Function,
+    database: Option<&crate::database::Stores>,
 ) -> HashMap<(u16, u32), Vec<Value>> {
     let mut out: HashMap<(u16, u32), Vec<Value>> = HashMap::default();
     let mut ambiguous: HashSet<(u16, u32)> = HashSet::default();
@@ -72,10 +73,27 @@ fn keyed_removal_keys(
         let Some(place) = args.first().and_then(|a| named_place(a, data)) else {
             return;
         };
-        if place.1 != ANY_FIELD
-            || matches!(function.tp(place.0).base(), Type::Sorted(_, _, _))
-            || ambiguous.contains(&place)
-        {
+        let is_sorted = if place.1 == ANY_FIELD {
+            matches!(
+                function.tp(place.0).peel_link().base(),
+                Type::Sorted(_, _, _)
+            )
+        } else {
+            args.get(2).map(Value::unspan).is_none_or(|a| match a {
+                Value::Int(tp) => database.is_none_or(|db| {
+                    let tp = (*tp as usize) & 0x7fff;
+                    matches!(
+                        db.types.get(tp).map(|t| &t.parts),
+                        None | Some(
+                            crate::database::Parts::Sorted(..)
+                                | crate::database::Parts::Ordered(..)
+                        )
+                    )
+                }),
+                _ => true,
+            })
+        };
+        if is_sorted || ambiguous.contains(&place) {
             return;
         }
         // TWO removals from one container in one statement, or one whose key is computed:
@@ -254,7 +272,9 @@ pub(super) fn collect_views_to_materialise(
     let (mut out, write_backs) =
         ViewWalk::run(code, function, data, None, disturbed, Some(database), 0);
     out.retain(|v, _| {
-        !function.name(*v).starts_with("_plink") && !function.name(*v).starts_with("__vplace")
+        !function.name(*v).starts_with("_plink")
+            && !function.name(*v).starts_with("__vplace")
+            && !function.name(*v).starts_with("__ref_")
     });
     if !out.is_empty() && crate::env_once!(std::env::var_os("LOFT_DEBUG_F8").is_some()) {
         let mut names: Vec<String> = out
@@ -405,6 +425,11 @@ pub(super) struct ViewWalk<'a> {
     /// While a loop's whole body is shaken ahead of its walk, that loop's level; 0 otherwise
     /// (`Disturbance::provisional`).
     loop_edge: u8,
+    /// Resolved targets and closure-capture variable bindings for fn-ref locals (`CallRef`),
+    /// populated only when the function has a `Type::Function` slot so ordinary functions
+    /// allocate nothing.
+    fnref_targets: HashMap<u16, u32>,
+    fnref_captures: HashMap<u16, Vec<(i32, u16)>>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -479,6 +504,16 @@ impl ViewWalk<'_> {
         start_line: u32,
         seeds: &[(u16, u16, u32)],
     ) -> (HashMap<u16, Disturbance>, HashSet<u16>, Vec<WriteBack>) {
+        let has_fnref =
+            (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
+        let (fnref_targets, fnref_captures) = if has_fnref {
+            (
+                super::phase::collect_fnref_targets(code, function),
+                super::phase::collect_fnref_captures(code, function, data),
+            )
+        } else {
+            (HashMap::default(), HashMap::default())
+        };
         let mut walk = ViewWalk {
             function,
             data,
@@ -503,6 +538,8 @@ impl ViewWalk<'_> {
             write_backs: Vec::new(),
             temp_names: HashMap::default(),
             value_clears: HashSet::default(),
+            fnref_targets,
+            fnref_captures,
         };
         walk.walk_block(std::slice::from_ref(code));
         let reached = seeds
@@ -1083,7 +1120,7 @@ impl ViewWalk<'_> {
             &whole,
             ViewCause::Reshaped,
             None,
-            &keyed_removal_keys(stmt, self.data, self.function),
+            &keyed_removal_keys(stmt, self.data, self.function, self.database),
             0,
         );
     }
@@ -1155,23 +1192,68 @@ impl ViewWalk<'_> {
         let Some(disturbed) = self.disturbed else {
             return;
         };
-        let mut hits: Vec<(ParamPlace, ContainerAt, ViewCause, Option<u32>, u32)> = Vec::new();
+        let mut hits: Vec<(ParamPlace, ContainerAt, ViewCause, Option<u32>, Option<u32>)> =
+            Vec::new();
         let data = self.data;
-        stmt.walk(&mut |v| {
-            let Value::Call(d, args) = v else { return };
-            let Some(places) = disturbed.get(d) else {
-                return;
-            };
-            for (&(slot, inner), pd) in places {
-                let Some(arg) = args.get(usize::from(slot)) else {
-                    continue;
+        stmt.walk(&mut |v| match v {
+            Value::Call(d, args) => {
+                let Some(places) = disturbed.get(d) else {
+                    return;
                 };
-                let Some((base, base_at)) = call_arg_at(arg, data) else {
-                    continue;
-                };
-                let (place, at) = compose_param_at(base, base_at, inner, pd.at);
-                hits.push((place, at, pd.cause, pd.span, *d));
+                for (&(slot, inner), pd) in places {
+                    let Some(arg) = args.get(usize::from(slot)) else {
+                        continue;
+                    };
+                    let Some((base, base_at)) = call_arg_at(arg, data) else {
+                        continue;
+                    };
+                    let (place, at) = compose_param_at(base, base_at, inner, pd.at);
+                    hits.push((place, at, pd.cause, pd.span, Some(*d)));
+                }
             }
+            Value::CallRef(fv, args) => {
+                if let Some(&d) = self.fnref_targets.get(fv).filter(|&&d| d != u32::MAX) {
+                    let Some(places) = disturbed.get(&d) else {
+                        return;
+                    };
+                    let caps = self.fnref_captures.get(fv);
+                    for (&(slot, inner), pd) in places {
+                        let resolved = if slot & CAPTURE_SLOT_BIT != 0 {
+                            let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
+                            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off)).map(
+                                |&(_, cvar)| {
+                                    (
+                                        (cvar, ANY_FIELD),
+                                        ContainerAt {
+                                            depth: 0,
+                                            index: None,
+                                        },
+                                    )
+                                },
+                            )
+                        } else {
+                            args.get(usize::from(slot))
+                                .and_then(|a| call_arg_at(a, data))
+                        };
+                        let Some((base, base_at)) = resolved else {
+                            continue;
+                        };
+                        let (place, at) = compose_param_at(base, base_at, inner, pd.at);
+                        hits.push((place, at, pd.cause, pd.span, Some(d)));
+                    }
+                } else if let Type::Function(params, ..) = self.function.tp(*fv).peel_link().base()
+                {
+                    for (i, pt) in params.iter().enumerate() {
+                        if (crate::data::holds_dbref(pt) || matches!(pt.base(), Type::RefVar(_)))
+                            && let Some(arg) = args.get(i)
+                            && let Some((place, at)) = call_arg_at(arg, data)
+                        {
+                            hits.push((place, at, ViewCause::Reshaped, None, None));
+                        }
+                    }
+                }
+            }
+            _ => {}
         });
         for (place, at, cause, span, callee) in hits {
             let places = match span {
@@ -1179,7 +1261,7 @@ impl ViewWalk<'_> {
                 None => vec![place],
             };
             for place in places {
-                self.shake_plain_places(place, at, cause, Some(callee));
+                self.shake_plain_places(place, at, cause, callee);
             }
         }
     }
@@ -1341,6 +1423,24 @@ impl ViewWalk<'_> {
                             }
                         });
                     }
+                }
+            }
+            Value::CallRef(fv, args) => {
+                if let Some(&d) = self.fnref_targets.get(fv).filter(|&&d| d != u32::MAX) {
+                    if self.call_disturbs_below(d, args) {
+                        calls += 1;
+                        for (i, arg) in args.iter().enumerate() {
+                            if argument_cannot_carry_a_view(data, d, i, arg) {
+                                arg.walk(&mut |a| {
+                                    if let Value::Var(x) = a {
+                                        *early.entry(*x).or_default() += 1;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    calls += 2;
                 }
             }
             _ => {}

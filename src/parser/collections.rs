@@ -50,6 +50,26 @@ pub(crate) fn find_text_coll(v: &Value, target: u32) -> Option<Value> {
     }
 }
 
+pub(crate) fn find_vec_coll(v: &Value, gvn: u32, vrn: u32) -> Option<Value> {
+    match v {
+        Value::Call(op, args) if *op == gvn || *op == vrn => args.first().cloned(),
+        Value::Call(_, args) | Value::Insert(args) | Value::Tuple(args) | Value::Parallel(args) => {
+            args.iter().find_map(|a| find_vec_coll(a, gvn, vrn))
+        }
+        Value::Block(bl) | Value::Loop(bl) => {
+            bl.operators.iter().find_map(|o| find_vec_coll(o, gvn, vrn))
+        }
+        Value::If(c, t, e) => find_vec_coll(c, gvn, vrn)
+            .or_else(|| find_vec_coll(t, gvn, vrn))
+            .or_else(|| find_vec_coll(e, gvn, vrn)),
+        Value::Set(_, x) | Value::Return(x) | Value::Drop(x) | Value::Yield(x) => {
+            find_vec_coll(x, gvn, vrn)
+        }
+        Value::Span(b) => find_vec_coll(&b.1, gvn, vrn),
+        _ => None,
+    }
+}
+
 /// True when a par worker's body returns a capturing closure in a `return` or
 /// tail position.  Conservative — only flags closures found directly in return
 /// position, so a non-capturing fn-ref return and any closure used only
@@ -2507,7 +2527,7 @@ impl Parser {
         if v == u16::MAX || self.vars.loop_nr(name).is_some() {
             return None;
         }
-        let tp = self.vars.tp(v).clone();
+        let tp = self.vars.tp(v).peel_link().clone();
         let cursor = matches!(tp.base(), Type::Iterator(..)) || self.cursor_step(&tp).is_some();
         cursor.then_some(v)
     }
@@ -2593,7 +2613,7 @@ impl Parser {
     /// read where it is asked.  The type must keep `#last` (reading it runs the source one item
     /// early); the message completes `` `c#last` …``.
     pub(crate) fn cursor_last(&mut self, c: u16) -> Result<Value, &'static str> {
-        let tp = self.vars.tp(c).clone();
+        let tp = self.vars.tp(c).peel_link().clone();
         let Type::Iterator(item, _, keeps) = tp.base() else {
             return Err(
                 "looks one item ahead, and a type with `operator next` cannot — walk it \
@@ -2645,7 +2665,7 @@ impl Parser {
     /// the cursor type with `#break` added, or why a struct cursor cannot say it yet.
     pub(crate) fn break_declaration(&self, v: u16) -> String {
         let name = self.vars.name(v);
-        match self.vars.tp(v).base() {
+        match self.vars.tp(v).peel_link().base() {
             Type::Iterator(elem, inner, keeps) => {
                 let tp = Type::Iterator(
                     elem.clone(),
@@ -2857,7 +2877,7 @@ use #count instead"
             // it by any holder, kept by a cursor whose type says `#count`.
             self.lexer.has_keyword("count");
             *t = self.count_type();
-            match self.vars.tp(cursor).base() {
+            match self.vars.tp(cursor).peel_link().base() {
                 Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::COUNT) => {
                     *code = self.cl("OpCursorCount", &[Value::Var(cursor)]);
                 }
@@ -3115,7 +3135,8 @@ use #count instead"
                     None
                 }
             } else {
-                self.element_frame_release(&elem_tp, &Value::Var(index_var))
+                let elem_step = self.vars.ensure_loop_step_var(index_var, &mut self.lexer);
+                self.element_frame_release(&elem_tp, &Value::Var(elem_step))
             };
             let remove = self.cl(
                 "OpRemove",
@@ -3126,7 +3147,12 @@ use #count instead"
                     Value::Int(i32::from(self.vars.loop_db_tp(index_var))),
                 ],
             );
-            *code = self.loop_group_remove(&coll, index_var, remove);
+            let group_elem = if self.keyed_field_site(&coll).is_some() {
+                self.vars.ensure_loop_step_var(index_var, &mut self.lexer)
+            } else {
+                index_var
+            };
+            *code = self.loop_group_remove(&coll, group_elem, remove);
             if let Some(release) = release {
                 *code = Value::Insert(vec![release, code.clone()]);
             }
@@ -3948,7 +3974,16 @@ use #count instead"
                 append_var = self.create_unique("val", var_type);
             }
             let mut steps = Vec::new();
-            steps.push(v_set(append_var, *next.clone()));
+            if let Value::Block(bl) = &**next
+                && bl.name == "Iter For"
+                && !bl.operators.is_empty()
+            {
+                let last = bl.operators.len() - 1;
+                steps.extend(bl.operators[..last].iter().cloned());
+                steps.push(v_set(append_var, bl.operators[last].clone()));
+            } else {
+                steps.push(v_set(append_var, *next.clone()));
+            }
             steps.push(v_if(
                 self.cl("OpLtInt", &[Value::Int(0), Value::Var(count)]),
                 self.cl("OpAppendText", &[Value::Var(append), Value::str(",")]),
@@ -4373,8 +4408,14 @@ use #count instead"
         // no answer — it states that this reads the collection's shape, not its absence.
         if let Type::Hash(content, _, dep)
         | Type::Radix(content, _, dep)
-        | Type::Trie(content, _, dep) = in_type.base().clone()
+        | Type::Trie(content, _, dep) = in_type.peel_link().base().clone()
         {
+            if matches!(in_type.base(), Type::RefVar(_)) {
+                *in_type = match expr.unspan() {
+                    Value::Var(v) => in_type.peel_link().depending(*v),
+                    _ => in_type.peel_link().clone(),
+                };
+            }
             // @FR-Col-Order — this snapshot is WHY a sequential `for x in h` is in KEY
             // order: the hash builder sorts, and the walk reads the sorted copy.  Only
             // the `par` walk (@FR-C-Order) and a walk the program wrote as `unordered(h)`
@@ -4383,7 +4424,10 @@ use #count instead"
             // A trie is a radix TREE too, so its in-order walk is already key
             // order: it takes the tree builder, not the hash one (whose bucket
             // walk would read a trie's records as a hash table).
-            let is_radix = matches!(in_type.base(), Type::Radix(_, _, _) | Type::Trie(_, _, _));
+            let is_radix = matches!(
+                in_type.peel_link().base(),
+                Type::Radix(_, _, _) | Type::Trie(_, _, _)
+            );
             let scratch_tp = Type::Reference(content, dep.clone());
             let scratch_var = self.create_unique("hash_scratch", &scratch_tp);
             self.vars.set_walk_scratch(scratch_var);
@@ -4875,6 +4919,16 @@ use #count instead"
             // loop epilogue can free a read-only source's DEDICATED scratch store
             // (`OpFreeScratch`, a no-op when co-located).  u16::MAX = not on=4.
             let is_par = matches!(&self.lexer.peek().has, LexItem::Identifier(kw) if kw == "par");
+            let walk_src = if is_par {
+                None
+            } else {
+                self.extract_walk_source(&expr, &in_type)
+            };
+            if let Some((ref sub, _, _)) = walk_src
+                && Self::is_source_place(sub, &self.data)
+            {
+                self.record_source_places(sub);
+            }
             let mut hash_scratch_var: u16 = u16::MAX;
             if let Some((scratch_var, snapshot)) =
                 self.keyed_snapshot(&mut expr, &mut in_type, is_par)
@@ -4883,28 +4937,6 @@ use #count instead"
                 fill = snapshot;
             }
             if matches!(in_type, Type::Vector(_, _)) {
-                // loft#1695, `@FR-I-For` — the SOURCE is evaluated once.  A place source
-                // (`v`, `d.rs`) is recorded on the loop, so a body that REPLACES it — the
-                // place or one holding it (`d = …`, `d.rs = …`) — is told the loop does not
-                // follow (`loop-source-written`), and on pass 2 such a loop walks a copy of
-                // the collection taken here: bound to the place itself, `_vector_N` named the
-                // field's slot, which the replacement rewrote, so the loop walked the NEW
-                // vector (or a released one) from the next round, on both backends.  A write
-                // INTO the collection, a sibling field and a removal replace nothing and
-                // keep walking the collection in place, as the rule has them.
-                if Self::is_source_place(&expr, &self.data) {
-                    self.record_source_places(&expr);
-                    let root = crate::parser::expressions::lhs_base_var(&expr, &self.data);
-                    if !self.first_pass
-                        && root != u16::MAX
-                        && !self.loop_sources_replaced.is_empty()
-                        && self
-                            .loop_sources_replaced
-                            .contains(&(self.context, self.vars.name(root).to_string()))
-                    {
-                        self.materialize_collection_value(&mut expr, &in_type.without_deps());
-                    }
-                }
                 let vec_var = self.create_unique("vector", &in_type);
                 // The loop iterates THIS temp — see `Function::iteration_source`.
                 self.vars.set_iteration_source(vec_var);
@@ -4981,6 +5013,7 @@ use #count instead"
             // fallback below can tell "there is no iterable here" from "the iterable already
             // said what is wrong with it".
             let errors_before_iterable = self.lexer.diagnostics().error_count();
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
             let (iter_var, pre_var, for_var, if_step, create_iter, iter_next, destructure_setup) =
                 self.parse_for_iter_setup(
                     &id,
@@ -5075,6 +5108,7 @@ use #count instead"
                 // reused name keeps the first type, so a field access on the
                 // second loop var fails to resolve and yields no iterator.
                 self.vars.finish_loop(loop_nr);
+                self.finish_walk_replace(walk_active, None);
                 // And stand in for the statement the loop would have been: its body consumed,
                 // an empty block as its code.  Left unread, the body's `{` met the enclosing
                 // parse, and a `Null` statement asked for a `;` a loop never needs — "Expect
@@ -5156,7 +5190,7 @@ use #count instead"
             // per-iteration release is exactly right.  A tuple or keyed collection is not
             // handed over yet and keeps the borrow.
             if gen_var != u16::MAX
-                && matches!(in_type, Type::Iterator(..))
+                && matches!(in_type.peel_link().base(), Type::Iterator(..))
                 && crate::data::holds_dbref(&var_tp)
                 && !crate::coroutine_layout::yield_handed_over(&var_tp)
             {
@@ -5194,29 +5228,9 @@ use #count instead"
             // not the original collection expression.  Re-reading the original each
             // iteration would re-run a side-effecting source (`for x in make()`); the
             // fetch temp is already materialised once, so its length is cheap + stable.
-            let vec_fetch_coll = if matches!(in_type, Type::Vector(_, _)) {
-                fn find_vec_coll(v: &Value, gvn: u32, vrn: u32) -> Option<Value> {
-                    match v {
-                        Value::Call(op, args) if *op == gvn || *op == vrn => args.first().cloned(),
-                        Value::Call(_, args)
-                        | Value::Insert(args)
-                        | Value::Tuple(args)
-                        | Value::Parallel(args) => {
-                            args.iter().find_map(|a| find_vec_coll(a, gvn, vrn))
-                        }
-                        Value::Block(bl) | Value::Loop(bl) => {
-                            bl.operators.iter().find_map(|o| find_vec_coll(o, gvn, vrn))
-                        }
-                        Value::If(c, t, e) => find_vec_coll(c, gvn, vrn)
-                            .or_else(|| find_vec_coll(t, gvn, vrn))
-                            .or_else(|| find_vec_coll(e, gvn, vrn)),
-                        Value::Set(_, x) | Value::Return(x) | Value::Drop(x) | Value::Yield(x) => {
-                            find_vec_coll(x, gvn, vrn)
-                        }
-                        Value::Span(b) => find_vec_coll(&b.1, gvn, vrn),
-                        _ => None,
-                    }
-                }
+            let is_slice_walk =
+                matches!(iter_next.unspan(), Value::Block(bl) if bl.name == "Vector Index");
+            let vec_fetch_coll = if matches!(in_type, Type::Vector(_, _)) || is_slice_walk {
                 let gvn = self.data.def_nr("OpGetVectorNullable");
                 let vrn = self.data.def_nr("OpVectorRefNullable");
                 find_vec_coll(&iter_next, gvn, vrn)
@@ -5264,8 +5278,37 @@ use #count instead"
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
+            let existing_step = self.vars.loop_step_var(loop_nr);
+            let loop_state_var = self.vars.loop_state_var(for_var);
             self.in_loop = in_loop;
             self.vars.finish_loop(loop_nr);
+            let step_var = self.split_loop_item_view(
+                for_var,
+                &var_tp,
+                &in_type,
+                is_coroutine_loop,
+                existing_step,
+                &[&orig_coll_expr],
+                &mut for_next,
+                &[&block, &if_step],
+            );
+            let held_var = if hash_scratch_var == u16::MAX
+                && let Value::Set(hv, _) = fill.unspan()
+            {
+                Some(*hv)
+            } else {
+                None
+            };
+            let walk_rw = Self::build_walk_rewrite(
+                walk_src,
+                held_var,
+                hash_scratch_var,
+                iter_var,
+                loop_state_var,
+                for_var,
+                step_var,
+            );
+            self.finish_walk_replace(walk_active, walk_rw);
             let mut for_steps = Vec::new();
             if fill != Value::Null {
                 for_steps.push(fill);
@@ -5401,7 +5444,9 @@ use #count instead"
                     v_block(vec![Value::Break(0)], Type::Void, "break"),
                     Value::Null,
                 ));
-            } else if matches!(in_type, Type::Vector(_, _)) {
+            } else if matches!(in_type, Type::Vector(_, _))
+                || (is_slice_walk && vec_fetch_coll.is_some())
+            {
                 // Length-based termination: yield exactly len(coll) elements,
                 // independent of the element value, so a null ELEMENT (which shares
                 // the OOB null sentinel) no longer ends the loop early.  The length is
@@ -5438,11 +5483,12 @@ use #count instead"
                 for step in self.text_loop_break(&coll, idx) {
                     lp.push(step);
                 }
-            } else if !matches!(in_type, Type::Iterator(..)) || is_coroutine_loop {
+            } else if !matches!(in_type.peel_link().base(), Type::Iterator(..)) || is_coroutine_loop
+            {
                 // `item_absent`: the type's null test.  A custom iterator's loop variable is
                 // typed as the non-null item (@PLN102 D1), so a truthiness test of it ended a
                 // vector or struct-enum loop before its first iteration (loft#1310).
-                let test_for = self.item_absent(for_var, &var_tp);
+                let test_for = self.item_absent(step_var, &var_tp);
                 lp.push(v_if(
                     test_for,
                     v_block(vec![Value::Break(0)], Type::Void, "break"),
@@ -5452,8 +5498,11 @@ use #count instead"
             // `@FR-I-Resume` — the key the walk gave, kept for its next step: read here, before
             // the filter and the body, while the element is surely in the collection.
             for (at, el, f_nr) in walk_keep {
-                let read = self.get_field(el, f_nr, Value::Var(for_var));
+                let read = self.get_field(el, f_nr, Value::Var(step_var));
                 lp.push(v_set(at, read));
+            }
+            if step_var != for_var {
+                lp.push(v_set(for_var, Value::Var(step_var)));
             }
             Self::push_filter_step(&mut lp, if_step);
             lp.push(block);
@@ -5496,8 +5545,10 @@ use #count instead"
         source_expr: &Value,
         loop_nr: u16,
     ) -> Option<(Value, u16, Type)> {
-        if !matches!(in_type, Type::Iterator(..) | Type::Text(_))
-            && !crate::parser::vectors::is_keyed(in_type)
+        if !matches!(
+            in_type.peel_link().base(),
+            Type::Iterator(..) | Type::Text(_)
+        ) && !crate::parser::vectors::is_keyed(in_type)
         {
             return None;
         }
@@ -7749,6 +7800,7 @@ use #count instead"
 
         let (mut fill, mut create_iter_code, in_type, held) =
             self.combinator_source("map", &list[0], &types[0]);
+        let src_fill_for_replace = fill.clone();
 
         let iter_var = self.create_unique("map_idx", &self.count_type());
         self.vars.defined(iter_var);
@@ -7787,9 +7839,30 @@ use #count instead"
             self.callback_call_ref(fn_ref_var.unwrap(), vec![elem_arg], &rt)
         };
         let body_tp = fn_ret_type.clone();
+        let is_coro = matches!(in_type.base(), Type::Iterator(..))
+            && matches!(for_next.unspan(), Value::Set(_, rhs)
+                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+        let step_var = self.split_loop_item_view(
+            for_var,
+            &var_tp,
+            &in_type,
+            is_coro,
+            u16::MAX,
+            &[&list[0]],
+            &mut for_next,
+            &[&body],
+        );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &src_fill_for_replace,
+            held,
+            for_var,
+            step_var,
+        );
         self.settle_walk_keep(
             walk_keep,
-            for_var,
+            step_var,
             &mut for_next,
             &mut Value::Null,
             &mut body,
@@ -7940,6 +8013,7 @@ use #count instead"
 
         let (mut fill, mut create_iter_code, in_type, held) =
             self.combinator_source("filter", &list[0], &types[0]);
+        let src_fill_for_replace = fill.clone();
 
         let iter_var = self.create_unique("filter_idx", &self.count_type());
         self.vars.defined(iter_var);
@@ -7982,9 +8056,30 @@ use #count instead"
         // second unbox rather than reusing the one above, because the two read at
         // different points of the loop — the collect runs only when the predicate passed.
         let (mut body, _) = self.callback_element_arg(&in_type, for_var, &var_tp);
+        let is_coro = matches!(in_type.base(), Type::Iterator(..))
+            && matches!(for_next.unspan(), Value::Set(_, rhs)
+                if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+        let step_var = self.split_loop_item_view(
+            for_var,
+            &var_tp,
+            &in_type,
+            is_coro,
+            u16::MAX,
+            &[&list[0]],
+            &mut for_next,
+            &[&if_step, &body],
+        );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &src_fill_for_replace,
+            held,
+            for_var,
+            step_var,
+        );
         self.settle_walk_keep(
             walk_keep,
-            for_var,
+            step_var,
             &mut for_next,
             &mut if_step,
             &mut body,
@@ -9073,14 +9168,29 @@ use #count instead"
             self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
+        let step_var = self.split_loop_item_view_unconditional(
+            for_var,
+            &var_tp,
+            &in_type,
+            &[&list[0]],
+            &mut for_next,
+        );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &Value::Null,
+            Some(vec_var),
+            for_var,
+            step_var,
+        );
 
         // loft#1000 — a VECTOR ends on its length, not on the element's value.
         let break_if_done = if matches!(in_type, Type::Vector(_, _)) {
             let brk = self.vector_loop_break(&Value::Var(vec_var), iter_var, false);
             Value::Insert(brk)
         } else {
-            let mut test_for = Value::Var(for_var);
+            let mut test_for = Value::Var(step_var);
             self.convert(&mut test_for, &var_tp, &Type::Boolean);
             let not_test = self.cl("OpNot", &[test_for]);
             v_if(
@@ -9092,12 +9202,15 @@ use #count instead"
 
         // `@FR-I-Resume` — the predicate is a call, which may write the collection walked: the
         // key given is kept right after the end test.
-        let keep = self.keep_reads(walk_keep, for_var);
-        let break_if_done = if keep.is_empty() {
+        let keep = self.keep_reads(walk_keep, step_var);
+        let break_if_done = if keep.is_empty() && step_var == for_var {
             break_if_done
         } else {
             let mut ops = vec![break_if_done];
             ops.extend(keep);
+            if step_var != for_var {
+                ops.push(v_set(for_var, Value::Var(step_var)));
+            }
             Value::Insert(ops)
         };
         let mut preamble = vec![v_set(vec_var, list[0].clone())];
@@ -9367,7 +9480,7 @@ impl Parser {
             let past = self.cl("OpLeInt", &[len, step]);
             return Ok(crate::data::v_if(below, Value::Boolean(true), past));
         }
-        if matches!(in_type.base(), Type::Iterator(..)) {
+        if matches!(in_type.peel_link().base(), Type::Iterator(..)) {
             // `@FR-I-Peek` — over a cursor VARIABLE whose type keeps `#last`, the cursor's own.
             let stepped = self.data.def_nr("OpCoroutineNext");
             let mut cursor = None;
@@ -9793,6 +9906,144 @@ impl Parser {
             Value::CallRef(..) | Value::Yield(_) => true,
             _ => false,
         })
+    }
+
+    /// `@FR-I-Item`, `@FR-B-View`, `@FR-H-Materialise` — may `body` disturb any collection or
+    /// container variable while a loop item view is open?
+    pub(crate) fn may_disturb_collection(&self, body: &Value) -> bool {
+        body.any_node(&mut |n| match n {
+            Value::Call(d, _) => !Self::reads_or_computes(self.data.def(*d).name()),
+            Value::CallRef(..) | Value::Yield(_) => true,
+            Value::Set(v, _) => {
+                let tp = self.vars.tp(*v);
+                crate::data::holds_dbref(tp) || matches!(tp.base(), Type::RefVar(_))
+            }
+            _ => false,
+        })
+    }
+
+    /// `@FR-I-Item` — split `for_next = Set(for_var, iter_next)` into `Set(step_var, iter_next)`
+    /// when `for_var` is a record/struct-enum item of a collection walk and `parts` may disturb a
+    /// collection (or `existing_step` was already minted by `x#remove`).  Returns `step_var`
+    /// (`for_var` when unsplit).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn split_loop_item_view(
+        &mut self,
+        for_var: u16,
+        var_tp: &Type,
+        in_type: &Type,
+        is_coroutine_loop: bool,
+        existing_step: u16,
+        src_exprs: &[&Value],
+        for_next: &mut Value,
+        parts: &[&Value],
+    ) -> u16 {
+        if self.first_pass
+            || for_var == u16::MAX
+            || is_coroutine_loop
+            || var_tp.base().heap_def_nr().is_none()
+            || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
+            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(**s, Type::Null))
+        {
+            return for_var;
+        }
+        if existing_step == u16::MAX && !parts.iter().any(|p| self.may_disturb_collection(p)) {
+            return for_var;
+        }
+        self.apply_loop_item_split(for_var, existing_step, src_exprs, for_next)
+    }
+
+    /// [`Self::split_loop_item_view`] for a callback combinator (`any`/`all`/`count_if`) whose
+    /// body is always a call.
+    pub(crate) fn split_loop_item_view_unconditional(
+        &mut self,
+        for_var: u16,
+        var_tp: &Type,
+        in_type: &Type,
+        src_exprs: &[&Value],
+        for_next: &mut Value,
+    ) -> u16 {
+        if self.first_pass
+            || for_var == u16::MAX
+            || var_tp.base().heap_def_nr().is_none()
+            || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
+            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(**s, Type::Null))
+        {
+            return for_var;
+        }
+        self.apply_loop_item_split(for_var, u16::MAX, src_exprs, for_next)
+    }
+
+    fn apply_loop_item_split(
+        &mut self,
+        for_var: u16,
+        existing_step: u16,
+        src_exprs: &[&Value],
+        for_next: &mut Value,
+    ) -> u16 {
+        let step_var = if existing_step != u16::MAX {
+            existing_step
+        } else {
+            let tp = self.vars.tp(for_var).clone();
+            let at = *self.lexer.pos();
+            let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
+            let step = self.create_var(&name, &tp);
+            self.vars.defined(step);
+            self.vars.set_skip_free(step);
+            self.vars.served_as_loop_var(step);
+            step
+        };
+        if let Value::Set(dst, _) = for_next {
+            *dst = step_var;
+        } else if let Value::Span(b) = for_next
+            && let Value::Set(dst, _) = &mut b.1
+        {
+            *dst = step_var;
+        }
+        let mut places: Vec<((u16, u32), u8)> = Vec::new();
+        let mut add_expr = |e: &Value, data: &crate::data::Data| {
+            let inner = match e.unspan() {
+                Value::Call(d, args)
+                    if !args.is_empty()
+                        && matches!(
+                            data.def(*d).name(),
+                            "n_hash_sorted"
+                                | "n_hash_unsorted"
+                                | "n_spatial_range"
+                                | "n_trie_prefix"
+                        ) =>
+                {
+                    &args[0]
+                }
+                _ => e,
+            };
+            if let Some((pl, d)) = crate::scopes::named_place_depth(inner, data) {
+                let elems = d.saturating_add(1);
+                match places.iter_mut().find(|(p, _)| *p == pl) {
+                    Some((_, cur)) => *cur = (*cur).max(elems),
+                    None => places.push((pl, elems)),
+                }
+            }
+        };
+        for s in src_exprs {
+            add_expr(s, &self.data);
+        }
+        let data = &self.data;
+        for_next.walk(&mut |n| {
+            if let Value::Call(d, args) = n {
+                match data.def(*d).name() {
+                    "OpGetVectorNullable" | "OpVectorRefNullable" if !args.is_empty() => {
+                        add_expr(&args[0], data);
+                    }
+                    "OpStep" | "OpStepKey" if args.len() >= 2 => {
+                        add_expr(&args[1], data);
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.vars.register_loop_step_view(step_var, places);
+        step_var
     }
 
     /// An operator that reads, computes, formats into a text, writes a scalar or text FIELD, or

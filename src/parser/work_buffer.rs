@@ -1063,9 +1063,13 @@ impl Walk<'_> {
             return false;
         }
         let idx = i as u16;
+        // `@FR-G-Arg-Rebind`, `@FR-R-WorkBuffer` — a generator frame (`Type::Iterator`) holds
+        // its vector argument's store past the call just as a capturing closure (`Type::Function`)
+        // can; promoting the caller's local to a shared work buffer would clear it in place on
+        // the next call while the frame still walks it.
         !def.returned().any_node(&mut |t| {
             t.heap_dep().is_some_and(|deps| deps.contains(&idx))
-                || matches!(t.base(), Type::Function(..))
+                || matches!(t.base(), Type::Function(..) | Type::Iterator(..))
         })
     }
 

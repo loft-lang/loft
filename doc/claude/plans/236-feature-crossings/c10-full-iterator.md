@@ -152,18 +152,20 @@ Each decision is a default the owner can redirect in one line.
   the walk still gives each element of the slice once (`(Col-RemoveDense)`, `(I-For)`).
   Walking `rev`, nothing above the place is walked again, so only the cursor moves.
 - **D5 — a cursor's position is a kept attribute, `iterator<T[#index]>`.**  `it#index` is the
-  position of the item last taken, with the meaning `x#index` has in the loop that walks it: a
-  vector's (or slice's) position in `v`, a text's (or text slice's) byte offset in `t`.  Only
-  a cursor made by `as` from a positioned source can keep it.  The generator reports the
-  position as it yields, the same channel `#count` uses.  This is what a scanner needs:
-  `t[start..it#index]`.
+  position of the item last TAKEN (staged on `yield` and promoted only on `next`, so `peek` and
+  `#last` never overwrite it), with the meaning `x#index` has in the loop that walks it: a
+  vector's (or slice's) position in `v`, a text's (or text slice's) byte offset in `t`.  On a
+  text cursor (`iterator<character[#index]>`), `it#next` is the byte offset past that codepoint
+  (`it#index + width`, matching `c#next`), which is what a `peek`-terminated scanner slices with:
+  `t[start..it#next]`.  Only a cursor made by `as` from a positioned source can keep `#index`.
 - **D6 — the loop variable is a view on every source**, and it materialises by the rule
-  already written.  The walk's step result goes into a hidden `x#cur`, which the null test and
-  the kept-key reads use.  The variable is then bound `x = x#cur` as a view of the walked
-  collection.  The copy, when the view walk asks for one, lands at that bind: after the null
-  test, never on the end marker.  The split is made only where the body or filter can write a
-  collection (`Parser::may_write_collections`, `collections.rs:9599`), so every other loop's IR
-  stays byte-identical.
+  already written.  The walk's step result goes into a hidden `x#cur@line:pos` typed as a
+  `RefVar` view link (so `var_copy_owns` and `FirstArm::RecordVarCopy` do *not* copy on
+  undisturbed rounds, preserving `(B-View)` in-place writes), which the null test and kept-key
+  reads use.  `x = x#cur` then aliases at zero cost when undisturbed and deep-copies into `x`'s
+  own store after the null test when `collect_views_to_materialise` strips `x`'s deps.  The split
+  is made only where `Parser::may_write_collections` (`collections.rs:9599`) holds, so read-only
+  loops stay byte-identical.
 
 **Not in this design:**
 - Lazy `filter` / `map` over a cursor answering a cursor: today they build a vector
@@ -174,9 +176,14 @@ Each decision is a default the owner can redirect in one line.
 
 ## Failure paths each step's cells hold
 
-1. **A cursor outliving its source.**  A slice cursor is a view of `v` (`(B-View)`).  Returning
-   one from the function that owns `v` is refused, as a vector cursor is (the generator-tail
-   rule); a holder rebinding `v` leaves the cursor on the vector it was made over.
+1. **A cursor outliving its source (`J` in [c10-iterator-issues.md](c10-iterator-issues.md)).**
+   A cursor or generator over a heap source is a view (`(B-View)`), carrying its source's `Deps`
+   in `Type::Iterator`.  Returning one from the function that owns `v` — directly, in a struct
+   (`Wrap { iv: v as iterator<integer> }`), in a tuple, or in a collection — is refused via
+   `(L-Escape)` (relying on the generator-tail syntax rule alone missed wrapper returns and
+   caused a silent UAF on `ef807d22da`).  Rebinding a local `v` leaves the cursor on the store it
+   started with; overwriting a field `b.nums = …` while a cursor over `b.nums` is live copies at
+   `as` (`B4`).
 2. **Hidden locals named on one pass only.**  A local made by a counter on pass 2 alone gives
    one name two types (`an integer expected, a View found` on the C backend, met twice in
    C10).  Name every new local by its source position (`x#cur@line:pos`), as the kept-key
@@ -201,7 +208,17 @@ Each decision is a default the owner can redirect in one line.
    - a new op needs its `#loft` template, `make fill`, the C arm, `make surface-gen` and the
      wasm rlib.
 
-## The steps
+## Concrete execution plan
+
+See [c10-iterator-issues.md](c10-iterator-issues.md) for the verified execution order (`J` → `C` →
+`B` → `F` → `D` → `A` → `E` → `G` → `H` → `I`), incorporating the `ef807d22da` premise probes
+(`Type::Iterator` escape check, `RefVar` view-link split in `C`, post-body / `CallRef` /
+forward-callee / combinator coverage in `B`, existing `live_scratches` `replace_in_scratches` in
+`D`, `(store_nr, vec_rec)` keying + C `walk_mark` + `keep_vector_range`/`rotate` hooks +
+coroutine-tied cursor walks in `A`, eager `OpCursorRemove` + `CursorKeeps::REMOVE` in `E`, `G0`
+corpus results + shared `OpGetTextSub` boundary clamping in `G`, nullable `__cursor_range` bounds
+in `H`, and peek-safe `it#index` + `it#next` in `I`).  The `S0`–`S8` subsections below retain the
+initial background breakdown.
 
 Each step is one commit, or two when its cells land first.  The order inside a step is:
 - write the cells with the answers worked out by hand;
