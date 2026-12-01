@@ -1723,6 +1723,44 @@ impl State {
         self.walk_scratch = (keys, at, end);
     }
 
+    /// `@FR-I-Last` over a walk that resumes by key (`OpWalkLast`): would its next step give
+    /// nothing?  [`Self::step_key`]'s operands and its seek, with the walk left where it is.
+    pub fn walk_last(&mut self) {
+        let state_var = self.code::<u16>();
+        let on = self.code::<u8>();
+        let arg = self.code::<u16>();
+        let (mut keys, mut at, mut end) = std::mem::take(&mut self.walk_scratch);
+        self.code_keys_into(&mut keys);
+        let at_n = self.code::<u8>();
+        let end_n = self.code::<u8>();
+        let cur = self.get_var::<u32>(state_var);
+        let finish = self.get_var::<u32>(state_var - 4);
+        self.stack_key_into(end_n, &keys, &mut end);
+        self.stack_key_into(at_n, &keys, &mut at);
+        let data = self.get_stack::<DbRef>();
+        let last = if finish == u32::MAX || data.rec == 0 {
+            true
+        } else if finish != WALK_GIVEN {
+            // Nothing given yet: a body never reads it here.
+            false
+        } else {
+            let reverse = on & 64 != 0;
+            match self.resume_by_key(&data, on & 63, arg, &keys, cur, &at, reverse) {
+                Some((_, elem)) => past_end(
+                    &elem,
+                    &end,
+                    &keys,
+                    &self.database.allocations,
+                    reverse,
+                    on & 128 != 0,
+                ),
+                None => true,
+            }
+        };
+        self.put_stack(last);
+        self.walk_scratch = (keys, at, end);
+    }
+
     /// Write `v` into the frame at absolute stack offset `abs` (`put_var`'s own addressing is
     /// relative to the moving stack top).
     fn put_state(&mut self, abs: u32, v: u32) {

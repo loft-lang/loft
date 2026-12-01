@@ -294,6 +294,7 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     new_record_n_p::<false>,
     cursor_peek::<false>,
     step_key::<false>,
+    walk_last::<false>,
     cast_text_from_bool::<false>,
     range_default::<false>,
     narrow32::<false>,
@@ -671,6 +672,7 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     new_record_n_p::<true>,
     cursor_peek::<true>,
     step_key::<true>,
+    walk_last::<true>,
     cast_text_from_bool::<true>,
     range_default::<true>,
     narrow32::<true>,
@@ -1048,6 +1050,7 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     new_record_n_p_r,
     cursor_peek_r,
     step_key_r,
+    walk_last_r,
     cast_text_from_bool_r,
     range_default_r,
     narrow32_r,
@@ -7206,6 +7209,17 @@ fn step_key<const F: bool>(s: &mut State) {
 fn step_key_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     step_key::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_last<const F: bool>(s: &mut State) {
+    s.walk_last();
+}
+
+fn walk_last_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_last::<true>(s);
     s.regs_out()
 }
 

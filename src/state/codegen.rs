@@ -4805,6 +4805,14 @@ impl State {
             }
             // `@FR-I-Resume` — the walk's collection stays below the kept key and the end bound,
             // and is replaced by the element; both key lists trail as `OpIterate`'s bounds do.
+            "OpWalkLast" => {
+                // The collection is replaced by the answer.
+                was_stack = stack.position + stack.step(1) - stack.step(super::size_ref() as u16);
+                if let Value::Int(n_at) = parameters[5] {
+                    self.gather_key(stack, &parameters, 5, &mut tps);
+                    self.gather_key(stack, &parameters, 6 + n_at, &mut tps);
+                }
+            }
             "OpStepKey" => {
                 was_stack = stack.position;
                 if let Value::Int(n_at) = parameters[5] {
@@ -5038,7 +5046,7 @@ impl State {
                     && let Value::Int(from_count) = parameters[4]
                 {
                     (5 + from_count) as usize
-                } else if name == "OpStepKey"
+                } else if (name == "OpStepKey" || name == "OpWalkLast")
                     && a_nr == 6
                     && let Value::Int(at_count) = parameters[5]
                 {

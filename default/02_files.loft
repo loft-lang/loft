@@ -1324,6 +1324,17 @@ fn OpStepKey(
   at_key: const u8,
   end_key: const u8
 ) -> reference[data];
+// `@FR-I-Last` over a walk that resumes by key (`@FR-I-Resume`): would the walk's next step give
+// nothing?  `OpStepKey`'s own operands, read without moving the walk.
+fn OpWalkLast(
+  state_var: const u16,
+  data: reference,
+  on: const u8,
+  arg: const u16,
+  keys: const keys_definition,
+  at_key: const u8,
+  end_key: const u8
+) -> boolean;
 
 // --- Path helpers ---
 

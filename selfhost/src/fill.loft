@@ -1672,6 +1672,10 @@ pub fn op_step_key(s: state::State) {
   s.step_key();
 }
 
+pub fn op_walk_last(s: state::State) {
+  s.walk_last();
+}
+
 pub fn op_cast_text_from_bool(s: state::State) {
   v1 = s.get_stack_u8();
   s.push_bool_text(v1);
@@ -2524,105 +2528,106 @@ pub fn execute(s: state::State, op: integer) -> boolean {
     267 => op_tag_v_c_jump(s),
     268 => op_new_record_n_p(s),
     270 => op_step_key(s),
-    271 => op_cast_text_from_bool(s),
-    272 => op_range_default(s),
-    273 => op_narrow32(s),
-    274 => op_conv_character_from_null(s),
-    275 => op_const_long_text(s),
-    276 => op_cast_int_from_text(s),
-    277 => op_cast_single_from_text(s),
-    278 => op_cast_float_from_text(s),
-    279 => op_conv_single_from_null(s),
-    280 => op_rem_single(s),
-    281 => op_div_single_nullable(s),
-    282 => op_rem_single_nullable(s),
-    283 => op_math_func_single(s),
-    284 => op_math_func2_single(s),
-    285 => op_pow_int(s),
-    286 => op_pow_single(s),
-    287 => op_format_single(s),
-    288 => op_format_stack_single(s),
-    289 => op_float_bits(s),
-    290 => op_float_from_bits(s),
-    291 => op_single_bits(s),
-    292 => op_single_from_bits(s),
-    293 => op_math_pi_float(s),
-    294 => op_math_e_float(s),
-    295 => op_rem_float_nullable(s),
-    296 => op_size_text(s),
-    297 => op_cast_text_from_enum(s),
-    298 => op_cast_enum_from_text(s),
-    299 => op_cast_enum_from_int(s),
-    300 => op_conv_enum_from_null(s),
-    301 => op_database(s),
-    302 => op_format_database(s),
-    303 => op_format_stack_database(s),
-    304 => op_store_tag(s),
-    305 => op_free_ref_tag(s),
-    306 => op_sizeof_ref(s),
-    307 => op_eq_content(s),
-    308 => op_ne_content(s),
-    309 => op_drop_enter(s),
-    310 => op_drop_leave(s),
-    311 => op_size_vector(s),
-    312 => op_size_struct(s),
-    313 => op_size_scalar(s),
-    314 => op_length_sorted(s),
-    315 => op_cast_vector_from_text(s),
-    316 => op_remove_vector(s),
-    317 => op_keep_vector_range(s),
-    318 => op_insert_vector(s),
-    319 => op_adopt_vector(s),
-    320 => op_replace_vector(s),
-    321 => op_copy_closure(s),
-    322 => op_hash_remove(s),
-    323 => op_reserve_hash(s),
-    324 => op_size_hash(s),
-    325 => op_length_index(s),
-    326 => op_size_index(s),
-    327 => op_print(s),
-    328 => op_remove(s),
-    329 => op_clear(s),
-    330 => op_copy_record(s),
-    331 => op_evacuate(s),
-    332 => op_replace_keyed(s),
-    333 => op_clear_keyed(s),
-    334 => op_fill_keyed(s),
-    335 => op_length_spatial(s),
-    336 => op_size_spatial(s),
-    337 => op_length_trie(s),
-    338 => op_size_trie(s),
-    339 => op_fn_ref_detach_shared(s),
-    340 => op_parallel_begin(s),
-    341 => op_parallel_arm(s),
-    342 => op_parallel_join(s),
-    343 => op_pre_alloc_vector(s),
-    344 => op_reserve_vector(s),
-    345 => op_get_file(s),
-    346 => op_get_dir(s),
-    347 => op_get_file_text(s),
-    348 => op_write_file(s),
-    349 => op_read_file(s),
-    350 => op_seek_file(s),
-    351 => op_size_file(s),
-    352 => op_delete(s),
-    353 => op_move_file(s),
-    354 => op_truncate_file(s),
-    355 => op_sync_file(s),
-    356 => op_deliver(s),
-    357 => op_expose(s),
-    358 => op_release(s),
-    359 => op_mkdir(s),
-    360 => op_mkdir_all(s),
-    361 => op_rmdir(s),
-    362 => op_reverse_vector(s),
-    363 => op_sort_vector(s),
-    364 => op_coroutine_create(s),
-    365 => op_coroutine_return(s),
-    366 => op_coroutine_exhausted(s),
-    367 => op_coroutine_retain(s),
-    368 => op_set_child_rec(s),
-    369 => op_database_n_p(s),
+    271 => op_walk_last(s),
+    272 => op_cast_text_from_bool(s),
+    273 => op_range_default(s),
+    274 => op_narrow32(s),
+    275 => op_conv_character_from_null(s),
+    276 => op_const_long_text(s),
+    277 => op_cast_int_from_text(s),
+    278 => op_cast_single_from_text(s),
+    279 => op_cast_float_from_text(s),
+    280 => op_conv_single_from_null(s),
+    281 => op_rem_single(s),
+    282 => op_div_single_nullable(s),
+    283 => op_rem_single_nullable(s),
+    284 => op_math_func_single(s),
+    285 => op_math_func2_single(s),
+    286 => op_pow_int(s),
+    287 => op_pow_single(s),
+    288 => op_format_single(s),
+    289 => op_format_stack_single(s),
+    290 => op_float_bits(s),
+    291 => op_float_from_bits(s),
+    292 => op_single_bits(s),
+    293 => op_single_from_bits(s),
+    294 => op_math_pi_float(s),
+    295 => op_math_e_float(s),
+    296 => op_rem_float_nullable(s),
+    297 => op_size_text(s),
+    298 => op_cast_text_from_enum(s),
+    299 => op_cast_enum_from_text(s),
+    300 => op_cast_enum_from_int(s),
+    301 => op_conv_enum_from_null(s),
+    302 => op_database(s),
+    303 => op_format_database(s),
+    304 => op_format_stack_database(s),
+    305 => op_store_tag(s),
+    306 => op_free_ref_tag(s),
+    307 => op_sizeof_ref(s),
+    308 => op_eq_content(s),
+    309 => op_ne_content(s),
+    310 => op_drop_enter(s),
+    311 => op_drop_leave(s),
+    312 => op_size_vector(s),
+    313 => op_size_struct(s),
+    314 => op_size_scalar(s),
+    315 => op_length_sorted(s),
+    316 => op_cast_vector_from_text(s),
+    317 => op_remove_vector(s),
+    318 => op_keep_vector_range(s),
+    319 => op_insert_vector(s),
+    320 => op_adopt_vector(s),
+    321 => op_replace_vector(s),
+    322 => op_copy_closure(s),
+    323 => op_hash_remove(s),
+    324 => op_reserve_hash(s),
+    325 => op_size_hash(s),
+    326 => op_length_index(s),
+    327 => op_size_index(s),
+    328 => op_print(s),
+    329 => op_remove(s),
+    330 => op_clear(s),
+    331 => op_copy_record(s),
+    332 => op_evacuate(s),
+    333 => op_replace_keyed(s),
+    334 => op_clear_keyed(s),
+    335 => op_fill_keyed(s),
+    336 => op_length_spatial(s),
+    337 => op_size_spatial(s),
+    338 => op_length_trie(s),
+    339 => op_size_trie(s),
+    340 => op_fn_ref_detach_shared(s),
+    341 => op_parallel_begin(s),
+    342 => op_parallel_arm(s),
+    343 => op_parallel_join(s),
+    344 => op_pre_alloc_vector(s),
+    345 => op_reserve_vector(s),
+    346 => op_get_file(s),
+    347 => op_get_dir(s),
+    348 => op_get_file_text(s),
+    349 => op_write_file(s),
+    350 => op_read_file(s),
+    351 => op_seek_file(s),
+    352 => op_size_file(s),
+    353 => op_delete(s),
+    354 => op_move_file(s),
+    355 => op_truncate_file(s),
+    356 => op_sync_file(s),
+    357 => op_deliver(s),
+    358 => op_expose(s),
+    359 => op_release(s),
+    360 => op_mkdir(s),
+    361 => op_mkdir_all(s),
+    362 => op_rmdir(s),
+    363 => op_reverse_vector(s),
+    364 => op_sort_vector(s),
+    365 => op_coroutine_create(s),
+    366 => op_coroutine_return(s),
+    367 => op_coroutine_exhausted(s),
+    368 => op_coroutine_retain(s),
+    369 => op_set_child_rec(s),
+    370 => op_database_n_p(s),
     _ => return false,
   }
   true
@@ -5549,7 +5554,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    16 => {
+    17 => {
       if sp >= 8 {
         ri0 = crt::peek_u8(base, sp - 8);
         sp -= 8;
@@ -5571,7 +5576,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    17 => {
+    18 => {
       ri0 = crt::peek_i64(cbase, ip + 2);
       ri1 = crt::peek_i64(cbase, ip + 10);
       ri2 = crt::peek_i64(cbase, ip + 18);
@@ -5585,7 +5590,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    18 => {
+    19 => {
       if sp >= 8 {
         ri0 = crt::peek_i64(base, sp - 8);
         sp -= 8;
@@ -5596,7 +5601,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    19 => {
+    20 => {
       if true {
         ip += 2;
         nvi: integer? = null;
@@ -5605,7 +5610,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    20 => {
+    21 => {
       if true {
         ip += 18;
         s.code_pos = ip;
@@ -5625,7 +5630,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    22 => {
+    23 => {
       if sp >= 16 {
         ri0 = sp - 16;
         sp -= 16;
@@ -5636,7 +5641,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    23 => {
+    24 => {
       if sp >= 16 {
         ri0 = sp - 16;
         sp -= 16;
@@ -5647,22 +5652,10 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    24 => {
+    25 => {
       if true {
         ip += 2;
         nvs: single? = null;
-        crt::poke_f32(base, sp, nvs);
-        sp += 8;
-        continue;
-      }
-    }
-    25 => {
-      if sp >= 16 {
-        rs0 = crt::peek_f32(base, sp - 8);
-        rs1 = crt::peek_f32(base, sp - 16);
-        sp -= 16;
-        ip += 2;
-        nvs: single? = if rs0 == 0.0f { s.raise_recoverable("division by zero"); rs1 % rs0 } else { rs1 % rs0 };
         crt::poke_f32(base, sp, nvs);
         sp += 8;
         continue;
@@ -5674,7 +5667,7 @@ pub fn run(s: state::State, end: integer) {
         rs1 = crt::peek_f32(base, sp - 16);
         sp -= 16;
         ip += 2;
-        nvs: single? = rs1 / rs0;
+        nvs: single? = if rs0 == 0.0f { s.raise_recoverable("division by zero"); rs1 % rs0 } else { rs1 % rs0 };
         crt::poke_f32(base, sp, nvs);
         sp += 8;
         continue;
@@ -5686,13 +5679,25 @@ pub fn run(s: state::State, end: integer) {
         rs1 = crt::peek_f32(base, sp - 16);
         sp -= 16;
         ip += 2;
-        nvs: single? = rs1 % rs0;
+        nvs: single? = rs1 / rs0;
         crt::poke_f32(base, sp, nvs);
         sp += 8;
         continue;
       }
     }
     28 => {
+      if sp >= 16 {
+        rs0 = crt::peek_f32(base, sp - 8);
+        rs1 = crt::peek_f32(base, sp - 16);
+        sp -= 16;
+        ip += 2;
+        nvs: single? = rs1 % rs0;
+        crt::poke_f32(base, sp, nvs);
+        sp += 8;
+        continue;
+      }
+    }
+    29 => {
       ri0 = crt::peek_i8(cbase, ip + 2);
       if sp >= 8 {
         rs0 = crt::peek_f32(base, sp - 8);
@@ -5704,7 +5709,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    29 => {
+    30 => {
       ri0 = crt::peek_i8(cbase, ip + 2);
       if sp >= 16 {
         rs0 = crt::peek_f32(base, sp - 8);
@@ -5717,7 +5722,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    30 => {
+    31 => {
       if sp >= 16 {
         ri0 = crt::peek_i64(base, sp - 8);
         ri1 = crt::peek_i64(base, sp - 16);
@@ -5729,7 +5734,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    31 => {
+    32 => {
       if sp >= 16 {
         rs0 = crt::peek_f32(base, sp - 8);
         rs1 = crt::peek_f32(base, sp - 16);
@@ -5741,7 +5746,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    34 => {
+    35 => {
       if sp >= 8 {
         rf0 = crt::peek_f64(base, sp - 8);
         sp -= 8;
@@ -5752,7 +5757,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    35 => {
+    36 => {
       if sp >= 8 {
         ri0 = crt::peek_i64(base, sp - 8);
         sp -= 8;
@@ -5763,7 +5768,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    36 => {
+    37 => {
       if sp >= 8 {
         rs0 = crt::peek_f32(base, sp - 8);
         sp -= 8;
@@ -5774,7 +5779,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    37 => {
+    38 => {
       if sp >= 8 {
         ri0 = crt::peek_i64(base, sp - 8);
         sp -= 8;
@@ -5785,7 +5790,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    38 => {
+    39 => {
       if true {
         ip += 2;
         nvf: float? = PI;
@@ -5794,7 +5799,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    39 => {
+    40 => {
       if true {
         ip += 2;
         nvf: float? = E;
@@ -5803,7 +5808,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    40 => {
+    41 => {
       if sp >= 16 {
         rf0 = crt::peek_f64(base, sp - 8);
         rf1 = crt::peek_f64(base, sp - 16);
@@ -5815,7 +5820,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    41 => {
+    42 => {
       if sp >= 16 {
         ri0 = sp - 16;
         sp -= 16;
@@ -5826,7 +5831,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    42 => {
+    43 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 8 {
         ri1 = crt::peek_u8(base, sp - 8);
@@ -5849,7 +5854,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    44 => {
+    45 => {
       if sp >= 8 {
         ri0 = crt::peek_i64(base, sp - 8);
         sp -= 8;
@@ -5860,7 +5865,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    45 => {
+    46 => {
       if true {
         ip += 2;
         nvi: integer? = 255;
@@ -5869,7 +5874,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    56 => {
+    57 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 16 {
         ri1 = crt::peek_u32(base, sp - 16);
@@ -5883,7 +5888,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    57 => {
+    58 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 16 {
         sp -= 16;
@@ -5894,7 +5899,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    58 => {
+    59 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 8 {
         sp -= 8;
@@ -5905,7 +5910,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    59 => {
+    60 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
         ri1 = crt::peek_u32(base, sp - 12);
@@ -5918,7 +5923,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    61 => {
+    62 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 24 {
         ri1 = crt::peek_i64(base, sp - 8);
@@ -5930,8 +5935,8 @@ pub fn run(s: state::State, end: integer) {
         s.code_pos = ip;
         s.stack_pos = sp;
         s.depth = fd;
-        nv_316: boolean? = s.vec_remove_at(ri2, ri3, ri4, ri0, ri1);
-        s.put_stack_bool(nv_316);
+        nv_317: boolean? = s.vec_remove_at(ri2, ri3, ri4, ri0, ri1);
+        s.put_stack_bool(nv_317);
         if s.stopped || s.native >= 0 {
           return;
         }
@@ -5945,7 +5950,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    64 => {
+    65 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 32 {
         ri1 = crt::peek_u32(base, sp - 16);
@@ -5973,7 +5978,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    68 => {
+    69 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 24 {
         ri1 = crt::peek_i64(base, sp - 8);
@@ -5999,7 +6004,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    69 => {
+    70 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
         ri1 = crt::peek_u32(base, sp - 12);
@@ -6012,7 +6017,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    70 => {
+    71 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
         ri1 = crt::peek_u32(base, sp - 12);
@@ -6025,7 +6030,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    71 => {
+    72 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
         ri1 = crt::peek_u32(base, sp - 12);
@@ -6038,19 +6043,6 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    80 => {
-      if sp >= 16 {
-        ri0 = crt::peek_u32(base, sp - 16);
-        ri1 = crt::peek_u32(base, sp - 12);
-        ri2 = crt::peek_u32(base, sp - 8);
-        sp -= 16;
-        ip += 2;
-        nvi: integer? = crt::index_len(ri0, ri1, ri2, 2);
-        crt::poke_i64(base, sp, nvi);
-        sp += 8;
-        continue;
-      }
-    }
     81 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
@@ -6058,7 +6050,7 @@ pub fn run(s: state::State, end: integer) {
         ri2 = crt::peek_u32(base, sp - 8);
         sp -= 16;
         ip += 2;
-        nvi: integer? = crt::index_len(ri0, ri1, ri2, 3);
+        nvi: integer? = crt::index_len(ri0, ri1, ri2, 2);
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -6071,7 +6063,7 @@ pub fn run(s: state::State, end: integer) {
         ri2 = crt::peek_u32(base, sp - 8);
         sp -= 16;
         ip += 2;
-        nvi: integer? = crt::index_len(ri0, ri1, ri2, 2);
+        nvi: integer? = crt::index_len(ri0, ri1, ri2, 3);
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -6084,13 +6076,26 @@ pub fn run(s: state::State, end: integer) {
         ri2 = crt::peek_u32(base, sp - 8);
         sp -= 16;
         ip += 2;
+        nvi: integer? = crt::index_len(ri0, ri1, ri2, 2);
+        crt::poke_i64(base, sp, nvi);
+        sp += 8;
+        continue;
+      }
+    }
+    84 => {
+      if sp >= 16 {
+        ri0 = crt::peek_u32(base, sp - 16);
+        ri1 = crt::peek_u32(base, sp - 12);
+        ri2 = crt::peek_u32(base, sp - 8);
+        sp -= 16;
+        ip += 2;
         nvi: integer? = crt::index_len(ri0, ri1, ri2, 3);
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
       }
     }
-    88 => {
+    89 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       ri1 = crt::peek_u16(cbase, ip + 4);
       if sp >= 16 {
@@ -6103,7 +6108,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    89 => {
+    90 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 24 {
         ri1 = crt::peek_i64(base, sp - 8);
@@ -6116,7 +6121,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    90 => {
+    91 => {
       if sp >= 16 {
         ri0 = crt::peek_u32(base, sp - 16);
         ri1 = crt::peek_u32(base, sp - 12);
@@ -6129,7 +6134,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    102 => {
+    103 => {
       if sp >= 24 {
         ri1 = crt::peek_u32(base, sp - 16);
         ri2 = crt::peek_u32(base, sp - 12);
@@ -6140,7 +6145,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    103 => {
+    104 => {
       if sp >= 24 {
         ri1 = crt::peek_u32(base, sp - 16);
         ri2 = crt::peek_u32(base, sp - 12);
@@ -6151,7 +6156,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    107 => {
+    108 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if sp >= 16 {
         ri1 = crt::peek_u32(base, sp - 16);
@@ -6163,7 +6168,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    109 => {
+    110 => {
       ri0 = crt::peek_i64(cbase, ip + 2);
       ri1 = crt::peek_u16(cbase, ip + 10);
       ri2 = crt::peek_i64(cbase, ip + 12);
@@ -6186,7 +6191,7 @@ pub fn run(s: state::State, end: integer) {
         continue;
       }
     }
-    110 => {
+    111 => {
       ri0 = crt::peek_u16(cbase, ip + 2);
       if true {
         ip += 4;

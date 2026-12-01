@@ -2021,6 +2021,16 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         ref_out(step_io, ints, sp_int);
         sp_int += 3;
       }
+      KeyedWalkLast => {
+        if !table_loaded {
+          load_table(b);
+          table_loaded = true;
+        }
+        sp_int -= 3;
+        last = crt::keyed_walk_last(slot_int(stk, base + op.a, 0) ?? 0, ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, op.b % 256, op.b / 16777216, (op.b / 65536) % 256, (op.b / 256) % 256);
+        put_int(ints, sp_int, if last { 1 } else { 0 });
+        sp_int += 1;
+      }
       KeyedStepKey => {
         if !table_loaded {
           load_table(b);

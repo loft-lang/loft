@@ -175,9 +175,12 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         a loop that never reads it pays nothing.  Answered for a
                                         vector (a field's, a slice, reversed), a literal, a range
                                         (`..`, `..=`, reversed) and a text (the next character's
-                                        byte offset at the text's end).  Refused where the end is
-                                        known only by taking the next element: a filtered loop
-                                        (`for x in v if c`), a keyed collection.  Over a cursor
+                                        byte offset at the text's end).  A sorted or an index
+                                        answers it by the walk's own seek from the key it gave
+                                        (I-Resume), without moving the walk.  Refused where the
+                                        end is known only by taking the next element: a filtered
+                                        loop (`for x in v if c`), a hash, a spatial or a trie
+                                        (their snapshot walk).  Over a cursor
                                         variable whose type keeps `#last` it is that cursor's
                                         `c#last` (I-Peek); a generator walked unbound is refused.
   (I-Peek)     peek(c), c.peek()        the item the next step gives, LEFT in the cursor: every

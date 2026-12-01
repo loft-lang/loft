@@ -1056,6 +1056,22 @@ impl FnWriter<'_> {
             ) => self
                 .step_key(*state, data, on, arg, keys, rest, ind)
                 .map(Some),
+            (
+                "OpWalkLast",
+                [
+                    Value::Var(state),
+                    data,
+                    on,
+                    arg,
+                    Value::Keys(keys),
+                    rest @ ..,
+                ],
+            ) => {
+                let step = self.step_key(*state, data, on, arg, keys, rest, ind)?;
+                // The step on a COPY of the state: the walk does not move.
+                let call = step.code.replacen("_step_key(cx, &", "_walk_last(cx, ", 1);
+                Ok(Some(E::new(call, K::Cond)))
+            }
             ("OpFreeScratch", [x]) => {
                 let x = self.expr(x, ind)?;
                 Ok(Some(E::new(

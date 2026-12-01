@@ -2543,6 +2543,9 @@ fn c_keyed_step(out: vector<integer>, state: integer, store: integer, rec: integ
 fn c_keyed_step_key(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> integer;
 #c "loft_crt_keyed_step_key" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
+fn c_keyed_walk_last(state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> integer;
+#c "loft_crt_keyed_walk_last" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
 // `OpNewRecord` in a sorted (staged past its end) or an ordered or index (a record of its own).
 pub fn keyed_new(out: vector<integer>, store: integer, rec: integer, pos: integer, kind: integer, size: integer) {
   c_keyed_new(out, store, rec, pos, kind, size);
@@ -2582,6 +2585,12 @@ pub fn keyed_step(out: vector<integer>, state: integer, store: integer, rec: int
 // `nat` + `nend` key parts the kept key and the end bound.
 pub fn keyed_step_key(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) {
   c_keyed_step_key(out, state, store, rec, pos, on, arg, nat, nend);
+}
+
+// `OpWalkLast` of such a walk (`@FR-I-Last`): whether its next step gives nothing, the walk left
+// where it is.
+pub fn keyed_walk_last(state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> boolean {
+  c_keyed_walk_last(state, store, rec, pos, on, arg, nat, nend) != 0
 }
 
 fn c_index_len(store: integer, rec: integer, pos: integer, which: integer) -> integer;

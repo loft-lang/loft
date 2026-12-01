@@ -9316,6 +9316,23 @@ impl Parser {
                 ),
             };
         }
+        // `@FR-I-Resume` — a walk over a sorted or an index that resumes by key: its step's own
+        // operands, read without moving it.  Reading it keeps the walk resumed (`OpWalkLast` is
+        // not an operator `reads_or_computes`), so the kept key is the element's.
+        let step_key = self.data.def_nr("OpStepKey");
+        let mut resumed = None;
+        next.any_node(&mut |n| {
+            if let Value::Call(d, args) = n
+                && *d == step_key
+            {
+                resumed = Some(args.clone());
+                return true;
+            }
+            false
+        });
+        if let Some(args) = resumed {
+            return Ok(self.cl("OpWalkLast", &args));
+        }
         Err("this walk learns its end only by taking the next element")
     }
 }

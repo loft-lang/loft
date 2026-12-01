@@ -1266,6 +1266,17 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     } else if def.name == "OpNext" {
       was = g.position;
       gather_key(g, args, 3);
+    } else if def.name == "OpWalkLast" {
+      // `@FR-I-Last` — as `OpStepKey`, the collection replaced by the answer.
+      was = g.position + 8 - 16;
+      at_keys = match args[5] ?? ir::NdNull {
+        NdInt { n } => n,
+        _ => -1,
+      };
+      if at_keys >= 0 {
+        gather_key(g, args, 5);
+        gather_key(g, args, 6 + at_keys);
+      }
     } else if def.name == "OpStepKey" {
       // `@FR-I-Resume` — the kept key and the end bound trail as `OpIterate`'s bounds do; the
       // collection is replaced by the element.
@@ -1307,7 +1318,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
             }
           }
           // `OpStepKey`'s end-bound count lies past the kept key's values.
-          if def.name == "OpStepKey" && at == 6 {
+          if (def.name == "OpStepKey" || def.name == "OpWalkLast") && at == 6 {
             at_count = match args[5] ?? ir::NdNull {
               NdInt { n } => n,
               _ => -1,

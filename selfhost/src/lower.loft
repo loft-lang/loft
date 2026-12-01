@@ -151,6 +151,9 @@ enum Code {
   KeyedIterate,
   KeyedStep,
   KeyedStepKey,
+  // `OpWalkLast` (`@FR-I-Last`): `KeyedStepKey`'s operands, the answer 1 or 0 in place of the
+  // collection.
+  KeyedWalkLast,
   // `OpLengthIndex` (`a` 0), `OpSizeIndex` (1), `OpLengthSpatial` / `OpLengthTrie` (2),
   // `OpSizeSpatial` (3).
   IndexLen,
@@ -912,6 +915,7 @@ fn effect(code: Code, b: integer) -> integer {
     KeyedIterate => 0,
     KeyedStep => 0,
     KeyedStepKey => 0,
+    KeyedWalkLast => 0,
     IndexLen => 0,
     WalkRemove => -1,
     RadixSnap => if b == 1 { -8 } else if b == 2 { -2 } else { 0 },
@@ -2153,7 +2157,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
         emit(l, KeyedStep, KRef, state, literal(l, args[3]!) * 256 + on);
       }
     }
-  } else if name == "OpStepKey" {
+  } else if name == "OpStepKey" || name == "OpWalkLast" {
     // `@FR-I-Resume` — a step of a walk over an index (1), a sorted (2) or an ordered (3) that
     // resumes by key: the walk's key list, then the kept key's parts and the end bound's onto the
     // key stack, as `OpIterate`'s bounds go.
@@ -2199,7 +2203,12 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     }
     key_parts_n(l, b, keys, args, 6, nat);
     key_parts_n(l, b, keys, args, 7 + nat, nend);
-    emit(l, KeyedStepKey, KRef, state, ((literal(l, args[3]!) * 256 + nat) * 256 + nend) * 256 + on);
+    code = ((literal(l, args[3]!) * 256 + nat) * 256 + nend) * 256 + on;
+    if name == "OpWalkLast" {
+      emit(l, KeyedWalkLast, KInt, state, code);
+    } else {
+      emit(l, KeyedStepKey, KRef, state, code);
+    }
   } else if name == "OpRemove" {
     // `e#remove` in a walk (`OpRemove(state, data, on, tp)`): the walk's state variable, the
     // collection, then the removal by the walk's kind.

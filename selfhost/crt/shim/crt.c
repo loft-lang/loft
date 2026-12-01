@@ -3339,6 +3339,29 @@ int64_t loft_crt_keyed_step_key(int64_t *out, int64_t no, int64_t state, int64_t
     return 0;
 }
 
+/* `@FR-I-Last` — OpWalkLast of such a walk: 1 when its next step gives nothing, the walk left where it
+ * is; the operands as loft_crt_keyed_step_key's. */
+int64_t loft_crt_keyed_walk_last(int64_t state, int64_t store, int64_t rec, int64_t pos, int64_t on, int64_t arg,
+                                 int64_t nat, int64_t nend) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref c = loft_crt_ref(cx, store, rec, pos);
+    int64_t n = nat + nend, last = 1;
+    if (n >= 0 && n <= loft_crt_nkv) {
+        const loft_kv *at = &loft_crt_kv[loft_crt_nkv - n];
+        const loft_kv *end = at + nat;
+        int reverse = (on & 64) != 0, inclusive = (on & 128) != 0;
+        switch (on & 63) {
+        case 1: last = loft_ix_walk_last(cx, state, c, loft_crt_wkeys, loft_crt_nwkeys, reverse, inclusive, at, (int) nat, end, (int) nend); break;
+        case 2: last = loft_seq_walk_last(cx, state, c, (uint32_t) arg, loft_crt_wkeys, loft_crt_nwkeys, reverse, inclusive, at, (int) nat, end, (int) nend); break;
+        case 3: last = loft_seq_walk_last(cx, state, c, 0, loft_crt_wkeys, loft_crt_nwkeys, reverse, inclusive, at, (int) nat, end, (int) nend); break;
+        default: break;
+        }
+    }
+    loft_crt_key_pop(cx, n);
+    loft_crt_nwkeys = 0;
+    return last;
+}
+
 /* By `which`: OpLengthIndex (0), OpSizeIndex (1), OpLengthSpatial / OpLengthTrie (2), OpSizeSpatial
  * (3) — the records, or the table's bytes. */
 int64_t loft_crt_index_len(int64_t store, int64_t rec, int64_t pos, int64_t which) {

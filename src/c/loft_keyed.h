@@ -366,6 +366,18 @@ static loft_ref loft_seq_step_key(loft_cx *cx, int64_t *state, loft_ref c, uint3
     return loft_ref_null(cx);
 }
 
+/* `@FR-I-Last` over a walk that resumes by key: would its next step give nothing?  The step taken on
+ * a copy of the state, so the walk does not move. */
+static int loft_ix_walk_last(loft_cx *cx, int64_t state, loft_ref data, const loft_key *keys, int nk, int reverse,
+                             int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    return loft_ix_step_key(cx, &state, data, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
+}
+
+static int loft_seq_walk_last(loft_cx *cx, int64_t state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
+                              int reverse, int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    return loft_seq_step_key(cx, &state, c, size, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
+}
+
 /* ── copies, renders and equality over the entries ── */
 
 /* The elements of a hash (kind 1, in key order), an index (2, in key order), a spatial or a trie

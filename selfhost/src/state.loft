@@ -2444,6 +2444,53 @@ pub fn step_key(self: State) {
   crt::set_slot_ref(self.stk, at, self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0);
 }
 
+// `State::walk_last` (`@FR-I-Last`, `OpWalkLast`): over a walk that resumes by key, whether its next
+// step gives nothing — `step_key`'s operands, the walk left where it is, the collection replaced
+// by the answer.
+pub fn walk_last(self: State) {
+  state_var = self.code_u16();
+  on = self.code_u8();
+  arg = self.code_u16();
+  nk = self.code_u8();
+  kinds: vector<integer> = [];
+  for _ in 0..nk {
+    kt = self.code_i8();
+    kinds += [kt.abs()];
+    pos = self.code_u16();
+    min = self.code_i32();
+    crt::walk_key(kt, pos, min);
+  }
+  nat = self.code_u8();
+  nend = self.code_u8();
+  kind = on & 63;
+  if kind < 1 || kind > 3 {
+    self.stop("not carried: a resumed walk of kind {kind}");
+    return;
+  }
+  cursor = self.get_var_i64(state_var) ?? 0;
+  end_bytes = natives::walk_bound_bytes(kinds, nend);
+  at_bytes = natives::walk_bound_bytes(kinds, nat);
+  if !self.can_pop(end_bytes + at_bytes + 16) {
+    return;
+  }
+  natives::push_walk_bound(self.stk, kinds, nat, self.stack_pos - end_bytes);
+  natives::push_walk_bound(self.stk, kinds, nend, self.stack_pos);
+  self.stack_pos -= end_bytes + at_bytes;
+  at = self.stack_pos - 16;
+  if !self.slot_ok(at) {
+    return;
+  }
+  crt::slot_ref(self.lio, self.stk, at);
+  ds = self.lio[0] ?? NULL_STORE;
+  dr = self.lio[1] ?? 0;
+  dp = self.lio[2] ?? 0;
+  self.load_table();
+  last = crt::keyed_walk_last(cursor, ds, dr, dp, on, arg, nat, nend);
+  // The collection's slot answers the boolean.
+  self.stack_pos = at;
+  self.put_stack_bool(last);
+}
+
 // `State::remove`: the walk's current record removed — the state in the slot `state_var`
 // moved past it, the collection popped.
 pub fn remove(self: State) {
