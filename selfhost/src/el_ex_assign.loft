@@ -580,10 +580,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // A value block whose tail is a text local the block defines answers a borrow of that local,
   // not of what the local borrows (`{ r = R {…}; s = r.name; s }` is `text["s"]`).
-  if context != "return from block" && len(l) > 0 && el_types::base(t) is TyText {
+  if context != "return from block" && len(l) > 0 && el_types::peel_link(t) is TyText {
     match el_ir::unspan(l[-1]) {
       NdVar { n: tv } => {
-        if !vars.vars[tv].argument && el_types::base(el_vars::tp(vars, tv)) is TyText && sets_var(el_ir::v_block(l[..-1], ir::TyVoid, ""), tv) {
+        if (!vars.vars[tv].argument || hidden_param(e, vars, tv)) && el_types::peel_link(el_vars::tp(vars, tv)) is TyText && sets_var(el_ir::v_block(l[..-1], ir::TyVoid, ""), tv) {
           bt = ir::TyText { dep: [tv] };
           t = if t is TyOptional { ir::TyOptional { inner: bt } } else { bt };
         }

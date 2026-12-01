@@ -1279,6 +1279,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         TyFloat => "OpGetFloat",
         TySingle => "OpGetSingle",
         TyCharacter => "OpGetCharacter",
+        TyIterator { step: _ } => "OpGetDbRef",
         TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
         _ => ""
       };
@@ -3918,4 +3919,159 @@ fn bx_is_zero(n: ir::Node) -> boolean {
     NdInt { n: x } => x == 0,
     _ => false
   }
+}
+
+// `@FR-G-Hold` (`Parser::element_frame_release`, loft#1585 / loft#1601): release of the generator
+// frames `elem` holds, guarded by `OpConvBoolFromRef(elem)`; null where it holds none we can walk.
+pub fn element_frame_release(e: el::El, vars: el_vars::Vars, elem_tp: ir::TypeT, elem: ir::Node) -> ir::Node? {
+  if !el_types::holds_generator(e, elem_tp, []) {
+    return null;
+  }
+  ops: vector<ir::Node> = [];
+  match el_types::base(elem_tp) {
+    TyIterator { step: _ } => {
+      ops += [el_ir::cl(e, "OpFreeRef", [el_ir::cl(e, "OpGetDbRef", [elem, ir::NdInt { n: 0 }])])];
+    },
+    TyReference { n: d } => {
+      if !record_frame_release(e, vars, d, elem, 0, ops) {
+        return null;
+      }
+    },
+    TyVector { inner: content } => {
+      db_vec = el_schema::content_type(e, el_types::without_deps(el_types::base(elem_tp)));
+      if db_vec < 0 || !vector_frame_release(e, vars, elem, content, db_vec, ops) {
+        return null;
+      }
+    },
+    _ => return null
+  }
+  el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [elem]), ir::NdInsert { items: ops }, ir::NdNull)
+}
+
+fn record_frame_release(e: el::El, vars: el_vars::Vars, d_nr: integer, rec: ir::Node, base: integer, ops: vector<ir::Node>) -> boolean {
+  kt = el::def(e, d_nr).known_type;
+  if kt == el::NO_TYPE {
+    return false;
+  }
+  for a in el::def(e, d_nr).attributes {
+    tp = a.typedef[0] ?? ir::TyVoid;
+    if !el_types::holds_generator(e, tp, []) {
+      continue;
+    }
+    pos = el_schema::field_position(e, kt, a.name);
+    content = -1;
+    for sf in el_schema::struct_fields(e, kt) {
+      if sf.name == a.name {
+        content = sf.content;
+      }
+    }
+    if pos == el::NO_TYPE || content < 0 {
+      return false;
+    }
+    at = base + pos;
+    b = el_types::base(tp);
+    match b {
+      TyIterator { step: _ } => {
+        ops += [el_ir::cl(e, "OpFreeRef", [el_ir::cl(e, "OpGetDbRef", [rec, ir::NdInt { n: at }])])];
+      },
+      TyReference { n: sub } => {
+        if !((e.b.types[content]!.parts[0] ?? ir::PtBase) is PtStruct) || !record_frame_release(e, vars, sub, rec, at, ops) {
+          return false;
+        }
+      },
+      TyVector { inner: elm } => {
+        field = el_ir::cl(e, "OpGetField", [rec, ir::NdInt { n: at }, ir::NdInt { n: content }]);
+        if !vector_frame_release(e, vars, field, elm, content, ops) {
+          return false;
+        }
+      },
+      _ => {
+        if keyed_kind(b) && !(b is TyVector) {
+          field = el_ir::cl(e, "OpGetField", [rec, ir::NdInt { n: at }, ir::NdInt { n: content }]);
+          if !keyed_frame_release(e, vars, field, b, ops) {
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
+    }
+  }
+  true
+}
+
+fn vector_frame_release(e: el::El, vars: el_vars::Vars, vec: ir::Node, elm: ir::TypeT, db_vec: integer, ops: vector<ir::Node>) -> boolean {
+  part0 = e.b.types[db_vec]!.parts[0] ?? ir::PtBase;
+  db_elm = match part0 { PtVector { content: ve } => ve, _ => -1 };
+  if db_elm < 0 || db_elm == el::NO_TYPE || linked_record(e, elm) {
+    return false;
+  }
+  size = e.b.types[db_elm]!.size;
+  i = el_vars::create_unique(vars, "rel_i", count_type(e));
+  item = el_ir::cl(e, "OpGetVector", [vec, ir::NdInt { n: size }, ir::NdVar { n: i }]);
+  rel = element_frame_release(e, vars, elm, item);
+  if rel == null {
+    return false;
+  }
+  done = el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpLengthVector", [vec]), ir::NdVar { n: i }]);
+  step = el_ir::cl(e, "OpAddInt", [ir::NdVar { n: i }, ir::NdInt { n: 1 }]);
+  ops += [el_ir::v_set(i, ir::NdInt { n: 0 }), el_ir::v_loop([el_ir::v_if(done, ir::NdBreak { n: 0 }, ir::NdNull), rel!, el_ir::v_set(i, step)], "release frames")];
+  true
+}
+
+// `Parser::keyed_frame_release` (loft#1601): walk every record of keyed collection `coll` and
+// release only the generator frames its records hold (`(H-Drop-Not)`).
+pub fn keyed_frame_release(e: el::El, vars: el_vars::Vars, coll: ir::Node, coll_tp0: ir::TypeT, ops: vector<ir::Node>) -> boolean {
+  ct = el_types::without_deps(el_types::base(coll_tp0));
+  content = el_types::keyed_elem(ct);
+  if content < 0 || !(keyed_kind(ct) && !(ct is TyVector)) {
+    return false;
+  }
+  snap = if ct is TyHash { "n_hash_unsorted" } else if ct is TyRadix || ct is TyTrie { "n_radix_sorted" } else { "" };
+  elem_tp = ir::TyReference { n: content, dep: [] };
+  tp_id = el_schema::keyed_type(e, ct);
+  if tp_id < 0 || tp_id == el::NO_TYPE {
+    return false;
+  }
+  walked = coll;
+  scratch = -1;
+  if snap != "" {
+    build = el::def_nr(e, snap);
+    if build < 0 {
+      return false;
+    }
+    scratch = el_vars::create_unique(vars, "hash_scratch", elem_tp);
+    el_vars::set_skip_free(vars, scratch, "keyed_frame_release");
+    ops += [el_ir::v_set(scratch, ir::NdCall { def_nr: build, args: [coll, ir::NdInt { n: tp_id }] })];
+    walked = ir::NdVar { n: scratch };
+  }
+  rv = el_vars::create_unique(vars, "rel_rec", elem_tp);
+  el_vars::set_skip_free(vars, rv, "keyed_frame_release");
+  rel = element_frame_release(e, vars, elem_tp, ir::NdVar { n: rv });
+  if rel == null {
+    return false;
+  }
+  state = el_vars::create_unique(vars, "rel_state", ir::TyInteger { spec: wide_spec() });
+  on = 128;
+  arg = 4;
+  match ct {
+    TyIndex { n: _ } => { on += 1; arg = tp_id; },
+    TySorted { n: _ } => {
+      if (e.b.types[tp_id]!.parts[0] ?? ir::PtBase) is PtOrdered {
+        on += 3;
+      } else {
+        on += 2;
+        arg = e.b.types[el::def(e, content).known_type]!.size;
+      }
+    },
+    _ => { on += 4; }
+  }
+  start = el_ir::cl(e, "OpIterate", [walked, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, tp_id) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
+  step = el_ir::cl(e, "OpStep", [ir::NdVar { n: state }, walked, ir::NdInt { n: on }, ir::NdInt { n: arg }]);
+  live = el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: rv }]);
+  ops += [el_ir::v_set(state, start), el_ir::v_loop([el_ir::v_set(rv, step), el_ir::v_if(live, rel!, el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"))], "release frames")];
+  if scratch >= 0 {
+    ops += [el_ir::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el_ir::cl(e, "OpNullRefSentinel", []))];
+  }
+  true
 }

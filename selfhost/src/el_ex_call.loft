@@ -123,7 +123,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   scalar_tuple = match bound { TyTuple { elems: te } => len(te) > 0 && len([for m in te if !(el_ex_object::scalar_type(m) && !(el_types::base(m) is TyText) || el_types::base(m) is TyText && !(m is TyOptional)) || (m is TyOptional) { m }]) == 0, _ => false };
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
   // content, `OpEqContent`).
-  keyed = match bound { TyHash { n: _ } => true, _ => false };
+  keyed = keyed_kind(bound) && !(bound is TyVector);
   if !(el_ex_object::scalar_type(bound) || nullable_scalar || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed) || (bound is TyOptional && !nullable_scalar) || el_dispatch::identity(e, bound) == "" {
     // A reference says which definition kind it names: a struct-enum variant, a tuple's or a
     // nullable's synthetic record, a type variable not yet bound.
@@ -408,8 +408,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // (A vector is its own row: what a content comparison walks it by.)
     TyVector { inner: _ } => el_schema::content_type(e, el_types::without_deps(el_types::base(bound))),
     // (A keyed collection is its store type's row, `OpEqContent(a, b, kt)`.)
-    TyHash { n: _ } => el_schema::keyed_type(e, el_types::without_deps(el_types::base(bound))),
-    _ => el_ex_vector::append_row(e, el_types::base(bound))
+    _ => if keyed_kind(el_types::base(bound)) && !(el_types::base(bound) is TyVector) {
+      el_schema::keyed_type(e, el_types::without_deps(el_types::base(bound)))
+    } else {
+      el_ex_vector::append_row(e, el_types::base(bound))
+    }
   };
   // (An instance over a `vector<T>` signature parameter at a narrow integer width has that
   // width's `vector<…>` row made with it, as a concrete parameter of that type has, `int4_rows`.)
@@ -505,6 +508,12 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   code = substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
   code = resolve_pending_sizeof(e, code, h, bound);
+  if el_types::base(bound) is TyVector || (keyed_kind(el_types::base(bound)) && !(el_types::base(bound) is TyVector)) {
+    cbv = el_vars::load(f);
+    cb_decl: vector<integer> = [];
+    code = rewrite_generic_collection_binds(e, cbv, tv, h, code, cb_decl);
+    f = el_vars::stored(cbv);
+  }
   // `rewrite_generic_type_defaults`: a null check and a default of the variable take the bound
   // type's (`coalesce_not_null`, `monomorph_default`).
   if tv_lowered(e, bound) {
@@ -2391,13 +2400,27 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
     // `parse_vector` under the parameter's keyed type, on both passes.)
     if el_ex_pattern::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
-      kas = empty_arg_syntax(e, vars, a#index, a.name);
-      if kas >= 0 {
-        kal = el_ex_vector::keyed_literal(e, vars, kas, el_types::without_deps(el_types::base(pt)));
-        if kal != null {
-          conv += [kal!.code];
-          continue;
+      if !starts_with(el::def(e, d).name, "i_") {
+        kas = empty_arg_syntax(e, vars, a#index, a.name);
+        if kas >= 0 {
+          kal = el_ex_vector::keyed_literal(e, vars, kas, el_types::without_deps(el_types::base(pt)));
+          if kal != null {
+            conv += [kal!.code];
+            continue;
+          }
         }
+      }
+      if e.first_pass {
+        conv += [ir::NdNull];
+        continue;
+      }
+      kbt = el_types::without_deps(el_types::base(pt));
+      kkt = el_schema::keyed_type(e, kbt);
+      if kkt >= 0 && kkt != el::NO_TYPE {
+        kvb = el_vars::create_unique(vars, "_kvb", kbt);
+        el_vars::register_work_ref(vars, kvb);
+        conv += [el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: kvb }, ir::NdInt { n: kkt }]), ir::NdVar { n: kvb }], el_types::base(pt), "empty_vector_arg")];
+        continue;
       }
     }
     if e.first_pass && el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
@@ -2442,9 +2465,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
-    // An untyped `[]` is built as the parameter's vector (`convert`'s empty-literal arm).
+    // An untyped `[]` is built as the parameter's vector (`convert`'s empty-literal arm; at a
+    // generic monomorph's parameter, `call_args`'s `empty_vector_arg` with no `_elm_N`).
     if el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector {
-      conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt))];
+      if starts_with(el::def(e, d).name, "i_") {
+        ev_blk = el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt), elm: false);
+        conv += [match ev_blk { NdBlock { block: evb } => { ev0 = evb[0]; ev0.name = "empty_vector_arg"; ev0.result = [el_types::without_deps(el_types::base(pt))]; ir::NdBlock { block: [ev0] } }, _ => ev_blk }];
+      } else {
+        conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt))];
+      }
       continue;
     }
     // A parameter typed by a forward reference is resolved after the file (pass 1 only).
@@ -4533,4 +4562,55 @@ fn raw_spec(e: el::El, from: integer, to: integer) -> Fmt? {
     f.spec = match e.p.src[from]! { Ident { name: sn } => sn, _ => lex::spell(e.p.src[from]!) };
   }
   f
+}
+
+// `Parser::rewrite_generic_vector_binds` (control.rs:9491): `@FR-B-Copy` for a type-variable local
+// `v` bound from `u` (`v = u`) when instantiated at a vector or keyed collection.
+fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir::Function, h: integer, node: ir::Node, declared: vector<integer>) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    NdSet { var: v, inner } => {
+      first = !declared.contains(v);
+      declared += [v];
+      u = match el_ir::unspan(inner) { NdVar { n: un } => un, _ => -1 };
+      tv_typed = v >= 0 && v < len(tmpl_fn.variables) && type_mentions(tmpl_fn.variables[v]!.type_def[0] ?? ir::TyVoid, h);
+      if u >= 0 && u != v && tv_typed && u < len(vars.vars) && !vars.vars[v]!.argument && !el_types::deps(el_vars::tp(vars, v)).contains(u) {
+        src = el_types::base(el_types::peel_link(el_vars::tp(vars, u)));
+        rep = match src {
+          TyVector { inner: elm } => {
+            rec = el_ex_vector::append_row(e, elm);
+            if rec >= 0 { el_ir::cl(e, "OpReplaceVector", [ir::NdVar { n: v }, ir::NdVar { n: u }, ir::NdInt { n: rec }]) } else { ir::NdNull }
+          },
+          _ => if keyed_kind(src) && !(src is TyVector) {
+            kt = el_schema::keyed_type(e, el_types::without_deps(src));
+            if kt >= 0 && kt != el::NO_TYPE { el_ir::cl(e, "OpReplaceKeyed", [ir::NdVar { n: u }, ir::NdVar { n: v }, ir::NdInt { n: kt }]) } else { ir::NdNull }
+          } else {
+            ir::NdNull
+          }
+        };
+        if !(rep is NdNull) {
+          for dp in el_types::deps(el_vars::tp(vars, v)) {
+            el_vars::make_independent(vars, v, dp);
+          }
+          return if first { ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), rep] } } else { rep };
+        }
+      }
+      ir::NdSet { var: v, inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) }
+    },
+    NdBlock { block } => {
+      b0 = block[0];
+      b0.operators = [for o in b0.operators { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }];
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0];
+      b0.operators = [for o in b0.operators { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, cond, declared), t: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, t, declared), f: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, f, declared) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    _ => node
+  }
 }

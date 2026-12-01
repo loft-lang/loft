@@ -67,6 +67,7 @@ loft-suite/rules/calls/F-Block/a-block-yields-a-call-on-a-reference-to-any-place
 loft-suite/rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft
 loft-suite/rules/calls/F-Block/f_block_place_lib.loft
 loft-suite/rules/calls/F-OneBody/2318-a-library-function-under-a-runtime-natives-name-leaves-the-runtimes-call.loft
+loft-suite/rules/calls/F-Package/a-package-reads-as-pub-in-its-own-directory-and-passes-nothing-on.loft
 loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft
 loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft
 loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-member-is-the-callees-copy.loft
@@ -153,6 +154,7 @@ loft-suite/rules/concurrency/C-Impure/1918b-a-par-worker-may-write-a-copy-of-its
 loft-suite/rules/coroutines/G-Call/928-generator-duplicate-local-name.loft
 loft-suite/rules/coroutines/G-Delegate/a-delegation-beside-a-loop-compiles.loft
 loft-suite/rules/coroutines/G-For/a-generator-drives-a-for-loop-with-owned-heap-values.loft
+loft-suite/rules/coroutines/G-Hold/1601-a-generator-held-in-a-keyed-collection-is-released.loft
 loft-suite/rules/coroutines/G-Next/a-delegations-prefix-runs-once-per-activation.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-keeps-its-links-tuples-and-text-copies-across-a-yield.loft
 loft-suite/rules/coroutines/G-Yield/a-generator-parameter-keeps-its-writes-across-a-yield.loft
@@ -265,6 +267,7 @@ loft-suite/rules/interfaces/G-Mono/1872-a-generic-instance-answers-as-its-twin-w
 loft-suite/rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft
 loft-suite/rules/interfaces/G-Mono/1881-a-recursive-generic-hands-back-what-its-sites-do.loft
 loft-suite/rules/interfaces/G-Mono/2156-a-generic-vector-local-is-built-at-its-instance-element.loft
+loft-suite/rules/interfaces/G-Mono/a-generic-at-a-keyed-collection-builds-its-empty-and-copies-its-bind.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-format-hole-renders-as-its-instance-type.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-record-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-reserves-at-its-elements-width.loft
@@ -293,6 +296,7 @@ loft-suite/rules/layout/L-Null-Which/2618-the-child-of-an-absent-holder-reads-nu
 loft-suite/rules/layout/L-Null-Which/a-multi-pattern-arm-binds-a-nullable-field-of-each-variant.loft
 loft-suite/rules/layout/L-Null-Which/the-field-decides-whether-a-nullable-takes-a-tag.loft
 loft-suite/rules/layout/L-Null/1782-an-omitted-nullable-struct-enum-field-is-absent.loft
+loft-suite/rules/layout/L-Null/a-nested-block-that-binds-the-buffer-from-a-call-delivers-into-it.loft
 loft-suite/rules/layout/L-Null/a-nullable-collection-local-takes-its-typed-null.loft
 loft-suite/rules/layout/L-Ref/a-collection-field-is-a-pointer-and-a-reference-field-a-whole-dbref.loft
 loft-suite/rules/layout/L-Ref/a-fn-ref-field-holding-a-closure-is-a-function-id-and-its-closure-record.loft
@@ -339,6 +343,7 @@ loft-suite/rules/matching/P-Revert/a-reverted-alternative-drops-the-bindings-it-
 loft-suite/rules/matching/P-Rule/a-sub-rule-run-releases-its-answers-and-never-the-subjects.loft
 loft-suite/rules/operational/E-And/2259-two-calls-with-one-text-are-two-calls.loft
 loft-suite/rules/operational/E-Asgn-Compound/1825-a-compound-place-with-a-side-effecting-index-is-addressed-once.loft
+loft-suite/rules/operational/E-Asgn-Compound/1827-a-text-compound-appends-the-rendering-of-any-value.loft
 loft-suite/rules/operational/E-Asgn-Compound/2581-a-compound-write-through-a-block-index-evaluates-the-block-once.loft
 loft-suite/rules/operational/E-Asgn-Compound/a-record-append-to-a-computed-place-evaluates-it-once.loft
 loft-suite/rules/operational/E-Asgn/1574-a-literal-rebuilt-into-a-local-is-computed-from-the-old-record.loft
@@ -448,6 +453,7 @@ loft-suite/rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-
 loft-suite/rules/ownership/O-ViewField/every-path-to-an-exit-names-the-element-it-appended.loft
 loft-suite/rules/ownership/O-Witness/1446-a-capture-reassigned-after-the-build-is-freed-by-store-identity.loft
 loft-suite/rules/ownership/O-Witness/1464-a-capture-built-in-a-branch-is-released-on-the-path-that-skips-it.loft
+loft-suite/rules/ownership/O-Witness/1466-a-call-result-takes-the-callees-pass-two-borrow-list.loft
 loft-suite/rules/ownership/O-Witness/1510-a-mixed-own-view-locals-record-hooks-once.loft
 loft-suite/rules/ownership/O-Witness/2290-a-rebound-local-releases-a-branch-joined-call-result.loft
 loft-suite/rules/ownership/O-Witness/2333-a-witnessed-local-reassigned-from-a-call-returning-its-argument-copies.loft
@@ -679,6 +685,7 @@ loft-suite/rules/rewrites/R-WorkBuffer/a-work-buffer-rebound-by-value-stays-the-
 loft-suite/rules/rewrites/R-WorkerLean/a-par-worker-runs-on-the-lean-loop.loft
 loft-suite/rules/rewrites/R-Wrapper/a-stdlib-one-op-wrapper-answers-what-its-op-answers.loft
 loft-suite/rules/rewrites/R-ZeroCount/a-zero-count-test-reads-the-byte-count-in-a-loop-over-a-computed-text.loft
+loft-suite/rules/tuples/T-Absent/an-exhausted-tuple-generator-answers-null-members.loft
 loft-suite/rules/tuples/T-Cons/1230-a-keyed-tuple-element-owns-a-copy.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft
 loft-suite/rules/tuples/T-Cons/1590-a-tuple-whose-first-member-holds-a-string-binds.loft
@@ -985,6 +992,7 @@ tests/scripts/885-vector-hoist.loft
 tests/scripts/889-collection-through-a-call-s-field.loft
 tests/scripts/890-consumed-lift-double-free.loft
 tests/scripts/899-unbound-file-read-only-vector.loft
+tests/scripts/899-unbound-file-read-temp.loft
 tests/scripts/915-loop-variable-per-loop.loft
 tests/scripts/927-trie-spatial-linked-group.loft
 tests/scripts/953-call-result-into-nested-vector.loft
