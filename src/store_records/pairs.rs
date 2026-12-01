@@ -586,14 +586,14 @@ impl Run<'_> {
     /// After a test narrowed what a record local names (`OpStoreLive(r)`, a null test of it):
     /// each local a kept pair ties to one of its slots is narrowed to the combinations the
     /// record still admits.  A local left naming ONE store names it on every path, so it holds
-    /// that store wherever the store is live.  `None` where that leaves no path.
-    pub(super) fn pairs_settle(&self, st: State) -> Option<State> {
+    /// that store wherever the store is live.
+    pub(super) fn pairs_settle(&self, st: State) -> State {
         // `LOFT_RECORDS_NO_PAIR_SETTLE=1`: a test narrows only what it names.
         if self.pairs.is_empty()
             || st.rel.is_empty()
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PAIR_SETTLE").is_some())
         {
-            return Some(st);
+            return st;
         }
         let mut st = st;
         let keys: Vec<(Place, Place)> = st.rel.keys().copied().collect();
@@ -623,7 +623,7 @@ impl Run<'_> {
                 }
             }
         }
-        Some(st)
+        st
     }
 
     /// Narrow a place to `to`; `false` where that leaves no path.

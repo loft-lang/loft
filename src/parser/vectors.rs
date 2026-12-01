@@ -2607,7 +2607,9 @@ or build a local and use that."
             && self.first_pass
             && self.context != u32::MAX
             && !crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
-            && let Type::Function(params, ret, _, consts) = self.data.def(self.context).returned()
+            && !self.data.def(self.context).returned().is_optional()
+            && let Type::Function(params, ret, _, consts) =
+                self.data.def(self.context).returned().base()
         {
             // `@FR-O-Borrow-Final` — pass 2 publishes the closure work var below; pass 1 builds no
             // record, so it publishes the placeholder a caller reads in its place.

@@ -533,6 +533,10 @@ impl Scopes<'_> {
     /// fn-ref held of `r`'s build site (its typed view `__kept_N`), the new value is `r`'s
     /// current record, which owns nothing in that slot and views the very store the displaced
     /// one owns.  After the release (`track`) the view names what `v` holds now.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one hand-over per displaced capture: the owner slot, each live taker's test, the release"
+    )]
     fn closure_keep_handover(
         &mut self,
         v: u16,

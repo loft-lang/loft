@@ -320,6 +320,10 @@ impl Run<'_> {
     /// value's stores from here on — replacing what it held where `w` names one record and
     /// the offset is known (a null empties it: the code generator's give-up of a capture
     /// before a return, `@FR-L-CapOne`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a slot write's three cases (owner slot, view slot, closure record) on one state"
+    )]
     pub(super) fn hold(
         &self,
         st: &mut State,
@@ -572,6 +576,10 @@ impl Run<'_> {
     /// Release the stores closure record `w`'s capture slots hold — its cascade
     /// (`<record>_OpDropAll(w)`), or a free of a slot read (`OpFreeRef(OpGetDbRef(w, off))`,
     /// `scopes::rebound_captures`).  A slot store already ended on every path is ended twice.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the slots a cascade, a drop and a slot free end, read off one record type"
+    )]
     pub(super) fn end_slots(&mut self, st: &mut State, w: u16, how: &str) {
         let mut held: Vec<SKey> = if how == "its cascade" {
             // The cascade frees the slots its record type's `_OpDropAll` frees (an owner slot,

@@ -558,6 +558,10 @@ impl Parser {
     }
 
     // Gather depended on variables from arguments of the given called routine.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per return shape, each translating callee-space deps to the caller"
+    )]
     pub(super) fn call_dependencies(&mut self, d_nr: u32, types: &[Type]) -> Type {
         // loft#938 — peel `Optional` before asking the shape question, and put it back on
         // the answer.  Every arm below matches a BARE shape, so a `-> vector<T>?` return
@@ -679,7 +683,8 @@ impl Parser {
                     &filter_hidden(d.as_attr_indices()),
                 )),
             ))
-        } else if let Type::Function(args, ret, d, consts) = &tp
+        } else if !tp.is_optional()
+            && let Type::Function(args, ret, d, consts) = tp.base()
             && !d.is_empty()
             && d.entries()
                 .all(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)))

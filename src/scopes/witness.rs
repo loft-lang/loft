@@ -270,6 +270,23 @@ pub(super) fn nullable_locals_that_displace(
     out
 }
 
+/// The locals some `Set` inside a loop body binds.
+fn set_in_loops(node: &Value, in_loop: bool, out: &mut HashSet<u16>) {
+    match node.unspan() {
+        Value::Set(v, _) if in_loop => {
+            out.insert(*v);
+        }
+        Value::Loop(_) => {
+            node.unspan()
+                .for_each_child(&mut |c| set_in_loops(c, true, out));
+            return;
+        }
+        _ => {}
+    }
+    node.unspan()
+        .for_each_child(&mut |c| set_in_loops(c, in_loop, out));
+}
+
 /// Which heap-record LOCALS have assignments that MIX ownership — at least one that hands
 /// the local a store of its own and at least one that hands it a view?
 ///
@@ -295,23 +312,6 @@ pub(super) fn nullable_locals_that_displace(
     clippy::too_many_lines,
     reason = "owner-witness candidate walk plus capture and loop-coalesce sources"
 )]
-/// The locals some `Set` inside a loop body binds.
-fn set_in_loops(node: &Value, in_loop: bool, out: &mut HashSet<u16>) {
-    match node.unspan() {
-        Value::Set(v, _) if in_loop => {
-            out.insert(*v);
-        }
-        Value::Loop(_) => {
-            node.unspan()
-                .for_each_child(&mut |c| set_in_loops(c, true, out));
-            return;
-        }
-        _ => {}
-    }
-    node.unspan()
-        .for_each_child(&mut |c| set_in_loops(c, in_loop, out));
-}
-
 pub(super) fn owner_witness_locals(
     code: &Value,
     function: &Function,
@@ -465,7 +465,7 @@ pub(super) fn owner_witness_locals(
                 && !function.is_argument(v)
                 && !function.name(v).starts_with("__")
                 && !function.was_loop_var(v)
-                && !matches!(function.tp(v), Type::RefVar(_))
+                && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
                 && !materialised_views.contains_key(&v)
             {

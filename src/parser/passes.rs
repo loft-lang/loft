@@ -237,7 +237,13 @@ impl Parser {
             self.reverse_iterator = false;
             self.iterable_context = false;
             let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
-            let returns_read = self.return_protocols();
+            // Read only by pass 3 and by the drift report: one list per definition, the
+            // stdlib's included, so an ordinary compile does not build it.
+            let returns_read = if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+                self.return_protocols()
+            } else {
+                Vec::new()
+            };
             self.reparse_main(filename, content, default);
             // @PLN233 phase 2: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
@@ -408,15 +414,18 @@ impl Parser {
     /// second time.  The attributes: `ref_return` renames the hidden buffer onto the local it
     /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
     pub(super) fn begin_final_body(&mut self, d_nr: u32) {
-        self.body_order.push(d_nr);
+        // The order is read only by pass 3 and by the drift report (`stale_reads`).
+        if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+            self.body_order.push(d_nr);
+        }
         let def = &mut self.data.definitions[d_nr as usize];
         if self.pass2_repeating {
             if let Some(start) = self.pass2_start.get(&d_nr) {
-                def.returned = start.returned.clone();
-                def.attributes = start.attributes.clone();
-                def.attr_names = start.attr_names.clone();
-                def.variables = start.variables.clone();
-                def.code = start.code.clone();
+                def.returned.clone_from(&start.returned);
+                def.attributes.clone_from(&start.attributes);
+                def.attr_names.clone_from(&start.attr_names);
+                def.variables.clone_from(&start.variables);
+                def.code.clone_from(&start.code);
             }
             // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
             // pass 2 began the body knowing none of them.  A read before its binding is recorded
@@ -439,6 +448,11 @@ impl Parser {
     /// from here on.
     pub(super) fn body_end(&mut self, d: u32) {
         if self.first_pass && d != u32::MAX {
+            // Sized once for every definition so far: grown insert by insert, the set cost a
+            // reallocation per doubling over the stdlib's bodies (the front-end allocation pins).
+            if self.pass1_ended.capacity() == 0 {
+                self.pass1_ended.reserve(self.data.definitions() as usize);
+            }
             self.pass1_ended.insert(d);
         }
         self.state_trace_fn_end(d);
@@ -475,7 +489,7 @@ impl Parser {
                 Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
             ) && !matches!(a.unspan(), Value::Var(v)
                     if *v < self.vars.count()
-                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p as usize == i))
+                        && attrs.get(self.vars.name(*v)).is_some_and(|&p| p == i))
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;
