@@ -885,7 +885,13 @@ or a `&` link (`@FR-B-Ref-Intro`) bound to a store a source name holds; `elided=
 shares with this store instead (sound only while nothing writes through either name or
 disturbs the store); `unsure=` those the own-or-borrow oracle (`@FR-O-Oracle`) cannot place.
 Whether a bind shares its source's store is read per path from the graph against the
-oracle's base, so a `Join` is a view on one path and an owner on another.  `in=` the records whose slots hold
+oracle's base, so a `Join` is a view on one path and an owner on another.  `walks=<line>` the walks
+that hold the store while they run (`@FR-I-Replace`: a walk goes on over the collection it
+started with): a `for` or a comprehension binds its source to a hold local scoped to the walk
+— a vector's source temp, a held ordered source, a keyed walk's scratch
+(`Function::is_walk_hold`, set where the local is made) — whose type's deps are the
+collection, and a walk over an ordered collection a local names takes that local in its
+`OpIterate`.  The hold ends with the walk's scope, whichever way the loop is left.  `in=` the records whose slots hold
 it, `holds=` what its own slots hold, `ends=<line>:<cause>` each place a path ends it:
 `end(x)` where `x`'s life ends, `rebind(x)` where `x` was rebound away from it, `with(r)` by
 record `r`'s cascade, `temp` for a value no source local ever named (one made for its

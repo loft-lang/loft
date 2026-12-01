@@ -66,6 +66,9 @@ pub(super) struct Story {
     /// The source locals the rules say own a copy (`@FR-B-Copy`) that the lowering shares
     /// with this store instead (`Hold::Elided`).
     elided: BTreeSet<String>,
+    /// The lines of the walks that hold it while they run (`Function::is_walk_hold`,
+    /// `@FR-I-Replace`): a `for` or a comprehension over the collection this store is.
+    walks: BTreeSet<u32>,
     held_in: BTreeSet<String>,
     holds: BTreeSet<String>,
     ends: BTreeSet<(u32, String)>,
@@ -795,6 +798,7 @@ impl Run<'_> {
             let hold = run.bind_hold(&g, x, t, verdict, minted_here, view_type);
             g.meta.kind.insert(x, hold);
             run.facts_bind(&mut g, x, t, old);
+            run.facts_walk(&g, x);
             if run.shape.explain {
                 let xn = run.var_name(x);
                 let main = run.source_local(x) && matches!(t, Tgt::Node(_));
@@ -1401,6 +1405,22 @@ impl Run<'_> {
         }
     }
 
+    /// A walk's hold on its collection bound (`Function::is_walk_hold`): the store each of its
+    /// sources names records the walk's line.  The sources are the hold's type deps — the
+    /// collection local, or the local whose record holds a field collection.
+    fn facts_walk(&mut self, g: &Graph, x: u16) {
+        let vars = &self.data.def(self.d_nr).variables;
+        if !facts_on() || !vars.is_walk_hold(x) {
+            return;
+        }
+        let line = self.line;
+        for y in vars.tp(x).depend() {
+            if let Some(s) = self.story_of(g, g.get(y)) {
+                s.walks.insert(line);
+            }
+        }
+    }
+
     /// Free what `t` names in `g`; a second free is a finding.  `cause` is the end as the
     /// store's facts tell it (`Story::ends`).
     fn shape_free(&mut self, g: &mut Graph, t: Tgt, how: &str, cause: &str) {
@@ -1513,6 +1533,21 @@ impl Run<'_> {
         let reset = self.resets.contains(&at);
         let cond_reset = self.cond_resets.contains(&at);
         match name.as_str() {
+            // A keyed walk over a collection a local names holds no temp: `OpIterate` takes the
+            // collection itself at the walk's start (`Function::is_walk_hold`'s other case).
+            "OpIterate" if facts_on() => {
+                let Some(y) = var0 else { return };
+                if self.data.def(self.d_nr).variables.is_walk_hold(y) || !self.source_local(y) {
+                    return;
+                }
+                let line = self.line;
+                self.shapes_map(st, |run, g| {
+                    if let Some(s) = run.story_of(&g, g.get(y)) {
+                        s.walks.insert(line);
+                    }
+                    vec![g]
+                });
+            }
             "OpDatabase" | "OpDatabaseNP" => {
                 let Some(r) = var0 else { return };
                 let site = Self::stores_of(&Self::pts(st, r))
@@ -2136,6 +2171,10 @@ impl Run<'_> {
                 if !names.is_empty() {
                     let _ = write!(l, " {key}={}", list(names));
                 }
+            }
+            if !s.walks.is_empty() {
+                let lines: Vec<String> = s.walks.iter().map(u32::to_string).collect();
+                let _ = write!(l, " walks={}", lines.join(","));
             }
             if !s.held_in.is_empty() {
                 let _ = write!(l, " in={}", list(&s.held_in));

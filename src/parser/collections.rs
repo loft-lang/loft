@@ -4386,6 +4386,7 @@ use #count instead"
             let is_radix = matches!(in_type.base(), Type::Radix(_, _, _) | Type::Trie(_, _, _));
             let scratch_tp = Type::Reference(content, dep.clone());
             let scratch_var = self.create_unique("hash_scratch", &scratch_tp);
+            self.vars.set_walk_scratch(scratch_var);
             // The walk's variable is a VIEW of a record of the collection (`@FR-B-View`).  A
             // source that names a place says so by its dependency; a fresh collection — a
             // call's answer — names none, and its variable then read as the OWNER of each

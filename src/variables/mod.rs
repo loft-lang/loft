@@ -380,6 +380,11 @@ pub struct Variable {
     /// author bindings too, and a `match` payload (`_mv_inner_N`) is a view the author wrote
     /// and must still materialise — which is why this is a marker set where the temp is made.
     iteration_source: bool,
+    /// `@FR-I-Replace`, `@FR-I-Item` — the scratch a keyed walk steps (`_hash_scratch_N`, its
+    /// list of the collection's records, `Parser::keyed_snapshot`): the walk's hold on the
+    /// collection, as `iteration_source` is a vector's.  Read by `is_walk_hold` only; set where
+    /// the scratch is made, for the reason `iteration_source` is (a name test would not do).
+    walk_scratch: bool,
     /// Whether this variable's stack storage has been initialised by codegen.
     /// Set to `true` when the first-allocation init opcodes are emitted (A6.3).
     /// Arguments are pre-allocated by the caller, so they start as `true`.
@@ -1189,6 +1194,7 @@ impl Function {
                 amp_linked_many: false,
                 amp_container_link: false,
                 iteration_source: false,
+                walk_scratch: false,
                 first_def: u32::MAX,
                 last_use: 0,
                 pre_assigned_pos: u16::MAX,
@@ -3477,6 +3483,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3543,6 +3550,7 @@ impl Function {
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
             iteration_source: self.variables[var as usize].iteration_source,
+            walk_scratch: self.variables[var as usize].walk_scratch,
             stack_allocated: false,
             // The never-free mark is the binding's, set before the scope pass splits it: a
             // `??` temp whose block value views it is the same temp in a sibling scope.
@@ -3604,6 +3612,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3659,6 +3668,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -4896,6 +4906,24 @@ impl Function {
     #[must_use]
     pub fn is_iteration_source(&self, var_nr: u16) -> bool {
         self.variables[var_nr as usize].iteration_source
+    }
+
+    /// Mark `var_nr` as the scratch a keyed walk steps — see the field's own doc.
+    pub fn set_walk_scratch(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].walk_scratch = true;
+    }
+
+    /// `@FR-I-Replace`, `@FR-I-Item` — `var_nr` is a walk's hold on its collection: the local
+    /// a `for` (or a comprehension) binds its source to before the first step and reads at
+    /// every step — a vector walk's source temp, a held ordered source, a keyed walk's scratch.
+    /// It is scoped to the walk, so every way out of the loop (its end, `break`, `return`)
+    /// ends the hold, and the collection it holds is its type's deps.  A walk over an ordered
+    /// collection named by a local or a pure projection holds no temp: its `OpIterate` and
+    /// every `OpStep` take the collection itself.  For a checker; nothing that emits code
+    /// reads it.
+    pub fn is_walk_hold(&self, var_nr: u16) -> bool {
+        let v = &self.variables[var_nr as usize];
+        v.iteration_source || v.walk_scratch
     }
 
     pub fn set_amp_link(&mut self, var_nr: u16) {

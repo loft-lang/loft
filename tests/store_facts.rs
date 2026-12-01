@@ -20,7 +20,8 @@
 //!   failed: left `[]`, right the two `n_every` lines pinned here.  With the struct-projection
 //!   test off (`view_type` false), it failed: left `owners=b elided=c,v`, right
 //!   `owners=b views=v elided=c`.  With a borrow through a lowering temp always an owner (the
-//!   other-source-local test off), `n_walked` read `owners=e,ps`.
+//!   other-source-local test off), `n_walked` read `owners=e,ps`.  With `Function::is_walk_hold` answering
+//!   false, `n_walked` lost `walks=25` and `n_hashed` read `owners=h ends=6:end(h)`.
 
 const PROG: &str = "struct In { v: vector<integer> }
 struct Box { inner: In }
@@ -51,12 +52,44 @@ fn walked() -> integer {
 }
 ";
 
+/// Each walk kind over a collection a local owns: a hash walk (its scratch holds the
+/// collection), a sorted walk over the local (`OpIterate` takes it), a comprehension (its
+/// source temp holds it).
+const WALKS: &str = "struct P { k: integer, v: text }
+fn hashed() -> integer {
+  h: hash<P[k]> = [P { k: 2, v: \"a\" }, P { k: 4, v: \"b\" }];
+  t = 0;
+  for p in h { t += p.k; }
+  t
+}
+fn ordered() -> integer {
+  s: sorted<P[k]> = [P { k: 2, v: \"a\" }, P { k: 4, v: \"b\" }];
+  t = 0;
+  for p in s { t += p.k; }
+  t
+}
+fn built() -> integer {
+  v = [1, 2, 3];
+  w = [for x in v { x * 2 }];
+  len(w)
+}
+fn main() { println(\"{hashed()} {ordered()} {built()}\"); }
+";
+
 fn emit(var: &str) -> (String, loft::data::Data) {
-    let dir = std::env::temp_dir().join(format!("loft-store-facts-{}-{var}", std::process::id()));
+    emit_prog(PROG, var)
+}
+
+fn emit_prog(src: &str, var: &str) -> (String, loft::data::Data) {
+    let dir = std::env::temp_dir().join(format!(
+        "loft-store-facts-{}-{var}-{}",
+        std::process::id(),
+        src.len()
+    ));
     loft::file_access::create_dir_all(&dir).unwrap();
     let prog = dir.join("p.loft");
     let img = dir.join("p.img");
-    loft::file_access::write(&prog, PROG).unwrap();
+    loft::file_access::write(&prog, src).unwrap();
     let mut cmd = loft::platform::process::harness_command(std::path::PathBuf::from(env!(
         "CARGO_BIN_EXE_loft"
     )));
@@ -107,7 +140,7 @@ fn a_scoped_image_tells_what_each_store_does_in_the_sources_terms() {
     // store through the iterator, a lowering temp, and is a view of the store `ps` owns.
     assert_eq!(
         facts(&data, "n_walked"),
-        "store=new@23 owners=ps views=e ends=26:end(ps)"
+        "store=new@23 owners=ps views=e walks=25 ends=26:end(ps)"
     );
 }
 
@@ -115,4 +148,32 @@ fn a_scoped_image_tells_what_each_store_does_in_the_sources_terms() {
 fn an_image_before_the_scope_pass_carries_no_facts() {
     let (_, data) = emit("LOFT_EMIT_PARSED");
     assert_eq!(facts(&data, "n_every"), "");
+}
+
+/// The line of the store fact of `name` that holds `owner`, by its `owners=` list.
+fn fact_of(data: &loft::data::Data, name: &str, owner: &str) -> String {
+    let all = facts(data, name);
+    all.lines()
+        .find(|l| l.contains(&format!(" owners={owner} ")))
+        .unwrap_or_else(|| panic!("no store owned by `{owner}` in {name}:\n{all}"))
+        .to_string()
+}
+
+#[test]
+fn a_walk_holds_the_collection_it_walks() {
+    // `@FR-I-Replace`: a walk goes on over the collection it started with, so it holds that
+    // collection from its start to its end — `walks=<line>` on the store, from the walk's hold
+    // (`Function::is_walk_hold`) or, over an ordered collection a local names, its `OpIterate`.
+    let (out, data) = emit_prog(WALKS, "LOFT_EMIT_SCOPED");
+    let _ = out;
+    assert_eq!(
+        fact_of(&data, "n_hashed", "h"),
+        "store=copy@3 owners=h walks=5 ends=6:end(h)"
+    );
+    assert_eq!(
+        fact_of(&data, "n_ordered", "s"),
+        "store=copy@9 owners=s walks=11 ends=12:end(s)"
+    );
+    assert!(fact_of(&data, "n_built", "v").contains(" walks=16 "));
+    assert!(!fact_of(&data, "n_built", "w").contains(" walks="));
 }
