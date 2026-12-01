@@ -195,6 +195,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect_node = ttail;
     vars.expect = el_types::without_deps(result);
   }
+  if !place_ret && ttail >= 0 && (e.p.nodes[ttail] is STupleLit || e.p.nodes[ttail] is SIf || e.p.nodes[ttail] is SMatch) {
+    match el_types::base(result) {
+      TyReference { n: btrn } => if starts_with(el::def(e, btrn).name, "__tuple<") {
+        vars.expect_node = ttail;
+        vars.expect = ir::TyTuple { elems: [for ba0 in el::def(e, btrn).attributes { ba0.typedef[0] ?? ir::TyVoid }] };
+      },
+      _ => {}
+    }
+  }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
@@ -1912,32 +1921,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
 // on the second pass for `read_through_enum_slot`; -1 where the slot is read off a place a
 // test may read twice, or the call answers no record.
 fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boolean) -> integer {
-  if e.first_pass || !wanted || el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
-    return -1;
-  }
-  match el_ir::unspan(value) {
-    NdCall { def_nr: gd, args: ga } => {
-      if el::def(e, gd).name != "OpGetField" || len(ga) != 3 {
-        return -1;
-      }
-      match el_ir::unspan(ga[0]!) {
-        NdCall { def_nr: cd } => {
-          hd = match el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
-          if hd < 0 {
-            return -1;
-          }
-          nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
-          el_vars::mark_inline(vars, nv, "read_through_enum_slot");
-          if el_ex_base::projection_op(el::def(e, cd).name) {
-            el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
-          }
-          nv
-        },
-        _ => -1
-      }
-    },
-    _ => -1
-  }
+  el_ex_into::enum_slot_name(e, vars, value, wanted)
 }
 
 // Is the place this read chain starts at an `ncr` block (a `!` read)?
@@ -3213,7 +3197,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit" || lb[0].name == "join-arm-owner",
       // (On pass 1 a user call answering a fresh record — its return borrows nothing yet, a
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
-      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || ((el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetVector") && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || len(el_types::deps(el::def(e, def_nr).returned[0])) == 0)),
+      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || ((el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetVector") && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || !returns_argument_view(el::def(e, def_nr)))),
       NdNull => e.first_pass,
       NdEnum { ord: _, tp: _ } => e.first_pass,
       _ => false
@@ -3488,6 +3472,14 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
   // The first pass's literal is still a `null`: the arms are judged on the second.
   if e.first_pass {
+    for bv1 in el_ex_deliver::branch_arms(el_ir::unspan(el_ir::last(bl.operators)), []) {
+      match el_ir::unspan(join_leaf(bv1)) {
+        NdVar { n: bvv1 } => if bvv1 >= 0 && bvv1 < len(vars.vars) && !vars.vars[bvv1].argument && !starts_with(el_vars::name_of(vars, bvv1), "__ref_") && !starts_with(el_vars::name_of(vars, bvv1), "__rref_") {
+          el_trace::retpromo(e, vars, bvv1, "Bind");
+        },
+        _ => {}
+      }
+    }
     return code;
   }
   // A null arm is the result's absence: only a `τ?` result has one.
@@ -3499,6 +3491,14 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   if copied == null {
     return null;
   }
+  for bv2 in el_ex_deliver::branch_arms(el_ir::unspan(el_ir::last(bl.operators)), []) {
+    match el_ir::unspan(join_leaf(bv2)) {
+      NdVar { n: bvv2 } => if bvv2 >= 0 && bvv2 < len(vars.vars) && !vars.vars[bvv2].argument && !starts_with(el_vars::name_of(vars, bvv2), "__ref_") && !starts_with(el_vars::name_of(vars, bvv2), "__rref_") {
+        el_trace::retpromo(e, vars, bvv2, "Bind");
+      },
+      _ => {}
+    }
+  }
   // (Where the shadow a member is read off views a LOCAL — on pass 2 it carries its copy seed's
   // type through the body, a `__ref_p2_N` mint — Rust's selector takes `MaterializeView`: its
   // work ref is minted and `Bind { substitute }` unregisters it, `skip_free`, no null-init.)
@@ -3506,8 +3506,10 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     mvw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(ret)));
     el_vars::unregister_work_ref(vars, mvw);
   }
+  bl_deps = [rb] + [for bmp in vars.mid_params if bmp != rb { bmp }];
+  owned_blk = el_types::with_deps(el_types::without_deps(el_types::base(ret)), bl_deps);
   bl.operators[-1] = if was_return { ir::NdReturn { inner: copied! } } else { copied! };
-  bl.result = [if ret is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  bl.result = [if ret is TyOptional { ir::TyOptional { inner: owned_blk } } else { owned_blk }];
   ir::NdBlock { block: [bl] }
 }
 

@@ -113,8 +113,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     // answers the buffer.  Carried where the first pass renamed the buffer onto the tail local;
     // refused by name elsewhere.
     tail_buf = match tail { NdVar { n } => if hidden_param(e, vars, n) { n } else { -1 }, _ => -1 };
-    // (A `τ?` body whose every early exit is `return null` delivers nothing through them.)
-    null_exits = result is TyOptional && len(bl.operators) > 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == el_ex_copy::null_returns_in(e, bl.operators[0..len(bl.operators) - 1]);
+    // (A `τ?` body whose every early exit is `return null` — or a parameter-projection view exit,
+    // `return v[i];` — delivers nothing through them.)
+    null_exits = result is TyOptional && len(bl.operators) > 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == el_ex_copy::null_returns_in(e, bl.operators[0..len(bl.operators) - 1]) + param_proj_returns_in(e, vars, bl.operators[0..len(bl.operators) - 1]);
     // (A `τ?` body ending in `null` promotes nothing: an early exit answering a fresh literal or
     // a vector local of its own returns it as it stands, in its own store; a parameter's was
     // copied into the buffer at its `return`.)
@@ -525,6 +526,14 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
         _ => {}
       }
       match otail {
+        NdReturn { inner: orti } => {
+          match el_ir::unspan(orti) {
+            NdVar { n: orn } => if !vars.vars[orn].argument && el_vars::tp(vars, orn) is TyVector {
+              if !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
+            },
+            _ => {}
+          }
+        },
         NdVar { n: on } => {
           onm = el_vars::name_of(vars, on);
           if !vars.vars[on].argument && !starts_with(onm, "_") && el_vars::tp(vars, on) is TyVector && !bound_to_branch(code, on) && !branch_bound_syntax(e, vars.body, onm) && !el_ex_copy::views_a_local(vars, on) && !bound_from_call(code, on) && !el_ex_copy::appends_call_in_loop(e, vars.body, onm, false) && el_ex_copy::child_allocs(e, vars, code, on) < 2 {
@@ -538,13 +547,41 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     match code {
       NdBlock { block } => {
         ob = block[0];
-        // (A body's last `return v;` is its tail value `v`, as Rust's parser leaves it.)
+        // (A body's last `return v;` is its tail value `v`, as Rust's parser leaves it — except a
+        // direct projection off a parameter, `return v[i];`, which keeps its `return`.)
         was_return = false;
+        keep_param_ret = false;
+        keep_buf_ret = false;
         if len(ob.operators) > 0 {
           match el_ir::unspan(ob.operators[-1]) {
-            NdReturn { inner: rti } => { if !(rti is NdNull) { ob.operators[-1] = el_ir::respan(ob.operators[-1], rti); was_return = true; } },
+            NdReturn { inner: rti } => {
+              keep_param_ret = match el_ir::unspan(rti) {
+                NdCall { def_nr: rtd } => projection_op(el::def(e, rtd).name) && place_root(e, el_ir::unspan(rti)) >= 0 && vars.vars[place_root(e, el_ir::unspan(rti))]!.argument,
+                _ => false
+              };
+              keep_buf_ret = el_ir::unspan(rti) == ir::NdVar { n: rb };
+              if !(rti is NdNull) && !keep_param_ret && !keep_buf_ret { ob.operators[-1] = el_ir::respan(ob.operators[-1], rti); was_return = true; }
+            },
             _ => {}
           }
+        }
+        if keep_param_ret {
+          kps: vector<integer> = [];
+          for kra in el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid) {
+            if kra >= 0 && kra < len(el::def(e, d).attributes) && !el::def(e, d).attributes[kra]!.hidden {
+              kpv = el_vars::var(vars, el::def(e, d).attributes[kra]!.name);
+              if kpv >= 0 && !kps.contains(kpv) {
+                kps += [kpv];
+              }
+            }
+          }
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), kps) }];
+          return ir::NdBlock { block: [ob] };
+        }
+        if len(ob.operators) > 0 && el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid).contains(ba) && (keep_buf_ret || match el_ir::unspan(ob.operators[-1]) { NdInsert { items: oti } => len(oti) > 0 && el_ir::unspan(oti[-1]!) == ir::NdReturn { inner: ir::NdVar { n: rb } }, _ => false }) {
+          ops_tail = el_ex_copy::returned_params(e, vars, ob.operators, rb);
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), if len(ops_tail) > 0 { ops_tail } else { [rb] }) }];
+          return ir::NdBlock { block: [ob] };
         }
         ostore = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdBlock { block: tb } => literal_backing_store(tb[0]), _ => -1 } } else { -1 };
         mids = ob.operators[0..(if len(ob.operators) > 0 { len(ob.operators) - 1 } else { 0 })];
@@ -567,9 +604,37 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           ob.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
           return ir::NdBlock { block: [ob] };
         }
-        if lit_syntax && ostore >= 0 && starts_with(el_vars::name_of(vars, ostore), "__vdb_") && el_ex_copy::returns_in(mids) == el_ex_copy::null_returns_in(e, mids) {
+        mbk = if was_return && mpl >= 0 && el_vars::tp(vars, mpl) is TyVector { el_ex_copy::literal_backing(vars, mpl) } else { -1 };
+        if mbk >= 0 && starts_with(el_vars::name_of(vars, mbk), "__vdb_") && ba >= 0 {
+          mret2 = el::def(e, d).returned[0];
+          if !el_types::deps(mret2).contains(ba) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(mret2, el_types::deps(mret2) + [ba])];
+          }
+          rename_onto(e, vars, rb, mbk);
+          mps2: vector<integer> = [];
+          for mra in el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid) {
+            if mra >= 0 && mra < len(el::def(e, d).attributes) && !el::def(e, d).attributes[mra]!.hidden {
+              mpv2 = el_vars::var(vars, el::def(e, d).attributes[mra]!.name);
+              if mpv2 >= 0 && !mps2.contains(mpv2) {
+                mps2 += [mpv2];
+              }
+            }
+          }
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), mps2) }];
+          return ir::NdBlock { block: [ob] };
+        }
+        if lit_syntax && ostore >= 0 && starts_with(el_vars::name_of(vars, ostore), "__vdb_") && el_ex_copy::returns_in(mids) == el_ex_copy::null_returns_in(e, mids) + param_proj_returns_in(e, vars, mids) {
           rename_onto(e, vars, rb, ostore);
-          ob.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+          mps3: vector<integer> = [];
+          for mra3 in el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid) {
+            if mra3 >= 0 && mra3 < len(el::def(e, d).attributes) && !el::def(e, d).attributes[mra3]!.hidden {
+              mpv3 = el_vars::var(vars, el::def(e, d).attributes[mra3]!.name);
+              if mpv3 >= 0 && !mps3.contains(mpv3) {
+                mps3 += [mpv3];
+              }
+            }
+          }
+          ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), mps3) }];
           return ir::NdBlock { block: [ob] };
         }
         // `split_nullable_vector_tail` (`@FR-N-Shape`): a NULLABLE vector local at the tail keeps
@@ -1604,9 +1669,10 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
     }
   } else if e.first_pass {
-    // (Arms of literals and nulls alone name the buffer on the second pass only: owed.)
-    if !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
-  } else if !el_types::deps(ret).contains(ba) {
+    // (Arms of literals and nulls alone name the buffer on the second pass only: owed — except a
+    // `τ?` result whose arms are all `null`, which delivers nothing into the buffer.)
+    if !(result is TyOptional && syntax_all_null_arms(e, tail_syntax(e, vars.body))) && !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
+  } else if (!(result is TyOptional) || built_arm(e, vars, tail)) && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
   }
   if e.first_pass {
@@ -1976,6 +2042,17 @@ fn syntax_null(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SNull { at: _ } => true,
     SBlock { stmts } => len(stmts) > 0 && match e.p.nodes[stmts[-1]!] { SStmt { e: se, semi } => !semi && se != null && e.p.nodes[se!] is SNull, _ => false },
+    _ => false
+  }
+}
+
+fn syntax_all_null_arms(e: el::El, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match e.p.nodes[n] {
+    SNull { at: _ } => true,
+    SIf { then, other } => other != null && syntax_all_null_arms(e, then) && syntax_all_null_arms(e, other!),
+    SMatch { arms } => len(arms) > 0 && len([for a in arms if !(match e.p.nodes[a] { SArm { body: ab } => ab != null && syntax_all_null_arms(e, ab!), _ => false }) { 1 }]) == 0,
+    SBlock { at: _ } => syntax_all_null_arms(e, tail_syntax(e, n)),
     _ => false
   }
 }
@@ -3507,4 +3584,26 @@ fn literal_or_null_arms(e: el::El, n: ir::Node) -> boolean {
     NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
     _ => false
   }
+}
+
+fn param_proj_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  r = 0;
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr } => {
+            proot = place_root(e, el_ir::unspan(inner));
+            if projection_op(el::def(e, def_nr).name) && proot >= 0 && proot < len(vars.vars) && vars.vars[proot]!.argument && !hidden_param(e, vars, proot) {
+              r += 1;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    r += param_proj_returns_in(e, vars, el_ir::children(op));
+  }
+  r
 }

@@ -235,7 +235,8 @@ fn sliced_subject(e: el::El, x: Ex, vec_lit: boolean = false) -> integer {
     return 1;
   }
   match el_ir::unspan(x.code) {
-    NdBlock { block } => if block[0].name == "Vector" { 1 } else { 0 },
+    NdIf { cond: _ } => 1,
+    NdBlock { block } => if block[0].name == "Vector" || block[0].name == "ncc" || block[0].name == "ncr" { 1 } else { 0 },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // (On the first pass the call's answer has no inline container yet: the call itself.)
@@ -945,9 +946,9 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   } else if el_ex_assign::minting_call(e, x.code) {
     // `container_dep`'s own case: the subscript is on a loft function's fresh result, bound to
     // a `__ref_p2_N` the element then borrows (`bind_inline_container`, on both passes).
-    cw = el_vars::work_ref_p2(vars, x.tp);
+    cw = el_vars::work_ref_p2(vars, el_types::base(x.tp));
     el_vars::mark_inline(vars, cw, "bind_inline_container");
-    x = ex(el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(x.tp, [cw]), "inline_container"), x.tp);
+    x = ex(el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(el_types::base(x.tp), [cw]), "inline_container"), x.tp);
   }
   i = el_ex_assign::expression(e, vars, keys[0]);
   // (A NULLABLE integer indexes as it is — `self.types[in_type]` with `in_type: u16?`: a

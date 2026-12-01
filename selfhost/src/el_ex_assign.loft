@@ -2296,6 +2296,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // straight after the clear; anything else staged first in a `_refvec_rhs_N` of its own (the
   // clear runs before the copy, so a source that reads the link must not be read after it).
   if (link && linked_vec || vec_link) && !declaring && !(e.p.nodes[rhs!] is SVecLit) && !(match e.p.nodes[rhs!] { SUnary { op: ro } => ro == "&", _ => false }) {
+    if e.p.nodes[rhs!] is SComprehension && link && linked_vec {
+      vt0_c = match el_vars::tp(vars, v) { TyRefVar { inner: rvic } => el_types::base(rvic), _ => el_types::base(el_vars::tp(vars, v)) };
+      vinner_c = match vt0_c { TyVector { inner: vic } => vic, _ => ir::TyVoid };
+      if e.first_pass {
+        _ = el_ex_loop::comprehension_into(e, vars, v, rhs!, declared: vinner_c, append: true);
+        el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner_c, dep: [] });
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+    }
     x = expression(e, vars, rhs!);
     if el_types::base(x.tp) is TyVector {
       vt0 = match el_vars::tp(vars, v) { TyRefVar { inner: rvi } => el_types::base(rvi), _ => el_types::base(el_vars::tp(vars, v)) };
@@ -2677,16 +2687,22 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `@FR-L-Null-Which`: a local spells `S?` as the pointer, so a tagged slot (a field, a vector
   // element) bound to one is read through its tag here, on both passes; a `&` keeps the slot.
   if op == "=" && is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
+    kept_deps = el_types::deps(x.tp);
     rx = el_ex_into::read_through_tag(e, vars, x);
     if rx == null {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    x = rx!;
+    x = ex(rx!.code, el_types::with_deps(rx!.tp, kept_deps));
   }
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
-    x = ex(el_ex_into::enum_slot_read(e, x.code, x.tp), x.tp);
+    snode = el_ex_into::enum_slot_read(e, x.code, x.tp, vars);
+    stp = match el_ir::unspan(snode) {
+      NdBlock { block: esb } => if esb[0].name == "enum_slot_read_named" && len(el_types::deps(esb[0].result[0] ?? ir::TyVoid)) > 0 { el_types::with_deps(x.tp, el_types::deps(esb[0].result[0]!)) } else { x.tp },
+      _ => x.tp
+    };
+    x = ex(snode, stp);
   }
   // A function value read off a field and bound takes a copy of the field's closure record.
   if op == "=" {

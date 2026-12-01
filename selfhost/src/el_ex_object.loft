@@ -390,6 +390,20 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         _ => { out += [fw!]; }
       }
       out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyTuple {
+      tel = match el_types::base(inner) { TyTuple { elems: te0 } => te0, _ => [] };
+      at = ir::NdVar { n: elm };
+      tf = tuple_field_set(e, vars, tel, at, 0, x.code, x.tp, "tuple_elem_set");
+      if tf == null {
+        el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
+        return null;
+      }
+      out += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+      match tf! {
+        NdBlock { block: tfb } => { out += tfb[0].operators; },
+        _ => { out += [tf!]; }
+      }
+      out += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else {
       el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
       return null;
