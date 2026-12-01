@@ -1968,17 +1968,21 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     }
   }
   // (The first pass may not type the else yet: nothing is refused there.)
-  if null_then && e.first_pass && (el_types::is_unknown(f.tp) || el_convert::null_of(e, f.tp) == null) && !(f.tp is TyNull) && !(f.tp is TyNever) {
+  if null_then && e.first_pass && (el_types::is_unknown(f.tp) || el_convert::null_of(e, el_types::base(f.tp)) == null) && !(f.tp is TyNull) && !(f.tp is TyNever) {
     return ex(el_ir::v_if(c.code, t.code, f.code), if f.tp is TyOptional || el_types::is_unknown(f.tp) { f.tp } else { ir::TyOptional { inner: f.tp } });
   }
   if null_then {
-    nv = el_convert::null_of(e, f.tp);
+    if f.tp is TyNever {
+      forget_facts(vars, facts);
+      return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyNull);
+    }
+    nv = el_convert::null_of(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
     if nv == null && el_convert::struct_enum(el_types::base(f.tp)) {
       nv = el_ir::cl(e, "OpNullRefSentinel", []);
     }
-    if f.tp is TyNull || f.tp is TyNever || nv == null {
+    if f.tp is TyNull || nv == null {
       el::refuse(e, "an `if` arm that never finishes or is null");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -2008,10 +2012,10 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   // `@FR-C-Never`: a then arm that never finishes answers nothing, so it takes the else's type
   // (`true_type = false_type`, its block re-typed).
   // Both arms never finishing is no exception: the null still goes behind the then arm's.
-  if t.tp is TyNever && !(f.tp is TyNull) {
+  if t.tp is TyNever {
     // The halt — or the construct of its own that never finishes, a `match` whose every arm
     // leaves (`then_never`) — stays, and the sibling's null goes behind it.
-    hv = if f.tp is TyNever { ir::NdNull } else { halt_null(e, f.tp) ?? ir::NdNull };
+    hv = if f.tp is TyNever || f.tp is TyNull { ir::NdNull } else { halt_null(e, f.tp) ?? ir::NdNull };
     tc = t.code;
     match tc {
       NdBlock { block } => {
@@ -2254,17 +2258,19 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   // own type.  (A struct enum the same: `E?` beside `E` is `E?`.)
   same_enum = el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(el_types::base(f.tp)) && !is_nullable_wrapper(e, el_types::base(t.tp)) && !is_nullable_wrapper(e, el_types::base(f.tp)) && el_types::base(t.tp) is TyEnum && el_types::base(f.tp) is TyEnum;
   if (t.tp is TyOptional) != (f.tp is TyOptional) && ((struct_ref(e, el_types::base(t.tp)) >= 0 && struct_ref(e, el_types::base(t.tp)) == struct_ref(e, el_types::base(f.tp))) || same_enum) {
-    ds = outside_deps(e, t.code, el_types::deps(t.tp));
-    fd = outside_deps(e, f.code, el_types::deps(f.tp));
+    td_o = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    ds = td_o;
     for x in fd {
       if !ds.contains(x) {
         ds += [x];
       }
     }
+    tc = if !(t.tp is TyOptional) { arm_typed(t.code, td_o) } else { t.code };
     // The else arm was read against a `S?` then arm (`arm_expectation`): its block is `S?`.
     fc = if t.tp is TyOptional { block_typed(f.code, ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(f.tp), fd) }) } else { f.code };
     jt = ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(t.tp)), ds) };
-    joined = el_ir::v_if(c.code, t.code, fc);
+    joined = el_ir::v_if(c.code, tc, fc);
     // An arm whose call answers a fresh record beside a borrowing one gets a home in this frame
     // (`own_joined_call_arms`).
     if !e.first_pass && len(ds) > 0 && (el_types::base(t.tp) is TyReference || same_enum) {

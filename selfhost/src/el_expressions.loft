@@ -170,7 +170,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // handed the result as its `var_tp`, its element temp typed by it — `_elm_1: ref(P)`.  A
   // `vector<T>?` result's content is unknown there.)
   rec_elem = !(result is TyOptional) && match el_types::base(result) { TyVector { inner } => match inner { TyReference { n: rn } => rn > 0 && el::def(e, rn).def_type == el::DT_STRUCT && el_types::type_var(e, inner) < 0, TyEnum { is_ref } => is_ref, _ => false }, _ => false };
-  lit_tail = ttail >= 0 && (scalar_elem || rec_elem) && match e.p.nodes[ttail] { SVecLit { items } => len(items) > 0, SComprehension { at: _ } => true, _ => false };
+  comp_tail = ttail >= 0 && !(result is TyOptional) && e.p.nodes[ttail] is SComprehension && match el_types::base(result) { TyVector { inner } => el_types::type_var(e, inner) < 0, _ => false };
+  lit_tail = (ttail >= 0 && (scalar_elem || rec_elem) && match e.p.nodes[ttail] { SVecLit { items } => len(items) > 0, SComprehension { at: _ } => true, _ => false }) || comp_tail;
   // (A tail literal of records under a `vector<T>?` result: the content is unknown there, so its
   // element temp stays bare — `vars.bare_literal`.)
   if ttail >= 0 && result is TyOptional && el_types::base(result) is TyVector && match e.p.nodes[ttail] { SVecLit { items } => len(items) > 0, _ => false } {
@@ -218,6 +219,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `block_result`'s conversion of a `null` tail to the declared result: the type's own null
   // (`Parser::null_value`) — the sentinel of a record or a vector, a scalar's or a text's
   // `OpConv…FromNull` (a text then delivered through its hidden buffer, `el_tret`).
+  was_null_tail = false;
   if !e.first_pass && b.tp is TyNull && !(result is TyVoid) && !el_types::is_unknown(result) {
     rbase = el_types::base(result);
     // (A struct enum's null is the reference sentinel too, its block the declared `E?`.)
@@ -229,12 +231,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // A scalar's null is a value of the declared `τ?` (the block is typed so); a record's or
       // a vector's is its base type's sentinel.
       tt = if el_convert::sentinel_value(rbase) || el_convert::plain_enum(rbase) || senum_null { el_types::without_deps(result) } else { el_types::without_deps(rbase) };
-      // (A struct enum's block borrows the visible parameters an early `return` merged.)
-      if senum_null {
+      // (A struct enum's or text's block borrows the parameters/work-buffers an early `return` merged.)
+      if senum_null || rbase is TyText {
         pd: vector<integer> = [];
         for ra in el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid) {
           rat = el::def(e, e.context).attributes[ra];
-          if rat != null && !rat!.hidden {
+          if rat != null && (!rat!.hidden || rbase is TyText) {
             pv = el_vars::var(vars, rat!.name);
             if pv >= 0 {
               pd += [pv];
@@ -243,9 +245,30 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         tt = el_types::with_deps(tt, pd);
       }
-      fixed = el_ex_null::retail(b.code, nl, tt);
-      if fixed != null {
-        b = ex(fixed!, tt);
+      cf_done = false;
+      match b.code {
+        NdBlock { block: nbk } => {
+          nbl = nbk[0];
+          if len(nbl.operators) > 0 && !(el_ir::unspan(nbl.operators[-1]!) is NdNull) {
+            should_local = if rbase is TyText || senum_null { tt } else { el_types::without_deps(result) };
+            cnl = el_convert::convert_null_leaves(e, nbl.operators[-1]!, nl!, should_local);
+            if cnl != null {
+              nbl.operators[len(nbl.operators) - 1] = cnl!;
+              nbl.result = [should_local];
+              b = ex(ir::NdBlock { block: [nbl] }, should_local);
+              was_null_tail = true;
+              cf_done = true;
+            }
+          }
+        },
+        _ => {}
+      }
+      if !cf_done {
+        fixed = el_ex_null::retail(b.code, nl, tt);
+        if fixed != null {
+          b = ex(fixed!, tt);
+          was_null_tail = true;
+        }
       }
     }
   }
@@ -362,7 +385,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // nothing.)
       joins = (tl is NdIf && !diverges(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
       late_match = tl is NdIf && if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
-      if !e.first_pass && joins && !late_match && el_types::base(b.tp) is TyText && len(el_types::deps(el_types::base(b.tp))) > 0 {
+      if !e.first_pass && !was_null_tail && joins && !late_match && el_types::base(b.tp) is TyText && len(el_types::deps(el_types::base(b.tp))) > 0 {
         el::refuse(e, "a text `if` or vector match at a text function's tail, answered through an accumulator");
       }
     },
@@ -722,7 +745,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // frame frees (`return_projects_into_local`): copied into a work ref the buffer is renamed
   // onto, or into the buffer itself where no rename applies (`materialize_view_return`).
   mat_tail = false;
-  mv_tail = projects_into_local(e, vars, raw_tail(code), false, result is TyOptional) || reads_stored_reference(e, raw_tail(code), [])
+  mv_tail = !was_null_tail && (projects_into_local(e, vars, raw_tail(code), false, result is TyOptional) || reads_stored_reference(e, raw_tail(code), [])
     || (len(el_types::deps(b.tp)) == 0 && tail_is_join(raw_tail(code)) && projects_into_local(e, vars, raw_tail(code), true, true))
     || (len(el_types::deps(b.tp)) > 0 && tail_is_join(raw_tail(code)) && bind_leaves(e, vars, raw_tail(code)) > 0 && (ls_views_local(e, vars, el_types::deps(b.tp)) || !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result)))
     || coalesce_view_tail(e, vars, code, b.tp, result)
@@ -730,7 +753,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (A call through a function value answers a record of no buffer this frame knows: a work
     // ref is minted and the buffer renamed onto it on the first pass — `fn_ref[0](4)` at the
     // tail; a struct enum's takes `enum_exit_work_ref`.)
-    || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 && !(result is TyOptional));
+    || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 && !(result is TyOptional)));
   // (A body that ends in a `return` statement delivered its value there, `record_return`.)
   expr_tail = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && !(e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] is SJump);
   // (`state_route_delivery`: the selector's `MaterializeView` verdict at the tail, as Rust prints
@@ -851,13 +874,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   if rb >= 0 && !mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
-    delivered = var_return(e, vars, code, rb);
-    if delivered == null {
+    delivered = if was_null_tail { null } else { var_return(e, vars, code, rb) };
+    if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
       delivered = branch_view_return(e, vars, code, rb);
       view_answer = delivered != null && !e.first_pass;
     }
-    if delivered == null {
+    if delivered == null && !was_null_tail {
       delivered = param_join_return(e, vars, code);
       if delivered != null && !e.first_pass && el_types::struct_enum_def(result) >= 0 && len([for pjd in el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid) if pjd >= 0 && pjd < len(el::def(e, e.context).attributes) && !el::def(e, e.context).attributes[pjd].hidden { 1 }]) > 0 {
         view_answer = true;
@@ -899,22 +922,22 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     } else if !e.first_pass {
       // A `??` tail viewing parameters alone answers that view (`MergeAttr`), before any
       // delivery is asked of it.
-      ncc_tail = match body_tail(code) { NdBlock { block } => block[0].name == "ncc" || block[0].name == "ncr", _ => false };
+      ncc_tail = !was_null_tail && match body_tail(code) { NdBlock { block } => block[0].name == "ncc" || block[0].name == "ncr", _ => false };
       built = if ncc_tail { el_ex_null::merge_view_call(e, vars, code) } else { null };
 
       view_answer = built != null;
-      if built == null {
+      if built == null && !was_null_tail {
         built = el_ex_deliver::build_into_buffer(e, vars, code, rb, result);
       }
-      if built == null && buffer_bound(e) {
+      if built == null && !was_null_tail && buffer_bound(e) {
         built = el_ex_null::bind_tail_call(e, vars, code, rb);
       }
-      if built == null {
+      if built == null && !was_null_tail {
         built = el_ex_null::merge_view_call(e, vars, code);
       }
       // A slice `match` tail whose arms answer an element they bound (`[a, ..] => a`): each such
       // arm is copied into the buffer (`materialized_view_return`), a `null` arm the sentinel.
-      if built == null {
+      if built == null && !was_null_tail {
         built = materialize_match_arms(e, vars, code, rb, result);
         // (Copied arm by arm: the body is typed as the buffer, as an `if` tail's is.)
         if built != null && vars.mat_binding {
@@ -923,12 +946,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // A scalar `match` tail whose join borrows a local of the body (`["t"]`) is copied whole
       // into the buffer (`MaterializeView` on the join).
-      if built == null {
+      if built == null && !was_null_tail {
         built = materialize_join_tail(e, vars, code, rb, result);
         view_answer = built != null;
       }
       // A `null` tail answers the sentinel and delivers nothing into the buffer.
-      if built == null && el_ex_copy::null_sentinel_tail(e, code) {
+      if built == null && (was_null_tail || el_ex_copy::null_sentinel_tail(e, code)) {
         built = code;
         // (A struct enum's bound buffer an earlier exit copied into: the body answers it, typed
         // as borrowing it, as the result names it.)
@@ -1078,9 +1101,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         view_answer = true;
       } else if built != null {
         code = built!;
-        code = el_ex_deliver::literal_exits_into_buffer(e, vars, code, rb, result);
-        if el_types::base(result) is TyReference {
-          code = el_ex_deliver::stage_exits(e, vars, code, rb);
+        if !was_null_tail {
+          code = el_ex_deliver::literal_exits_into_buffer(e, vars, code, rb, result);
+          if el_types::base(result) is TyReference {
+            code = el_ex_deliver::stage_exits(e, vars, code, rb);
+          }
         }
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
