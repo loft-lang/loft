@@ -2509,6 +2509,21 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
   }
   if v < 0 {
+    if e.p.nodes[target] is SCall {
+      px = el_ex_assign::expression(e, vars, target);
+      pli = match px.tp { TyRefVar { inner: pi0 } => pi0, _ => ir::TyVoid };
+      if !(pli is TyVoid) && el_convert::plain_scalar(pli) {
+        if e.first_pass {
+          _ = el_ex_assign::expression(e, vars, rhs);
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        pl = el_vars::create_unique(vars, "plink", ir::TyRefVar { inner: pli });
+        el_vars::set_defined(vars, pl);
+        rx = el_ex_assign::expression(e, vars, rhs);
+        comb = el_ex_null::builtin_op(e, vars, op[..-1], ex(ir::NdVar { n: pl }, pli), rx);
+        return ex(ir::NdInsert { items: [el_ir::v_set(pl, px.code), el_ir::v_set(pl, comb.code)] }, ir::TyVoid);
+      }
+    }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2585,7 +2600,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   // A slice of a plain scalar vector appended to a vector local is that range appended
   // (`OpSliceVector`), after the slice's own preamble.
-  if vt is TyVector && bin == "+" && el_ex_vector::slice_target(e, rhs) == rhs && is_scalar(match vt { TyVector { inner: vi } => vi, _ => ir::TyVoid }) {
+  if (vt is TyVector || linked_vec) && bin == "+" && el_ex_vector::slice_target(e, rhs) == rhs && is_scalar(match el_types::peel_link(vt) { TyVector { inner: vi } => vi, _ => ir::TyVoid }) {
     outer_slice = vars.slice_node;
     vars.slice_node = rhs;
     sx = el_ex_assign::expression(e, vars, rhs);

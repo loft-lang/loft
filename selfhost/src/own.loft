@@ -352,6 +352,9 @@ fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
 
 // src/data.rs:4906 fn returns_borrowed_view.
 pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
+  if d.returned_ref {
+    return true;
+  }
   for x in depend_of(d.returned[0]!) {
     a = d.attributes[x];
     if a == null || !a.hidden {

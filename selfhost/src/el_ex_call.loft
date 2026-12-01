@@ -2601,6 +2601,16 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // declared dep, an attribute number, names what that argument's type borrows
   // (`resolve_deps`); a record's hidden attributes are left out.  A `τ?` is peeled and put back.
   if el_types::base(ret) is TyRefVar {
+    rv_in = match el_types::base(ret) { TyRefVar { inner: rvi } => rvi, _ => ir::TyVoid };
+    if el_convert::plain_scalar(rv_in) && !(ret is TyOptional) {
+      rds: vector<integer> = [];
+      for ri in el_types::deps(el_types::base(ret)) {
+        for rx in el_types::deps(types[ri] ?? ir::TyVoid) {
+          if !rds.contains(rx) { rds += [rx]; }
+        }
+      }
+      return ex(ir::NdCall { def_nr: d, args: list }, el_types::with_deps(el_types::base(ret), rds));
+    }
     el::refuse(e, "a call of a `&` scalar or text function");
     return null;
   }

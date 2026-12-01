@@ -2933,6 +2933,14 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
     if el::def(e, e.context).returned_ref {
       if result is TyRefVar {
+        rvi0 = match result { TyRefVar { inner: ri0 } => ri0, _ => ir::TyVoid };
+        if el_convert::plain_scalar(rvi0) {
+          rvc = match el_ir::unspan(v.code) {
+            NdCall { def_nr: rvd, args: rva } => if len(rva) == 2 && starts_with(el::def(e, rvd).name, "OpGet") && el::def(e, rvd).name != "OpGetVector" && el::def(e, rvd).name != "OpGetDbRef" && el::def(e, rvd).name != "OpGetText" { el_ir::cl(e, "OpGetField", [rva[0]!, rva[1]!]) } else { v.code },
+            _ => v.code
+          };
+          return ex(ir::NdReturn { inner: rvc }, ir::TyNever);
+        }
         el::refuse(e, "a `&` scalar, text or tuple return");
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }

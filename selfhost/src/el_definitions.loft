@@ -2931,28 +2931,6 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
         if a.constant {
           el_vars::set_value_const(vars, a#index, "parse_function");
         }
-        // `Parser::change_var_type` re-types each parameter where the second pass enters the
-        // body: a `vector<T>` one has `vector<T>` and `main_vector<T>` defined there (the
-        // lexer stands after the body's `{`) where nothing in the first pass made them.  A
-        // template's are its instances' to make.
-        // A tuple parameter holding a record or a collection is read through a local of its
-        // own (`__tp_<name>`, the heap member witnessed) — not carried: refused by name.
-        match a.typedef {
-          TyTuple { elems: pe } => {
-            for pm in pe {
-              pb = el_types::base(pm);
-              // (A vector member is carried: read through the parameter, or copied into the
-              // `__tp_<name>` a write promotes.)
-              // (A record member is carried too, `@FR-F-ParamTuple`: the shadow, seeded with a
-              // copy or, where the body only reads, the parameter itself.  A struct-enum member
-              // is not yet.)
-              if pb is TyEnum && el_types::struct_enum_def(pb) >= 0 {
-                el::refuse(e, "a tuple parameter with a heap member");
-              }
-            }
-          },
-          _ => {}
-        }
         match a.typedef {
           TyVector { inner } => {
             nm = el_types::elem_name(e, inner);
@@ -3041,7 +3019,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
         hv = el_vars::var(vars, ha.name);
         match ha.typedef {
           TyTuple { elems: hpe } => {
-            if hv >= 0 && len([for hm in hpe if (el_types::base(hm) is TyVector || el_types::base(hm) is TyReference) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}") < 0 {
+            if hv >= 0 && len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}") < 0 {
               el_vars::promote_tuple_param(vars, hv);
             }
           },
@@ -3057,7 +3035,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
         tpp = vars.promoted_params[tsh#index] ?? -1;
         match el_vars::tp(vars, tpp) {
           TyTuple { elems: tpe } => {
-            if len([for tm in tpe if (el_types::base(tm) is TyReference) || (el_types::base(tm) is TyVector) { tm }]) > 0 {
+            if len([for tm in tpe if tuple_elem_carries_heap(tm) { tm }]) > 0 {
               tpc = el_ex_tuple::tuple_whole_bind_copy(e, vars, tpp, tpe);
               if tpc != null {
                 vars.tp_seed_shadows += [tsh];
@@ -3602,12 +3580,42 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
   }
 }
 
+fn tuple_elem_carries_heap(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  if b is TyVector || b is TyReference || keyed(b) || el_convert::struct_enum(b) {
+    return true;
+  }
+  match b {
+    TyTuple { elems } => len([for m in elems if tuple_elem_carries_heap(m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: scalar_place_read_to_field(e, inner) },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 2 && (nm == "OpGetInt" || nm == "OpGetFloat" || nm == "OpGetSingle" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetEnum") {
+        el_ir::cl(e, "OpGetField", [args[0]!, args[1]!])
+      } else {
+        n
+      }
+    },
+    _ => n
+  }
+}
+
 fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir::TypeT) -> ir::Node {
-  if rt is TyRefVar || match el_types::base(rt) { TyReference { n: rn } => starts_with(el::def(e, rn).name, "__tuple<"), _ => false } {
+  scalar_ref = match rt { TyRefVar { inner: rti } => !(rti is TyOptional) && el_ex_base::is_scalar(rti), _ => false };
+  if (rt is TyRefVar && !scalar_ref) || match el_types::base(rt) { TyReference { n: rn } => starts_with(el::def(e, rn).name, "__tuple<"), _ => false } {
     el::refuse(e, "a `&` scalar, text or tuple return");
     return code;
   }
   bl = match code { NdBlock { block } => block[0], _ => return code };
+  if scalar_ref && !e.first_pass && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+    bl.operators[-1] = scalar_place_read_to_field(e, bl.operators[-1]!);
+  }
   marks = [-1, 0, 0];
   collect_return_roots(e, vars, code, bl.operators, marks);
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {

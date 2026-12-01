@@ -1033,7 +1033,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   // work ref first, named on both passes.
   if len(items) == 0 && len(vts) == len(elems) {
     tv = match el_ir::unspan(val) { NdVar { n: lv } => lv, _ => -1 };
-    if tv < 0 && el_ir::unspan(val) is NdCall {
+    if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdBlock) {
       tv = el_vars::work_ref(vars, el_types::with_deps(vt, []));
       ops += [el_ir::v_set(tv, val)];
     }

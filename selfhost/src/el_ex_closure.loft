@@ -299,7 +299,7 @@ fn names_captured_in(e: el::El, vars: el_vars::Vars, n: integer, own: vector<tex
   r: vector<text> = [];
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member == "" && !own.contains(name) && (el_vars::var(vars, name) >= 0 || scope.contains(name)) {
+      if member == "" && !own.contains(name) && ((el_vars::var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::var(vars, name))) || scope.contains(name)) {
         r += [name];
       }
     },
@@ -1322,7 +1322,7 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
   r: vector<text> = [];
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member == "" && !own.contains(name) && (el_vars::var(vars, name) >= 0 || outer_capture(e, name) != null) {
+      if member == "" && !own.contains(name) && ((el_vars::var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::var(vars, name))) || outer_capture(e, name) != null) {
         r += [name];
       }
     },
