@@ -47,6 +47,30 @@ def git(*args):
     return run("git", *args).stdout.strip()
 
 
+def move_branch(name):
+    """Move the local branch `name` to HEAD — a fast-forward, checked above.  `git fetch .`
+    refuses a branch checked out in another worktree (the main checkout usually holds the PR's
+    branch), so there the move is that worktree's own `merge --ff-only`, and only on a clean
+    tree: a worktree with work in progress is left alone and named."""
+    ref = f"refs/heads/{name}"
+    out = git("worktree", "list", "--porcelain").split("\n\n")
+    holder = next((b.split("\n")[0][len("worktree "):] for b in out
+                   if f"branch {ref}" in b.split("\n")), None)
+    if holder is None or Path(holder).resolve() == ROOT.resolve():
+        run("git", "fetch", "-q", ".", f"HEAD:{ref}", check=True)
+        return
+    head = git("rev-parse", "HEAD")
+    dirty = subprocess.run(["git", "-C", holder, "status", "--porcelain", "--untracked-files=no"],
+                           capture_output=True, text=True).stdout.strip()
+    if dirty:
+        sys.exit(f"{name} is checked out at {holder} with uncommitted changes: commit them there, "
+                 "then run this again")
+    r = subprocess.run(["git", "-C", holder, "merge", "-q", "--ff-only", head],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"cannot fast-forward {name} at {holder}: {r.stderr.strip()}")
+
+
 def ancestor(a, b):
     return run("git", "merge-base", "--is-ancestor", a, b).returncode == 0
 
@@ -255,9 +279,9 @@ def main():
     # spelling as writing over another branch and refuses it.
     if branch != "HEAD" and branch != pr["headRefName"]:
         run("git", "push", "-q", "origin", branch, check=True)
-        run("git", "fetch", "-q", ".", f"HEAD:refs/heads/{pr['headRefName']}", check=True)
+        move_branch(pr["headRefName"])
     elif branch == "HEAD":
-        run("git", "fetch", "-q", ".", f"HEAD:refs/heads/{pr['headRefName']}", check=True)
+        move_branch(pr["headRefName"])
     run("git", "push", "-q", "origin", pr["headRefName"], check=True)
     print(f"pushed {pr_head[:9]}..{head[:9]} to {pr['headRefName']}"
           + (f" (and {branch})" if branch not in ("HEAD", pr["headRefName"]) else ""))
