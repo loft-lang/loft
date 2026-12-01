@@ -1,0 +1,5 @@
+fn take2(it: iterator<integer>) -> integer { a = next(it) ?? 0; b = next(it) ?? 0; a + b }
+fn main() {
+  v = [10, 11, 12, 13, 14, 15, 16];
+  println("call {take2(v[2..6] as iterator<integer>)}");
+}

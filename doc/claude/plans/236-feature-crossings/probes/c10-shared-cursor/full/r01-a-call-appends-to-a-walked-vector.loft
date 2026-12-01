@@ -1,0 +1,2 @@
+fn grow(v: &vector<integer>) { v += [9]; }
+fn main() { v = [1, 2]; r = ""; for x in v { r += " {x}"; if x < 3 { grow(v); } } println("p1 vector, call appends:{r}"); }

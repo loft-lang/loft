@@ -1,0 +1,23 @@
+struct P { k: integer, v: text }
+struct HS { s: sorted<P[k]> }
+struct HI { i: index<P[k]> }
+fn rep_s(s: &sorted<P[k]>) { s += [P{k:4,v:"c"}]; }
+fn rep_i(i: &index<P[k]>) { i += [P{k:4,v:"c"}]; }
+fn del_s(s: &sorted<P[k]>) { s[4] = null; }
+fn del_i(i: &index<P[k]>) { i[4] = null; }
+fn ms() -> sorted<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn mi() -> index<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn main() {
+  s = ms(); r = ""; for p in s { if p.k == 4 { s += [P{k:4,v:"c"}]; } r += "{p.v}"; } println("s-rep-inline {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { rep_s(s); } r += "{p.v}"; } println("s-rep-call   {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { s[4] = null; } r += "{p.v}"; } println("s-del-inline {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { del_s(s); } r += "{p.v}"; } println("s-del-call   {r}");
+  i = mi(); r = ""; for p in i { if p.k == 4 { i += [P{k:4,v:"c"}]; } r += "{p.v}"; } println("i-rep-inline {r}");
+  i = mi(); r = ""; for p in i { if p.k == 4 { rep_i(i); } r += "{p.v}"; } println("i-rep-call   {r}");
+  i = mi(); r = ""; for p in i { if p.k == 4 { i[4] = null; } r += "{p.v}"; } println("i-del-inline {r}");
+  i = mi(); r = ""; for p in i { if p.k == 4 { del_i(i); } r += "{p.v}"; } println("i-del-call   {r}");
+  hs = HS { s: ms() }; r = ""; for p in hs.s { if p.k == 4 { hs.s += [P{k:4,v:"c"}]; } r += "{p.v}"; } println("fs-rep       {r}");
+  hi = HI { i: mi() }; r = ""; for p in hi.i { if p.k == 4 { hi.i += [P{k:4,v:"c"}]; } r += "{p.v}"; } println("fi-rep       {r}");
+  // non-loop control
+  i = mi(); q = i[4]!; i[4] = null; println("view-del     {q.v}");
+}

@@ -6,7 +6,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # @PLN236 C10 — the shared cursor
 
 The paradigm, where loft stands on it (measured on both backends at `bb97bbe82d`), the
-limitations to lift, and the recommendation.  Probes: [probes/c10-shared-cursor/](probes/c10-shared-cursor/),
+limitations to lift, and the recommendation.  The design that finishes it — every source a cursor, and what
+a write on a running walk does — is [c10-full-iterator.md](c10-full-iterator.md).  Probes: [probes/c10-shared-cursor/](probes/c10-shared-cursor/),
 each with the answer written first and, where it differs, the measured one.
 
 ## The paradigm

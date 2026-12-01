@@ -1,0 +1,10 @@
+struct P { k: integer, v: text }
+struct Db { list: vector<P>, by_k: index<P[k]> }
+fn main() {
+  db = Db { list: [P{k:2,v:"a"}, P{k:4,v:"b"}] };
+  r = ""; n = 0;
+  for p in db.list { r += " {p.k}"; n += 1; if n < 5 { db.by_k += [P{k:10 + n,v:"x"}]; } }
+  println("p4 vector member walked, index member grows:{r} len={len(db.list)}");
+  db2 = Db { list: [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] };
+  r = ""; for p in db2.by_k { r += " {p.k}"; if p.k == 2 { db2.list += [P{k:3,v:"c"}]; } } println("p4b index walked, vector member grows:{r}");
+}
