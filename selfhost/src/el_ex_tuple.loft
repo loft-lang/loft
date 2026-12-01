@@ -97,7 +97,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     xb = el_types::base(x.tp);
     copyable_local = (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector));
-    local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, _ => false };
+    local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
     if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member || local_tup_get) && !param_member {
       c = tuple_member_copy(e, vars, x);
       if c == null {
@@ -150,20 +150,24 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A nullable plain scalar is held as it is: its null is the scalar's own sentinel.
     nullable_scalar = match x.tp { TyOptional { inner } => is_scalar(inner), _ => false };
-    // A vector LITERAL member is its value block (`Vector`), the tuple holding the vector.
-    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && e.p.nodes[n] is SVecLit && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector", _ => false });
+    // A vector LITERAL or comprehension member is its value block, the tuple holding the vector.
+    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && (e.p.nodes[n] is SVecLit || e.p.nodes[n] is SComprehension) && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector" || vb[0].name == "Vector comprehension" || vb[0].name == "Const fill comprehension", _ => false });
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
     plain_inner = match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple), _ => false };
-    // A record a call answers fresh is held as that call (`(mk(11), 2)`), the tuple its owner.
-    // (Not carried: a tuple holding a call's record is moved and released by rules of its own
-    // — `tuple_member_move` — so the member stays refused by name.)
+    // A record or vector a call answers fresh is held as that call (`(mk(11), 2)`, `(od_inc(k.0), 2)`).
     ux_tp = el_types::unrewritten(x.tp);
+    is_user_call = if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_"), _ => false } };
     call_rec = (ux_tp is TyReference || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || keyed_kind(el_types::unrewritten(inner)), _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
     if call_rec {
       items += [x.code];
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
+      continue;
+    }
+    if !(ux_tp is TyOptional) && ux_tp is TyVector && is_user_call {
+      items += [x.code];
+      tps += [ux_tp];
       continue;
     }
     // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
@@ -553,7 +557,7 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
   }
   snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: tps });
   el_vars::set_defined(vars, snap);
-  renamed = el_ex_base::rename_var(code, v, snap);
+  renamed = el_ex_base::rename_reads(code, v, snap);
   ir::NdInsert { items: [el_ir::v_set(snap, ir::NdTuple { items: members }), el_ir::v_set(v, renamed)] }
 }
 

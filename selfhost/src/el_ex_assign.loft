@@ -1772,44 +1772,46 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           return ex(ir::NdNull, ir::TyVoid);
         }
         el_vars::in_use(vars, tvar, true);
+        // `@FR-O-Detach` (`snapshot_tuple_self_read`): a member write whose value reads the
+        // tuple it writes, a tuple with a heap member, reads a snapshot taken first.
+        pre_ops: vector<ir::Node> = [];
+        if op == "=" && len([for sm in members if !is_scalar(el_types::base(sm)) { sm }]) > 0 && el_ir::reads_var(tx.code, tvar) {
+          sitems: vector<ir::Node> = [];
+          stypes: vector<ir::TypeT> = [];
+          for sm2 in members {
+            sc = el_ex_tuple::member_owned_copy(e, vars, tvar, ir::NdTupleGet { var: tvar, idx: sm2#index }, sm2);
+            if sc == null {
+              return ex(ir::NdNull, ir::TyVoid);
+            }
+            sitems += [sc!.code];
+            stypes += [if (sm2 is TyOptional) && !(sc!.tp is TyOptional) { ir::TyOptional { inner: sc!.tp } } else { sc!.tp }];
+          }
+          snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: stypes });
+          el_vars::set_defined(vars, snap);
+          pre_ops += [el_ir::v_set(snap, ir::NdTuple { items: sitems })];
+          tx = ex(rename_reads(tx.code, tvar, snap), tx.tp);
+        }
         if op == "=" && !(mt is TyOptional) && struct_ref(e, mt) >= 0 && struct_ref(e, el_types::base(tx.tp)) == struct_ref(e, mt) && !(tx.tp is TyOptional) {
-          return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code }, ir::TyVoid);
+          put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
+          return ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid);
         }
         if op == "=" && !(mt is TyOptional) && mt is TyVector && !(tx.tp is TyOptional) && el_types::base(tx.tp) is TyVector {
           if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension {
-            return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code }, ir::TyVoid);
+            put_v = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
+            return ex(if len(pre_ops) == 0 { put_v } else { ir::NdInsert { items: pre_ops + [put_v] } }, ir::TyVoid);
           }
           vc = el_ex_tuple::tuple_member_copy(e, vars, tx);
           if vc == null {
             return ex(ir::NdNull, ir::TyVoid);
           }
-          return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code }, ir::TyVoid);
+          put_vc = ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code };
+          return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
         if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
           sv = stored(e, vars, tx, mt);
           if sv != null {
-            // `@FR-O-Detach` (`snapshot_tuple_self_read`): a member write whose value reads the
-            // tuple it writes, a tuple with a heap member, reads a snapshot taken first.
-            snap_needed = len([for sm in members if !is_scalar(el_types::base(sm)) { sm }]) > 0 && el_ir::reads_var(sv!, tvar);
-            pre_ops: vector<ir::Node> = [];
             rhs_val = sv!;
-            if snap_needed {
-              sitems: vector<ir::Node> = [];
-              stypes: vector<ir::TypeT> = [];
-              for sm2 in members {
-                sc = el_ex_tuple::member_owned_copy(e, vars, tvar, ir::NdTupleGet { var: tvar, idx: sm2#index }, sm2);
-                if sc == null {
-                  return ex(ir::NdNull, ir::TyVoid);
-                }
-                sitems += [sc!.code];
-                stypes += [sc!.tp];
-              }
-              snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: stypes });
-              el_vars::set_defined(vars, snap);
-              pre_ops += [el_ir::v_set(snap, ir::NdTuple { items: sitems })];
-              rhs_val = rename_reads(rhs_val, tvar, snap);
-            }
             // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
             put_val = if mt is TyText {
               el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)

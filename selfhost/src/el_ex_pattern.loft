@@ -3491,13 +3491,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
         linked_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && !(in_t is TyVector) && tsyn < 0 && len([for hx in xs if !el_ex_null::hoistable(e, hx.code) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_null::hoistable(e, hx.code) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");
           return refused_build();
         }
-        src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: in_t, dep: [] });
+        src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
         el_vars::set_defined(vars, src);
         snap = literal_store(e, vars, src, rows!);
         snap += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: src }, ir::NdVar { n: v }, ir::NdInt { n: srow }])];
@@ -3734,7 +3734,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           if !e.first_pass && holds_vector_literal(e, it) {
             fl = stage_pushes(e, vars, fl!, elm, v);
           }
-          src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: in_t, dep: [] });
+          src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
           if !e.first_pass {
             snap = literal_store(e, vars, src, r);
             snap += [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: src }, w, ir::NdInt { n: row }])];

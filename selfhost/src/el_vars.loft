@@ -1260,9 +1260,10 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
   }
   // `Function::unique`: an element temp or a literal accumulator met again at another shape is a
   // different site of the pass before, whose type is no fact — this pass's wins (loft#2340).
-  if name == "elm" || name == "vec" {
+  if name == "elm" || name == "vec" || name == "_vplace" {
     old = v.names["_{name}_{n}"];
-    if old != null && (name == "vec" || !is_unknown(t)) && shape(tp(v, old!.nr)) != shape(t) {
+    diff = if old == null { false } else if name == "vec" || name == "_vplace" { tp(v, old!.nr) != t } else { shape(tp(v, old!.nr)) != shape(t) };
+    if old != null && (name == "vec" || name == "_vplace" || !is_unknown(t)) && diff {
       v.vars[old!.nr].type_def = [t];
     }
     // `unique_elm_var` gives the element its owner on every pass (`depend`): at one shape the
