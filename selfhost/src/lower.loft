@@ -141,7 +141,8 @@ enum Code {
   // kind + 8 * element), `KeyedFind` (`a` the type, `b` kind + 8 * parts), `KeyedRemove` (`a` the
   // raw type, `b` kind + 8 * element); a walk's key list one `WalkKey` at a time, `KeyedIterate` (`a` the walk's
   // `on`, `b` its argument * 65536 + lower parts * 256 + upper parts) and `KeyedStep` (`a` the
-  // state's slot, `b` the argument * 256 + `on`).
+  // state's slot, `b` the argument * 256 + `on`); `KeyedStepKey` (`@FR-I-Resume`, `a` the state's slot,
+  // `b` ((argument * 256 + kept parts) * 256 + end parts) * 256 + `on`).
   KeyedNew,
   KeyedFinish,
   KeyedFind,
@@ -149,6 +150,7 @@ enum Code {
   WalkKey,
   KeyedIterate,
   KeyedStep,
+  KeyedStepKey,
   // `OpLengthIndex` (`a` 0), `OpSizeIndex` (1), `OpLengthSpatial` / `OpLengthTrie` (2),
   // `OpSizeSpatial` (3).
   IndexLen,
@@ -909,6 +911,7 @@ fn effect(code: Code, b: integer) -> integer {
     WalkKey => -3,
     KeyedIterate => 0,
     KeyedStep => 0,
+    KeyedStepKey => 0,
     IndexLen => 0,
     WalkRemove => -1,
     RadixSnap => if b == 1 { -8 } else if b == 2 { -2 } else { 0 },
@@ -2150,6 +2153,53 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
         emit(l, KeyedStep, KRef, state, literal(l, args[3]!) * 256 + on);
       }
     }
+  } else if name == "OpStepKey" {
+    // `@FR-I-Resume` — a step of a walk over an index (1), a sorted (2) or an ordered (3) that
+    // resumes by key: the walk's key list, then the kept key's parts and the end bound's onto the
+    // key stack, as `OpIterate`'s bounds go.
+    on = literal(l, args[2]!);
+    kind = on & 63;
+    if kind < 1 || kind > 3 {
+      refuse(l, "a resumed walk of kind {kind}");
+      return true;
+    }
+    state = 0;
+    match unspan(args[0]!) {
+      NdVar { n: var } => {
+        if var_kind(l, var) == KInt {
+          state = slot_of(l, var);
+        } else {
+          refuse(l, "a walk state that is not an integer variable");
+        }
+      }
+      _ => refuse(l, "a walk state that is not a variable"),
+    }
+    keys: vector<ir::Key> = [];
+    match args[4]! {
+      NdKeys { keys: ks } => {
+        keys = ks;
+      }
+      _ => {
+        refuse(l, "a walk without its keys");
+        return true;
+      }
+    }
+    nat = literal(l, args[5]!);
+    nend = literal(l, args[6 + nat]!);
+    if nat > len(keys) || nend > len(keys) {
+      refuse(l, "a resumed walk with more key values than keys");
+      return true;
+    }
+    value(l, b, args[1]!, KRef);
+    for k in keys {
+      emit(l, PushInt, KInt, k.type_nr, 0);
+      emit(l, PushInt, KInt, k.position, 0);
+      emit(l, PushInt, KInt, k.start, 0);
+      emit(l, WalkKey, KInt, 0, 0);
+    }
+    key_parts_n(l, b, keys, args, 6, nat);
+    key_parts_n(l, b, keys, args, 7 + nat, nend);
+    emit(l, KeyedStepKey, KRef, state, ((literal(l, args[3]!) * 256 + nat) * 256 + nend) * 256 + on);
   } else if name == "OpRemove" {
     // `e#remove` in a walk (`OpRemove(state, data, on, tp)`): the walk's state variable, the
     // collection, then the removal by the walk's kind.
