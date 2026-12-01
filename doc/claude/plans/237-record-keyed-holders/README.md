@@ -234,6 +234,16 @@ shared field).
 Left for G1: 4 functions given up on clean cells (`SHAPE <fn>: gave up at line <n>` names
 each), then the graphs as the checker.
 
+Agreed with @PLN236 C10, not built (loft#2721, a walk reading a collection's records after a
+callee replaced them in place — the store survives, so a per-store checker is blind): a
+container node gets a generation; a view into it (a projection, a walk's hold) carries the
+generation it was taken at; an in-place replace, clear or remove of the container — in the
+frame, or in a callee whose summary says it rewrites a `&` argument — bumps it; reading a view
+of an older generation is a use after end.  The walk's hold comes from the lowering's bracket
+`OpWalkBegin(collection, rev, site) -> handle` … `OpWalkEnd(handle)` on every walk over a
+collection and every exit path, once C10 lands it.  Findings name it in loft terms: "the walk
+at line 6 still reads `h`'s records (taken at its start); `hreset` at line 6 replaced them".
+
 ## Phase ordering
 
 1. G1 (decided): the lowerings above, one at a time, each measured; Q2 is not built — the
