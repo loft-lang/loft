@@ -2141,6 +2141,23 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     out = fixed_arms;
     result = if nullable || result is TyOptional { ir::TyOptional { inner: rt } } else { rt };
   }
+  if len(vars.cursor) == 0 && starts_with(el::def(e, e.context).name, "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
+    lam_nullable = false;
+    lam_arms: vector<SMArm> = [];
+    for a in out {
+      lc = if a.code is NdNull {
+        lam_nullable = true;
+        if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpNullRefSentinel", []) }
+      } else {
+        a.code
+      };
+      lam_arms += [SMArm { guard: a.guard, code: lc }];
+    }
+    out = lam_arms;
+    if lam_nullable && !(result is TyOptional) {
+      result = ir::TyOptional { inner: result };
+    }
+  }
   // A cursor match answering a plain scalar beside a `null` arm is nullable, the `null` arm
   // the scalar's own null.
   if len(vars.cursor) > 0 && !(result is TyOptional) && el_convert::plain_scalar(result) && len([for a in out if a.code is NdNull { 1 }]) > 0 {

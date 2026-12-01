@@ -3614,6 +3614,18 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
         w = n;
       }
     },
+    NdBlock { block } => {
+      if block[0].name == "ncr" && len(block[0].operators) > 0 {
+        match el_ir::unspan(el_ir::last(block[0].operators)) {
+          NdVar { n } => {
+            if !starts_with(el_vars::name_of(vars, n), "_") && !made_in_loop(e, vars, n) {
+              w = n;
+            }
+          },
+          _ => {}
+        }
+      }
+    },
     NdCall { def_nr, args } => {
       if !returns_argument_view(el::def(e, def_nr)) {
         w = hidden_ref_arg(vars, args);

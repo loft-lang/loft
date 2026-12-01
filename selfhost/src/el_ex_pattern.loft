@@ -967,7 +967,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               el::refuse(e, "a field the struct does not declare");
               return null;
             }
-            ft = el::def(e, pd).attributes[a]!.typedef[0];
+            ft = el_types::without_deps(el_types::stored_ref_read(e, el::def(e, pd).attributes[a]!.typedef[0]));
             read = field_get(e, pd, a, x.code);
             if read == null {
               return null;
@@ -983,6 +983,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              rec_view = (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -997,6 +998,9 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               } else if el_types::base(ft) is TyVector && !(ft is TyOptional) {
                 vsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(el_types::without_deps(ft), if vsrc >= 0 { [vsrc] } else { [] });
+              } else if rec_view {
+                rsrc = el_ex_match::match_borrow_source(e, vars, x.code);
+                ft = el_types::with_deps(ft, if rsrc >= 0 { [rsrc] } else { [] });
               } else if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) {
                 el::refuse(e, "a struct pattern binding of this type: {type_kind(ft)}");
                 return null;
@@ -1010,8 +1014,8 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 el_vars::set_var_type(vars, bv, ft);
               }
               el_vars::set_defined(vars, bv);
-              // (A vector or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
-              if el_types::base(ft) is TyVector || nwrap >= 0 || nfirst {
+              // (A vector, record, struct-enum or nullable-record field's binding is a view: it frees nothing, `mark_field_capture_view`.)
+              if el_types::base(ft) is TyVector || nwrap >= 0 || nfirst || rec_view {
                 el_vars::set_skip_free(vars, bv, "mark_field_capture_view");
               }
               r.binds += [el_ir::v_set(bv, read!)];
@@ -1055,6 +1059,15 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 r.conds += [mc.cond!];
               }
               r.names += mc.aliases;
+            } else if len(shared) == 0 && !(ft is TyOptional) && ft is TyReference && struct_ref(e, ft) >= 0 && e.p.nodes[pat!] is PName {
+              rsrc2 = el_ex_match::match_borrow_source(e, vars, x.code);
+              sub = struct_alternative(e, vars, ex(read!, el_types::with_deps(ft, if rsrc2 >= 0 { [rsrc2] } else { [] })), struct_ref(e, ft), pat!, []);
+              if sub == null {
+                return null;
+              }
+              r.binds += sub!.binds;
+              r.conds += sub!.conds;
+              r.names += sub!.names;
             } else if !(e.p.nodes[pat!] is PWild) {
               tmp = el_vars::create_unique(vars, "fp_subj", ft);
               el_vars::set_defined(vars, tmp);
@@ -1186,7 +1199,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   el::refuse(e, "a field the variant does not declare");
                   return null;
                 }
-                pft = el::def(e, vd).attributes[pfa]!.typedef[0];
+                pft = el_types::without_deps(el_types::stored_ref_read(e, el::def(e, vd).attributes[pfa]!.typedef[0]));
                 pread = field_get(e, vd, pfa, subj);
                 if pread == null {
                   return null;
@@ -1249,6 +1262,20 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   } else {
                     fcx = sarm!.fcond;
                   }
+                } else if !split && pft is TyReference && struct_ref(e, pft) >= 0 && !(pft is TyOptional) && e.p.nodes[pat!] is PName {
+                  prsrc = el_ex_match::match_borrow_source(e, vars, pread!);
+                  psub = struct_alternative(e, vars, ex(pread!, el_types::with_deps(pft, if prsrc >= 0 { [prsrc] } else { [] })), struct_ref(e, pft), pat!, []);
+                  if psub == null {
+                    return null;
+                  }
+                  ab += psub!.binds;
+                  r.aliases += psub!.names;
+                  for psn in psub!.names {
+                    anames += [psn.name];
+                  }
+                  for psc in psub!.conds {
+                    fcx = if fcx == null { psc } else { el_ir::v_if(fcx!, psc, ir::NdBoolean { b: false }) };
+                  }
                 } else if !(e.p.nodes[pat!] is PWild) {
                   if !el_convert::plain_scalar(el_types::base(pft)) && !(el_types::base(pft) is TyText) {
                     el::refuse(e, "a field pattern with a sub-pattern of this type: {type_kind(pft)}");
@@ -1274,7 +1301,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 el::refuse(e, "a field the variant does not declare");
                 return null;
               }
-              ft = el::def(e, vd).attributes[fa]!.typedef[0];
+              ft = el_types::stored_ref_read(e, el::def(e, vd).attributes[fa]!.typedef[0]);
               // A vector or record field binds as a view of the subject (`vector<T>["s"]`), a text
               // field as the text it reads.
               // An out-of-line field (a struct enum's child) binds as that view too.

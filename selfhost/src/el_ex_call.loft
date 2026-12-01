@@ -504,6 +504,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     return false;
   }
   code = substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
+  code = resolve_pending_sizeof(e, code, h, bound);
   // `rewrite_generic_type_defaults`: a null check and a default of the variable take the bound
   // type's (`coalesce_not_null`, `monomorph_default`).
   if tv_lowered(e, bound) {
@@ -543,6 +544,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   // `rewrite_generic_vector_writes`: each parametric element write takes the bound type's shape.
   if rows_known && writes_carried(e, bound) {
+    hp = el::def(e, h).parent;
+    if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
+      ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
+      if ar >= 0 {
+        el_schema::vector_type(e, ar);
+      }
+    }
     wv = el_vars::load(f);
     code = rewrite_vector_writes(e, wv, code, stale_row, bound);
     f = el_vars::stored(wv);
@@ -732,6 +740,41 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   true
+}
+
+fn resolve_pending_sizeof(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdCall { def_nr, args } => {
+      a2 = [for a in args { resolve_pending_sizeof(e, a, h, bound) }];
+      if el::def(e, def_nr).name == "OpSizeofRef" && len(a2) == 2 && el_ir::unspan(a2[0]!) == ir::NdInt { n: -2147483647 } && el_ir::unspan(a2[1]!) == ir::NdInt { n: h } {
+        return ir::NdInt { n: el_ex_name::packed_size(e, bound, -1) };
+      }
+      ir::NdCall { def_nr: def_nr, args: a2 }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { resolve_pending_sizeof(e, a, h, bound) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { resolve_pending_sizeof(e, o, h, bound) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { resolve_pending_sizeof(e, o, h, bound) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { resolve_pending_sizeof(e, o, h, bound) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { resolve_pending_sizeof(e, o, h, bound) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { resolve_pending_sizeof(e, o, h, bound) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: resolve_pending_sizeof(e, cond, h, bound), t: resolve_pending_sizeof(e, t, h, bound), f: resolve_pending_sizeof(e, f, h, bound) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdReturn { inner } => ir::NdReturn { inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdDrop { inner } => ir::NdDrop { inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdYield { inner } => ir::NdYield { inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: resolve_pending_sizeof(e, inner, h, bound) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: resolve_pending_sizeof(e, create, h, bound), next: resolve_pending_sizeof(e, next, h, bound), init: resolve_pending_sizeof(e, init, h, bound) },
+    _ => n
+  }
 }
 
 fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>) -> ir::Node {
@@ -3987,7 +4030,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = outer;
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`
   // arm: the bind copies); any other read of it borrows the local.
-  if l == vars.read_into && x.code is NdVar && struct_ref(e, el_types::base(x.tp)) >= 0 {
+  if l == vars.read_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
   // An `S?` slot's subject is the `S?` it holds (`read_through_tag`).
@@ -4235,15 +4278,22 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if x.code is NdVar {
+    ecds = el_types::deps(lhs);
+    for edd in el_types::deps(edtp) {
+      if !ecds.contains(edd) {
+        ecds += [edd];
+      }
+    }
+    ect = el_types::with_deps(el_types::without_deps(lhs), ecds);
     if e.first_pass {
-      return ex(ir::NdNull, el_types::without_deps(lhs));
+      return ex(ir::NdNull, ect);
     }
     t = el_ex_null::enum_null_test(e, vars, x.code, lhs);
     if t == null {
       el::refuse(e, "a `??` on a struct enum this port has no null test for");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    return ex(el_ir::v_if(el_ir::cl(e, "OpNot", [t!]), x.code, d.code), el_types::without_deps(lhs));
+    return ex(el_ir::v_if(el_ir::cl(e, "OpNot", [t!]), x.code, d.code), ect);
   }
   // A FIELD or an ELEMENT (`b.s ?? …`, `v[i]?`): the slot is read once into a `__ncc_N` that
   // views its root — the null sentinel where the slot's first word is zero, the record there

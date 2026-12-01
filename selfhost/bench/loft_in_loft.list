@@ -83,6 +83,7 @@ loft-suite/rules/calls/F-Ret/1346-a-nullable-record-from-a-call-copies-when-reas
 loft-suite/rules/calls/F-Ret/1368-a-return-that-may-borrow-two-sources-is-fresh.loft
 loft-suite/rules/calls/F-Ret/1506b-a-join-and-a-returned-projection-release-once.loft
 loft-suite/rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft
+loft-suite/rules/calls/F-Ret/1949-a-generic-returning-a-borrowing-call-copies.loft
 loft-suite/rules/calls/F-Ret/2188-a-branch-arm-that-may-hand-back-an-argument-is-the-binders-copy.loft
 loft-suite/rules/calls/F-Ret/2443-a-record-copied-out-of-a-kept-buffer-releases-it.loft
 loft-suite/rules/calls/F-Ret/2525-a-tail-after-an-early-return-of-a-local-delivers-its-own-value.loft
@@ -256,6 +257,7 @@ loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-referenc
 loft-suite/rules/heap/H-Removed/a-reference-to-a-displaced-hash-entry-reads-null.loft
 loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft
 loft-suite/rules/heap/H-Stride/a-narrow-vector-element-keeps-its-width-in-every-operation.loft
+loft-suite/rules/heap/H-TextReplace/1873-an-assigned-text-field-releases-the-text-it-replaces.loft
 loft-suite/rules/heap/H-View/1985-a-parsed-vector-is-owned-by-what-binds-it.loft
 loft-suite/rules/heap/H-Write-Else/178-store-else.loft
 loft-suite/rules/interfaces/G-Key/1622-a-drop-cascade-key-names-the-variants-enum.loft
@@ -303,6 +305,7 @@ loft-suite/rules/layout/L-Total/a-fn-ref-field-a-capturing-lambda-reaches-carrie
 loft-suite/rules/layout/L-Total/a-fn-ref-field-no-capturing-lambda-reaches-is-a-function-id.loft
 loft-suite/rules/layout/L-Total/a-record-nothing-links-is-stored-inline.loft
 loft-suite/rules/layout/L-Total/a-record-the-program-links-is-stored-by-id.loft
+loft-suite/rules/layout/L-Total/every-type-has-one-layout-whichever-spelling-asks.loft
 loft-suite/rules/matching/M-Exhaust/2390-a-match-whose-every-arm-returns-answers-on-every-backend.loft
 loft-suite/rules/matching/M-Match/a-long-integer-match-runs-each-arm-as-its-if-chain.loft
 loft-suite/rules/matching/M-Match/a-match-evaluates-its-subject-once.loft
@@ -328,6 +331,7 @@ loft-suite/rules/matching/P-Multi/a-struct-or-pattern-arm-links-its-bindings.lof
 loft-suite/rules/matching/P-Multi/a-tuple-or-pattern-arm-links-its-bindings.loft
 loft-suite/rules/matching/P-Point/2587-a-boolean-literal-sub-pattern-matches-the-value-it-names.loft
 loft-suite/rules/matching/P-Point/a-field-pattern-name-binds-under-that-name.loft
+loft-suite/rules/matching/P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at.loft
 loft-suite/rules/matching/P-Rep-Scalar/a-typed-rest-leaves-its-tail-where-a-greedy-run-takes-it.loft
 loft-suite/rules/matching/P-Rep/35n-field-projection.loft
 loft-suite/rules/matching/P-Rep/35o-tail-elements.loft
@@ -386,6 +390,7 @@ loft-suite/rules/ownership/O-Complete/2386-a-branch-argument-releases-the-record
 loft-suite/rules/ownership/O-Complete/2408-a-store-rebound-away-on-some-paths-lives-to-its-scope-exit.loft
 loft-suite/rules/ownership/O-Complete/2467-an-enum-join-of-a-call-and-a-view-owns-the-call.loft
 loft-suite/rules/ownership/O-Complete/2488-a-branch-that-can-leave-copies-each-arm-into-the-return-buffer.loft
+loft-suite/rules/ownership/O-Complete/2671-a-joined-local-answered-on-one-arm-of-a-join-return-releases-its-stores.loft
 loft-suite/rules/ownership/O-Complete/a-coalesce-fallback-read-inline-is-released.loft
 loft-suite/rules/ownership/O-Deps/1335-a-fn-ref-return-of-any-shape-maps-its-deps-into-the-caller.loft
 loft-suite/rules/ownership/O-Deps/1414-a-nullable-element-binding-borrows-its-subject.loft
@@ -730,6 +735,7 @@ loft-suite/rules/types/N-Reserve/152-a-store-that-does-not-fit-is-testable-where
 loft-suite/rules/types/N-Reserve/25-nullable-narrow-cast-return.loft
 loft-suite/rules/types/N-Reserve/25-nullable-narrow-return.loft
 loft-suite/rules/types/N-Reserve/a-spare-code-is-the-null-of-a-nullable-and-nothing-of-a-dense-type.loft
+loft-suite/rules/types/N-Road/1934-a-nullable-record-return-takes-its-dense-twins-buffer.loft
 loft-suite/rules/types/N-Road/1989-a-literal-bound-to-a-nullable-local-is-built-in-the-local.loft
 loft-suite/rules/types/N-Road/1993-a-nullable-record-parameter-crosses-as-its-fields.loft
 loft-suite/rules/types/N-Road/every-shape-takes-the-same-road-in-both-spellings.loft
@@ -753,6 +759,7 @@ loft-suite/rules/types/T-Chk/2337-an-empty-literal-arm-builds-its-fields-collect
 loft-suite/rules/types/T-Sub/1932-a-declared-integer-local-takes-an-enum-tag.loft
 loft-suite/rules/types/T-Syn/a-struct-literal-inside-sizeof-or-type-name-synthesises-its-type.loft
 loft-suite/rules/types/T-Syn/an-expression-synthesises-its-own-type.loft
+loft-suite/rules/types/T-Syn/type-name-of-a-generic-instance-names-its-arguments-as-written.loft
 loft-suite/rules/types/W-Lit/a-literal-right-operand-checks-at-its-left-operands-width.loft
 loft-suite/rules/types/W-Op/a-u32-operand-makes-the-operation-64-bit.loft
 tests/scripts/01-integers.loft

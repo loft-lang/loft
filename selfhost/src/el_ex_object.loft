@@ -604,17 +604,25 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
     }
   }
   ei = match el_types::base(xp) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
-  if ei >= 0 && el::def(e, ei).instance_of == template && (!el_types::is_open_instance(e, ei) || (e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC)) {
+  if ei >= 0 && el::def(e, ei).instance_of == template && el_types::is_open_instance(e, ei) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC) {
     return -1;
   }
-  // The values' types, read as Rust's discovery reads them.
+  // The values' types, read in a scratch copy of `vars` as Rust's discovery reads them.
+  probe_vars = el_vars::Vars { ..vars };
+  probe_vars.expect_node = -1;
+  probe_vars.expect = ir::TyUnknown { n: 0 };
+  ref_len = len(e.refused);
+  ref_at_len = len(e.refused_at);
+  ref_in_len = len(e.refused_in);
+  lroots = e.lambda_roots;
+  lnext = e.lambda_next;
   got: vector<Binding> = [];
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
         a = attr_nr(el::def(e, d), fname);
         if a >= 0 && fe != null {
-          vt = el_ex_assign::expression(e, vars, fe!).tp;
+          vt = el_ex_assign::expression(e, probe_vars, fe!).tp;
           b = Binding { vars: [], types: [], ok: true };
           bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
           if b.ok {
@@ -624,6 +632,17 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       },
       _ => {}
     }
+  }
+  e.refused = e.refused[..ref_len];
+  e.refused_at = e.refused_at[..ref_at_len];
+  e.refused_in = e.refused_in[..ref_in_len];
+  e.lambda_roots = lroots;
+  e.lambda_next = lnext;
+  if ei >= 0 && el::def(e, ei).instance_of == template {
+    if el_types::is_open_instance(e, ei) {
+      return -1;
+    }
+    return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   args: vector<ir::TypeT> = [];
   for v in el::def(e, template).type_params {
@@ -643,7 +662,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
     }
     args += [el_types::without_deps(bound!)];
   }
-  el_types::instance_def(e, template, args)
+  inst = el_types::instance_def(e, template, args);
+  if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
 }
 
 // `parse_object`'s forward construction (loft#801): on the first pass a `Name { … }` whose
@@ -718,8 +738,12 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       }
     }
     li = literal_instance(e, vars, d, fields);
-    el::refuse(e, "a literal of something other than a declared struct");
-    return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
+    if li >= 0 && el::def(e, li).def_type == el::DT_STRUCT && !el_types::is_open_instance(e, li) {
+      d = li;
+    } else {
+      el::refuse(e, "a literal of something other than a declared struct");
+      return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
+    }
   }
   el_ex_pattern::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
@@ -4200,8 +4224,12 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     }
   }
   if td.instance_of >= 0 {
-    el::refuse(e, "a method receiver that is a generic instance");
-    return -1;
+    tpl = el::def(e, td.instance_of);
+    if look(e, source, "t_{len(tpl.name)}{tpl.name}_{name}") >= 0 || look(e, source, "t_{len(tpl.name) + 1}{tpl.name}?_{name}") >= 0 {
+      el::refuse(e, "a method receiver that is a generic instance");
+      return -1;
+    }
+    return free;
   }
   // A bound HOLDER's stubs are keyed per signature, and a method call offers no arity: every
   // arity is probed, and one stub is the answer (two are ambiguous, none the free function).
