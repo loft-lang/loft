@@ -9553,7 +9553,10 @@ impl Parser {
         }
         let mut at_vars = Vec::new();
         for (i, (f_nr, tp)) in keep.into_iter().enumerate() {
-            let v = self.create_var(&format!("{base}#at{i}"), &tp);
+            // Named by the walk's place in the source: two loops of one name may walk keys of
+            // different types, a nested one shares the name, and both passes must agree.
+            let at = *self.lexer.pos();
+            let v = self.create_var(&format!("{base}#at{i}@{}:{}", at.line, at.pos), &tp);
             self.vars.defined(v);
             let init = self.null_value(&tp);
             setup.push(v_set(v, init));
@@ -9715,7 +9718,8 @@ impl Parser {
                 return (start, next);
             }
             let tp = self.data.attr_type(el, f_nr).clone();
-            let v = self.create_var(&format!("{base}#end{i}"), &tp);
+            let at = *self.lexer.pos();
+            let v = self.create_var(&format!("{base}#end{i}@{}:{}", at.line, at.pos), &tp);
             self.vars.defined(v);
             setup.push(v_set(
                 v,
