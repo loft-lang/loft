@@ -1102,9 +1102,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                 // (`RetPromotion::Bind` for a named local: it keeps its own store and is copied
                 // into the buffer at the return — one that views a local, and one that owns
                 // its record, alike.  A parameter at the tail merges its borrow: not carried.)
-                is_mv = el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result);
+                ret_join_tv = starts_with(el_vars::name_of(vars, tv), "___ret_join_");
+                is_mv = !ret_join_tv && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result);
                 may_alias = !is_mv && el_vars::name_of(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
                 copy = if !vars.vars[tv].argument { el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result, may_alias: may_alias) } else { null };
+                if copy != null && ret_join_tv {
+                  el_trace::retpromo(e, vars, rb, "Bind");
+                }
                 // (One viewing a local is the selector's `MaterializeView`, as on the first pass.)
                 if copy != null && is_mv {
                   materialize_view_route(e, vars);
@@ -1506,7 +1510,7 @@ fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: 
     return false;
   }
   match el_ir::unspan(raw_tail(code)) {
-    NdVar { n: v } => !vars.vars[v].argument && ls_views_local(e, vars, [v]),
+    NdVar { n: v } => !vars.vars[v].argument && !starts_with(el_vars::name_of(vars, v), "___ret_join_") && ls_views_local(e, vars, [v]),
     _ => false
   }
 }
@@ -2308,6 +2312,12 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   }
   if was_match && v == -1 && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) && (len(mps) == 0 || !work_ref(vars, match_deps[0]!)) {
     v = rename_candidate(e, vars, code, ir::NdVar { n: match_deps[0]! });
+  }
+  if was_match && v < 0 && len(mps) > 0 && len(match_deps) > 1 {
+    mnon: vector<integer> = [for md in match_deps if md >= 0 && md < len(vars.vars) && !vars.vars[md].argument { md }];
+    if len(mnon) == 1 && starts_with(el_vars::name_of(vars, mnon[0]!), "__ncc_") && len(el_types::deps(el_vars::tp(vars, mnon[0]!))) == 0 && !el_ex_null::made_in_loop(e, vars, mnon[0]!) {
+      v = mnon[0]!;
+    }
   }
   // (Several, every one a call's work ref (`["__ref_1", "__ref_2"]`): the first, ascending, is
   // renamed onto the buffer and the others stay their own — the buffer is bound by then

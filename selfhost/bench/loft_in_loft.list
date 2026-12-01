@@ -83,6 +83,7 @@ loft-suite/rules/calls/F-Ret/2525-a-tail-after-an-early-return-of-a-local-delive
 loft-suite/rules/calls/F-Ret/2585-a-parameters-element-answered-as-a-tail-is-the-callers-copy.loft
 loft-suite/rules/calls/F-Ret/2585b-a-nullable-answer-viewing-an-argument-is-the-callers-copy.loft
 loft-suite/rules/calls/F-Ret/2585c-an-early-return-of-a-constant-is-the-callers-copy.loft
+loft-suite/rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft
 loft-suite/rules/calls/F-Ret/a-container-temporary-of-another-type-is-not-the-return-buffer.loft
 loft-suite/rules/calls/F-Surface/2331-a-librarys-own-function-below-its-call-wins-over-the-stdlib.loft
 loft-suite/rules/calls/F-Surface/a-pub-item-is-reached-by-either-spelling.loft
@@ -229,6 +230,7 @@ loft-suite/rules/heap/H-Move/1591-a-coalesce-chain-that-holds-its-destination-re
 loft-suite/rules/heap/H-Move/1592-a-join-in-a-loop-over-a-refilled-source-releases-once.loft
 loft-suite/rules/heap/H-Move/1598-a-vector-moved-out-and-refilled-releases-the-moved-elements-once.loft
 loft-suite/rules/heap/H-Move/1617-a-lifted-arm-releases-the-record-the-binding-holds.loft
+loft-suite/rules/heap/H-Move/1623-a-returned-join-binding-hands-out-its-arms-temps.loft
 loft-suite/rules/heap/H-Move/1628-a-returned-witnessed-local-hands-out-the-record-it-holds.loft
 loft-suite/rules/heap/H-Move/1645-a-tuple-rebound-or-moved-in-an-arm-releases-each-member-once.loft
 loft-suite/rules/heap/H-Move/2004-a-drop-hook-runs-once-when-a-nullable-local-is-returned.loft
@@ -483,6 +485,7 @@ loft-suite/rules/rewrites/R-InPlace/a-vector-field-rebuilt-in-place-in-a-loop-ke
 loft-suite/rules/rewrites/R-InPlaceLiteral/1834-a-user-name-starting-with-an-underscore-is-the-users.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-keyed-literal-is-written-into-its-slot.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-assigned-to-a-reference-field-repoints-it.loft
+loft-suite/rules/rewrites/R-InPlaceLiteral/a-literal-field-of-plain-items-is-built-in-its-place.loft
 loft-suite/rules/rewrites/R-InPlaceLiteral/a-local-that-views-another-store-on-one-path-is-not-rebuilt-in-place.loft
 loft-suite/rules/rewrites/R-InRange/a-record-read-at-a-proven-index-answers-the-element-and-the-rest-keep-their-fallback.loft
 loft-suite/rules/rewrites/R-InRange/an-element-at-a-range-counter-is-read-in-range.loft
@@ -799,6 +802,7 @@ tests/scripts/160-long-fill.loft
 tests/scripts/162-plan53-remove-vector-oob.loft
 tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft
 tests/scripts/164-adopt-first-bind.loft
+tests/scripts/164-buffer-is-the-place.loft
 tests/scripts/164-callee-disturb.loft
 tests/scripts/164-element-place.loft
 tests/scripts/164-forward-tuple.loft
@@ -922,6 +926,7 @@ tests/scripts/915-loop-variable-per-loop.loft
 tests/scripts/927-trie-spatial-linked-group.loft
 tests/scripts/974-accessor-returned-record-borrows-its-container.loft
 tests/scripts/978-branch-join-carries-both-arms-borrows.loft
+tests/scripts/980-variant-field-answers-its-own-variant.loft
 tests/scripts/981-split-ownership-return.loft
 tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft
 tests/scripts/a-buffered-file-read-moves-the-cursor-it-would-have.loft

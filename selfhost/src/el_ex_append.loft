@@ -610,11 +610,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     // (A function value's element is its four-byte definition number: a local's `FnRefDnr`, a
     // named function's number as it is.  A closure built in place would lose its record.)
     fn_item = if el_types::base(inner) is TyFunction { match el_ir::unspan(x.code) { NdVar { n: fiv } => ir::NdFnRefDnr { n: fiv }, NdInt { n: fin } => ir::NdInt { n: fin }, _ => ir::NdNull } } else { ir::NdNull };
+    enum_holder = el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0;
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el_ir::cl(e, "OpPushInt4", [place, fn_item])];
-    } else if push != "" {
+    } else if push != "" && !enum_holder {
       ls += [el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, inner, place, x.code))];
-    } else if inner is TyText || elem_size(inner) == 2 {
+    } else if push != "" || inner is TyText || elem_size(inner) == 2 {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
       ls += [el_ex_pattern::elem_write(e, inner, at, x.code)];
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];

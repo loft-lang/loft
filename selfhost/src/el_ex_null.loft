@@ -3212,7 +3212,8 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
             }
           }
           // `return wrapg().inner.es`: `OpGetField` over an `"inline ref copy"` block (`164` `d7`).
-          if rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", _ => false } {
+          irc_p1 = e.first_pass && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: ird } => el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
+          if rfn == "OpGetField" && len(rfa) > 0 && (irc_p1 || match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", _ => false }) {
             if e.first_pass {
               if !e.owed_buffer.contains(e.context) {
                 e.owed_buffer += [e.context];
@@ -3442,6 +3443,25 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
+  // An owned `??` at a `return` (`return palt(p) ?? p;`): pass 1 renames `__retbuf` onto `__ncc_N`,
+  // and pass 2 returns the `#ncc` block as it stands (`MergeAttr` on `__ncc_N`).
+  if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (x is NdNull) && len(el_types::deps(v.tp)) == 1 {
+    ncc_d0 = el_types::deps(v.tp)[0]!;
+    if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::name_of(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !made_in_loop(e, vars, ncc_d0) {
+      rename_onto(e, vars, rb, ncc_d0);
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+  }
+  if !e.first_pass && is_ncc && !unrenamed && len(el_types::deps(v.tp)) == 1 && el_types::deps(v.tp)[0]! == return_buffer(e, vars) {
+    ncc_ba = attr_nr(el::def(e, d), el_vars::name_of(vars, return_buffer(e, vars)));
+    if ncc_ba >= 0 {
+      ncc_ret = el::def(e, d).returned[0];
+      if !el_types::deps(ncc_ret).contains(ncc_ba) {
+        e.b.data.definitions[d].returned = [el_types::with_deps(ncc_ret, el_types::deps(ncc_ret) + [ncc_ba])];
+      }
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+  }
   // A fresh literal keeps its own work ref here: whether the exits build into the buffer is
   // decided once the tail's delivery is, over EVERY exit (`literal_exits_into_buffer`).
   if !e.first_pass && unrenamed && el_ex_deliver::fresh_literal_ref(x) >= 0 {
@@ -3584,7 +3604,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
 // on the first pass, where Rust decides the rename:
   // Rust's rename admits more locals (one bound from an `if`, 2194's `m12`), so which of
   // `Rename` and `Bind` it takes is not decided here yet.
-  if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && !chain && w >= 0 && !el_vars::was_built(vars, w) && !el_vars::was_adopted(vars, w) && !vars.vars[w].argument && el_length::bound_from_if(e, vars.body, el_vars::name_of(vars, w)) {
+  if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && !chain && w >= 0 && !el_vars::was_built(vars, w) && !el_vars::was_adopted(vars, w) && !vars.vars[w].argument && !el_ex_copy::views_local(vars, w) && el_length::bound_from_if(e, vars.body, el_vars::name_of(vars, w)) {
     el::refuse(e, "a `return` of a local Rust's rename may take");
     return ex(ir::NdNull, ir::TyNever);
   }
@@ -3788,6 +3808,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
           e.view_renamed += [d];
         }
       } else {
+        el_trace::retpromo(e, vars, mw, "Bind");
         el_vars::unregister_work_ref(vars, mw);
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
@@ -3800,6 +3821,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       }
     }
     if mw != vb {
+      el_trace::retpromo(e, vars, mw, "Bind");
       el_vars::unregister_work_ref(vars, mw);
     }
     if vb >= 0 && !unrenamed {
