@@ -448,7 +448,13 @@ impl Parser {
         }
         let pos = *self.lexer.peek_pos();
         let arg = std::mem::replace(code, Value::Null);
+        let arg_for_replace = arg.clone();
         let made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
+        if name == "__cursor_vector"
+            && let Value::Call(cursor_dnr, _) = code.unspan()
+        {
+            self.record_cursor_replace(&arg_for_replace, from, *cursor_dnr);
+        }
         // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
         self.convert_cursor_keeps(code, &made, to);
         Some(true)
@@ -469,7 +475,7 @@ impl Parser {
         to: &Type,
         want: &Type,
     ) -> Option<bool> {
-        let keyed_item = match from.base() {
+        let keyed_item = match from.peel_link().base() {
             Type::Hash(el, _, _)
             | Type::Sorted(el, _, _)
             | Type::Index(el, _, _)
@@ -489,7 +495,7 @@ impl Parser {
         }
         // The lambda yields what the collection walks; a cursor asked of another item is refused
         // below, naming the one to write.
-        let d = self.cursor_lambda(from, keyed_item.as_ref().unwrap_or(want));
+        let d = self.cursor_lambda(from.peel_link(), keyed_item.as_ref().unwrap_or(want));
         let Some(item) = keyed_item else {
             // Pass 1, the source not typed yet; or pass 2, a source that is not keyed after
             // all: the lambda stays unused and the cast is decided as any other.
@@ -520,7 +526,9 @@ impl Parser {
             Box::new(Type::Null),
             crate::data::CursorKeeps::NONE,
         );
-        *code = Value::Call(d, vec![std::mem::replace(code, Value::Null)]);
+        let arg = std::mem::replace(code, Value::Null);
+        self.record_cursor_replace(&arg, from, d);
+        *code = Value::Call(d, vec![arg]);
         // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
         self.convert_cursor_keeps(code, &made, to);
         Some(true)

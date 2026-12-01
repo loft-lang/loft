@@ -7092,6 +7092,8 @@ impl Census<'_> {
                 if matches!(rhs.unspan(), Value::Var(src)
                     if src != v
                         && !self.func.tp(*v).depend().contains(src)
+                        && !(self.func.is_loop_step_view(*src)
+                            && !self.func.tp(*v).depend().is_empty())
                         && self.whole_tuple != Some(*src))
                     && crate::lease::copy_observed(self.data, self.func.tp(*v).base()) =>
             {
@@ -9280,8 +9282,15 @@ impl DoubleMove<'_> {
 pub(crate) fn projection_root(node: &Value, data: &Data) -> Option<u16> {
     match node.unspan() {
         Value::TupleGet(base, _) => Some(*base),
-        Value::Call(d, args) if data.def(*d).name().starts_with("OpGet") => {
-            place_root(args.first()?, data)
+        Value::Call(d, args) => {
+            let name = data.def(*d).name();
+            if name.starts_with("OpGet") || matches!(name, "OpVectorRef" | "OpVectorRefNullable") {
+                place_root(args.first()?, data)
+            } else if matches!(name, "OpStep" | "OpStepKey") {
+                place_root(args.get(1)?, data)
+            } else {
+                None
+            }
         }
         _ => None,
     }

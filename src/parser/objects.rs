@@ -4547,15 +4547,18 @@ impl Parser {
     /// vector or ordered keyed source that runs a call (`hold_loop_source`), which was handed to
     /// every step, so `"{for p in mk(c) { … }}"` called `mk` per element.  `None` for every other
     /// source, which reads the same place each step.
-    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> Option<Value> {
-        if let Some((_, fill)) = self.keyed_snapshot(expr, in_type, false) {
-            return Some(fill);
+    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> (u16, Option<Value>) {
+        if let Some((sv, fill)) = self.keyed_snapshot(expr, in_type, false) {
+            return (sv, Some(fill));
         }
-        (matches!(
-            in_type.base(),
-            Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
-        ) && self.ir_has_user_call(expr))
-        .then(|| self.hold_loop_source(expr, in_type))
+        (
+            u16::MAX,
+            (matches!(
+                in_type.base(),
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
+            ) && self.ir_has_user_call(expr))
+            .then(|| self.hold_loop_source(expr, in_type)),
+        )
     }
 
     // Iterator for
@@ -4572,12 +4575,13 @@ impl Parser {
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
             let orig_coll_expr = expr.clone();
+            let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
             // walked the HASH as if it were a snapshot and read a record number out of its
             // table header: a store panic on both backends.  The scope-exit release frees the
             // scratch, as it does for a comprehension's.
-            let snapshot = self.format_loop_source(&mut expr, &mut in_type);
+            let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
                 let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
@@ -4594,6 +4598,7 @@ impl Parser {
                 self.vars.set_name(&src_id, for_var);
             }
             self.vars.defined(for_var);
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
             let if_step = if self.lexer.has_token("if") {
                 let mut if_expr = Value::Null;
                 self.expression(&mut if_expr);
@@ -4605,6 +4610,7 @@ impl Parser {
             // length (loft#1000), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
+            super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
             let it = Type::Iterator(
                 Box::new(var_tp.clone()),
                 Box::new(Type::Null),
@@ -4613,6 +4619,7 @@ impl Parser {
             let (iter_next, walk_keep) =
                 self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
+                self.finish_walk_replace(walk_active, None);
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -4620,6 +4627,18 @@ impl Parser {
                 );
                 return Type::Null;
             }
+            if !self.first_pass && iter_next == Value::Null {
+                self.finish_walk_replace(walk_active, None);
+                return Type::Null;
+            }
+            let fmt_held_var = if fmt_scratch_var == u16::MAX
+                && let Some(ref f) = snapshot
+                && let Value::Set(hv, _) = f.unspan()
+            {
+                Some(*hv)
+            } else {
+                None
+            };
             // The snapshot is filled before the walk's init reads it (`append_iter` emits the
             // init first); `Insert` keeps both at the loop's own scope level.
             if let Some(fill) = snapshot
@@ -4649,6 +4668,17 @@ impl Parser {
                 &mut for_next,
                 &[&block, &if_step],
             );
+            let loop_state_var = self.vars.loop_state_var(for_var);
+            let walk_rw = Self::build_walk_rewrite(
+                walk_src,
+                fmt_held_var,
+                fmt_scratch_var,
+                iter_var,
+                loop_state_var,
+                for_var,
+                step_var,
+            );
+            self.finish_walk_replace(walk_active, walk_rw);
             // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
             let keep =
                 self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&block, &if_step]);

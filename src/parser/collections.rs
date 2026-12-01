@@ -4376,8 +4376,14 @@ use #count instead"
         // no answer — it states that this reads the collection's shape, not its absence.
         if let Type::Hash(content, _, dep)
         | Type::Radix(content, _, dep)
-        | Type::Trie(content, _, dep) = in_type.base().clone()
+        | Type::Trie(content, _, dep) = in_type.peel_link().base().clone()
         {
+            if matches!(in_type.base(), Type::RefVar(_)) {
+                *in_type = match expr.unspan() {
+                    Value::Var(v) => in_type.peel_link().depending(*v),
+                    _ => in_type.peel_link().clone(),
+                };
+            }
             // @FR-Col-Order — this snapshot is WHY a sequential `for x in h` is in KEY
             // order: the hash builder sorts, and the walk reads the sorted copy.  Only
             // the `par` walk (@FR-C-Order) and a walk the program wrote as `unordered(h)`
@@ -4386,7 +4392,10 @@ use #count instead"
             // A trie is a radix TREE too, so its in-order walk is already key
             // order: it takes the tree builder, not the hash one (whose bucket
             // walk would read a trie's records as a hash table).
-            let is_radix = matches!(in_type.base(), Type::Radix(_, _, _) | Type::Trie(_, _, _));
+            let is_radix = matches!(
+                in_type.peel_link().base(),
+                Type::Radix(_, _, _) | Type::Trie(_, _, _)
+            );
             let scratch_tp = Type::Reference(content, dep.clone());
             let scratch_var = self.create_unique("hash_scratch", &scratch_tp);
             // The walk's variable is a VIEW of a record of the collection (`@FR-B-View`).  A
@@ -4877,6 +4886,16 @@ use #count instead"
             // loop epilogue can free a read-only source's DEDICATED scratch store
             // (`OpFreeScratch`, a no-op when co-located).  u16::MAX = not on=4.
             let is_par = matches!(&self.lexer.peek().has, LexItem::Identifier(kw) if kw == "par");
+            let walk_src = if is_par {
+                None
+            } else {
+                self.extract_walk_source(&expr, &in_type)
+            };
+            if let Some((ref sub, _, _)) = walk_src
+                && Self::is_source_place(sub, &self.data)
+            {
+                self.record_source_places(sub);
+            }
             let mut hash_scratch_var: u16 = u16::MAX;
             if let Some((scratch_var, snapshot)) =
                 self.keyed_snapshot(&mut expr, &mut in_type, is_par)
@@ -4885,28 +4904,6 @@ use #count instead"
                 fill = snapshot;
             }
             if matches!(in_type, Type::Vector(_, _)) {
-                // loft#1695, `@FR-I-For` — the SOURCE is evaluated once.  A place source
-                // (`v`, `d.rs`) is recorded on the loop, so a body that REPLACES it — the
-                // place or one holding it (`d = …`, `d.rs = …`) — is told the loop does not
-                // follow (`loop-source-written`), and on pass 2 such a loop walks a copy of
-                // the collection taken here: bound to the place itself, `_vector_N` named the
-                // field's slot, which the replacement rewrote, so the loop walked the NEW
-                // vector (or a released one) from the next round, on both backends.  A write
-                // INTO the collection, a sibling field and a removal replace nothing and
-                // keep walking the collection in place, as the rule has them.
-                if Self::is_source_place(&expr, &self.data) {
-                    self.record_source_places(&expr);
-                    let root = crate::parser::expressions::lhs_base_var(&expr, &self.data);
-                    if !self.first_pass
-                        && root != u16::MAX
-                        && !self.loop_sources_replaced.is_empty()
-                        && self
-                            .loop_sources_replaced
-                            .contains(&(self.context, self.vars.name(root).to_string()))
-                    {
-                        self.materialize_collection_value(&mut expr, &in_type.without_deps());
-                    }
-                }
                 let vec_var = self.create_unique("vector", &in_type);
                 // The loop iterates THIS temp — see `Function::iteration_source`.
                 self.vars.set_iteration_source(vec_var);
@@ -4983,6 +4980,7 @@ use #count instead"
             // fallback below can tell "there is no iterable here" from "the iterable already
             // said what is wrong with it".
             let errors_before_iterable = self.lexer.diagnostics().error_count();
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
             let (iter_var, pre_var, for_var, if_step, create_iter, iter_next, destructure_setup) =
                 self.parse_for_iter_setup(
                     &id,
@@ -5076,6 +5074,7 @@ use #count instead"
                 // reused name keeps the first type, so a field access on the
                 // second loop var fails to resolve and yields no iterator.
                 self.vars.finish_loop(loop_nr);
+                self.finish_walk_replace(walk_active, None);
                 // And stand in for the statement the loop would have been: its body consumed,
                 // an empty block as its code.  Left unread, the body's `{` met the enclosing
                 // parse, and a `Null` statement asked for a `;` a loop never needs — "Expect
@@ -5246,6 +5245,7 @@ use #count instead"
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);
+            let loop_state_var = self.vars.loop_state_var(for_var);
             self.in_loop = in_loop;
             self.vars.finish_loop(loop_nr);
             let step_var = self.split_loop_item_view(
@@ -5258,6 +5258,23 @@ use #count instead"
                 &mut for_next,
                 &[&block, &if_step],
             );
+            let held_var = if hash_scratch_var == u16::MAX
+                && let Value::Set(hv, _) = fill.unspan()
+            {
+                Some(*hv)
+            } else {
+                None
+            };
+            let walk_rw = Self::build_walk_rewrite(
+                walk_src,
+                held_var,
+                hash_scratch_var,
+                iter_var,
+                loop_state_var,
+                for_var,
+                step_var,
+            );
+            self.finish_walk_replace(walk_active, walk_rw);
             let mut for_steps = Vec::new();
             if fill != Value::Null {
                 for_steps.push(fill);
@@ -7699,6 +7716,7 @@ use #count instead"
 
         let (mut fill, mut create_iter_code, in_type, held) =
             self.combinator_source("map", &list[0], &types[0]);
+        let src_fill_for_replace = fill.clone();
 
         let iter_var = self.create_unique("map_idx", &self.count_type());
         self.vars.defined(iter_var);
@@ -7749,6 +7767,14 @@ use #count instead"
             &[&list[0]],
             &mut for_next,
             &[&body],
+        );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &src_fill_for_replace,
+            held,
+            for_var,
+            step_var,
         );
         self.settle_walk_keep(
             walk_keep,
@@ -7903,6 +7929,7 @@ use #count instead"
 
         let (mut fill, mut create_iter_code, in_type, held) =
             self.combinator_source("filter", &list[0], &types[0]);
+        let src_fill_for_replace = fill.clone();
 
         let iter_var = self.create_unique("filter_idx", &self.count_type());
         self.vars.defined(iter_var);
@@ -7957,6 +7984,14 @@ use #count instead"
             &[&list[0]],
             &mut for_next,
             &[&if_step, &body],
+        );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &src_fill_for_replace,
+            held,
+            for_var,
+            step_var,
         );
         self.settle_walk_keep(
             walk_keep,
@@ -9057,6 +9092,14 @@ use #count instead"
             &[&list[0]],
             &mut for_next,
         );
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &Value::Null,
+            Some(vec_var),
+            for_var,
+            step_var,
+        );
 
         // loft#1000 — a VECTOR ends on its length, not on the element's value.
         let break_if_done = if matches!(in_type, Type::Vector(_, _)) {
@@ -9752,7 +9795,7 @@ impl Parser {
         } else {
             let tp = self.vars.tp(for_var).clone();
             let at = *self.lexer.pos();
-            let name = format!("{}#cur@{}:{}", self.vars.name(for_var), at.line, at.pos);
+            let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
             let step = self.create_var(&name, &tp);
             self.vars.defined(step);
             self.vars.set_skip_free(step);

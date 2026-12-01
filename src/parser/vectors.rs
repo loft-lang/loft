@@ -4059,6 +4059,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             .last_range_from
             .clone()
             .zip(self.last_range_till.clone());
+        let walk_src = self.extract_walk_source(&expr, &in_type);
+        let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
         if matches!(in_type, Type::Vector(_, _)) {
             let vec_var = self.create_unique("vector", &in_type);
@@ -4078,8 +4080,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             in_type = in_type.depending(vec_var);
             fill = v_set(vec_var, expr);
             expr = Value::Var(vec_var);
-        } else if let Some((_, snapshot)) = self.keyed_snapshot(&mut expr, &mut in_type, false) {
+        } else if let Some((sv, snapshot)) = self.keyed_snapshot(&mut expr, &mut in_type, false) {
             // A keyed source is walked through its ordered snapshot, as a `for` walks it.
+            comp_scratch_var = sv;
             fill = snapshot;
         } else if matches!(in_type.base(), Type::Sorted(..) | Type::Index(..))
             && self.ir_has_user_call(&expr)
@@ -4140,6 +4143,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
+        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
         let mut if_step = if self.lexer.has_token("if") {
             let mut if_expr = Value::Null;
             let at = self.lexer.peek().position;
@@ -4184,6 +4188,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     "Need an iterable expression in a for statement"
                 );
             }
+            self.finish_walk_replace(walk_active, None);
             self.skip_braced();
             // The poison of an error already reported, not `null`: a `null` element made the
             // literal a `vector<…>?` and every later use of it warned about an absence nobody
@@ -4245,6 +4250,24 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             &mut for_next,
             &[&body, &if_step],
         );
+        let held_var = if comp_scratch_var == u16::MAX
+            && let Value::Set(hv, _) = fill.unspan()
+        {
+            Some(*hv)
+        } else {
+            None
+        };
+        let loop_state_var = self.vars.loop_state_var(for_var);
+        let walk_rw = Self::build_walk_rewrite(
+            walk_src,
+            held_var,
+            comp_scratch_var,
+            iter_var,
+            loop_state_var,
+            for_var,
+            step_var,
+        );
+        self.finish_walk_replace(walk_active, walk_rw);
         self.settle_walk_keep(
             walk_keep,
             step_var,

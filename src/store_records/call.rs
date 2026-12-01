@@ -1357,6 +1357,16 @@ impl Run<'_> {
                 }
             }
         }
+        // `OpReplaceKeyed(src, dst, tp)` wipes `dst`'s records and any co-located iteration
+        // scratch in place (`@FR-I-Replace`), just as `OpDatabase` re-initialises a host store.
+        if def.name() == "OpReplaceKeyed"
+            && let Some(dst) = Self::first_var(args, 1)
+            && Self::first_var(args, 0) != Some(dst)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REMINT_ENDS_PLACED").is_some())
+        {
+            let kept = Self::pts(&s, dst);
+            self.remint_ends_placed(&mut s, dst, &kept);
+        }
         // `OpEvacuate(h, fld, owner, tp)` copies the record `h`'s reference names, where it
         // lives in `owner`'s store, into `h`'s own and re-points the reference there
         // (`@FR-H-RefHome`): from here `h` points into `owner`'s store no more.
@@ -1474,10 +1484,21 @@ impl Run<'_> {
                 // The null reference, or a tagged out-of-line field slot (`@PLN219`): neither
                 // names an independent store of its own.
                 Val::null()
-            } else if def.name() == "OpCopyClosure" {
-                // A fn-ref copied out of a field is a copy (`(L-CapKeep)`): the closure record
-                // is copied into a store of its own, which the copy's holder frees.
-                let site = self.site(node, Origin::Copy);
+            } else if def.name() == "OpCopyClosure"
+                || (def.name() == "OpCoroutineRetain"
+                    && self
+                        .retain_binds
+                        .contains(&(std::ptr::from_ref(node) as usize)))
+            {
+                // A fn-ref copied out of a field (`(L-CapKeep)`) or a generator handle retained
+                // for a binding (`(G-Hold)`, including inside a branch arm): a store / hold of
+                // its own, which the destination's holder frees or hands on.
+                let origin = if def.name() == "OpCopyClosure" {
+                    Origin::Copy
+                } else {
+                    Origin::Call(d)
+                };
+                let site = self.site(node, origin);
                 let k = Self::fresh(&mut s, site);
                 Val {
                     pts: [Pt::Store(k)].into(),
@@ -1768,6 +1789,12 @@ impl Run<'_> {
             if is_slot_cell(self.data, self.d_nr, *w) {
                 continue;
             }
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REMINT_ENDS_PLACED").is_some())
+                && replaces_keyed_in_place(self.data, d, i, 0)
+            {
+                let kept = Self::pts(s, *w);
+                self.remint_ends_placed(s, *w, &kept);
+            }
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
                 continue;
@@ -1901,6 +1928,49 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     }
 }
 
+/// Does callee `d` run `OpReplaceKeyed` into its `&` parameter `i` (directly or forwarded)?
+fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+    if depth > 6 || (d as usize) >= data.definitions.len() {
+        return false;
+    }
+    let def = data.def(d);
+    let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
+        return false;
+    };
+    let crate::data::Type::RefVar(inner) = def.variables.tp(p).base() else {
+        return false;
+    };
+    if !crate::data::is_keyed(inner.base()) {
+        return false;
+    }
+    let mut hit = false;
+    def.code.walk(&mut |n| {
+        if hit {
+            return;
+        }
+        if let Value::Call(callee, args) = n {
+            let name = data.def(*callee).name();
+            if name == "OpReplaceKeyed"
+                && args.len() >= 2
+                && matches!(args[1].unspan(), Value::Var(v) if *v == p)
+                && !matches!(args[0].unspan(), Value::Var(v) if *v == p)
+            {
+                hit = true;
+            } else if !name.starts_with("Op") {
+                for (j, a) in args.iter().enumerate() {
+                    if matches!(a.unspan(), Value::Var(v) if *v == p)
+                        && replaces_keyed_in_place(data, *callee, j, depth + 1)
+                    {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    hit
+}
+
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?
 fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
     let vars = &data.def(d).variables;
@@ -1913,7 +1983,9 @@ fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
     inner.heap_def_nr().is_some()
         || matches!(
             inner.base(),
-            crate::data::Type::Vector(..) | crate::data::Type::Enum(_, true, _)
+            crate::data::Type::Vector(..)
+                | crate::data::Type::Enum(_, true, _)
+                | crate::data::Type::Iterator(..)
         )
         || crate::data::is_keyed(inner.base())
 }

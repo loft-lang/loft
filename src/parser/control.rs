@@ -18034,6 +18034,14 @@ impl Parser {
         } else {
             for_var
         };
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &source_fill,
+            held,
+            for_var,
+            step_var,
+        );
 
         // loft#1000 / loft#2415 — match `build_comprehension_code`'s loop termination:
         // a vector ends on its length, a coroutine generator on `OpCoroutineExhausted`, a

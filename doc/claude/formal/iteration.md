@@ -449,15 +449,11 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 5.**  Each in full, and the record of the closed entries, is in the companion
+**OPEN: 3.**  Each in full, and the record of the closed entries, is in the companion
 [iteration-history.md](iteration-history.md).
 
-- **D-iter-20** (loft#2721) — a replaced collection is walked as the new one, or freed under the
-  walk (`(I-Replace)`).
 - **D-iter-21** (loft#2722) — a snapshot walk never gives a key replaced ahead of it
   (`(I-Snapshot)`).
-- **D-iter-22** (loft#2723) — the loop variable is not materialised when its collection is
-  disturbed (`(I-Item)`).
 - **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
   `#remove` (`(I-Remove)`).
 - **D-iter-24** (loft#2725) — a vector walk does not follow its elements, so a move under it

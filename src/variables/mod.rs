@@ -663,6 +663,10 @@ pub struct Function {
     /// `(container_place, depth)` pairs the step reads out of, read by `scopes::places` so
     /// `ViewWalk` opens `for_var = {id}#cur` as a view of the walked collection.
     pub loop_step_views: HashMap<u16, Vec<((u16, u32), u8)>>,
+    /// `@FR-I-Replace` — pass-2 walk/cursor sites and `=` replacement writes recorded for
+    /// `Parser::isolate_replaced_walk_sources`.  `None` on functions without collection walks,
+    /// cursors or non-scalar `=` writes so ordinary functions allocate nothing.
+    pub(crate) walk_replace: Option<Box<crate::parser::walk_replace::WalkReplaceFn>>,
     /// The `match`/`is` payload bindings of a `text` field whose writes the parser MIRRORS
     /// back into the subject's field (#673): each write to one is followed by an
     /// `OpSetText(subject, offset, binding)` wrapped in a `text_mirror` block.  Such a binding
@@ -1010,6 +1014,7 @@ impl Function {
             mv_field_origin: HashMap::new(),
             tuphold_origin: HashMap::new(),
             loop_step_views: HashMap::new(),
+            walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1269,6 +1274,7 @@ impl Function {
         self.tuphold_origin.clone_from(&other.tuphold_origin);
         self.loop_step_views.clear();
         self.loop_step_views.clone_from(&other.loop_step_views);
+        self.walk_replace = other.walk_replace.take();
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.keyed_views.clone_from(&other.keyed_views);
@@ -1390,6 +1396,7 @@ impl Function {
             // off the copy it works on, long after parsing.
             tuphold_origin: other.tuphold_origin.clone(),
             loop_step_views: other.loop_step_views.clone(),
+            walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1949,7 +1956,7 @@ impl Function {
                     return var_nr;
                 }
                 let at = *lexer.pos();
-                let name = format!("{}#cur@{}:{}", self.name(var_nr), at.line, at.pos);
+                let name = format!("__cur_{}#@{}:{}", self.name(var_nr), at.line, at.pos);
                 let step = self.add_variable(&name, &tp, lexer);
                 self.defined(step);
                 self.set_skip_free(step);
@@ -1970,11 +1977,13 @@ impl Function {
             .map_or(u16::MAX, |l| l.step_var)
     }
 
-    /// `@FR-I-Item` — whether `var_nr` is a `{id}#cur@line:col` step view (read off its persisted
+    /// `@FR-I-Item` — whether `var_nr` is a `__cur_{id}#@line:col` step view (read off its persisted
     /// name so cached IR snapshots answer identically to a fresh parse).
     #[must_use]
     pub fn is_loop_step_view(&self, var_nr: u16) -> bool {
-        (var_nr as usize) < self.variables.len() && self.name(var_nr).contains("#cur@")
+        (var_nr as usize) < self.variables.len()
+            && self.name(var_nr).starts_with("__cur_")
+            && self.name(var_nr).contains("#@")
     }
 
     /// `@FR-I-Item`, `@FR-B-View` — the `(container_place, depth)` pairs a loop-step view reads.
@@ -2372,11 +2381,14 @@ impl Function {
             }
             v.type_def = new_tp;
         }
+        if let Some(wr) = self.walk_replace.as_mut() {
+            wr.substitute_types(tv_nr, concrete);
+        }
     }
 
     /// `[T ↦ C]` over one type — @FR-G-Mono's *"applied throughout"*, for the variable
     /// table.  Its twin for the signature is `Parser::substitute_type`.
-    fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
+    pub(crate) fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
         match tp {
             Type::Reference(d, deps) if d == tv_nr => {
                 // preserve the original deps when substituting T → concrete.

@@ -932,6 +932,11 @@ place-returning call.
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
 
+**`LOFT_NO_WALK_REPLACE_COPY=1`** (`@FR-I-Replace`, default-ON, post-pass-2, BOTH backends)
+skips copying a walked or cursor-cast collection whose source place is replaced with `=` during
+the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
+switched-collection faults caught by `rules/iteration/I-Replace/`.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and

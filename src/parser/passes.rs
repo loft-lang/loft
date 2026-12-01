@@ -806,6 +806,9 @@ impl Parser {
         // After the promotion: a store instance clones its function's FINAL signature, and a
         // call it retargets already carries any buffer the promotion added.
         self.mint_store_text_instances();
+        // `@FR-I-Replace` — isolate walk and cursor sources replaced by `=` (inline, via `&` or
+        // holder callees declared above or below, or via `CallRef`).
+        self.isolate_replaced_walk_sources();
         self.report_return_drift();
     }
 
