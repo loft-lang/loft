@@ -1140,6 +1140,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             if built == null {
               return null;
             }
+            if !e.first_pass && len(vars.lit_place) == 1 {
+              primed_place_check(e, vars, fname, v, mask_field_receiver(built!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
+            }
             // `handle_field` pushes the literal's build as one value (an insert) — an empty one
             // too, which a build in place in a local splices away.
             list += [ir::NdInsert { items: built! }];
@@ -1155,6 +1158,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           built = el_ex_object::field_vector(e, vars, v, r, d, fname, fe!);
           if built == null {
             return null;
+          }
+          if !e.first_pass && len(vars.lit_place) == 1 {
+            primed_place_check(e, vars, fname, v, mask_field_receiver(built!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
           }
           // A group member's header was zeroed with its siblings' (loft#924).
           if !group.contains(field_position(e, d, fname)) {
@@ -1177,6 +1183,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           if e.first_pass {
             found += [fname];
             continue;
+          }
+          if len(vars.lit_place) == 1 {
+            primed_place_check(e, vars, fname, v, kx.code);
           }
           fp = field_position(e, d, fname);
           in_group = group.contains(fp);
@@ -1465,11 +1474,34 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // place's root — or a local viewing its store — is evaluated into a `__ref_N` of the
         // value's type ahead of the first field write.  A read of the root through an
         // `OpGetField` at another field's offset than the destination's is spared.
-        if !e.first_pass && len(vars.lit_place) == 1 && (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText) && literal_place_read(e, vars, fc!, if vars.lit_root >= 0 { vars.lit_root } else { v }, vars.lit_place[0]!) {
-          lw = el_vars::work_ref(vars, x.tp);
-          vars.lit_stage += [el_ir::v_set(lw, fc!)];
-          fc = ir::NdVar { n: lw };
-          vars.lit_notes += ["{fname}:staged"];
+        if !e.first_pass && len(vars.lit_place) == 1 {
+          lroot0 = if vars.lit_root >= 0 { vars.lit_root } else { v };
+          lplace0 = vars.lit_place[0]!;
+          if !(at is TyOptional) && struct_ref(e, at) >= 0 && !el_types::is_pointer(at) && !el_types::owns_droppable(e, struct_ref(e, at), []) && (el_ir::unspan(fc!) is NdVar || el_ex_copy::record_read(e, el_ir::unspan(fc!))) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+            if nearest_root_field_off(e, lplace0, lroot0) >= 0 {
+              lfd = struct_ref(e, at);
+              lfk = ir::NdInt { n: el::def(e, lfd).known_type };
+              lpw = el_vars::work_ref_p2(vars, ir::TyReference { n: lfd, dep: [] });
+              vars.lit_stage += [el_ir::v_set(lpw, ir::NdNull), el_ir::v_block([el_ir::cl(e, "OpDatabase", [ir::NdVar { n: lpw }, lfk]), el_ir::cl(e, "OpCopyRecord", [el_ir::unspan(fc!), ir::NdVar { n: lpw }, lfk])], ir::TyVoid, "tuple_member_copy_fill")];
+              fc = ir::NdVar { n: lpw };
+              vars.lit_notes += ["{fname}:copy_staged"];
+            } else {
+              llw = el_vars::work_ref(vars, x.tp);
+              _ = el_vars::change_var_type(e, vars, llw, x.tp);
+              if el_ex_copy::record_read(e, el_ir::unspan(fc!)) {
+                el_vars::set_skip_free(vars, llw, "parse_object_field");
+              }
+              vars.lit_stage += [el_ir::v_set(llw, fc!)];
+              fc = ir::NdVar { n: llw };
+              vars.lit_notes += ["{fname}:staged"];
+            }
+          } else if (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+            lw = el_vars::work_ref(vars, x.tp);
+            _ = el_vars::change_var_type(e, vars, lw, x.tp);
+            vars.lit_stage += [el_ir::v_set(lw, fc!)];
+            fc = ir::NdVar { n: lw };
+            vars.lit_notes += ["{fname}:staged"];
+          }
         }
         list += [el_ex_object::set_field(e, d, a, r, fc!)];
         found += [fname];
@@ -1540,25 +1572,67 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
 // `reads_place(value, root, off)`: does `value` read the destination's root variable — every
 // occurrence not spared as `OpGetField(root, <another offset>, …)` where the destination is a
 // field of the root — or a local that views the root's store?
+fn mask_field_receiver(ops: vector<ir::Node>, recv: ir::Node) -> ir::Node {
+  urecv = el_ir::unspan(recv);
+  out: vector<ir::Node> = [];
+  for op in ops {
+    uop = el_ir::unspan(op);
+    match uop {
+      NdSet { var, inner } => {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr, args } => {
+            if len(args) > 0 && el_ir::unspan(args[0]!) == urecv {
+              out += [ir::NdSet { var: var, inner: ir::NdCall { def_nr: def_nr, args: [ir::NdNull] + args[1..] } }];
+              continue;
+            }
+          },
+          _ => {}
+        }
+      },
+      NdCall { def_nr, args } => {
+        if len(args) > 0 && el_ir::unspan(args[0]!) == urecv {
+          out += [ir::NdCall { def_nr: def_nr, args: [ir::NdNull] + args[1..] }];
+          continue;
+        }
+      },
+      _ => {}
+    }
+    out += [op];
+  }
+  ir::NdInsert { items: out }
+}
+
+fn primed_place_check(e: el::El, vars: el_vars::Vars, fname: text, v: integer, val: ir::Node) {
+  if len(vars.lit_place) != 1 {
+    return;
+  }
+  xroot = if vars.lit_root >= 0 { vars.lit_root } else { v };
+  xplace = vars.lit_place[0]!;
+  if xroot >= 0 && literal_place_read(e, vars, val, xroot, xplace) {
+    if nearest_root_field_off(e, xplace, xroot) < 0 {
+      vars.lit_notes += ["{fname}:element_primed"];
+    } else {
+      vars.lit_declined = "primed_reads_place";
+    }
+  }
+}
+
 fn nearest_root_field_off(e: el::El, place: ir::Node, root: integer) -> integer {
-  res = -1;
-  match place {
-    NdSpan { inner } => { res = nearest_root_field_off(e, inner, root); },
+  match el_ir::unspan(place) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if nm == "OpGetField" && len(args) == 3 {
-        if el_ir::unspan(args[0]!) == ir::NdVar { n: root } {
-          res = match el_ir::unspan(args[1]!) { NdInt { n: po } => po, _ => -1 };
-        } else {
-          res = nearest_root_field_off(e, args[0]!, root);
-        }
-      } else if len(args) > 0 && (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpRefFromChildRec") {
-        res = nearest_root_field_off(e, args[0]!, root);
+        po = match el_ir::unspan(args[1]!) { NdInt { n: fo } => fo, _ => -1 };
+        sub = nearest_root_field_off(e, args[0]!, root);
+        return if sub >= 0 { sub } else { po };
       }
+      if len(args) > 0 && (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpRefFromChildRec") {
+        return nearest_root_field_off(e, args[0]!, root);
+      }
+      -1
     },
-    _ => {}
+    _ => -1
   }
-  res
 }
 
 fn literal_place_read(e: el::El, vars: el_vars::Vars, value: ir::Node, root: integer, place: ir::Node) -> boolean {
@@ -2590,6 +2664,10 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     vars.comp_place = [fp!];
     c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner);
     vars.comp_place = [];
+    if !e.first_pass && len(vars.lit_place) == 1 {
+      cop = match c.code { NdInsert { items: cis } => mask_field_receiver(cis, fp!), _ => c.code };
+      primed_place_check(e, vars, fname, place_root(e, r), cop);
+    }
     // Inside an abandoned `rebuild_watch` attempt, a comprehension reading the destination root
     // falls back to `parse_vector_for`'s own-buffer route (`_vec_N`, `_elm_N`, `__vdb_N`).
     croot = place_root(e, r);
@@ -2628,6 +2706,9 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   vars.expect = kept_tp.tp;
   if e.first_pass {
     return [];
+  }
+  if len(vars.lit_place) == 1 {
+    primed_place_check(e, vars, fname, place_root(e, r), x.code);
   }
   fna = attr_nr(el::def(e, d), fname);
   fnull = fna >= 0 && (el::def(e, d).attributes[fna]!.typedef[0] ?? ir::TyVoid) is TyOptional;

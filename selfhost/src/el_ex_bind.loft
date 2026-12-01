@@ -523,6 +523,9 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
             if !dvar && sinkable_arms(e, vars, f, target: v) != 1 {
               return null;
             }
+            if !vars.sunk_vectors.contains(v) {
+              vars.sunk_vectors += [v];
+            }
             bl.operators[1] = ir::NdIf { cond: cond, t: el_ir::v_set(v, t), f: sink_arm(e, vars, v, f, x.tp) };
           },
           _ => { return null; }
@@ -535,6 +538,9 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
       }
       match bl.operators[1] {
         NdIf { cond, t, f } => {
+          if !vars.sunk_vectors.contains(v) {
+            vars.sunk_vectors += [v];
+          }
           bl.operators[1] = ir::NdIf { cond: cond, t: vec_copy_bind(e, vars, v, ex(t, el_types::base(el_vars::tp(vars, held))), in_arm: true).code, f: sink_arm(e, vars, v, f, x.tp) };
         },
         _ => { return null; }
@@ -550,7 +556,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
 // bind sinks into, the local set to null ahead of it.
 pub fn is_match_block(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block",
+    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block" || (block[0].name == "ncr" && len(block[0].operators) > 0),
     _ => false
   }
 }
@@ -558,6 +564,9 @@ pub fn is_match_block(n: ir::Node) -> boolean {
 // `sink_vec_arms`: each arm that copies a local binds as `vec_copy_bind` does, every other arm
 // sets the local to what it answers.
 pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  if !vars.sunk_vectors.contains(v) {
+    vars.sunk_vectors += [v];
+  }
   ex(sink_arm(e, vars, v, x.code, x.tp), ir::TyVoid)
 }
 

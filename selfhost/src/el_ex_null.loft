@@ -992,7 +992,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
     bt1 = ncr_type(e, x.code, b);
-    if record || el_convert::struct_enum(b) {
+    if record || el_convert::struct_enum(b) || b is TyVector {
       return ex(el_ir::v_block([x.code], bt1, "ncr"), bt1);
     }
     return ex(ir::NdNull, bt1);
@@ -3109,6 +3109,17 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     // (A fresh literal from a `vector<T>?` function is returned as it is too: a trailing one is
     // the tail the delivery renames the buffer onto, as the dense result's.)
     if result is TyOptional && el_types::base(result) is TyVector && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension) && (e.first_pass || match el_ir::unspan(v.code) { NdBlock { block: ob } => literal_backing_store(ob[0]) >= 0, _ => false }) {
+      rbuf_opt = if e.first_pass { -1 } else { vector_buffer(e, vars) };
+      rrow_opt = if e.first_pass { -1 } else { el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: olri } => olri, _ => ir::TyVoid }) };
+      if rbuf_opt >= 0 && rrow_opt >= 0 && (el_vars::name_of(vars, rbuf_opt) != "__retbuf" || len(vars.start_ret_deps) > 0) {
+        oba_lit = attr_nr(el::def(e, e.context), el_vars::name_of(vars, rbuf_opt));
+        if oba_lit >= 0 {
+          oret_lit = el::def(e, e.context).returned[0] ?? result;
+          e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(oret_lit)), [oba_lit]) }];
+        }
+        ob_lit = ir::NdVar { n: rbuf_opt };
+        return ex(ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ob_lit]), el_ir::cl(e, "OpAppendVector", [ob_lit, v.code, ir::NdInt { n: rrow_opt }]), ir::NdReturn { inner: ob_lit }] }, ir::TyNever);
+      }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // (…and so is a slice, `return a[0..k]`: its `iter_vec` block builds a store of its own.)

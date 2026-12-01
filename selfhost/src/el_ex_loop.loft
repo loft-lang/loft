@@ -588,7 +588,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   record = false;
   marked = false;
   // A vector element is its four-byte handle.
-  if elem is TyVector {
+  if el_types::base(elem) is TyVector {
     size = 4;
     record = true;
   }
@@ -2045,15 +2045,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [el_ir::v_set(comp, conv_body), el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
   }
   items: vector<ir::Node> = [];
+  froot = if len(vars.lit_place) > 0 { -1 } else { el_ex_base::place_root(e, dest) };
   if made && v < 0 {
-    // (A field's element borrows the record the field lies in.)
-    el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 { made_d } else { 0 }, dep: [el_ex_base::place_root(e, dest)] });
-  } else if v < 0 {
+    // (A field's element borrows the record the field lies in, unless `parse_object`'s `code` is a place projection.)
+    el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 { made_d } else { 0 }, dep: if froot >= 0 { [froot] } else { [] } });
+  } else if v < 0 && froot >= 0 {
     // (`unique_elm_var`: any element of a field's vector borrows what the field's place does.)
-    froot = el_ex_base::place_root(e, dest);
-    if froot >= 0 {
-      el_vars::depend(vars, celm, froot);
-    }
+    el_vars::depend(vars, celm, froot);
   }
   if v >= 0 && !append {
     if arg_vec_dest {
