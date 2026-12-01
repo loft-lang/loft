@@ -1077,7 +1077,8 @@ impl Parser {
                     self.var_usages(index_var, true);
                     *code = Value::Int(fn_d_nr as i32);
                     self.data.def_used(fn_d_nr);
-                    self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                    self.record_sandbox_fn_ref(fn_d_nr);
+                    self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
@@ -1350,6 +1351,7 @@ impl Parser {
                     *code = Value::Int(fq as i32);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
+                    self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
                     let ret_type = self.data.def(fq).returned().clone();
                     t = Type::Function(
@@ -1585,6 +1587,7 @@ impl Parser {
                             *code = Value::Int(member as i32);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
+                            self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
                                 Box::new(self.data.def(member).returned().clone()),
@@ -1690,7 +1693,8 @@ impl Parser {
             {
                 *code = Value::Int(fn_d_nr as i32);
                 self.data.def_used(fn_d_nr);
-                self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                self.record_sandbox_fn_ref(fn_d_nr);
+                self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
                 let ret_type = self.data.def(fn_d_nr).returned().clone();
                 t = Type::Function(
@@ -3813,6 +3817,9 @@ impl Parser {
                 false
             };
             let had_spec = self.lexer.has_token(":");
+            // `@C177`, `(F-Mode)` — `:j` is the DATA form: the built-in JSON at every depth,
+            // never the type's own `operator to_text`, whose text is for a reader.
+            let custom_fmt = custom_fmt && !(had_spec && self.spec_is_data());
             if had_spec {
                 if custom_fmt {
                     let spec = match &self.lexer.peek().has {
@@ -4587,6 +4594,10 @@ impl Parser {
 
     // Iterator for
     // <for> ::= <identifier> 'in' <range> '{' <block>
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per kind of source a `for` walks"
+    )]
     pub(crate) fn iter_for(&mut self, val: &mut Value, append_value: &mut u16) -> Type {
         if let Some(src_id) = self.lexer.has_identifier() {
             // loft#915 — the name this loop BINDS; its companions hang off it too.
@@ -4631,8 +4642,13 @@ impl Parser {
             // length (loft#1000), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
-            let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
-            let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
+            let it = Type::Iterator(
+                Box::new(var_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let (iter_next, walk_keep) =
+                self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
                 diagnostic!(
                     self.lexer,
@@ -4648,7 +4664,7 @@ impl Parser {
             {
                 create_iter = Value::Insert(vec![fill, create_iter]);
             }
-            let for_next = v_set(for_var, iter_next);
+            let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
             let in_loop = self.in_loop;
             self.in_loop = true;
@@ -4656,6 +4672,8 @@ impl Parser {
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
+            // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
+            let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&block, &if_step]);
             let mut lp = vec![for_next];
             let source = if pre_var.is_some() {
                 &create_iter
@@ -4671,6 +4689,7 @@ impl Parser {
                 &var_tp,
             );
             lp.extend(end);
+            lp.extend(keep);
             if if_step != Value::Null {
                 lp.push(v_if(if_step, Value::Null, Value::Continue(0)));
             }
@@ -4680,7 +4699,11 @@ impl Parser {
                 var_tp.clone()
             };
             lp.push(block);
-            let tp = Type::Iterator(Box::new(format_type), Box::new(Type::Null));
+            let tp = Type::Iterator(
+                Box::new(format_type),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             // For text loops, extra_init holds v_set(index_var, 0) which must be emitted at
             // the same scope level as the iterator init (outside the loop) so the slot
             // assigner sees {id}#index as live across the entire loop body.
@@ -4734,7 +4757,7 @@ impl Parser {
                 for_next.any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "rev step"));
             return self.vector_loop_break(source, iter_var, reversible);
         }
-        if matches!(in_type.base(), Type::Iterator(_, _)) {
+        if matches!(in_type.base(), Type::Iterator(..)) {
             return Vec::new();
         }
         let absent = self.item_absent(for_var, var_tp);
@@ -5447,7 +5470,11 @@ impl Parser {
             self.lexer.token(")");
             self.reverse_iterator = false;
         }
-        Type::Iterator(Box::new(elm_type), Box::new(Type::Null))
+        Type::Iterator(
+            Box::new(elm_type),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        )
     }
 
     /// `@FR-I-For` — record on the current loop every PLACE a loop source reads: a variable,

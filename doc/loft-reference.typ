@@ -9973,6 +9973,17 @@ pub enum CoroutineStatus {
 
 Lifecycle state of a coroutine frame. Transitions: Created -\> Running -\> Suspended -\> Running -\> ... -\> Exhausted.
 
+== Cursors
+
+```rust
+pub interface Steps {
+  type Item;
+  operator next(self: Self) -> Self.Item?;
+}
+```
+
+A type a `for` steps and `next(x)` takes one item from: it declares `operator next`, which answers its item or `null` at the end.  A generic over a cursor bounds on it: fn first\_two\<C: Steps\>(c: C) -\> vector\<C.Item\> { … } (`\@FR-I-Cursor`, `formal/iteration.md`.)
+
 == JSON
 
 ```rust

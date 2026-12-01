@@ -7,7 +7,9 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — and the zero is new, not the one this line used to carry. That one was
+OPEN: **5** — D-iter-20 to D-iter-24, opened 2026-12-01 with the rules under *Writes while a walk
+runs* (below, each with its issue).  Before them the count was 0, and that zero was new, not the
+one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
 TYPE (`tests/scripts/1074-combinators-over-tuple-elements.loft`) but never varies what the
 comprehension READS. Every cell drew from a source the destination does not name, so
@@ -24,6 +26,81 @@ opened and closed 2026-09-26 (loft#1695, below): a collection field source follo
 replaced it.  D-iter-9 and D-iter-10 opened and closed 2026-09-28 (loft#1710, below): the
 snapshot walk of a keyed kind yielded a record removed ahead of it, and accepted an append.
 D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE element whole.
+
+
+### D-iter-20 — OPEN (2026-12-01, loft#2721): a replaced collection is walked as the new one, or freed under the walk
+- **Violates:** `(I-Replace)`, `(I-For)` (the source is evaluated once).
+- **Where:** `Parser::loop_sources_replaced` / `check_loop_source_write` (`src/parser/expressions.rs`)
+  take the start-of-loop copy (loft#1695) only for a direct `=` in the body that pass 1 sees, and
+  not at all for a keyed source.
+- **Effect:** measured on main @ 0526fcd0e2, both backends.  A vector replaced by a call is walked
+  as the new one (`1 7 7 7 7` for `1 2 3`).  A `sorted` replaced by a call, in the body, or through
+  its holder ends the walk early (`2` for `2 4 6`); on `tuxedo-loft2` it walks the new one
+  (`2 100`).  A `hash` replaced by a call after a walk that grew it reads a FREED store: an
+  interpreter panic (`Store access out of bounds … the reference is corrupt`), and `SIGSEGV`
+  natively under `LOFT_POISON=1`.  Probes `c10-shared-cursor/full/r03`, `r07`, `r08`.
+- **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2r.
+- **Removal:** take the start-of-loop copy also where a call in the body may replace the source
+  (`reassigned_ref_params`, `src/scopes/view_walk.rs`), and for every collection kind.  A
+  store-lifetime defect, so it is closed in the compiler, the store records and `own_sweep.py`.
+
+### D-iter-21 — OPEN (2026-12-01, loft#2722): a snapshot walk never gives a key replaced ahead of it
+- **Violates:** `(I-Snapshot)` (a same-key replace takes the replaced record's place).
+- **Where:** `keyed_snapshot`'s walk holds records; a replace is an unlink and a new record
+  (`(Col-Group-Dup)`'s displacement), so the snapshot's entry is gone at its turn.
+- **Effect:** `h += [P{k:4,…}]` through a call while a hash walk is at key 2 answers ` 2a 6c` for
+  ` 2a 4NEW 6c`: a key the hash held throughout is never given, silently.  Probe `full/r06`.
+- **Status:** OPEN — § S2s.
+- **Removal:** the replacing record takes the replaced one's snapshot entry (or keeps its
+  identity, as `(Col-Group)` says a vector member's element write does).
+
+### D-iter-22 — OPEN (2026-12-01, loft#2723): the loop variable is not materialised when its collection is disturbed
+- **Violates:** `(I-Item)`, binding.md `(B-View)`, heap.md `(H-Materialise)`.
+- **Where:** `collect_views_to_materialise` (`src/scopes/view_walk.rs`) never names a loop
+  variable: it is bound from the walk's step block, which `view_place_in`
+  (`src/scopes/places.rs`) does not read as a projection.  A copy at that bind would also land
+  before the walk's null test.
+- **Effect:** a vector or `sorted` loop variable re-aims at another record after a removal or insert
+  before it, and a write through it lands in that record (`ps.remove(0); p.v = "W"` writes the
+  record after `p`).  An `index` or `hash` loop variable reads null once its record is removed or
+  replaced.  Inline and through a call.  Probes `full/f12`–`f14`.
+- **Status:** OPEN — § S2.
+- **Removal:** bind the step to a hidden `x#cur`, test it, then `x = x#cur` as a view of the walked
+  collection, where the view walk's existing strip copies it.  Only in loops whose body may
+  write a collection.
+
+### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector walk does not follow its elements
+- **Violates:** `(I-Position)` (the place is the element given last, followed through every move;
+  a reorder refused).
+- **Where:** a vector walk keeps a bare position (`x#index`, the step in `Parser::iterator`), and
+  no move operation knows a walk exists: `insert_vector`, `remove_vector`, `clear_vector`,
+  `sort_vector`, `reverse_vector` (`src/vector.rs`), `remove_vector_at`, `insert_vector_element`
+  (`src/database/`), and their C twins `loft_vec_insert`, `loft_vec_remove`, `loft_vec_clear`,
+  `loft_vec_sort`, `loft_vec_reverse`, `…_linked`, `…_remove_at` (`src/c/loft_rt.h`,
+  `loft_keyed.h`).  Only `x#remove` steps its own walk back.
+- **Effect:** measured on main @ 0526fcd0e2, both backends: a removal at or before the place
+  skips the next element (`1 2 4 5`); an insert before it gives the current one again
+  (`1 2 2 2 3 4 5`), and unbounded the loop never ends; a `sort` under the walk gives
+  `5 4 3 4 5`.  Silent.  Probe `full/r04`.
+- **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2v.
+- **Removal:** a side table of the walks active on a vector, keyed by `(store#, vector
+  record#)` — the record `collection_rec` derives from the slot every move and every step
+  already receives — in `Stores` and in `loft_cx`.  A walk that can meet a move (a body or
+  filter that is not read-only, every cursor) registers its place there, and steps from it.
+  Each move adjusts the places registered on its vector.  Growth that moves the vector to a
+  new record re-keys its entries.  A reorder is refused where the compiler sees the walk, and
+  halts naming it where it does not.  The table holds the walks active at one time — about
+  the depth of the walks under way — so a move scans a short list.
+
+### D-iter-23 — OPEN (2026-12-01, loft#2724): `x#remove` is refused in a slice walk, and a cursor has no `#remove`
+- **Violates:** `(I-Remove)`.
+- **Where:** the `#remove` check (`src/parser/collections.rs`, "only valid on a loop iteration
+  variable"); a cursor made by `as` has no remove request.
+- **Effect:** `for x in v[1..4] { x#remove; }` is refused, with a message that says `x` is not a
+  loop variable.  `it#remove` does not exist.  Probe `full/f10`.
+- **Status:** OPEN — § S4 (slice), § S8 (cursor).
+- **Removal:** a slice's `#remove` lowers to `OpRemove` and moves the slice's end back by one; a
+  cursor's is a request its generator's own loop runs at its next resume.
 
 > **D-iter-11 — OPENED AND CLOSED (2026-09-29). A comprehension that yields a tuple element
 > itself read the element's reference as its members.**  `(I-Comp)`: `[for x in v { x }]` is a

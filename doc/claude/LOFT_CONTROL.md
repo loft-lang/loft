@@ -91,6 +91,7 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#next`     | For **text** loops only: byte offset immediately **after** the current character.    |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
+| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted` or an `index` (a range of one included).  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop, a `hash`, `spatial` or `trie` and a cursor, which learn their end only by taking the next element. |
 | `v#remove`   | Remove the current element — in a filtered loop or a plain one (see below).          |
 
 **Collection type support matrix:**
@@ -144,14 +145,33 @@ direction being walked.
 for e in v { v += [4]; }  // ERROR: Cannot add elements to 'v' while it is being iterated
 ```
 
-This protects against infinite loops (vectors re-read their length each step) and data
-corruption (sorted/index insertions invalidate stored iterator positions).
+This protects a vector walk, which re-reads its length each step, against never ending, and
+a `hash`, `spatial` or `trie` walk, which would not see the record.
 
 Exceptions:
 - `e#remove` is safe and allowed — it adjusts the iterator position after removal, so every
   element is still visited. A filter chooses WHICH elements to drop; it is not what makes
   removal legal, and `for e in v { e#remove; }` empties the vector visiting each element once.
 - Field accesses are not blocked: `db.items += x` is allowed even if `db.items` is iterated via a local variable.
+- A `sorted` or an `index` may be added to: its walk resumes by key (below), so a record added
+  past the walk's place is given in its turn and one added behind it is not.
+
+**A walk over a `sorted` or an `index` resumes by key.**  Its place is the key it gave last, so
+a write between two steps changes nothing it gives wrongly — whether the body makes it, a
+function the body calls makes it, or another holder of a cursor over the collection does:
+
+```
+for p in db.by_name {
+    if p.name == "b" { db.by_name["b"] = null; grow(db); }  // remove this record, add many
+}
+// gives every key once, in order: the ones `grow` added past "b" too
+```
+
+The next step gives the smallest key above the one given last (the largest below it, walking
+`rev`); a key inserted past the walk's place is given in its turn, one inserted behind it is not,
+a removed one is not.  A range `db.by_name["b".."m"]` ends at its bound by key.  A `hash`, a
+`spatial` and a `trie` walk a snapshot taken when the loop starts: a record removed before the
+walk reaches it is not visited, and one added is not seen.
 
 ### While loops
 
@@ -203,7 +223,7 @@ for x in 1..5 {
 
 **Gotcha (INC#18).** `x#break` looks like an attribute access but is a jump
 instruction — it produces no value and cannot appear on the right of `=`.  The name
-must be a real loop variable: an ordinary local is refused with a message naming the
+must be a real loop variable, or a cursor a loop walks (below, `c#break`): any other local is refused with a message naming the
 loop variables that CAN be written (`n` is not a loop variable … write a plain `break`, or
 `i#break`); guard `tests/parse_errors.rs`.
 
@@ -294,6 +314,60 @@ left it, and a function handed `c` inside the loop takes its items from the same
 `operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
+
+Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `t as
+iterator<character>`, `c as iterator<integer>` for a type with `operator next`.  The cursor
+steps the same items in the same order as the loop would, and a handler handed it takes its
+parts — a command line is one loop and a few small functions:
+
+```grammar
+it = arguments() as iterator<text[#count]>;
+for a in it {
+  if a == "--file" { file = next(it) ?? panic("argument {it#count}: --file needs a name"); }
+}
+```
+
+`peek(c)` (or `c.peek()`) answers the item the next step will give and leaves it in the cursor:
+whoever steps next gets it, and `peek` at the end is `null`.  A cursor whose type keeps `#last`
+answers `c#last`, and a loop over it `x#last` — both a peek, read where asked, so the source runs
+one item early only where the type says so:
+
+```grammar
+it = arguments() as iterator<text[#last]>;
+for a in it { if a#last { … } }
+```
+
+A keyed collection is a cursor over its records in key order — `db.by_name as iterator<P>` —
+and, like its `for`, a cursor over a `sorted` or an `index` resumes by key when the collection
+changes between two steps.  A generic over a cursor bounds on
+`Steps` and names its item `C.Item`: `fn firsts<C: Steps>(c: C) -> iterator<C.Item>`.
+
+`c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function
+handed `c` can write it too: the function returns at once, and the caller leaves its
+`for x in c` right after the call.  This is how a handler that reads ahead ends the walk:
+
+```loft
+fn take_value(args: Args, flag: text) {
+  if flag == "--" { args#break; }      // the rest is not ours: stop the caller's loop
+}
+for a in args { if a.starts_with("-") { take_value(args, a); } }
+```
+
+The break passes through any depth of calls that hand `c` on.  Inside a package the compiler
+works out which functions break; a `pub` function, a lambda and a function value say it in the
+parameter's type, `g: iterator<T[#break]>`, and then break as any other.  It is refused where it
+has no loop to end: a call that can break a cursor no loop around it walks, a cursor kept in a
+field, and a breaking function whose parameter does not say so where it has to
+([formal/iteration.md](formal/iteration.md) `(I-Break)`).
+
+A cursor's type lists what it keeps after its element type, `iterator<T[#count]>`.  `g#count` is
+the number of items taken from `g` by anyone — the loop, a handler, a copy, `next` — since it was
+made, and it is still there after the loop ends.  The count is kept from where the cursor is
+made: the generator's return type, a declared binding `g: iterator<T[#count]> = gen()`, or
+`gen() as iterator<T[#count]>`.  An existing cursor cannot be made to count afterwards, so a
+function asking for `iterator<T[#count]>` refuses one that keeps none.  Inside the loop `x#count`
+stays the loop's own passes; the two differ when a handler takes items
+([formal/iteration.md](formal/iteration.md) `(I-Keep)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for

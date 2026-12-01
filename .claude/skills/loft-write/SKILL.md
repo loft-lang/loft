@@ -39,6 +39,10 @@ compile in a way that sends you looking in the wrong place.
 11. **A bare variant (`c = Red`) needs one owning enum** — when two enums share `Red`, write
     `Color.Red` unless the context picks one (§ Enums).
 12. **`text as integer` is `integer?`** — a parse can fail; write `s as integer ?? 0`.
+13. **`"{x}"` is for people, `"{x:j}"` is for programs** — a type's own `operator to_text` renders it
+    in `"{x}"` and `x as text` at every depth (fields, elements included), and that text need not
+    parse back.  Store or send `"{x:j}"`: the built-in form, which never calls `to_text` and reads
+    back with `text as T` (@C177).
 
 Before reimplementing stdlib or library functionality, run `make libcatalogue` and read the
 generated `doc/claude/LIBRARIES.md`, plus `loft install <name>`; stdlib signatures are in

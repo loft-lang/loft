@@ -1,0 +1,4 @@
+// EXPECT: refused
+struct E { k: text }
+struct H { h: hash<E[k]> }
+fn main() { h = H { h: [E { k: "a" }, E { k: "b" }] }; s = ""; for e in h.h { s += e.k; if e#last { s += "!"; } } println(s); }

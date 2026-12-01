@@ -2421,8 +2421,12 @@ LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) 
  * `cx->gens`: store number 0xFFFE, record slot + 1. */
 typedef struct { int32_t state; int32_t done; } loft_gen_head;
 /* `holds`: the holders that share the frame (`(G-Hold)`) — a release by one of several gives its
- * hold back, and the last one releases the frame. */
-typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; } loft_gen_slot;
+ * hold back, and the last one releases the frame.  `counted` / `taken` (`@FR-I-Keep`): a generator
+ * made to keep its count, and the items any holder took from it since. */
+typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; uint32_t counted; int64_t taken;
+    /* `@FR-I-Peek` — the item a peek saw, kept for the step that takes it: `stash_state` 0 none,
+     * 1 an item in `stash` (`stash_size` bytes, a `loft_text` when `stash_text`), 2 the end. */
+    void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text; } loft_gen_slot;
 
 static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *, void *, void *), void (*release)(loft_cx *, void *)) {
     uint32_t i = 0;
@@ -2439,6 +2443,12 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].resume = resume;
     cx->gens[i].release = release;
     cx->gens[i].holds = 1;
+    cx->gens[i].counted = 0;
+    cx->gens[i].taken = 0;
+    cx->gens[i].stash = 0;
+    cx->gens[i].stash_size = 0;
+    cx->gens[i].stash_state = 0;
+    cx->gens[i].stash_text = 0;
     loft_ref r = {0};
     r.store_nr = 0xFFFE;
     r.rec = i + 1;
@@ -2455,8 +2465,73 @@ static loft_gen_slot *loft_gen_of(loft_cx *cx, loft_ref g) {
  * that has run to its end leaves `*out` as it was — the null the caller put there. */
 static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
     loft_gen_slot *s = loft_gen_of(cx, g);
-    if (!s || ((loft_gen_head *) s->frame)->done) return;
+    if (!s) return;
+    /* `@FR-I-Peek` — a peeked item is taken without resuming: its ownership moves here. */
+    if (s->stash_state == 1) {
+        memcpy(out, s->stash, s->stash_size);
+        free(s->stash);
+        s->stash = 0;
+        s->stash_state = 0;
+        if (s->counted) s->taken++;
+        return;
+    }
+    if (s->stash_state == 2) {
+        s->stash_state = 0;
+        return;
+    }
+    if (((loft_gen_head *) s->frame)->done) return;
     s->resume(cx, s->frame, out);
+    /* The resume may make generators and move the table: find the slot again.  A step that
+     * leaves the generator live handed out an item (`@FR-I-Keep`). */
+    s = loft_gen_of(cx, g);
+    if (s && s->counted && !((loft_gen_head *) s->frame)->done) s->taken++;
+}
+
+/* OpCursorPeek (`@FR-I-Peek`): the item the next step gives, left in the generator.  `out` holds
+ * the caller's null; a text comes back as a copy the caller owns, the stash keeps the original.
+ * `kind`: 0 a plain value, 1 a text, 2 a store reference the take owns (`(G-Own)`). */
+static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int kind) {
+    int is_text = kind == 1;
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (!s) return;
+    if (s->stash_state == 0) {
+        if (((loft_gen_head *) s->frame)->done) {
+            s->stash_state = 2;
+        } else {
+            void *buf = malloc(size);
+            if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
+            memcpy(buf, out, size);
+            s->resume(cx, s->frame, buf);
+            s = loft_gen_of(cx, g);
+            if (!s) { free(buf); return; }
+            if (((loft_gen_head *) s->frame)->done) {
+                free(buf);
+                s->stash_state = 2;
+            } else {
+                s->stash = buf;
+                s->stash_size = size;
+                s->stash_state = 1;
+                s->stash_text = (uint8_t) kind;
+            }
+        }
+    }
+    if (s->stash_state == 1) {
+        if (is_text) loft_text_set(cx, (loft_text *) out, loft_view(cx, (loft_text *) s->stash));
+        else memcpy(out, s->stash, size);
+    }
+}
+
+/* OpCursorKeepCount (`@FR-I-Keep`): the generator keeps its count from here. */
+static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (s) s->counted = 1;
+    return g;
+}
+
+/* OpCursorCount (`@FR-I-Keep`): `it#count`, the items taken since it began counting. */
+static int64_t loft_cursor_count(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    return s ? s->taken : 0;
 }
 
 /* OpCoroutineRetain (State::coroutine_retain): one more holder of the frame. */
@@ -2500,6 +2575,15 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
         s->holds--;
         return;
     }
+    if (s->stash_state == 1) {
+        /* An untaken item is the stash's (`(G-Own)`): a text, or a store reference, released. */
+        if (s->stash_text == 1) loft_text_free(cx, (loft_text *) s->stash);
+        else if (s->stash_text == 2 && ((loft_ref *) s->stash)->store_nr != 0xFFFF)
+            loft_free_ref(cx, *(loft_ref *) s->stash);
+        free(s->stash);
+    }
+    s->stash = 0;
+    s->stash_state = 0;
     s->release(cx, s->frame);
     s->frame = 0;
 }

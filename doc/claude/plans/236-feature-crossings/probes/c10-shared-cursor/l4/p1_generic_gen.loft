@@ -1,0 +1,13 @@
+// EXPECT: 1 2 3|a b|p q|2
+struct P { n: text }
+fn walk<T>(v: vector<T>) -> iterator<T> { for e in v { yield e; } }
+fn main() {
+  s = "";
+  for x in walk([1, 2, 3]) { s += " {x}"; }
+  s += "|";
+  for t in walk(["a", "b"]) { s += " {t}"; }
+  s += "|";
+  for p in walk([P { n: "p" }, P { n: "q" }]) { s += " {p.n}"; }
+  g = walk([7, 8]) as iterator<integer[#count]>; a = next(g); b = next(g);
+  println("{s.trim()}|{g#count}".replace("| ", "|"));
+}

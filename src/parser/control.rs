@@ -2663,8 +2663,8 @@ impl Parser {
             // a generator body, a program with no generator in it failed to compile.  A
             // generator body ending in such an `if` is still refused, at the body's own tail.
             let delivers_handle =
-                context != "return from block" && matches!(t.base(), Type::Iterator(_, _));
-            let is_generator = matches!(result, Type::Iterator(_, _)) && !delivers_handle;
+                context != "return from block" && matches!(t.base(), Type::Iterator(..));
+            let is_generator = matches!(result, Type::Iterator(..)) && !delivers_handle;
             if is_generator && !self.first_pass && !matches!(*t, Type::Void | Type::Never) {
                 let msg = "a generator's body produces values only through `yield`, so this \
                            tail value is discarded — `for v in <generator>() { yield v; }` \
@@ -7220,7 +7220,7 @@ impl Parser {
         let tp = if Self::is_untyped_empty_literal(code, tp) {
             slice_tp = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
             &slice_tp
-        } else if let Type::Iterator(elm, _) = tp.base()
+        } else if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             slice_tp = Type::Vector(elm.clone(), crate::data::Deps::none());
@@ -8132,7 +8132,7 @@ impl Parser {
             } else {
                 Type::Reference(*dnr, dep.clone())
             }
-        } else if let Type::Iterator(i_tp, _) = &in_type {
+        } else if let Type::Iterator(i_tp, ..) = &in_type {
             if **i_tp == Type::Null {
                 self.count_type()
             } else {
@@ -15566,7 +15566,7 @@ impl Parser {
             //
             // The message names `break` and NOT a bare `return;` because only `break` is a
             // working cure.
-            if !self.first_pass && matches!(r_type, Type::Iterator(_, _)) {
+            if !self.first_pass && matches!(r_type, Type::Iterator(..)) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -16066,7 +16066,7 @@ impl Parser {
                 // OpCopyRecord, then return `__ref_1`.  Mirrors the
                 // Vector arm's OpAppendVector treatment.
             }
-        } else if !self.first_pass && matches!(r_type, Type::Iterator(_, _)) {
+        } else if !self.first_pass && matches!(r_type, Type::Iterator(..)) {
             // Enforces @FR-G-Return — the BARE spelling, which the rule names alongside the
             // valued one above, and which gets the same message.
             //
@@ -16803,7 +16803,7 @@ impl Parser {
             special,
             "map" | "filter" | "reduce" | "par_fold" | "parallel_for"
         ) && let Some(first) = types.first()
-            && let Type::Iterator(elm, _) = first.base()
+            && let Type::Iterator(elm, ..) = first.base()
             && list.first().is_some_and(Self::slice_shaped)
         {
             slice_list = list.to_vec();
@@ -17068,7 +17068,7 @@ impl Parser {
                 // returns a `String` where Rust expected a tuple.
                 // A nullable handle is one too — an element read with a computed index
                 // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
-                if let Type::Iterator(inner, _) = types[0].base() {
+                if let Type::Iterator(inner, ..) = types[0].base() {
                     let yield_tp = (**inner).clone();
                     let byte_size = i32::from(crate::variables::size(
                         &yield_tp,
@@ -17140,7 +17140,43 @@ impl Parser {
                 }
             }
             // A nullable iterator is one too: a null handle answers true (`coroutine_exhausted`).
-            "exhausted" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(_, _)) => {
+            // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
+            // record it answers is a view of the one the cursor keeps (the step that takes it
+            // hands it over); a text is a copy.
+            "peek" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
+                let Type::Iterator(inner, ..) = types[0].base() else {
+                    return Type::Unknown(0);
+                };
+                let yield_tp = (**inner).clone();
+                if matches!(yield_tp.base(), Type::Tuple(_)) {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`peek` shows the end as null, and a tuple has no null of its own — \
+                             step with `next` and keep what it gave"
+                        );
+                    }
+                    return yield_tp;
+                }
+                let byte_size = i32::from(crate::variables::size(
+                    &yield_tp,
+                    &crate::data::Context::Argument,
+                ));
+                let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
+                let value_size: i32 = (channel_tag << 8) | byte_size;
+                *val = Value::Call(
+                    self.data.def_nr("OpCursorPeek"),
+                    vec![list[0].clone(), Value::Int(value_size)],
+                );
+                return match (yield_tp.base(), list[0].unspan()) {
+                    (Type::Reference(..) | Type::Enum(_, true, _), Value::Var(v)) => {
+                        yield_tp.depending(*v)
+                    }
+                    _ => yield_tp,
+                };
+            }
+            "exhausted" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(..)) => {
                 self.state_route("call:exhausted");
                 // CO1.3c: exhausted(gen) on a coroutine iterator.
                 let op = self.data.def_nr("OpCoroutineExhausted");
@@ -17456,6 +17492,20 @@ impl Parser {
             // Each block emits OpCreateStack → 12-byte DbRef, matching callee's &text param.
             // Order: visible params → work bufs → __closure (must match callee slot layout).
             // prepend v_set(wv, "") to clear the buffer so loop iterations start fresh.
+            // `@FR-I-Break` — a parameter the function type writes `iterator<T[#break]>` takes
+            // a flag right after the visible arguments, where the callee's signature put it.
+            let break_mark = self.break_checks.len();
+            for (i, pt) in param_types.iter().enumerate() {
+                if pt.declares_break() {
+                    let arg = converted.get(i).cloned();
+                    let written = match arg.as_ref().map(Value::unspan) {
+                        Some(Value::Var(v)) => self.vars.name(*v).to_string(),
+                        _ => format!("argument {}", i + 1),
+                    };
+                    let flag = self.break_flag_arg(arg.as_ref(), name, &written);
+                    converted.push(flag);
+                }
+            }
             self.push_fnref_text_buffers(&mut converted, &work_vars);
             // inject hidden __closure argument — the closure allocation
             // expression is generated inline so it runs at the call site, avoiding
@@ -17476,11 +17526,12 @@ impl Parser {
             // at runtime.  `get_field` produces the (d_nr,
             // closure_DbRef) tuple via the new fn_ref_field_read
             // gate added in P215 (parser/mod.rs::get_field).
-            let call_ir = if through_link {
+            let mut call_ir = if through_link {
                 self.call_through_fn_link(v_nr, &slot_tp, converted, ret_type.as_ref())
             } else {
                 Value::CallRef(v_nr, converted)
             };
+            self.wrap_break_checks(&mut call_ir, &ret_type, break_mark);
             // P215: detect "this name was captured from outer scope" by
             // checking `captured_names` (populated either in this turn
             // through Step 1 above, or in a prior pass).  `name_exists`
@@ -17952,14 +18003,19 @@ impl Parser {
         let for_var = self.create_unique("reduce_elm", &var_tp);
         self.vars.defined(for_var);
 
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
 
-        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(_, _))
+        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(..))
             && let Value::Set(_, rhs) = for_next.unspan()
             && let Value::Call(d, next_args) = rhs.unspan()
             && self.data.def(*d).name() == "OpCoroutineNext"
@@ -17979,7 +18035,7 @@ impl Parser {
             && matches!(in_type.base(), Type::Vector(_, _))
         {
             Value::Insert(self.vector_loop_break(&Value::Var(v), iter_var, false))
-        } else if !matches!(in_type.base(), Type::Iterator(_, _)) {
+        } else if !matches!(in_type.base(), Type::Iterator(..)) {
             let test_for = self.item_absent(for_var, &var_tp);
             v_if(
                 test_for,
@@ -18059,7 +18115,9 @@ impl Parser {
             v_set(acc_var, fold_call)
         };
 
-        let loop_body = vec![for_next, break_if_null, fold_step];
+        // `@FR-I-Resume` — the fold may write the collection it walks: keep the key given.
+        let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&fold_step]);
+        let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
 
         // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
         // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.

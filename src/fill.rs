@@ -239,6 +239,10 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     ne_bool::<false>,
     iterate::<false>,
     step::<false>,
+    walk_begin::<false>,
+    walk_link::<false>,
+    walk_step::<false>,
+    walk_end::<false>,
     append_copy::<false>,
     place_record::<false>,
     move_record::<false>,
@@ -292,6 +296,9 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     null_reported::<false>,
     tag_v_c_jump::<false>,
     new_record_n_p::<false>,
+    cursor_peek::<false>,
+    step_key::<false>,
+    walk_last::<false>,
     cast_text_from_bool::<false>,
     range_default::<false>,
     narrow32::<false>,
@@ -391,6 +398,8 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     coroutine_retain::<false>,
     set_child_rec::<false>,
     database_n_p::<false>,
+    cursor_keep_count::<false>,
+    cursor_count::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -612,6 +621,10 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     ne_bool::<true>,
     iterate::<true>,
     step::<true>,
+    walk_begin::<true>,
+    walk_link::<true>,
+    walk_step::<true>,
+    walk_end::<true>,
     append_copy::<true>,
     place_record::<true>,
     move_record::<true>,
@@ -665,6 +678,9 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     null_reported::<true>,
     tag_v_c_jump::<true>,
     new_record_n_p::<true>,
+    cursor_peek::<true>,
+    step_key::<true>,
+    walk_last::<true>,
     cast_text_from_bool::<true>,
     range_default::<true>,
     narrow32::<true>,
@@ -764,6 +780,8 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     coroutine_retain::<true>,
     set_child_rec::<true>,
     database_n_p::<true>,
+    cursor_keep_count::<true>,
+    cursor_count::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -985,6 +1003,10 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     ne_bool_r,
     iterate_r,
     step_r,
+    walk_begin_r,
+    walk_link_r,
+    walk_step_r,
+    walk_end_r,
     append_copy_r,
     place_record_r,
     move_record_r,
@@ -1038,6 +1060,9 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     null_reported_r,
     tag_v_c_jump_r,
     new_record_n_p_r,
+    cursor_peek_r,
+    step_key_r,
+    walk_last_r,
     cast_text_from_bool_r,
     range_default_r,
     narrow32_r,
@@ -1137,6 +1162,8 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     coroutine_retain_r,
     set_child_rec_r,
     database_n_p_r,
+    cursor_keep_count_r,
+    cursor_count_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -5615,6 +5642,64 @@ fn step_r(s: &mut State, r: Regs) -> Regs {
 }
 
 #[inline(always)]
+fn walk_begin<const F: bool>(s: &mut State) {
+    let operands = s.operands(3);
+    let v_rev = operands.get::<u8>(0);
+    let v_site = operands.get::<u16>(1);
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = s.walk_begin(&v_vec, v_rev, v_site);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_begin_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_begin::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_link<const F: bool>(s: &mut State) {
+    let operands = s.operands(3);
+    let v_rev = operands.get::<u8>(0);
+    let v_site = operands.get::<u16>(1);
+    let v_token = s.get_stack_m::<F, DbRef>();
+    let v_at = s.get_stack_m::<F, DbRef>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    s.walk_link(&v_vec, &v_at, &v_token, v_rev, v_site);
+}
+
+fn walk_link_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_link::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_step<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let new_value = crate::walks::step(v_walk);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_step_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_step::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_end<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    crate::walks::end(v_walk);
+}
+
+fn walk_end_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_end::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
 fn remove<const F: bool>(s: &mut State) {
     s.remove();
 }
@@ -7144,6 +7229,67 @@ fn new_record_n_p<const F: bool>(s: &mut State) {
 fn new_record_n_p_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     new_record_n_p::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_keep_count<const F: bool>(s: &mut State) {
+    let v_gen = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_keep_count(v_gen);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_keep_count_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_keep_count::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_count<const F: bool>(s: &mut State) {
+    let v_gen = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_count(&v_gen);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_count_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_count::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_peek<const F: bool>(s: &mut State) {
+    let operands = s.operands(2);
+    let v_value_size = operands.get::<u16>(0);
+    s.cursor_peek(u32::from(v_value_size));
+}
+
+fn cursor_peek_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_peek::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn step_key<const F: bool>(s: &mut State) {
+    s.step_key();
+}
+
+fn step_key_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    step_key::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_last<const F: bool>(s: &mut State) {
+    s.walk_last();
+}
+
+fn walk_last_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_last::<true>(s);
     s.regs_out()
 }
 

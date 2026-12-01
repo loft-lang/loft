@@ -5170,12 +5170,12 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
     }
     let def = data.def(fn_nr);
     let name = def.name();
-    if name == "OpCoroutineNext" || name == "OpCoroutineExhausted" {
+    if name == "OpCoroutineNext" || name == "OpCursorPeek" || name == "OpCoroutineExhausted" {
         return true;
     }
     def.is_loft_defined()
         && def.code != Value::Null
-        && !matches!(def.returned.base(), Type::Iterator(_, _))
+        && !matches!(def.returned.base(), Type::Iterator(..))
 }
 
 /// @PLN164 B1 — does the bind `v = value` ADOPT the record the callee minted?  True when

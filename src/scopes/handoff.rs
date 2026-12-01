@@ -388,7 +388,7 @@ pub(crate) fn handle_handoff(
     let Value::Var(g) = args.get(2)?.unspan() else {
         return None;
     };
-    matches!(function.tp(*g).base(), Type::Iterator(_, _)).then_some(*g)
+    matches!(function.tp(*g).base(), Type::Iterator(..)).then_some(*g)
 }
 
 /// The locals that hold the CALLER's record on every path ([`Function::mark_caller_record`]).

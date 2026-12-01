@@ -1,0 +1,8 @@
+// EXPECT: 3 2 1 | 0 | x y
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+struct Tc { items: vector<text>, i: integer }
+operator next(self: Tc) -> text? { if self.i >= len(self.items) { return null; } t = self.items[self.i]; self.i += 1; t }
+interface Steps { type Item; operator next(self: Self) -> Self.Item? }
+fn wrap<C: Steps>(c: C) -> iterator<C.Item> { for x in c { yield x; } }
+fn main() { c = Cd { n: 3 }; s = ""; for x in wrap(c) { s += " {x}"; } t = Tc { items: ["x", "y"], i: 0 }; u = ""; for w in wrap(t) { u += " {w}"; } println("{s.trim()} | {c.n} | {u.trim()}"); }

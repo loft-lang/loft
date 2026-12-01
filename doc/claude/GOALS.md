@@ -373,6 +373,26 @@ good enough to be fun ([LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md): cross-targe
 parity + the registry `verified` mark). That quality bar — not extraction — is the
 work moving up.
 
+### The three designs loft exists to make easy
+
+Most of what loft gains is flair, and it is needed too.  Three designs are the reason the
+language exists — the owner's ideas of what should be easy to program, and rare in other
+languages:
+
+1. **The `for` loop as a select statement** — a loop that filters, binds and answers in one
+   construct (`for x in v if c`, a comprehension), with the loop's own facts read where they are
+   asked: `x#index`, `x#count`, `x#first`, `x#last`, `x#remove`
+   ([LOFT_CONTROL.md](LOFT_CONTROL.md)).
+2. **PEG in the matcher** — `match` patterns that read like grammar notation, never regex, and
+   never the only way to read data (@C89, @PLN35).
+3. **The flexible iterator** — a cursor is a place every holder shares: a `for` and `next(c)`
+   step it, a function handed it takes its parts (`-abc`, `--file <name>`), `c#break` from that
+   function ends the caller's loop, and the cursor's type says what it keeps
+   (`iterator<T[#count, #break]>`) — `formal/iteration.md` `(I-Cursor)`, `(I-Break)`,
+   `(I-Keep)`.
+
+A change that makes one of these harder to write is weighed against that, whatever it adds.
+
 ---
 
 ## The goals at a glance

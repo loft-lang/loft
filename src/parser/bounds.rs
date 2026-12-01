@@ -214,8 +214,8 @@ impl Parser {
 
     /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
     /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
-    /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, or a
-    /// `vector`?
+    /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
+    /// `vector`, or a generator handle (its kind)?
     pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
         if self.data.is_type_var_placeholder(concrete_nr) {
             return false;
@@ -224,7 +224,9 @@ impl Parser {
         match self.data.def_type(concrete_nr) {
             DefType::Struct => !name.starts_with("__tuple<"),
             DefType::Enum | DefType::EnumValue => true,
-            _ => name == "vector",
+            // A generator handle renders as its kind (loft#1585): the bound follows the
+            // formatter (`@C177`, one predicate).
+            _ => name == "vector" || name == "iterator",
         }
     }
 
@@ -338,6 +340,11 @@ impl Parser {
                 "it needs {}, which only the built-in types define",
                 Self::member_symbol(method_suffix, arity)
             ),
+            // `@C177`, `(G-Sat-Print)` — a type the formatter cannot render is told so, not sent
+            // looking for a `to_text` it could not declare.
+            None if method_suffix.trim_start_matches('#') == "to_text" => {
+                "it has no text rendering".to_string()
+            }
             None => format!("missing {method_suffix}"),
         }
     }
@@ -791,6 +798,10 @@ impl Parser {
     /// Every reason `concrete_nr` fails `g_nr`'s bounds and its associated types' bounds, as
     /// the words a diagnostic prints — empty when it satisfies them.  The one home of the
     /// judgement [`Self::check_satisfaction`] and [`Self::satisfies`] both read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each variable's binding judged against its own bounds and its associated types', in one place"
+    )]
     pub(super) fn satisfaction_messages(
         &self,
         g_nr: u32,
@@ -818,6 +829,22 @@ impl Parser {
                 self.shown_type_name(concrete_nr)
             };
             let bounds = self.var_bounds(g_nr, *holder, i == 0);
+            // `@C177`, `(G-Sat-Print)` — the bound and the formatter ask one question: a
+            // function value has no text rendering (a format of one is refused), so it is not
+            // `Printable`, although its type is kept as an integer's.
+            if matches!(bound.base(), Type::Function(..))
+                && let Some(&p) = bounds
+                    .iter()
+                    .find(|&&b| self.data.def(b).name() == "Printable")
+            {
+                let shown = bound.source_name(&self.data);
+                let iface_name = self.data.def(p).name();
+                messages.push(format!(
+                    "'{shown}' does not satisfy interface '{iface_name}': a function value has no \
+                     text rendering"
+                ));
+                continue;
+            }
             for &iface_nr in &bounds {
                 let iface_name = self.data.def(iface_nr).name().to_string();
                 let failures = self.satisfaction_failures(iface_nr, concrete_nr);

@@ -122,6 +122,12 @@ impl Cx<'_> {
             matches!(self.stores.types[tp as usize].parts, Parts::ChildRec(c)
                 if self.stores.child_rec_is_value(c))
         });
+        // `@C177` — the overrides a DISPLAY render calls are declared ahead of the renders.
+        for &tp in types.iter() {
+            if let Some(proto) = self.display_override_proto(tp) {
+                out.push_str(&proto);
+            }
+        }
         for &tp in types.iter() {
             let _ = writeln!(
                 out,
@@ -155,6 +161,11 @@ impl Cx<'_> {
                 "static void {body}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{"
             );
             out.push_str("    if (r.rec == 0) { loft_push(cx, s, \"null\", 4); return; }\n");
+            // `@C177`, `(F-Mode)` — DISPLAY renders a type with its own `operator to_text` by
+            // it, at every depth; DATA (`fmt & 2`, `:j`) never does.
+            if let Some(call) = self.display_override_call(tp) {
+                out.push_str(&call);
+            }
             // `@FR-F-Render-Ref` — a record's pointer is the path the walk wrote it at.
             if matches!(
                 self.stores.types[tp as usize].parts,
@@ -166,6 +177,72 @@ impl Cx<'_> {
             out.push_str("}\n");
         }
         out
+    }
+
+    /// `@C177` — the DISPLAY branch of `loft_show{tp}` when the type has its own
+    /// `operator to_text`: the override's text, appended, and the render ends.  A nested value
+    /// receives the empty spec (the hole's spec shapes the rendering as a whole).  `None` for a
+    /// type without one, and for an override whose calling shape this cannot make (a hidden
+    /// parameter that is not its text work buffer).
+    fn display_override_proto(&self, tp: u16) -> Option<String> {
+        self.display_override_call(tp)?;
+        let o = self
+            .data
+            .render_overrides()
+            .into_iter()
+            .find(|(t, _)| *t == tp)?
+            .1;
+        let def = self.data.def(o);
+        let mut params = vec!["loft_cx *cx".to_string()];
+        let mut visible = 0;
+        for a in def.attributes() {
+            if a.hidden {
+                params.push("loft_text *".into());
+            } else {
+                params.push(if visible == 0 {
+                    "loft_ref".into()
+                } else {
+                    "loft_str".into()
+                });
+                visible += 1;
+            }
+        }
+        Some(format!(
+            "static loft_text {}({});\n",
+            super::spell_twin(self.data, &crate::twins::TwinKey::plain(o)),
+            params.join(", ")
+        ))
+    }
+
+    fn display_override_call(&self, tp: u16) -> Option<String> {
+        let o = self
+            .data
+            .render_overrides()
+            .into_iter()
+            .find(|(t, _)| *t == tp)?
+            .1;
+        let def = self.data.def(o);
+        let mut args = vec!["cx".to_string()];
+        let mut visible = 0;
+        for a in def.attributes() {
+            if !a.hidden {
+                args.push(if visible == 0 {
+                    "r".into()
+                } else {
+                    "loft_lit(cx, \"\", 0)".into()
+                });
+                visible += 1;
+            } else if crate::native_gate::is_text_work_buffer(&a.typedef) {
+                args.push("&w".into());
+            } else {
+                return None;
+            }
+        }
+        Some(format!(
+            "    if (!(fmt & 2)) {{\n        loft_text w = {{ 0, 0, 0 }};\n        loft_text t = {}({});\n        loft_format_text(cx, s, loft_view(cx, &t), INT64_C(0), 2, 32);\n        loft_text_free(cx, &t);\n        loft_text_free(cx, &w);\n        return;\n    }}\n",
+            super::spell_twin(self.data, &crate::twins::TwinKey::plain(o)),
+            args.join(", ")
+        ))
     }
 
     /// `write_struct` over `fields`, for a type whose layout they are: `loft_showf{tp}`,

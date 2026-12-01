@@ -414,7 +414,7 @@ impl Run<'_> {
             // (`coroutine_layout::yield_handed_temps`, the one home both code generators read).
             Value::Yield(y)
                 if matches!(self.data.def(self.d_nr).returned().base(),
-                    crate::data::Type::Iterator(inner, _)
+                    crate::data::Type::Iterator(inner, ..)
                         if crate::coroutine_layout::yield_handed_over(inner)) =>
             {
                 let (mut s, value) = self.eval(y, st)?;

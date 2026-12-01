@@ -69,6 +69,15 @@ impl Cx<'_> {
                     .map(|c| (c, false)),
             })
             .collect::<Option<Vec<_>>>()?;
+        // `@FR-I-Break` — the flags of the `#break` parameters follow the visible ones, as the
+        // call through the value hands them.
+        let mut params = params;
+        params.extend(
+            def.attributes()
+                .iter()
+                .filter(|a| a.hidden && a.name.starts_with("__brk_"))
+                .map(|_| (CType::Bool, true)),
+        );
         Some((params, self.return_ctype(d, attr_places)?))
     }
 
@@ -401,9 +410,19 @@ impl Cx<'_> {
         };
         let mut uses_vec_buf = false;
         let mut rb_used = false;
+        let n_visible = def
+            .attributes()
+            .iter()
+            .filter(|a| !a.hidden && a.name != "__closure")
+            .count();
+        let mut flags = 0;
         for (i, a) in def.attributes().iter().enumerate() {
             if a.name == "__closure" {
                 args.push("f.clos".to_string());
+            } else if a.hidden && a.name.starts_with("__brk_") {
+                // `@FR-I-Break` — the caller's flag, after the visible arguments.
+                args.push(format!("a{}", n_visible + flags));
+                flags += 1;
             } else if !a.hidden {
                 if places.get(visible) == Some(&true) {
                     mask |= 1 << i;

@@ -1,0 +1,2 @@
+// EXPECT: a
+fn main() { s = ""; for x in ["a", "b"] { s += x; if x#last { s += "!"; } break; } println(s); }

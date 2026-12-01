@@ -1,0 +1,22 @@
+struct P { n: text }
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+
+fn skip(it: iterator<text[#last]>) { x = next(it); }
+fn main() {
+  g: iterator<integer[#last]> = gen();
+  s = "";
+  for x in g { s += "{x}"; if x#last { s += "!"; } else { s += ","; } }
+  it = ["a", "skip", "x", "b"] as iterator<text[#last]>;
+  for w in it { if w == "skip" { skip(it); continue; } s += " {w}"; if w#last { s += "!"; } }
+  h: iterator<P[#last]> = recs();
+  for r in h { s += " {r.n}"; if r#last { s += "!"; } }
+  c: iterator<integer[#last]> = gen();
+  l0 = c#last;
+  y = next(c);
+  y = next(c);
+  y = next(c);
+  assert(s == "1,2,3! a b! p q!" and !l0 and c#last, "last: {s} {l0} {c#last}");
+}
+

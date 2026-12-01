@@ -784,11 +784,15 @@ impl State {
         // explicitly so that text_owned, stack_bytes, and call_frames are released
         // when a `for` loop exits early (before the generator exhausts).
         if db.store_nr == super::COROUTINE_STORE {
+            self.release_cursor_count(&db);
+            self.release_cursor_stash(&db);
             self.free_coroutine(&db);
             return;
         }
         // @PLN199 D1 — a compiled library's generator lives in the host's native table.
         if db.store_nr == crate::database::NATIVE_COROUTINE_STORE {
+            self.release_cursor_count(&db);
+            self.release_cursor_stash(&db);
             self.release_native_text_yield(db);
             crate::coroutine_host::free_native_coroutine(db, &mut self.database);
             return;
@@ -857,6 +861,17 @@ impl State {
                 val.pos
             );
         }
+        // `@C177`, `(F-Mode)` — a DISPLAY render (no `:j`) writes a type's own
+        // `operator to_text` at every depth; DATA never does.
+        let table = if format & 2 == 0 {
+            self.display_overrides().to_vec()
+        } else {
+            Vec::new()
+        };
+        let display = !table.is_empty();
+        if display {
+            self.database.begin_display(table);
+        }
         let mut s = String::new();
         let top = ShowDb {
             stores: &self.database,
@@ -874,7 +889,61 @@ impl State {
         };
         // `@FR-F-Render-Ref` — references render as pointers, `$refs` beside them.
         self.database.render_top(&mut s, &top);
+        if display {
+            let met = self.database.end_display();
+            if !met.is_empty() {
+                let texts: Vec<String> = met
+                    .iter()
+                    .map(|&(db, o)| self.call_display_override(o, db))
+                    .collect();
+                s = crate::database::fill_display_marks(&s, &texts);
+            }
+        }
         s
+    }
+
+    /// `@C177` — the program's types with their own `operator to_text`, read once.
+    fn display_overrides(&mut self) -> &[(u16, u32)] {
+        if self.render_table.is_none() {
+            let table = self
+                .data_ptr
+                .get()
+                .map(crate::data::Data::render_overrides)
+                .unwrap_or_default();
+            self.render_table = Some(table);
+        }
+        self.render_table.as_deref().unwrap_or(&[])
+    }
+
+    /// `@C177` — the text the override `o` gives the record at `db`; a nested value receives
+    /// the empty spec, since the hole's spec shapes the rendering as a whole.
+    fn call_display_override(&mut self, o: u32, db: DbRef) -> String {
+        let mut this = crate::host_abi::LibArg::ZERO;
+        this.dbref = db;
+        let mut spec = crate::host_abi::LibArg::ZERO;
+        spec.text_ptr = "".as_ptr();
+        spec.text_len = 0;
+        let visible = self.data_ptr.get().map_or(1, |d| {
+            d.def(o).attributes().iter().filter(|a| !a.hidden).count()
+        });
+        let args: Vec<crate::host_abi::LibArg> = if visible > 1 {
+            vec![this, spec]
+        } else {
+            vec![this]
+        };
+        let none = DbRef {
+            store_nr: 0,
+            rec: 0,
+            pos: 0,
+        };
+        let ret = self.call_back(o, none, &args);
+        if ret.text_ptr.is_null() {
+            return "null".to_string();
+        }
+        // SAFETY: `call_back` answers a text as the bytes of `call_back_text`, valid until the
+        // next call back.
+        let bytes = unsafe { std::slice::from_raw_parts(ret.text_ptr, ret.text_len) };
+        String::from_utf8_lossy(bytes).into_owned()
     }
 
     pub fn database(&mut self) {
@@ -1414,6 +1483,13 @@ impl State {
 
     pub(super) fn stack_key(&mut self, size: u8, keys: &[Key]) -> Vec<Content> {
         let mut key = Vec::new();
+        self.stack_key_into(size, keys, &mut key);
+        key
+    }
+
+    /// [`Self::stack_key`] into `key`, which is cleared first and keeps its room.
+    pub(super) fn stack_key_into(&mut self, size: u8, keys: &[Key], key: &mut Vec<Content>) {
+        key.clear();
         for (k_nr, k) in keys.iter().enumerate() {
             if k_nr >= size as usize {
                 break;
@@ -1440,7 +1516,6 @@ impl State {
                 _ => panic!("Unknown key type"),
             }
         }
-        key
     }
 
     /**
@@ -1452,6 +1527,12 @@ impl State {
         let state_var = self.code::<u16>();
         let on = self.code::<u8>();
         let arg = self.code::<u16>();
+        self.step_walk(state_var, on, arg);
+    }
+
+    /// One step of a walk whose state is at frame offset `state_var` and whose collection is
+    /// on top of the stack: the state advanced, the collection replaced by the element.
+    fn step_walk(&mut self, state_var: u16, on: u8, arg: u16) {
         let cur = self.get_var::<u32>(state_var);
         let finish = self.get_var::<u32>(state_var - 4);
         let reverse = on & 64 != 0;
@@ -1566,6 +1647,217 @@ impl State {
             }
         };
         self.put_stack(cur);
+    }
+
+    /// `@FR-I-Resume` — `OpStepKey`: a step of a walk over an index (`on` 1), a sorted (2) or an
+    /// ordered (3) that resumes by KEY.  The first step is [`Self::step`]'s; it marks the state
+    /// GIVEN (its high word, where the walk kept its end position).  Every later step stands on
+    /// the place it gave last while that place still holds the kept key `at`, and otherwise
+    /// seeks the first key past it — so a record removed, or one inserted before or after the
+    /// walk's place, between two steps moves nothing it gives.  The end is the collection's, or
+    /// the end bound `end`, compared by key: a position or record the walk began with may have
+    /// moved or gone.
+    pub fn step_key(&mut self) {
+        let state_var = self.code::<u16>();
+        let on = self.code::<u8>();
+        let arg = self.code::<u16>();
+        let (mut keys, mut at, mut end) = std::mem::take(&mut self.walk_scratch);
+        self.code_keys_into(&mut keys);
+        let at_n = self.code::<u8>();
+        let end_n = self.code::<u8>();
+        // The state is addressed from the stack top with every operand on it; read it, and
+        // keep its absolute place, before the key values come off.
+        let top = self.stack_pos;
+        let state_abs = top - u32::from(state_var);
+        let cur = self.get_var::<u32>(state_var);
+        let finish = self.get_var::<u32>(state_var - 4);
+        self.stack_key_into(end_n, &keys, &mut end);
+        self.stack_key_into(at_n, &keys, &mut at);
+        if finish != WALK_GIVEN {
+            let popped = u16::try_from(top - self.stack_pos).unwrap_or(u16::MAX);
+            self.step_walk(state_var - popped, on, arg);
+            // `step_walk` popped the collection and pushed the element in its place.
+            let elem = self.get_stack::<DbRef>();
+            // Once an item is given, the place and the end are decided by key — also when this
+            // first step met the last record of the range the walk began with.
+            if elem.rec != 0 {
+                self.put_state(state_abs + 4, WALK_GIVEN);
+            }
+            self.put_stack(elem);
+            self.walk_scratch = (keys, at, end);
+            return;
+        }
+        let data = self.get_stack::<DbRef>();
+        let reverse = on & 64 != 0;
+        let inclusive = on & 128 != 0;
+        let kind = on & 63;
+        let next = if data.rec == 0 {
+            None
+        } else {
+            self.resume_by_key(&data, kind, arg, &keys, cur, &at, reverse)
+        };
+        let elem = match next {
+            Some((n, elem))
+                if !past_end(
+                    &elem,
+                    &end,
+                    &keys,
+                    &self.database.allocations,
+                    reverse,
+                    inclusive,
+                ) =>
+            {
+                self.put_state(state_abs, n);
+                elem
+            }
+            _ => {
+                self.put_state(state_abs + 4, u32::MAX);
+                DbRef {
+                    store_nr: data.store_nr,
+                    rec: 0,
+                    pos: if kind == 2 { i32::MAX as u32 } else { 8 },
+                }
+            }
+        };
+        self.put_stack(elem);
+        self.walk_scratch = (keys, at, end);
+    }
+
+    /// `@FR-I-Last` over a walk that resumes by key (`OpWalkLast`): would its next step give
+    /// nothing?  [`Self::step_key`]'s operands and its seek, with the walk left where it is.
+    pub fn walk_last(&mut self) {
+        let state_var = self.code::<u16>();
+        let on = self.code::<u8>();
+        let arg = self.code::<u16>();
+        let (mut keys, mut at, mut end) = std::mem::take(&mut self.walk_scratch);
+        self.code_keys_into(&mut keys);
+        let at_n = self.code::<u8>();
+        let end_n = self.code::<u8>();
+        let cur = self.get_var::<u32>(state_var);
+        let finish = self.get_var::<u32>(state_var - 4);
+        self.stack_key_into(end_n, &keys, &mut end);
+        self.stack_key_into(at_n, &keys, &mut at);
+        let data = self.get_stack::<DbRef>();
+        let last = if finish == u32::MAX || data.rec == 0 {
+            true
+        } else if finish != WALK_GIVEN {
+            // Nothing given yet: a body never reads it here.
+            false
+        } else {
+            let reverse = on & 64 != 0;
+            match self.resume_by_key(&data, on & 63, arg, &keys, cur, &at, reverse) {
+                Some((_, elem)) => past_end(
+                    &elem,
+                    &end,
+                    &keys,
+                    &self.database.allocations,
+                    reverse,
+                    on & 128 != 0,
+                ),
+                None => true,
+            }
+        };
+        self.put_stack(last);
+        self.walk_scratch = (keys, at, end);
+    }
+
+    /// Write `v` into the frame at absolute stack offset `abs` (`put_var`'s own addressing is
+    /// relative to the moving stack top).
+    fn put_state(&mut self, abs: u32, v: u32) {
+        let step = crate::variables::aligned_stack_step(4);
+        self.put_var(u16::try_from(self.stack_pos + step - abs).unwrap_or(0), v);
+    }
+
+    /// The key list a walk operator carries in its code — per part its type, offset and start —
+    /// into `keys`, cleared first.
+    fn code_keys_into(&mut self, keys: &mut Vec<Key>) {
+        keys.clear();
+        let n = self.code::<u8>();
+        for _ in 0..n {
+            keys.push(Key {
+                type_nr: self.code::<i8>(),
+                position: self.code::<u16>(),
+                start: self.code::<i32>(),
+            });
+        }
+    }
+
+    /// The place after (`reverse`: before) the one a walk gave last, found by key — `cur` while
+    /// it still holds the kept key `at`, else the seek — with the element there; `None` past the
+    /// collection's end.  `cur` is a record (index), a slot (sorted) or a byte offset (ordered),
+    /// as the walk's state holds it.
+    #[allow(clippy::too_many_arguments)]
+    fn resume_by_key(
+        &self,
+        data: &DbRef,
+        kind: u8,
+        arg: u16,
+        keys: &[Key],
+        cur: u32,
+        at: &[Content],
+        reverse: bool,
+    ) -> Option<(u32, DbRef)> {
+        let all = &self.database.allocations;
+        if kind == 1 {
+            let n = btree::step_by_key(&self.database.bt_hints, data, all, keys, cur, at, reverse);
+            return (n != 0).then(|| (n, new_ref(data, n, 8)));
+        }
+        if kind != 2 && kind != 3 {
+            return None;
+        }
+        // A sorted holds its elements inline (`arg` their size), an ordered their records' numbers.
+        let store = crate::keys::store(data, all);
+        let vrec = store.collection_rec(data.rec, data.pos);
+        let len = if vrec == 0 {
+            0
+        } else {
+            store.get_u32_raw(vrec, 4)
+        };
+        let elem_at = |slot: u32| -> DbRef {
+            if kind == 2 {
+                DbRef {
+                    store_nr: data.store_nr,
+                    rec: vrec,
+                    pos: 8 + slot * u32::from(arg),
+                }
+            } else {
+                DbRef {
+                    store_nr: data.store_nr,
+                    rec: store.get_u32_raw(vrec, 8 + 4 * slot),
+                    pos: 8,
+                }
+            }
+        };
+        let here = if kind == 2 {
+            cur
+        } else {
+            cur.wrapping_sub(8) / 4
+        };
+        let holds = cur != i32::MAX as u32
+            && here < len
+            && crate::keys::key_compare(at, &elem_at(here), all, keys) == std::cmp::Ordering::Equal;
+        let find = |before: bool| {
+            if kind == 2 {
+                vector::sorted_find(data, before, arg, all, keys, at).0
+            } else {
+                vector::ordered_find(data, before, all, keys, at).0
+            }
+        };
+        let next = if holds {
+            if reverse {
+                here.checked_sub(1)
+            } else {
+                Some(here + 1)
+            }
+        } else if reverse {
+            // The one before the first element at or above the kept key.
+            find(true).checked_sub(1)
+        } else {
+            // The first element above it.
+            Some(find(false))
+        };
+        let s = next.filter(|&s| s < len)?;
+        Some((if kind == 2 { s } else { 8 + 4 * s }, elem_at(s)))
     }
 
     /**
@@ -2349,5 +2641,33 @@ impl State {
             .database
             .insert_vector_element(&r, u32::from(size), index, db_tp);
         self.put_stack(new_value);
+    }
+}
+
+/// `OpStepKey`'s mark in the high word of a walk's state once its first item is given: the walk
+/// then decides its place and its end by key.  `u32::MAX` there is "done".
+const WALK_GIVEN: u32 = u32::MAX - 1;
+
+/// `@FR-I-Resume` — is `elem` past the walk's end bound `end` (empty: no bound)?  Forward the
+/// bound is the `till` one, exclusive unless `inclusive`; walking `rev` it is the `from` one,
+/// always inclusive.  A bound shorter than the key compares its prefix, as the range does.
+fn past_end(
+    elem: &DbRef,
+    end: &[Content],
+    keys: &[Key],
+    stores: &[crate::store::Store],
+    reverse: bool,
+    inclusive: bool,
+) -> bool {
+    if end.is_empty() {
+        return false;
+    }
+    let c = crate::keys::key_compare(end, elem, stores, keys);
+    if reverse {
+        c == std::cmp::Ordering::Greater
+    } else if inclusive {
+        c == std::cmp::Ordering::Less
+    } else {
+        c != std::cmp::Ordering::Greater
     }
 }

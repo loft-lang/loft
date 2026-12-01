@@ -57,7 +57,18 @@ type StoryKey = (u32, u16);
 #[derive(Clone, Default)]
 pub(super) struct Story {
     line: u32,
-    named: BTreeSet<String>,
+    /// The source locals that own it on some path (`Hold::Owns`).
+    owners: BTreeSet<String>,
+    /// The source locals that only view it on some path (`Hold::Views`).
+    views: BTreeSet<String>,
+    /// The source locals the own-or-borrow oracle cannot place (`Hold::Unknown`).
+    unsure: BTreeSet<String>,
+    /// The source locals the rules say own a copy (`@FR-B-Copy`) that the lowering shares
+    /// with this store instead (`Hold::Elided`).
+    elided: BTreeSet<String>,
+    /// The lines of the walks that hold it while they run (`Function::is_walk_hold`,
+    /// `@FR-I-Replace`): a `for` or a comprehension over the collection this store is.
+    walks: BTreeSet<u32>,
     held_in: BTreeSet<String>,
     holds: BTreeSet<String>,
     ends: BTreeSet<(u32, String)>,
@@ -121,6 +132,24 @@ pub(super) struct Meta {
     /// by a rebind (`true`) or its scope's end: a store a temp frees after that ends by it
     /// (`Run::end_cause`).
     left: BTreeMap<u16, (u16, bool)>,
+    /// Per local, how it holds what it names on this path (set at each bind).
+    kind: BTreeMap<u16, Hold>,
+}
+
+/// How a local holds the store it names, in the RULES' terms.  A plain bind copies
+/// (`@FR-B-Copy`): the local owns its value.  A struct-typed projection (`s = o.inner`,
+/// `e = v[i]` of struct elements) and a `&` link are views (`@FR-B-View`, `@FR-B-Ref-Intro`): they
+/// name the container's store.  A fn-ref holds its record (`@FR-L-CapKeep`: every name of a
+/// record holds it).  Where the lowering binds the local to its source's store although the
+/// rules say it owns a copy, the copy is elided (`Elided`): sound only while nothing writes
+/// through either name or disturbs the store.  `Unknown`: the own-or-borrow oracle
+/// (`@FR-O-Oracle`) cannot say what the value is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Hold {
+    Owns,
+    Views,
+    Elided,
+    Unknown,
 }
 
 impl PartialEq for Graph {
@@ -463,6 +492,7 @@ impl Graph {
                 .iter()
                 .filter_map(|(n, x)| key(*n).map(|m| (m, *x)))
                 .collect(),
+            kind: self.meta.kind.clone(),
         };
         Graph {
             meta,
@@ -812,6 +842,7 @@ impl Run<'_> {
         let alone_before = alone_before.filter(|p| {
             !bound_pts.contains(&super::Pt::Param(*p)) && !bound_pts.contains(&super::Pt::Unknown)
         });
+        let (verdict, view_type) = self.bind_inputs(x, val, is_fn);
         self.shapes_map(st, |run, mut g| {
             let adopted = match (join_base, g.get(RESULT)) {
                 (Some(b), Tgt::Node(n))
@@ -853,7 +884,12 @@ impl Run<'_> {
             }
             g.names.insert(x, t);
             g.names.remove(&RESULT);
+            let minted_here = fresh.is_some()
+                || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);
+            let hold = run.bind_hold(&g, x, t, verdict, minted_here, view_type);
+            g.meta.kind.insert(x, hold);
             run.facts_bind(&mut g, x, t, old);
+            run.facts_walk(&g, x);
             if run.shape.explain {
                 let xn = run.var_name(x);
                 let main = run.source_local(x) && matches!(t, Tgt::Node(_));
@@ -1379,13 +1415,102 @@ impl Run<'_> {
             return;
         }
         let xn = self.var_name(x);
+        let hold = g.meta.kind.get(&x).copied().unwrap_or(Hold::Owns);
         if let Some(s) = self.story_of(g, t) {
-            s.named.insert(xn);
+            match hold {
+                Hold::Owns => s.owners.insert(xn),
+                Hold::Views => s.views.insert(xn),
+                Hold::Unknown => s.unsure.insert(xn),
+                Hold::Elided => s.elided.insert(xn),
+            };
         }
         if let Tgt::Node(n) = old
             && old != t
         {
             g.meta.left.insert(n, (x, true));
+        }
+    }
+
+    /// What `bind_hold` reads of a bind `x = val`: the own-or-borrow oracle's verdict on the
+    /// value (`@FR-O-Oracle`; none for a fn-ref, which holds its record), and whether the rules
+    /// make `x` a view where it names its source's store — a struct record (a struct-typed
+    /// projection, `@FR-B-View`) or a `&` link (`@FR-B-Ref-Intro`).
+    fn bind_inputs(
+        &self,
+        x: u16,
+        val: &Value,
+        is_fn: bool,
+    ) -> (Option<crate::use_analysis::Own>, bool) {
+        // Only the stores' facts read it: the checker's walk does not pay for the oracle.
+        let verdict = (!is_fn && facts_on())
+            .then(|| crate::use_analysis::ownership_of(self.data, self.d_nr, val));
+        // Through a `?`: a discharged element read is a view on the same terms (`@FR-B-View`).
+        let view_type = matches!(
+            self.data.def(self.d_nr).variables.tp(x).base(),
+            crate::data::Type::Reference(..) | crate::data::Type::RefVar(..)
+        );
+        (verdict, view_type)
+    }
+
+    /// How a bind's local `x` holds the store `t` it was bound to in `g`, in the rules' terms
+    /// (`Hold`): `verdict` the own-or-borrow oracle's on the value (none for a fn-ref),
+    /// `minted_here` the store was made at this bind, `view_type` the local is a struct record
+    /// or a `&` link.
+    fn bind_hold(
+        &self,
+        g: &Graph,
+        x: u16,
+        t: Tgt,
+        verdict: Option<crate::use_analysis::Own>,
+        minted_here: bool,
+        view_type: bool,
+    ) -> Hold {
+        // Does the lowering bind the local to its source's store?  `base` is the oracle's: a
+        // source local or parameter whose store `t` is; or a lowering temp, and then the store
+        // is a source's only where another source local names it (a walk's element through its
+        // iterator, `@FR-I-Item`), not where only temps hold it (a copy the lowering keeps in
+        // `__vdb_N` for the local, `@FR-H-Materialise`, which the local owns).
+        let shares = |base: u16| {
+            if self.source_local(base) || self.params.contains(&base) {
+                same(g, t, g.get(base)) == Some(true)
+            } else {
+                g.names
+                    .iter()
+                    .any(|(y, u)| *u == t && *y != RESULT && *y != x && self.source_local(*y))
+            }
+        };
+        match verdict {
+            _ if minted_here => Hold::Owns,
+            None | Some(crate::use_analysis::Own::Owned) => Hold::Owns,
+            Some(crate::use_analysis::Own::Unknown) => Hold::Unknown,
+            Some(
+                crate::use_analysis::Own::Borrowed { base }
+                | crate::use_analysis::Own::Join { base },
+            ) => {
+                if !shares(base) {
+                    Hold::Owns
+                } else if view_type {
+                    Hold::Views
+                } else {
+                    Hold::Elided
+                }
+            }
+        }
+    }
+
+    /// A walk's hold on its collection bound (`Function::is_walk_hold`): the store each of its
+    /// sources names records the walk's line.  The sources are the hold's type deps — the
+    /// collection local, or the local whose record holds a field collection.
+    fn facts_walk(&mut self, g: &Graph, x: u16) {
+        let vars = &self.data.def(self.d_nr).variables;
+        if !facts_on() || !vars.is_walk_hold(x) {
+            return;
+        }
+        let line = self.line;
+        for y in vars.tp(x).depend() {
+            if let Some(s) = self.story_of(g, g.get(y)) {
+                s.walks.insert(line);
+            }
         }
     }
 
@@ -1528,6 +1653,21 @@ impl Run<'_> {
         let reset = self.resets.contains(&at);
         let cond_reset = self.cond_resets.contains(&at);
         match name.as_str() {
+            // A keyed walk over a collection a local names holds no temp: `OpIterate` takes the
+            // collection itself at the walk's start (`Function::is_walk_hold`'s other case).
+            "OpIterate" if facts_on() => {
+                let Some(y) = var0 else { return };
+                if self.data.def(self.d_nr).variables.is_walk_hold(y) || !self.source_local(y) {
+                    return;
+                }
+                let line = self.line;
+                self.shapes_map(st, |run, g| {
+                    if let Some(s) = run.story_of(&g, g.get(y)) {
+                        s.walks.insert(line);
+                    }
+                    vec![g]
+                });
+            }
             "OpDatabase" | "OpDatabaseNP" => {
                 let Some(r) = var0 else { return };
                 let site = Self::stores_of(&Self::pts(st, r))
@@ -1551,6 +1691,8 @@ impl Run<'_> {
                     } else {
                         let t = run.mint(&mut g, site);
                         g.names.insert(r, t);
+                        g.meta.kind.insert(r, Hold::Owns);
+                        run.facts_bind(&mut g, r, t, Tgt::Null);
                         run.note(&mut g, true, |run, g| {
                             format!("`{rn}` = a new {}", run.label(g, t))
                         });
@@ -2158,8 +2300,14 @@ impl Run<'_> {
         {
             return format!("end({})", self.fold(g, x));
         }
-        let never_named = Self::node_key(g, t)
-            .is_some_and(|k| self.shape.story.get(&k).is_none_or(|s| s.named.is_empty()));
+        let never_named = Self::node_key(g, t).is_some_and(|k| {
+            self.shape.story.get(&k).is_none_or(|s| {
+                s.owners.is_empty()
+                    && s.views.is_empty()
+                    && s.unsure.is_empty()
+                    && s.elided.is_empty()
+            })
+        });
         match t {
             Tgt::Node(n) => g.meta.left.get(&n).map_or_else(
                 || if never_named { "temp" } else { "released" }.to_string(),
@@ -2182,8 +2330,9 @@ impl Run<'_> {
         }
     }
 
-    /// The stores' facts of this walk, one `[state]` value each (`store=… named=… in=… holds=…
-    /// ends=<line>:<cause>,… returned`), in the order of the lines that make them.  A hidden
+    /// The stores' facts of this walk, one `[state]` value each (`store=… owners=… views=…
+    /// unsure=… in=… holds=… ends=<line>:<cause>,… returned`), in the order of the lines that
+    /// make them.  A hidden
     /// parameter (a buffer the caller hands in) is the caller's business and left out.
     pub(super) fn story_lines(&self) -> Vec<String> {
         let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(",");
@@ -2201,8 +2350,19 @@ impl Run<'_> {
                 continue;
             }
             let mut l = format!("store={}", self.key_name(*key));
-            if !s.named.is_empty() {
-                let _ = write!(l, " named={}", list(&s.named));
+            for (key, names) in [
+                ("owners", &s.owners),
+                ("views", &s.views),
+                ("elided", &s.elided),
+                ("unsure", &s.unsure),
+            ] {
+                if !names.is_empty() {
+                    let _ = write!(l, " {key}={}", list(names));
+                }
+            }
+            if !s.walks.is_empty() {
+                let lines: Vec<String> = s.walks.iter().map(u32::to_string).collect();
+                let _ = write!(l, " walks={}", lines.join(","));
             }
             if !s.held_in.is_empty() {
                 let _ = write!(l, " in={}", list(&s.held_in));

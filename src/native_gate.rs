@@ -149,7 +149,7 @@ pub fn bridge_decline(data: &Data, d: u32) -> Option<String> {
                 )
                 // @PLN199 D1 — a generator: the bridge registers it in the host's coroutine
                 // table and answers the handle (`HostTable::coroutine_adopt`).
-                || matches!(ret, Type::Iterator(elem, _) if generator_crosses(elem))
+                || matches!(ret, Type::Iterator(elem, ..) if generator_crosses(elem))
                 // @PLN199 C1 — a function value is returned as its `(d_nr, closure)`; the
                 // interpreter calls it like any of its own.
                 || matches!(ret, Type::Function(..))
@@ -254,7 +254,7 @@ fn is_bridge_type(t: &Type) -> bool {
     }
     // @PLN199 D3 — a generator handle, interpreted or compiled: both advance through the
     // host's table (`coroutine_host::CoroutineHost`).
-    if let Type::Iterator(elem, _) = t.base() {
+    if let Type::Iterator(elem, ..) = t.base() {
         return generator_crosses(elem);
     }
     is_scalar_type(t)
@@ -396,7 +396,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
     // @PLN199 D1 — a generator compiles, unless its yield has no native transport: the
     // generator's emitter answers that with a `compile_error!` naming it, which in a library
     // would fail the whole cdylib.
-    if let Type::Iterator(elem, _) = def.returned().base()
+    if let Type::Iterator(elem, ..) = def.returned().base()
         && crate::coroutine_layout::channel_tag(elem) == crate::coroutine_layout::CHANNEL_NONE
     {
         return Some(Decline::Yield);

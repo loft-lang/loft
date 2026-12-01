@@ -1,0 +1,4 @@
+// EXPECT: refused, naming `g: iterator<integer[#break]>`
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+pub fn stop(g: iterator<integer>) { g#break; }
+fn main() { g = gen(); for x in g { stop(g); } }

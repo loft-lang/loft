@@ -291,6 +291,93 @@ static loft_ref loft_seq_step(loft_cx *cx, int64_t *state, loft_ref c, uint32_t 
     return e;
 }
 
+/* `@FR-I-Resume` — OpStepKey's mark in the high word of a walk's state once its first item is
+ * given: its place and its end are then decided by key, its low word the place it gave. */
+#define LOFT_WALK_GIVEN (UINT32_MAX - 1u)
+
+/* Is element `e` past a resumed walk's end bound (`nend` parts, none for no bound)?  Forward the
+ * bound is the `till` one, exclusive unless `inclusive`; `reverse`, the `from` one, inclusive. */
+static int loft_walk_past_end(loft_cx *cx, loft_ref e, const loft_key *keys, const loft_kv *end, int nend, int reverse,
+                              int inclusive) {
+    if (nend == 0) return 0;
+    int c = loft_key_cmp_val(cx, end, nend, loft_store_of(cx, e), e.rec, e.pos, keys);
+    if (reverse) return c > 0;
+    return inclusive ? c < 0 : c <= 0;
+}
+
+/* `@FR-I-Resume` — OpStepKey over an index: the first step is loft_ix_step's and marks the state
+ * GIVEN (its high word); every later one resumes by the kept key `at` and ends past `end`. */
+static loft_ref loft_ix_step_key(loft_cx *cx, int64_t *state, loft_ref data, const loft_key *keys, int nk, int reverse,
+                                 int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    uint64_t st = (uint64_t) *state;
+    uint32_t cur = (uint32_t) st, finish = (uint32_t) (st >> 32);
+    if (finish != LOFT_WALK_GIVEN) {
+        loft_ref e = loft_ix_step(cx, state, data, keys, nk, reverse);
+        if (e.rec != 0) *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) *state);
+        return e;
+    }
+    uint32_t n = data.store_nr == 0xFFFF || data.rec == 0 ? 0 : loft_bt_step_by_key(cx, data, keys, nk, cur, at, nat, reverse);
+    if (n != 0) {
+        loft_ref e = { data.store_nr, n, 8, 0 };
+        if (!loft_walk_past_end(cx, e, keys, end, nend, reverse, inclusive)) {
+            *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | n);
+            return e;
+        }
+    }
+    *state = (int64_t) ((uint64_t) UINT32_MAX << 32);
+    return loft_ref_null(cx);
+}
+
+/* `@FR-I-Resume` — OpStepKey over a sorted (`size` its element) or an ordered (0): the first step is
+ * loft_seq_step's; later ones step from the slot given last while it still holds the kept key
+ * `at`, else seek the first key past it, and end past `end`. */
+static loft_ref loft_seq_step_key(loft_cx *cx, int64_t *state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
+                                  int reverse, int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    uint64_t st = (uint64_t) *state;
+    uint32_t lo = (uint32_t) st, hi = (uint32_t) (st >> 32);
+    if (hi != LOFT_WALK_GIVEN) {
+        loft_ref e = loft_seq_step(cx, state, c, size, reverse);
+        /* loft_iter_next visited `lo` walking forward, `hi - 1` walking back. */
+        if (e.rec != 0) *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (reverse ? hi - 1 : lo));
+        return e;
+    }
+    if (c.store_nr != 0xFFFF && c.rec != 0) {
+        loft_seq q = loft_seq_of(cx, c, size);
+        uint32_t len = loft_seq_len(cx, &q), rec, pos;
+        int holds = 0, found;
+        if (lo < len) {
+            loft_seq_at(cx, &q, lo, &rec, &pos);
+            holds = loft_key_cmp_val(cx, at, nat, q.s, rec, pos, keys) == 0;
+        }
+        int64_t next = holds      ? (reverse ? (int64_t) lo - 1 : (int64_t) lo + 1)
+                       : reverse ? (int64_t) loft_seq_search(cx, &q, len, 1, at, nat, 0, 0, keys, nk, &found) - 1
+                                 : (int64_t) loft_seq_search(cx, &q, len, 0, at, nat, 0, 0, keys, nk, &found);
+        if (next >= 0 && next < (int64_t) len) {
+            loft_ref e = { 0 };
+            e.store_nr = c.store_nr;
+            loft_seq_at(cx, &q, (uint32_t) next, &e.rec, &e.pos);
+            if (!loft_walk_past_end(cx, e, keys, end, nend, reverse, inclusive)) {
+                *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) next);
+                return e;
+            }
+        }
+    }
+    *state = 0;
+    return loft_ref_null(cx);
+}
+
+/* `@FR-I-Last` over a walk that resumes by key: would its next step give nothing?  The step taken on
+ * a copy of the state, so the walk does not move. */
+static int loft_ix_walk_last(loft_cx *cx, int64_t state, loft_ref data, const loft_key *keys, int nk, int reverse,
+                             int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    return loft_ix_step_key(cx, &state, data, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
+}
+
+static int loft_seq_walk_last(loft_cx *cx, int64_t state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
+                              int reverse, int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
+    return loft_seq_step_key(cx, &state, c, size, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
+}
+
 /* ── copies, renders and equality over the entries ── */
 
 /* The elements of a hash (kind 1, in key order), an index (2, in key order), a spatial or a trie
@@ -959,6 +1046,11 @@ static void loft_seq_remove(loft_cx *cx, int64_t *state, loft_ref c, uint32_t si
     uint64_t st = (uint64_t) *state;
     uint32_t lo = (uint32_t) st, hi = (uint32_t) (st >> 32);
     uint32_t at;
+    if (hi == LOFT_WALK_GIVEN) {
+        /* A resumed walk (`@FR-I-Resume`) finds its next place by key: only the element goes. */
+        (void) loft_vec_remove(cx, c, size ? size : 4, lo);
+        return;
+    }
     if (reverse) {
         at = hi;
     } else {
@@ -975,6 +1067,10 @@ static void loft_seq_remove(loft_cx *cx, int64_t *state, loft_ref c, uint32_t si
 static int loft_walk_removed_at(loft_cx *cx, int64_t state, int reverse, uint32_t *at) {
     uint64_t st = (uint64_t) state;
     uint32_t lo = (uint32_t) st, hi = (uint32_t) (st >> 32);
+    if (hi == LOFT_WALK_GIVEN) {
+        *at = lo;
+        return 1;
+    }
     if (!reverse && lo == 0) return 0;
     *at = reverse ? hi : lo - 1;
     return 1;

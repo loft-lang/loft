@@ -1288,6 +1288,36 @@ pub struct Parser {
     /// `for c in Color` — the source named a whole enum: its range starts at the first variant
     /// and ends at the last, with no `..` written (`parse_in_range_body` takes it, once).
     whole_enum_range: bool,
+    /// `@FR-I-Break` — the break checks a call owes: for each `__brk_<c>` slot
+    /// `add_defaults` filled, the caller's flag and the level of the loop walking `c`.  Taken
+    /// by `call_nr`, which checks each flag right after the call returns.
+    break_checks: Vec<(u16, u16)>,
+    /// `@FR-I-Break` — pass 1's calls that hand a cursor PARAMETER on: (caller,
+    /// parameter name, callee's definition name, callee argument index).  By NAME, since a
+    /// callee declared later has no number on pass 1.  `between_passes` closes them: a
+    /// function handing `c` to one that breaks it breaks it too (`close_cursor_breaks`).
+    cursor_param_edges: Vec<(u32, String, String, usize)>,
+    /// `@FR-I-Last` — for each loop whose body is being parsed, innermost last: its element
+    /// variable and what `x#last` reads (`Err` holds why the loop cannot answer it).
+    /// `@FR-I-Resume` — set while `parse_for` builds its iterator: a walk over an index, a
+    /// sorted or an ordered then resumes by key (`OpStepKey`), keeping the key it gave in the
+    /// locals `walk_keep` names (`(local, element type, field)`), which the loop assigns from its
+    /// variable after each step.  Unset, a keyed walk keeps `OpStep`.
+    pub(crate) walk_by_key: bool,
+    pub(crate) walk_keep: Vec<(u16, u32, usize)>,
+    /// `@FR-I-Position` — the walk over a whole vector `iterator` registered in the table of
+    /// active walks (`src/walks.rs`): its handle local, the vector, the plain step it replaced
+    /// and its direction.  Taken by the consumer, which keeps it or puts the plain step back.
+    pub(crate) vector_walk: Option<(u16, Value, Value, bool, Option<u16>)>,
+    /// `@FR-I-Resume` — the collection a key range or a partial-key match walks, by the walk's
+    /// state variable (`(function, variable)`): `iterator` resumes that walk by key.
+    pub(crate) range_walks: HashMap<(u32, u16), Type>,
+    /// `@FR-I-Resume` — where a cast built the generator lambda that walks a keyed collection
+    /// (file, line, position), kept across the passes so the second parses it where the first
+    /// did; and the types that lambda's source names while it is parsed.
+    pub(crate) cursor_lambda_sites: HashSet<(String, u32, u32)>,
+    pub(crate) cursor_snippet: Option<(Type, Type)>,
+    loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -2418,6 +2448,15 @@ impl Parser {
             source_refused: false,
             unordered_iterator: false,
             whole_enum_range: false,
+            break_checks: Vec::new(),
+            cursor_param_edges: Vec::new(),
+            walk_by_key: false,
+            walk_keep: Vec::new(),
+            vector_walk: None,
+            range_walks: HashMap::new(),
+            cursor_lambda_sites: HashSet::new(),
+            cursor_snippet: None,
+            loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,
@@ -2763,6 +2802,10 @@ impl Parser {
     pub(crate) const FIELDS_PENDING: i32 = i32::MIN + 5;
     /// Pending `type_name(...)` over a parametric type inside a generic body (`@FR-G-Mono`).
     pub(crate) const TYPE_NAME_PENDING: i32 = i32::MIN + 6;
+    /// Pending end test of a `for` over a cursor whose item is a type variable (an associated
+    /// `C.Item` included): `OpNot(item, NULL_PENDING, holder)`, decided per instance by
+    /// `item_absent` with the concrete type (`@FR-G-Mono`, `resolve_pending_absent`).
+    pub(crate) const NULL_PENDING: i32 = i32::MIN + 7;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);

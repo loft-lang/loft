@@ -1,0 +1,7 @@
+fn main() {
+  v = [1];
+  it = v as iterator<integer>;
+  n = 0;
+  for x in it { n += 1; if n < 1000 { v += [x + 1]; } }
+  println("p9 vector cursor, holder appends each step: n={n}");
+}

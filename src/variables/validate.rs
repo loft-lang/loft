@@ -42,7 +42,7 @@ fn short_type(tp: &Type) -> String {
         Type::RefVar(inner) => format!("&{}", short_type(inner)),
         Type::Vector(inner, _) => format!("vec<{}>", short_type(inner)),
         Type::Routine(t) => format!("routine({t})"),
-        Type::Iterator(inner, _) => format!("iter<{}>", short_type(inner)),
+        Type::Iterator(inner, ..) => format!("iter<{}>", short_type(inner)),
         Type::Sorted(t, _, _) => format!("sorted({t})"),
         Type::Index(t, _, _) => format!("index({t})"),
         Type::Radix(t, _, _) => format!("spatial({t})"),

@@ -823,7 +823,7 @@ impl Parser {
             | Type::Radix(_, _, _)
             | Type::Trie(_, _, _)
             | Type::Hash(_, _, _)
-            | Type::Iterator(_, _)
+            | Type::Iterator(..)
             | Type::Function(..)
             | Type::Routine(_)
             | Type::RefVar(_) => return code,

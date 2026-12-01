@@ -849,12 +849,26 @@ the source's terms (`store_records::store_facts` hands the same text to a tool t
 beside a function's other state):
 
 ```text
-STATE n_every: store=mk@4 named=w in=record@7 ends=10:end(w),10:with(record@7)
-STATE n_every: store=record@7 named=f,first holds=mk@4 ends=8:rebind(first),10:end(first)
+STATE n_every: store=mk@4 owners=w in=record@7 ends=10:end(w),10:with(record@7)
+STATE n_every: store=record@7 owners=f,first holds=mk@4 ends=8:rebind(first),10:end(first)
 ```
 
 A store is `<origin>@<line>` (each pass of a loop makes one, under the one name) or
-`param:<name>`.  `named=` the source locals bound to it, `in=` the records whose slots hold
+`param:<name>`.  Who holds it is told in the rules' terms (`Hold`): `owners=` the source
+locals that own it — a plain bind copies (`@FR-B-Copy`), a record built into a local and a
+fn-ref's record (`@FR-L-CapKeep`: every name of a record holds it) are owned; `views=` those
+that only view it — a struct-typed projection (`@FR-B-View`), a walk's element (`@FR-I-Item`)
+or a `&` link (`@FR-B-Ref-Intro`) bound to a store a source name holds; `elided=` those the rules say own a copy that the lowering
+shares with this store instead (sound only while nothing writes through either name or
+disturbs the store); `unsure=` those the own-or-borrow oracle (`@FR-O-Oracle`) cannot place.
+Whether a bind shares its source's store is read per path from the graph against the
+oracle's base, so a `Join` is a view on one path and an owner on another.  `walks=<line>` the walks
+that hold the store while they run (`@FR-I-Replace`: a walk goes on over the collection it
+started with): a `for` or a comprehension binds its source to a hold local scoped to the walk
+— a vector's source temp, a held ordered source, a keyed walk's scratch
+(`Function::is_walk_hold`, set where the local is made) — whose type's deps are the
+collection, and a walk over an ordered collection a local names takes that local in its
+`OpIterate`.  The hold ends with the walk's scope, whichever way the loop is left.  `in=` the records whose slots hold
 it, `holds=` what its own slots hold, `ends=<line>:<cause>` each place a path ends it:
 `end(x)` where `x`'s life ends, `rebind(x)` where `x` was rebound away from it, `with(r)` by
 record `r`'s cascade, `temp` for a value no source local ever named (one made for its
@@ -864,6 +878,12 @@ by the source local that names it there, or by the rebind or scope end that left
 (`Meta::left`).  A function the graphs gave up on reads `stores=gave-up line=<n>`, one the
 records lost `stores=unknown`.  Guard: `store_facts_tell_each_store_in_the_sources_terms`
 in `tests/ownership_oracle.rs`.
+
+An image written right after the scope pass (`LOFT_EMIT_SCOPED`) carries the same text per
+function (`Definition::store_facts`), so the image's per-function state prints it beside the
+variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
+`[state] fn=n_every store=mk@4 owners=w …`.  No other image carries it.  Guard:
+`tests/store_facts.rs`.
 
 ## Phases
 

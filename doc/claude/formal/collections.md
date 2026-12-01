@@ -117,7 +117,8 @@ owns their *operations + order*).
                 A record whose key is already present REPLACES the one there at `hash`, `sorted`,
                 `index` and `trie` (@C68), so a key names at most one record.  `spatial` keeps both:
                 two records may share a point, a point lookup answers one of them and a box
-                answers every one.
+                answers every one.  What a replace does to a walk running over c: iteration.md's
+                I-Resume for a sorted and an index, its I-Snapshot for a hash and a trie.
   (Col-Insert-Absent)  c: <kind><…>?  holding null,  c += [ rec, … ]
                 ⟹  c is first instantiated with its default — the empty collection — and the
                 records are then inserted exactly as (Col-Insert) says.  No diagnostic: to an
@@ -236,6 +237,9 @@ collection (`c[5] = c[30]`, `c[30] = c[30]`) is read before the collection moves
                     A removal a locked store discards (heap.md H-WriteLocked-Whole) removes
                     nothing and renumbers nothing; a walk's `e#remove` that was discarded
                     continues with the NEXT element, so the walk still visits each element once.
+                    What a removal does to a walk running over the collection: iteration.md's
+                    I-Remove for the walk's own `x#remove` and a cursor's `it#remove`, and its
+                    I-Position, I-Resume and I-Snapshot for a removal by any other route.
 ```
 *Anchor:* loft-suite/attic/scripts/200-vector-stays-dense.loft (density); measured for the keyed kinds —
 `s[30] = null` on a `sorted<Elm[key]>` leaves `s[10]` and `s[50]` intact.
@@ -615,6 +619,11 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 set and b and h are one record set, a record entering through a is in h, and a
                 record in h is in b.  Two members neither of which is keyed are INDEPENDENT
                 exactly when the struct has NO keyed collection over their element type.
+                A walk over one member sees a write through any other as a write INTO the
+                member it walks (iteration.md I-Write): a key entering through the vector is
+                given by a running index walk past its place (I-Resume), and a record entering
+                through the index is given by a running vector walk when it reaches the end,
+                as I-Position says.
   (Col-Group-Dup) a key already held by a keyed member, entering AGAIN through ANY member,
                 displaces the OLDER record from every keyed member and leaves it in the
                 vector, which has no key to refuse on: es += [E{k:7}]; es += [E{k:7,n:"dup"}]

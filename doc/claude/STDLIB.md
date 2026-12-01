@@ -427,6 +427,23 @@ All three keyed collection types share a common lookup and removal syntax handle
 
 These are parser-level operations; they compile to `OpGetRecord`, `OpHashRemove`, and `OpRemove` respectively. There are no corresponding callable functions.
 
+
+### Cursors — `x as iterator<T>` and the `Steps` interface
+
+`x as iterator<T>` turns any source a `for` walks into a cursor that every holder shares: a
+vector (`iterator<T>` of its elements), a text (`iterator<character>`), a type with
+`operator next` (stepped in place).  A generic over a cursor bounds on `Steps`:
+
+```grammar
+pub interface Steps {
+  type Item;
+  operator next(self: Self) -> Self.Item?;
+}
+fn firsts<C: Steps>(c: C) -> iterator<C.Item> { for x in c { yield x; } }
+```
+
+What a cursor keeps is in its type — `iterator<T[#count]>`, `#break` on a parameter
+(LOFT_CONTROL.md § cursors, `formal/iteration.md` `(I-Cursor)`, `(I-Keep)`).
 ### `spatial<T[x,y]>` / `spatial<T[x,y,z]>` — spatial keyed collection
 
 A keyed collection backed by a Morton/Z-order radix tree, with 1–3

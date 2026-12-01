@@ -164,7 +164,7 @@ impl Parser {
         // (`iterator_as_vector`, the one home) when the method is a vector's and no iterator
         // declares it.  Both passes take this branch alike: pass 1 answers the vector type,
         // pass 2 the rewrite too.
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
             && self.slice_receiver_method()
         {
@@ -792,19 +792,20 @@ impl Parser {
                         // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
                         return self.parse_method(code, step, t.clone());
                     }
-                    if field == "next"
-                        && matches!(recv.base(), Type::Iterator(_, _))
+                    if (field == "next" || field == "peek")
+                        && matches!(recv.base(), Type::Iterator(..))
                         && self.lexer.has_token("(")
                     {
                         // A coroutine's `g.next()` is the built-in `next(g)` (`(F-Recv)`: a
-                        // call has two spellings), which answered "Unknown field" here.
+                        // call has two spellings), which answered "Unknown field" here; `g.peek()`
+                        // the same of `peek(g)` (`@FR-I-Peek`).
                         self.lexer.token(")");
                         let at = *self.lexer.pos();
                         let receiver = code.clone();
                         return self.dispatch_call(
                             code,
                             u16::MAX,
-                            "next",
+                            if field == "peek" { "peek" } else { "next" },
                             &[receiver],
                             std::slice::from_ref(&recv),
                             &[],
@@ -1724,7 +1725,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         }
         let mut ops = Vec::new();
         match elem_tp.base() {
-            Type::Iterator(_, _) => {
+            Type::Iterator(..) => {
                 let handle = self.cl("OpGetDbRef", &[elem.clone(), Value::Int(0)]);
                 ops.push(self.cl("OpFreeRef", &[handle]));
             }
@@ -1890,7 +1891,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             };
             let at = base + pos;
             match tp.base() {
-                Type::Iterator(_, _) => {
+                Type::Iterator(..) => {
                     let handle = self.cl("OpGetDbRef", &[rec.clone(), Value::Int(i32::from(at))]);
                     ops.push(self.cl("OpFreeRef", &[handle]));
                 }
@@ -1941,7 +1942,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // vector-typed position like a method's receiver: the slice is materialised as the
         // fresh vector a bind makes (`iterator_as_vector`, the one home), then indexed.
         let mut tp = tp.clone();
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             let want = Type::Vector(elm.clone(), crate::data::Deps::none());
@@ -2700,6 +2701,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 return Some(Type::Iterator(
                     Box::new(elm_type.clone()),
                     Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
                 ));
             }
             diagnostic!(self.lexer, Level::Error, "Invalid iterator expression");
@@ -2787,7 +2789,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 );
             } else if let Type::Tuple(elems) = etp {
                 *code = self.unbox_tuple_from_dbref(code.clone(), elems);
-            } else if matches!(etp.base(), Type::Iterator(_, _)) {
+            } else if matches!(etp.base(), Type::Iterator(..)) {
                 // A generator handle element (loft#1585): the slot holds the handle.
                 *code = self.get_val(etp, false, 0, code.clone(), u32::MAX);
             } else if matches!(etp, Type::Function(..)) {
@@ -4202,6 +4204,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 }
             }
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             // A bounded range is the OTHER lowering of a keyed iteration, and this is its
             // cursor. Record it on the loop so `#remove` inside `for x in c[a..b]` reaches
             // the same local `OpStep` does (loft#1272).
@@ -4297,6 +4302,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             let inclusive = true;
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             let mut ls = Vec::new();
             if !self.first_pass {
                 // fill_iter calls set_loop which requires an active loop context.

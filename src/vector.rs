@@ -104,6 +104,8 @@ pub fn insert_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         // into the store's header word.
         return DbRef::NULL;
     }
+    // `@FR-I-Position` — a walk at or past the insert keeps its element.
+    crate::walks::inserted(db, real, stores);
     let real = real as i32;
     let store = keys::mut_store(db, stores);
     let mut vec_rec = store.collection_rec(db.rec, db.pos);
@@ -766,6 +768,10 @@ pub fn rec_and_len(db: &DbRef, stores: &[Store]) -> (u32, u32) {
 
 #[inline]
 pub fn clear_vector(db: &DbRef, stores: &mut [Store]) {
+    // `@FR-I-Position` — read while the vector still has its record.
+    if !db.is_null() && db.rec != 0 && db.pos != 0 {
+        crate::walks::cleared(db, stores);
+    }
     if db.is_null() || db.rec == 0 || db.pos == 0 {
         // Null (absent) or unallocated/empty vector ref — nothing to clear.
         // The hidden return buffer arrives unallocated like this on a fn's
@@ -1839,9 +1845,13 @@ pub fn remove_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         return false; // nothing to remove from a null (absent) vector
     }
     let len = i64::from(length_vector(db, stores));
+    let i = if index < 0 { index + len } else { index };
+    if i < len && i >= 0 {
+        // `@FR-I-Position` — a walk at or past the removed element keeps its place.
+        crate::walks::removed(db, i, stores);
+    }
     let store = keys::mut_store(db, stores);
     let vec_rec = store.collection_rec(db.rec, db.pos);
-    let i = if index < 0 { index + len } else { index };
     if i >= len || i < 0 || vec_rec == 0 {
         return false;
     }
@@ -2346,6 +2356,7 @@ pub fn sort_text_vector(db: &DbRef, stores: &mut [Store]) {
     if len < 2 {
         return;
     }
+    crate::walks::reordered(db, stores);
     let store = keys::mut_store(db, stores);
     let v_rec = store.collection_rec(db.rec, db.pos);
     if v_rec == 0 {
@@ -2421,6 +2432,7 @@ pub fn sort_vector(db: &DbRef, elem_size: u16, order: SortOrder, stores: &mut [S
     if len < 2 {
         return;
     }
+    crate::walks::reordered(db, stores);
     let store = keys::mut_store(db, stores);
     let v_rec = store.collection_rec(db.rec, db.pos);
     if v_rec == 0 {
@@ -2501,6 +2513,7 @@ pub fn reverse_vector(db: &DbRef, elem_size: u32, stores: &mut [Store]) {
     if len < 2 {
         return;
     }
+    crate::walks::reordered(db, stores);
     let store = keys::mut_store(db, stores);
     let v_rec = store.collection_rec(db.rec, db.pos);
     if v_rec == 0 {

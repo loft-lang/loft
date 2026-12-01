@@ -1069,7 +1069,7 @@ fn reach_type(data: &Data, t: &Type, path: &mut HashSet<u32>, out: &mut CopyReac
             }
         }
         // A generator handle owns its frame (loft#1585) and has no way to take a second one.
-        Type::Iterator(_, _) => out.refused = true,
+        Type::Iterator(..) => out.refused = true,
         _ => {}
     }
 }

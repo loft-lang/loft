@@ -988,6 +988,7 @@ impl Parser {
     /// and called from the running program's sites read its return buffer off the wrong slot
     /// and faulted at the first `OpAppendText`.
     pub(super) fn between_passes(&mut self) {
+        self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser
         // left as a stub has been adopted.  Point the stored `Type::Unknown(stub)` values at
@@ -1292,6 +1293,52 @@ impl Parser {
                 let boxed = self.boxed_tuple_return(raw);
                 self.data.definitions[lambda_d as usize].returned = boxed;
                 self.adopted_ret_defs.insert(lambda_d);
+            }
+        }
+    }
+
+    /// `@FR-I-Break` — the inferred half of `c#break`: a function that hands its cursor
+    /// parameter `c` on to a function that breaks it, outside any loop of its own over `c`,
+    /// breaks it too, and takes its own hidden `__brk_<c>` — closed to a fixpoint over pass 1's
+    /// edges, now that every body has been read once, so declaration order does not matter
+    /// (`(F-Order)`).  A `pub` function or a lambda takes none: pass 2 refuses the call there.
+    pub(super) fn close_cursor_breaks(&mut self) {
+        let edges = std::mem::take(&mut self.cursor_param_edges);
+        let breaks = |data: &Data, d: u32, param: &str| {
+            data.attr(d, &format!("__brk_{param}")) != usize::MAX
+        };
+        loop {
+            let mut grown = false;
+            for (caller, param, callee_name, j) in &edges {
+                let callee = self.data.def_nr(callee_name);
+                if callee == u32::MAX || *j >= self.data.attributes(callee) {
+                    continue;
+                }
+                let callee_param = self.data.attr_name(callee, *j);
+                if !breaks(&self.data, callee, &callee_param) || breaks(&self.data, *caller, param)
+                {
+                    continue;
+                }
+                let def = self.data.def(*caller);
+                if def.pub_visible || def.name().starts_with("n___lambda_") {
+                    continue;
+                }
+                let flag_name = format!("__brk_{param}");
+                let flag_tp = Type::RefVar(Box::new(Type::Boolean));
+                let a =
+                    self.data
+                        .add_attribute(&mut self.lexer, *caller, &flag_name, flag_tp.clone());
+                self.data.definitions[*caller as usize].attributes[a].hidden = true;
+                let f = &mut self.data.definitions[*caller as usize].variables;
+                let v = f.add_temp_var(&flag_name, &flag_tp);
+                if v != u16::MAX {
+                    f.become_argument(v);
+                    f.mark_used(v);
+                }
+                grown = true;
+            }
+            if !grown {
+                break;
             }
         }
     }

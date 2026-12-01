@@ -1,0 +1,1 @@
+fn main() { v = [1,2,3,4,5]; for x in v[1..4] if x == 3 { x#remove; } println("{v}"); }

@@ -78,7 +78,7 @@ impl Parser {
         // (`iterator_as_vector`) and then tested like any vector.  Left an iterator, its
         // `Value::Iter` reached the scopes pass outside the loop its `break` belongs to — an
         // internal compiler error on both backends (loft#1922).
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             let vec_tp = Type::Vector(elm.clone(), Deps::none());
@@ -271,7 +271,7 @@ impl Parser {
         is_type: &Type,
         should: &Type,
     ) -> Option<Type> {
-        let (Type::Iterator(elm, _), Type::Vector(want, _)) = (is_type.base(), should.base())
+        let (Type::Iterator(elm, ..), Type::Vector(want, _)) = (is_type.base(), should.base())
         else {
             return None;
         };
@@ -315,7 +315,11 @@ impl Parser {
             Value::Iter(..) => {
                 let tmp = self.create_unique("__iter_vec", vec_tp);
                 self.vars.defined(tmp);
-                let iter_tp = Type::Iterator(Box::new(elm.clone()), Box::new(Type::Null));
+                let iter_tp = Type::Iterator(
+                    Box::new(elm.clone()),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                );
                 let mut mat = code.clone();
                 self.materialize_iterator(&mut mat, &iter_tp, &Value::Var(tmp), vec_tp, tmp, "=");
                 let tp = if slice_leaf_borrows_off() {
@@ -396,6 +400,208 @@ impl Parser {
         ]))
     }
 
+    /// `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, made
+    /// by the stdlib generator that IS that `for` (`default/05_coroutine.loft`), so it steps the
+    /// same items in the same order — a vector's elements, a text's characters, a type with
+    /// `operator next` (stepped in place: a cursor is a place).  `Some(true)` made, `Some(false)`
+    /// refused with its own message, `None` for a cast this is not.
+    pub(crate) fn cursor_cast(&mut self, code: &mut Value, from: &Type, to: &Type) -> Option<bool> {
+        let Type::Iterator(want, _, _) = to.base() else {
+            return None;
+        };
+        if let Some(made) = self.keyed_cursor_cast(code, from, to, want) {
+            return Some(made);
+        }
+        if from.is_unknown() || matches!(from.base(), Type::Iterator(..)) {
+            return None;
+        }
+        let (name, item) = match from.base() {
+            Type::Vector(e, _) => ("__cursor_vector", (**e).clone()),
+            Type::Text(_) => ("__cursor_text", Type::Character),
+            Type::Reference(..) => {
+                let step = self.cursor_step(from)?;
+                (
+                    "__cursor_steps",
+                    self.data.def(step).returned().base().clone(),
+                )
+            }
+            _ => return None,
+        };
+        if !item.is_equal(want) && !want.is_unknown() {
+            if !self.first_pass {
+                let f = from.source_name(&self.data);
+                let i = item.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a `{f}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                );
+            }
+            return Some(false);
+        }
+        let pos = *self.lexer.peek_pos();
+        let arg = std::mem::replace(code, Value::Null);
+        let made = self.call(
+            code,
+            u16::MAX,
+            name,
+            &[arg],
+            std::slice::from_ref(from),
+            &[],
+            &[pos],
+            &pos,
+        );
+        // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
+        self.convert_cursor_keeps(code, &made, to);
+        Some(true)
+    }
+
+    /// `@FR-I-Cursor`, `@FR-I-Resume` — `c as iterator<T>` over a keyed collection: a generator
+    /// lambda that IS the `for` over it, `fn(c: <its type>) -> iterator<T> { for e in c { yield
+    /// e; } }`, called with `c` — so the cursor walks what the loop walks, resuming by key, and
+    /// keeps `#count`, `#break` and `peek` as any generator.  A lambda is made on the first pass
+    /// and found on the second, so it is parsed at the same place on both: the first pass also
+    /// takes this road where it cannot type the source yet (a struct declared below,
+    /// `@FR-F-Order`), and the second uses the lambda only for a keyed source.  `None` for any
+    /// other cast.
+    fn keyed_cursor_cast(
+        &mut self,
+        code: &mut Value,
+        from: &Type,
+        to: &Type,
+        want: &Type,
+    ) -> Option<bool> {
+        let keyed_item = match from.base() {
+            Type::Hash(el, _, _)
+            | Type::Sorted(el, _, _)
+            | Type::Index(el, _, _)
+            | Type::Radix(el, _, _)
+            | Type::Trie(el, _, _) => Some(Type::Reference(*el, crate::data::Deps::none())),
+            _ => None,
+        };
+        let at = *self.lexer.peek_pos();
+        let site = (at.file.as_str().to_string(), at.line, at.pos);
+        if self.first_pass {
+            if keyed_item.is_none() && !from.is_unknown() {
+                return None;
+            }
+            self.cursor_lambda_sites.insert(site);
+        } else if !self.cursor_lambda_sites.contains(&site) {
+            return None;
+        }
+        // The lambda yields what the collection walks; a cursor asked of another item is refused
+        // below, naming the one to write.
+        let d = self.cursor_lambda(from, keyed_item.as_ref().unwrap_or(want));
+        let Some(item) = keyed_item else {
+            // Pass 1, the source not typed yet; or pass 2, a source that is not keyed after
+            // all: the lambda stays unused and the cast is decided as any other.
+            return if self.first_pass && d != u32::MAX {
+                *code = Value::Call(d, vec![std::mem::replace(code, Value::Null)]);
+                Some(true)
+            } else {
+                None
+            };
+        };
+        if !item.is_equal(want) && !want.is_unknown() {
+            if !self.first_pass {
+                let f = from.source_name(&self.data);
+                let i = item.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a `{f}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                );
+            }
+            return Some(false);
+        }
+        if d == u32::MAX {
+            return Some(false);
+        }
+        let made = Type::Iterator(
+            Box::new(item),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
+        *code = Value::Call(d, vec![std::mem::replace(code, Value::Null)]);
+        // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
+        self.convert_cursor_keeps(code, &made, to);
+        Some(true)
+    }
+
+    /// The generator lambda [`Self::keyed_cursor_cast`] calls: parsed from its source by a lexer
+    /// of its own, its parameter and item types handed to the type parser under the names it
+    /// writes (`__cursor_source`, `__cursor_item`) rather than spelled — a library's type need
+    /// not be nameable where the cast is.  The definition, or `u32::MAX` when it was not made.
+    fn cursor_lambda(&mut self, source: &Type, item: &Type) -> u32 {
+        const WALK: &str =
+            "(c: __cursor_source) -> iterator<__cursor_item> { for e in c { yield e; } }";
+        let mut lexer = crate::lexer::Lexer::default();
+        lexer.parse_string(WALK, "<cursor>");
+        let outer = std::mem::replace(&mut self.lexer, lexer);
+        let outer_types = self.cursor_snippet.replace((source.clone(), item.clone()));
+        let mut made = Value::Null;
+        self.parse_lambda(&mut made);
+        self.cursor_snippet = outer_types;
+        let walked = std::mem::replace(&mut self.lexer, outer);
+        if walked.diagnostics().level() >= Level::Error && !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the cursor over a `{}` could not be made",
+                source.source_name(&self.data)
+            );
+        }
+        let d = match made.unspan() {
+            Value::FnRef(d, _, _) => u32::try_from(*d).unwrap_or(u32::MAX),
+            Value::Int(d) => u32::try_from(*d).unwrap_or(u32::MAX),
+            _ => u32::MAX,
+        };
+        // The first pass may not have known the source's type: the definition takes the one the
+        // second pass parsed its parameter as.
+        if d != u32::MAX
+            && !self.first_pass
+            && !source.is_unknown()
+            && self.data.attr_type(d, 0).is_unknown()
+        {
+            self.data.set_attr_type(d, 0, source.clone());
+        }
+        d
+    }
+
+    /// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does.  A
+    /// fresh generator is MADE here, so it starts to keep its count from its first item; any
+    /// other cursor cannot make up the items already taken, and is refused.
+    pub(crate) fn convert_cursor_keeps(&mut self, code: &mut Value, is_type: &Type, should: &Type) {
+        let (Type::Iterator(_, _, have), Type::Iterator(_, _, want)) =
+            (is_type.base(), should.base())
+        else {
+            return;
+        };
+        let missing = have.missing_for(*want);
+        if missing.0 == 0 {
+            return;
+        }
+        let fresh = matches!(code.unspan(), Value::Call(d, _)
+            if matches!(self.data.def_type(*d), crate::data::DefType::Function)
+                && matches!(self.data.def(*d).returned().base(), Type::Iterator(..)));
+        if fresh {
+            if missing.has(crate::data::CursorKeeps::COUNT) {
+                let made = std::mem::replace(code, Value::Null);
+                *code = self.cl("OpCursorKeepCount", &[made]);
+            }
+        } else if !self.first_pass {
+            let tp = is_type.source_name(&self.data);
+            let asked = should.source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{asked}` is asked of a `{tp}`, and a count cannot be made up for the items \
+                 already taken — keep it where the cursor is made: on the generator's return type, \
+                 or `gen() as {asked}`"
+            );
+        }
+    }
+
     /// `@FR-T-Sub` — a value synthesised as `is_type` is accepted where `should` is expected
     /// when `is_type ⤳ should`, and `code` is rewritten to deliver it (a widening, a member-wise
     /// tuple rebuild, a variant into its enum).  `false` when no conversion is licensed; the
@@ -403,6 +609,7 @@ impl Parser {
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
         // the conversion is the null LEAF's, and the expression is still evaluated.  Replacing
@@ -564,7 +771,7 @@ impl Parser {
         // `LOFT_TRACE_ITERVEC=1` — name an iterator that meets a vector slot and is NOT
         // materialised: the shape the arm above declined.
         if !self.first_pass
-            && matches!(is_type.base(), Type::Iterator(_, _))
+            && matches!(is_type.base(), Type::Iterator(..))
             && matches!(should.base(), Type::Vector(_, _))
             && crate::env_once!(std::env::var_os("LOFT_TRACE_ITERVEC").is_some())
         {
@@ -1643,7 +1850,7 @@ impl Parser {
             if self.can_convert_optional(test_type, should) {
                 return true;
             }
-            if let (Type::Iterator(elm, _), Type::Vector(want, _)) =
+            if let (Type::Iterator(elm, ..), Type::Vector(want, _)) =
                 (test_type.base(), should.base())
                 && (elm.is_equal(want) || self.can_convert(elm, want))
             {
@@ -1762,7 +1969,12 @@ impl Parser {
                 (test_type, should)
                 && tc.stands_for(*sc)
                 && tp.len() == sp.len()
-                && tp.iter().zip(sp.iter()).all(|(a, b)| a.is_equal(b))
+                // `@FR-I-Break` — a parameter's `#break` is a hidden flag in the call: the two
+                // types agree on it exactly.
+                && tp
+                    .iter()
+                    .zip(sp.iter())
+                    .all(|(a, b)| a.is_equal(b) && a.declares_break() == b.declares_break())
                 && tr.is_equal(sr)
             {
                 return true;

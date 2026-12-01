@@ -230,6 +230,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   and the author is told — so writes through it stop reaching the
                   container (@PLN130 F2/F4/F8).  A plain bind already copies, so this
                   is consistent with what it meant; a `&` gets B-Ref-Reshape instead.
+                  The LOOP VARIABLE of a walk over a collection of records is such a view of
+                  the element it was given, bound afresh each round, and materialises on the
+                  same terms ([iteration.md](iteration.md) I-Item).
                   A `?`-DISCHARGED element read (`e = v[i]?`) is the same projection with
                   its absence discharged and is a VIEW on the same terms: the PRESENT
                   element is viewed, and an ABSENT one discharges to the type's DEFAULT

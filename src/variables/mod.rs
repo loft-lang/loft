@@ -106,6 +106,9 @@ struct Iterator {
     /// different questions: an append is refused against the collection the program wrote
     /// (`coll_var`), a `#remove` is refused because the walk is a snapshot (this).
     snapshot_var: u16,
+    /// `@FR-I-Cursor` — the cursor VARIABLE this loop steps in place (`for x in c`), or
+    /// `u16::MAX`: `c#break` names the loop by it, and a call handed `c` may end it.
+    cursor: u16,
     counter: u16, // variable number or MAX when it is not used
     /// @PLN102 strict-index lint — for a `for i in 0..len(X)` range, the `VecKey` of `X`
     /// (the vector whose length bounds this loop). `Some` only when the range's upper bound
@@ -377,6 +380,11 @@ pub struct Variable {
     /// author bindings too, and a `match` payload (`_mv_inner_N`) is a view the author wrote
     /// and must still materialise — which is why this is a marker set where the temp is made.
     iteration_source: bool,
+    /// `@FR-I-Replace`, `@FR-I-Item` — the scratch a keyed walk steps (`_hash_scratch_N`, its
+    /// list of the collection's records, `Parser::keyed_snapshot`): the walk's hold on the
+    /// collection, as `iteration_source` is a vector's.  Read by `is_walk_hold` only; set where
+    /// the scratch is made, for the reason `iteration_source` is (a name test would not do).
+    walk_scratch: bool,
     /// Whether this variable's stack storage has been initialised by codegen.
     /// Set to `true` when the first-allocation init opcodes are emitted (A6.3).
     /// Arguments are pre-allocated by the caller, so they start as `true`.
@@ -1186,6 +1194,7 @@ impl Function {
                 amp_linked_many: false,
                 amp_container_link: false,
                 iteration_source: false,
+                walk_scratch: false,
                 first_def: u32::MAX,
                 last_use: 0,
                 pre_assigned_pos: u16::MAX,
@@ -1464,6 +1473,7 @@ impl Function {
             value: Box::new(Value::Null),
             coll_var: u16::MAX,
             snapshot_var: u16::MAX,
+            cursor: u16::MAX,
             counter: u16::MAX,
             len_bound: None,
             source_places: Vec::new(),
@@ -1792,6 +1802,28 @@ impl Function {
     ///
     /// An unbound name is `None` too — it names no loop, which is the same answer as a
     /// bound one that names no loop.
+    /// `@FR-I-Cursor` — the current loop steps the cursor variable `v` in place.
+    pub fn set_loop_cursor(&mut self, v: u16) {
+        if self.current_loop != u16::MAX {
+            self.loops[self.current_loop as usize].cursor = v;
+        }
+    }
+
+    /// The break level of the nearest enclosing loop that steps cursor `v`, or `None`.
+    #[must_use]
+    pub fn loop_of_cursor(&self, v: u16) -> Option<u16> {
+        let mut c = self.current_loop;
+        let mut nr = 0;
+        while c != u16::MAX {
+            if self.loops[c as usize].cursor == v {
+                return Some(nr);
+            }
+            c = self.loops[c as usize].inside;
+            nr += 1;
+        }
+        None
+    }
+
     pub fn loop_nr(&self, variable: &str) -> Option<u16> {
         let target = self.var(variable);
         if target == u16::MAX {
@@ -2406,7 +2438,9 @@ impl Function {
                     && xa.iter().zip(ya).all(|(x, y)| Self::refines(x, y))
                     && Self::refines(xr, yr)
             }
-            (T::Iterator(a1, a2), T::Iterator(b1, b2)) => {
+            // `@FR-I-Keep` — a binding is a place a generator is made to keep its attributes,
+            // so a declared type's attributes do not refine the incoming one's.
+            (T::Iterator(a1, a2, _), T::Iterator(b1, b2, _)) => {
                 Self::refines(a1, b1) && Self::refines(a2, b2)
             }
             _ => declared.is_equal(incoming),
@@ -3140,10 +3174,8 @@ impl Function {
         // struct.  Each pairs a collection-shaped type with ANOTHER collection-shaped one, so
         // a vector against a scalar, a text or a record is refused by every arm (loft#1700).
         let shaped = |t: &Type| {
-            matches!(
-                t,
-                Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(_, _)
-            ) || crate::data::is_collection(t)
+            matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
+                || crate::data::is_collection(t)
         };
         if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
             return false;
@@ -3451,6 +3483,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3517,6 +3550,7 @@ impl Function {
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
             iteration_source: self.variables[var as usize].iteration_source,
+            walk_scratch: self.variables[var as usize].walk_scratch,
             stack_allocated: false,
             // The never-free mark is the binding's, set before the scope pass splits it: a
             // `??` temp whose block value views it is the same temp in a sibling scope.
@@ -3578,6 +3612,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3633,6 +3668,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -4065,7 +4101,7 @@ impl Function {
         }
         // Allow assigning an iterator (vector slice) to a vector variable
         // when element types are compatible — the iterator is materialised.
-        if let (Type::Vector(_, _), Type::Iterator(_, _)) = (var_tp, type_def) {
+        if let (Type::Vector(_, _), Type::Iterator(..)) = (var_tp, type_def) {
             return self.is_new(var_nr);
         }
         if let (Type::Vector(tp, _), Type::Vector(to, _)) = (var_tp, type_def) {
@@ -4870,6 +4906,24 @@ impl Function {
     #[must_use]
     pub fn is_iteration_source(&self, var_nr: u16) -> bool {
         self.variables[var_nr as usize].iteration_source
+    }
+
+    /// Mark `var_nr` as the scratch a keyed walk steps — see the field's own doc.
+    pub fn set_walk_scratch(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].walk_scratch = true;
+    }
+
+    /// `@FR-I-Replace`, `@FR-I-Item` — `var_nr` is a walk's hold on its collection: the local
+    /// a `for` (or a comprehension) binds its source to before the first step and reads at
+    /// every step — a vector walk's source temp, a held ordered source, a keyed walk's scratch.
+    /// It is scoped to the walk, so every way out of the loop (its end, `break`, `return`)
+    /// ends the hold, and the collection it holds is its type's deps.  A walk over an ordered
+    /// collection named by a local or a pure projection holds no temp: its `OpIterate` and
+    /// every `OpStep` take the collection itself.  For a checker; nothing that emits code
+    /// reads it.
+    pub fn is_walk_hold(&self, var_nr: u16) -> bool {
+        let v = &self.variables[var_nr as usize];
+        v.iteration_source || v.walk_scratch
     }
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
@@ -6933,7 +6987,7 @@ pub fn size(tp: &Type, context: &Context) -> u16 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => size_of::<DbRef>() as u16,
+        | Type::Iterator(..) => size_of::<DbRef>() as u16,
         // A tuple LOCAL's slot holds its own text members (`data::TUPLE_LOCAL_TEXT_OWNED`).
         Type::Tuple(elems) => crate::data::element_stack_size_in(
             &Type::Tuple(elems.clone()),
@@ -6976,7 +7030,7 @@ pub fn align(tp: &Type) -> u8 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => 4, // DbRef = u16 + u32 + u32 → align 4
+        | Type::Iterator(..) => 4, // DbRef = u16 + u32 + u32 → align 4
         // @PLN114 — a stack tuple's alignment is the strongest alignment ITS OWN
         // elements need on the stack, so recurse through THIS function rather than
         // the record table.  `data::element_stack_align` gives `Text` 4 (the record's

@@ -81,6 +81,10 @@ impl FnWriter<'_> {
     }
 
     /// The generator operators, or `None` for another.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per generator operator, each a few lines of C"
+    )]
     pub(super) fn gen_operator(
         &mut self,
         name: &str,
@@ -91,11 +95,59 @@ impl FnWriter<'_> {
             // The next value: the iterator's element type, its null when the generator has
             // run to its end.
             // A tuple's transport kinds follow the size: only `--native`'s channel reads them.
+            // `@FR-I-Peek` — the item the next step gives, left in the generator: a text comes
+            // back as a copy the caller owns, anything else by value.
+            ("OpCursorPeek", [g, _, ..]) => {
+                let tp = self
+                    .held_type(g)
+                    .ok_or("a peek at a value of no known type")?;
+                let Type::Iterator(elem, ..) = tp.base() else {
+                    return Err("a peek at a value that is not an iterator".into());
+                };
+                let c = self
+                    .cx
+                    .ctype(elem)
+                    .filter(|c| *c != CType::Void)
+                    .ok_or("a peek at a generator of nothing")?;
+                let g = if let Value::Var(v) = g.unspan() {
+                    self.var(*v)
+                } else {
+                    let e = self.expr(g, ind)?;
+                    as_ref(e)?
+                };
+                let t = self.temp(c);
+                if c == CType::Text {
+                    self.line(
+                        ind,
+                        &format!("loft_text_set(cx, &{t}, loft_null_text(cx));"),
+                    );
+                    self.line(
+                        ind,
+                        &format!("loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, 1);"),
+                    );
+                    return Ok(Some(self.held(t, CType::Text)));
+                }
+                let mut leaves = Vec::new();
+                if let CType::Tuple(id) = c {
+                    self.tuple_text_leaves(&t, id, &mut leaves);
+                }
+                if !leaves.is_empty() {
+                    return Err("a peek at a generator of tuples holding text".into());
+                }
+                self.null_into(&t, c, ind);
+                // A store reference the take would own is released with an untaken stash.
+                let kind = if c == CType::Ref { 2 } else { 0 };
+                self.line(
+                    ind,
+                    &format!("loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, {kind});"),
+                );
+                Ok(Some(E::new(t, super::kind_of(c))))
+            }
             ("OpCoroutineNext", [g, _, ..]) => {
                 let tp = self
                     .held_type(g)
                     .ok_or("a generator step on a value of no known type")?;
-                let Type::Iterator(elem, _) = tp.base() else {
+                let Type::Iterator(elem, ..) = tp.base() else {
                     return Err("a generator step on a value that is not an iterator".into());
                 };
                 let c = self
@@ -143,6 +195,21 @@ impl FnWriter<'_> {
                 Ok(Some(E::new(
                     format!("loft_gen_retain(cx, {})", as_ref(g)?),
                     K::Ref,
+                )))
+            }
+            // `@FR-I-Keep` — a generator made to keep its count, and `it#count`.
+            ("OpCursorKeepCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_keep_count(cx, {})", as_ref(g)?),
+                    K::Ref,
+                )))
+            }
+            ("OpCursorCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_count(cx, {})", as_ref(g)?),
+                    K::Int,
                 )))
             }
             ("OpCoroutineExhausted", [g]) => {
@@ -344,7 +411,7 @@ impl FnWriter<'_> {
             .filter(|&v| {
                 let var = v as u16;
                 let tp = self.vars.tp(var);
-                let generator = matches!(tp.base(), crate::data::Type::Iterator(_, _));
+                let generator = matches!(tp.base(), crate::data::Type::Iterator(..));
                 !self.links[v]
                     && self.shapes[v] == CType::Ref
                     && (!self.params[v] || generator)

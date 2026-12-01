@@ -1,0 +1,23 @@
+struct P { k: integer, v: text }
+fn main() {
+  // vector slice walk while the vector is written
+  v = [10, 11, 12, 13, 14, 15, 16];
+  r = ""; for x in v[2..5] { r += " {x}"; if x == 12 { v.remove(0); } } println("vs-remove-before{r}");
+  v = [10, 11, 12, 13, 14, 15, 16];
+ 
+  v = [10, 11, 12, 13, 14, 15, 16];
+  r = ""; for x in v[2..5] { r += " {x}"; v[x#index + 1] = 99; } println("vs-write-ahead{r}");
+  // a cursor over a vector, the vector written between steps
+  w = [1, 2, 3, 4];
+  it = w as iterator<integer>;
+  a = next(it) ?? -1; w.remove(0); b = next(it) ?? -1; w += [5]; c = ""; for x in it { c += " {x}"; }
+  println("vc a={a} b={b} rest={c}");
+  // text cursor, the text rebound between steps
+  t = "abcd";
+  ti = t as iterator<character>;
+  ca = next(ti) ?? 'x'; t = "WXYZ"; cb = next(ti) ?? 'x';
+  println("tc {ca}{cb}");
+  // struct elements: loop variable across v.remove before it
+  ps = [P{k:1,v:"a"}, P{k:2,v:"b"}, P{k:3,v:"c"}];
+  r = ""; for p in ps { if p.k == 2 { ps.remove(0); p.v = "W"; } r += p.v; } println("vp {r} {ps[0].v}{ps[1].v}");
+}

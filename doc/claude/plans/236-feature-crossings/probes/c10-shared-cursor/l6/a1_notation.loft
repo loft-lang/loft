@@ -1,0 +1,3 @@
+// EXPECT: 6
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn main() { g: iterator<integer[#count]> = gen(); t = 0; for x in g { t += x; } println("{t}"); }

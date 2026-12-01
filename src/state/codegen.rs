@@ -692,7 +692,7 @@ impl State {
                     self.generate_node(inner, stack, false)
                 };
                 let t = match (t.base(), stack.data.def(stack.def_nr).returned.base()) {
-                    (Type::Void, Type::Iterator(elem, _)) => (**elem).clone(),
+                    (Type::Void, Type::Iterator(elem, ..)) => (**elem).clone(),
                     _ => t,
                 };
                 // `(G-Own)`: the consumer owns what it is handed, so the generator forgets the
@@ -1015,7 +1015,7 @@ impl State {
                     | Type::Radix(_, _, _)
                     | Type::Trie(_, _, _)
                     | Type::Sorted(_, _, _)
-                    | Type::Iterator(_, _) => {
+                    | Type::Iterator(..) => {
                         // Collection-typed stack element: 12-byte DbRef
                         // pointing at the collection record in the
                         // host's store.  Same opcode as the Reference
@@ -1685,11 +1685,11 @@ impl State {
         self.pad_fn_ref_return(stack, before);
         let return_type = stack.data.def(stack.def_nr).returned();
         // CO1.3c: generator functions use OpCoroutineReturn instead of OpReturn.
-        if matches!(return_type, Type::Iterator(_, _)) {
+        if matches!(return_type, Type::Iterator(..)) {
             // For generators, `return` means exhaust — push null of the yield type.
             // The packed operand `OpCoroutineNext` carries, so the null a finished generator
             // answers is typed by the same channel tag (`State::push_null_value`).
-            let yield_size = if let Type::Iterator(inner, _) = return_type {
+            let yield_size = if let Type::Iterator(inner, ..) = return_type {
                 crate::coroutine_layout::next_operands(inner).0 as u16
             } else {
                 0
@@ -2193,7 +2193,7 @@ impl State {
                 | Type::Radix(_, _, _)
                 | Type::Trie(_, _, _)
                 | Type::Sorted(_, _, _)
-                | Type::Iterator(_, _) => {
+                | Type::Iterator(..) => {
                     stack.add_op("OpVarRef", self);
                 }
                 other => panic!("Tuple push: unsupported element type {other:?}"),
@@ -3734,7 +3734,7 @@ impl State {
                     Type::Vector(_, _)
                     | Type::Reference(_, _)
                     | Type::Enum(_, true, _)
-                    | Type::Iterator(_, _)
+                    | Type::Iterator(..)
                     | Type::Sorted(_, _, _)
                     | Type::Hash(_, _, _)
                     | Type::Index(_, _, _)
@@ -4803,6 +4803,23 @@ impl State {
                 was_stack = stack.position;
                 self.gather_key(stack, &parameters, 3, &mut tps);
             }
+            // `@FR-I-Resume` — the walk's collection stays below the kept key and the end bound,
+            // and is replaced by the element; both key lists trail as `OpIterate`'s bounds do.
+            "OpWalkLast" => {
+                // The collection is replaced by the answer.
+                was_stack = stack.position + stack.step(1) - stack.step(super::size_ref() as u16);
+                if let Value::Int(n_at) = parameters[5] {
+                    self.gather_key(stack, &parameters, 5, &mut tps);
+                    self.gather_key(stack, &parameters, 6 + n_at, &mut tps);
+                }
+            }
+            "OpStepKey" => {
+                was_stack = stack.position;
+                if let Value::Int(n_at) = parameters[5] {
+                    self.gather_key(stack, &parameters, 5, &mut tps);
+                    self.gather_key(stack, &parameters, 6 + n_at, &mut tps);
+                }
+            }
             "OpIterate" => {
                 // @PLAN53 cluster 2 / S4 (2b+2c): OpIterate pushes the start+finish
                 // pair as ONE contiguous 8-byte i64 (see io.rs `iterate`) and
@@ -4827,7 +4844,8 @@ impl State {
         // CO1.6a: OpCoroutineNext/OpCoroutineExhausted take a gen DbRef from the
         // stack at runtime, but their declarations have only const params.
         // Bypass the operator path and manually handle the stack adjustment.
-        if name == "OpCoroutineNext" && parameters.len() >= 2 {
+        // `@FR-I-Peek` — `OpCursorPeek` takes and pushes as `OpCoroutineNext` does.
+        if (name == "OpCoroutineNext" || name == "OpCursorPeek") && parameters.len() >= 2 {
             // CO1.6a: parameters[0]=gen expr, parameters[1]=Int(value_size).
             // @P327 — `value_size` packs two fields (encoding from
             // `parser/collections.rs::iterator`):
@@ -5028,6 +5046,12 @@ impl State {
                     && let Value::Int(from_count) = parameters[4]
                 {
                     (5 + from_count) as usize
+                } else if (name == "OpStepKey" || name == "OpWalkLast")
+                    && a_nr == 6
+                    && let Value::Int(at_count) = parameters[5]
+                {
+                    // `end_key` follows the kept key's values, as OpIterate's `till_key` does.
+                    (6 + at_count) as usize
                 } else {
                     a_nr
                 };
@@ -5048,7 +5072,7 @@ impl State {
             stack.data.def(op).returned().clone()
         } else {
             // CO1.3c: emit OpCoroutineCreate for generator function calls.
-            let is_generator = matches!(stack.data.def(op).returned(), Type::Iterator(_, _));
+            let is_generator = matches!(stack.data.def(op).returned(), Type::Iterator(..));
             if is_generator {
                 stack.add_op("OpCoroutineCreate", self);
             } else {
@@ -5721,7 +5745,7 @@ impl State {
                 stack.add_op("OpVarRef", self);
             }
             // CO1.3c: iterator variables are DbRef-sized (coroutine frame reference).
-            Type::Iterator(_, _) => {
+            Type::Iterator(..) => {
                 stack.add_op("OpVarRef", self);
             }
             Type::Tuple(elems) => {
@@ -6061,10 +6085,10 @@ impl State {
     pub(super) fn add_return(&mut self, stack: &mut Stack, code: u32) {
         let return_type = stack.data.def(stack.def_nr).returned();
         // CO1.3c: generator functions use OpCoroutineReturn.
-        if matches!(return_type, Type::Iterator(_, _)) {
+        if matches!(return_type, Type::Iterator(..)) {
             // The packed operand `OpCoroutineNext` carries, so the null a finished generator
             // answers is typed by the same channel tag (`State::push_null_value`).
-            let yield_size = if let Type::Iterator(inner, _) = return_type {
+            let yield_size = if let Type::Iterator(inner, ..) = return_type {
                 crate::coroutine_layout::next_operands(inner).0 as u16
             } else {
                 0
@@ -6717,7 +6741,7 @@ impl State {
             Type::Vector(_, _)
             | Type::Reference(_, _)
             | Type::Enum(_, true, _)
-            | Type::Iterator(_, _)
+            | Type::Iterator(..)
             // @PLN85 p188 — the keyed heap collections are DbRef-backed stores
             // like Vector, so a plain DbRef put binds them; needed for the
             // discarded-owned `sorted<>`-return `__lift_N` temp (get_free_vars

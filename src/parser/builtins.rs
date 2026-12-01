@@ -147,7 +147,7 @@ impl Parser {
         // Worker threads do not have access to the main thread's coroutines table.
         // Return u32::MAX + Unknown in both passes so build_parallel_for_ir doesn't
         // type `b` as iterator<T> and downstream body code doesn't produce cascaded errors.
-        if matches!(ret_type.base(), Type::Iterator(_, _)) {
+        if matches!(ret_type.base(), Type::Iterator(..)) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -622,7 +622,7 @@ impl Parser {
         // Worker threads do not have access to the main thread's coroutines table.
         // Return u32::MAX + Unknown in both passes so build_parallel_for_ir doesn't
         // type `b` as iterator<T> and downstream body code doesn't produce cascaded errors.
-        if matches!(ret_type.base(), Type::Iterator(_, _)) {
+        if matches!(ret_type.base(), Type::Iterator(..)) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,

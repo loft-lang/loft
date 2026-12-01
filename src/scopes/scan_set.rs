@@ -738,7 +738,7 @@ impl Scopes<'_> {
         // its flag says it owns.
         if transition_free.is_none()
             && was_in_scope
-            && matches!(function.tp(v).base(), Type::Iterator(_, _))
+            && matches!(function.tp(v).base(), Type::Iterator(..))
             && !function.is_skip_free(v)
             && !handle_moved
             && !value.reads_var(v)

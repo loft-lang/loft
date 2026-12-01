@@ -2845,7 +2845,7 @@ impl Parser {
             // the copy a bind would make of it, so `v[..-1] + [x]` concatenates.
             if operator == "+"
                 && ls.is_empty()
-                && let Type::Iterator(elm, _) = current_type.base()
+                && let Type::Iterator(elm, ..) = current_type.base()
             {
                 let want = Type::Vector(elm.clone(), crate::data::Deps::none());
                 let is_tp = current_type.clone();
@@ -3608,6 +3608,29 @@ impl Parser {
             // how the type evolves through a chained expression
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
+        }
+        // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
+        // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        if self.lexer.peek_token("#")
+            && self.lexer.peek_glued()
+            && !matches!(code.unspan(), Value::Var(_))
+        {
+            let link = self.lexer.link();
+            self.lexer.has_token("#");
+            if self.lexer.has_token("break") {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`#break` ends the loop walking a cursor VARIABLE, and a cursor kept in a \
+                         field or an element cannot be broken — hand the cursor itself to the \
+                         function as a parameter, or end the loop where it is walked"
+                    );
+                }
+                *code = Value::Null;
+                return Type::Never;
+            }
+            self.lexer.revert(link);
         }
         t
     }
@@ -6134,7 +6157,12 @@ impl Parser {
                         && !matches!(ctp.base(), Type::Text(_))
                         && !ctp.is_unknown()
                         && !matches!(ctp.base(), Type::Never | Type::Null);
-                    let by_operator = if as_text {
+                    // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
+                    let cursor = self.cursor_cast(code, cast_src, &tp);
+                    let by_operator = if cursor.is_some() {
+                        // Made, or refused with its own message: nothing more to say.
+                        Some(true)
+                    } else if as_text {
                         let formatted = self.format_as_text(code, ctp);
                         self.conv_owned_result = Some(formatted);
                         Some(true)

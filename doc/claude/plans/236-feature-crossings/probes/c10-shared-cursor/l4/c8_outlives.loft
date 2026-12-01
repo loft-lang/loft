@@ -1,0 +1,3 @@
+// EXPECT: 1 2
+fn mk() -> iterator<integer> { v = [1, 2]; yield from v as iterator<integer>; }
+fn main() { s = ""; for x in mk() { s += " {x}"; } println(s.trim()); }

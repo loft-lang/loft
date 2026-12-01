@@ -1,0 +1,11 @@
+struct P { k: integer, v: text }
+fn put(h: &hash<P[k]>, k: integer, v: text) { h += [P{k:k,v:v}]; }
+fn del(h: &hash<P[k]>, k: integer) { h[k] = null; }
+fn hreset(h: &hash<P[k]>) { h = [P{k:100,v:"z"}]; }
+fn vreset(v: &vector<integer>) { v = [7, 7, 7, 7, 7]; }
+fn mh() -> hash<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn main() {
+  h = mh(); r = ""; for p in h { r += " {p.k}{p.v}"; if p.k == 2 { put(h, 4, "NEW"); } } println("q1 hash, replace ahead (call):{r}");
+  h = mh(); r = ""; for p in h { r += " {p.k}{p.v}"; if p.k == 2 { del(h, 4); put(h, 4, "READD"); } } println("q2 hash, remove+re-add ahead (call):{r}");
+  h = mh(); r = ""; for p in h { r += " {p.k}"; if p.k == 2 { put(h, 3, "c"); put(h, 5, "c"); } } println("q3 hash, add ahead (call):{r} len={len(h)}");
+}

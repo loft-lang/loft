@@ -1,0 +1,4 @@
+// EXPECT: 3 | 2 1 | c.n 0
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn main() { c = Cd { n: 3 }; it = c as iterator<integer>; a = next(it) ?? 0; s = ""; for x in it { s += " {x}"; } println("{a} | {s.trim()} | c.n {c.n}"); }

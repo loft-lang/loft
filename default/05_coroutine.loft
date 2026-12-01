@@ -19,3 +19,29 @@ pub enum CoroutineStatus {
 // (`dispatch_call`, for an `iterator<T>` argument).  It is not declared here as a function
 // over `reference`: that declaration answered `true` for any struct and refused a program's
 // own `exhausted` for its own iterator type.
+
+// ---  Cursors  ---
+
+/// A type a `for` steps and `next(x)` takes one item from: it declares `operator next`, which
+/// answers its item or `null` at the end.  A generic over a cursor bounds on it:
+///   fn first_two<C: Steps>(c: C) -> vector<C.Item> { … }
+/// (`@FR-I-Cursor`, `formal/iteration.md`.)
+pub interface Steps {
+  type Item;
+  operator next(self: Self) -> Self.Item?;
+}
+
+// `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, which
+// steps the same items in the same order, because it IS that `for`.  The compiler calls these
+// for the cast; they are not a program's API.
+fn __cursor_vector<T>(v: vector<T>) -> iterator<T> {
+  for e in v { yield e; }
+}
+
+fn __cursor_text(t: text) -> iterator<character> {
+  for c in t { yield c; }
+}
+
+fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
+  for x in c { yield x; }
+}

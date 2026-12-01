@@ -104,6 +104,16 @@ against.
 ### Rendering per type — the default form, and null
 
 ```
+  (F-Mode)    a value becomes text in one of TWO modes, chosen by the spelling and never by the
+              type (@C177):
+                DISPLAY  `"{x}"`, `x as text`, every display spec (width, alignment, a radix, a
+                         type's own named spec)  — a type with its own `operator to_text` renders
+                         by it at EVERY depth: the value, a vector's element, a struct's field,
+                         a variant's field, a tuple member; a type without one by (F-Render).
+                DATA     the `:j` spec (`:#j` pretty)  — (F-Render) at every depth; an override
+                         is never called, the value itself included.
+              Only DATA text reads back (`text as T`).  A type that has no `operator to_text`
+              and holds none writes the same text in both modes.
   (F-Render)  ⟦v⟧ (no spec) renders by the value's type:
                 integer / long      decimal digits            null (i64::MIN)  → "null"
                 float / single      shortest round-trip form (F-Float-Text)  null (NaN) → "null"
@@ -128,7 +138,16 @@ is a compact `{field:value}` form, and the `:j` spec switches it to JSON with qu
 `{r:128,g:0,b:128}` vs `{"r":128,"g":0,"b":128}`).  A field holding null is shown, not dropped:
 `Point { x: 3, y: null, label: null }` renders `{x:3,y:null,label:null}`, and under `:j`
 `{"x":3,"y":null,"label":null}`, so a rendering says what the record holds and the JSON form
-reads back to the same value.  Inside a record or a vector a null of every type is the word
+reads back to the same value.
+
+**Display text and data text are different promises (F-Mode).**  Text a PERSON reads — `"{x}"`,
+`println`, `x as text` — shows a type the way its author chose, through its own
+`operator to_text`, wherever the value sits: a `DateTime` field prints as its author formats a date, not as
+`{ms:1796…}`.  Text a PROGRAM reads back — the `:j` form — is the built-in rendering, always:
+an author's `to_text` is written for people, and nothing checks that it can be parsed, so a
+serializer that called it would write text no reader can take back.  Write `:j` wherever text is
+stored or sent to be read again; for a type with no `to_text` of its own (and none inside it) the
+two forms are the same text.  Inside a record or a vector a null of every type is the word
 `null` — a null character too, since an empty spelling there would not read back.
 
 > **A TUPLE has no row here, and its absence is a DECISION rather than a gap.**
