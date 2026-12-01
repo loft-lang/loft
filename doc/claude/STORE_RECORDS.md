@@ -668,8 +668,12 @@ occur together, each marked where the two are known to be one store (two equal k
 generation may be two stores).  A slot is also paired with the local written into it
 (`OpSetDbRef(r, off, __own_w)`), so the owner witness stays tied to the record: on the path
 that ran no pass no record exists and the witness names `w`'s store, on every other the record
-does and the witness is null.  Each combination carries the record its slot is read from, so a
-write lands per combination even where the local may name several records:
+does and the witness is null.  A fn-ref's closure (`OpFnRefClosure(f)`) is the place of the
+fn-ref's own local, which names its closure record (`LOFT_RECORDS_NO_CLOSURE_PLACE=1` gives it
+no place).  A local compared with `y` and written as a copy of `u` (`x = u`) also pairs `u`
+with `y`, so the copy carries what `u` names beside `y` (`copy_pairs`;
+`LOFT_RECORDS_NO_COPY_PAIRS=1`).  Each combination carries the record its slot is read from,
+so a write lands per combination even where the local may name several records:
 
 | Event | The relation |
 |---|---|
@@ -682,9 +686,13 @@ write lands per combination even where the local may name several records:
 | the identity test | each arm keeps the combinations that can take it and narrows both places to them; an arm with none cannot run |
 | a cascade that ends a store the slot holds on SOME combinations | a MAY end: the store stays live where another name holds it, and the pair's local is no stale name of it unless a combination has both naming it |
 | any test that narrows the record local (`OpStoreLive(r)`, a null test) | each local paired with one of its slots is narrowed to the combinations the record still admits; one left naming ONE store holds it wherever it is live (`pairs_settle`) |
+| any test that narrows one local of a pair of two locals | the other is narrowed to the combinations left (`LOFT_RECORDS_NO_VAR_SETTLE=1` narrows only the tested one) |
 
 A join of a nulled slot with a held one keeps only the held stores (`join_slots`); the relation,
 written where the null was, keeps a slot's null while its record is one the local names.  A
+record no name reaches on one side of a join (no local, no other record's slot, no fn field)
+has no cascade or read left on that path, so its slot map there does not widen the other
+side's (`LOFT_RECORDS_NO_UNREACHED_SLOTS=1` joins them).  A
 missing entry reads as the product of the two places' values, so the relation only ever
 removes combinations a path cannot have.  `LOFT_RECORDS_NO_PAIRS=1` keeps none (the bisect
 switch); `LOFT_STORE_TRACE` prints each kept pair as `pairs: (slot,w)[#2:#0=#0 #2:#1',#1]`
@@ -726,29 +734,34 @@ record viewing the store) reads clean through two rules:
   neither side's must-holders alone name it (`{second}` joined with `[{second, k}, {second,
   k}]`); `LOFT_RECORDS_NO_JOIN_ALT_MEET=1` keeps only the names both must-holder sets share,
   which lost every holder there (a false leak).
+- The displaced fn-ref (`__fkeep_N = first`) and the kept view the previous stash wrote
+  (`__kept_N = ___clos_1`, under a test of `first` against `___clos_1`) are tied by the copy
+  pairs, so on the hand-over's skip arm where the view is null the displaced fn-ref names no
+  record, and its drop ends nothing.
 
 Guards: `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft`
 (CAUGHT with `LOFT_NO_KEPT_RECORD_HANDOVER` or `LOFT_NO_KEPT_CAPTURE_WITNESS`) and
 `2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft`
-(rebinds before and after the build; no `@catches`, see the second item below).
+(rebinds before and after the build; no `@catches`, see the second item below), and
+`2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft` (a stash on
+one pass, by a literal or a parameter: read clean only with the closure place, the copy pairs,
+the settle of two locals and the unreached-slot join).
 
 Open:
 
-- A captured local read after a loop that keeps a closure in a fn-ref reads as a use after
-  end in three shapes: a stash on EVERY pass with the local rebound on one (`first = f`;
-  `if i == r { w = mk(); }`), and a stash on ONE pass or under a parameter with no rebind at
-  all, one fn-ref (`if i == s { first = f; }`, then `w.v`).  On a later pass the new record's
-  owner slot is null at run time (the store went into the kept record, or the hand-over moves
-  it); `hold` keeps only a slot's stores, so the records find the slot never null, the take
-  unreachable, and the displaced record's cascade ending the store on every path.  Keeping the
-  null is not enough: the checker also cannot decide the hand-over's guards, so it follows
-  arms the program never takes — a fn-ref's closure against a local
-  (`distinct(OpFnRefClosure(__fkeep_N), __kept_N)`; `pairs::place_of` has no place for it) and
-  a slot against a slot (`distinct(slot(r, 0), slot(k, 12))`; `pair_places` drops the pair).
-  Naming records by their store instead of by the names reaching them does not help: one
-  shape's exit end runs through a single earlier record, which the older-generation key cannot
-  name and the name `first` can.  [@PLN237](plans/237-record-keyed-holders/README.md) adds the
-  two place kinds; its `probes/stash_matrix.py` scores the 24 stash shapes.
+- A captured local read after a loop that stashes a closure into a fn-ref on EVERY pass, the
+  local rebound on one (`first = f`; `if i == r { w = mk(); }`), reads as a use after end.  On
+  the hand-over's no-take arm the displaced record's slot holds a store other than `w`'s, which
+  the relation cannot say: it keeps no slot-to-slot pair (`distinct(slot(r, 0), slot(k, 12))`;
+  `pair_places` drops it).  [@PLN237](plans/237-record-keyed-holders/README.md) Q2; its
+  `probes/stash_matrix.py` scores the 24 stash shapes.
+- With `LOFT_NO_KEPT_CAPTURE_WITNESS=1` the every-pass cell frees `w`'s store twice at the
+  exit: both fn-refs keep a record whose owner slot holds it.  The records see each cascade as
+  a MAY end (either fn-ref may still hold its initial plain fn), so no certain double end is
+  left to report.  A check at the build cannot tell this from the code generator's own brief
+  double ownership, which it resolves by giving one capture up before any cascade
+  (`@FR-L-CapOne`); keeping a slot's possible null at a join (`hold` drops it) adds false
+  findings rather than removing these (@PLN237 Q3, measured).
 - With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
   pass, and the loop join reads the state of a pass that may not have run: a MISS.
 

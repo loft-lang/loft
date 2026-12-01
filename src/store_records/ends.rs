@@ -404,7 +404,7 @@ impl Run<'_> {
                 });
                 let owner_slot = owner_src
                     || (!held.pts.contains(&Pt::Null)
-                    && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
+                        && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
                     && owner_slot
                     && let [only] = Self::stores_of(&held.pts)[..]

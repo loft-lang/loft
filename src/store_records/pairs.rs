@@ -45,6 +45,18 @@ fn pairs_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PAIRS").is_some())
 }
 
+/// `LOFT_RECORDS_NO_CLOSURE_PLACE=1`: a fn-ref's closure (`OpFnRefClosure(f)`) is no place, so
+/// a test of it against a local keeps no pair (the bisect switch).
+fn closure_place_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CLOSURE_PLACE").is_some())
+}
+
+/// `LOFT_RECORDS_NO_COPY_PAIRS=1`: a copy of a compared local keeps no pair of its own source
+/// (`Run::copy_pairs`; the bisect switch).
+fn copy_pairs_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_PAIRS").is_some())
+}
+
 fn involves(p: Place, v: u16) -> bool {
     match p {
         Place::Var(x) | Place::Slot(x, _) => x == v,
@@ -191,6 +203,12 @@ impl Run<'_> {
     pub(super) fn place_of(&self, v: &Value) -> Option<Place> {
         match v.unspan() {
             Value::Var(x) => Some(Place::Var(*x)),
+            Value::Call(g, ga) if *g == self.ops.fnref_closure && !closure_place_off() => {
+                match ga.first().map(Value::unspan) {
+                    Some(Value::Var(f)) => Some(Place::Var(*f)),
+                    _ => None,
+                }
+            }
             Value::Call(g, ga) if *g == self.ops.get_dbref => {
                 match (ga.first().map(Value::unspan), Self::const_offset(ga.get(1))) {
                     (Some(Value::Var(r)), Some(off)) => Some(Place::Slot(*r, off)),
@@ -249,7 +267,57 @@ impl Run<'_> {
                 out.insert(pair);
             }
         }
+        if !copy_pairs_off() {
+            self.copy_pairs(body, &mut out);
+        }
         out
+    }
+
+    /// A pair of locals `(x, y)` a test compares, where `x` is written as a copy of `u`
+    /// (`x = u`, `x = OpRefAlias(u)`): `(u, y)` is kept too, so the copy carries what `u`
+    /// names beside `y` (`pairs_bound` reads it there).  The hand-over compares the displaced
+    /// fn-ref `__fkeep_N = first` with the kept view `__kept_N = ___clos_1`, a copy written
+    /// under a test of `first` against `___clos_1`: only these derived pairs tie the two.
+    fn copy_pairs(&self, body: &Value, out: &mut BTreeSet<(Place, Place)>) {
+        let mut copies: BTreeSet<(u16, u16)> = BTreeSet::new();
+        body.walk(&mut |n| {
+            if let Value::Set(x, val) = n {
+                let src = match val.unspan() {
+                    Value::Var(u) => Some(*u),
+                    Value::Call(d, args)
+                        if (*d as usize) < self.data.definitions.len()
+                            && self.data.def(*d).name() == "OpRefAlias" =>
+                    {
+                        Self::first_var(args, 0)
+                    }
+                    _ => None,
+                };
+                if let Some(u) = src.filter(|u| u != x) {
+                    copies.insert((*x, u));
+                }
+            }
+        });
+        loop {
+            let mut add = Vec::new();
+            for &(p, q) in out.iter() {
+                let (Place::Var(a), Place::Var(b)) = (p, q) else {
+                    continue;
+                };
+                for &(x, u) in &copies {
+                    if a == x && u != b {
+                        add.push((Place::Var(u), q));
+                    }
+                    if b == x && u != a {
+                        add.push((p, Place::Var(u)));
+                    }
+                }
+            }
+            let before = out.len();
+            out.extend(add);
+            if out.len() == before {
+                break;
+            }
+        }
     }
 
     /// The combinations of `(from, other)` read with `from` first, where the relation can
@@ -599,6 +667,10 @@ impl Run<'_> {
         let mut st = st;
         let keys: Vec<(Place, Place)> = st.rel.keys().copied().collect();
         for key in keys {
+            if let (Place::Var(a), Place::Var(b)) = key {
+                Self::settle_vars(&mut st, key, a, b);
+                continue;
+            }
             let (Place::Slot(..), Place::Var(q)) = key else {
                 continue;
             };
@@ -625,6 +697,28 @@ impl Run<'_> {
             }
         }
         st
+    }
+
+    /// A kept pair of two locals after a test narrowed one of them (`OpRefIsNull(__kept_2)`):
+    /// the other names only what a combination left beside it does.  The hand-over's skip arm
+    /// where the kept view is null is where the displaced fn-ref held no record, so its drop
+    /// ends nothing there.  `LOFT_RECORDS_NO_VAR_SETTLE=1` narrows only the tested local.
+    fn settle_vars(st: &mut State, key: (Place, Place), a: u16, b: u16) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VAR_SETTLE").is_some())
+            || !st.rel.contains_key(&key)
+        {
+            return;
+        }
+        let cs = rel_get(st, key);
+        for (x, to) in [
+            (a, cs.iter().map(|c| c.1).collect::<Pts>()),
+            (b, cs.iter().map(|c| c.2).collect::<Pts>()),
+        ] {
+            let from = Self::pts(st, x);
+            if !to.is_empty() && to.is_subset(&from) && to != from {
+                Self::narrow(st, x, to);
+            }
+        }
     }
 
     /// Narrow a place to `to`; `false` where that leaves no path.

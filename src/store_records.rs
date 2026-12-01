@@ -509,6 +509,12 @@ fn slot_dead_arm() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
 }
 
+/// `LOFT_RECORDS_NO_UNREACHED_SLOTS=1`: a join widens a slot with what it holds on a side
+/// where no name reaches its record (`join_slots`).
+fn unreached_on() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_UNREACHED_SLOTS").is_none())
+}
+
 /// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
 /// dropped at a re-mint of its store's site (the records' bisect switch).
 fn slot_corr_join() -> bool {
@@ -548,9 +554,7 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
     };
     let live = match &both_alts {
         Some((x, y))
-            if !crate::env_once!(
-                std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()
-            ) =>
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()) =>
         {
             let mut all = x.iter().chain(y);
             let first = all.next().cloned().unwrap_or_default();
@@ -834,10 +838,41 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
     // A record that does not exist on one side (never minted on that path) holds nothing there:
     // that side's slot map is stale and does not widen the other side's.
     let exists = |st: &State, k: &SKey| info_of(st, *k).status & (LIVE | ENDED) != 0;
+    // A record no name reaches on one side (no local, no other record's slot, no fn field
+    // names it) has no cascade or read left on that path: that side's slot map is dead and
+    // does not widen the other side's.  The kept-record hand-over's skip arm, where the
+    // displaced fn-ref held no record, joined with the take arm that emptied the slot
+    // (@FR-L-CapKeep).  `LOFT_RECORDS_NO_UNREACHED_SLOTS=1` joins them as before.
+    let unreached = |st: &State, k: &SKey| {
+        let p = Pt::Store(*k);
+        !st.vars.values().any(|v| v.contains(&p))
+            && !st.field_captures.values().any(|v| v.contains(&p))
+            && !st
+                .slots
+                .iter()
+                .any(|(r, m)| r != k && m.values().any(|v| v.pts.contains(&p)))
+    };
+    let (mut dead_a, mut dead_b) = (BTreeSet::new(), BTreeSet::new());
+    if unreached_on() {
+        for k in a.slots.keys().filter(|k| b.slots.contains_key(k)) {
+            match (unreached(a, k), unreached(b, k)) {
+                (true, false) => {
+                    dead_a.insert(*k);
+                }
+                (false, true) => {
+                    dead_b.insert(*k);
+                }
+                _ => {}
+            }
+        }
+    }
+    let a_has = |k: &SKey| a.slots.contains_key(k) && !dead_a.contains(k);
     let mut slots = a.slots.clone();
-    slots.retain(|k, _| exists(a, k) || !b.slots.contains_key(k) || !exists(b, k));
+    slots.retain(|k, _| {
+        !dead_a.contains(k) && (exists(a, k) || !b.slots.contains_key(k) || !exists(b, k))
+    });
     for (k, m) in &b.slots {
-        if !exists(b, k) && a.slots.contains_key(k) && exists(a, k) {
+        if dead_b.contains(k) || (!exists(b, k) && a_has(k) && exists(a, k)) {
             continue;
         }
         let Some(into) = slots.get_mut(k) else {

@@ -8,7 +8,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Active — P0 done: it FALSIFIED the record-keyed holder this plan opened with
-([`probes/answer.md`](probes/answer.md)); re-cut around what the three shapes need.  The
+([`probes/answer.md`](probes/answer.md)); re-cut around what the three shapes need.  Q1 done:
+the two one-pass shapes read clean; it costs one CAUGHT pair that was caught only through a
+path the program never takes (below).  Q3 built and measured: it adds false findings and is
+withdrawn.  Q2 is next.  The
 directory keeps its first name.  Tracked by
 [`loft-lang/plans#237`](https://github.com/loft-lang/plans/issues/237) (`@PLN237`).
 
@@ -56,10 +59,11 @@ older-generation key cannot carry and the name `first` can.
 
 The spec is `probes/stash_matrix.py`: stash (every pass / one pass / under a parameter) ×
 rebind of the captured local (none / before the build / after it / before it every pass)
-× one or two fn-refs.  Today: 4 false findings, 8 misses with the hand-over off.  Done
+× one or two fn-refs.  Today: 2 false findings (`every_before_*`), 8 misses with the hand-over off.  Done
 means 0 false findings, and every cell's runtime still clean.  Beside it, the whole suite
-under the records (`scripts/own_sweep.py --switch ''`: CLEAN 1774/1774 today) and
-`scripts/catches_records.py` (77 CAUGHT of 118 today).  The axes held fixed: one captured
+under the records (`scripts/own_sweep.py --switch ''`: CLEAN 1777/1777 today) and
+`scripts/catches_records.py` (76 CAUGHT of 118 today; the witness-off pair Q1 lost is not in
+the baseline).  The axes held fixed: one captured
 local minted by a call, a `for` loop of three passes, a closure with no arguments.
 
 No crossing pass: the work is internal to the checker and ships no language surface.
@@ -70,18 +74,39 @@ No crossing pass: the work is internal to the checker and ships no language surf
 |---|---|---|---|
 | **P0** — the answer by hand | [`probes/answer.md`](probes/answer.md) | falsified if a certain end rests on the older-generation summary | Done — falsified the record-keyed holder |
 | ~~P1–P3~~ — a holder type, record holders, the name stand-ins retired | — | — | Withdrawn by P0 |
-| **Q1** — a place for a fn-ref's closure | `pairs::place_of`, `pair_places` | `OpFnRefClosure(x)` compared with a local is a pair the relation keeps, through the copy `__kept_N = ___clos_1` under `!distinct(OpFnRefClosure(first), ___clos_1)`; `one_none_1` and `par_none_1` read clean in `stash_matrix.py` with Q3, sweep CLEAN, no CAUGHT pair lost | Open |
-| **Q2** — slot-to-slot pairs | `pair_places` (`(Slot, Slot) => {}`) | the hand-over's `distinct(slot(r, 0), slot(k, 12))` decided; `every_before_*` read clean with Q3, the same gates | Open |
-| **Q3** — a slot keeps its null | `Run::hold` | a closure slot written from a value that may be null keeps `Pt::Null`, so the take arm is reachable; alone it moves no cell (measured), so it lands with Q1 and Q2, each under its own switch | Open |
+| **Q1** — a place for a fn-ref's closure | `pairs::place_of`, `copy_pairs`, `settle_vars`, `join_slots` | `one_none_1` and `par_none_1` read clean (stash matrix 4 → 2 false findings), each of the four parts needed (its switch off brings the finding back); sweep CLEAN; one CAUGHT pair lost (below) | Done |
+| **Q2** — slot-to-slot pairs | `pair_places` (`(Slot, Slot) => {}`) | the hand-over's `distinct(slot(r, 0), slot(k, 12))` decided; `every_before_*` read clean, the same gates | Open |
+| ~~Q3~~ — a slot keeps its null | `Run::hold`, `join_slots` | built: a mixed null-or-store write keeps the null, a join of a held slot with an empty one adds it.  It brings back the one-pass shapes' false finding, adds one to the suite cell `L-CapOne/2281-…`, and removes none | Withdrawn by measurement |
 | **Q4** — the misses | the 8 misses of `stash_matrix.py` | re-scored; a rebind shape CAUGHT gets a cell and `@catches`, and the catches baseline only shrinks | Open |
+
+## What Q1 built
+
+The closure place alone moved nothing.  `one_none_1` needed four parts, each behind its own
+switch, and each one's absence brings the finding back:
+
+| Part | Switch | Why the shape needs it |
+|---|---|---|
+| `OpFnRefClosure(f)` is the place of `f`'s local | `LOFT_RECORDS_NO_CLOSURE_PLACE` | the hand-over's guards compare a fn-ref's closure |
+| a compared copy pairs its source (`copy_pairs`) | `LOFT_RECORDS_NO_COPY_PAIRS` | `__fkeep_5 = first` and `__kept_2 = ___clos_1` are compared only through their copies |
+| a test narrows the other local of a pair (`settle_vars`) | `LOFT_RECORDS_NO_VAR_SETTLE` | `OpRefIsNull(__kept_2)` must narrow `__fkeep_5` to null |
+| an unreached record's slots do not widen a join | `LOFT_RECORDS_NO_UNREACHED_SLOTS` | the skip arm, where no name reaches the displaced record, kept its slot holding `w`'s store |
+
+The fourth did what Q3 was meant to do: the take arm's null never has to survive the join,
+because the other side's slot is dead.
+
+The closure place cost one CAUGHT pair: the every-pass cell with `LOFT_NO_KEPT_CAPTURE_WITNESS`
+had been caught only through a path the program never takes (the pass-end release with
+`___clos_1` kept by neither fn-ref, though both arms of `if i == s` stash it).  The real defect
+is a double free at the exit, through two cascades the records each see as a MAY end.  A check
+at the build (a local written into an owner slot while another live record's owner slot holds
+the store) caught it, and was withdrawn: it also fires on three suite cells where the code
+generator owns a capture twice for a moment and gives one up before any cascade
+(`L-CapOne/2281-…`, `L-CapOwn/1476-…`, `L-CapOwn/a-rebuild-in-a-loop-…`).
 
 ## Phase ordering
 
-1. Q3 is a precondition of both Q1 and Q2 and can go red on neither alone, so it lands with
-   the first of them, behind a switch of its own.
-2. Q1 before Q2: `one_none_1` is the smaller program and its guard (a closure against a
-   local) is the simpler place.
-3. Q4 last: it reads what Q1 and Q2 made visible.
+1. Q2 next: `every_before_*` is the remaining false finding.
+2. Q4 last: it reads what Q1 and Q2 made visible, and the witness-off pair Q1 lost.
 
 ## Open design questions
 
@@ -103,9 +128,12 @@ No crossing pass: the work is internal to the checker and ships no language surf
 ## Documentation
 
 - `STORE_RECORDS.md` § The pair relation: the two new place kinds and their switches, and
-  § Open: the first item removed, the second re-scored by Q4.
+  § Open: the first item removed, the second re-scored by Q4.  Q1's part is written: the
+  closure place, the copy pairs, the settle of two locals, the unreached-slot join, the
+  second-owner check; § Open keeps the every-pass shape.
 - `../loft-suite/rules/closures/L-CapKeep/`: a cell for each of the three shapes, read clean
-  by the records.
+  by the records — the one-pass shapes:
+  `2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft` (Q1).
 - `tests/catches_records.baseline`: re-measured, shorter only.
 - `formal/closures.md` (`L-CapKeep`): unchanged — the rule already says one owner, decided
   by store identity; its `OPEN:` line re-read.
