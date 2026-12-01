@@ -6232,6 +6232,11 @@ pub struct Data {
     /// removes calls (`leaf_inline::rewrite_program`, `@FR-R-InlineLeaf`) leaves them alone
     /// here, as it does in an `open_world` program, so the report names what the tests call.
     pub observes_entries: bool,
+    /// Per function, the positions of the `&` arguments it may replace while the caller walks
+    /// them (`@FR-I-Replace`; `Parser::isolate_replaced_walk_sources`'s map, its fixpoint over
+    /// calls included).  Read by the store checker (@PLN237 H4), which marks a caller's walk over
+    /// such an argument as reading what replaced it.  Kept in memory only: no image carries it.
+    pub walk_replaced: HashMap<u32, Vec<u16>>,
     /// @PLN133 S9 — the lazy drivers, answered once per definition set.
     ///
     /// [`Data::lazy_fetch_drivers`] walks every definition, and it is asked on
@@ -7146,6 +7151,7 @@ impl Data {
             ledger_sites: Vec::new(),
             fn_fields_settled: 0,
             observes_entries: false,
+            walk_replaced: HashMap::new(),
             lazy_drivers: LazyDriverCache::default(),
             def_names: DefIndex::default(),
             use_names: HashMap::new(),

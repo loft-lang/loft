@@ -7092,6 +7092,8 @@ impl Census<'_> {
                 if matches!(rhs.unspan(), Value::Var(src)
                     if src != v
                         && !self.func.tp(*v).depend().contains(src)
+                        // @FR-O-Proxy asks copy — a loop step's view is copied only into a
+                        // destination with no deps (an owner).
                         && (!self.func.is_loop_step_view(*src)
                             || self.func.tp(*v).depend().is_empty())
                         && self.whole_tuple != Some(*src))

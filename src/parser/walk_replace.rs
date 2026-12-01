@@ -516,6 +516,19 @@ impl Parser {
             return;
         }
         let replaced_params = self.build_replaced_params_map();
+        // The store checker reads which arguments each callee replaces, with or without the
+        // copy below (@PLN237 H4).
+        self.data.walk_replaced = replaced_params
+            .iter()
+            .map(|(d, places)| {
+                let positions = places
+                    .iter()
+                    .map(|(slot, _)| *slot)
+                    .filter(|slot| slot & CAPTURE_SLOT_BIT == 0)
+                    .collect();
+                (*d, positions)
+            })
+            .collect();
         let refused_calls = self.report_cursor_replace_cross_args(&replaced_params);
         if crate::env_once!(std::env::var_os("LOFT_NO_WALK_REPLACE_COPY").is_some()) {
             return;
@@ -893,6 +906,8 @@ impl Parser {
                 return;
             }
             match node {
+                // The walker visits a span's node itself: the span adds no call of its own.
+                Value::Span(..) => {}
                 Value::Call(callee, args) => {
                     if let Some(entries) = replaced.get(callee) {
                         for (slot, steps) in entries {

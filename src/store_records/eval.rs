@@ -212,6 +212,7 @@ impl Run<'_> {
                     }
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
+                self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {

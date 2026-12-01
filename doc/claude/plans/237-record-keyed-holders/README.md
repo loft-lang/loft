@@ -94,7 +94,7 @@ No crossing pass: the work is internal to the checker and ships no language surf
 | **H2** — the graphs veto the records' false findings | `store_records.rs` (`analyse_all`), `ShapeRun::vetoes` | where a function's graphs ran fully (none gave up, none forgot a local), a records `use-after-end`, `double-end` or `wrong-end` no graph reproduces is dropped; each veto rule a cell that shows it drops only a false finding | Done — see below |
 | **H3** — the records' patches retired | `pairs.rs`, copy pairs, the settle, the unreached-slot join, `alts` | each switched off on the combined checker, measured by the sweep and the catches gate, and removed only where nothing moves; the lowering's knowledge, leaks and the scope check stay | Done — 8 removed (below), 6 more by H3b |
 | **H3b** — the graphs judge leaks | `shapes.rs` (`shapes_exit`, `shapes_map`, `vetoes_leak`) | the graphs' leak evidence per site; a records leak they vouch for is vetoed; the leak-guarding narrowings measured again | Done — 6 removed, 3 kept (below) |
-| **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); next, loft#2721's walk: container generations over @PLN236 C10's `OpWalkBegin`/`OpWalkEnd` | Open — waits on C10 for the walk |
+| **H4** — coverage from real defects | the defect's own sub-arc | every new store-lifetime defect's cure pair reads CAUGHT by the combined checker (either layer); loft#2721's walk: the graphs' walks over `is_walk_hold` | Walk done (below); stays open for the defects that come |
 | **H5** — findings in loft terms | `shapes.rs` (`witness`, `label`), `store_records.rs` | a finding and its path name the program's locals, calls and lines ("the walk at line 6 still reads `h`'s records; `hreset` at line 6 replaced them"); the lowering's temps and ops only under `LOFT_STORE_EXPLAIN_ALL` | Open — the vocabulary is in: each store's facts (`LOFT_STORE_FACTS`, STORE_RECORDS.md § The stores' facts) name its locals, holders and end causes with no temps; the findings still use the lowering's names |
 | **G2** — the graphs beside the running program | `loft debug` | at a stopped line, the frame's real heap matches one graph of that line's state; none matching is a fault of the graphs, named there | Proposed |
 
@@ -265,15 +265,10 @@ sites.  Since a checker panic kills the compile and would read CLEAN, `own_sweep
 as a `checker-panic` fault (a MISS) and `shapes_compare.py` as CRASH; a scan of every suite
 cell, `tests/scripts` and the selfhost cells finds none.
 
-Agreed with @PLN236 C10, not built (loft#2721, a walk reading a collection's records after a
-callee replaced them in place — the store survives, so a per-store checker is blind): a
-container node gets a generation; a view into it (a projection, a walk's hold) carries the
-generation it was taken at; an in-place replace, clear or remove of the container — in the
-frame, or in a callee whose summary says it rewrites a `&` argument — bumps it; reading a view
-of an older generation is a use after end.  The walk's hold comes from the lowering's bracket
-`OpWalkBegin(collection, rev, site) -> handle` … `OpWalkEnd(handle)` on every walk over a
-collection and every exit path, once C10 lands it.  Findings name it in loft terms: "the walk
-at line 6 still reads `h`'s records (taken at its start); `hreset` at line 6 replaced them".
+Built as H4 (below).  The bracket agreed with @PLN236 C10 changed on the way: `OpWalkBegin` /
+`OpWalkEnd` register only the vector walks a move can reach, and `OpWalkEnd` does not run on a
+`return` out of the loop.  The walk's scope is the lowering's own hold instead, marked where it
+is made (`Function::is_walk_hold`, loft2's `90d36294d5`), whose scope ends on every exit.
 
 ## H2 — the graphs' veto
 
@@ -353,6 +348,32 @@ brings 5, 1, 1 and 2 records leaks back): the L-CapKeep cells
 `2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft`,
 `2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft` and
 `each-run-of-a-build-in-a-loop-is-its-own-record-and-a-kept-closure-keeps-its-pass.loft`.
+
+## H4 — a walk keeps the collection it started with
+
+loft#2721 (`@FR-I-Replace`), joined from tuxedo-loft2 (the walk's hold marker) and
+tuxedo-loft4 (the cure, `LOFT_NO_WALK_REPLACE_COPY`, which copies a source that may be replaced
+at the walk's start).  With the cure off, by hand (each walk should give the items it started
+with):
+
+| Route | Run time | Before H4 | H4 |
+|---|---|---|---|
+| a vector replaced by a `&` callee | ` 1 7 7 7 7` | MISS | CAUGHT (graphs) |
+| a sorted replaced by a callee / in the body / its holder replaced | ` 2 100` | MISS ×3 | CAUGHT (graphs) |
+| a hash replaced by a callee | a freed-store read under poison | CAUGHT (records' snapshot rule, loft4) | both layers |
+| a hash replaced in the body | the interpreter panics on the snapshot's second release | MISS | CAUGHT (graphs) |
+| a hash's holder replaced | ` 2 0 6` | CAUGHT (records) | both layers |
+
+With the cure on, none reports.  The graph keeps `holds` per walk (the collection's local and
+node, and one "replaced since it began" bit — a bit, not a generation count, so a loop's
+fixpoint stays finite); `Data::walk_replaced` carries the parser's map of the `&` arguments
+each callee replaces (its fixpoint over calls included) to the checker, in memory only.
+
+Found on the way, by the combined checker on the joined branches: a `??` whose subject is a
+generator's `next`, read as a temporary, freed its fallback's store twice on the exhausted path
+(both backends).  Fixed in `Scopes::lift_set` (the fallback's holder is the lift's join
+witness); guard `heap/H-FreeTwice/a-generators-next-with-a-fallback-frees-the-fallback-once.loft`;
+slot matrix ledger line `PLN237-H4-ncc`.
 
 ## Phase ordering
 

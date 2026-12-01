@@ -853,6 +853,21 @@ the locals they differ on instead (`graphs[136], differing in: g ∈ {mk@102#4, 
 `SHAPE <fn>: gave up at line <n>` (with `in an arm the records rule out` where it was in a
 throwaway walk).
 
+**A walk keeps the collection it started with** (`@FR-I-Replace`, @PLN237 H4).  A graph keeps
+the walks running in it (`Graph::holds`), keyed by the local a walk reads its collection
+through: its hold (`Function::is_walk_hold` — `_vector_N`, a keyed snapshot) or its iteration
+state (`p#iter_state = OpIterate(src, …)`).  The collection is the local the source is rooted
+at, or the one a hold's type depends on; a local the graphs do not follow (a vector field read
+out of its record) is followed to its record's node.  The collection is REPLACED where a callee
+replaces the `&` argument it was passed (`Data::walk_replaced`, the parser's own map, or a
+write-back), `OpReplaceKeyed` writes into it, or its holder is made again (`OpDatabase` on a
+node a local names); a walk stepping the collection by name (an iteration state) also reads a
+new store where the local is rebound.  A read through a replaced walk's local is a
+`use-after-end` the graphs report in loft terms ("the walk over `h` reads it after `hreset`
+replaced `h` at line 13").  Guard: `iteration/I-Replace/a-walk-keeps-the-collection-it-started-with.loft`
+(`@catches: LOFT_NO_WALK_REPLACE_COPY`; every failing test function has findings, the vector
+and ordered walks from the graphs alone).
+
 **The stores' facts.**  `LOFT_STORE_FACTS=<fn>` (with the checker on; empty names every
 function) prints, per function, what each store does over every path the graphs follow, in
 the source's terms (`store_records::store_facts` hands the same text to a tool that keeps it

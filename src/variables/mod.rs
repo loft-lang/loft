@@ -4643,7 +4643,8 @@ impl Function {
         }
         let src_tp = self.tp(src);
         let src_d = if matches!(src_tp.base(), Type::RefVar(_)) || self.is_loop_step_view(src) {
-            // @FR-O-Proxy, @FR-I-Item — a destination with deps views the link or loop step; only an owner copies.
+            // @FR-O-Proxy asks copy — a destination with deps views the link or loop step
+            // (`@FR-I-Item`); only an owner copies.
             if !self.tp(v).depend().is_empty() {
                 return None;
             }
