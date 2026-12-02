@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! The type a branch's arms join to: what each `if`/`match` arm contributes to the join (the
 //! deps it borrows, its numeric width or integer range, the enum a variant widens to, a tuple
