@@ -87,6 +87,12 @@ interface method signatures do not warn.
 
 ### New
 
+**An enum variant you declare is no longer replaced by a library's type of the same name.**  A
+program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library
+directory (`LOFT_LIB` or `--lib`) held a package with a `pub struct Run`: the package was loaded
+for the name although the program had declared it.  Now only a name the program does not declare
+can load a package.
+
 **A whole struct-enum value can be copied in one expression.**  `saved = Ty { ..st.expect }`
 copies whichever variant `st.expect` holds, as `Lib { ..st.lib }` copies a struct.  Take the copy
 before a call that may change the field, and putting it back afterwards restores the old value.

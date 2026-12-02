@@ -377,6 +377,69 @@ fn a_loft_lib_package_fires_its_method_triggers() {
     let _ = fa::remove_dir_all(&tmp);
 }
 
+/// `@FR-Disp-Trigger`: a name the program declares is in reach, so it is no trigger — and an
+/// enum's VARIANT is declared as surely as a struct is.  A struct-enum variant is written
+/// `Run { speed: 9 }`, the shape the type half of the trigger scan reads as a type, so a
+/// program with its own `Run` variant loaded a `LOFT_LIB` package's `struct Run` over it
+/// ("Unknown field Run.speed"), wherever the enum was declared.  The control names `Run` with
+/// no declaration of its own, where the package must still fire.
+/// @falsified-at: 0526fcd0e — "[--interpret, below] want 9: error: Unknown field Run.speed"
+///   (the exemption scanning type names only, as main had it).
+#[test]
+fn a_programs_own_enum_variant_is_no_type_trigger() {
+    let tmp = std::env::temp_dir().join(format!("loft_trigger_variant_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    let home = tmp.join("home");
+    fa::create_dir_all(&home).expect("mkdir");
+    let libs = tmp.join("libs");
+    let pkg = libs.join("runpkg");
+    fa::create_dir_all(pkg.join("src")).expect("mkdir");
+    fa::write(
+        pkg.join("loft.toml"),
+        "[package]\nname = \"runpkg\"\nversion = \"0.1.0\"\n\n[triggers]\nenabled = true\n",
+    )
+    .expect("manifest");
+    fa::write(
+        pkg.join("src/runpkg.loft"),
+        "pub struct Run { pub ok: boolean, pub code: integer }\n",
+    )
+    .expect("source");
+    let body = "fn main() {\n  m = Run { speed: 9 };\n  println(\"{match m { Run { speed } => speed, _ => 0 }}\");\n}\n";
+    let cases = [
+        ("below", format!("{body}enum Mode {{ Idle, Run {{ speed: integer }} }}\n")),
+        ("above", format!("enum Mode {{ Idle, Run {{ speed: integer }} }}\n{body}")),
+        (
+            "generic",
+            "fn main() {\n  m: G<integer> = Run { speed: 9 };\n  println(\"{match m { Run { speed } => speed, _ => 0 }}\");\n}\nenum G<T> { Stop, Run { speed: T } }\n".to_string(),
+        ),
+        (
+            "control",
+            "fn main() {\n  r = Run { ok: true, code: 9 };\n  println(\"{r.code}\");\n}\n".to_string(),
+        ),
+    ];
+    let progs = tmp.join("progs");
+    fa::create_dir_all(&progs).expect("mkdir");
+    for (what, src) in &cases {
+        fa::write(progs.join(format!("{what}.loft")), src).expect("script");
+    }
+    for backend in ["--interpret", "--native"] {
+        for (what, _) in &cases {
+            let (ok, stdout, stderr) = run_trigger(
+                &progs.join(format!("{what}.loft")),
+                backend,
+                None,
+                Some(&libs),
+                &home,
+            );
+            assert!(
+                ok && stdout == "9",
+                "[{backend}, {what}] want 9:\n{stdout}\n{stderr}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&tmp);
+}
+
 /// `@FR-Disp-Trigger` (loft#2094, D-disp-5): a method two trigger-enabled packages of one
 /// search step both provide is refused by name — both packages and the `use` that settles
 /// it — instead of reading as an unknown method, and no directory order picks one.  The

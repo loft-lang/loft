@@ -330,12 +330,41 @@ pub fn scan_type_refs(content: &str) -> Vec<String> {
 }
 
 pub fn scan_type_declarations(content: &str) -> Vec<String> {
+    scan_declarations(content).0
+}
+
+/// Every name a file DECLARES at the top level as something a `Name { … }`, `Name.X` or
+/// `: Name` can reach: its types ([`scan_type_declarations`]) and its enums' variants.  A
+/// struct-enum variant is written `Run { speed: 9 }` like a struct, so a program's own `Run`
+/// is in reach and never a type trigger (`@FR-Disp-Trigger`): a package that also has a `Run`
+/// must not shadow it.
+#[must_use]
+pub fn scan_declared_names(content: &str) -> Vec<String> {
+    let (mut names, variants) = scan_declarations(content);
+    for v in variants {
+        if !names.contains(&v) {
+            names.push(v);
+        }
+    }
+    names
+}
+
+/// The top-level type declarations and, apart, the variants of each top-level `enum`: a
+/// capitalised name opening the enum's body or following a `,` at its depth.  A variant's own
+/// fields sit one level deeper, so a field type (`Run { to: Path }`) is no variant.
+fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
     let b = content.as_bytes();
     let n = b.len();
     let mut names: Vec<String> = Vec::new();
+    let mut variants: Vec<String> = Vec::new();
     let mut i = 0usize;
     let mut depth = 0usize;
     let mut keyword_pending = false;
+    // `enum Name` seen, its body not yet opened; then the depth inside that body.
+    let mut enum_named = false;
+    let mut enum_body: Option<usize> = None;
+    // The last significant byte outside an identifier: a variant follows `{` or `,`.
+    let mut last = 0u8;
     while i < n {
         let c = b[i];
         if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
@@ -383,8 +412,20 @@ pub fn scan_type_declarations(content: &str) -> Vec<String> {
             }
         }
         match c {
-            b'{' => depth += 1,
-            b'}' => depth = depth.saturating_sub(1),
+            b'{' => {
+                depth += 1;
+                if enum_named && depth == 1 {
+                    enum_body = Some(1);
+                    enum_named = false;
+                }
+            }
+            b'}' => {
+                if enum_body == Some(depth) {
+                    enum_body = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            b';' if depth == 0 => enum_named = false,
             _ => {}
         }
         if is_ident_start(c) {
@@ -393,22 +434,35 @@ pub fn scan_type_declarations(content: &str) -> Vec<String> {
                 i += 1;
             }
             let word = &content[start..i];
+            let upper = word.as_bytes()[0].is_ascii_uppercase();
+            if enum_body == Some(depth)
+                && matches!(last, b'{' | b',')
+                && upper
+                && !variants.iter().any(|w| w == word)
+            {
+                variants.push(word.to_string());
+            }
             if keyword_pending {
-                if word.as_bytes()[0].is_ascii_uppercase() && !names.iter().any(|w| w == word) {
+                if upper && !names.iter().any(|w| w == word) {
                     names.push(word.to_string());
                 }
                 keyword_pending = false;
             } else {
                 keyword_pending = depth == 0 && matches!(word, "struct" | "enum" | "type");
+                if keyword_pending {
+                    enum_named = word == "enum";
+                }
             }
+            last = b'a';
             continue;
         }
         if !c.is_ascii_whitespace() {
             keyword_pending = false;
+            last = c;
         }
         i += 1;
     }
-    names
+    (names, variants)
 }
 
 /// The bare calls a file makes and the functions it declares — `name(` with no `.` or `::`
@@ -621,6 +675,20 @@ mod tests {
             scan_type_declarations(src),
             vec!["File", "Format", "Meters"]
         );
+    }
+
+    #[test]
+    fn a_files_enum_variants_are_declared_names_and_their_field_types_are_not() {
+        let src = "enum Mode { Idle, Run { to: Path, n: integer }, Halt }\n\
+                   pub enum G<T> { Stop, Go { v: T } }\nstruct S { m: Mode }\n\
+                   fn f() { x = Mode.Idle; if x == Idle { } }\nenum Plain { A, B };\n";
+        assert_eq!(
+            scan_declared_names(src),
+            vec![
+                "Mode", "G", "S", "Plain", "Idle", "Run", "Halt", "Stop", "Go", "A", "B"
+            ]
+        );
+        assert_eq!(scan_type_declarations(src), vec!["Mode", "G", "S", "Plain"]);
     }
 
     #[test]
