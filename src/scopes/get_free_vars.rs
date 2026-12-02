@@ -879,7 +879,34 @@ impl Scopes<'_> {
                         // the caller's own store.  A `Join` is owned on one arm and a borrow
                         // on the other and they are the SAME call, so nothing static separates
                         // them; the store number does.
+                        // `@FR-H-Lease` — the drop hook runs where the store is RELEASED, so it
+                        // takes every condition the free below takes: on the arm where `v` is a
+                        // witness's store, that witness releases it and runs its hook.  Run
+                        // unguarded, a lifted `??` whose default answered ran the default's hook
+                        // here and again at the default's own owner (loft#2737).
+                        // `LOFT_NO_LIFT_WITNESS_HOOK_GUARD=1` runs it unguarded.
+                        let hook_guarded =
+                            !crate::env_once!(std::env::var_os("LOFT_NO_LIFT_WITNESS_HOOK_GUARD").is_some());
+                        let distinct_nr = data.def_nr("OpDistinctStore");
+                        let mut guards: Vec<u16> = vec![jw];
+                        if crate::keys::view_temp_scope_end_guard() {
+                            guards.extend(self.view_temps.get(&v).into_iter().flatten().copied().filter(
+                                |&t| t != v && t != jw && !function.is_skip_free(t),
+                            ));
+                        }
+                        guards.extend(self.lift_extra_witnesses.get(&v).into_iter().flatten().copied());
                         if let Some(hook) = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped)) {
+                            let hook = if hook_guarded {
+                                guards.iter().fold(hook, |inner, &w| {
+                                    v_if(
+                                        Value::Call(distinct_nr, vec![Value::Var(v), Value::Var(w)]),
+                                        inner,
+                                        Value::Null,
+                                    )
+                                })
+                            } else {
+                                hook
+                            };
                             ls.push(hook);
                         }
                         let free = Value::Call(
