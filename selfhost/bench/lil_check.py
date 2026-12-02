@@ -52,8 +52,10 @@ def build_runner(loft, out, env):
 
 
 def build_cgen(loft, out, env):
+    ship = os.environ.get("LOFT_CGEN_TOOL_BUILD") == "ship" or bool(os.environ.get("CI"))
     return scratch.cached_tool(
-        ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env, ship=True,
+        ROOT, loft, os.path.join(ROOT, "selfhost", "front", "cgen.loft"), env,
+        ship=ship, split_ship=ship,
         libs=(os.path.join(ROOT, "selfhost", "src"), os.path.join(ROOT, "selfhost", "crt", "src")),
         timeout=3600, out=out)
 
@@ -146,7 +148,7 @@ def main():
     ap.add_argument("--candidates", nargs="+", action="extend", default=[],
                     help="candidate or listed programs to check (merges into list with --write)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
-    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--shard", default=None, help="K/N: check every N-th listed program from offset K")
     ap.add_argument("--build-tool", choices=("runner", "cgen"), default=None,

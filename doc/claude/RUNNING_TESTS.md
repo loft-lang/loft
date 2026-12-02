@@ -366,7 +366,7 @@ skipping any invariant:
 2. **Parallel `records_lifetime_ratchet` across declared nextest lanes.**
    `find_problems.sh --changed` appends `ownership_oracle::records_lifetime_ratchet` whenever a
    diff touches `LIFETIME_PATHS` (`src/scopes*`, `src/store_records*`, `src/use_analysis.rs`,
-   `src/parser/control.rs`, `src/parser/operators.rs`).  `ownership_oracle.rs` fans the
+   `src/parser/control.rs`, `src/parser/operators.rs`, `selfhost/front/cells/*`).  `ownership_oracle.rs` fans the
    `loft --emit-image` sweep across `common::lanes::lanes(UNDER_NEXTEST)` worker threads
    (`threads-required = 8` in `.config/nextest.toml`, overridable via `LOFT_LIFETIME_THREADS`)
    with deterministic path-sorted diagnostics.
@@ -377,6 +377,9 @@ skipping any invariant:
      pulling in `ir_schema_roundtrip` (`HEAVY_BINARIES`), and `--changed` carries the same
      `ci_test_filter.py nightly` (`not test(/(^|::)rust_writer::/)`) and dedicated-step stdlib
      round-trip exclusions as `curated_filter`.
+   - A `selfhost/*` path in `changed_filter` selects `selfhost`, `crt_bodies`, and `doc_hygiene`,
+     and `subject:*` / `changed:*` runs skip building crate-internal `--lib` unit tests since
+     those filtersets target `tests/*.rs` integration binaries only.
 
 **Recommended verification sequence for parser / scopes / ownership changes:**
 

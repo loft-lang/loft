@@ -3486,6 +3486,15 @@ fn changed_selects_subjects_by_path() {
         "the selected subject must reach its binaries, not just name itself: {stdout:?}"
     );
 
+    let (ok, stdout, stderr) = run(&["selfhost/src/el.loft"]);
+    assert!(
+        ok && stdout.contains("binary(selfhost)")
+            && stdout.contains("binary(crt_bodies)")
+            && stdout.contains("binary(doc_hygiene)"),
+        "a selfhost edit must select the selfhost-reading integration binaries instead of \
+         falling back to the curated suite; got rc={ok} stderr={stderr:?} stdout={stdout:?}"
+    );
+
     let (ok, stdout, stderr) = run(&["src/json.rs", "tests/wrap.rs"]);
     assert!(
         !ok && stderr.contains("no subject claims src/json.rs"),

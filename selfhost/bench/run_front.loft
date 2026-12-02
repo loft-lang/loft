@@ -103,28 +103,18 @@ fn run_elab_stdlib(files: vector<text>) {
   }
 }
 
-fn run_elab(files: vector<text>) {
-  if len(files) == 0 {
-    return;
-  }
-  if !files[0].ends_with(".store") {
-    run_elab_stdlib(files);
-    return;
-  }
-  image = files[0];
-  f = files[1] ?? "";
-  std_image = files[2] ?? "";
+fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre_types_upto: integer, std_image: text) -> integer {
   base = load::load(image);
   if base == null {
     eprintln("no image at {image}");
-    exit(2);
+    return 2;
   }
   src = file(f).content() ?? "";
   p = syntax::prepare(lex::lex(src));
   tree = syntax::parse_file(p);
   if tree == null {
     eprintln("{f}: does not parse");
-    exit(2);
+    return 2;
   }
   e = el::new_el(p, f, false);
   for ln in src.split('\n') {
@@ -132,14 +122,19 @@ fn run_elab(files: vector<text>) {
   }
   upto = el::std_count(base!);
   types_upto = el::type_count(base!);
-  if len(std_image) > 0 {
-    std = load::load(std_image);
-    if std == null {
-      eprintln("no image at {std_image}");
-      exit(2);
+  if has_std {
+    if pre_upto >= 0 {
+      types_upto = pre_types_upto;
+      upto = pre_upto;
+    } else {
+      std = load::load(std_image);
+      if std == null {
+        eprintln("no image at {std_image}");
+        return 2;
+      }
+      types_upto = el::type_count(std!);
+      upto = el::std_count(std!);
     }
-    types_upto = el::type_count(std!);
-    upto = el::std_count(std!);
   }
   el::load_base(e, base!, upto, types_upto);
   e.source = el::MAIN_SOURCE;
@@ -168,7 +163,7 @@ fn run_elab(files: vector<text>) {
   if env_variable("LOFT_REPORT_CONTRACT") == "1" {
     eprint(el_contract::report(e, upto));
   }
-  if len(std_image) > 0 {
+  if has_std {
     print(report::schema_from(e.b, types_upto));
   }
   for r in e.refused {
@@ -181,6 +176,59 @@ fn run_elab(files: vector<text>) {
     for r in e.refused {
       eprintln("where: line {e.refused_at[r#index] ?? 0}: {r}");
     }
+  }
+  0
+}
+
+fn run_elab_batch(manifest: text, std_image: text) {
+  has_std = len(std_image) > 0;
+  std_upto = 0;
+  std_types_upto = 0;
+  if has_std {
+    std = load::load(std_image);
+    if std == null {
+      eprintln("no image at {std_image}");
+      exit(2);
+    }
+    std_types_upto = el::type_count(std!);
+    std_upto = el::std_count(std!);
+  }
+  raw = file(manifest).content() ?? "";
+  for row in raw.split('\n') {
+    if len(row) == 0 {
+      continue;
+    }
+    cols = row.split('\t');
+    if len(cols) < 3 {
+      continue;
+    }
+    tag = cols[0] ?? "";
+    img = cols[1] ?? "";
+    prog = cols[2] ?? "";
+    println("\t@@ELAB_BEGIN@@\t{tag}");
+    eprintln("\t@@ELAB_BEGIN@@\t{tag}");
+    rc = elab_program_loaded(img, prog, has_std, std_upto, std_types_upto, "");
+    println("\t@@ELAB_END@@\t{tag}\t{rc}");
+    eprintln("\t@@ELAB_END@@\t{tag}\t{rc}");
+  }
+}
+
+fn run_elab(files: vector<text>) {
+  if len(files) == 0 {
+    return;
+  }
+  if files[0] == "--batch" {
+    run_elab_batch(files[1] ?? "", files[2] ?? "");
+    return;
+  }
+  if !files[0].ends_with(".store") {
+    run_elab_stdlib(files);
+    return;
+  }
+  std_image = files[2] ?? "";
+  rc = elab_program_loaded(files[0], files[1] ?? "", len(std_image) > 0, -1, -1, std_image);
+  if rc != 0 {
+    exit(rc);
   }
 }
 

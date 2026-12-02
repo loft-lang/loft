@@ -448,7 +448,64 @@ def by_function(want, mine, refused_in, program_refused):
     return out, w, m
 
 
-def one(loft, defs, elab, std, path, tmp, env, i):
+BATCH_BEGIN = "\t@@ELAB_BEGIN@@\t"
+BATCH_END = "\t@@ELAB_END@@\t"
+BATCH_CHUNK_SIZE = 8
+
+
+def _split_batch_stream(text):
+    """Return `{tag: (rc, body_str)}` for every completed `@@ELAB_BEGIN@@`..`@@ELAB_END@@` block."""
+    out = {}
+    cur_tag, buf = None, []
+    for line in text.splitlines(keepends=True):
+        if line.startswith(BATCH_BEGIN):
+            cur_tag = line[len(BATCH_BEGIN):].rstrip("\r\n")
+            buf = []
+        elif cur_tag is not None and BATCH_END in line:
+            before, _, rest = line.partition(BATCH_END)
+            if before:
+                buf.append(before)
+            rest = rest.rstrip("\r\n")
+            tag, sep, rc_s = rest.rpartition("\t")
+            if sep and tag == cur_tag:
+                try:
+                    out[tag] = (int(rc_s), "".join(buf))
+                except ValueError:
+                    pass
+            cur_tag, buf = None, []
+        elif cur_tag is not None:
+            buf.append(line)
+    return out
+
+
+def _prepare_oracle(loft, defs, std, path, libs, img, env):
+    """Populate `img` and return `(r, o)` namespaces, or `None` when Rust refuses `path`."""
+    state_trace = bool(env.get("LOFT_STATE_TRACE"))
+    bypass_oc = bool(env.get("LOFT_STATE_TRACE_CONTROL"))
+    if not bypass_oc and verdict_cache.enabled():
+        ok_oc, img_pair, r_stderr_str, defs_stdout, defs_stderr = verdict_cache.parsed_oracle(
+            RUST_ROOT, loft, defs, path, libs, std, env, state_trace=state_trace)
+        if not ok_oc:
+            return None
+        verdict_cache.write_image_pair(img, img_pair)
+        r = types.SimpleNamespace(returncode=0, stderr=r_stderr_str.encode("utf-8"))
+        o = types.SimpleNamespace(returncode=0, stdout=defs_stdout, stderr=defs_stderr)
+        return r, o
+    lib_args = [a for d in libs for a in ("--lib", d)]
+    r = subprocess.run([loft] + lib_args + [path],
+                       env=dict(env, LOFT_EMIT_PARSED=img, LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
+                       capture_output=True, timeout=180)
+    if r.returncode != 0 or not os.path.exists(img):
+        return None
+    o = subprocess.run([defs, img, "program", std], env=dict(env, LOFT_REPORT_STATE="1"),
+                       capture_output=True, text=True, errors="replace", timeout=300)
+    return r, o
+
+
+CACHED_HITS = set()
+
+
+def one(loft, defs, elab, std, path, tmp, env, i, *, use_cached=False):
     """(verdict, detail): `agree`, `noimage` (the Rust front end refuses it, or the program
     says it expects a refusal), `differ` (the
     first differing line) or `refused` (the reasons)."""
@@ -462,25 +519,24 @@ def one(loft, defs, elab, std, path, tmp, env, i):
     # elaborator as `LOFT_ELAB_LIB`.
     libs = lib_dirs(text)
     env = dict(env, LOFT_ELAB_LIB=":".join(libs))
-    state_trace = bool(env.get("LOFT_STATE_TRACE"))
-    bypass_oc = bool(env.get("LOFT_STATE_TRACE_CONTROL"))
+    if use_cached and verdict_cache.enabled():
+        cv, cwhys, cfns = verdict_cache.get_elab_full_verdict(RUST_ROOT, loft, env, path, libs)
+        if cv == "agree":
+            CONTRACT[path] = ({}, {})
+            STATE[path] = set()
+            REASONS[path] = collections.Counter()
+            with STATE_LOCK:
+                CACHED_HITS.add(path)
+            return "agree", "", cfns
+        if cv == "refused":
+            with STATE_LOCK:
+                CACHED_HITS.add(path)
+            return "refused", cwhys, cfns
     try:
-        if not bypass_oc and verdict_cache.enabled():
-            ok_oc, img_pair, r_stderr_str, defs_stdout, defs_stderr = verdict_cache.parsed_oracle(
-                RUST_ROOT, loft, defs, path, libs, std, env, state_trace=state_trace)
-            if not ok_oc:
-                return "noimage", "", {}
-            verdict_cache.write_image_pair(img, img_pair)
-            r = types.SimpleNamespace(returncode=0, stderr=r_stderr_str.encode("utf-8"))
-            o = types.SimpleNamespace(returncode=0, stdout=defs_stdout, stderr=defs_stderr)
-        else:
-            lib_args = [a for d in libs for a in ("--lib", d)]
-            r = subprocess.run([loft] + lib_args + [path], env=dict(env, LOFT_EMIT_PARSED=img, LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
-                               capture_output=True, timeout=180)
-            if r.returncode != 0 or not os.path.exists(img):
-                return "noimage", "", {}
-            o = subprocess.run([defs, img, "program", std], env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
-                               errors="replace", timeout=300)
+        ro = _prepare_oracle(loft, defs, std, path, libs, img, env)
+        if ro is None:
+            return "noimage", "", {}
+        r, o = ro
         m = subprocess.run([elab, img, path, std], env=dict(env, LOFT_REPORT_CONTRACT="1", LOFT_REPORT_STATE="1", LOFT_TRACE_VARFLAGS="*"), capture_output=True, text=True,
                            errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
@@ -489,6 +545,92 @@ def one(loft, defs, elab, std, path, tmp, env, i):
         for f in (img, img + ".dschema"):
             if os.path.exists(f):
                 os.remove(f)
+    return _score_one(loft, path, libs, env, r, o, m)
+
+
+def run_batch_chunk(cid, chunk, chunk_libs, loft, defs, elab, std, tmp, env, *, use_cached=False):
+    """Run one chunk of `(i, part, path)` sharing `chunk_libs` through `elab --batch`, falling back
+    to `one` for any item not completed in the batch stream."""
+    results = []
+    pending = []
+    cenv = dict(env, LOFT_ELAB_LIB=":".join(chunk_libs))
+    manifest_path = os.path.join(tmp, f"batch_{cid}.tsv")
+    try:
+        for i, part, path, text in chunk:
+            if "@EXPECT_ERROR" in text:
+                results.append((part, path, "noimage", "", {}))
+                continue
+            if use_cached and verdict_cache.enabled():
+                cv, cwhys, cfns = verdict_cache.get_elab_full_verdict(RUST_ROOT, loft, cenv, path, chunk_libs)
+                if cv == "agree":
+                    CONTRACT[path] = ({}, {})
+                    STATE[path] = set()
+                    REASONS[path] = collections.Counter()
+                    with STATE_LOCK:
+                        CACHED_HITS.add(path)
+                    results.append((part, path, "agree", "", cfns))
+                    continue
+                if cv == "refused":
+                    with STATE_LOCK:
+                        CACHED_HITS.add(path)
+                    results.append((part, path, "refused", cwhys, cfns))
+                    continue
+            img = os.path.join(tmp, f"p{i}.store")
+            try:
+                ro = _prepare_oracle(loft, defs, std, path, chunk_libs, img, cenv)
+            except subprocess.TimeoutExpired:
+                for f in (img, img + ".dschema"):
+                    if os.path.exists(f):
+                        os.remove(f)
+                results.append((part, path, "differ", "timed out", {}))
+                continue
+            if ro is None:
+                for f in (img, img + ".dschema"):
+                    if os.path.exists(f):
+                        os.remove(f)
+                results.append((part, path, "noimage", "", {}))
+                continue
+            pending.append((str(i), i, part, path, img, ro[0], ro[1]))
+        if not pending:
+            return results
+        with open(manifest_path, "w", encoding="utf-8") as fh:
+            for tag, _, _, path, img, _, _ in pending:
+                fh.write(f"{tag}\t{img}\t{path}\n")
+        btimeout = max(300, 60 * len(pending))
+        benv = dict(cenv, LOFT_TIMEOUT=str(btimeout),
+                    LOFT_REPORT_CONTRACT="1", LOFT_REPORT_STATE="1", LOFT_TRACE_VARFLAGS="*")
+        out_blocks, err_blocks = {}, {}
+        try:
+            bm = subprocess.run([elab, "--batch", manifest_path, std], env=benv,
+                                capture_output=True, text=True, errors="replace",
+                                timeout=btimeout + 30)
+            out_blocks = _split_batch_stream(bm.stdout)
+            err_blocks = _split_batch_stream(bm.stderr)
+        except subprocess.TimeoutExpired:
+            pass
+        for tag, i, part, path, img, r, o in pending:
+            for f in (img, img + ".dschema"):
+                if os.path.exists(f):
+                    os.remove(f)
+            if tag in out_blocks and tag in err_blocks:
+                m = types.SimpleNamespace(
+                    returncode=out_blocks[tag][0], stdout=out_blocks[tag][1], stderr=err_blocks[tag][1])
+                v, det, fns = _score_one(loft, path, list(chunk_libs), cenv, r, o, m)
+                results.append((part, path, v, det, fns))
+            else:
+                v, det, fns = one(loft, defs, elab, std, path, tmp, env, i, use_cached=False)
+                results.append((part, path, v, det, fns))
+        return results
+    finally:
+        if os.path.exists(manifest_path):
+            os.remove(manifest_path)
+        for _, _, _, _, img, _, _ in pending:
+            for f in (img, img + ".dschema"):
+                if os.path.exists(f):
+                    os.remove(f)
+
+
+def _score_one(loft, path, libs, env, r, o, m):
     lines = m.stdout.splitlines()
     rust_err = r.stderr.decode("utf-8", "replace") if env.get("LOFT_STATE_TRACE") else ""
     refused = [l[len("refused: "):] for l in lines if l.startswith("refused: ")]
@@ -497,8 +639,9 @@ def one(loft, defs, elab, std, path, tmp, env, i):
     # `LOFT_ELAB_WHERE_FILE=<file>`: every refusal with the function and source line it was met
     # at, `program\tfunction\tline\ttext` — where a family fires, for porting from the corpus.
     if os.environ.get("LOFT_ELAB_WHERE_FILE"):
-        with open(os.environ["LOFT_ELAB_WHERE_FILE"], "a", encoding="utf-8") as fh:
-            fh.write("".join(f"{path}\t{l[len('refused-in: '):]}\n" for l in lines if l.startswith("refused-in: ")))
+        with STATE_LOCK:
+            with open(os.environ["LOFT_ELAB_WHERE_FILE"], "a", encoding="utf-8") as fh:
+                fh.write("".join(f"{path}\t{l[len('refused-in: '):]}\n" for l in lines if l.startswith("refused-in: ")))
     mine = [l for l in lines if not l.startswith("refused: ") and not l.startswith("refused-in: ")]
     if m.returncode != 0 and not refused:
         return "differ", f"elab exited {m.returncode}: {m.stderr.strip()[-300:]}", {}
@@ -606,7 +749,9 @@ def one(loft, defs, elab, std, path, tmp, env, i):
                     rows.append((key[0], key[1], item, "rust" if item in a else "loft"))
             with STATE_LOCK:
                 STATE_PENDING[path] = rows
-        verdict_cache.set_elab_verdict(RUST_ROOT, loft, env, path, libs, "refused", refused[0])
+        verdict_cache.set_elab_verdict(
+            RUST_ROOT, loft, env, path, libs, "refused", refused[0],
+            whys=refused, fns=fns if not REFUSED_FN_LAYERS.get(path) else None)
         return "refused", refused, fns
     if mine == want:
         # The program's functions, and its records and field-carrying variants (their layout and
@@ -622,8 +767,8 @@ def one(loft, defs, elab, std, path, tmp, env, i):
         STATE[path] = state_compare(state_table(o.stderr), port_state, own, path)
         REASONS[path] = reasons_compare(flag_reasons(r.stderr.decode("utf-8", "replace"), True),
                                         flag_reasons(m.stderr, False), own, path)
-        if not CONTRACT[path][0] and not STATE[path]:
-            verdict_cache.set_elab_verdict(RUST_ROOT, loft, env, path, libs, "agree", "")
+        if not CONTRACT[path][0] and not STATE[path] and not REASONS[path] and path not in AGREE_SILENT:
+            verdict_cache.set_elab_verdict(RUST_ROOT, loft, env, path, libs, "agree", "", fns=fns)
         return "agree", "", fns
     for k, (a, b) in enumerate(zip(want, mine)):
         if a != b:
@@ -637,7 +782,7 @@ def main():
     ap.add_argument("files", nargs="*", help="programs to compare (default: the corpus)")
     ap.add_argument("--part", action="append", choices=PARTS, help="corpus parts (default: all)")
     ap.add_argument("--loft", default="target/release/loft")
-    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
     ap.add_argument("--show", type=int, default=20, help="differing programs to list")
     ap.add_argument("--plan", action="store_true",
                     help="rank refusal families by the programs clearing them in turn would admit")
@@ -647,6 +792,8 @@ def main():
                     help="print unified IR diffs (defs vs elab) for differing or refused definitions")
     ap.add_argument("--diff-fn", metavar="NAME",
                     help="print unified IR diff only for definition NAME (implies --diff)")
+    ap.add_argument("--cached", action="store_true",
+                    help="reuse cached `elab` verdicts when the elaborator closure is unchanged")
     ap.add_argument("--check", metavar="BASELINE", help="exit 1 on a drop against BASELINE or any differ")
     ap.add_argument("--functions-against", metavar="BASELINE",
                     help="list the definitions BASELINE's `elab-functions` block pins that no longer agree, "
@@ -660,6 +807,8 @@ def main():
     o = ap.parse_args()
     if (o.check or o.write_baseline) and (o.files or o.part):
         sys.exit("--check and --write-baseline read the whole corpus: drop the files and --part")
+    if o.cached and (o.check or o.write_baseline or o.pass1 or o.diff or o.diff_fn):
+        sys.exit("--cached cannot be combined with --check, --write-baseline, --pass1, or --diff")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     loft = o.loft if os.path.isabs(o.loft) else os.path.join(root, o.loft)
     suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(root), "loft-suite-91")))
@@ -726,10 +875,31 @@ def main():
         penv["LOFT_STATE_TRACE"] = "1"
     if o.diff or o.diff_fn:
         penv["LOFT_ELAB_WANT_DIFF"] = o.diff_fn or "*"
+    use_batch = len(todo) > o.jobs and os.environ.get("LOFT_ELAB_NO_BATCH") != "1"
     with cf.ThreadPoolExecutor(o.jobs) as ex:
-        futs = {ex.submit(one, loft, defs, elab, std, f, tmp, penv, i): (part, f)
-                for i, (part, f) in enumerate(todo)}
-        done = [(futs[fut][0], futs[fut][1]) + tuple(fut.result()) for fut in cf.as_completed(futs)]
+        if use_batch:
+            by_libs = collections.defaultdict(list)
+            for i, (part, f) in enumerate(todo):
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                by_libs[tuple(lib_dirs(text))].append((i, part, f, text))
+            chunk_sz = max(8, min(BATCH_CHUNK_SIZE, (len(todo) + o.jobs * 3 - 1) // max(o.jobs * 3, 1)))
+            chunks = []
+            for clibs, items in by_libs.items():
+                items.sort(key=lambda row: len(row[3]), reverse=True)
+                n_chunks = max(1, (len(items) + chunk_sz - 1) // chunk_sz)
+                for k in range(n_chunks):
+                    chunks.append((clibs, items[k::n_chunks]))
+            cfuts = [
+                ex.submit(run_batch_chunk, cid, chunk, clibs, loft, defs, elab, std, tmp, penv,
+                          use_cached=o.cached)
+                for cid, (clibs, chunk) in enumerate(chunks)
+            ]
+            done = [row for fut in cf.as_completed(cfuts) for row in fut.result()]
+        else:
+            futs = {ex.submit(one, loft, defs, elab, std, f, tmp, penv, i, use_cached=o.cached): (part, f)
+                    for i, (part, f) in enumerate(todo)}
+            done = [(futs[fut][0], futs[fut][1]) + tuple(fut.result()) for fut in cf.as_completed(futs)]
         # A state kind the port reports in no program of this run is not derived yet.  It is
         # listed apart on the state line AND holds every program and definition that carries it
         # back: an agree holds on every layer, with no exception for a fact not yet ported.
@@ -772,10 +942,6 @@ def main():
             per[part][verdict] += 1
             if verdict != "noimage":
                 results[baseline.name_of(f, root, suite)] = verdict
-                with open(f, encoding="utf-8", errors="replace") as fh_src:
-                    f_libs = lib_dirs(fh_src.read())
-                why_first = detail[0] if (verdict == "refused" and detail) else ""
-                verdict_cache.set_elab_verdict(root, loft, env, f, f_libs, verdict, why_first)
             rel = os.path.relpath(f, os.path.dirname(root))
             refusals = " | ".join(sorted(set(detail))) if verdict == "refused" else ""
             # An agreeing or unaligned program's layers: the facts its functions carry differently.
