@@ -5569,6 +5569,27 @@ use a separate collection or add after the loop"
             let mut cur = to.unspan();
             loop {
                 match cur {
+                    // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
+                    // (`NAMES[0] = …`, `NAMES += …`, the same in a closure body) is refused when
+                    // the program is built: the constant store is never written.  A bind copies
+                    // (`v = NAMES`), and so does a writing parameter, so neither reaches here.
+                    Value::Call(d, args)
+                        if (*d as usize) < self.data.definitions.len()
+                            && self.data.def(*d).name() == "OpConstRef" =>
+                    {
+                        let name = match args.first().map(Value::unspan) {
+                            Some(Value::Int(c)) => self.data.def(*c as u32).original_name(),
+                            _ => "the constant".to_string(),
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Cannot modify constant '{name}': a constant is read-only — bind it \
+                             to a local first (`v = {name}`), which copies, and write through \
+                             the local"
+                        );
+                        break;
+                    }
                     Value::Call(d, args) => {
                         if (*d as usize) < self.data.definitions.len()
                             && self.data.def(*d).returned_ref

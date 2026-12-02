@@ -95,14 +95,12 @@ fn main() {
   d.recs[0].v = 11; println("v={d.recs[0].v}");
   d.hs += [H { k: 6, v: 60 }]; println("hs={len(d.hs)}");
   d.hs[5] = null; println("hs={len(d.hs)}");
-  NUMS += [3]; println("nums={NUMS}");
-  NUMS[0] = 9; println("nums={NUMS}");
   println("done");
 }
 "#;
 
 const UNCHANGED: &str = "n=7\nf=1.5\nb=true\nname=abc\nname=abc\nxs=[1,2,3]\nxs=[1,2,3]\n\
-xs=[1,2,3]\nxs=[1,2,3]\nm=4\nv=10\nhs=1\nhs=1\nnums=[1,2]\nnums=[1,2]\ndone\n";
+xs=[1,2,3]\nxs=[1,2,3]\nm=4\nv=10\nhs=1\nhs=1\ndone\n";
 
 fn production_discards_every_route(backend: &str) {
     let (stdout, stderr, code, log) = run("every_route", EVERY_ROUTE, backend, true);
@@ -134,7 +132,7 @@ fn production_discards_every_locked_write_native() {
 /// One write per program, since a development run stops at the first.  The three cells
 /// are the three shapes the matrix saw fail differently: a scalar field, a text field (a
 /// claim — it crashed), and a hoisted loop (native wrote through it silently).
-const DEV_CELLS: [(&str, &str, &str); 6] = [
+const DEV_CELLS: [(&str, &str, &str); 5] = [
     ("scalar", "d.n = 99;", "write to a locked store"),
     ("text", "d.name = \"changed\";", "write to a locked store"),
     (
@@ -152,7 +150,6 @@ const DEV_CELLS: [(&str, &str, &str); 6] = [
         "for r in d.recs { r.v = 77; }",
         "write to a locked store",
     ),
-    ("constant", "NUMS += [3];", "write to a constant"),
 ];
 
 /// A write PAST the end of a locked vector names no element (`@FR-H-WriteOOB`): it lands

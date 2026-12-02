@@ -37,10 +37,16 @@ takes `--runtime` or `--no-runtime`.
 **`store_load` checks every file it reads, and `store_load_untrusted` is gone.**  `store_load`
 now checks a saved store's record numbers and lengths before it uses the file, as
 `store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
-wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  A load can take
-a little longer (about a tenth on a large file); in return the program reading the data no
-longer pays for checks in its loops.  A `.guard` that does not match its file is still reported
-and the file read, as before.
+wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  Loading a large
+file takes longer (up to about half again; a small file is unchanged); in return the program
+reading the data no longer pays for checks in its loops.  A `.guard` that does not match its
+file is still reported and the file read, as before.
+
+**Writing into a constant is an error when the program is built.**  `NAMES[0] = …`,
+`NAMES += […]` and the same inside a closure used to stop the program when the write ran; now
+the program does not build, and the message says what to do: bind the constant to a local
+(`v = NAMES`, which copies) and write the local.  Passing a constant to a function that
+changes its argument still hands it a copy.
 
 **A library's native part is C.**  A package whose `loft.toml` declares a native library of its
 own in Rust — `[library] native`, `[native] crate`, `[native.functions]` or `[native.wasm]` — is
