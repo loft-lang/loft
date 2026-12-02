@@ -1,0 +1,137 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Intended home: ../loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft
+//
+// The rule this cell guards: `@FR-O-Witness` (a store a compiler temp holds is a view, and its
+// release must not precede a read of the view), with `@FR-O-Borrow`.
+// @catches: LOFT_NO_WITNESS_BLOCK_VIEW_BASE — the switch joins only a bare projection bind's
+//   base into the witnessed local's deps, so the `match` subject temp holding the call's answer
+//   is scoped to the `match` block and released at its end, before `inner` is read: the use
+//   after free (and, on the interpreter, the `void` answer) this program checks.
+// @ARMED: LOFT_STRICT_STORES=1
+//
+// A WITNESSED LOCAL'S VIEW THROUGH A VALUE BLOCK KEEPS ITS HOLDER ALIVE.  `inner` is bound a
+// literal, a `match` capture of a call's answer (a view: `_mv_i_N` reads into the subject temp
+// `_match_subj_N`) and a fresh call result, so it carries an owner witness, and its one dep
+// list named only the last assignment's.  Un-witnessed, the capture's deps reserve the subject
+// at `inner`'s scope; witnessed, the subject stayed scoped to the `match` block and was freed
+// at its end, whenever the callee answered a store other than its return buffer (`self_ty`
+// hands back the copy `without` answers).  The interpreter then read `void`, a record the next
+// allocation reused; `--native` read the freed store (the self-hosted elaborator's
+// `el_drop`, `ts[0] is null`).  The same with an `if` whose arm projects a loop-local record.
+//
+// Axes it MOVES: what the callee answers (another store, its buffer); where the bind is (top
+//   level, in an `if`, in a loop); an allocation between the bind and the read; the value
+//   block (`match` of a call, `match` of a projection, an `if` arm's projection).
+// Held FIXED: a struct-enum, one capture level.
+//
+// Values by hand: `self_ty` answers `TyVector { inner: TyInt { w: 5 } }` (kind 1) and the
+//   capture is `TyInt { w: 5 }`; `buf_ty` answers `TyVector { inner: TyInt { w: kind + 6 } }`;
+//   the rebind is `TyInt { w: 4 }`; the loop-local record of pass k holds `TVec { TRef { k } }`.
+//
+// @falsified-at: 3cebd92261 with LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1 — interpret: the first
+//   asserts read `void`; native: USE AFTER FREE under LOFT_STRICT_STORES=1.
+// CHANNEL: the asserts, then the strict-store refusal.
+// ARMED: LOFT_STRICT_STORES=1 (`@ARMED`).
+// WITNESS: each message prints the answer.
+// HOLDS: an un-witnessed local bound the same way (its deps reserve the subject).
+
+enum Ty { TyVoid, TyInt { w: integer }, TyVector { inner: Ty } }
+struct Def { returned: vector<Ty>, kind: integer }
+
+fn without(t: Ty) -> Ty { match t { TyInt { w } => TyInt { w: w }, _ => t } }
+fn self_ty(d: Def) -> Ty {
+  if d.kind == 1 { return without(d.returned[0] ?? TyVoid); }
+  TyInt { w: 0 }
+}
+fn buf_ty(d: Def) -> Ty { TyVector { inner: TyInt { w: d.kind + 6 } } }
+fn elem_of(t: Ty) -> Ty { match t { TyVector { inner } => inner, _ => TyVoid } }
+fn show(t: Ty) -> text {
+  match t { TyInt { w } => "int{w}", TyVector { inner } => "vec<{show(inner)}>", _ => "void" }
+}
+
+fn at_top(d: Def, alloc: boolean) -> text {
+  inner = match self_ty(d) { TyVector { inner: i } => i, _ => TyVoid };
+  n = 0;
+  if alloc { pad = [TyInt { w: 99 }, TyInt { w: 98 }]; n = len(pad); }
+  out = "{show(inner)} {n};";
+  inner = elem_of(TyVector { inner: TyInt { w: 4 } });
+  "{out}{show(inner)}"
+}
+
+fn in_if(d: Def) -> text {
+  out = "";
+  inner: Ty = TyVoid;
+  if d.kind == 1 {
+    inner = match self_ty(d) { TyVector { inner: i } => i, _ => TyVoid };
+    pad = [TyInt { w: 99 }, TyInt { w: 98 }];
+    out = "{show(inner)} {len(pad)};";
+  } else {
+    inner = elem_of(TyVector { inner: TyInt { w: 4 } });
+    out = show(inner);
+  }
+  out
+}
+
+fn in_loop(d: Def, buffer: boolean) -> text {
+  out = "";
+  inner: Ty = TyVoid;
+  for _k in 0..2 {
+    if buffer {
+      inner = match buf_ty(d) { TyVector { inner: i } => i, _ => TyVoid };
+    } else {
+      inner = match self_ty(d) { TyVector { inner: i } => i, _ => TyVoid };
+    }
+    pad = [TyInt { w: 99 }, TyInt { w: 98 }];
+    out += "{show(inner)} {len(pad)};";
+  }
+  inner = elem_of(TyVector { inner: TyInt { w: 4 } });
+  "{out}{show(inner)}"
+}
+
+enum Tt { TVoid, TRef { n: integer }, TVec { inner: Tt } }
+struct Ex { code: integer, tp: Tt }
+fn mk(k: integer) -> Ex { Ex { code: k, tp: TVec { inner: TRef { n: k } } } }
+fn rewrap(c: integer, t: Tt) -> Ex { Ex { code: c + 1000, tp: t } }
+fn show_t(t: Tt) -> text {
+  match t { TVoid => "void", TRef { n } => "ref{n}", TVec { inner } => "vec<{show_t(inner)}>" }
+}
+fn filler() -> integer { w = [for k in 0..30 { mk(900 + k) }]; len(w) }
+
+fn through_arm(shape: integer) -> text {
+  t = TVoid;
+  for k in 1..4 {
+    x = mk(k);
+    x = rewrap(x.code, x.tp);
+    if shape < 2 {
+      t = match x.tp { TVec { inner: i } => i, _ => TVoid };
+    } else {
+      t = if k > 0 { x.tp } else { TVoid };
+    }
+  }
+  f = filler();
+  if shape % 2 == 1 { t = TRef { n: 77 }; }
+  "{show_t(t)}/{f}"
+}
+
+fn main() {
+  d = Def { returned: [TyVector { inner: TyInt { w: 5 } }], kind: 1 };
+  other = Def { returned: [], kind: 2 };
+  s = at_top(d, true);
+  assert(s == "int5 2;int4", "match of another store, then an allocation: {s}");
+  s = at_top(d, false);
+  assert(s == "int5 0;int4", "match of another store, read at once: {s}");
+  s = "{in_if(d)}/{in_if(other)}";
+  assert(s == "int5 2;/int4", "match in an if: {s}");
+  s = in_loop(d, false);
+  assert(s == "int5 2;int5 2;int4", "match in a loop: {s}");
+  s = in_loop(d, true);
+  assert(s == "int7 2;int7 2;int4", "match of the buffer in a loop: {s}");
+  s = "{through_arm(0)}|{through_arm(1)}";
+  assert(s == "ref3/30|ref77/30", "match of a loop-local projection: {s}");
+  s = "{through_arm(2)}|{through_arm(3)}";
+  assert(s == "vec<ref3>/30|ref77/30", "an if arm's projection: {s}");
+  s = show(d.returned[0] ?? TyVoid);
+  assert(s == "vec<int5>", "the argument is untouched: {s}");
+}

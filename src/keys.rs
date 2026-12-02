@@ -3872,6 +3872,16 @@ pub fn ncc_witness_handover() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_NCC_WITNESS_HANDOVER"))
 }
 
+/// `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1` — a witnessed local bound from a value block that hands out a
+/// view (`x = match f() { V { c } => c, … }`, `x = if k { b.f } else { … }`) does not keep what
+/// the view reads alive, as before: the `match` subject temp holding the call's answer is
+/// released at the block's end, before the local is read (`scopes::witness::view_bind_bases`).
+#[must_use]
+pub fn witness_block_view_base() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_WITNESS_BLOCK_VIEW_BASE"))
+}
+
 /// `LOFT_NO_RETURNED_ADOPTER_DISARM=1` — a literal buffer whose adopter is a RETURN SOURCE of the
 /// exit, an owner assigned more than once, keeps its exit free guarded against that adopter
 /// (`Scopes::pair_literal_buffers`): the adopter's rebind and the buffer both release the store.

@@ -363,6 +363,12 @@ A local that outlives a loop pass, rebound in it from a `??` that reads it
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->
 **`LOFT_NO_NCC_WITNESS_HANDOVER=1`** leaves it the temp's, which frees it at its re-entry before
 the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/2699-…`.
+A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
+c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
+subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,
+`scopes::witness::view_bind_bases`); **`LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`** joins only a bare
+projection's base, and the subject is released at the block's end before the local is read.
+Guards `loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft`.
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
