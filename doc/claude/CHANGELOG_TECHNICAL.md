@@ -10,6 +10,26 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An advance is an owned answer: `??` subject, inline lift, binding turn, and the store records
+
+- `next(g)` under `??` takes the view model (`every_tail_is_an_owned_call`, `@FR-G-Own`): the
+  subject temp owns the advanced record and the bound local views it, as for an owned call
+  (loft#2738, loft#2739).  `LOFT_NO_NCC_ADVANCE_SUBJECT=1` reads it as a borrowed subject again.
+- An advance read inline (`next(g).k`) is lifted like an owned call's answer
+  (`inline_struct_return`'s advance leg): the lift releases the record after the read
+  (loft#2740).  `LOFT_NO_ADVANCE_LIFT=1` leaves it unlifted.
+- A `??` local's owners (its subject temp, fallback holders, nested `??` arms) move into the
+  local's binding turn in `var_order` (`Scopes::ncc_in_binding_turn`), so the hooks at the
+  scope's end run in reverse binding order (`@FR-H-Drop`).  `LOFT_NO_NCC_BINDING_TURN=1` keeps
+  them at the hoisted null-inits.
+- The store records read an advance of a record as a fresh store or null (`Origin::Call`,
+  `Run::advance_of`); `OpCoroutineExhausted(g)` narrows what an advance of `g` answered to null
+  on its true arm.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as before (no store).  The shape
+  graphs split a bind of a call's fresh answer the records say may be null into a graph where it
+  is the store and one where it is null (`shapes_bind`), so a test of it reaches both arms and
+  the veto no longer clears a re-free on the absent one.
+  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+
 ### Vector walks: the table in the context, every name of the walked vector, and the item split's reach
 
 - The interpreter's table of active walks (`@FR-I-Position`, `src/walks.rs`) moved from

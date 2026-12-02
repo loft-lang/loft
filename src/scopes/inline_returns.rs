@@ -705,7 +705,7 @@ impl Scopes<'_> {
     }
 
     /// The terminal value of each arm of an `ncc` block's tail `if`.
-    fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
+    pub(super) fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
         match val.unspan() {
             Value::If(_, t, f) => {
                 Self::ncc_tail_arms(t, out);
@@ -737,6 +737,23 @@ impl Scopes<'_> {
             // @FR-B-RefType-Return — a place-returning call yields a DbRef into a caller store,
             // never a callee-minted record temporary to lift and free.
             return None;
+        }
+        // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (a bound `x = next(g)`
+        // frees it), and read inline (`next(g).k`) it was owned by nothing: one leaked record
+        // per evaluation, on every cursor kind (loft#2740).  The op carries no type, so the
+        // record's comes from the cursor it advances (`iterator<R>`).  An exhausted advance
+        // answers null, which the lift's free skips.  `LOFT_NO_ADVANCE_LIFT=1` leaves it.
+        if let Value::Call(fn_nr, args) = val.unspan()
+            && (*fn_nr as usize) < data.definitions.len()
+            && data.def(*fn_nr).name() == "OpCoroutineNext"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ADVANCE_LIFT").is_some())
+            && let Some(Value::Var(c)) = args.first().map(Value::unspan)
+            && *c < function.count()
+            && let Type::Iterator(step, _, _) = function.tp(*c).base()
+            && let (elem @ (Type::Reference(..) | Type::Enum(_, true, _)), opt) =
+                step.peel_optional()
+        {
+            return Some(Self::reopt(opt, elem.with_deps(&Deps::none())));
         }
         // loft#721 — a closure call is lifted only when its target definition is
         // known AND that definition does not return a borrowed view.

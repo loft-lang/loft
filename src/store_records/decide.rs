@@ -148,6 +148,37 @@ impl Run<'_> {
                 }
                 (distinct, same)
             }
+            // `@FR-G-Own` — an exhausted cursor's latest advance answered null: on the test's
+            // true arm a local holding what an advance of `g` answered holds nothing.
+            Value::Call(op, a)
+                if *op == self.ops.coro_exhausted
+                    && let Some(Value::Var(g)) = a.first().map(Value::unspan) =>
+            {
+                let mut done = st.clone();
+                let held: Vec<(u16, Pts)> = done
+                    .vars
+                    .iter()
+                    .filter(|(_, p)| {
+                        p.iter().any(|q| {
+                            matches!(q, Pt::Store(k)
+                                if self.advance_of.get(&k.site) == Some(g))
+                        })
+                    })
+                    .map(|(v, p)| (*v, p.clone()))
+                    .collect();
+                for (x, p) in held {
+                    let mut to: Pts = p
+                        .into_iter()
+                        .filter(|q| {
+                            !matches!(q, Pt::Store(k)
+                                if self.advance_of.get(&k.site) == Some(g))
+                        })
+                        .collect();
+                    to.insert(Pt::Null);
+                    Self::narrow(&mut done, x, to);
+                }
+                (Some(done), Some(st))
+            }
             Value::Call(op, a) if a.len() == 1 => {
                 if (*op == self.ops.ref_present || *op == self.ops.ref_is_null)
                     && let Some((present, null)) = self.slot_present_test(&a[0], &st)

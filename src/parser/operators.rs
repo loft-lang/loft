@@ -5326,6 +5326,18 @@ impl Parser {
     /// 1451's neighbour).  `LOFT_NO_NCC_BRANCH_SUBJECT=1` reads only a bare call.
     fn every_tail_is_an_owned_call(&self, code: &Value) -> bool {
         match code.unspan() {
+            // `@FR-G-Own` — an advance's result is the consumer's, fresh on every cursor kind
+            // (a bound `x = next(it)` frees it), so it is an owned subject as a call is.  Not
+            // one, the `??` lifted an inline read and its lift released a default the frame
+            // does not own (loft#2738, loft#2739).  `LOFT_NO_NCC_ADVANCE_SUBJECT=1` lifts it.
+            Value::Call(d, _)
+                if self.data.def(*d).name() == "OpCoroutineNext"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_NCC_ADVANCE_SUBJECT").is_some()
+                    ) =>
+            {
+                true
+            }
             Value::Call(d, _) => self.data.def(*d).is_loft_defined(),
             Value::CallRef(_, _) => true,
             Value::If(_, a, b)

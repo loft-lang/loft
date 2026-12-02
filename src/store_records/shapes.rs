@@ -874,7 +874,16 @@ impl Run<'_> {
             !bound_pts.contains(&super::Pt::Param(*p)) && !bound_pts.contains(&super::Pt::Unknown)
         });
         let (verdict, view_type) = self.bind_inputs(x, val, is_fn);
-        self.shapes_map(st, |run, mut g| {
+        // A call's fresh answer the records say may also be null (an optional answer, an
+        // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
+        // names the new store and one where it is null, so a test of `x` reaches both arms
+        // (loft#2740).  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+        let null_answer = bound_pts.contains(&super::Pt::Null)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
+        self.shapes_map(st, |run, g| {
+            let absent = (null_answer && call_fresh.is_some()).then(|| (g.clone(), true));
+            let mut out = Vec::new();
+            for (mut g, null) in std::iter::once((g, false)).chain(absent) {
             let adopted = match (join_base, g.get(RESULT)) {
                 (Some(b), Tgt::Node(n))
                     if b == u16::MAX || same(&g, Tgt::Node(n), g.get(b)) == Some(false) =>
@@ -883,15 +892,22 @@ impl Run<'_> {
                 }
                 _ => None,
             };
+            let mut by_call = false;
             let t = match (fresh, adopted) {
                 (Some(_), Some(t)) => t,
                 (Some(site), None) => run.mint(&mut g, site),
                 (None, _) => match (run.rhs(&g, val, is_fn), g.get(RESULT), call_fresh) {
-                    (Tgt::Unknown, Tgt::Unknown, Some(site)) => run.mint(&mut g, site),
+                    (Tgt::Unknown, Tgt::Unknown, Some(site)) => {
+                        by_call = true;
+                        if null { Tgt::Null } else { run.mint(&mut g, site) }
+                    }
                     (Tgt::Unknown, r, _) => r,
                     (t, _, _) => t,
                 },
             };
+            if null && !(by_call && null_answer) {
+                continue;
+            }
             let t = allowed.reduce(&g, t);
             let old = g.get(x);
             // A parameter's store is released by the stashed free only where the records said
@@ -928,7 +944,9 @@ impl Run<'_> {
                     format!("`{xn}` = {}", run.label(g, t))
                 });
             }
-            vec![g]
+            out.push(g);
+            }
+            out
         });
     }
 

@@ -1443,6 +1443,27 @@ impl Run<'_> {
                 self.check_unlifted_inline_generator_arg(a);
             }
         }
+        // `@FR-G-Own` — an advance answers a record the consumer owns, fresh, or null once the
+        // cursor is exhausted: whatever takes it releases it, and an inline read nothing takes
+        // leaks it (loft#2740).  The op declares no answer, so it read as no store at all and
+        // an unowned advance was invisible.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it so.
+        if def.name() == "OpCoroutineNext"
+            && self.advances_a_record(args)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
+        {
+            let site = self.site(node, Origin::Call(d));
+            if let Some(g) = Self::first_var(args, 0) {
+                self.advance_of.insert(site, g);
+            }
+            let k = Self::fresh(&mut s, site);
+            return Some((
+                s,
+                Val {
+                    pts: [Pt::Store(k), Pt::Null].into(),
+                    corr: [k].into(),
+                },
+            ));
+        }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if def.returned().heap_dep().is_none() && !fn_answer {
             if bodied {
@@ -1884,6 +1905,18 @@ impl Run<'_> {
                 *s = join_arms(s, &kept);
             }
         }
+    }
+
+    /// Does the advance with these operands answer a RECORD (a struct or a struct enum)?  The
+    /// op carries no type: the cursor it advances does (`iterator<R>`).
+    fn advances_a_record(&self, args: &[Value]) -> bool {
+        let frame = &self.data.def(self.d_nr).variables;
+        Self::first_var(args, 0).is_some_and(|c| {
+            c < frame.count()
+                && matches!(frame.tp(c).base(), crate::data::Type::Iterator(step, _, _)
+                    if matches!(step.peel_optional().0,
+                        crate::data::Type::Reference(..) | crate::data::Type::Enum(_, true, _)))
+        })
     }
 
     fn check_unlifted_inline_generator_arg(&mut self, arg: &Value) {

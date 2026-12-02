@@ -977,6 +977,7 @@ struct Ops {
     free_in: u32,
     store_live: u32,
     not: u32,
+    coro_exhausted: u32,
     unconditional: BTreeSet<u32>,
     conditional: BTreeSet<u32>,
     text_free: u32,
@@ -1004,6 +1005,7 @@ impl Ops {
             free_in: data.def_nr("OpFreeRecordIn"),
             store_live: data.def_nr("OpStoreLive"),
             not: data.def_nr("OpNot"),
+            coro_exhausted: data.def_nr("OpCoroutineExhausted"),
             unconditional: s.unconditional_ref_frees.iter().copied().collect(),
             conditional: s.conditional_ref_frees.iter().copied().collect(),
             text_free: s.text_free,
@@ -1056,6 +1058,9 @@ struct Run<'a> {
     /// Creation site per IR node address: stable while the body is not rewritten.
     site_of: BTreeMap<usize, u32>,
     sites: Vec<SiteRec>,
+    /// The cursor each ADVANCE site (`OpCoroutineNext`) steps: `OpCoroutineExhausted(g)`
+    /// says its latest answer was null (`decide`).
+    advance_of: BTreeMap<u32, u16>,
     /// Each finding with the source line of the statement where it was first seen (0: before
     /// any line marker).  The line is no part of the finding's identity, so a finding seen again
     /// on a later pass or path stays one.
@@ -1459,6 +1464,7 @@ fn run_fn<'a>(
         d_nr,
         site_of: BTreeMap::new(),
         sites: Vec::new(),
+        advance_of: BTreeMap::new(),
         findings: BTreeMap::new(),
         line: 0,
         end_lines: BTreeMap::new(),

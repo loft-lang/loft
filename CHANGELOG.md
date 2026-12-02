@@ -94,6 +94,14 @@ interface method signatures do not warn.
 
 ### New
 
+**`next` read inline is the consumer's.**  `next(g).k` leaked the advanced record, one per
+evaluation; `(next(it) ?? o.m).k` ran `o.m`'s drop hook a second time; and
+`(next(a) ?? next(b) ?? mk(5)).k` freed the default twice.  Each now releases what it read
+once, on every kind of cursor.
+
+**Drop hooks at a scope's end run in reverse binding order for `??` locals too.**
+`a = f() ?? d; b = g() ?? d` ran `a`'s hook before `b`'s; plain locals already ran `b`'s first.
+
 **Returning a local bound to a `??` runs its drop hook once.**  `first = pk() ?? B; first`
 copied the record into the return value, so a record with an `OpDrop` ran it twice: once in
 the function, once in the caller.  Returning the `??` directly was not affected.
