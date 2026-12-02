@@ -771,7 +771,7 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a return reads the value it hands out, and every capture of a closure record that value
   reaches (the caller reads them through it); a store this frame minted into a hidden return
   buffer, still live there and neither the value nor reached from it, is a `leak`: the caller
-  gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The
+  gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The <!-- doc-lint: ok -->
   joined records read every store a buffer holds as handed back (`exit`), so this one is
   judged per graph only (`LOFT_RECORDS_NO_BUFFER_LEFT=1` judges none);
 - a statement that answers no value — a bind, a void call, a release, an inserted statement,

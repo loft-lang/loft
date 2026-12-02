@@ -552,7 +552,7 @@ impl Scopes<'_> {
     /// A record a fn-ref keeps from an earlier pass (`first = f`) owns the store its build
     /// adopted through its OWNER slot; a later build over the same store (the local not rebound
     /// in between) only borrows it.  When the fn-ref moves on to that newer record (`first = f`
-    /// on a later pass), the older record is no longer the LAST name of the store, so ahead of
+    /// on a later pass), the older record is not the LAST name of the store, so ahead of
     /// its release (`handover`) it hands the store to the newer one instead of taking it along
     /// in its cascade.  Decided by store identity: the displaced value is the record the
     /// fn-ref held of `r`'s build site (its typed view `__kept_N`), the new value is `r`'s

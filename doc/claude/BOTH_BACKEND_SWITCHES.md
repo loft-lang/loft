@@ -337,18 +337,18 @@ as the displaced one while the temp frees it at exit.  Guards
 `loft-suite/rules/ownership/O-Witness/2698-…`.
 A local bound from a value join whose arms are constructions (`c: Node = if p { NdNull } else
 { NdVar { … } }`) remembers every arm's work-ref, and a later rebind to a view disarms them all
-after it frees the record (`@FR-H-FreeTwice`, loft#2726); **`LOFT_NO_JOIN_BACKING_DISARM=1`**
+after it frees the record (`@FR-H-FreeTwice`, loft#2726); **`LOFT_NO_JOIN_BACKING_DISARM=1`** <!-- doc-lint: ok -->
 remembers none, so the free is bare and the arm's work-ref frees the same store number again at
 exit — by then, often, a store minted in between.  Guards
 `loft-suite/rules/heap/H-FreeTwice/2726-…`.
 A local declared `T?` and renamed onto the return buffer is a record source of a join return
 and a candidate the early `return` of another store frees, as its dense twin is (`@FR-L-Null`,
-loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out
+loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out <!-- doc-lint: ok -->
 another store leaves the one it minted owned by nobody.  Guards
 `loft-suite/rules/ownership/O-Buffer/2727-…`.
 A call to a generic given a nullable record VALUE (a field, an element read) binds its type
 variable to `S?`, the author's spelling of the `__nullable<S>` storage (`@FR-L-Null`,
-`@FR-G-Mono`, loft#2729, `Parser::resolve_type_var`); inside a collection's type the wrapper is
+`@FR-G-Mono`, loft#2729, `Parser::resolve_type_var`); inside a collection's type the wrapper is <!-- doc-lint: ok -->
 the element's own storage and stays bound, so an instance's `vector<T?>` is its twin's
 `vector<__nullable<S>>`.  **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the wrapper for a value
 too, so the call's answer is a wrapper record the caller never releases, and a `T?` template
