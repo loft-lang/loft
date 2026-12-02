@@ -736,6 +736,17 @@ pub fn constant_condition_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CONSTANT_CONDITION"))
 }
 
+/// `tail-call-not-jumped` (`(R-TailSelf)`, @C155): a self-call in tail position that stays an
+/// ordinary call.  **Default ON**; `LOFT_NO_TAIL_WARN` silences the warning for one run and
+/// leaves the jump itself alone — `LOFT_NO_TAIL_SELF` is the switch that turns the jump off.
+/// For a recursion over a tree known shallow (an AST walk), where every site would need its
+/// `r = f(…); r`.  One cached env read.
+#[must_use]
+pub fn tail_warn_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TAIL_WARN"))
+}
+
 #[must_use]
 pub fn dead_stores_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

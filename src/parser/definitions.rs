@@ -3941,7 +3941,10 @@ impl Parser {
             // large ones, so it is never left a call silently, and the warning gates a
             // library's CI.  The predicate is the pass's own (`tail_frame::admit_frame`), so
             // what is warned is exactly what the pass leaves a call.
-            if !self.data.definitions[ctx].is_operator() && !crate::tail_frame::off() {
+            if !self.data.definitions[ctx].is_operator()
+                && !crate::tail_frame::off()
+                && crate::keys::tail_warn_enabled()
+            {
                 let def = &self.data.definitions[ctx];
                 // At the call the refusal names, or — for a reason the whole frame carries —
                 // the first tail call.

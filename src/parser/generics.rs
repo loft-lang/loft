@@ -2438,7 +2438,7 @@ impl Parser {
     /// instance, or still the template when the nested calls have not been renamed yet; both
     /// are read.  The same predicate as `definitions.rs` and the pass.
     fn warn_instance_tail(&mut self, d_nr: u32, g_nr: u32, bindings: &[(u32, Type)]) {
-        if self.first_pass || crate::tail_frame::off() {
+        if self.first_pass || crate::tail_frame::off() || !crate::keys::tail_warn_enabled() {
             return;
         }
         let def = &self.data.definitions[d_nr as usize];
