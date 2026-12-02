@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! What a condition proves and where it holds: the null facts an `if` condition, a match guard
 //! or a `for` range establishes (`@FR-N-Guard`), the sign, variant and divisor proofs the domain

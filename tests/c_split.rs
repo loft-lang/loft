@@ -223,7 +223,6 @@ fn a_body_with_conditionals_splits_and_answers_with_them_off_and_on() {
         "-O1",
         "-DLOFT_CALL_CHAIN",
         "-DLOFT_VERIFY",
-        "-pthread",
         "-w",
     ])
     .arg(loft::file_access::with_extension(&prog, "1.c"))

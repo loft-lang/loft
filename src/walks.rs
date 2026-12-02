@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F28 — `for`-in loops: a walk over a vector keeps its position when the vector moves
 
 //! `@FR-I-Position` — active vector and slice walks, so element-moving operations (`insert`,
 //! `remove`, `clear`, compact `keep_range`, `prepend`, `rotate`, and linked-group array unlinks)

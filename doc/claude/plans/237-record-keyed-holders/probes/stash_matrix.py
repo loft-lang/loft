@@ -77,9 +77,10 @@ def faults(text):
 
 def main():
     args = sys.argv[1:]
-    if "--help" in args or "-h" in args:
+    if "-h" in args or "--help" in args:
         print(__doc__)
-        return 0
+        print("usage: stash_matrix.py [--loft LOFT] [--keep DIR]")
+        return
     loft = "target/debug/loft"
     keep = None
     if "--loft" in args:
