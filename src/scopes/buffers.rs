@@ -217,6 +217,7 @@ pub(super) fn reuse_record_buffers(
         }
         if !ungated
             && buffer_feeds_optional_answer(&bl.operators, av, data)
+            && data.drop_cascade_nr(td) != u32::MAX
             && !crate::env_once!(std::env::var_os("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED").is_some())
         {
             // `@FR-H-Drop` — a hook runs at a structure's death, and a placeholder never was
@@ -224,6 +225,8 @@ pub(super) fn reuse_record_buffers(
             // untouched; its exit releases what the buffer holds wherever it answers something
             // else, which on that path is the pool's placeholder, so `OpDrop` ran on a record
             // nobody built (loft#2742).  Unpooled, the buffer stays null and the callee mints.
+            // Only a record with a release has a hook to run: the placeholder's store is freed
+            // once either way, so a record with none keeps its pooled buffer.
             // `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it anyway.
             decline(av, "its call answers an optional record");
             continue;
