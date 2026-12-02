@@ -10,6 +10,27 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The release review's fixes: the receiver lint, the type-variable guard, the owned spec, the case table
+
+- `never-read` exempts a parameter named `self` (`Variables::test_used`): its name makes the
+  function a method, so the lint's cures (drop it, `_self`) do not exist.
+- `@FR-N-Guard` reads the type-variable spelling of a null test: on `T?` / `C.Item?` the test is
+  a `TV_NULLTEST_EQ` / `_NE` or `TV_NULLCHECK` marker block the monomorph lowers later, and
+  `Parser::narrowing_from_condition` (`parser/condition_facts.rs`) now proves its operand present
+  from it.  The monomorphs' IR and C are unchanged; only the false N-Store warning goes.
+- `@FR-F-Spec`: a hole's spec reaches a type's own `to_text` only when it declares a
+  `spec: text` parameter; its front (fill, alignment, width) is split off by
+  `Parser::field_shape` and pads the result, the rest is read from the source line
+  (`Lexer::source_line`, `Parser::owned_spec_text`) so `0.00` keeps its spelling.  A format
+  hole's subject temp is named by its site (`Variables::site_temp`, generalising
+  `match_subject`), where a pass-1 counter gave pass 2 another hole's temp.
+- `@FR-Path-Case`: `LOFT_PATH_FOLD` and the lowercase table come with a reached FUNCTION of
+  `02_files.loft`, not with an operator declared there (an `Op…`, a type's own `#` operator) —
+  in both C writers (`c::mod`, `selfhost/src/cgen_unit.loft`).  Every unit with a loop or a
+  formatted record carried the ~80 KB of table before.
+- The not-a-place refusal (`parse_assign_op_inner`) takes only the literal `null` as its target;
+  a local bound to a bare `null` is typed null until its next bind widens it (`@FR-N-Join`).
+
 ### An advance is an owned answer: `??` subject, inline lift, binding turn, and the store records
 
 - `next(g)` under `??` takes the view model (`every_tail_is_an_owned_call`, `@FR-G-Own`): the
