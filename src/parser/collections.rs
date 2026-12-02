@@ -3490,7 +3490,18 @@ use #count instead"
                 },
                 0,
             );
-            let holder = self.create_unique("hole_subject", &tp);
+            // Named for the hole's site, not by a counter: pass 1 mints no subject for a hole
+            // whose type it does not know yet (a struct literal, a call to a function declared
+            // lower), so a counter handed the NEXT hole's pass-1 name and type to this one — a
+            // record held in a plain enum's temp.
+            let pos = *self.lexer.pos();
+            let holder = self.vars.site_temp(
+                ("hole_subject", "hole_subject_late"),
+                (pos.line, pos.pos),
+                self.first_pass,
+                &tp,
+                &mut self.lexer,
+            );
             self.vars.defined(holder);
             list.push(v_set(holder, format.clone()));
             if let Value::Call(_, args) = &mut text_call {
