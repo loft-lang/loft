@@ -121,7 +121,7 @@ pub fn parse(self: Args, argv: vector<text>) -> boolean {
       for pc in pa[1..] {
         if p_pending >= 0 {
           if p_pending < len(results) {
-            results[p_pending] = pa[pc#index + 1..];
+            results[p_pending] = pa[pc#index..];
           }
           p_pending = -1;
           break

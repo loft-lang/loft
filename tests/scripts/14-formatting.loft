@@ -59,7 +59,7 @@ fn main() {
     if citer != "" { citer += ","; }
     citer += "{c#index}:{c}";
   }
-  assert(citer == "0:😊,4:🙃,8:4", "char iter indices built as string");
+  assert(citer == "2:😊,6:🙃,10:4", "char iter indices built as string");
   // --- Null integer formatting ---
   zero_div = 0;
   null_int = 1 / zero_div ?? null;

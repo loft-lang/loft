@@ -1168,6 +1168,37 @@ static size_t loft_utf8(loft_cx *cx, uint32_t c, char *out);
 #else
 #define LOFT_TEXT_SUB_INLINE LOFT_TEXT_INLINE
 #endif
+static void loft_text_sub_range(loft_str v, int32_t from, int32_t till, int32_t *out_start, int32_t *out_end) {
+    if (v.p == loft_null_text) {
+        *out_start = 0;
+        *out_end = 0;
+        return;
+    }
+    int32_t n = (int32_t) v.len;
+    const unsigned char *b = (const unsigned char *) v.p;
+    if (from < 0) { from += n; if (from < 0) from = 0; }
+    if (from >= n) { *out_start = 0; *out_end = 0; return; }
+    while ((b[from] & 0xC0) == 0x80 && from > 0) from--;
+    if (till == INT32_MIN) {
+        unsigned char c = b[from];
+        int32_t w = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF0) == 0xF0 ? 4 : 1;
+        if (w > n - from) w = n - from;
+        *out_start = from;
+        *out_end = from + w;
+        return;
+    }
+    if (till < 0) till += n;
+    int32_t len = till - from;
+    if (len <= 0) { *out_start = from; *out_end = from; return; }
+    if (len + from > n) {
+        len = n - from;
+    } else if (till < n) {
+        for (int32_t t = till; t < n && (b[t] & 0xC0) == 0x80; t++) len++;
+    }
+    *out_start = from;
+    *out_end = from + len;
+}
+
 LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t from64, int64_t till64) {
 #ifndef LOFT_NO_SHORT_APPEND
     if ((uint64_t) till64 == (uint64_t) from64 + 1 && (uint64_t) from64 < v.len && from64 < INT32_MAX
@@ -1177,26 +1208,24 @@ LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t fro
 #endif
     int32_t from = (int32_t) (uint32_t) (uint64_t) from64;
     int32_t till = (int32_t) (uint32_t) (uint64_t) till64;
-    int32_t n = (int32_t) v.len;
-    const unsigned char *b = (const unsigned char *) v.p;
-    if (from < 0) { from += n; if (from < 0) from = 0; }
-    if (from >= n) return loft_lit(cx, v.p, 0);
-    while ((b[from] & 0xC0) == 0x80 && from > 0) from--;
-    if (till == INT32_MIN) {
-        unsigned char c = b[from];
-        int32_t w = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF0) == 0xF0 ? 4 : 1;
-        if (w > n - from) w = n - from;
-        return loft_lit(cx, v.p + from, (size_t) w);
-    }
-    if (till < 0) till += n;
-    int32_t len = till - from;
-    if (len <= 0) return loft_lit(cx, v.p, 0);
-    if (len + from > n) {
-        len = n - from;
-    } else if (till < n) {
-        for (int32_t t = till; t < n && (b[t] & 0xC0) == 0x80; t++) len++;
-    }
-    return loft_lit(cx, v.p + from, (size_t) len);
+    int32_t s, e;
+    loft_text_sub_range(v, from, till, &s, &e);
+    if (e <= s) return loft_lit(cx, v.p, 0);
+    return loft_lit(cx, v.p + s, (size_t) (e - s));
+}
+
+static loft_int loft_text_slice_start(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
+    (void) cx;
+    int32_t s, e;
+    loft_text_sub_range(v, (int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    return (loft_int) s;
+}
+
+static loft_int loft_text_slice_end(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
+    (void) cx;
+    int32_t s, e;
+    loft_text_sub_range(v, (int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    return (loft_int) e;
 }
 
 /* The text natives (src/native.rs t_4text_*): Rust's `str` methods on the raw bytes, the

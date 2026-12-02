@@ -407,6 +407,8 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     cursor_stage_vec_remove::<false>,
     cursor_stage_keyed_remove::<false>,
     cursor_remove::<false>,
+    text_slice_start::<false>,
+    text_slice_end::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -796,6 +798,8 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     cursor_stage_vec_remove::<true>,
     cursor_stage_keyed_remove::<true>,
     cursor_remove::<true>,
+    text_slice_start::<true>,
+    text_slice_end::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1185,6 +1189,8 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     cursor_stage_vec_remove_r,
     cursor_stage_keyed_remove_r,
     cursor_remove_r,
+    text_slice_start_r,
+    text_slice_end_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7403,6 +7409,36 @@ fn cursor_remove<const F: bool>(s: &mut State) {
 fn cursor_remove_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     cursor_remove::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn text_slice_start<const F: bool>(s: &mut State) {
+    let v_till = s.get_stack_m::<F, i64>();
+    let v_from = s.get_stack_m::<F, i64>();
+    let v_v1 = s.string();
+    let new_value = s.text_slice_start(v_v1.str(), v_from, v_till);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn text_slice_start_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    text_slice_start::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn text_slice_end<const F: bool>(s: &mut State) {
+    let v_till = s.get_stack_m::<F, i64>();
+    let v_from = s.get_stack_m::<F, i64>();
+    let v_v1 = s.string();
+    let new_value = s.text_slice_end(v_v1.str(), v_from, v_till);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn text_slice_end_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    text_slice_end::<true>(s);
     s.regs_out()
 }
 

@@ -1371,6 +1371,12 @@ fn OpCursorStageKeyedRemove(coll: reference, elem: reference, db_tp: const u16);
 fn OpCursorRemove(cur: reference);
 #cold
 #rust"s.cursor_remove(@cur);"
+fn OpTextSliceStart(v1: text, from: __word, till: __word) -> __word;
+#cold
+#rust"s.text_slice_start(@v1, @from, @till)"
+fn OpTextSliceEnd(v1: text, from: __word, till: __word) -> __word;
+#cold
+#rust"s.text_slice_end(@v1, @from, @till)"
 
 // --- Path helpers ---
 

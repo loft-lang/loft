@@ -467,6 +467,42 @@ impl Parser {
         if from_val.is_unknown() || matches!(from_val.base(), Type::Iterator(..)) {
             return None;
         }
+        if !rev_pending
+            && matches!(from_val.peel_link().base(), Type::Text(_))
+            && let Value::Call(d, sub_args) = code.unspan().clone()
+            && self.data.def(d).name() == "OpGetTextSub"
+            && sub_args.len() == 3
+        {
+            if !Type::Character.is_equal(&want) && !want.is_unknown() {
+                if !self.first_pass {
+                    let f = from_val.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a `{f}` walks `character`, so its cursor is `iterator<character>`"
+                    );
+                }
+                return Some(false);
+            }
+            let pos = *self.lexer.peek_pos();
+            let arg_types = [
+                Type::Text(crate::data::Deps::none()),
+                crate::data::I32.clone(),
+                crate::data::I32.clone(),
+            ];
+            let made = self.call(
+                code,
+                u16::MAX,
+                "__cursor_text_slice",
+                &sub_args,
+                &arg_types,
+                &[],
+                &[pos; 3],
+                &pos,
+            );
+            self.convert_cursor_keeps(code, &made, to);
+            return Some(true);
+        }
         let (name, item) = match from_val.peel_link().base() {
             Type::Vector(e, _) => (
                 if rev_pending {

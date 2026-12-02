@@ -49,8 +49,9 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
   (I-Done)     ⟨next(it), σ⟩ → ⟨done, σ⟩                                when i ≥ len(src)
   (I-Index)    in the body, x#index is the position x was read at: the cursor i of (I-Next)
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
-               so v[x#index] reads x whichever part of v is walked.  (A text's c#index is
-               its byte offset, (I-Text).)
+               so v[x#index] reads x whichever part of v is walked.  (A text's or text
+               slice's c#index and c#next are its byte offsets in the underlying text t,
+               (I-Text).)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
                x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
                a keyed collection, a generator, a type's `operator next`, a filtered loop (its
@@ -344,8 +345,10 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the
                                         codepoint's UTF-8 width (1–4), so `c#index` is that
-                                        codepoint's starting byte offset and `c#next = c#index +
-                                        width`.
+                                        codepoint's starting byte offset in t and `c#next = c#index
+                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#next`
+                                        are the byte offsets in `t` (`t[c#index..c#next] == "{c}"`),
+                                        matching `v[a..b]` under (I-Index).
 ```
 
 **In words.** A range `a..b` yields the half-open integer sequence (never includes `b`); an

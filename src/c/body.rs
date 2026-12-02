@@ -12334,6 +12334,25 @@ impl FnWriter<'_> {
                     K::View,
                 ))
             }
+            ("OpTextSliceStart" | "OpTextSliceEnd", [_, _, _]) => {
+                let es = self.args(args, ind)?;
+                let [t, from, till] =
+                    <[E; 3]>::try_from(es).map_err(|_| format!("{name} without three operands"))?;
+                let fn_name = if name == "OpTextSliceStart" {
+                    "loft_text_slice_start"
+                } else {
+                    "loft_text_slice_end"
+                };
+                Ok(E::new(
+                    format!(
+                        "{fn_name}(cx, {}, (loft_int) ({}), (loft_int) ({}))",
+                        as_view(t)?,
+                        as_int(from)?,
+                        as_int(till)?
+                    ),
+                    K::Int,
+                ))
+            }
             ("OpConvCharacterFromNull", []) => Ok(E::new("((uint32_t) 0)", K::Char)),
             _ if name.contains("Character") => self.char_operator(name, args, ind),
             ("OpCastTextFromBool", [b]) => {
@@ -12588,6 +12607,8 @@ const OP_INT: &[&str] = &[
     "OpLengthVector",
     "OpLengthText",
     "OpSizeText",
+    "OpTextSliceStart",
+    "OpTextSliceEnd",
     "OpMinSingleInt",
     "OpBitNotSingleInt",
     "OpSizeStruct",
