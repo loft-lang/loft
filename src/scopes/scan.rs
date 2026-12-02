@@ -1226,7 +1226,7 @@ impl Scopes<'_> {
             Some(_) => return,
         };
         if !function.name(t).starts_with("__ncc_")
-            || !matches!(function.tp(t), Type::Reference(_, _))
+            || !matches!(function.tp(t).base(), Type::Reference(_, _))
             || function.is_skip_free(t)
             || (0..function.count())
                 .any(|u| u != t && Some(u) != owner && function.tp(u).depend().contains(&t))
