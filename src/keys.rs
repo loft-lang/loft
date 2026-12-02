@@ -3834,6 +3834,15 @@ pub fn temp_held_view() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_TEMP_HELD_VIEW"))
 }
 
+/// `LOFT_NO_NULLABLE_JOIN_SOURCE=1` — a join-return source or a promoted return buffer declared
+/// `T?` is asked about its type bare again, as before loft#2727: it is no record, so the run that
+/// returns another store leaves the one it minted owned by nobody.
+#[must_use]
+pub fn nullable_join_source() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_NULLABLE_JOIN_SOURCE"))
+}
+
 /// `LOFT_NO_JOIN_BACKING_DISARM=1` — a local bound from a value JOIN whose arms are
 /// constructions keeps no record of the arms' work-refs, as before loft#2726: a later rebind to a
 /// view frees the record bare, and the arm's work-ref frees the same store number at exit.

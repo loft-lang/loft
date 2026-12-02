@@ -425,8 +425,13 @@ impl Scopes<'_> {
             // in its own gate.
             if sources.len() > 1 {
                 for &v in &sources {
+                    // Through `base()`, as the null-arm leg above reads it (`@FR-L-Null`): a
+                    // `t?` source owns its store as `t` does.  Asked bare, `rep: Node?` renamed
+                    // onto the buffer and joined with a construction (`if c { W { xs: [rep!] } }
+                    // else { rep! }`) got no conditional free, and the run that copied it left
+                    // its store owned by nobody (loft#2727).
                     if matches!(
-                        function.tp(v),
+                        nullable_join_type(function.tp(v)),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
                     ) && self.owns_freeable_store(function, data, v)
                         && !null_arm_record_sources.contains(&v)
@@ -524,11 +529,14 @@ impl Scopes<'_> {
                 data.def(self.d_nr).returned.ret_promo_base(),
             );
             for v in 0..function.count() {
+                // Through `base()` (`@FR-L-Null`): a `-> S` local declared `S?` and renamed onto
+                // the buffer owns what it minted as its dense twin does, so an early `return` of
+                // another store frees it (loft#2727).
                 if function.is_argument(v)
                     && !sources.contains(&v)
                     && !null_arm_record_sources.contains(&v)
                     && matches!(
-                        function.tp(v),
+                        nullable_join_type(function.tp(v)),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
                     )
                 {
@@ -1877,5 +1885,15 @@ fn hooks_follow_returned_frees(ls: &mut [Value], ret: u16, data: &Data) {
                 Value::Null,
             );
         }
+    }
+}
+
+/// The type a join-return source is asked about: through `base()` (`@FR-L-Null` — `t?` owns its
+/// store as `t` does), unless `LOFT_NO_NULLABLE_JOIN_SOURCE=1` asks bare, as before loft#2727.
+fn nullable_join_type(tp: &Type) -> &Type {
+    if crate::keys::nullable_join_source() {
+        tp.base()
+    } else {
+        tp
     }
 }

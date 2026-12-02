@@ -558,7 +558,10 @@ impl Shapes {
         if !on() {
             return Shapes::Off;
         }
-        // Each reference parameter names the caller's store: a node of its own.
+        // Each reference parameter names the caller's store: a node of its own.  A struct-enum
+        // is a record as a struct is (`Enum(_, true, _)`): without its node a promoted buffer
+        // of one was unknown, so its entry witness was too, and the identity test guarding the
+        // buffer's free kept an arm no run takes.
         let mut g = Graph::default();
         for p in def.variables.arguments() {
             if matches!(
@@ -566,6 +569,7 @@ impl Shapes {
                 crate::data::Type::Reference(..)
                     | crate::data::Type::Vector(..)
                     | crate::data::Type::Optional(..)
+                    | crate::data::Type::Enum(_, true, _)
             ) {
                 let t = g.add(u32::MAX);
                 if let Tgt::Node(n) = t {
@@ -2188,6 +2192,7 @@ impl Run<'_> {
         self.shapes_map(st, |run, g| {
             let t = g.get(RESULT);
             run.shape_use(&g, t, "the return");
+            run.shape_buffer_left(&g, t);
             if facts_on()
                 && let Some(s) = run.story_of(&g, t)
             {
@@ -2261,6 +2266,56 @@ impl Run<'_> {
             })
             .filter_map(|n| u16::try_from(n).ok())
             .collect()
+    }
+
+    /// `@FR-O-Buffer` at an exit that answers another store: a store this frame minted into its
+    /// hidden return buffer goes back to the caller only through the answer, so on a path whose
+    /// answer neither is it nor reaches it, a store still live there is released by nobody
+    /// (loft#2727).  Per path, which the joined records cannot be: they read every store a
+    /// buffer holds as handed back (`exit`).  An unknown answer judges nothing.
+    /// `LOFT_RECORDS_NO_BUFFER_LEFT=1` leaves it unjudged.
+    fn shape_buffer_left(&mut self, g: &Graph, answer: Tgt) {
+        if answer == Tgt::Unknown
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUFFER_LEFT").is_some())
+        {
+            return;
+        }
+        let attrs = self.data.def(self.d_nr).attributes();
+        let buffers: Vec<u16> = self
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| attrs.get(*i).is_some_and(|a| a.hidden))
+            .map(|(_, p)| *p)
+            .collect();
+        let mut reached = BTreeSet::new();
+        let mut todo = vec![answer];
+        while let Some(Tgt::Node(n)) = todo.pop() {
+            if reached.insert(n) {
+                todo.extend(g.nodes[n as usize].slots.values().copied());
+            }
+        }
+        for b in buffers {
+            let Tgt::Node(n) = g.get(b) else {
+                continue;
+            };
+            let node = &g.nodes[n as usize];
+            if node.freed != LIVE
+                || node.param != u16::MAX
+                || node.site == u32::MAX
+                || reached.contains(&n)
+            {
+                continue;
+            }
+            let name = self.var_name(b);
+            self.shape_find(
+                "leak",
+                format!(
+                    "the return answers another store, and the store `{name}` made in the \
+                     caller's buffer is released by nobody"
+                ),
+            );
+        }
     }
 
     /// A call through the fn-ref `f`: it reads its record and every capture the record holds.
