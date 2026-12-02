@@ -2843,10 +2843,55 @@ impl Parser {
             *t = Type::Void;
             return;
         }
-        if self.lexer.has_keyword("index") {
+        if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "index")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Keep` — `it#index` on a CURSOR: the position of the item last taken.
+            self.lexer.has_keyword("index");
+            *t = self.count_type();
+            match self.vars.tp(cursor).peel_link().base() {
+                Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::INDEX) => {
+                    *code = self.cl("OpCursorIndex", &[Value::Var(cursor)]);
+                }
+                Type::Iterator(inner, _, _) => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        let elem = inner.source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#index` reads the position `{name}` gave last, and `{tp}` \
+                             keeps no position — make it `iterator<{elem}[#index]>` over a vector, \
+                             slice, or text"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+                _ => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#index` is the position a cursor keeps, and `{tp}` keeps none"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+            }
+        } else if self.lexer.has_keyword("index") {
+            let loop_cur = self.vars.loop_cursor_of_var(index_var);
             // For index<T> collections, {name}#index holds an internal B-tree record number,
             // not a sequential 0-based counter.  Reject it at compile time.
-            if self.vars.loop_on(index_var) & 63 == 1 {
+            if loop_cur != u16::MAX
+                && matches!(
+                    self.vars.tp(loop_cur).peel_link().base(),
+                    Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::INDEX)
+                )
+            {
+                *t = self.count_type();
+                *code = self.cl("OpCursorIndex", &[Value::Var(loop_cur)]);
+            } else if self.vars.loop_on(index_var) & 63 == 1 {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -2889,9 +2934,70 @@ use #count instead"
                     *t = Type::Unknown(0);
                 }
             }
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Keep`, `@FR-I-Text` — `it#next` on a text cursor (`iterator<character[#index]>`).
+            self.lexer.has_keyword("next");
+            *t = self.count_type();
+            match self.vars.tp(cursor).peel_link().base() {
+                Type::Iterator(inner, _, keeps)
+                    if matches!(inner.base(), Type::Character)
+                        && keeps.has(crate::data::CursorKeeps::INDEX) =>
+                {
+                    *code = self.cl("OpCursorNextPos", &[Value::Var(cursor)]);
+                }
+                Type::Iterator(inner, _, _) if !matches!(inner.base(), Type::Character) => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#next` is the byte offset past a text codepoint, and `{tp}` \
+                             is not a text cursor (`iterator<character[#index]>`)"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+                Type::Iterator(..) => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#next` reads the byte offset past the codepoint `{name}` gave \
+                             last, and `{tp}` keeps no position — make it `iterator<character[#index]>`"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+                _ => {
+                    if !self.first_pass {
+                        let tp = self.vars.tp(cursor).source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`{name}#next` is only valid on a text loop variable or text cursor, \
+                             not `{tp}`"
+                        );
+                    }
+                    *code = Value::Int(0);
+                }
+            }
         } else if self.lexer.has_keyword("next") {
+            let loop_cur = self.vars.loop_cursor_of_var(index_var);
             let n_name = format!("{base}#next");
-            if self.vars.name_exists(&n_name) {
+            if loop_cur != u16::MAX
+                && matches!(
+                    self.vars.tp(loop_cur).peel_link().base(),
+                    Type::Iterator(inner, _, keeps)
+                        if matches!(inner.base(), Type::Character)
+                            && keeps.has(crate::data::CursorKeeps::INDEX)
+                )
+            {
+                *t = self.count_type();
+                *code = self.cl("OpCursorNextPos", &[Value::Var(loop_cur)]);
+            } else if self.vars.name_exists(&n_name) {
                 let v = self.vars.var(&n_name);
                 *t = self.vars.tp(v).clone();
                 *code = Value::Var(v);
@@ -10069,6 +10175,9 @@ impl Parser {
             "OpNullRefSentinel",
             "OpTextSliceStart",
             "OpTextSliceEnd",
+            "OpCursorSetPos",
+            "OpCursorIndex",
+            "OpCursorNextPos",
         ];
         PREFIXES.iter().any(|p| name.starts_with(p)) || NAMES.contains(&name)
     }

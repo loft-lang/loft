@@ -409,6 +409,9 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     cursor_remove::<false>,
     text_slice_start::<false>,
     text_slice_end::<false>,
+    cursor_set_pos::<false>,
+    cursor_index::<false>,
+    cursor_next_pos::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -800,6 +803,9 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     cursor_remove::<true>,
     text_slice_start::<true>,
     text_slice_end::<true>,
+    cursor_set_pos::<true>,
+    cursor_index::<true>,
+    cursor_next_pos::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1191,6 +1197,9 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     cursor_remove_r,
     text_slice_start_r,
     text_slice_end_r,
+    cursor_set_pos_r,
+    cursor_index_r,
+    cursor_next_pos_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7439,6 +7448,45 @@ fn text_slice_end<const F: bool>(s: &mut State) {
 fn text_slice_end_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     text_slice_end::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_set_pos<const F: bool>(s: &mut State) {
+    let v_next_pos = s.get_stack_m::<F, i64>();
+    let v_idx = s.get_stack_m::<F, i64>();
+    s.cursor_set_pos(v_idx, v_next_pos);
+}
+
+fn cursor_set_pos_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_set_pos::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_index<const F: bool>(s: &mut State) {
+    let v_cur = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_index(&v_cur);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_index_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_index::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_next_pos<const F: bool>(s: &mut State) {
+    let v_cur = s.get_stack_m::<F, DbRef>();
+    let new_value = s.cursor_next_pos(&v_cur);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn cursor_next_pos_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_next_pos::<true>(s);
     s.regs_out()
 }
 

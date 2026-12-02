@@ -2910,6 +2910,7 @@ typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *fr
     /* `@FR-I-Peek` — the item a peek saw, kept for the step that takes it: `stash_state` 0 none,
      * 1 an item in `stash` (`stash_size` bytes, a `loft_text` when `stash_text`), 2 the end. */
     void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text;
+    loft_int pending_idx; loft_int pending_nxt; loft_int taken_idx; loft_int taken_nxt;
     loft_gen_rem pending_rem; loft_gen_rem taken_rem; } loft_gen_slot;
 
 static loft_gen_slot *loft_active_gen(loft_cx *cx) {
@@ -2942,6 +2943,10 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].stash_size = 0;
     cx->gens[i].stash_state = 0;
     cx->gens[i].stash_text = 0;
+    cx->gens[i].pending_idx = LOFT_INT_NULL;
+    cx->gens[i].pending_nxt = LOFT_INT_NULL;
+    cx->gens[i].taken_idx = LOFT_INT_NULL;
+    cx->gens[i].taken_nxt = LOFT_INT_NULL;
     memset(&cx->gens[i].pending_rem, 0, sizeof cx->gens[i].pending_rem);
     memset(&cx->gens[i].taken_rem, 0, sizeof cx->gens[i].taken_rem);
     loft_ref r = {0};
@@ -2968,6 +2973,10 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
         s->stash = 0;
         s->stash_state = 0;
         if (s->counted) s->taken++;
+        s->taken_idx = s->pending_idx;
+        s->taken_nxt = s->pending_nxt;
+        s->pending_idx = LOFT_INT_NULL;
+        s->pending_nxt = LOFT_INT_NULL;
         loft_gen_clear_rem(cx, &s->taken_rem);
         s->taken_rem = s->pending_rem;
         memset(&s->pending_rem, 0, sizeof s->pending_rem);
@@ -2975,10 +2984,14 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
     }
     if (s->stash_state == 2) {
         s->stash_state = 0;
+        s->taken_idx = LOFT_INT_NULL;
+        s->taken_nxt = LOFT_INT_NULL;
         loft_gen_clear_rem(cx, &s->taken_rem);
         return;
     }
     if (((loft_gen_head *) s->frame)->done) {
+        s->taken_idx = LOFT_INT_NULL;
+        s->taken_nxt = LOFT_INT_NULL;
         loft_gen_clear_rem(cx, &s->taken_rem);
         return;
     }
@@ -2992,9 +3005,15 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
     s = loft_gen_of(cx, g);
     if (s && ((loft_gen_head *) s->frame)->done) {
         loft_walk_end_coro(cx, uid);
+        s->taken_idx = LOFT_INT_NULL;
+        s->taken_nxt = LOFT_INT_NULL;
         loft_gen_clear_rem(cx, &s->taken_rem);
     } else if (s) {
         if (s->counted) s->taken++;
+        s->taken_idx = s->pending_idx;
+        s->taken_nxt = s->pending_nxt;
+        s->pending_idx = LOFT_INT_NULL;
+        s->pending_nxt = LOFT_INT_NULL;
         loft_gen_clear_rem(cx, &s->taken_rem);
         s->taken_rem = s->pending_rem;
         memset(&s->pending_rem, 0, sizeof s->pending_rem);
@@ -3051,6 +3070,23 @@ static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
 static loft_int loft_cursor_count(loft_cx *cx, loft_ref g) {
     loft_gen_slot *s = loft_gen_of(cx, g);
     return s ? s->taken : 0;
+}
+
+static void loft_cursor_set_pos(loft_cx *cx, loft_int idx, loft_int nxt) {
+    loft_gen_slot *g = loft_active_gen(cx);
+    if (!g) return;
+    g->pending_idx = idx;
+    g->pending_nxt = nxt;
+}
+
+static loft_int loft_cursor_index(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    return s ? s->taken_idx : LOFT_INT_NULL;
+}
+
+static loft_int loft_cursor_next_pos(loft_cx *cx, loft_ref g) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    return s ? s->taken_nxt : LOFT_INT_NULL;
 }
 
 /* OpCoroutineRetain (State::coroutine_retain): one more holder of the frame. */

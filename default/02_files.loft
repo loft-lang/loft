@@ -1377,6 +1377,15 @@ fn OpTextSliceStart(v1: text, from: __word, till: __word) -> __word;
 fn OpTextSliceEnd(v1: text, from: __word, till: __word) -> __word;
 #cold
 #rust"s.text_slice_end(@v1, @from, @till)"
+fn OpCursorSetPos(idx: integer, next_pos: integer);
+#cold
+#rust"s.cursor_set_pos(@idx, @next_pos);"
+fn OpCursorIndex(cur: reference) -> integer;
+#cold
+#rust"s.cursor_index(&@cur)"
+fn OpCursorNextPos(cur: reference) -> integer;
+#cold
+#rust"s.cursor_next_pos(&@cur)"
 
 // --- Path helpers ---
 

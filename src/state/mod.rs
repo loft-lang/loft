@@ -353,6 +353,13 @@ pub(crate) struct CursorRemoveSlot {
     pub taken: Option<StagedRemove>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CursorPosSlot {
+    pub pending: Option<(i64, i64)>,
+    pub taken: Option<(i64, i64)>,
+    pub holders: u32,
+}
+
 /// @PLN63 RX1 — a checkpoint of the execution-mutable [`State`] for the reverse-step ring: the
 /// heap ([`HeapSnapshot`](crate::database::HeapSnapshot)) plus every register a step moves.  The
 /// compile-time maps (`bytecode`, `vars`, `calls`, `line_numbers`, `const_refs`, …) are
@@ -788,6 +795,8 @@ pub struct State {
     pub(crate) cursor_stash: std::collections::HashMap<(u16, u32, u32), Option<(Vec<u8>, u32)>>,
     /// `@FR-I-Remove` — staged `(pending, taken)` removal descriptors per cursor handle.
     pub(crate) cursor_removes: std::collections::HashMap<(u16, u32, u32), CursorRemoveSlot>,
+    /// `@FR-I-Keep` — staged `(pending, taken)` `(index, next_pos)` pairs per positioned cursor.
+    pub(crate) cursor_positions: std::collections::HashMap<(u16, u32, u32), CursorPosSlot>,
     /// `@FR-I-Resume` — `OpStepKey`'s scratch: the walk's key list, its kept key and its end
     /// bound, refilled each step so a step allocates nothing once warm.
     pub(crate) walk_scratch: (
@@ -1178,6 +1187,7 @@ impl State {
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
             cursor_removes: std::collections::HashMap::new(),
+            cursor_positions: std::collections::HashMap::new(),
             walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
@@ -2877,11 +2887,12 @@ impl State {
     /// loft#1708).  A handle naming no live frame — null, or exhausted and its slot freed —
     /// takes nothing, and its holders' releases are no-ops for the same reason.
     pub fn coroutine_retain(&mut self, gen_ref: DbRef) -> DbRef {
-        if let Some(entry) =
-            self.cursor_counts
-                .get_mut(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
-        {
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        if let Some(entry) = self.cursor_counts.get_mut(&key) {
             entry.1 += 1;
+        }
+        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+            pos_slot.holders += 1;
         }
         if gen_ref.store_nr == crate::database::NATIVE_COROUTINE_STORE {
             return crate::coroutine_host::coroutine_retain(gen_ref, &mut self.database);
@@ -2915,6 +2926,45 @@ impl State {
         self.cursor_counts
             .get(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
             .map_or(0, |e| e.0)
+    }
+
+    /// `OpCursorSetPos` (`@FR-I-Keep`) — stage `(idx, next_pos)` on the active coroutine so
+    /// `next(it)` promotes it to `taken` without `peek(it)` or `it#last` clobbering `taken`.
+    pub fn cursor_set_pos(&mut self, idx_pos: i64, next_pos: i64) {
+        let Some(&idx) = self.active_coroutines.last() else {
+            return;
+        };
+        let Some(Some(frame)) = self.coroutines.get(idx) else {
+            return;
+        };
+        let generation = frame.generation;
+        let holds = frame.holds.max(1);
+        let key = (COROUTINE_STORE, idx as u32, generation);
+        let slot = self.cursor_positions.entry(key).or_insert(CursorPosSlot {
+            pending: None,
+            taken: None,
+            holders: holds,
+        });
+        slot.pending = Some((idx_pos, next_pos));
+    }
+
+    /// `OpCursorIndex` (`@FR-I-Keep`) — `it#index`: position of the item last taken from `gen_ref`.
+    #[must_use]
+    pub fn cursor_index(&self, gen_ref: &DbRef) -> i64 {
+        self.cursor_positions
+            .get(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+            .and_then(|s| s.taken)
+            .map_or(i64::MIN, |(i, _)| i)
+    }
+
+    /// `OpCursorNextPos` (`@FR-I-Keep`, `@FR-I-Text`) — `it#next`: byte offset past the codepoint
+    /// last taken from `gen_ref`.
+    #[must_use]
+    pub fn cursor_next_pos(&self, gen_ref: &DbRef) -> i64 {
+        self.cursor_positions
+            .get(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+            .and_then(|s| s.taken)
+            .map_or(i64::MIN, |(_, n)| n)
     }
 
     /// `OpWalkBegin` (`@FR-I-Position`) — register a vector or slice walk owned by the running
@@ -2999,10 +3049,13 @@ impl State {
     }
 
     fn promote_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
+        let key = (store_nr, rec, generation);
+        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+            pos_slot.taken = pos_slot.pending.take();
+        }
         if self.cursor_removes.is_empty() {
             return;
         }
-        let key = (store_nr, rec, generation);
         let old = if let Some(slot) = self.cursor_removes.get_mut(&key) {
             let next_taken = slot.pending.take();
             std::mem::replace(&mut slot.taken, next_taken)
@@ -3013,10 +3066,13 @@ impl State {
     }
 
     fn clear_cursor_taken_remove(&mut self, store_nr: u16, rec: u32, generation: u32) {
+        let key = (store_nr, rec, generation);
+        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+            pos_slot.taken = None;
+        }
         if self.cursor_removes.is_empty() {
             return;
         }
-        let key = (store_nr, rec, generation);
         let old = self
             .cursor_removes
             .get_mut(&key)
@@ -3163,6 +3219,12 @@ impl State {
             entry.1 = entry.1.saturating_sub(1);
             if entry.1 == 0 {
                 self.cursor_counts.remove(&key);
+            }
+        }
+        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+            pos_slot.holders = pos_slot.holders.saturating_sub(1);
+            if pos_slot.holders == 0 {
+                self.cursor_positions.remove(&key);
             }
         }
     }
@@ -9979,6 +10041,7 @@ impl State {
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
             cursor_removes: std::collections::HashMap::new(),
+            cursor_positions: std::collections::HashMap::new(),
             walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),

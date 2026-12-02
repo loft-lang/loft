@@ -395,6 +395,9 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "OpCursorRemove",
     "OpTextSliceStart",
     "OpTextSliceEnd",
+    "OpCursorSetPos",
+    "OpCursorIndex",
+    "OpCursorNextPos",
 ];
 
 /// How many operators are `#hot` (slots `0..OP_HOT`, all one-byte opcodes): the lean

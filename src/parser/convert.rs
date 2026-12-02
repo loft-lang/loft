@@ -494,7 +494,7 @@ impl Parser {
                 crate::data::I32.clone(),
                 crate::data::I32.clone(),
             ];
-            let made = self.call(
+            let mut made = self.call(
                 code,
                 u16::MAX,
                 "__cursor_text_slice",
@@ -504,6 +504,10 @@ impl Parser {
                 &[pos; 3],
                 &pos,
             );
+            if matches!(to.base(), Type::Iterator(_, _, k) if k.has(crate::data::CursorKeeps::INDEX))
+            {
+                made = with_cursor_keep(&made, crate::data::CursorKeeps::INDEX);
+            }
             self.convert_cursor_keeps(code, &made, to);
             return Some(true);
         }
@@ -558,6 +562,13 @@ impl Parser {
         if can_remove {
             made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);
             *to = with_cursor_keep(to, crate::data::CursorKeeps::REMOVE);
+        }
+        if matches!(
+            name,
+            "__cursor_vector" | "__cursor_vector_rev" | "__cursor_text"
+        ) && matches!(to.base(), Type::Iterator(_, _, k) if k.has(crate::data::CursorKeeps::INDEX))
+        {
+            made = with_cursor_keep(&made, crate::data::CursorKeeps::INDEX);
         }
         if matches!(name, "__cursor_vector" | "__cursor_vector_rev")
             && let Value::Call(cursor_dnr, _) = code.unspan()
@@ -622,6 +633,9 @@ impl Parser {
         if can_remove {
             made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);
             *to = with_cursor_keep(to, crate::data::CursorKeeps::REMOVE);
+        }
+        if matches!(to.base(), Type::Iterator(_, _, k) if k.has(crate::data::CursorKeeps::INDEX)) {
+            made = with_cursor_keep(&made, crate::data::CursorKeeps::INDEX);
         }
         if let Value::Call(cursor_dnr, _) = code.unspan() {
             self.record_cursor_replace(&subj_for_replace, &subj_tp_for_replace, *cursor_dnr);
@@ -1072,6 +1086,24 @@ impl Parser {
                     Level::Error,
                     "`{asked}` asks for `#remove`, which only a cursor made by `as` over a \
                      mutable collection supports — `{tp}` cannot remove from a collection"
+                );
+            }
+            return;
+        }
+        let fresh_positioned = matches!(code.unspan(), Value::Call(d, _)
+            if matches!(self.data.def_type(*d), crate::data::DefType::Function)
+                && (self.data.def(*d).name().contains("___cursor_vector")
+                    || self.data.def(*d).name().contains("___cursor_slice")
+                    || self.data.def(*d).name().contains("___cursor_text")));
+        if missing.has(crate::data::CursorKeeps::INDEX) && !fresh_positioned {
+            if !self.first_pass {
+                let tp = is_type.source_name(&self.data);
+                let asked = should.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{asked}` asks for `#index`, which only a cursor made by `as` over a \
+                     vector, slice, or text keeps — `{tp}` keeps no source position"
                 );
             }
             return;
