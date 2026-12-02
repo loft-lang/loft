@@ -419,6 +419,10 @@ impl Parser {
     /// same items in the same order — a vector's elements, a text's characters, a type with
     /// `operator next` (stepped in place: a cursor is a place).  `Some(true)` made, `Some(false)`
     /// refused with its own message, `None` for a cast this is not.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per source a `for` walks, each building its cursor beside the others"
+    )]
     pub(crate) fn cursor_cast(
         &mut self,
         code: &mut Value,

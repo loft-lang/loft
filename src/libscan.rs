@@ -352,6 +352,10 @@ pub fn scan_declared_names(content: &str) -> Vec<String> {
 /// The top-level type declarations and, apart, the variants of each top-level `enum`: a
 /// capitalised name opening the enum's body or following a `,` at its depth.  A variant's own
 /// fields sit one level deeper, so a field type (`Run { to: Path }`) is no variant.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one byte-level pass that tracks strings, comments and brace depth together"
+)]
 fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
     let b = content.as_bytes();
     let n = b.len();

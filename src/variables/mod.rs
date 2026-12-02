@@ -5513,7 +5513,7 @@ impl Function {
             if var.reads() == 0
                 && !var.captured
                 && !var.incoming_reported
-                && !(var.argument && spelled == "self")
+                && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {
                 lexer.to(var.source);
