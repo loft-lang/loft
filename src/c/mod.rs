@@ -3249,10 +3249,16 @@ fn unit_defines(
     // of its directory the way the interpreter does, through the full lowercase mapping
     // (`str::to_lowercase`): `É.txt` beside `é.txt` is a case clash, not a second file.  The
     // table is the one `t.to_lowercase()` already registers, so only such a unit carries it.
-    if reached
-        .iter()
-        .any(|&d| data.def(d).position.file.ends_with("02_files.loft"))
-    {
+    // The library is the file's FUNCTIONS.  An operator declared there is no file access: an
+    // `Op…` (the walks', the cursors') is in every unit with a loop, and a type's own
+    // `operator to_text` (`Release`'s) in every unit that formats a record (`@C177` reaches
+    // every override), so counting either gave such units the table.
+    if reached.iter().any(|&d| {
+        let def = data.def(d);
+        def.position.file.ends_with("02_files.loft")
+            && !is_operator(data, d)
+            && !def.name().contains('#')
+    }) {
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
