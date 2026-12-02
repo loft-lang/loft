@@ -1,8 +1,7 @@
 diff --git a/src/data.rs b/src/data.rs
-index 309e6b400..627e923c5 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -5098,17 +5098,9 @@ impl Definition {
+@@ -5523,17 +5523,9 @@ impl Definition {
                  sites.push((**inner).clone());
              }
          });
@@ -22,10 +21,9 @@ index 309e6b400..627e923c5 100644
              && !matches!(tail.unspan(), Value::Return(_) | Value::Loop(_))
          {
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 970933061..72647cbe6 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -14777,12 +14777,8 @@ impl Parser {
+@@ -8123,12 +8123,8 @@ impl Parser {
              // The tail arrives either already wrapped in a `Return` or as the bare branch —
              // a monomorph's body is the substituted TEMPLATE's, whose delivery has not run.
              let branch_is_tail = match bl.operators[last].unspan() {
@@ -40,7 +38,7 @@ index 970933061..72647cbe6 100644
              };
              if branch_is_tail {
                  let tmp = self.create_unique("__ret_join", &ret);
-@@ -14965,60 +14961,6 @@ impl Parser {
+@@ -8319,60 +8315,6 @@ impl Parser {
          }
      }
  
@@ -101,7 +99,7 @@ index 970933061..72647cbe6 100644
      pub(crate) fn promote_monomorph_vector_return(
          &mut self,
          d_nr: u32,
-@@ -15067,56 +15009,22 @@ impl Parser {
+@@ -8421,56 +8363,22 @@ impl Parser {
              for op in &mut bl.operators {
                  self.rewrite_generic_vector_binds(op, &tv_typed, &mut declared);
              }
@@ -162,7 +160,7 @@ index 970933061..72647cbe6 100644
                      }
                      bl.operators
                          .insert(0, crate::data::v_set(copy, Value::Null));
-@@ -15368,67 +15276,6 @@ impl Parser {
+@@ -8732,67 +8640,6 @@ impl Parser {
              _ => {}
          }
      }
@@ -231,10 +229,9 @@ index 970933061..72647cbe6 100644
      /// `__retbuf` its twin has (a record whatever `T` becomes), but its literal tail was a
      /// deferred `TV_OBJECT` the template's own parse could not deliver.  Lowered, it is the
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
-index 80b8e0d1d..e86130c86 100644
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
-@@ -753,15 +753,7 @@ impl Parser {
+@@ -821,15 +821,7 @@ impl Parser {
                  Value::Var(w) if self.vars.is_caller_hidden_buf(*w) => Some(*w),
                  _ => None,
              })

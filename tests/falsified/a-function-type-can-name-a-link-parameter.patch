@@ -1,8 +1,7 @@
 diff --git a/src/parser/closures.rs b/src/parser/closures.rs
-index e7ee78adc8..8e759490d2 100644
 --- a/src/parser/closures.rs
 +++ b/src/parser/closures.rs
-@@ -520,7 +520,7 @@ pub(super) fn callee_param_writes(
+@@ -502,7 +502,7 @@ pub(super) fn callee_param_writes(
      // Walked in place: every borrow here is shared, and a clone of each callee's whole body
      // per question was most of `loft check`'s time on a large program (loft#2620).
      let mut written = crate::fxhash::FxHashSet::default();
@@ -11,7 +10,7 @@ index e7ee78adc8..8e759490d2 100644
      let result: Vec<bool> = (0..n).map(|i| written.contains(&(i as u16))).collect();
      // Monotone merge with any prior placeholder entry.
      let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
-@@ -1075,7 +1075,7 @@ pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
+@@ -1057,7 +1057,7 @@ pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
          queued.remove(&d);
          let def = data.def(d);
          let mut written = crate::fxhash::FxHashSet::default();
@@ -21,10 +20,9 @@ index e7ee78adc8..8e759490d2 100644
          let mut grew = false;
          for (i, w) in entry.iter_mut().enumerate() {
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 6d62382caf..8e61f8c589 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -18317,7 +18317,7 @@ impl Parser {
+@@ -17359,7 +17359,7 @@ impl Parser {
              }
              let vars = self.data.def(g.def_nr).variables();
              let mut written = crate::fxhash::FxHashSet::default();
@@ -34,10 +32,9 @@ index 6d62382caf..8e61f8c589 100644
                  let mut seen = vec![w];
                  let mut at = 0;
 diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
-index 764bc7787a..1ac8496e9a 100644
 --- a/src/parser/definitions.rs
 +++ b/src/parser/definitions.rs
-@@ -4723,13 +4723,6 @@ impl Parser {
+@@ -4906,13 +4906,6 @@ impl Parser {
              if self.lexer.peek_token(")") {
                  break;
              }
@@ -51,7 +48,7 @@ index 764bc7787a..1ac8496e9a 100644
              // loft#1540 — `fn(const T)`: a parameter the function behind the reference may not
              // write, so a value-const value can be handed through it (C124, D-bind-45).
              let is_const = self.lexer.has_keyword("const");
-@@ -4742,7 +4735,7 @@ impl Parser {
+@@ -4925,7 +4918,7 @@ impl Parser {
                  );
              }
              if let Some(tp) = self.parse_type_full(d_nr, false) {
@@ -61,10 +58,9 @@ index 764bc7787a..1ac8496e9a 100644
              }
              if !self.lexer.has_token(",") {
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index b087cae1c6..9b06b85c38 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -3569,14 +3569,13 @@ pub(crate) fn op_writes_first_arg(name: &str) -> bool {
+@@ -3744,14 +3744,13 @@ pub(crate) fn op_writes_second_arg(name: &str) -> bool {
  pub(crate) fn find_written_vars(
      code: &Value,
      data: &Data,
@@ -80,7 +76,7 @@ index b087cae1c6..9b06b85c38 100644
          }
          Value::Call(fn_nr, args) => {
              let def = data.def(*fn_nr);
-@@ -3606,7 +3605,7 @@ pub(crate) fn find_written_vars(
+@@ -3777,7 +3776,7 @@ pub(crate) fn find_written_vars(
                  if i == 1 && second_arg_write {
                      collect_vars_in(arg, written);
                  }
@@ -89,7 +85,7 @@ index b087cae1c6..9b06b85c38 100644
              }
              // the callee may mutate one of its by-value parameters
              // through a field write (e.g. `fn add(self: Box, x) { self.items += [x] }`).
-@@ -3627,53 +3626,35 @@ pub(crate) fn find_written_vars(
+@@ -3798,53 +3797,35 @@ pub(crate) fn find_written_vars(
                  }
              }
          }
@@ -155,10 +151,9 @@ index b087cae1c6..9b06b85c38 100644
      }
  }
 diff --git a/src/parser/places.rs b/src/parser/places.rs
-index 2441b0c7a9..47e57e1404 100644
 --- a/src/parser/places.rs
 +++ b/src/parser/places.rs
-@@ -547,13 +547,7 @@ impl Parser {
+@@ -575,13 +575,7 @@ impl Parser {
          // The interprocedural param-write facts: the final ones of the functions read before
          // this one ([`Parser::param_writes_final`]), and what this check derives on top of them.
          let mut callee_cache = std::mem::take(&mut self.param_writes_final);
@@ -173,7 +168,7 @@ index 2441b0c7a9..47e57e1404 100644
          // Enhancement: when a for-loop variable is FIELD-WRITTEN (OpSet*
          // through the loop var, not just loop-advance Set), also mark the
          // collection it iterates over as written.  The dep chain is:
-@@ -648,13 +642,7 @@ impl Parser {
+@@ -676,13 +670,7 @@ impl Parser {
              }
              let mut unbound = code.clone();
              blank(&mut unbound, &self.data, &|d, n| link_bind(d, n).is_some());
@@ -189,7 +184,6 @@ index 2441b0c7a9..47e57e1404 100644
          }
          self.keep_final_param_writes(callee_cache);
 diff --git a/src/scopes/move_elide.rs b/src/scopes/move_elide.rs
-index 4eb0e66e7e..a3d08a755c 100644
 --- a/src/scopes/move_elide.rs
 +++ b/src/scopes/move_elide.rs
 @@ -328,7 +328,6 @@ pub(super) fn move_elide(data: &mut Data, fresh: &[u32]) {
@@ -201,10 +195,9 @@ index 4eb0e66e7e..a3d08a755c 100644
                  &mut HashMap::default(),
              );
 diff --git a/src/state/codegen.rs b/src/state/codegen.rs
-index 030ca2009f..4c8ca3ecd7 100644
 --- a/src/state/codegen.rs
 +++ b/src/state/codegen.rs
-@@ -4666,7 +4666,17 @@ impl State {
+@@ -4677,7 +4677,17 @@ impl State {
          for (a_nr, a) in stack.data.def(op).attributes().iter().enumerate() {
              if a.mutable {
                  let stack_before = stack.position;
@@ -223,7 +216,7 @@ index 030ca2009f..4c8ca3ecd7 100644
                      tps.push(a.typedef.clone());
                  } else if stack.data.def(op).name() == "OpSetInt4"
                      && let Value::TupleGet(tvar, tidx) = parameters[a_nr].unspan()
-@@ -5459,25 +5469,6 @@ impl State {
+@@ -5494,25 +5504,6 @@ impl State {
          }
      }
  
@@ -249,7 +242,7 @@ index 030ca2009f..4c8ca3ecd7 100644
      pub(super) fn generate_call_ref(
          &mut self,
          stack: &mut Stack,
-@@ -5506,13 +5497,6 @@ impl State {
+@@ -5541,13 +5532,6 @@ impl State {
          for (i, arg) in args.iter().enumerate() {
              if i < param_types.len() && matches!(param_types[i].base(), Type::Function(..)) {
                  self.gen_fn_ref_value_node(arg, stack);
@@ -264,7 +257,6 @@ index 030ca2009f..4c8ca3ecd7 100644
                  self.generate_node(arg, stack, false);
              }
 diff --git a/src/use_analysis.rs b/src/use_analysis.rs
-index 33cf362193..ac92ae22fa 100644
 --- a/src/use_analysis.rs
 +++ b/src/use_analysis.rs
 @@ -1262,7 +1262,7 @@ fn analyze_fn_survival(
@@ -276,7 +268,7 @@ index 33cf362193..ac92ae22fa 100644
          w
      };
      // A parameter's store may still be written by a route `written` does not name.
-@@ -9960,7 +9960,7 @@ fn written_closure(ops: &[Value], data: &Data, function: &Function) -> HashSet<u
+@@ -10532,7 +10532,7 @@ fn written_closure(ops: &[Value], data: &Data, function: &Function) -> HashSet<u
      let mut w = crate::fxhash::FxHashSet::default();
      let mut cache = crate::fxhash::FxHashMap::default();
      for op in ops {

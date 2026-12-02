@@ -1,8 +1,16 @@
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
-index 184f5a67f5..2ba954d038 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -2612,10 +2612,7 @@ use #count instead"
+@@ -2814,7 +2814,7 @@ use #count instead"
+             // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
+             self.lexer.has_token("break");
+             *code = self.cursor_break(name, cursor);
+-            *t = Type::Never;
++            *t = Type::Void;
+         } else if self.lexer.has_token("break") {
+             if !self.in_loop {
+                 // `@FR-I-Cursor` — a function handed a loop's cursor may take items from it,
+@@ -2837,10 +2837,7 @@ use #count instead"
                  Some(lv) => Value::Break(lv),
                  None => self.not_a_loop_variable(name, "break"),
              };
@@ -14,20 +22,10 @@ index 184f5a67f5..2ba954d038 100644
          } else if self.lexer.has_token("continue") {
              if !self.in_loop {
                  diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
-@@ -2624,7 +2621,7 @@ use #count instead"
-                 Some(lv) => Value::Continue(lv),
-                 None => self.not_a_loop_variable(name, "continue"),
-             };
--            *t = Type::Never;
-+            *t = Type::Void;
-         } else if self.lexer.has_keyword("count") {
-             self.iter_op_count_or_first(code, name, t, false, index_var);
-         } else if self.lexer.has_keyword("first") {
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index e86a24bf2c..91dd9919fd 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -15481,7 +15481,7 @@ impl Parser {
+@@ -14209,7 +14209,7 @@ impl Parser {
          // validate if there is a defined return value
          let mut v = Value::Null;
          let r_type = self.data.def(self.context).returned().clone();
@@ -37,7 +35,6 @@ index e86a24bf2c..91dd9919fd 100644
              // used to report `not null` violations at the tuple literal site.
              let expr_start = self.lexer.peek().clone();
 diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
-index 4b52fcf969..00639c2352 100644
 --- a/src/parser/expressions.rs
 +++ b/src/parser/expressions.rs
 @@ -1291,19 +1291,6 @@ impl Parser {
@@ -73,10 +70,9 @@ index 4b52fcf969..00639c2352 100644
                  let break_tp = self.expression(&mut break_val);
                  let ret_tp = self.data.def(self.context).returned().clone();
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
-index 080cccb99e..2838dcdfa0 100644
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
-@@ -3973,6 +3973,30 @@ impl Parser {
+@@ -3996,6 +3996,30 @@ impl Parser {
              if matches!(self.data.def(*d).returned(), Type::Optional(_)))
      }
  
@@ -107,7 +103,7 @@ index 080cccb99e..2838dcdfa0 100644
      /// Desugar `lhs ?? ...` — both the plain-default form and the
      /// `?? return ret_expr` early-return form.  Lifted out of
      /// [`Self::handle_operator`] so each shape has its own focused helper.
-@@ -4128,14 +4152,8 @@ impl Parser {
+@@ -4151,14 +4175,8 @@ impl Parser {
          // `false ?? x` stays `false` (false is not null); `null ?? x` → x.
          if self.lexer.has_token("return") {
              self.build_null_coalesce_return(code, ctp, &lhs_type);
@@ -124,7 +120,7 @@ index 080cccb99e..2838dcdfa0 100644
          } else {
              self.build_null_coalesce_default(var_tp, code, precedence, ctp, &lhs_type);
          }
-@@ -4433,7 +4451,7 @@ impl Parser {
+@@ -4456,7 +4474,7 @@ impl Parser {
      fn build_null_coalesce_return(&mut self, code: &mut Value, ctp: &mut Type, lhs_type: &Type) {
          let mut ret_stmt = Value::Null;
          let r_type = self.data.def(self.context).returned().clone();
@@ -133,7 +129,7 @@ index 080cccb99e..2838dcdfa0 100644
              // In a function with no value, `x ?? return f()` runs the void call and leaves —
              // the one place a `return` is followed by an expression there, which published
              // libraries write (`dev = open(..) ?? return assert(false, "no device")`).  The
-@@ -4445,7 +4463,7 @@ impl Parser {
+@@ -4468,7 +4486,7 @@ impl Parser {
                  self.validate_convert("return", &t, &r_type, &ret_pos);
              }
              ret_stmt = Value::Return(Box::new(ret_val));

@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 7d166f325..89cec63b3 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -14906,12 +14906,7 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -14701,12 +14701,7 @@ impl Parser {
                                  // which the raw literal is right and the caller frees it.
                                  || (!dep.is_empty()
                                      && dep.iter().all(|&d| self.vars.name(d).starts_with("__vdb_"))

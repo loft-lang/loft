@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 9fd04e673..ea68f5415 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -17550,9 +17550,11 @@ impl Parser {
+diff --git a/src/parser/parallel.rs b/src/parser/parallel.rs
+--- a/src/parser/parallel.rs
++++ b/src/parser/parallel.rs
+@@ -75,9 +75,11 @@ impl Parser {
      /// - **capturing a parameter** (read or write) — SIGSEGVs at teardown.
      ///
      /// Reads of enclosing locals (any position/type) stay legal — that is the
@@ -17,7 +16,7 @@ index 9fd04e673..ea68f5415 100644
      fn reject_unsound_parallel_captures(&mut self, arms: &[Value], enclosing: &[bool]) {
          let mut viol: Vec<(u16, ParViolation)> = Vec::new();
          for arm in arms {
-@@ -17617,22 +17619,6 @@ impl Parser {
+@@ -142,22 +144,6 @@ impl Parser {
                  {
                      self.note_mutation(host, encl, out);
                  }
