@@ -178,6 +178,23 @@ impl Parser {
         if matches!(test.unspan(), Value::If(..)) {
             return self.narrowings_from_condition(test).into_iter().next();
         }
+        // `@FR-N-Guard` — the null test has a SECOND spelling: on a TYPE VARIABLE (`T?`,
+        // `C.Item?`) the test is not an op yet but a deferred marker the monomorph lowers once
+        // `T` is concrete — `v == null` / `v != null` is `TV_NULLTEST_EQ` / `_NE` and a truthy
+        // `if v` is the coalesce's `TV_NULLCHECK`, each holding the operand.  Reading only the op
+        // spelling, every guard in a generic body proved nothing, and the store the guard
+        // protects warned that a `T?` "becomes null" in the `T` slot — on exactly the code the
+        // warning asks for.
+        if let Value::Block(bl) = test.unspan()
+            && let [operand] = bl.operators.as_slice()
+            && let Value::Var(v) = operand.unspan()
+        {
+            return match bl.name {
+                Self::TV_NULLTEST_NE | Self::TV_NULLCHECK => Some((*v, true)),
+                Self::TV_NULLTEST_EQ => Some((*v, false)),
+                _ => None,
+            };
+        }
         let Value::Call(op, args) = test.unspan() else {
             return None;
         };
