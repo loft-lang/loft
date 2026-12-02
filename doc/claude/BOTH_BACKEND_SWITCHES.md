@@ -335,6 +335,12 @@ default's work-ref) is recorded as a VIEW, not as the local's own (`@FR-O-Witnes
 **`LOFT_NO_TEMP_HELD_VIEW=1`** records it as owned, and a later bind of a view frees that store
 as the displaced one while the temp frees it at exit.  Guards
 `loft-suite/rules/ownership/O-Witness/2698-…`.
+A local bound from a value join whose arms are constructions (`c: Node = if p { NdNull } else
+{ NdVar { … } }`) remembers every arm's work-ref, and a later rebind to a view disarms them all
+after it frees the record (`@FR-H-FreeTwice`, loft#2726); **`LOFT_NO_JOIN_BACKING_DISARM=1`**
+remembers none, so the free is bare and the arm's work-ref frees the same store number again at
+exit — by then, often, a store minted in between.  Guards
+`loft-suite/rules/heap/H-FreeTwice/2726-…`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->

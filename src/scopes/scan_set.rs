@@ -905,19 +905,22 @@ impl Scopes<'_> {
             // vetoed (`drop_handoff_node`), so the work-ref still owns the drop, and without
             // the sentinel its scope-end cascade would run on the store freed here.  The
             // sentinel also makes a loop's next `OpDatabase` mint fresh instead of reusing
-            // the freed slot.  A backing this scan could not track (a join dropped it) keeps
-            // the bare free — losing the hook, never doubling it.
+            // the freed slot.  A value join names one work-ref per arm, and each is disarmed
+            // (loft#2726).  A backing this scan could not track — a STATEMENT join that
+            // dropped it — keeps the bare free, and with it the work-ref's second release.
             transition_free = Some(match self.construction_backing.get(&v) {
-                Some(&w) => {
-                    let mut ops = Vec::with_capacity(3);
+                Some(ws) => {
+                    let mut ops = Vec::with_capacity(2 + ws.len());
                     if let Some(hook) = drop_hook(function, v, data) {
                         ops.push(hook);
                     }
                     ops.push(call("OpFreeRef", v, data));
-                    ops.push(v_set(
-                        w,
-                        Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
-                    ));
+                    for &w in ws {
+                        ops.push(v_set(
+                            w,
+                            Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                        ));
+                    }
                     Value::Insert(ops)
                 }
                 None => call("OpFreeRef", v, data),
@@ -991,7 +994,7 @@ impl Scopes<'_> {
         }
         match delivered_work_ref(value, function, data) {
             Some(w) if w != v && !function.proxy_says_owned(v) => {
-                self.construction_backing.insert(v, w);
+                self.construction_backing.insert(v, vec![w]);
             }
             Some(w) if w != v => {
                 // …and where the construction READS the binding: the reuse rebuilds the
@@ -1010,6 +1013,24 @@ impl Scopes<'_> {
                     ));
                 }
                 self.construction_backing.remove(&v);
+            }
+            // loft#2726, `@FR-H-FreeTwice` — a value JOIN whose arms are constructions
+            // (`coll: Node = if c { NdNull } else { NdVar { … } }`) delivers the one arm's
+            // record that ran, and each arm's work-ref still names its own: every one is
+            // disarmed at the transition free, as for a single construction.  Left unknown,
+            // the bare free released the store and the arm's work-ref released it again at
+            // the scope end, which freed the next store minted under that number.
+            // `LOFT_NO_JOIN_BACKING_DISARM=1` records none.
+            None if crate::keys::join_backing_disarm() && !function.proxy_says_owned(v) => {
+                let ws: Vec<u16> = construction_work_refs(value, function, data)
+                    .into_iter()
+                    .filter(|&w| w != v)
+                    .collect();
+                if ws.is_empty() {
+                    self.construction_backing.remove(&v);
+                } else {
+                    self.construction_backing.insert(v, ws);
+                }
             }
             _ => {
                 self.construction_backing.remove(&v);

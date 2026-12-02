@@ -560,13 +560,15 @@ struct Scopes<'s> {
     /// the latest assignment, and a view whose BASE was rebuilt names a different record).
     view_backing: HashMap<u16, (u16, (u16, u16))>,
     /// loft#1510 / `formal/heap-history.md` D-heap-4 — a local whose LATEST assignment delivered a
-    /// CONSTRUCTION's work-ref record (`construction_work_ref`), mapped to that work-ref.
-    /// Read by the owned→view transition free: releasing the store by identity there must
-    /// run the type's cascade first and then disarm the work-ref, whose own scope-end drop
-    /// covers the record on the paths where no transition fires.  Same intersect-merge
-    /// discipline as [`Self::owned_refs`]; an entry that does not survive a join falls back
-    /// to the bare free (losing the hook, never doubling it).
-    construction_backing: HashMap<u16, u16>,
+    /// CONSTRUCTION's work-ref record, mapped to every work-ref that may hold it: one for a
+    /// construction bound directly, one per arm for a value join (`construction_work_refs` —
+    /// the arm that did not run left its work-ref holding nothing).  Read by the owned→view
+    /// transition free: releasing the store by identity there must run the type's cascade
+    /// first and then disarm each work-ref, whose own scope-end free would otherwise release
+    /// the store a second time — once the number is reused, someone else's (loft#2726,
+    /// `@FR-H-FreeTwice`).  Same intersect-merge discipline as [`Self::owned_refs`]; an entry
+    /// that does not survive a STATEMENT join falls back to the bare free.
+    construction_backing: HashMap<u16, Vec<u16>>,
     /// loft#1607 / `formal/heap-history.md` D-heap-38 — a VECTOR local's latest bind on THIS path, mapped
     /// to the backing that bind filled (`w = OpGetField(__vdb_N, …)`).  The variable's type names
     /// one backing, the LAST bind's (`@FR-O-Latest`), which is the wrong one for an arm that bound
