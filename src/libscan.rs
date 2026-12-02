@@ -349,6 +349,43 @@ pub fn scan_declared_names(content: &str) -> Vec<String> {
     names
 }
 
+/// Where a literal starting at `i` ends: a string, interpolations included, or a character
+/// (`'{'`, `'\\''`) — neither holds a declaration or a brace.  `None` when none starts there.
+fn skip_literal(b: &[u8], mut i: usize) -> Option<usize> {
+    let n = b.len();
+    match b[i] {
+        b'"' => {
+            i += 1;
+            let mut inner = 0usize;
+            while i < n {
+                match b[i] {
+                    b'\\' => i += 2,
+                    b'{' => {
+                        inner += 1;
+                        i += 1;
+                    }
+                    b'}' => {
+                        inner = inner.saturating_sub(1);
+                        i += 1;
+                    }
+                    b'"' if inner == 0 => return Some(i + 1),
+                    _ => i += 1,
+                }
+            }
+            Some(i)
+        }
+        b'\'' => {
+            let close = if i + 1 < n && b[i + 1] == b'\\' {
+                i + 3
+            } else {
+                i + 2
+            };
+            (close < n && b[close] == b'\'').then_some(close + 1)
+        }
+        _ => None,
+    }
+}
+
 /// The top-level type declarations and, apart, the variants of each top-level `enum`: a
 /// capitalised name opening the enum's body or following a `,` at its depth.  A variant's own
 /// fields sit one level deeper, so a field type (`Run { to: Path }`) is no variant.
@@ -373,43 +410,10 @@ fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
             }
             continue;
         }
-        if c == b'"' {
-            // A string literal, interpolations included, holds no declaration.
-            i += 1;
-            let mut inner = 0usize;
-            while i < n {
-                match b[i] {
-                    b'\\' => i += 2,
-                    b'{' => {
-                        inner += 1;
-                        i += 1;
-                    }
-                    b'}' => {
-                        inner = inner.saturating_sub(1);
-                        i += 1;
-                    }
-                    b'"' if inner == 0 => {
-                        i += 1;
-                        break;
-                    }
-                    _ => i += 1,
-                }
-            }
+        if let Some(past) = skip_literal(b, i) {
+            i = past;
             keyword_pending = false;
             continue;
-        }
-        // A character literal (`'{'`, `'\\''`) is no brace.
-        if c == b'\'' {
-            let close = if i + 1 < n && b[i + 1] == b'\\' {
-                i + 3
-            } else {
-                i + 2
-            };
-            if close < n && b[close] == b'\'' {
-                i = close + 1;
-                keyword_pending = false;
-                continue;
-            }
         }
         match c {
             b'{' => {

@@ -829,6 +829,10 @@ pub struct Store {
     /// a `Stores` makes it live or adopts it; `None` before.
     #[cfg(feature = "op-census")]
     pub(crate) tap: Option<std::sync::Arc<crate::store_census::Tap>>,
+    /// `@FR-I-Position` — the walks running over this store's vectors (`src/walks.rs`), so a
+    /// move of a vector's elements corrects them.  Every new store, a copy or a worker's
+    /// borrow included, starts with none: the walks are the running context's, never shared.
+    pub(crate) walks: crate::walks::Walks,
     /// Bytecode position that allocated this store (via OpDatabase).
     /// Used for diagnostics when a store is leaked at program exit.
     pub created_at: u32,
@@ -1452,6 +1456,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1683,6 +1688,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1777,6 +1783,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1904,6 +1911,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -3750,6 +3758,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -3828,6 +3837,7 @@ impl Store {
             trace_worker: self.trace_worker,
             #[cfg(feature = "op-census")]
             tap: self.tap.clone(),
+            walks: crate::walks::Walks::default(),
             created_at: self.created_at,
             freed_at: self.freed_at,
             last_op_at: self.last_op_at,
@@ -3928,6 +3938,7 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
+            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,

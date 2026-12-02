@@ -5677,7 +5677,7 @@ fn walk_link_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_step<const F: bool>(s: &mut State) {
     let v_walk = s.get_stack_m::<F, i64>();
-    let new_value = crate::walks::step(v_walk);
+    let new_value = s.walk_step(v_walk);
     s.put_stack_m::<F, _>(new_value);
 }
 
@@ -5690,7 +5690,7 @@ fn walk_step_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_end<const F: bool>(s: &mut State) {
     let v_walk = s.get_stack_m::<F, i64>();
-    crate::walks::end(v_walk);
+    s.walk_end(v_walk);
 }
 
 fn walk_end_r(s: &mut State, r: Regs) -> Regs {

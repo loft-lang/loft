@@ -699,6 +699,9 @@ pub struct State {
     /// Empty on every run that makes no fn-ref call to a buffer-taking callee, which is the
     /// overwhelming majority — the cost when unused is one `is_empty` branch per return.
     fnref_bufs: Vec<(u32, DbRef)>,
+    /// `@FR-I-Position` — the stores a walk was ever registered in (each store keeps its own
+    /// walks, `Store::walks`), so a frame's return ends its walks without scanning every store.
+    walk_stores: Vec<u16>,
     /// The allocation counter as each live fn-ref call found it, by callee frame depth.
     ///
     /// Paired with `Store::alloc_serial`, this is what separates a store the callee MINTED
@@ -1137,6 +1140,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            walk_stores: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,
@@ -1926,7 +1930,13 @@ impl State {
         }
         // `@FR-I-Position` — a walk the returning frame registered ends with it, whichever way
         // it left its loop.
-        crate::walks::end_frame(self.call_stack.len() as u32);
+        if !self.walk_stores.is_empty() {
+            crate::walks::end_frame(
+                self.call_stack.len() as u32,
+                &self.walk_stores,
+                &mut self.database.allocations,
+            );
+        }
         self.call_stack.pop();
     }
 
@@ -2880,13 +2890,38 @@ impl State {
                 &self.database.allocations,
             ))
         };
-        crate::walks::begin(vec, rev != 0, len, self.call_stack.len() as u32, site)
+        self.note_walk_store(vec.store_nr);
+        crate::walks::begin(
+            vec,
+            rev != 0,
+            len,
+            self.call_stack.len() as u32,
+            site,
+            &mut self.database.allocations,
+        )
+    }
+
+    fn note_walk_store(&mut self, nr: u16) {
+        if !self.walk_stores.contains(&nr) {
+            self.walk_stores.push(nr);
+        }
+    }
+
+    /// `@FR-I-Position` — a table-held walk's next position (`walks::step`).
+    pub fn walk_step(&mut self, walk: i64) -> i64 {
+        crate::walks::step(walk, &mut self.database.allocations)
+    }
+
+    /// `@FR-I-Position` — the walk ended (`walks::end`).
+    pub fn walk_end(&mut self, walk: i64) {
+        crate::walks::end(walk, &mut self.database.allocations);
     }
 
     /// `@FR-I-Position` — register a walk in this frame that keeps its position in the local
     /// `at`; the table writes the walk's handle into `token`.
     pub fn walk_link(&mut self, vec: &DbRef, at: &DbRef, token: &DbRef, rev: u8, site: u16) {
         let frame = self.call_stack.len() as u32;
+        self.note_walk_store(vec.store_nr);
         crate::walks::begin_linked(
             vec,
             at,
@@ -9746,6 +9781,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            walk_stores: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,
