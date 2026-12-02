@@ -887,8 +887,22 @@ impl Parser {
             Type::Enum(syn, true, _) | Type::Reference(syn, _) => Some(*syn),
             _ => None,
         };
+        // loft#2731 — a GENERIC literal names the template (`Idx { … }`) while the wrapper
+        // names the instance (`__nullable<Idx<Tag>>`): matched by the payload's template, it
+        // builds the `Some` the same way, and without it the dense instance was built straight
+        // into the wrapper's place — its first field landing on the discriminant.
+        let wraps_literal = |syn: u32| {
+            self.data.def(syn).name == format!("__nullable<{nm}>")
+                || self
+                    .data
+                    .nullable_struct_payload(&Type::Enum(syn, true, crate::data::Deps::none()))
+                    .is_some_and(|d| {
+                        let of = self.data.def(d).instance_of;
+                        of != u32::MAX && self.data.def(of).name() == nm
+                    })
+        };
         if let Some(syn) = syn_nullable
-            && self.data.def(syn).name == format!("__nullable<{nm}>")
+            && wraps_literal(syn)
             && self.lexer.peek_token("{")
         {
             let some_d = self.data.variant_of(syn, "Some");
@@ -6540,6 +6554,8 @@ impl Parser {
                     || (self.data.width32() && matches!(td_base, Type::Integer(s) if s.is_wide()))
                 {
                     self.expected = td.clone();
+                } else if let Some(instance) = self.literal_context(&td) {
+                    self.expected = instance;
                 }
                 // A COLLECTION member of a literal rebuilt into a whole local — a struct literal
                 // of its type or a variant of its enum (`@FR-R-InPlaceLiteral`'s variant clause)
@@ -7002,6 +7018,25 @@ impl Parser {
         let args: Vec<Type> = bindings.into_iter().map(|(_, b)| b).collect();
         let inst = self.instance_def(template, &args);
         (inst != u32::MAX).then_some(inst)
+    }
+
+    /// The context a place declared `tp` gives a generic literal standing there — a struct
+    /// field's value, a vector element (loft#2731): the instance it builds when its field
+    /// values name no type variable, as a binding's annotation gives it (`literal_instance`
+    /// reads `expected`).  An instance of a generic struct or enum is its own context; a
+    /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
+    /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
+    /// `None` for a type no generic literal builds.
+    pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
+        let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
+        match tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ => self
+                .data
+                .nullable_struct_payload(tp)
+                .filter(|&d| generic(d))
+                .map(|d| Type::Optional(Box::new(Type::Reference(d, crate::data::Deps::none())))),
+        }
     }
 
     /// A literal of the OPEN instance `open` (@PLN165 D5): its field values, parsed each
