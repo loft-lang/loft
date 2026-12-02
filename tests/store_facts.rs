@@ -23,6 +23,9 @@
 //!   other-source-local test off), `n_walked` read `owners=e,ps`.  With `Function::is_walk_hold` answering
 //!   false, `n_walked` lost `walks=25` and `n_hashed` read `owners=h ends=6:end(h)`.
 
+// The image is read back with `ir_read::open_data`, which exists only with the `mmap` feature.
+#![cfg(feature = "mmap")]
+
 const PROG: &str = "struct In { v: vector<integer> }
 struct Box { inner: In }
 fn mk(n: integer) -> In { In { v: [1, 2, n] } }
