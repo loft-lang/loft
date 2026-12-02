@@ -490,9 +490,9 @@
 15_stdlib_keyed	-	c	R-DischargeInto	2
 15_stdlib_keyed	-	c	R-FieldAppend/bare	1
 15_stdlib_keyed	-	c	R-FormatAppend	2
-15_stdlib_keyed	-	c	R-Fuse	91
-15_stdlib_keyed	-	c	R-Fuse/jump	50
-15_stdlib_keyed	-	c	R-Fuse/text	37
+15_stdlib_keyed	-	c	R-Fuse	92
+15_stdlib_keyed	-	c	R-Fuse/jump	52
+15_stdlib_keyed	-	c	R-Fuse/text	38
 15_stdlib_keyed	-	c	R-GuardFree	22
 15_stdlib_keyed	-	c	R-GuardedChain	10
 15_stdlib_keyed	-	c	R-GuardedChain/operators	23
@@ -511,7 +511,7 @@
 15_stdlib_keyed	-	c	R-NonSentinelParam	23
 15_stdlib_keyed	-	c	R-Range	102
 15_stdlib_keyed	-	c	R-RangedCall	17
-15_stdlib_keyed	-	c	R-RecPtr	29
+15_stdlib_keyed	-	c	R-RecPtr	27
 15_stdlib_keyed	-	c	R-RefParam	18
 15_stdlib_keyed	-	c	R-RetAdopt	3
 15_stdlib_keyed	-	c	R-Rotate	31
@@ -3193,10 +3193,10 @@ time	6554fcd90	c	R-ExitVector	1
 time	6554fcd90	c	R-FieldAppend/bare	1
 time	6554fcd90	c	R-FormatAppend	2
 time	6554fcd90	c	R-ForwardWalk	1
-time	6554fcd90	c	R-Fuse	118
+time	6554fcd90	c	R-Fuse	120
 time	6554fcd90	c	R-Fuse/field	1
-time	6554fcd90	c	R-Fuse/jump	83
-time	6554fcd90	c	R-Fuse/text	37
+time	6554fcd90	c	R-Fuse/jump	86
+time	6554fcd90	c	R-Fuse/text	40
 time	6554fcd90	c	R-GuardFree	28
 time	6554fcd90	c	R-Header	9
 time	6554fcd90	c	R-Header/apart	9
@@ -3220,8 +3220,9 @@ time	6554fcd90	c	R-Rotate	24
 time	6554fcd90	c	R-SingleUse	5
 time	6554fcd90	c	R-SpecChain	4
 time	6554fcd90	c	R-StickySum	4
-time	6554fcd90	c	R-TextBorrow	23
+time	6554fcd90	c	R-TextBorrow	22
 time	6554fcd90	c	R-ValueRecord	34
+time	6554fcd90	c	R-WalkPlain	1
 time	6554fcd90	c	R-WorkPark	8
 time	6554fcd90	c	R-Wrapper	10
 time	6554fcd90	c	R-ZeroCount	8
