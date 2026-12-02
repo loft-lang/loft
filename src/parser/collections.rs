@@ -9995,20 +9995,34 @@ impl Parser {
     }
 
     /// `@FR-I-Item`, `@FR-B-View`, `@FR-H-Materialise` — may `body` disturb any collection or
-    /// container variable while a loop item view is open?
-    pub(crate) fn may_disturb_collection(&self, body: &Value) -> bool {
-        body.any_node(&mut |n| match n {
-            Value::Call(d, _) => {
-                !Self::reads_or_computes(self.data.def(*d).name())
-                    && Self::call_may_reach_a_collection(&self.data, *d)
-            }
-            Value::CallRef(..) | Value::Yield(_) => true,
-            Value::Set(v, _) => {
-                let tp = self.vars.tp(*v);
-                crate::data::holds_dbref(tp) || matches!(tp.base(), Type::RefVar(_))
-            }
-            _ => false,
-        })
+    /// container variable while a loop item view is open?  `Some` names the clause that
+    /// answered yes — the reason a loop item is split, which the decline census records
+    /// against the `R-RecPtr/held` it costs.
+    fn disturbance_in(&self, body: &Value) -> Option<&'static str> {
+        let mut why = None;
+        body.any_node(&mut |n| {
+            why = match n {
+                Value::Call(d, _)
+                    if !Self::reads_or_computes(self.data.def(*d).name())
+                        && Self::call_may_reach_a_collection(&self.data, *d) =>
+                {
+                    Some("the loop item is split: the body calls what may write a collection")
+                }
+                Value::CallRef(..) => {
+                    Some("the loop item is split: the body calls through a function value")
+                }
+                Value::Yield(_) => Some("the loop item is split: the body yields"),
+                Value::Set(v, _)
+                    if crate::data::holds_dbref(self.vars.tp(*v))
+                        || matches!(self.vars.tp(*v).base(), Type::RefVar(_)) =>
+                {
+                    Some("the loop item is split: the body rebinds a reference local")
+                }
+                _ => None,
+            };
+            why.is_some()
+        });
+        why
     }
 
     /// `@FR-I-Item` — can a call of `d` disturb a collection?  A disturbance (B-Disturb) is
@@ -10051,8 +10065,16 @@ impl Parser {
         {
             return for_var;
         }
-        if existing_step == u16::MAX && !parts.iter().any(|p| self.may_disturb_collection(p)) {
-            return for_var;
+        if existing_step == u16::MAX {
+            let Some(why) = parts.iter().find_map(|p| self.disturbance_in(p)) else {
+                return for_var;
+            };
+            crate::rewrite_census::declined_in(
+                "R-RecPtr/held",
+                self.data.def(self.context).name(),
+                self.vars.name(for_var),
+                why,
+            );
         }
         self.apply_loop_item_split(for_var, existing_step, src_exprs, for_next)
     }
