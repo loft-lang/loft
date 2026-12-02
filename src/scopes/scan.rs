@@ -365,7 +365,16 @@ impl Scopes<'_> {
                 // `LOFT_NO_DELIVERED_FIRST_ADOPT=1` hoists it again.
                 let delivered = crate::keys::delivered_first_adopt()
                     && super::backings::delivered_work_ref(value, function, data).is_some();
+                let mut bound = Vec::new();
+                Self::bound_ncc_temps(value, &mut bound);
+                let fresh: Vec<u16> = bound
+                    .into_iter()
+                    .filter(|t| self.ncc_bound.insert(*t))
+                    .collect();
                 let set = self.scan_set(*ov, value, function, data);
+                for t in fresh {
+                    self.ncc_bound.remove(&t);
+                }
                 // A FIRST bind of a call whose arguments were hoisted (`{ INSERT <literals>; f(…) }`, `scan_args`)
                 // is bound as the call itself, its preamble run first: the bind arm reads the
                 // call (`bind_lowering::first_arm` asks `callee_of`, which an `Insert` hides) and
@@ -622,6 +631,9 @@ impl Scopes<'_> {
                 let is_body_return = self.scope == 0
                     && bl.result != Type::Void
                     && data.def(self.d_nr).returned != Type::Void;
+                // Before the `??` registers its own subject: this block's hoist then moves it.
+                let ncc_watermark = self.ncc_lifts.len();
+                self.ncc_statement_scope(bl, function);
                 let outer_scope = self.scope;
                 let lift_watermark = self.lift_vars.len();
                 let scope = self.enter_scope();
@@ -666,10 +678,12 @@ impl Scopes<'_> {
                 // jump's own free of the temp is the one that is owed (loft#2382).
                 if !matches!(bl.result, Type::Void | Type::Never)
                     && !is_body_return
-                    && self.lift_vars.len() > lift_watermark
+                    && (self.lift_vars.len() > lift_watermark
+                        || self.ncc_lifts.len() > ncc_watermark)
                 {
                     let fresh: Vec<u16> = self.lift_vars[lift_watermark..]
                         .iter()
+                        .chain(&self.ncc_lifts[ncc_watermark..])
                         .copied()
                         .filter(|v| self.var_scope.get(v) == Some(&scope))
                         .collect();
@@ -1167,6 +1181,80 @@ impl Scopes<'_> {
     /// in reverse declaration order — not in the temps' creation order at the head of the
     /// function, which released `a`'s record before `b`'s.  A borrowed subject's temp
     /// (`skip_free`) owns nothing and stays.  `LOFT_NO_NCC_BINDING_TURN=1` leaves them.
+    /// `@FR-H-Drop`, `@FR-G-Own` — an owned `??` subject no other variable views (the value is
+    /// read inline: formatted, passed, a field read off it) is the STATEMENT's, as an inline
+    /// call's lift is: its record dies with the statement that read it.  Registered at the
+    /// function's head, the temp held it to the frame's end, after the hooks of every local
+    /// declared before it (loft#2741).  So the head registration is forgotten and the block's
+    /// own bind is the temp's first, in the `??` block's scope; the block's result borrows it,
+    /// so the value-block hoist hands it to the enclosing scope, exactly as it does a lift.
+    /// Each default's holder (`?? mk(5)`'s buffer) goes with it, so its first bind in the arm
+    /// takes a null-init there and a pass through a loop hands the callee no released store.
+    /// Only a record subject qualifies (a `?? 0.0` temp owns no store).  A `??` a
+    /// binding receives (`ncc_bound`: through `if` arms and a chain's inner `??`, which the
+    /// local's deps do not name) stays at the head with its holders, where the releases know
+    /// the local and `ncc_in_binding_turn` orders them.  `LOFT_NO_NCC_STATEMENT_SCOPE=1` keeps
+    /// the head's for every `??`.
+    fn ncc_statement_scope(&mut self, bl: &crate::data::Block, function: &Function) {
+        if bl.name != "ncc"
+            || self.scope < 1
+            || crate::env_once!(std::env::var_os("LOFT_NO_NCC_STATEMENT_SCOPE").is_some())
+        {
+            return;
+        }
+        let Some(Value::Set(t0, _)) = bl.operators.first().map(Value::unspan) else {
+            return;
+        };
+        let t = *self.var_mapping.get(t0).unwrap_or(t0);
+        if self.ncc_bound.contains(t0)
+            || !function.name(t).starts_with("__ncc_")
+            || !matches!(function.tp(t), Type::Reference(_, _))
+            || function.is_skip_free(t)
+            || (0..function.count()).any(|u| u != t && function.tp(u).depend().contains(&t))
+        {
+            return;
+        }
+        // A holder is a compiler temp the `??` minted for its default; a default that is a
+        // program local (`?? d`) is that local's, with its own scope.
+        let holders = Self::ncc_fallback_holders(bl)
+            .into_iter()
+            .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h));
+        for t in std::iter::once(t).chain(holders) {
+            self.var_scope.remove(&t);
+            self.var_order.retain(|x| *x != t);
+            self.ncc_lifts.push(t);
+            self.ncc_home.insert(t, self.scope);
+        }
+    }
+
+    /// The temps of the `??` blocks `val` answers with: through `if` arms, a block's tail, and
+    /// each `??`'s own arms (a chain's inner `??` is the outer's answer, even where the outer's
+    /// subject is a borrowed local with no temp of its own).
+    fn bound_ncc_temps(val: &Value, out: &mut Vec<u16>) {
+        match val.unspan() {
+            Value::If(_, t, f) => {
+                Self::bound_ncc_temps(t, out);
+                Self::bound_ncc_temps(f, out);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    Self::bound_ncc_temps(last, out);
+                }
+            }
+            Value::Block(b) => {
+                if b.name == "ncc"
+                    && let Some(Value::Set(t, _)) = b.operators.first().map(Value::unspan)
+                {
+                    out.push(*t);
+                }
+                if let Some(last) = b.operators.last() {
+                    Self::bound_ncc_temps(last, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn ncc_in_binding_turn(&mut self, v: u16, value: &Value, function: &Function) {
         fn turn(bl: &crate::data::Block, function: &Function, out: &mut Vec<u16>) {
             let Some(Value::Set(t, _)) = bl.operators.first().map(Value::unspan) else {
@@ -1333,7 +1421,14 @@ impl Scopes<'_> {
                         // an `if` reads as INNER-scoped and would route a
                         // valid witness into the inner-scoped-witness branch below.
                         let av_scope = self.var_scope.get(&av).copied().unwrap_or(u16::MAX);
-                        let v_scope = self.var_scope.get(&v).copied().unwrap_or(u16::MAX);
+                        // An inline `??` subject is bound inside its block but lives as the
+                        // statement's (`ncc_statement_scope`): paired as that statement's local.
+                        let v_scope = self
+                            .ncc_home
+                            .get(&v)
+                            .or_else(|| self.var_scope.get(&v))
+                            .copied()
+                            .unwrap_or(u16::MAX);
                         // A buffer is never its own witness.  The pairing exists to
                         // skip the buffer's free when ANOTHER variable adopted its
                         // store; `__ref_N = f(__ref_N)` has no other variable, and
@@ -1502,13 +1597,14 @@ impl Scopes<'_> {
                 from.insert(*v, root);
             }
         }
-        // The result is the last op that is not a scope-exit free; take every var
-        // it could evaluate to (both arms of an `if`, etc.).
-        let Some(result) = ops
-            .iter()
-            .rev()
-            .find(|o| scope_free_op_var(o, data).is_none())
-        else {
+        // The result is the last op that is not a scope-exit release — a free, or the guarded
+        // drop hook before it (`@FR-H-Drop`; read as the result, one hoisted temp's hook hid the
+        // result and the temps it borrows stayed behind, loft#2741); take every var it could
+        // evaluate to (both arms of an `if`, etc.).
+        let Some(result) = ops.iter().rev().find(|o| {
+            scope_free_op_var(o, data).is_none()
+                && super::owner_handover::released_record(o, data).is_none()
+        }) else {
             return HashSet::default();
         };
         // A FREE inside the result is no borrow of what it frees: an early `return`'s own
@@ -1589,11 +1685,21 @@ impl Scopes<'_> {
 /// `@FR-O-Detach`).  Only the tail chain: a block elsewhere in the list is a statement whose
 /// frees belong to its own scope.
 fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
-    ops.retain(|op| scope_free_op_var(op, data).is_none_or(|v| !hoisted.contains(&v)));
-    let tail = ops
-        .iter_mut()
-        .rev()
-        .find(|o| scope_free_op_var(o, data).is_none());
+    // The hoist hands the whole release to the outer scope: the free, and the drop hook's
+    // guarded call before it (`@FR-H-Drop`: once, at the structure's death).  Left behind, the
+    // hook ran at the block's exit and again at the outer scope's (loft#2741).
+    // `LOFT_NO_HOIST_DROP_HOOK=1` leaves the hook in the block.
+    let hooks = !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_DROP_HOOK").is_some());
+    ops.retain(|op| {
+        scope_free_op_var(op, data).is_none_or(|v| !hoisted.contains(&v))
+            && !(hooks
+                && super::owner_handover::released_record(op, data)
+                    .is_some_and(|v| hoisted.contains(&v)))
+    });
+    let tail = ops.iter_mut().rev().find(|o| {
+        scope_free_op_var(o, data).is_none()
+            && super::owner_handover::released_record(o, data).is_none()
+    });
     if let Some(Value::Block(bl)) = tail {
         drop_tail_frees(&mut bl.operators, hoisted, data);
     }

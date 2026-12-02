@@ -241,6 +241,16 @@ struct Scopes<'s> {
     /// `OpFreeRef(__lift_N)` at function exit reads a slot that was never
     /// allocated along every execution path.
     lift_vars: Vec<u16>,
+    /// The subject temps of inline owned `??` values (`Scopes::ncc_statement_scope`): the
+    /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
+    ncc_lifts: Vec<u16>,
+    /// The scope each of `ncc_lifts` belongs to: the statement's, which its bind inside the
+    /// `??` block is one deeper than.  The buffer pairing reads it (`pair_call_buffers`).
+    ncc_home: HashMap<u16, u16>,
+    /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
+    /// arms, block tails and a chain's fallback arms): those stay the binding's
+    /// (`ncc_statement_scope`).
+    ncc_bound: HashSet<u16>,
     /// Text temps minted mid-scan (the block-VALUE `__blk_N` hoists) whose
     /// `String` must be DECLARED at function scope on native — a block-local
     /// `String` behind the block's `Str` value is E0597 ("dropped while

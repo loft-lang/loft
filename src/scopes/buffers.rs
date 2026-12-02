@@ -216,6 +216,19 @@ pub(super) fn reuse_record_buffers(
             continue;
         }
         if !ungated
+            && buffer_feeds_optional_answer(&bl.operators, av, data)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED").is_some())
+        {
+            // `@FR-H-Drop` — a hook runs at a structure's death, and a placeholder never was
+            // one.  A call answering an optional record may answer null and leave the buffer
+            // untouched; its exit releases what the buffer holds wherever it answers something
+            // else, which on that path is the pool's placeholder, so `OpDrop` ran on a record
+            // nobody built (loft#2742).  Unpooled, the buffer stays null and the callee mints.
+            // `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it anyway.
+            decline(av, "its call answers an optional record");
+            continue;
+        }
+        if !ungated
             && fed_locals.get(&av).is_some_and(|vs| {
                 vs.iter()
                     .any(|&v| reassigned.contains(&v) && !function.rebind_keeps_displaced(v))
@@ -642,6 +655,26 @@ fn call_result_locals(ops: &[Value], av: u16, data: &Data) -> Vec<u16> {
         });
     }
     out
+}
+
+/// Is buffer `av` handed to a call that answers an OPTIONAL record (`-> R?`), which may answer
+/// null without writing it?
+fn buffer_feeds_optional_answer(ops: &[Value], av: u16, data: &Data) -> bool {
+    let mut found = false;
+    for op in ops {
+        op.walk(&mut |v| {
+            if let Value::Call(d_nr, args) = v
+                && data.def(*d_nr).is_loft_defined()
+                && data.def(*d_nr).returned().peel_optional().1
+                && args
+                    .iter()
+                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == av))
+            {
+                found = true;
+            }
+        });
+    }
+    found
 }
 
 fn buffer_call_uses(ops: &[Value], av: u16, data: &Data) -> usize {

@@ -72,7 +72,7 @@ fn owner_holds(code: &Value, vars: &Function, data: &Data) -> HashMap<u16, Vec<H
 }
 
 /// The record a release statement cascades: `if OpStoreLive(W) <record>_OpDropAll(W) else …`.
-fn released_record(op: &Value, data: &Data) -> Option<u16> {
+pub(super) fn released_record(op: &Value, data: &Data) -> Option<u16> {
     let Value::If(cond, then, _) = op.unspan() else {
         return None;
     };

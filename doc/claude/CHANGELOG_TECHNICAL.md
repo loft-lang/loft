@@ -10,6 +10,27 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A `??` read inline is the statement's; a null answer is handed no placeholder
+
+- An owned record `??` subject that no binding receives (the value is formatted, passed, or
+  has a field read off it) is the statement's, as an inline call's lift is
+  (`Scopes::ncc_statement_scope`, `@FR-H-Drop`, `@FR-G-Own`, loft#2741): the head registration
+  of its `__ncc_N` temp is forgotten, the `??` block's bind becomes its first, and the value-block
+  hoist hands it — and each default's holder — to the enclosing block, which releases it at the
+  statement's end.  The temp's scope is kept in `Scopes::ncc_home` for the buffer pairing.  A
+  `??` a binding receives (`Scopes::ncc_bound`: through `if` arms, block tails and a chain's
+  inner `??`, which the local's deps do not name) keeps the head's temp and the binding turn,
+  which now also orders a rebind.  `LOFT_NO_NCC_STATEMENT_SCOPE=1` keeps every head temp.
+- A value block's result is found past the guarded drop hooks at its tail as well as the frees
+  (`result_borrow_roots`, `drop_tail_frees`), and a hoisted temp's hook moves out with its
+  free.  `LOFT_NO_HOIST_DROP_HOOK=1` leaves the hook in the block.
+- The record-buffer pool declines a buffer handed to a call answering an optional record
+  (`buffer_feeds_optional_answer`, `@FR-H-Drop`, loft#2742): on its null path the callee
+  released the pool's placeholder and ran the hook on a record nobody built.
+  `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it again.
+- Open (loft#2743): a `??` bound inside an `if` arm or a loop body, or at a rebind, still
+  keeps its records to the function's end, as on main.
+
 ### An advance is an owned answer: `??` subject, inline lift, binding turn, and the store records
 
 - `next(g)` under `??` takes the view model (`every_tail_is_an_owned_call`, `@FR-G-Own`): the
