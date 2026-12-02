@@ -292,6 +292,9 @@ pub(crate) struct FnWriter<'a> {
     /// A loop window opened as a local copy of the caller's window, with the window it gives
     /// itself back to at the loop's exit.
     window_parents: std::collections::HashMap<String, String>,
+    /// The loop windows whose prelude decided `pr_<window>`: did the vector have NO record
+    /// when the loop began?  (`Self::window_record_flag`.)
+    window_flags: std::collections::HashSet<String>,
     ap_site: Option<(u32, usize)>,
     ap_memo: std::collections::HashMap<u32, bool>,
     /// `@FR-R-AppendTwin`'s loop clause: the buffers a loop around their append sites holds
@@ -1003,6 +1006,7 @@ impl<'a> FnWriter<'a> {
             ap_views: std::collections::HashSet::new(),
             apw: None,
             window_parents: std::collections::HashMap::new(),
+            window_flags: std::collections::HashSet::new(),
             ap_site: None,
             ap_memo: std::collections::HashMap::new(),
             ap_loop_windows: Vec::new(),
@@ -2589,6 +2593,7 @@ impl FnWriter<'_> {
                 .push(format!("loft_win {w} = {{ 0, 0, 0, 0, 0xFFFF }};"));
             self.line(ind, &format!("{w} = {parent};"));
             self.window_parents.insert(w.clone(), parent);
+            self.window_record_flag(&w, ind);
             self.windows.push((p.path, w, pv, p.size));
             return Ok(true);
         }
@@ -2619,6 +2624,7 @@ impl FnWriter<'_> {
             ),
         );
         self.line(ind, &format!("{w} = loft_win_of(cx, {pv}, {});", p.size));
+        self.window_record_flag(&w, ind);
         self.windows.push((p.path, w, pv, p.size));
         Ok(true)
     }
@@ -2669,6 +2675,19 @@ impl FnWriter<'_> {
     /// `hoist::deep_window_ok` admits it — the root exclusive, nothing else in the body naming
     /// it or writing a store, no exit but the loop's own end — pushes through a window opened
     /// with no reservation: a push that does not fit takes the window's growth arm.
+    /// `@FR-Col-Capacity` through a loop window: a pre-allocation acts only while the vector
+    /// has no record, and a loop window admits pushes alone, so a vector with a record when
+    /// the loop begins keeps one through it (growth moves the record, never drops it).  The
+    /// prelude asks once, `pr_<window>`, and each pre-allocation in the body runs only under
+    /// it: invariant, so the compiler takes the test out of the loop and the window stays in
+    /// registers (bench 14 `push` +62 % with the call in every pass, the address of the window
+    /// taken).  A flag set runs every pre-allocation as before, which itself tests the record.
+    fn window_record_flag(&mut self, w: &str, ind: usize) {
+        self.decls.push(format!("int pr_{w} = 0;"));
+        self.line(ind, &format!("pr_{w} = {w}.rec == 0;"));
+        self.window_flags.insert(w.to_string());
+    }
+
     fn deep_window(&mut self, lp: &Block, ind: usize) -> Result<bool, String> {
         let env_on = |k: &str| std::env::var(k).is_ok_and(|v| v != "0");
         if env_on("LOFT_NO_DEEP_WINDOW") || self.lean() {
@@ -2722,6 +2741,7 @@ impl FnWriter<'_> {
         self.line(ind, &format!("{pv} = {};", as_ref(v)?));
         self.flush(ind);
         self.line(ind, &format!("{w} = loft_win_of(cx, {pv}, {size});"));
+        self.window_record_flag(&w, ind);
         crate::rewrite_census::fired("R-PushFill", 1);
         self.windows.push((path, w, pv, size));
         Ok(true)
@@ -2858,10 +2878,13 @@ impl FnWriter<'_> {
             };
             let count = Self::literal(count, "count")?;
             let size = Self::literal(size, "element size")?;
-            return Ok(Some(E::new(
-                format!("loft_win_prealloc(cx, &{w}, {pv}, {count}, {size})"),
-                K::Void,
-            )));
+            let call = format!("loft_win_prealloc(cx, &{w}, {pv}, {count}, {size})");
+            let call = if self.window_flags.contains(&w) {
+                format!("(LOFT_UNLIKELY(pr_{w}) ? {call} : (void) 0)")
+            } else {
+                call
+            };
+            return Ok(Some(E::new(call, K::Void)));
         }
         if matches!(name, "OpNewRecord" | "OpNewRecordNP" | "OpFinishRecord")
             && let Some(t) =

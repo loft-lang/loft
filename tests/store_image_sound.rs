@@ -539,6 +539,77 @@ fn a_hoisted_loop_reads_no_further_than_the_record_holds() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+// `@FR-R-Header`, THE ROOM, on the PROVEN routes: a counter over `len(v)` reads through the
+// proven-index accessor, and an element walk over a vector of records through the held
+// element and its address.  Their index is inside the length word, so a changed word is all
+// that can take them past the record; the room is asked once per header and the short header's
+// integer read runs out of line (`LOFT_VH_SHORT`).  With the room test gone the counter below reads outside
+// the store's memory (a segfault, measured).
+const PROVEN_WRITER: &str = r#"struct R { v: integer, k: integer }
+struct W { name: text, v: vector<integer>, rs: vector<R> }
+fn main() {
+  w = W { name: "n63", v: [10, 20, 30], rs: [R { v: 1, k: 2 }, R { v: 3, k: 4 }, R { v: 5, k: 6 }] };
+  println("wrote {store_persist_copy(w, "img.store")}");
+}
+"#;
+
+const PROVEN_READER: &str = r#"struct R { v: integer, k: integer }
+struct W { name: text, v: vector<integer>, rs: vector<R> }
+fn main() {
+  l = W { name: "", v: [], rs: [] };
+  ok = store_load(l, env_variable("IMG") ?? "");
+  n = 0;
+  s = 0;
+  for i in 0..len(l.v) { x = l.v[i] ?? -1; if x >= 0 { n += 1; s += x; } }
+  m = 0;
+  t = 0;
+  for r in l.rs { if r.v != null { m += 1; t += r.v + r.k; } }
+  println("loaded {ok} len {len(l.v)} {len(l.rs)} counter {n} {s} walk {m} {t}");
+}
+"#;
+
+#[test]
+fn a_proven_index_and_an_element_walk_read_no_further_than_the_record_holds() {
+    let dir = std::env::temp_dir().join(format!("loft_image_proven_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), PROVEN_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), PROVEN_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true", "{err}");
+    let image = fa::read(dir.join("img.store")).expect("the image");
+    let sidecar = fa::read(dir.join("img.store.dschema")).expect("its sidecar");
+    // The root's payload at word 1 byte 8 (`W`: name at 0, v at 4, rs at 8); a vector record
+    // holds its claim in words at byte 0 and its length at byte 4; an `R` is 16 bytes.
+    let v = u32_at(&image, 20) as usize;
+    let rs = u32_at(&image, 24) as usize;
+    assert_eq!(u32_at(&image, v * 8 + 4), 3, "the integers' length");
+    assert_eq!(u32_at(&image, rs * 8 + 4), 3, "the records' length");
+    let held_v = (u32_at(&image, v * 8) as usize * 8 - 8) / 8;
+    let held_r = (u32_at(&image, rs * 8) as usize * 8 - 8) / 16;
+    assert!((3..1000).contains(&held_v) && (3..1000).contains(&held_r), "{held_v} {held_r}");
+    let mut changed = image.clone();
+    changed[v * 8 + 4..v * 8 + 8].copy_from_slice(&1_000_000u32.to_le_bytes());
+    changed[rs * 8 + 4..rs * 8 + 8].copy_from_slice(&1_000_000u32.to_le_bytes());
+    fa::write(dir.join("bad.store"), &changed).expect("an image");
+    fa::write(dir.join("bad.store.dschema"), &sidecar).expect("a sidecar");
+    for backend in ["--native", "--ship"] {
+        let (out, err) = loft(&dir, backend, "read.loft", "img.store", "");
+        assert_eq!(
+            out, "loaded true len 3 3 counter 3 60 walk 3 21",
+            "{backend}: a sound image\n{err}"
+        );
+        // The record's own slack past element 3 is zero-filled: present zeros and records.
+        let (out, err) = loft(&dir, backend, "read.loft", "bad.store", "");
+        assert_eq!(
+            out,
+            format!("loaded true len 1000000 1000000 counter {held_v} 60 walk {held_r} 21"),
+            "{backend}: the proven reads stop where the record does\n{err}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 const HASH_WRITER: &str = r#"struct E { k: integer, label: text }
 struct W { name: text, h: hash<E[k]> }
 
