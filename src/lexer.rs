@@ -2930,8 +2930,8 @@ impl Lexer {
     }
 
     /// The text of the source line `pos` stands on, as this parse read it — the line the scan
-    /// cursor is in, or that line of a source this parse kept — or `None` when the lexer can
-    /// no longer name it.  For a reader whose grammar is the source's own CHARACTERS rather
+    /// cursor is in, or that line of a source this parse kept — or `None` when the lexer
+    /// cannot name it.  For a reader whose grammar is the source's own CHARACTERS rather
     /// than loft's tokens: a type's own format spec (`{dt:%Y-%m}`, `{m:0.00}`), which the
     /// tokens would respell (`0.00` is the number `0`).  A replayed token's cursor is not the
     /// scan cursor, so there the kept source answers.
