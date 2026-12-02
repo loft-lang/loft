@@ -156,3 +156,4 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C170](DESIGN_DECISIONS_PLATFORM.md#c170--a-backend-stays-only-while-it-is-semantically-equal-to-the-others) — A backend stays only while it is semantically equal to the others
 - [C172](DESIGN_DECISIONS_PLATFORM.md#c172--a-debug-session-answers-only-whoever-holds-its-runs-token) — A debug session answers only whoever holds its run's token
 - [C173](DESIGN_DECISIONS_PLATFORM.md#c173--a-library-loads-from-what-the-run-says-then-what-the-project-declares-then-what-lies-in-a-directory) — A library loads from what the run says, then what the project declares, then what lies in a directory
+- [C178](DESIGN_DECISIONS_PLATFORM.md#c178--a-units-held-header-checks-are-decided-when-the-program-is-built-never-by-a-runtime-test) — A unit's held-header checks are decided when the program is built, never by a runtime test

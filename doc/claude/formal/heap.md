@@ -189,6 +189,22 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    store, which stays locked, the program's record unchanged.  So a walk whose
                    `#remove` was discarded goes on past the element still there (Col-Remove).
                    The log names the first discard and then every doubling of the count.
+  (H-WriteLocked-Unit)  @C178 — a unit that reaches no SOURCE OF A LOCKED STORE writes
+                   through its held headers without the lock test: every store it can write
+                   stays unlocked for the whole run.  The sources: the store-lock setter
+                   (`d#lock = true`), `file_map`'s mapped bytes and a native library's bytes
+                   (both locked as foreign), and a constant of a collection or struct type
+                   whose store a write can reach (constants are locked).  A unit that reaches
+                   a source keeps the test on every such write.  A function that a separately
+                   built unit exports is written twice, the unlocked instance and the checked
+                   one; a call site takes the unlocked instance only where its arguments'
+                   stores are proven to come from no source, and the checked one everywhere
+                   else — chosen when the program is built, never by a test at run time.
+                   THE RISK: the list of sources is the whole argument.  A lock source missing
+                   from it turns a refused write into a silent successful one — the one
+                   outcome (H-WriteLocked) rules out.  Every operation that can lock a store
+                   is classified here when it lands, before it ships.  Not built yet: every
+                   unit keeps the test.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)

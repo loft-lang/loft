@@ -618,3 +618,37 @@ Decided 2026-11-25 (owner).
 `src/test_runner.rs` and `src/repl.rs`, and `src/develop.rs`; [PACKAGES.md § Resolution
 order](PACKAGES.md#resolution-order) and § Developing a library you use; guards
 `tests/lib_flag_override.rs` and `tests/loft_develop.rs`.
+
+## C178 — A unit's held-header checks are decided when the program is built, never by a runtime test
+
+**Decision.** A unit (a program built whole) that reaches no source of an unwalked store writes
+its accesses through held headers without the room (`@FR-R-Header`, THE SOUND UNIT); one that
+reaches no source of a locked store writes through them without the lock test
+(`@FR-H-WriteLocked-Unit`); an element write at a counter proven in `[0, len)` is the proven
+write (`@FR-R-Base`'s counter clause).  A unit that reaches a source keeps the checks.  Code
+built apart from its callers (a hosted or precompiled library) is written twice, like a generic
+instantiated per kind of store, and each call site takes the instance its arguments' stores are
+proven to allow when the program is built; a call site that proves nothing takes the checked
+instance.  No version is ever picked by a test at run time.
+**Why.** The checks guard only stores loaded without the walk (`@FR-S-Sound`) or locked, which
+most programs never have, yet every access paid for them, through register pressure more than through their own instructions.  Decided when the
+program is built, they are exact where they can fire and absent where they cannot; a version
+picked at run time would put a test back.
+**Risk.** The two source lists in the rules are the whole safety argument.  A loader, mapped
+file or foreign byte source that can produce an unwalked store and is missing from its list lets
+a header that claims more than its record holds reach code written without the room: reads and
+writes outside the store's memory, a crash or a silent overwrite rather than a wrong value.  A
+lock source missing from its list turns a refused write into a silent successful one.  So every
+operation that can produce an unwalked or a locked store is classified in the rules when it
+lands, before it ships, and a guard compares the lists with the operations the standard library
+defines.
+**Revisit when.** A source cannot be classified when the program is built, or the two instances
+of a library function cost more code than their speed is worth.
+Decided 2026-12-02 (owner) — [record](DESIGN_DECISIONS-history.md#c178--a-units-held-header-checks-are-decided-when-the-program-is-built-never-by-a-runtime-test).
+**Holds at:** `@C178` — [rewrites.md](formal/rewrites.md) `(R-Header)` THE SOUND UNIT and
+`(R-Base)`'s counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Unit)`; guard
+`tests/store_image_sound.rs` (a unit that reaches `store_load` keeps the room on every route,
+the proven ones included).  Not built yet: the C writer keeps every check.  Owed with the build:
+the reachability predicate in the C writer, the two instances for separately built units, cells
+for `#lock`, `file_map`, a written constant and a library function called with a loaded store,
+and the guard that compares the source lists with the standard library.
