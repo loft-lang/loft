@@ -5514,7 +5514,7 @@ use a separate collection or add after the loop"
         // A target of type `null` is no place: the literal `null`, or a type name read as a
         // value (`Row = …`).  Saying so here keeps the generic refusals below from naming a
         // "field of type null" the program does not have.
-        if matches!(f_type, Type::Null) {
+        if matches!(f_type.base(), Type::Null) {
             if !self.first_pass {
                 diagnostic!(
                     self.lexer,
