@@ -29,10 +29,9 @@
 //! helper function survives the helper's return while an unexhausted dropped cursor leaves no
 //! dangling entry.
 
+use crate::database::Allocations;
 use crate::keys::DbRef;
 use crate::store::Store;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Exhaustion sentinel returned by [`step`] when no element remains: strictly greater than
 /// `i32::MIN` (so it is never the 32-bit `null` sentinel under `#width 32`) while negative enough
@@ -73,53 +72,34 @@ struct Table {
     free: Vec<u32>,
 }
 
-/// Active-walk registry held on `stores[0].walks` (`@FR-C-Own`).
+/// The active walks of ONE context ([`Allocations`], `@FR-C-Own`): changed through `&mut`, so
+/// no lock and no atomic — a worker's context has its own, and nothing else reaches it.
+#[derive(Default)]
 pub struct WalkTable {
-    live: AtomicU32,
-    inner: Mutex<Table>,
-}
-
-impl Default for WalkTable {
-    fn default() -> Self {
-        Self::new()
-    }
+    live: u32,
+    inner: Table,
 }
 
 impl WalkTable {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            live: AtomicU32::new(0),
-            inner: Mutex::new(Table {
+            live: 0,
+            inner: Table {
                 slots: Vec::new(),
                 free: Vec::new(),
-            }),
+            },
         }
     }
 
-    pub fn clear(&self) {
-        if self.live.load(Ordering::Relaxed) == 0 {
+    pub fn clear(&mut self) {
+        if self.live == 0 {
             return;
         }
-        let mut t = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        t.slots.clear();
-        t.free.clear();
-        self.live.store(0, Ordering::Relaxed);
+        self.inner.slots.clear();
+        self.inner.free.clear();
+        self.live = 0;
     }
-}
-
-#[inline]
-fn table_of(stores: &[Store]) -> Option<&WalkTable> {
-    stores.first().map(|s| &s.walks)
-}
-
-#[inline]
-fn live_table_of(stores: &[Store]) -> Option<&WalkTable> {
-    let wt = stores.first().map(|s| &s.walks)?;
-    (wt.live.load(Ordering::Relaxed) != 0).then_some(wt)
 }
 
 #[inline]
@@ -135,11 +115,11 @@ fn split(h: i64) -> (usize, u32) {
     ((h & 0xFFFF) as usize, ((h >> 16) as u32) & 0x3FFF)
 }
 
-fn free_slot(t: &mut Table, live: &AtomicU32, i: usize) {
+fn free_slot(t: &mut Table, live: &mut u32, i: usize) {
     if t.slots[i].live {
         t.slots[i].live = false;
         t.free.push(i as u32);
-        live.fetch_sub(1, Ordering::Relaxed);
+        *live -= 1;
     }
 }
 
@@ -161,10 +141,8 @@ fn vec_rec_and_len(db: &DbRef, stores: &[Store]) -> (u32, i64) {
 
 /// Clear all active walks in `stores` (called on fresh interpreter startup and panic unwind so an
 /// `@EXPECT_FAIL` test halting mid-walk leaves nothing behind).
-pub fn reset(stores: &[Store]) {
-    if let Some(wt) = table_of(stores) {
-        wt.clear();
-    }
+pub fn reset(alloc: &mut Allocations) {
+    alloc.parts().0.clear();
 }
 
 /// Register a vector or slice walk (`OpWalkBegin`).
@@ -177,11 +155,9 @@ pub fn begin(
     rev: bool,
     owner: Owner,
     site: u16,
-    stores: &[Store],
+    alloc: &mut Allocations,
 ) -> i64 {
-    let Some(wt) = table_of(stores) else {
-        return EXHAUSTED;
-    };
+    let (wt, stores) = alloc.parts();
     let (vec_rec, len) = vec_rec_and_len(db, stores);
     let place = if hi == OPEN_HI {
         if rev { len } else { -1 }
@@ -190,14 +166,11 @@ pub fn begin(
     } else {
         lo - 1
     };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     if site != 0 {
         for i in 0..t.slots.len() {
             if t.slots[i].live && t.slots[i].owner == owner && t.slots[i].site == site {
-                free_slot(&mut t, &wt.live, i);
+                free_slot(t, &mut wt.live, i);
             }
         }
     }
@@ -236,22 +209,20 @@ pub fn begin(
         generation,
         live: true,
     };
-    wt.live.fetch_add(1, Ordering::Relaxed);
+    wt.live += 1;
     handle(idx as u32, generation)
 }
 
 /// Return the walk's tracked holder `DbRef` (`OpWalkVec`), which follows outer-vector
 /// reallocations and shifts (`holders[0].items` when `holders` grows).
 #[must_use]
-pub fn holder_of(h: i64, fallback: DbRef, stores: &[Store]) -> DbRef {
-    let Some(wt) = live_table_of(stores) else {
+pub fn holder_of(h: i64, fallback: DbRef, alloc: &Allocations) -> DbRef {
+    let wt = alloc.view().0;
+    if wt.live == 0 {
         return fallback;
-    };
+    }
     let (idx, generation) = split(h);
-    let t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &wt.inner;
     t.slots
         .get(idx)
         .filter(|s| s.live && s.generation == generation)
@@ -261,15 +232,13 @@ pub fn holder_of(h: i64, fallback: DbRef, stores: &[Store]) -> DbRef {
 /// Advance the walk by one step (`OpWalkStep`), returning the next element index or [`EXHAUSTED`]
 /// (freeing the slot on exhaustion).
 #[must_use]
-pub fn step(h: i64, db: &DbRef, stores: &[Store]) -> i64 {
-    let Some(wt) = live_table_of(stores) else {
+pub fn step(h: i64, db: &DbRef, alloc: &mut Allocations) -> i64 {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return EXHAUSTED;
-    };
+    }
     let (idx, generation) = split(h);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     let Some(s) = t
         .slots
         .get_mut(idx)
@@ -288,7 +257,7 @@ pub fn step(h: i64, db: &DbRef, stores: &[Store]) -> i64 {
         let capped = s.place.min(end);
         let cand = capped - 1;
         if cand < start {
-            free_slot(&mut t, &wt.live, idx);
+            free_slot(t, &mut wt.live, idx);
             return EXHAUSTED;
         }
         cand
@@ -297,14 +266,14 @@ pub fn step(h: i64, db: &DbRef, stores: &[Store]) -> i64 {
         if cand < start {
             start
         } else if cand >= end {
-            free_slot(&mut t, &wt.live, idx);
+            free_slot(t, &mut wt.live, idx);
             return EXHAUSTED;
         } else {
             cand
         }
     };
     if next >= end {
-        free_slot(&mut t, &wt.live, idx);
+        free_slot(t, &mut wt.live, idx);
         return EXHAUSTED;
     }
     t.slots[idx].place = next;
@@ -315,15 +284,13 @@ pub fn step(h: i64, db: &DbRef, stores: &[Store]) -> i64 {
 /// Answer whether the element just yielded is the walk's last (`OpWalkIsLast`), without moving
 /// the walk.
 #[must_use]
-pub fn is_last(h: i64, db: &DbRef, stores: &[Store]) -> bool {
-    let Some(wt) = live_table_of(stores) else {
+pub fn is_last(h: i64, db: &DbRef, alloc: &Allocations) -> bool {
+    let (wt, stores) = alloc.view();
+    if wt.live == 0 {
         return true;
-    };
+    }
     let (idx, generation) = split(h);
-    let t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &wt.inner;
     let Some(s) = t
         .slots
         .get(idx)
@@ -346,15 +313,13 @@ pub fn is_last(h: i64, db: &DbRef, stores: &[Store]) -> bool {
 
 /// Current index of the latest yielded item (`OpWalkItemAt`), or `-1` if none or already removed.
 #[must_use]
-pub fn item_at(h: i64, stores: &[Store]) -> i64 {
-    let Some(wt) = live_table_of(stores) else {
+pub fn item_at(h: i64, alloc: &Allocations) -> i64 {
+    let wt = alloc.view().0;
+    if wt.live == 0 {
         return -1;
-    };
+    }
     let (idx, generation) = split(h);
-    let t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &wt.inner;
     t.slots
         .get(idx)
         .filter(|s| s.live && s.generation == generation)
@@ -362,73 +327,62 @@ pub fn item_at(h: i64, stores: &[Store]) -> i64 {
 }
 
 /// End a single walk (`OpWalkEnd`).
-pub fn end(h: i64, stores: &[Store]) {
-    let Some(wt) = live_table_of(stores) else {
+pub fn end(h: i64, alloc: &mut Allocations) {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
+    }
     let (idx, generation) = split(h);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     if t.slots
         .get(idx)
         .is_some_and(|s| s.live && s.generation == generation)
     {
-        free_slot(&mut t, &wt.live, idx);
+        free_slot(t, &mut wt.live, idx);
     }
 }
 
 /// End all frame-owned walks at or above `frame` (`State::fn_return` and self-tail jumps),
 /// leaving coroutine-owned walks untouched.
-pub fn end_frame(frame: u32, stores: &[Store]) {
-    let Some(wt) = live_table_of(stores) else {
+pub fn end_frame(frame: u32, alloc: &mut Allocations) {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let t = &mut wt.inner;
     for i in 0..t.slots.len() {
         if t.slots[i].live
             && let Owner::Frame(f) = t.slots[i].owner
             && f >= frame
         {
-            free_slot(&mut t, &wt.live, i);
+            free_slot(t, &mut wt.live, i);
         }
     }
 }
 
 /// End all walks owned by coroutine `coro_uid` (`State::coroutine_return` / `free_coroutine`).
-pub fn end_coroutine(coro_uid: u64, stores: &[Store]) {
-    let Some(wt) = live_table_of(stores) else {
+pub fn end_coroutine(coro_uid: u64, alloc: &mut Allocations) {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let t = &mut wt.inner;
     for i in 0..t.slots.len() {
         if t.slots[i].live && t.slots[i].owner == Owner::Coroutine(coro_uid) {
-            free_slot(&mut t, &wt.live, i);
+            free_slot(t, &mut wt.live, i);
         }
     }
 }
 
 /// Register a single-item tracking slot at index `at` in `db` for `OpCursorStageVecRemove`
 /// (`@FR-I-Remove`), so intermediate shifts before `it#remove` keep `item_at` and `holder` exact.
-pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, stores: &[Store]) -> i64 {
+pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, alloc: &mut Allocations) -> i64 {
     if at < 0 {
         return EXHAUSTED;
     }
-    let Some(wt) = table_of(stores) else {
-        return EXHAUSTED;
-    };
+    let (wt, stores) = alloc.parts();
     let (vec_rec, _) = vec_rec_and_len(db, stores);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     let idx = if let Some(i) = t.free.pop() {
         i as usize
     } else {
@@ -464,22 +418,20 @@ pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, stores: &[Store]) -> i64 {
         generation,
         live: true,
     };
-    wt.live.fetch_add(1, Ordering::Relaxed);
+    wt.live += 1;
     handle(idx as u32, generation)
 }
 
 /// End all `CursorItem` tracking slots for `coro_uid` when its last cursor holder is freed.
-pub fn end_cursor_items(coro_uid: u64, stores: &[Store]) {
-    let Some(wt) = live_table_of(stores) else {
+pub fn end_cursor_items(coro_uid: u64, alloc: &mut Allocations) {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let t = &mut wt.inner;
     for i in 0..t.slots.len() {
         if t.slots[i].live && t.slots[i].owner == Owner::CursorItem(coro_uid) {
-            free_slot(&mut t, &wt.live, i);
+            free_slot(t, &mut wt.live, i);
         }
     }
 }
@@ -487,17 +439,15 @@ pub fn end_cursor_items(coro_uid: u64, stores: &[Store]) {
 /// Record that an initially empty vector slot `db` (`vec_rec == 0`) claimed its backing record
 /// `new_rec`.
 #[inline]
-pub fn allocated(db: &DbRef, new_rec: u32, stores: &[Store]) {
+pub fn allocated(db: &DbRef, new_rec: u32, alloc: &mut Allocations) {
     if new_rec == 0 || db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if s.live
             && s.vec_rec == 0
@@ -514,17 +464,15 @@ pub fn allocated(db: &DbRef, new_rec: u32, stores: &[Store]) {
 /// updating both direct walks on `old_rec` and inner walks whose holder element lived inside
 /// `old_rec`.
 #[inline]
-pub fn rekey(store_nr: u16, old_rec: u32, new_rec: u32, stores: &[Store]) {
+pub fn rekey(store_nr: u16, old_rec: u32, new_rec: u32, alloc: &mut Allocations) {
     if old_rec == 0 || new_rec == 0 || old_rec == new_rec {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let wt = alloc.parts().0;
+    if wt.live == 0 {
         return;
-    };
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if !s.live || s.store_nr != store_nr {
             continue;
@@ -583,18 +531,16 @@ fn apply_removed_slot(s: &mut Slot, at: i64) {
 }
 
 /// `count` elements were inserted before index `at` in `db`.
-pub fn inserted(db: &DbRef, at: i64, count: i64, elem_size: u32, stores: &[Store]) {
+pub fn inserted(db: &DbRef, at: i64, count: i64, elem_size: u32, alloc: &mut Allocations) {
     if count <= 0 || db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if !s.live || s.store_nr != db.store_nr {
             continue;
@@ -615,21 +561,19 @@ pub fn inserted(db: &DbRef, at: i64, count: i64, elem_size: u32, stores: &[Store
 }
 
 /// The element at index `at` in `db` was removed.
-pub fn removed(db: &DbRef, at: i64, elem_size: u32, stores: &[Store]) {
+pub fn removed(db: &DbRef, at: i64, elem_size: u32, alloc: &mut Allocations) {
     if at < 0 || db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
     if target == 0 {
         return;
     }
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if !s.live || s.store_nr != db.store_nr {
             continue;
@@ -648,18 +592,16 @@ pub fn removed(db: &DbRef, at: i64, elem_size: u32, stores: &[Store]) {
 /// Every element of `db` was removed (`clear`).  When `reset_rec` is true (`clear_vector_release`'s
 /// 1-field root store reset), `vec_rec` is also zeroed so the subsequent `pre_alloc_vector` or
 /// first push re-binds it via [`allocated`].
-pub fn cleared_mode(db: &DbRef, stores: &[Store], reset_rec: bool) {
+pub fn cleared_mode(db: &DbRef, alloc: &mut Allocations, reset_rec: bool) {
     if db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if !s.live || s.store_nr != db.store_nr {
             continue;
@@ -681,29 +623,27 @@ pub fn cleared_mode(db: &DbRef, stores: &[Store], reset_rec: bool) {
 }
 
 #[inline]
-pub fn cleared(db: &DbRef, stores: &[Store]) {
-    cleared_mode(db, stores, false);
+pub fn cleared(db: &DbRef, alloc: &mut Allocations) {
+    cleared_mode(db, alloc, false);
 }
 
 /// Only elements `[lo, lo + kept)` of `db` were kept in place (`keep_vector_range` /
 /// `vector_keep_range`).
-pub fn keep_range(db: &DbRef, lo: i64, kept: i64, stores: &[Store]) {
+pub fn keep_range(db: &DbRef, lo: i64, kept: i64, alloc: &mut Allocations) {
     if db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
     if target == 0 {
         return;
     }
     let lo = lo.max(0);
     let kept = kept.max(0);
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if !s.live || s.store_nr != db.store_nr || s.vec_rec != target || s.place == EXHAUSTED {
             continue;
@@ -729,21 +669,19 @@ pub fn keep_range(db: &DbRef, lo: i64, kept: i64, stores: &[Store]) {
 
 /// `@FR-R-Rotate` (`rotate_into` / `rotate_from_parts`): element 0 was removed and a replacement
 /// appended at `k - 1`.
-pub fn rotated_left_one(db: &DbRef, k: i64, stores: &[Store]) {
+pub fn rotated_left_one(db: &DbRef, k: i64, alloc: &mut Allocations) {
     if k < 1 || db.is_null() {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.parts();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
     if target == 0 {
         return;
     }
-    let mut t = wt
-        .inner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let t = &mut wt.inner;
     for s in &mut t.slots {
         if s.live && s.store_nr == db.store_nr && s.vec_rec == target {
             apply_removed_slot(s, 0);
@@ -756,19 +694,17 @@ pub fn rotated_left_one(db: &DbRef, k: i64, stores: &[Store]) {
 ///
 /// # Panics
 /// Panics if any live walk is registered on `db`.
-pub fn reordered(db: &DbRef, stores: &[Store]) {
+pub fn reordered(db: &DbRef, alloc: &Allocations) {
     if db.is_null() || db.rec == 0 || db.pos == 0 {
         return;
     }
-    let Some(wt) = live_table_of(stores) else {
+    let (wt, stores) = alloc.view();
+    if wt.live == 0 {
         return;
-    };
+    }
     let (target, _) = vec_rec_and_len(db, stores);
     let walked = {
-        let t = wt
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let t = &wt.inner;
         t.slots.iter().any(|s| {
             s.live
                 && s.store_nr == db.store_nr
@@ -791,12 +727,12 @@ mod tests {
     use super::*;
     use crate::vector;
 
-    fn make_int_vec(vals: &[i64]) -> (Vec<Store>, DbRef) {
+    fn make_int_vec(vals: &[i64]) -> (crate::database::Allocations, DbRef) {
         let mut store = Store::new(32);
         store.live = true;
         let root = store.claim(4);
         store.set_u32_raw(root, 8, 0);
-        let mut stores = vec![store];
+        let mut stores = crate::database::Allocations::from(vec![store]);
         let db = DbRef {
             store_nr: 0,
             rec: root,
@@ -813,33 +749,33 @@ mod tests {
     #[test]
     fn forward_and_rev_shifts_and_clear() {
         let (mut stores, db) = make_int_vec(&[10, 20, 30, 40]);
-        let w = begin(&db, 0, OPEN_HI, false, Owner::Frame(1), 1, &stores);
-        assert_eq!(step(w, &db, &stores), 0);
-        assert_eq!(step(w, &db, &stores), 1);
+        let w = begin(&db, 0, OPEN_HI, false, Owner::Frame(1), 1, &mut stores);
+        assert_eq!(step(w, &db, &mut stores), 0);
+        assert_eq!(step(w, &db, &mut stores), 1);
         assert_eq!(item_at(w, &stores), 1);
         assert!(vector::remove_vector(&db, 8, 0, &mut stores));
         assert_eq!(item_at(w, &stores), 0);
-        assert_eq!(step(w, &db, &stores), 1); // element 30 at new index 1
+        assert_eq!(step(w, &db, &mut stores), 1); // element 30 at new index 1
         let ins = vector::insert_vector(&db, 8, 0, &mut stores);
         stores[0].set_long(ins.rec, ins.pos, 99);
-        assert_eq!(step(w, &db, &stores), 3); // element 40 shifted to index 3
+        assert_eq!(step(w, &db, &mut stores), 3); // element 40 shifted to index 3
         assert!(is_last(w, &db, &stores));
-        assert_eq!(step(w, &db, &stores), EXHAUSTED);
-        reset(&stores);
+        assert_eq!(step(w, &db, &mut stores), EXHAUSTED);
+        reset(&mut stores);
     }
 
     #[test]
     fn coroutine_walk_survives_end_frame() {
-        let (stores, db) = make_int_vec(&[1, 2, 3]);
-        let wc = begin(&db, 0, OPEN_HI, false, Owner::Coroutine(77), 1, &stores);
-        let wf = begin(&db, 0, OPEN_HI, false, Owner::Frame(2), 2, &stores);
-        assert_eq!(step(wc, &db, &stores), 0);
-        assert_eq!(step(wf, &db, &stores), 0);
-        end_frame(2, &stores);
-        assert_eq!(step(wf, &db, &stores), EXHAUSTED);
-        assert_eq!(step(wc, &db, &stores), 1);
-        end_coroutine(77, &stores);
-        assert_eq!(step(wc, &db, &stores), EXHAUSTED);
-        reset(&stores);
+        let (mut stores, db) = make_int_vec(&[1, 2, 3]);
+        let wc = begin(&db, 0, OPEN_HI, false, Owner::Coroutine(77), 1, &mut stores);
+        let wf = begin(&db, 0, OPEN_HI, false, Owner::Frame(2), 2, &mut stores);
+        assert_eq!(step(wc, &db, &mut stores), 0);
+        assert_eq!(step(wf, &db, &mut stores), 0);
+        end_frame(2, &mut stores);
+        assert_eq!(step(wf, &db, &mut stores), EXHAUSTED);
+        assert_eq!(step(wc, &db, &mut stores), 1);
+        end_coroutine(77, &mut stores);
+        assert_eq!(step(wc, &db, &mut stores), EXHAUSTED);
+        reset(&mut stores);
     }
 }

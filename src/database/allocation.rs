@@ -3233,7 +3233,7 @@ impl Stores {
             types: self.types.clone(),
             names: self.names.clone(),
             shown: self.shown.clone(),
-            allocations,
+            allocations: allocations.into(),
             records_created: self.records_created,
             stores_allocated: self.stores_allocated,
             want_defined: false,
@@ -3539,7 +3539,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
-        crate::walks::rotated_left_one(vec, k, &self.allocations);
+        crate::walks::rotated_left_one(vec, k, &mut self.allocations);
         true
     }
 
@@ -3672,7 +3672,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
-        crate::walks::rotated_left_one(vec, k, &self.allocations);
+        crate::walks::rotated_left_one(vec, k, &mut self.allocations);
         true
     }
 

@@ -7320,7 +7320,7 @@ fn walk_step_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_end<const F: bool>(s: &mut State) {
     let v_walk = s.get_stack_m::<F, i64>();
-    crate::walks::end(v_walk, &s.database.allocations);
+    crate::walks::end(v_walk, &mut s.database.allocations);
 }
 
 fn walk_end_r(s: &mut State, r: Regs) -> Regs {

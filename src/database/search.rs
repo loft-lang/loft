@@ -1193,7 +1193,7 @@ impl Stores {
             );
         }
         store.set_u32_raw(vec_rec, 4, kept);
-        crate::walks::keep_range(data, i64::from(lo), i64::from(kept), &self.allocations);
+        crate::walks::keep_range(data, i64::from(lo), i64::from(kept), &mut self.allocations);
     }
 
     /// `@FR-R-Compact`'s prepend form — `g`'s elements put in front of `data`'s, in `data`'s
@@ -1238,7 +1238,7 @@ impl Stores {
             0,
             i64::from(after - before),
             size as u32,
-            &self.allocations,
+            &mut self.allocations,
         );
         true
     }
