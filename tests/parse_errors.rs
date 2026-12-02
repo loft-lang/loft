@@ -651,7 +651,20 @@ fn unknown_sizeof() {
 
 #[test]
 fn index_non_indexable() {
-    code!("fn test() { v = 5; v[1]; }").error("Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at index_non_indexable:1:23");
+    code!("fn test() { v = 5; v[1]; }").error(
+        "a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed \
+         collections at index_non_indexable:1:23",
+    );
+}
+
+/// A target of type `null` is no place to store into: one error that says so, not a refusal
+/// naming a "field of type null" the program does not have.
+#[test]
+fn assign_to_null_is_not_a_place() {
+    code!("fn test() { null = \"x\"; }").error(
+        "the left side of `=` is not a place: it is a value of type null, so nothing can be \
+         stored into it — assign to a variable or a field at assign_to_null_is_not_a_place:1:23",
+    );
 }
 
 #[test]

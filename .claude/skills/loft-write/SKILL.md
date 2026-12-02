@@ -715,8 +715,9 @@ width (`f += (n as i32)`).
 |--------------|-----|
 | `Variable <x> is never read` | A **warning** (program still runs, exit 0) — use the variable, or name an unused loop var `_` |
 | `The value parameter 'p' receives is never read` / `Dead assignment — … a parameter's assignment stays in this function` | A plain parameter is the callee's own local: the assignment reaches no caller.  Write `p: &T` if the caller is meant to see it, else a local (DIAGNOSTICS.md `never-read` / `dead-assignment`) |
-| `Indexing a non vector` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
-| `Cannot assign text to a field of type null` on `null = …` | A local named `null` (a literal keyword) — rename it |
+| `a value of type integer cannot be indexed` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
+| `Indexing a non vector — keyed collections … no generic-constructor expression` | `hash<Row[id]>()` — declare `h: hash<Row[id]> = [Row { id: 1 }];` instead |
+| ``the left side of `=` is not a place: it is a value of type null`` | A local named `null` (a literal keyword) — rename it |
 | `Undefined type string — did you mean 'text'?` | Use `text`, not `string` |
 | `Undefined type long — did you mean 'integer'?` | `integer` is already 64-bit; a plain literal (`86400000`) needs no suffix |
 | `variant-cast-default` / `enum-parse-default` (warnings) | The cast answers a default on a miss — check first (`if s is Circle`), or write `as V?` / `?? default` |

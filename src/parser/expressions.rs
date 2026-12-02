@@ -5511,6 +5511,25 @@ use a separate collection or add after the loop"
             *code = Value::Null;
             return Type::Void;
         }
+        // A target of type `null` is no place: the literal `null`, or a type name read as a
+        // value (`Row = …`).  Saying so here keeps the generic refusals below from naming a
+        // "field of type null" the program does not have.
+        if matches!(f_type, Type::Null) {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "the left side of `{op}` is not a place: it is a value of type null, so \
+                     nothing can be stored into it — assign to a variable or a field"
+                );
+            }
+            if self.preset_rhs.take().is_none() {
+                let mut dropped = Value::Null;
+                let _ = self.parse_operators(f_type, &mut dropped, &mut parent_tp, 0);
+            }
+            *code = Value::Null;
+            return Type::Void;
+        }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
         self.record_replace_write(to, op);
