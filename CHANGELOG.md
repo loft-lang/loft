@@ -312,6 +312,24 @@ the function, once in the caller.  Returning the `??` directly was not affected.
 `(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable
 first was not affected.
 
+**A `??` releases its record when the statement that reads it ends.**  `"{(f() ?? d).k}"` or
+`take(next(it) ?? d)` held the record until the function returned — in a loop, one per pass —
+and a type's drop hook ran that late.  A `??` bound inside an `if` arm, a loop body or a rebind
+releases with the local it is bound to, in that local's turn.
+
+**A function that answers `null` runs no drop hook.**  A call to a function returning `T?`
+where `T` has a drop hook ran that hook on a record that was never built, when the function
+answered `null`.
+
+**A literal no longer overwrites a record a local still views.**  Where two modules use each
+other, `lt = rw!.elem` in one loop pass and `lt = TRef { … }` in a later one wrote the literal
+into `rw.elem` itself, or freed a store twice; the literal now gets a store of its own.
+
+**A local bound from a `match` on a call keeps the value it views.**  `inner = match
+kind(t) { Vec { inner: i } => i, _ => Void }` released the call's result at the end of the
+`match` when `inner` is also bound elsewhere from a call, so `inner` read `Void` on the
+interpreter and freed memory on `--native`.
+
 **A method that does not read `self` compiles without a warning.**  A dispatch default
 (`fn area(self: Shape) -> float { 0.0 }`), a variant stub or an interface method that answers
 without its receiver warned "Parameter self is never read", and the suggested cure (`_self`)
