@@ -183,14 +183,6 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       why = "a generic instance at this type: {kind}";
     }
   }
-  // (A tuple holding a text is answered BOXED (`boxed_tuple_return`): refused when returned.)
-  for bh in fb.vars {
-    btt = fb.types[bh#index] ?? ir::TyVoid;
-    texty = match el_types::base(btt) { TyTuple { elems: bte } => len([for m in bte if el_types::base(m) is TyText { 1 }]) > 0, _ => false };
-    if texty && type_mentions(tmpl.returned[0] ?? ir::TyVoid, bh) && why == "" {
-      why = "a generic instance answering a tuple with a text member (boxed)";
-    }
-  }
   for hv in fb.vars {
     for a in tmpl.attributes {
       if !bare_over(a.typedef[0] ?? ir::TyVoid, hv) && why == "" {
@@ -223,7 +215,10 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     if el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
-    el_schema::vector_type(e, el::def(e, type_def_nr(e, el_types::base(bt))).known_type);
+    btd = type_def_nr(e, el_types::without_deps(el_types::base(bt)));
+    if btd >= 0 {
+      el_schema::vector_type(e, el::def(e, btd).known_type);
+    }
   }
   if !has_body(e, g) {
     e.stale += [el::StaleInstance { d: d, g: g, holders: fb.vars, bounds: fb.types }];
@@ -253,11 +248,15 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
     ai += 1;
   }
   rt = el::def(e, g).returned[0] ?? ir::TyVoid;
+  from_tv = match el_types::base(rt) { TyReference { n: grn } => b.vars.contains(grn), _ => false };
   tmpl_ret_deps = el_types::deps(rt);
   for hv in b.vars {
     rt = substitute(rt, hv, b.types[hv#index] ?? ir::TyVoid);
   }
-  if len(tmpl_ret_deps) > 0 && !(el_types::base(rt) is TyTuple) {
+  if !el::def(e, g).returned_ref {
+    rt = el_ex_tuple::tuple_return_rewrite(e, rt, from_tv, ir::Position { ..el::def(e, g).position });
+  }
+  if !(el_types::base(rt) is TyTuple) {
     rt = el_types::with_deps(rt, tmpl_ret_deps);
   }
   if el::def(e, g).returned_ref {
@@ -516,7 +515,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   // `rewrite_generic_type_defaults`: a null check and a default of the variable take the bound
   // type's (`coalesce_not_null`, `monomorph_default`).
-  if tv_lowered(e, bound) {
+  d_ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
+  if (d_ret0 is TyOptional) && el_ex_tuple::every_result_is_a_tuple_read(e, code, true) {
+    code = el_ex_tuple::keep_returned_tuple_reads(e, code, d_ret0);
+  }
+  if tv_lowered(e, bound) || el_ex_tuple::has_tvnull(code) {
     tvv = el_vars::load(f);
     before_wt = len(tvv.work_texts);
     code = lower_tv_blocks(e, tvv, code, bound, stale_row);
@@ -639,6 +642,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // see this instance's promoted ABI.
   if !el::def(e, d).returned_ref {
     promote_monomorph_text_return(e, d);
+    el_ex_tuple::promote_monomorph_tuple_return(e, d);
     promote_monomorph_vector_return(e, d);
     if el_trace::on() {
       el_trace::route(e, "bind_monomorph_join_return");
@@ -671,7 +675,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       e.b.data.definitions[d].variables = jf;
     }
   }
-  if !join_bind && (textual || record) {
+  inst_ret_rec = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyReference;
+  if !join_bind && (textual || record || inst_ret_rec) {
     derive_monomorph_deps(e, d, g);
   }
   // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
@@ -737,7 +742,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   code = el_ex_base::reconcile_monomorph_call_abis(e, f, code);
   e.b.data.definitions[d].code = [code];
-  if !join_bind && (textual || record) {
+  inst_ret_rec = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyReference;
+  if !join_bind && (textual || record || inst_ret_rec) {
     derive_monomorph_deps(e, d, g);
   }
   if !el::def(e, d).returned_ref {
@@ -922,7 +928,7 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
 // enum, a plain struct, or a text, nullable or not.
 pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
-  el_ex_object::scalar_type(b) || b is TyText || (b is TyReference && struct_ref(e, b) >= 0 && el::def(e, struct_ref(e, b)).def_type == el::DT_STRUCT)
+  el_ex_object::scalar_type(b) || b is TyText || b is TyTuple || (b is TyReference && struct_ref(e, b) >= 0 && el::def(e, struct_ref(e, b)).def_type == el::DT_STRUCT)
 }
 
 fn monomorph_default(e: el::El, vars: el_vars::Vars, b: ir::TypeT) -> ir::Node {
@@ -1074,6 +1080,39 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       b = el_types::base(bound);
       if bl.name == "materialized_view_return" && len(ops) == 4 && b is TyTuple {
         return match ops[2]! { NdCall { args: mva } => if len(mva) > 0 { mva[0]! } else { ir::NdBlock { block: [bl] } }, _ => ir::NdBlock { block: [bl] } };
+      }
+      if bl.name == "tvtupleread" && len(ops) == 1 {
+        trelems = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: tre0 } => tre0, _ => [] };
+        trtd = if len(trelems) > 0 { el_types::tuple_def_of(e, [for tm in trelems { el_types::without_deps(tm) }]) } else { -1 };
+        if trtd >= 0 {
+          if el::def(e, trtd).known_type == el_schema::NO_TYPE {
+            el_schema::lay_out_late(e, trtd);
+          }
+          saved_fp = e.first_pass;
+          e.first_pass = false;
+          trub = el_ex_tuple::unbox_tuple_dbref(e, vars, ops[0]!, trtd, trelems);
+          e.first_pass = saved_fp;
+          if trub != null {
+            return trub!.code;
+          }
+        }
+        return ops[0]!;
+      }
+      if bl.name == "tvnull" {
+        tpt = bl.result[0] ?? ir::TyVoid;
+        tb0 = el_types::base(tpt);
+        if tb0 is TyTuple {
+          bl.operators = ops;
+          return ir::NdBlock { block: [bl] };
+        }
+        tnl = if el_types::is_collection(tb0) || ((tb0 is TyReference) && el_types::type_var(e, tb0) < 0) || el_convert::struct_enum(tb0) {
+          el_ir::cl(e, "OpNullRefSentinel", [])
+        } else {
+          el_convert::null_of(e, el_types::without_deps(tb0))
+        };
+        if tnl != null {
+          return tnl!;
+        }
       }
       if bl.name == "tvnullcheck" && len(ops) == 1 {
         t = present_check(e, vars, ops[0]!, b, b is TyReference && el_types::type_var(e, b) < 0, b is TyVector);
@@ -2632,16 +2671,6 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     rp = match ret { TyOptional { inner } => inner, _ => ret };
     if !(rp is TyReference) && !(rp is TyEnum && el_types::struct_enum_def(rp) >= 0) {
       el::refuse(e, "a call returning a heap value other than a record");
-      return null;
-    }
-    // A boxed tuple (`boxed_tuple_return`) is carried where a destructure takes it apart.
-    // (…and where it IS the function's tail, answering the same boxed tuple: the caller's buffer
-    // is renamed onto the one handed to it, as a record call's is — `ref_return`'s `Rename`.)
-    btail = el_ex_deliver::tail_syntax(e, vars.body);
-    tail_call = btail >= 0 && match e.p.nodes[btail] { SCall { at: bta } => bta == vars.call_at, _ => false } && el_types::is_equal(e, el_types::without_deps(rp), el_types::without_deps(el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)));
-    dflt_call = starts_with(def.name, "n___dflt_") || def.name.contains("___dflt_");
-    if match rp { TyReference { n: btn } => starts_with(el::def(e, btn).name, "__tuple<"), _ => false } && !(vars.boxed_tuple_at >= 0 && vars.boxed_tuple_at == vars.call_at) && !tail_call && !dflt_call {
-      el::refuse(e, "a call answering a boxed tuple outside a destructure");
       return null;
     }
     // (A callee's one-buffer marker, `["??"]`, is no borrow of the caller's buffer.)

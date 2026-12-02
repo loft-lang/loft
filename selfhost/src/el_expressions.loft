@@ -80,6 +80,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   }
   def = el::def(e, td);
   members: vector<ir::Node> = [];
+  from_var = n is NdVar;
   match n {
     NdTuple { items } => { members = items; },
     NdVar { n: tv } => {
@@ -101,9 +102,20 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   for m in members {
     full = def.attributes[m#index]!.typedef[0] ?? ir::TyVoid;
     mt = el_types::base(full);
+    um = el_ir::unspan(m);
+    is_null_elem = (um is NdNull) || match um {
+      NdCall { def_nr: nd, args: na } => len(na) == 0 && (el::def(e, nd).name == "OpNullRefSentinel" || (starts_with(el::def(e, nd).name, "OpConv") && ends_with(el::def(e, nd).name, "FromNull"))),
+      _ => false
+    };
+    if (full is TyOptional) && (mt is TyVector) && is_null_elem {
+      ops += [el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: -1 }])];
+      continue;
+    }
+    raw_m = el_ex_tuple::tuple_member_copy_source(e, m) ?? m;
+    um2 = el_ir::unspan(raw_m);
     // (A vector member is appended into the record's own vector field, `OpAppendVector(
-    // OpGetField(w, pos, vector), member, element row)` — the copy a vector field takes.)
-    if !(full is TyOptional) && mt is TyVector {
+    // OpGetField(w, pos, vector), member, element row)` — or `OpReplaceVector` off a tuple var.)
+    if mt is TyVector {
       vin = match mt { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       vnm = el_types::elem_name(e, vin);
       vk = if vnm == "" { -1 } else { el_ex_base::vector_store(e, vin, vnm) };
@@ -113,27 +125,27 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         return null;
       }
       vplace = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: vk }]);
-      ops += [el_ir::cl(e, "OpAppendVector", [vplace, m, ir::NdInt { n: vrow }])];
+      ops += [el_ir::cl(e, if from_var { "OpReplaceVector" } else { "OpAppendVector" }, [vplace, raw_m, ir::NdInt { n: vrow }])];
       continue;
     }
     if !e.first_pass && is_nullable_wrapper(e, full) {
       syn = el_types::struct_enum_def(full);
-      already_some = match el_ir::unspan(m) { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
+      already_some = match um2 { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
       if already_some {
-        ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, m)];
+        ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, raw_m)];
       } else {
         nslot = el_ir::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
-        nmval = if el_ir::unspan(m) is NdNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { m };
+        nmval = if um2 is NdNull { el_ir::cl(e, "OpNullRefSentinel", []) } else { raw_m };
         ops += el_ex_into::nullable_slot_write(e, vars, syn, nslot, nmval);
       }
       continue;
     }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
-    if (full is TyOptional && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || mt is TyText || struct_ref(e, mt) >= 0) {
+    if ((full is TyOptional) && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || (mt is TyText) || struct_ref(e, mt) >= 0 || el_convert::struct_enum(mt)) {
       el::refuse(e, "a boxed tuple with a member that is no plain scalar, text or record");
       return null;
     }
-    mval = if (el_ir::unspan(m) is NdNull) && (mt is TyText) { el_ir::cl(e, "OpConvTextFromNull", []) } else { m };
+    mval = if um2 is NdNull { if mt is TyText { el_ir::cl(e, "OpConvTextFromNull", []) } else { el_convert::null_of(e, mt) ?? raw_m } } else { raw_m };
     ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, mval)];
   }
   ops += [ir::NdVar { n: w }];
@@ -246,7 +258,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     rbase = el_types::base(result);
     // (A struct enum's null is the reference sentinel too, its block the declared `E?`.)
     senum_null = el_types::struct_enum_def(result) >= 0;
-    nl = if rbase is TyVector || senum_null { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, rbase) };
+    tv_null = el::def(e, e.context).def_type == el::DT_GENERIC && el_types::type_var(e, rbase) >= 0;
+    nl = if tv_null { el_ir::v_block([el_ir::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(result), "tvnull") } else if rbase is TyVector || senum_null { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, rbase) };
     if nl == null {
       el::refuse(e, "a `null` answered at the tail of a function of this type: {type_kind(rbase)}");
     } else {
@@ -514,7 +527,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   rb = if btd >= 0 { -1 } else if lambda && !e.first_pass && el_vars::var(vars, "__retbuf") < 0 { el_ex_null::return_buffer(e, vars) } else { el_vars::var(vars, "__retbuf") };
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
-  if rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result)) || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
+  if btd < 0 && rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result)) || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
     r0 = el::def(e, e.context).returned[0];
     ds = el_types::deps(r0);
     vm_tail = match body_tail(code) { NdBlock { block: lvmb } => lvmb[0].name == "vector_match", _ => false };

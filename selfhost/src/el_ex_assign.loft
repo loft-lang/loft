@@ -503,6 +503,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
     l = l[..-1] + [el_convert::guard_range(e, l[-1], result, t, result is TyOptional)];
   }
+  arm_of_sibling = context == "else" || ((context == "if" || context == "match_arm") && !el_types::is_unknown(result));
+  if arm_of_sibling && len(l) > 0 {
+    abt = el_ex_tuple::arm_boxed_tuple(e, vars, l[-1]!, t, result);
+    if abt != null {
+      l = l[..-1] + [abt!.code];
+      t = abt!.tp;
+    }
+  }
   // loft#1368 (`tail_is_borrowing_branch`, `@FR-F-Ret`): a record function whose tail is an
   // `if` answering two or more of its parameters binds it to a `___ret_join_N` local first, so
   // each arm is copied through its own temp and the function answers a fresh record.
@@ -1875,10 +1883,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if rtl != "" && len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == rtl { 1 }]) > 0 {
       rx = expression(e, vars, rhs!);
       rel = match rx.tp { TyTuple { elems } => elems, _ => [] };
-      rtd = el_types::tuple_def_of(e, rel);
+      rtd = el_types::tuple_def(e, [for rm in rel { el_types::without_deps(rm) }], el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
       if rtd < 0 {
         el::refuse(e, "a tuple local linked by a `&` parameter, of a shape with no record");
         return ex(ir::NdNull, ir::TyVoid);
+      }
+      if el::def(e, rtd).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, rtd);
       }
       rw = el_vars::work_ref(vars, ir::TyReference { n: rtd, dep: [] });
       rbuilt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(rx.code), rw, rtd);

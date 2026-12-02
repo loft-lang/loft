@@ -1897,9 +1897,19 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       // bound element's stride and the value read its twin uses (`wrap_vector_get_val`).
       nm = el::def(e, def_nr).name;
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(sa) == 3 && (sa[1] == ir::NdInt { n: -1 - h } || sa[1] == ir::NdInt { n: 0 }) {
+        if el_types::base(bound) is TyTuple {
+          stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
+          std = el_types::tuple_def_of(e, stelems);
+          if std >= 0 && el::def(e, std).known_type == el_schema::NO_TYPE {
+            el_schema::lay_out_late(e, std);
+          }
+        }
         // (A vector element is its four-byte handle, `@FR-H-Stride`.)
         st = if el_types::base(bound) is TyVector { 4 } else { element_stride(e, bound) };
         read = ir::NdCall { def_nr: def_nr, args: [sa[0] ?? ir::NdNull, ir::NdInt { n: st }, sa[2] ?? ir::NdNull] };
+        if el_types::base(bound) is TyTuple {
+          return el_ir::v_block([read], el_types::without_deps(el_types::base(bound)), "tvtupleread");
+        }
         // (A record or a vector element is the element itself: no value read around it.)
         by_ref = bound is TyReference || el_types::base(bound) is TyVector;
         return if by_ref { read } else { elem_read(e, bound, read) };
@@ -2657,7 +2667,11 @@ pub fn mints_var(n: ir::Node, v: integer, db: integer) -> boolean {
     NdSet { var: _, inner } => mints_var(inner, v, db),
     NdSpan { inner } => mints_var(inner, v, db),
     NdReturn { inner } => mints_var(inner, v, db),
-    NdBlock { block } => { for o in block[0].operators { if mints_var(o, v, db) { return true; } } false },
+    NdBlock { block } => {
+      if block[0].name == "synthetic_tuple_return" { return false; }
+      for o in block[0].operators { if mints_var(o, v, db) { return true; } }
+      false
+    },
     NdLoop { block } => { for o in block[0].operators { if mints_var(o, v, db) { return true; } } false },
     NdInsert { items } => { for o in items { if mints_var(o, v, db) { return true; } } false },
     NdIf { cond, t, f } => mints_var(cond, v, db) || mints_var(t, v, db) || mints_var(f, v, db),

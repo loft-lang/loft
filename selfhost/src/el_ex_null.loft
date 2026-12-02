@@ -1405,6 +1405,37 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
   if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
 }
 
+fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
+  attrs = el::def(e, td).attributes;
+  acc: ir::Node? = null;
+  for k in rev(0..len(attrs)) {
+    et = el_types::base(attrs[k]!.typedef[0] ?? ir::TyVoid);
+    get = field_get(e, td, k, ir::NdVar { n: tv });
+    if get == null {
+      return null;
+    }
+    m: ir::Node? = if el_types::is_collection(et) {
+      el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpVectorIsNull", [get!])])
+    } else if et is TyReference {
+      el_ir::cl(e, "OpConvBoolFromRef", [get!])
+    } else if el_types::struct_enum_def(et) >= 0 {
+      ent = enum_null_test(e, vars, get!, et);
+      if ent == null { null } else { el_ir::cl(e, "OpNot", [ent!]) }
+    } else if et is TyBoolean {
+      el_ir::cl(e, "OpNeBool", [get!, el_ir::cl(e, "OpConvBoolFromNull", [])])
+    } else if et is TyText {
+      el_ir::cl(e, "OpConvBoolFromText", [get!])
+    } else {
+      el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
+    };
+    if m == null {
+      return null;
+    }
+    acc = if acc == null { m! } else { el_ir::v_if(m!, ir::NdBoolean { b: true }, acc!) };
+  }
+  el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
+}
+
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`).
@@ -1431,13 +1462,14 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
           return ex(if op == "==" { el_ir::cl(e, "OpNot", [v.code]) } else { v.code }, ir::TyBoolean);
         }
         te = match vb { TyTuple { elems } => elems, _ => [] };
-        if len(te) > 0 {
+        rtd = match vb { TyReference { n: rtn } => if starts_with(el::def(e, rtn).name, "__tuple<") { rtn } else { -1 }, _ => -1 };
+        if len(te) > 0 || rtd >= 0 {
           tv = match el_ir::unspan(v.code) { NdVar { n } => n, _ => -1 };
-          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", vb) };
+          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", el_types::without_deps(vb)) };
           if tv < 0 {
             el_vars::set_defined(vars, holder);
           }
-          nn = tuple_not_null(e, vars, holder, te);
+          nn = if rtd >= 0 { record_tuple_not_null(e, vars, holder, rtd) } else { tuple_not_null(e, vars, holder, te) };
           if nn != null {
             not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, v.code), nn!], ir::TyBoolean, "tuple null-test bind") };
             is_null = el_ir::cl(e, "OpNot", [not_null]);
@@ -1954,7 +1986,17 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    return ex(el_ir::v_if(c.code, convert_arm_tail(e, t.code, t.tp, jt!), convert_arm_tail(e, f.code, f.tp, jt!)), jt!);
+    then_keeps = !open_tuple(t.tp) && match t.tp {
+      TyTuple { elems: kte } => match jt! {
+        TyTuple { elems: kje } => len(kte) == len(kje) && len([for km in kte if !el_types::is_equal(e, el_types::without_deps(el_types::base(km)), el_types::without_deps(el_types::base(kje[km#index]!))) { 1 }]) == 0,
+        _ => false
+      },
+      _ => false
+    };
+    tc = if then_keeps { t.code } else { convert_arm_tail(e, t.code, t.tp, jt!) };
+    fc0 = convert_arm_tail(e, f.code, f.tp, jt!);
+    fc = if then_keeps { block_typed(fc0, t.tp) } else { fc0 };
+    return ex(el_ir::v_if(c.code, tc, fc), jt!);
   }
   // `@FR-C-Never`: an `else` block that leaves is still a block read against the then arm
   // (`parse_block`'s `result`), and is typed as that expectation; the arm itself never finishes.
@@ -2681,6 +2723,8 @@ pub fn join_tuple_arms(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
       out += [if (x is TyOptional) { x } else { ir::TyOptional { inner: x } }];
     } else if el_types::is_equal(e, x, y) {
       out += [x];
+    } else if el_vars::variant_join(e, x, y) != null {
+      out += [el_types::without_deps(el_vars::variant_join(e, x, y)!)];
     } else if el_types::is_equal(e, el_types::without_deps(el_types::base(x)), el_types::without_deps(el_types::base(y))) && (x is TyOptional || y is TyOptional) {
       // Through the `?` (`@FR-N-Shape`): the join stays optional (`@FR-N-Join`).
       out += [if (x is TyOptional) { x } else { y }];
