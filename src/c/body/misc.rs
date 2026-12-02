@@ -41,6 +41,7 @@ impl FnWriter<'_> {
     }
 
     /// The remaining operators; the vector reshapes and sizes follow.
+    #[expect(clippy::too_many_lines, reason = "one arm per operator")]
     pub(super) fn misc_operator(
         &mut self,
         name: &str,

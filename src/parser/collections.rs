@@ -4173,9 +4173,9 @@ use #count instead"
                 && bl.name == "Iter For"
                 && !bl.operators.is_empty()
             {
-                let last = bl.operators.len() - 1;
-                steps.extend(bl.operators[..last].iter().cloned());
-                steps.push(v_set(append_var, bl.operators[last].clone()));
+                let tail_idx = bl.operators.len() - 1;
+                steps.extend(bl.operators[..tail_idx].iter().cloned());
+                steps.push(v_set(append_var, bl.operators[tail_idx].clone()));
             } else {
                 steps.push(v_set(append_var, *next.clone()));
             }
@@ -4461,10 +4461,10 @@ use #count instead"
                     .data
                     .vector_element_type(&spec.elm_tp, &mut self.database)
                     .unwrap_or_else(|| {
-                        if vec_tp != u32::MAX {
-                            self.data.def(vec_tp).known_type()
-                        } else {
+                        if vec_tp == u32::MAX {
                             u16::MAX
+                        } else {
+                            self.data.def(vec_tp).known_type()
                         }
                     });
                 self.vars
@@ -8161,6 +8161,7 @@ use #count instead"
         Ok((in_elem_type, fn_d_nr))
     }
 
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_filter(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
         self.state_route("parse_filter");
         let placeholder = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
@@ -9557,6 +9558,7 @@ impl Parser {
     /// with its position stepped once more, or for a text, the next character's offset at the
     /// text's end.  A source that learns its end only by taking the next element answers why
     /// it cannot.
+    #[expect(clippy::too_many_lines, reason = "one arm per loop source shape")]
     fn loop_last_expr(
         &mut self,
         next: &Value,
@@ -9579,7 +9581,7 @@ impl Parser {
                     {
                         Value::Var(end_var)
                     } else {
-                        self.cl("OpSizeText", &[t.clone()])
+                        self.cl("OpSizeText", std::slice::from_ref(t))
                     };
                     Ok(self.cl("OpLeInt", &[len, Value::Var(next_var)]))
                 }
@@ -10058,9 +10060,7 @@ impl Parser {
         src_exprs: &[&Value],
         for_next: &mut Value,
     ) -> u16 {
-        let step_var = if existing_step != u16::MAX {
-            existing_step
-        } else {
+        let step_var = if existing_step == u16::MAX {
             let tp = self.vars.tp(for_var).clone();
             let at = *self.lexer.pos();
             let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
@@ -10069,6 +10069,8 @@ impl Parser {
             self.vars.set_skip_free(step);
             self.vars.served_as_loop_var(step);
             step
+        } else {
+            existing_step
         };
         if let Value::Set(dst, _) = for_next {
             *dst = step_var;

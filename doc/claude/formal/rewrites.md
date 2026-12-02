@@ -3849,9 +3849,10 @@ nothing a value can read sees an unfiled entry, so evaluating them before the pr
 changes no value.  A held view of the old entry is not a witness either, because a view
 taken while its collection grows is copied out (the advice says so).  Hash iteration runs
 in key order through a sorted snapshot, so where the entry sits is not observable.  Where a
-snapshot of the collection is LIVE, a replace takes the displaced record out of it and an
-overwrite would not.  So `Stores::keyed_entry_long` takes the general path there at run
-time, and also where the collection has no table yet: it claims, writes the key and files
+snapshot of the collection is LIVE, `Stores::keyed_entry_long` takes the general path at run
+time so `(I-Snapshot)` updates `live_scratches` (`replace_in_scratches`) and any rehash updates
+every live snapshot, and also where the collection has no table yet: it claims, writes the key
+and files
 the record through `record_finish` first, which a hash may do because it places an entry
 by its key alone.  The heap-free condition is what makes an overwrite release nothing: a
 replaced text or vector would otherwise be stranded.  A miss pays one walk and the arena

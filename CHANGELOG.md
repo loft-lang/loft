@@ -58,6 +58,7 @@ lines changed; the gallery and the documentation pages are.
 has ended is reported as out of scope.  Before, the `:` of the spec let such a hole slip past both
 checks.  If a program now reports "`qx` was bound inside a block that has ended", bind the name
 before the block (`qx = 0.0;` ahead of the `if`) or give the block a value
+(`qx = if … { … } else { … }`).
 
 **Walking a text slice gives byte offsets in the text, not in the slice.**  In `for c in t[a..b]`,
 `c#index` and `c#next` now report where `c` sits in `t` — just as `x#index` in `for x in v[a..b]`
@@ -65,7 +66,6 @@ reports where `x` sits in `v` — so `t[c#index..c#next]` is always `"{c}"` and 
 rest of `t` from `c` onward.  Code that added the slice start back by hand (`t[a + c#index..]`) can
 now write `t[c#index..]` directly; code that wanted the 0-based character pass count uses
 `c#count`.
-(`qx = if … { … } else { … }`).
 
 **A text of one NUL character is a text, not `null`.**  Absence used to be spelled as the text
 `"\0"`, so a lone NUL — from input, `text_from_bytes([0])`, a slice of a longer text — read as
@@ -215,16 +215,23 @@ refused: it has no null to end a `for` with, and a cursor that advances is a pla
 function handed `c`: the function returns at once and the caller's loop ends right after the
 call.  A handler that reads ahead can now stop the walk (`--` ends option parsing).
 
-**A cursor's type says what it keeps: `iterator<T[#count, #break]>`.**  `g#count` counts the
-items anyone took from `g` since it was made to keep the count.  `#break` on a parameter lets a
-`pub` function, a lambda or a function value end the caller's loop.
+**A cursor's type says what it keeps: `iterator<T[#count, #index, #last, #break, #remove]>`.**
+`g#count` counts the items anyone took from `g` since it was made to keep the count.  `#index`
+keeps the position of the item last taken on a cursor made with `as` from a vector, slice, `rev`
+or text (`it#index`, `x#index` in `for x in it`, and `it#next` / `c#next` on a text cursor so
+`t[start..it#next]` slices a `peek`-ended run cleanly).  `#remove` removes the item last taken
+immediately at `it#remove` (or `x#remove` in `for x in it`) on a mutable collection cursor.
+`#break` on a parameter lets a `pub` function, a lambda or a function value end the caller's loop.
+A function can also take `&iterator<T>` to rebind or step a caller's cursor slot.
 
 **`peek(c)` looks at the item the next step gives** and leaves it in the cursor for whoever
-steps next; a cursor typed `iterator<T[#last]>` answers `c#last`, and a loop over it `x#last`.
+steps next; a cursor typed `iterator<T[#last]>` answers `c#last`, and a loop over it `x#last`,
+without disturbing `c#index` or `c#next`.
 
-**`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a text's
-characters, a type with `operator next`, a keyed collection's records in key order — so a
-function handed it takes its parts.  `Steps` is
+**`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a slice `v[a..b]`,
+a text or text slice `t[a..b]`, a range `(a..b)` / `(a..=b)` / `(a..)` or `rev(…)`, a plain enum
+`Color as iterator<Color>`, a type with `operator next`, or a keyed collection's records in key
+order — so a function handed it takes its parts.  `Steps` is
 the bound for a generic over a cursor.
 
 **Display text and data text.**  A type's own `operator to_text` now renders it wherever a
@@ -264,6 +271,26 @@ Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spati
 `map(xs, f)`, and fold into any accumulator type (`xs.reduce("", |acc, x| { … })`).
 
 ### Bug fixes
+
+**A loop or cursor over a vector or slice follows its elements while the vector changes.**
+Removing, inserting or clearing elements in the loop body, in a helper, or through a `&` link used
+to skip the next element after a removal or visit the current element twice after an insert ahead of
+it.  Every vector and slice walk, comprehension, `map`, `filter`, `reduce`, and `as iterator<T>`
+cursor now keeps its place across insertions, removals, slices (`v[a..b]` moves its end too) and
+`clear`, while plain read-only loops pay zero overhead; reordering (`sort`, `reverse`) under an
+active walk is refused at compile time where visible and halted at run time through an opaque
+cursor.
+
+**A loop variable keeps its value when its collection changes, and a walk keeps the collection it started with.**
+Removing, inserting or replacing records in a `vector`, slice, `sorted`, `index` or `hash` during a
+loop, comprehension or `filter` used to re-aim `x` at another record or read a freed store; `x` now
+materialises its own copy when read or written after a disturbance while staying an in-place view
+when undisturbed.  Replacing the walked variable or field (`h = other`, `b.nums = …`, or via a `&`
+call or function value) no longer switches the walk to the new collection or frees the old store
+under it, a cursor or generator that outlives its caller keeps its local vector source alive,
+`hash` and `trie` snapshot walks now visit keys whose value was replaced in place, and `#remove`
+works on vector slices (`for x in v[a..b] { x#remove; }`) and mutable collection cursors
+(`it#remove`).
 
 **A loop over a `sorted` or an `index` gives every key once while the collection changes.**
 Removing the record the loop stands on (`c[p.k] = null`), removing a record before it, or calling

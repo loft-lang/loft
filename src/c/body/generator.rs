@@ -81,6 +81,7 @@ impl FnWriter<'_> {
     }
 
     /// The generator operators, or `None` for another.
+    #[expect(clippy::too_many_lines, reason = "one arm per generator operator")]
     pub(super) fn gen_operator(
         &mut self,
         name: &str,

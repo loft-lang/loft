@@ -4371,7 +4371,7 @@ fn consumer_review_census_matches_labels_and_gate() {
 fn vector_shift_sites_notify_active_walks() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let check_fn_body = |rel: &str, sig: &str, needle: &str| -> Option<String> {
-        let content = std::fs::read_to_string(root.join(rel)).ok()?;
+        let content = fa::read_to_string(root.join(rel)).ok()?;
         let mut search_from = 0;
         let rest = loop {
             let off = content[search_from..].find(sig)?;
@@ -4452,7 +4452,7 @@ fn vector_shift_sites_notify_active_walks() {
         match check_fn_body(rel, sig, "walks::") {
             Some(err) => missing.push(err),
             None => {
-                let content = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+                let content = fa::read_to_string(root.join(rel)).unwrap_or_default();
                 if !content.contains(sig) {
                     missing.push(format!("  {rel}: signature `{sig}` not found"));
                 }
@@ -4463,7 +4463,7 @@ fn vector_shift_sites_notify_active_walks() {
         match check_fn_body(rel, sig, "loft_walk_") {
             Some(err) => missing.push(err),
             None => {
-                let content = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+                let content = fa::read_to_string(root.join(rel)).unwrap_or_default();
                 if !content.contains(sig) {
                     missing.push(format!("  {rel}: signature `{sig}` not found"));
                 }

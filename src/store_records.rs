@@ -1457,6 +1457,7 @@ fn traced(name: &str) -> bool {
 }
 
 /// Run one function's body; its answer, findings and records.
+#[expect(clippy::too_many_lines, reason = "inherited")]
 fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,

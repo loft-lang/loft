@@ -85,23 +85,23 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 
 | Attribute    | Meaning                                                                              |
 |--------------|--------------------------------------------------------------------------------------|
-| `v#index`    | For **text** loops: byte offset of the **start** of the current character.           |
-|              | For **vector** and **sorted** loops: 0-based position of the current element.        |
-|              | Not supported on **index** loops (compile error — use `#count` instead).             |
-| `v#next`     | For **text** loops only: byte offset immediately **after** the current character.    |
+| `v#index`    | For **text** and **text-slice** (`t[a..b]`) loops: byte offset of the **start** of the current character in `t`. |
+|              | For **vector**, **slice** (`v[a..b]`), **`rev`**, and **sorted** loops: 0-based position of the current element in the collection; on a cursor typed `iterator<T[#index]>`, the position of the item last taken (`it#index` / `x#index`). |
+|              | Not supported on **index** loops or unpositioned generators (compile error — use `#count` instead). |
+| `v#next`     | For **text** loops, **text-slice** loops, and `iterator<character[#index]>` cursors (`it#next` / `c#next`): byte offset in `t` immediately **after** the current character. |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
-| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted` or an `index` (a range of one included).  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop, a `hash`, `spatial` or `trie` and a cursor, which learn their end only by taking the next element. |
-| `v#remove`   | Remove the current element — in a filtered loop or a plain one (see below).          |
+| `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted`, an `index`, or a cursor typed `iterator<T[#last]>`.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop or a `hash`, `spatial` or `trie`. |
+| `v#remove`   | Remove the current element — in a plain or filtered loop over a vector, slice, or keyed collection, or via `it#remove` / `x#remove` on a mutable collection cursor (see below). |
 
 **Collection type support matrix:**
 
-| Attribute | `vector` | `sorted` | `index` | `hash` |
-|-----------|----------|----------|---------|--------|
-| `#first`  | ✓        | ✓        | ✓       | ✓ (key order) |
-| `#count`  | ✓        | ✓        | ✓       | ✓ |
-| `#index`  | ✓ (0-based; over a slice `v[a..b]` or `rev(…)`, the position in `v`) | ✓ (0-based array position) | ✗ compile error | ✓ (0-based position in key order) |
-| `#remove` | ✓ (filtered) | ✓ (filtered) | ✓ (filtered) | use `h[key] = null` |
+| Attribute | `vector` / slice | `sorted` | `index` | `hash` / `spatial` / `trie` |
+|-----------|------------------|----------|---------|-----------------------------|
+| `#first`  | ✓                | ✓        | ✓       | ✓ (key order)               |
+| `#count`  | ✓                | ✓        | ✓       | ✓                           |
+| `#index`  | ✓ (0-based in `v`) | ✓ (0-based array position) | ✗ compile error | `hash`: ✓ (0-based in key order) |
+| `#remove` | ✓                | ✓        | ✓       | ✓ (or `h[key] = null`)      |
 
 **Gotcha — `#index` does not mean the same thing on text and vector.** On a text
 loop `c#index` is a **byte offset** into the underlying UTF-8 (so it advances by
@@ -126,7 +126,8 @@ for c in "Hi 😊!" {
 }
 ```
 
-`v#remove` is only valid inside `for ... if ...` loops:
+`v#remove` removes the current element in a plain or filtered `for` loop (over a vector, a slice
+`v[a..b]`, `rev(…)`, or a keyed collection):
 ```
 for v in x if v % 3 != 0 {
     v#remove;
@@ -136,8 +137,11 @@ for v in x if v % 3 != 0 {
 It removes exactly one element, releases what that element owned, and — when the
 collection is one member of a [linked collection group](DATABASE_INDEXES.md#removing-one-entry-with-eremove-loft903)
 — takes the element out of every member.  Removing while walking backwards
-(`for e in rev(c)`) is equally safe: the cursor lands on the next element in the
-direction being walked.
+(`for e in rev(c)`) or over a slice (`for e in v[a..b]`, moving the slice's end back by one) is
+equally safe: the cursor lands on the next element in the direction being walked.  The same holds
+when elements are removed, inserted, or cleared through a helper or `&` link during a vector or
+slice walk: the walk follows the element it gave last, while reordering (`sort`, `reverse`) under an
+active walk is refused ([formal/iteration.md](formal/iteration.md) `(I-Position)`).
 
 **Mutation guard:** Appending to a collection while iterating over it is a compile error:
 
@@ -171,7 +175,9 @@ The next step gives the smallest key above the one given last (the largest below
 `rev`); a key inserted past the walk's place is given in its turn, one inserted behind it is not,
 a removed one is not.  A range `db.by_name["b".."m"]` ends at its bound by key.  A `hash`, a
 `spatial` and a `trie` walk a snapshot taken when the loop starts: a record removed before the
-walk reaches it is not visited, and one added is not seen.
+walk reaches it is not visited, a record replaced at the same key (`h += [P { k, … }]`) yields the
+updated record, and one added at a new key is not seen ([formal/iteration.md](formal/iteration.md)
+`(I-Snapshot)`).
 
 ### While loops
 
@@ -304,19 +310,23 @@ Declare the item `Item?`, not `Item`.  Both run, but a non-null SCALAR return wa
 Inside the body the loop variable is typed as the non-null `Item`: the loop has already
 ended by the time `next` answers null, so the body never binds one.
 
-`#count` and `#first` work.  `#index` is refused at compile time: it is the position you give
-to `v[i]` to read the same element again, and an iterator's values have no such position —
-`#count` numbers them.  `#remove` is not available either.
+`#count` and `#first` work on every cursor.  `#index` and `#remove` are refused on an unpositioned
+or non-collection generator, and work on cursors whose type keeps them (`iterator<T[#index]>`,
+`iterator<T[#remove]>`; see below).
 
 A cursor is a place: the loop steps `c` itself, so after `for x in c { }` it is where the loop
-left it, and a function handed `c` inside the loop takes its items from the same stream.
+left it, and a function handed `c` inside the loop takes its items from the same stream (a
+parameter typed `&iterator<T>` may also rebind the caller's cursor slot).
 `next(c)` (or `c.next()`) takes one item — `x = next(c) ?? break` in a `while` — on a type with
 `operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
-Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `t as
-iterator<character>`, `c as iterator<integer>` for a type with `operator next`.  The cursor
+Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `v[2..6] as
+iterator<integer>`, `rev(v) as iterator<integer>`, `(0..20) as iterator<integer>` (`(a..=b)`,
+`(a..)`, `rev(a..b)`, `rev(a..=b)`), `Color as iterator<Color>` (and `(Red..Blue) as
+iterator<Color>`), `t as iterator<character>`, `t[1..6] as iterator<character>`, `c as
+iterator<integer>` for a type with `operator next`.  The cursor
 steps the same items in the same order as the loop would, and a handler handed it takes its
 parts — a command line is one loop and a few small functions:
 
@@ -360,14 +370,24 @@ has no loop to end: a call that can break a cursor no loop around it walks, a cu
 field, and a breaking function whose parameter does not say so where it has to
 ([formal/iteration.md](formal/iteration.md) `(I-Break)`).
 
-A cursor's type lists what it keeps after its element type, `iterator<T[#count]>`.  `g#count` is
-the number of items taken from `g` by anyone — the loop, a handler, a copy, `next` — since it was
-made, and it is still there after the loop ends.  The count is kept from where the cursor is
-made: the generator's return type, a declared binding `g: iterator<T[#count]> = gen()`, or
-`gen() as iterator<T[#count]>`.  An existing cursor cannot be made to count afterwards, so a
-function asking for `iterator<T[#count]>` refuses one that keeps none.  Inside the loop `x#count`
-stays the loop's own passes; the two differ when a handler takes items
-([formal/iteration.md](formal/iteration.md) `(I-Keep)`).
+A cursor's type lists what it keeps after its element type,
+`iterator<T[#count, #index, #last, #break, #remove]>`:
+- `g#count` is the number of items taken from `g` by anyone — the loop, a handler, a copy, `next` —
+  since it was made, and it is still there after the loop ends.  Inside the loop `x#count` stays the
+  loop's own passes; the two differ when a handler takes items.
+- `it#index` (and `x#index` in `for x in it`) on a cursor made with `as` from a positioned source
+  (`vector`, slice `v[a..b]`, `rev(…)`, `text`, text slice `t[a..b]`) is the position in that source
+  of the item last taken (`null` before the first take and after the end), and on a text cursor
+  `it#next` (and `c#next`) is the byte offset right after that codepoint so `t[start..it#next]`
+  slices a `peek`-terminated run cleanly; neither `peek(it)` nor `it#last` disturbs `it#index` or
+  `it#next`.
+- `it#remove` (and `x#remove` in `for x in it`) on a cursor made with `as` from a mutable collection
+  (`vector`, slice, `sorted`, `index`, `hash`, `spatial`, `trie`) removes the item last taken
+  immediately at that statement; local `c as iterator<T>` bindings infer `#remove` automatically on
+  mutable collections, while helper parameters declare `iterator<T[#remove]>`.
+- Stateful capabilities (`#count`, `#index`, `#remove`) are kept from where the cursor is made; a
+  cursor keeping more passes where less is asked, and an existing cursor cannot invent one it was
+  not made with ([formal/iteration.md](formal/iteration.md) `(I-Keep)`).
 
 A program may also define `fn exhausted(self: T) -> boolean` for its own iterator type.  The
 built-in `exhausted(gen)` answers only for a generator (`iterator<T>`, nullable included); for

@@ -4568,6 +4568,7 @@ impl Parser {
 
     // Iterator for
     // <for> ::= <identifier> 'in' <range> '{' <block>
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn iter_for(&mut self, val: &mut Value, append_value: &mut u16) -> Type {
         if let Some(src_id) = self.lexer.has_identifier() {
             // loft#915 — the name this loop BINDS; its companions hang off it too.

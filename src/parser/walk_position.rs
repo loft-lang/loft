@@ -157,10 +157,10 @@ impl Parser {
                     self.data
                         .vector_element_type(&vtp, &mut self.database)
                         .unwrap_or_else(|| {
-                            if vec_tp != u32::MAX {
-                                self.data.def(vec_tp).known_type()
-                            } else {
+                            if vec_tp == u32::MAX {
                                 u16::MAX
+                            } else {
+                                self.data.def(vec_tp).known_type()
                             }
                         }),
                 )
@@ -238,6 +238,10 @@ impl Parser {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single fixpoint build over reorder, move, and grow maps"
+    )]
     fn build_vector_effect_maps(&self, op_ids: WalkOpIds) -> (EffectMap, EffectMap, EffectMap) {
         let mut reorder_map: EffectMap = HashMap::default();
         let mut move_map: EffectMap = HashMap::default();
@@ -772,7 +776,7 @@ impl Parser {
             let walk_var = self.vars.add_unique("walk", &env.walk_tp, fn_scope);
             self.vars.defined(walk_var);
 
-            let begin_stmt = self.build_walk_begin_stmt(walk_var, &kind, site, env);
+            let begin_stmt = Self::build_walk_begin_stmt(walk_var, &kind, site, env);
             self.patch_registered_walk_loop(
                 &mut ops[i],
                 walk_var,
@@ -956,6 +960,7 @@ impl Parser {
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "recursive companion to scan_seq_reorders"
     )]
     fn scan_node_reorders(
@@ -1126,7 +1131,7 @@ impl Parser {
                 Value::Call(d, _) if *d == env.op_ids.cursor_rem => has_cursor_remove = true,
                 Value::CallRef(fn_var, args) => {
                     let resolved = env.fnref_targets.get(fn_var).is_some_and(|t| !t.is_empty());
-                    if !resolved && self.callref_can_reach_source(*fn_var, args, src_places, env) {
+                    if !resolved && Self::callref_can_reach_source(*fn_var, args, src_places, env) {
                         has_opaque_callref = true;
                     }
                 }
@@ -1287,7 +1292,6 @@ impl Parser {
     }
 
     fn callref_can_reach_source(
-        &self,
         _fn_var: u16,
         _args: &[Value],
         _src_places: &[ReplacePlace],
@@ -1298,7 +1302,6 @@ impl Parser {
     }
 
     fn build_walk_begin_stmt(
-        &self,
         walk_var: u16,
         kind: &VecWalkKind,
         site: u16,

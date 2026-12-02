@@ -521,13 +521,13 @@ impl Parser {
                 (**e).clone(),
             ),
             Type::Text(_) if !rev_pending => ("__cursor_text", Type::Character),
-            Type::Reference(..) if !rev_pending => match self.cursor_step(&from_val) {
-                Some(step) => (
+            Type::Reference(..) if !rev_pending => {
+                let step = self.cursor_step(&from_val)?;
+                (
                     "__cursor_steps",
                     self.data.def(step).returned().base().clone(),
-                ),
-                None => return None,
-            },
+                )
+            }
             _ => {
                 if rev_pending && !self.first_pass {
                     diagnostic!(
@@ -711,7 +711,7 @@ impl Parser {
                 None
             };
         };
-        if !item.is_equal(&want) && !want.is_unknown() {
+        if !item.is_equal(want) && !want.is_unknown() {
             if !self.first_pass {
                 let f = from.source_name(&self.data);
                 let i = item.source_name(&self.data);
@@ -1050,7 +1050,7 @@ impl Parser {
             }
             if !item.is_unknown()
                 && matches!(
-                    &self.data.definitions[d as usize].returned,
+                    self.data.definitions[d as usize].returned.base(),
                     Type::Iterator(inner, _, _) if inner.is_unknown()
                 )
             {
@@ -1129,6 +1129,7 @@ impl Parser {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
         self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is

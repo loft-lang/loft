@@ -238,10 +238,10 @@ impl Parser {
                 coll_tp,
             })
         } else {
-            let eff_state = if state_var != u16::MAX {
-                state_var
-            } else {
+            let eff_state = if state_var == u16::MAX {
                 range_sv.unwrap_or(u16::MAX)
+            } else {
+                state_var
             };
             let anchor_var = if matches!(coll_tp.peel_link().base(), Type::Vector(..)) {
                 iter_var
@@ -1007,7 +1007,7 @@ impl Parser {
                     anchor_var,
                     &sub_expr,
                     copy_var,
-                    copy_ops,
+                    &copy_ops,
                     is_vec,
                     (
                         op_iterate,
@@ -1202,11 +1202,16 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
             let mut found = false;
             rhs.walk(&mut |r| match r {
                 Value::FnRef(d_nr, clos_var, _) => {
-                    push_unique(direct.entry(*lhs).or_default(), (*d_nr as u32, *clos_var));
-                    found = true;
+                    if let Ok(d) = u32::try_from(*d_nr) {
+                        push_unique(direct.entry(*lhs).or_default(), (d, *clos_var));
+                        found = true;
+                    }
                 }
                 Value::FnRefDnr(d_nr) => {
-                    push_unique(direct.entry(*lhs).or_default(), (*d_nr as u32, u16::MAX));
+                    push_unique(
+                        direct.entry(*lhs).or_default(),
+                        (u32::from(*d_nr), u16::MAX),
+                    );
                     found = true;
                 }
                 _ => {}
@@ -1426,7 +1431,7 @@ fn find_walk_loop<'a>(code: &'a Value, rw: &WalkRewrite) -> Option<&'a Value> {
         WalkRewrite::Snapshot { scratch_var, .. } => *scratch_var,
         WalkRewrite::DirectIter { anchor_var, .. } => *anchor_var,
     };
-    fn search<'a>(node: &'a Value, anchor: u16) -> Option<&'a Value> {
+    fn search(node: &Value, anchor: u16) -> Option<&Value> {
         let inner = node.unspan();
         let stmts: Option<&[Value]> = match inner {
             Value::Block(b) => Some(&b.operators),
@@ -1546,16 +1551,12 @@ fn set_snapshot_arg0_and_take(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "threads the op numbers and target sub-expression through the direct-iter block walk"
-)]
 fn rewrite_direct_iter_in_code(
     node: &mut Value,
     anchor_var: u16,
     sub_expr: &Value,
     copy_var: u16,
-    copy_ops: Vec<Value>,
+    copy_ops: &[Value],
     is_vec: bool,
     ops: (u32, u32, u32, u32, u32, u32),
 ) -> bool {
@@ -1566,43 +1567,27 @@ fn rewrite_direct_iter_in_code(
             anchor_var,
             sub_expr,
             copy_var,
-            &copy_ops,
+            copy_ops,
             is_vec,
             ops,
         ) {
             return true;
         }
         for s in &mut bl.operators {
-            if rewrite_direct_iter_in_code(
-                s,
-                anchor_var,
-                sub_expr,
-                copy_var,
-                copy_ops.clone(),
-                is_vec,
-                ops,
-            ) {
+            if rewrite_direct_iter_in_code(s, anchor_var, sub_expr, copy_var, copy_ops, is_vec, ops)
+            {
                 return true;
             }
         }
         return false;
     }
     if let Value::Insert(stmts) = inner {
-        if rewrite_direct_iter_stmts(
-            stmts, anchor_var, sub_expr, copy_var, &copy_ops, is_vec, ops,
-        ) {
+        if rewrite_direct_iter_stmts(stmts, anchor_var, sub_expr, copy_var, copy_ops, is_vec, ops) {
             return true;
         }
         for s in stmts {
-            if rewrite_direct_iter_in_code(
-                s,
-                anchor_var,
-                sub_expr,
-                copy_var,
-                copy_ops.clone(),
-                is_vec,
-                ops,
-            ) {
+            if rewrite_direct_iter_in_code(s, anchor_var, sub_expr, copy_var, copy_ops, is_vec, ops)
+            {
                 return true;
             }
         }
@@ -1611,15 +1596,7 @@ fn rewrite_direct_iter_in_code(
     let mut done = false;
     inner.for_each_child_mut(&mut |c| {
         if !done
-            && rewrite_direct_iter_in_code(
-                c,
-                anchor_var,
-                sub_expr,
-                copy_var,
-                copy_ops.clone(),
-                is_vec,
-                ops,
-            )
+            && rewrite_direct_iter_in_code(c, anchor_var, sub_expr, copy_var, copy_ops, is_vec, ops)
         {
             done = true;
         }
