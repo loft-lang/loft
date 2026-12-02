@@ -5172,10 +5172,15 @@ impl Parser {
         // nested level takes its own before returning here.
         self.own_fact = None;
         // `@FR-I-Resume` — the types a keyed collection's cursor lambda names (`cursor_lambda`).
-        if let Some((source, item)) = &self.cursor_snippet {
+        if let Some((source, item, till)) = &self.cursor_snippet {
             match type_name {
                 "__cursor_source" => return Some(source.clone()),
                 "__cursor_item" => return Some(item.clone()),
+                "__cursor_till" => {
+                    if let Some(t) = till {
+                        return Some(t.clone());
+                    }
+                }
                 _ => {}
             }
         }

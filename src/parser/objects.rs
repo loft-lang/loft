@@ -4465,7 +4465,10 @@ impl Parser {
                         depth = outer;
                         continue;
                     }
-                } else if self.lexer.peek_token(",") {
+                } else if self.lexer.peek_token(",")
+                    || self.lexer.peek_token("..")
+                    || self.lexer.peek_token("..=")
+                {
                     found = true;
                     break;
                 } else if self.lexer.peek_token(";") {
@@ -4484,7 +4487,9 @@ impl Parser {
                 if depth == 0 {
                     if self.lexer.peek_token(")") {
                         self.lexer.cont();
-                        found = self.lexer.peek_token(".") || self.lexer.peek_token("[");
+                        found = self.lexer.peek_token(".")
+                            || self.lexer.peek_token("[")
+                            || self.lexer.peek_token("as");
                     }
                     break;
                 }
@@ -5550,8 +5555,75 @@ impl Parser {
     pub(crate) fn parse_rev_cursor_source(&mut self, val: &mut Value) -> Type {
         self.lexer.has_identifier();
         self.lexer.token("(");
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            let link = self.lexer.link();
+            self.lexer.has_identifier();
+            if self.lexer.peek_token(")")
+                && let Some(tp @ Type::Enum(_, struct_enum, _)) =
+                    self.parse_type_inner(u32::MAX, &n, false)
+            {
+                self.lexer.token(")");
+                *val = Value::Int(0);
+                self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                    from: Value::Int(0),
+                    from_tp: crate::data::I64.clone(),
+                    till: Value::Null,
+                    till_tp: Type::Null,
+                    inclusive: true,
+                    open_end: true,
+                    rev: true,
+                    whole_enum: Some((n, tp.clone(), struct_enum)),
+                });
+                return tp;
+            }
+            self.lexer.revert(link);
+        }
         let outer_rev = std::mem::replace(&mut self.reverse_iterator, true);
         let tp = self.expression(val);
+        if self.lexer.has_token("..") {
+            let incl = self.lexer.has_token("=");
+            let open_end = !incl && self.lexer.peek_token(")");
+            let mut till = Value::Null;
+            let till_tp = if open_end {
+                Type::Null
+            } else {
+                self.expression(&mut till)
+            };
+            self.reverse_iterator = outer_rev;
+            self.lexer.token(")");
+            if open_end {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)"
+                    );
+                }
+                *val = Value::Null;
+                return Type::Never;
+            }
+            let from_expr = std::mem::replace(val, Value::Null);
+            self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                from: from_expr,
+                from_tp: tp.clone(),
+                till,
+                till_tp,
+                inclusive: incl,
+                open_end: false,
+                rev: true,
+                whole_enum: None,
+            });
+            return Type::Iterator(
+                Box::new(tp.base().clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+        }
         let unconsumed_rev = self.reverse_iterator;
         self.reverse_iterator = outer_rev;
         self.lexer.token(")");

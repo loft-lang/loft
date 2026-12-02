@@ -255,11 +255,14 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
                                         `x as iterator<T>` makes a cursor of any source a `for`
-                                        walks — a vector (a slice, a literal), a text (`T` is
-                                        `character`), a type with `operator next` (stepped in
-                                        place) — stepping the same items in the same order, as
-                                        the stdlib generator that is that `for`; `T` must be what
-                                        the source walks.  A keyed collection (a sorted, an index,
+                                        walks — a vector (a slice, a literal, `rev`), a range
+                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`),
+                                        a plain enum or variant range (`E`, `rev(E)`, `(A..B)`),
+                                        a text or text slice (`T` is `character`), a type with
+                                        `operator next` (stepped in place) — stepping the same
+                                        items in the same order, as the generator that is that
+                                        `for`; `T` must be what the source walks.  A keyed
+                                        collection (a sorted, an index,
                                         a hash, a spatial, a trie) is a cursor over its records in
                                         key order, the generator that is the `for` over it, so a
                                         sorted or an index resumes by key (I-Resume) and a hash
