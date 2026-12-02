@@ -71,10 +71,10 @@ index a8649124a..a61b4718d 100644
                              }
                          } else if let Some(tail) = body.last_mut() {
                              // Named local: keep its own store; deliver a COPY
-diff --git a/src/scopes/free_vars.rs bsrc/scopes/free_vars.rs
+diff --git a/src/scopes/free_vars.rs b/src/scopes/free_vars.rs
 index a2d6b6c8a..b0536fd4d 100644
 --- a/src/scopes/free_vars.rs
-+++ bsrc/scopes/free_vars.rs
++++ b/src/scopes/free_vars.rs
 @@ -1419,19 +1419,6 @@ impl Scopes<'_> {
              // in program order is a reassignment whatever the first did.
              return vec![v_set(tmp, Value::Null), sunk];
