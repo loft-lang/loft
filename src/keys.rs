@@ -3834,6 +3834,15 @@ pub fn temp_held_view() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_TEMP_HELD_VIEW"))
 }
 
+/// `LOFT_NO_JOIN_BACKING_DISARM=1` — a local bound from a value JOIN whose arms are
+/// constructions keeps no record of the arms' work-refs, as before loft#2726: a later rebind to a
+/// view frees the record bare, and the arm's work-ref frees the same store number at exit.
+#[must_use]
+pub fn join_backing_disarm() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
+}
+
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
 /// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
 /// next pass's value reads the local (`for … { x = alt(x) ?? x }`).
