@@ -801,6 +801,9 @@ pub(super) fn version_access(
         ("OpSetFloat", Some(v)) => {
             format!("loft_vh_put_float(cx, {held}, {size}, {index}, {fld}, {v})")
         }
+        ("OpSetSingle", Some(v)) => {
+            format!("loft_vh_put_single(cx, {held}, {size}, {index}, {fld}, {v})")
+        }
         ("OpSetBoolean", Some(v)) => {
             format!("loft_vh_put_bool(cx, {held}, {size}, {index}, {fld}, {v})")
         }

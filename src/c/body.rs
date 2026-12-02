@@ -3334,7 +3334,7 @@ impl FnWriter<'_> {
             }
             // A 4-byte unsigned element (`u32`) is the same write through the held header, four
             // bytes wide.
-            ("OpSetInt" | "OpSetFloat" | "OpSetInt4Raw", [inner, fld, val]) => {
+            ("OpSetInt" | "OpSetFloat" | "OpSetSingle" | "OpSetInt4Raw", [inner, fld, val]) => {
                 let Some((vec, size, idx, report)) = elem(inner) else {
                     return Ok(None);
                 };
@@ -3346,10 +3346,10 @@ impl FnWriter<'_> {
                 let (index, value) = self.two(name, &[idx, val], ind)?;
                 if self.version_raw(args) {
                     let index = as_wint(index)?;
-                    let value = if name == "OpSetFloat" {
-                        as_float(value)?
-                    } else {
-                        as_int(value)?
+                    let value = match name {
+                        "OpSetFloat" => as_float(value)?,
+                        "OpSetSingle" => as_single(value)?,
+                        _ => as_int(value)?,
                     };
                     let code =
                         version::version_access(name, &held, size, fld, &index, Some(&value));
@@ -3358,6 +3358,11 @@ impl FnWriter<'_> {
                 let (f, put, value) = match name {
                     "OpSetInt" => ("loft_vh_set_int", "loft_vh_put_int", as_int(value)?),
                     "OpSetInt4Raw" => ("loft_vh_set_u32", "loft_vh_put_u32", as_int(value)?),
+                    "OpSetSingle" => (
+                        "loft_vh_set_single",
+                        "loft_vh_put_single",
+                        as_single(value)?,
+                    ),
                     _ => ("loft_vh_set_float", "loft_vh_put_float", as_float(value)?),
                 };
                 // `@FR-R-Base`'s counter clause for a WRITE (@C178): the counter of a range over
