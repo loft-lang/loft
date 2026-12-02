@@ -80,7 +80,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "stdlib_sources", "store", "store_budget", "store_census", "store_guard", "store_trace",
         "take_local", "text_calls", "text_null", "text_run", "timeout", "tls", "trace", "trie_db",
         "triggers", "tuple_links", "twins", "type_schema", "variables", "vec_copy", "vector",
-        "verify_self", "wasm", "wasm_assets", "web_browser", "web_bytes", "wrapper_inline",
+        "verify_self", "walks", "wasm", "wasm_assets", "web_browser", "web_bytes", "wrapper_inline",
         "ws_handshake",
     ]),
     ("front", [
@@ -151,7 +151,7 @@ RUNTIME: list[str] = [
     "paged_reader", "par_pool", "placement", "platform", "png_store", "process_run", "radix_db",
     "radix_tree", "resolution_scope", "rewrite_census", "runtime_error",
     "schema_sidecar", "siphash", "source_name", "stack_verify", "store", "store_budget", "store_census",
-    "store_guard", "store_trace", "text_null", "timeout", "tls", "trie_db", "vector", "wasm",
+    "store_guard", "store_trace", "text_null", "timeout", "tls", "trie_db", "vector", "walks", "wasm",
     "wasm_assets",
     "web_browser", "web_bytes", "ws_handshake",
 ]

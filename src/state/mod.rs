@@ -1053,6 +1053,7 @@ impl State {
     pub fn new(mut db: Stores) -> State {
         // DEFINED: the stack census reads the stack store whole (`Store::defined`).
         let stack_cur = db.database_defined(1000);
+        crate::walks::reset(&db.allocations);
         #[cfg(feature = "op-census")]
         db.tap.set_stack_store(stack_cur.store_nr);
         db.stack_store_at_zero = true; // #306 — protect slot 0 from whole-store frees
@@ -1924,6 +1925,7 @@ impl State {
         if !self.fnref_bufs.is_empty() || !self.fnref_calls.is_empty() {
             self.release_fnref_bufs(value);
         }
+        crate::walks::end_frame(self.call_stack.len() as u32, &self.database.allocations);
         self.call_stack.pop();
     }
 
@@ -2157,6 +2159,12 @@ impl State {
         }
         if self.coroutine_slot_matches(gen_ref) {
             let idx = gen_ref.rec as usize;
+            if let Some(frame) = self.coroutines[idx].as_ref() {
+                crate::walks::end_coroutine(
+                    (u64::from(frame.generation) << 32) | (idx as u64),
+                    &self.database.allocations,
+                );
+            }
             let mut owned_stores: Vec<DbRef> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
             // handle took a hold on it at the call (`(G-Hold)`, loft#1708).  Its locals were
@@ -2873,6 +2881,46 @@ impl State {
             .map_or(0, |e| e.0)
     }
 
+    /// `OpWalkBegin` (`@FR-I-Position`) — register a vector or slice walk owned by the running
+    /// frame (`flags & 2 == 0`) or active coroutine (`flags & 2 != 0`); `flags & 4 != 0` marks an
+    /// open-ended whole-vector walk (`[0, OPEN_HI)`).
+    #[must_use]
+    pub fn walk_begin(&self, vec: &DbRef, lo: i64, hi: i64, flags: u8, site: u16) -> i64 {
+        let rev = (flags & 1) != 0;
+        let (lo, hi) = if (flags & 4) != 0 {
+            (0, crate::walks::OPEN_HI)
+        } else {
+            (lo, hi)
+        };
+        let owner = if (flags & 2) != 0
+            && let Some(&idx) = self.active_coroutines.last()
+            && let Some(Some(frame)) = self.coroutines.get(idx)
+        {
+            crate::walks::Owner::Coroutine((u64::from(frame.generation) << 32) | (idx as u64))
+        } else {
+            crate::walks::Owner::Frame(self.call_stack.len() as u32)
+        };
+        crate::walks::begin(vec, lo, hi, rev, owner, site, &self.database.allocations)
+    }
+
+    /// `OpWalkStep` (`@FR-I-Position`) — advance `walk` by one step in `vec`.
+    #[must_use]
+    pub fn walk_step(&self, vec: &DbRef, walk: i64) -> i64 {
+        crate::walks::step(walk, vec, &self.database.allocations)
+    }
+
+    /// `OpWalkIsLast` (`@FR-I-Position`) — whether the item yielded last is `walk`'s final item.
+    #[must_use]
+    pub fn walk_is_last(&self, vec: &DbRef, walk: i64) -> bool {
+        crate::walks::is_last(walk, vec, &self.database.allocations)
+    }
+
+    /// `OpWalkEndFrame` (`@FR-I-Position`) — end all walks owned by the current frame (used at
+    /// the top of a `@FR-R-TailSelf` loop).
+    pub fn walk_end_frame(&self) {
+        crate::walks::end_frame(self.call_stack.len() as u32, &self.database.allocations);
+    }
+
     fn count_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
         if let Some(entry) = self.cursor_counts.get_mut(&(store_nr, rec, generation)) {
             entry.0 += 1;
@@ -3196,6 +3244,8 @@ impl State {
                 self.cursor_stash.insert(key, None);
             }
         }
+        let coro_uid = (u64::from(self.coroutine_frame_mut(idx).generation) << 32) | (idx as u64);
+        crate::walks::end_coroutine(coro_uid, &self.database.allocations);
         let frame = self.coroutine_frame_mut(idx);
 
         // Drop serialised state.
@@ -8007,6 +8057,7 @@ impl State {
             if let Some(args_vec) = argv_store {
                 self.database.free(&args_vec);
             }
+            crate::walks::end_frame(self.call_stack.len() as u32, &self.database.allocations);
             self.call_stack.pop();
             self.database.parallel_ctx = None;
         }
@@ -8026,6 +8077,7 @@ impl State {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.dispatch_ops(data)));
         drop(running);
         ran.unwrap_or_else(|payload| {
+            crate::walks::reset(&self.database.allocations);
             if crate::crash_report::panic_positions() {
                 let crash = &self.database.crash;
                 let (pc, _, _) = crash.last_context();

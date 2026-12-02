@@ -7,9 +7,8 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **2** — D-iter-23 and D-iter-24, opened 2026-12-01 with the rules under *Writes
-while a walk runs* (below, each with its issue; D-iter-20, D-iter-21 and D-iter-22 closed
-2026-12-01).  Before
+OPEN: **1** — D-iter-23, opened 2026-12-01 with the rules under *Writes while a walk runs*
+(below, with its issue; D-iter-20, D-iter-21, D-iter-22 and D-iter-24 closed 2026-12-01).  Before
 them the count was 0, and that zero was new, not the one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
 TYPE (`tests/scripts/1074-combinators-over-tuple-elements.loft`) but never varies what the
@@ -74,28 +73,25 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 > Guards `loft-suite/rules/binding/B-View/a-loop-variable-is-a-view-of-the-item.loft`,
 > `loft-suite/rules/heap/H-Materialise/a-disturbed-loop-variable-keeps-its-value.loft`.
 
-### D-iter-24 — OPEN (2026-12-01, loft#2725): a vector walk does not follow its elements
-- **Violates:** `(I-Position)` (the place is the element given last, followed through every move;
-  a reorder refused).
-- **Where:** a vector walk keeps a bare position (`x#index`, the step in `Parser::iterator`), and
-  no move operation knows a walk exists: `insert_vector`, `remove_vector`, `clear_vector`,
-  `sort_vector`, `reverse_vector` (`src/vector.rs`), `remove_vector_at`, `insert_vector_element`
-  (`src/database/`), and their C twins `loft_vec_insert`, `loft_vec_remove`, `loft_vec_clear`,
-  `loft_vec_sort`, `loft_vec_reverse`, `…_linked`, `…_remove_at` (`src/c/loft_rt.h`,
-  `loft_keyed.h`).  Only `x#remove` steps its own walk back.
-- **Effect:** measured on main @ 0526fcd0e2, both backends: a removal at or before the place
-  skips the next element (`1 2 4 5`); an insert before it gives the current one again
-  (`1 2 2 2 3 4 5`), and unbounded the loop never ends; a `sort` under the walk gives
-  `5 4 3 4 5`.  Silent.  Probe `full/r04`.
-- **Status:** OPEN — `@PLN236` C10 `c10-full-iterator.md` § S2v.
-- **Removal:** a side table of the walks active on a vector, keyed by `(store#, vector
-  record#)` — the record `collection_rec` derives from the slot every move and every step
-  already receives — in `Stores` and in `loft_cx`.  A walk that can meet a move (a body or
-  filter that is not read-only, every cursor) registers its place there, and steps from it.
-  Each move adjusts the places registered on its vector.  Growth that moves the vector to a
-  new record re-keys its entries.  A reorder is refused where the compiler sees the walk, and
-  halts naming it where it does not.  The table holds the walks active at one time — about
-  the depth of the walks under way — so a move scans a short list.
+> **D-iter-24 — OPENED AND CLOSED (2026-12-01, loft#2725). A vector walk did not follow its
+> elements across moves or refuse reorders.**  `(I-Position)`, rewrites.md `(R-WalkPlain)`: the
+> walk's place is the element given last, followed through every element-moving mutation, and
+> reordering a walked vector is refused where visible (unless followed immediately by `break` or
+> `return` of that walk) and halts at runtime where opaque.  **Effect.**  Measured on main @
+> 0526fcd0e2, both backends: removing at or before the place skipped the next element (`1 2 4 5`);
+> inserting before it yielded the current element again (`1 2 2 2 …`, unbounded hang); `sort` /
+> `reverse` under a walk silently scrambled visited elements (`5 4 3 4 5`).  **Fix.**  Added the
+> active-walk table (`src/walks.rs`, `loft_walk_*` in `src/c/loft_rt.h`) keyed by
+> `(store_nr, vec_rec)` plus tracked holder `DbRef` and split between `Owner::Frame` and
+> `Owner::Coroutine`, hooked all 19 Rust and 18 C vector shift/clear/resize/compact/rotate/reorder
+> paths (enforced by `doc_hygiene::vector_shift_sites_notify_active_walks`), and added
+> `src/parser/walk_position.rs` (`LOFT_NO_WALK_PLAIN=1` switch, `(R-WalkPlain)` census) for
+> compile-time reorder refusal and selective walk registration across `for`, slice walks,
+> comprehensions, combinators, format `for`, and cursors.  Guards
+> `loft-suite/rules/iteration/I-Position/a-vector-walk-follows-its-elements.loft`,
+> `loft-suite/rules/iteration/I-Position/a-reorder-under-a-running-walk-halts.loft`,
+> `loft-suite/rules/iteration/I-Position/a-reorder-under-a-visible-walk-is-refused.loft`,
+> `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 
 ### D-iter-23 — OPEN (2026-12-01, loft#2724): `x#remove` is refused in a slice walk, and a cursor has no `#remove`
 - **Violates:** `(I-Remove)`.

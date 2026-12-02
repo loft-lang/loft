@@ -1335,6 +1335,33 @@ fn OpWalkLast(
   at_key: const u8,
   end_key: const u8
 ) -> boolean;
+// `@FR-I-Position` — registered vector and slice walks (`src/walks.rs`, `loft_rt.h`).
+// Declared `#cold` at the end of the operator list so no existing hot, normal or cold opcode
+// renumbers.
+fn OpWalkBegin(vec: vector, lo: integer, hi: integer, flags: const u8, site: const u16) -> integer;
+#cold
+#rust"s.walk_begin(&@vec, @lo, @hi, @flags, @site)"
+fn OpWalkVec(vec: vector, walk: integer) -> vector[vec];
+#cold
+#rust"crate::walks::holder_of(@walk, @vec, &s.database.allocations)"
+fn OpWalkStep(vec: vector, walk: integer) -> integer;
+#cold
+#rust"s.walk_step(&@vec, @walk)"
+fn OpWalkEnd(walk: integer);
+#cold
+#rust"crate::walks::end(@walk, &s.database.allocations);"
+fn OpWalkIsLast(vec: vector, walk: integer) -> boolean;
+#cold
+#rust"s.walk_is_last(&@vec, @walk)"
+fn OpWalkItemAt(walk: integer) -> integer;
+#cold
+#rust"crate::walks::item_at(@walk, &s.database.allocations)"
+fn OpWalkEndFrame();
+#cold
+#rust"s.walk_end_frame();"
+fn OpWalkReordered(vec: vector);
+#cold
+#rust"crate::walks::reordered(&@vec, &s.database.allocations);"
 
 // --- Path helpers ---
 

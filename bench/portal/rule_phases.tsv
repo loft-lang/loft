@@ -178,6 +178,7 @@ R-VecCopy	ir	5	0	20	0	0
 R-Version	c	16	0	0	0	134
 R-Version/nest	c	11	0	0	0	44
 R-View	c	43	0	0	0	239
+R-WalkPlain	parse	8	53	0	0	0
 R-WorkBuffer	parse	38	310	0	0	0
 R-WorkBuffer/onward	parse	26	779	0	0	0
 R-WorkBuffer/result	parse	11	31	0	0	0

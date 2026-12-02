@@ -12623,6 +12623,9 @@ const OP_INT: &[&str] = &[
     "OpRemIntNullable",
     "OpCastIntFromText",
     "OpCastLongFromText",
+    "OpWalkBegin",
+    "OpWalkStep",
+    "OpWalkItemAt",
 ];
 const OP_BOOL: &[&str] = &[
     "OpEqInt",
@@ -12655,6 +12658,7 @@ const OP_BOOL: &[&str] = &[
     "OpNeContent",
     "OpEqRef",
     "OpNeRef",
+    "OpWalkIsLast",
 ];
 const OP_REF: &[&str] = &[
     "OpPlaceRecord",
@@ -12675,6 +12679,7 @@ const OP_REF: &[&str] = &[
     "OpChildRec",
     "OpCopyClosure",
     "OpCoroutineRetain",
+    "OpWalkVec",
 ];
 const OP_ENUM: &[&str] = &[
     "OpGetEnum",

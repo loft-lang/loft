@@ -158,9 +158,6 @@ fn admitted(data: &Data, d_nr: u32, ops: &Ops) -> Option<(Vec<Plan>, u16, Value)
             if cx.frees.is_empty() {
                 return Err("the wrapper is freed nowhere");
             }
-            if cx.moves.is_empty() {
-                return Err("the vector is never moved into the exit literal");
-            }
             Ok(())
         });
         match verdict {

@@ -32,6 +32,7 @@
 mod intervals;
 mod slots_v2;
 mod validate;
+pub(crate) mod walk_replace;
 
 pub use intervals::compute_intervals;
 // @PLAN53 — the aligned V2 allocator is the only allocator; scopes.rs drives
@@ -666,7 +667,7 @@ pub struct Function {
     /// `@FR-I-Replace` — pass-2 walk/cursor sites and `=` replacement writes recorded for
     /// `Parser::isolate_replaced_walk_sources`.  `None` on functions without collection walks,
     /// cursors or non-scalar `=` writes so ordinary functions allocate nothing.
-    pub(crate) walk_replace: Option<Box<crate::parser::walk_replace::WalkReplaceFn>>,
+    pub(crate) walk_replace: Option<Box<walk_replace::WalkReplaceFn>>,
     /// The `match`/`is` payload bindings of a `text` field whose writes the parser MIRRORS
     /// back into the subject's field (#673): each write to one is followed by an
     /// `OpSetText(subject, offset, binding)` wrapped in a `text_mirror` block.  Such a binding
@@ -4633,7 +4634,7 @@ impl Function {
         }
         let src_tp = self.tp(src);
         let src_d = if matches!(src_tp.base(), Type::RefVar(_)) || self.is_loop_step_view(src) {
-            // @FR-O-Proxy, @FR-I-Item — a destination with deps views the link or loop step; only an owner copies.
+            // @FR-O-Proxy asks copy, @FR-I-Item — a destination with deps views the link or loop step; only an owner copies.
             if !self.tp(v).depend().is_empty() {
                 return None;
             }

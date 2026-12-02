@@ -220,7 +220,25 @@ fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) {
         e
     };
     let pos = if voids { Pos::Void } else { Pos::Return };
+    let op_walk_begin = cx.data.def_nr("OpWalkBegin");
+    let has_walk = op_walk_begin != u32::MAX && {
+        let mut found = false;
+        for op in &ops {
+            op.walk(&mut |n| {
+                if matches!(n, Value::Call(d, _) if *d == op_walk_begin) {
+                    found = true;
+                }
+            });
+        }
+        found
+    };
     let mut body = block(ops, Some(pos), &[], 0, cx);
+    if has_walk {
+        let op_end_frame = cx.data.def_nr("OpWalkEndFrame");
+        if op_end_frame != u32::MAX {
+            body.insert(0, Value::Call(op_end_frame, Vec::new()));
+        }
+    }
     if voids {
         // A void body that reaches its end returns; only a jump stays in the loop.
         body.push(Value::Return(Box::new(Value::Null)));

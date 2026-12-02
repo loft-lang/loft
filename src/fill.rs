@@ -396,6 +396,14 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     database_n_p::<false>,
     cursor_keep_count::<false>,
     cursor_count::<false>,
+    walk_begin::<false>,
+    walk_vec::<false>,
+    walk_step::<false>,
+    walk_end::<false>,
+    walk_is_last::<false>,
+    walk_item_at::<false>,
+    walk_end_frame::<false>,
+    walk_reordered::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -774,6 +782,14 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     database_n_p::<true>,
     cursor_keep_count::<true>,
     cursor_count::<true>,
+    walk_begin::<true>,
+    walk_vec::<true>,
+    walk_step::<true>,
+    walk_end::<true>,
+    walk_is_last::<true>,
+    walk_item_at::<true>,
+    walk_end_frame::<true>,
+    walk_reordered::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1152,6 +1168,14 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     database_n_p_r,
     cursor_keep_count_r,
     cursor_count_r,
+    walk_begin_r,
+    walk_vec_r,
+    walk_step_r,
+    walk_end_r,
+    walk_is_last_r,
+    walk_item_at_r,
+    walk_end_frame_r,
+    walk_reordered_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7220,6 +7244,114 @@ fn walk_last<const F: bool>(s: &mut State) {
 fn walk_last_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     walk_last::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_begin<const F: bool>(s: &mut State) {
+    let operands = s.operands(3);
+    let v_flags = operands.get::<u8>(0);
+    let v_site = operands.get::<u16>(1);
+    let v_hi = s.get_stack_m::<F, i64>();
+    let v_lo = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = s.walk_begin(&v_vec, v_lo, v_hi, v_flags, v_site);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_begin_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_begin::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_vec<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = crate::walks::holder_of(v_walk, v_vec, &s.database.allocations);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_vec_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_vec::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_step<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = s.walk_step(&v_vec, v_walk);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_step_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_step::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_end<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    crate::walks::end(v_walk, &s.database.allocations);
+}
+
+fn walk_end_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_end::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_is_last<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    let new_value = s.walk_is_last(&v_vec, v_walk);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_is_last_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_is_last::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_item_at<const F: bool>(s: &mut State) {
+    let v_walk = s.get_stack_m::<F, i64>();
+    let new_value = crate::walks::item_at(v_walk, &s.database.allocations);
+    s.put_stack_m::<F, _>(new_value);
+}
+
+fn walk_item_at_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_item_at::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_end_frame<const F: bool>(s: &mut State) {
+    s.walk_end_frame();
+}
+
+fn walk_end_frame_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_end_frame::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn walk_reordered<const F: bool>(s: &mut State) {
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    crate::walks::reordered(&v_vec, &s.database.allocations);
+}
+
+fn walk_reordered_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    walk_reordered::<true>(s);
     s.regs_out()
 }
 
