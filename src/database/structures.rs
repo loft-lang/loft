@@ -2414,7 +2414,7 @@ impl Stores {
         }
         store.buffer(v_rec).copy_within(from..to, 0);
         store.set_u32_raw(v_rec, 4, n);
-        crate::walks::keep_range(db, lo, hi - lo, &self.allocations);
+        crate::walks::keep_range(db, lo, hi - lo, &mut self.allocations);
         true
     }
 
@@ -3034,7 +3034,7 @@ impl Stores {
                 let rec = store.claim(words);
                 store.set_u32_raw(db.rec, db.pos, rec);
                 store.set_u32_raw(rec, 4, 0);
-                crate::walks::allocated(db, rec, &self.allocations);
+                crate::walks::allocated(db, rec, &mut self.allocations);
             }
         }
         let new_db = vector::vector_append(db, size, &mut self.allocations);
@@ -3225,7 +3225,7 @@ impl Stores {
             let new_vec = store.resize(vec_rec, vector::checked_vec_cap(total, size));
             if new_vec != vec_rec {
                 store.set_u32_raw(db.rec, db.pos, new_vec);
-                crate::walks::rekey(db.store_nr, vec_rec, new_vec, &self.allocations);
+                crate::walks::rekey(db.store_nr, vec_rec, new_vec, &mut self.allocations);
                 // track the relocation so the length write below lands
                 // in the current record instead of the freed one.
                 vec_rec = new_vec;

@@ -860,8 +860,6 @@ pub struct Store {
     /// not-taken branch on an ordinary run.  Kept alongside the buffer so growth and moves
     /// update it automatically.
     init_shadow: Vec<u32>,
-    /// `@FR-I-Position`, `@FR-C-Own` — active vector and slice walks for this context (`stores[0]`).
-    pub walks: crate::walks::WalkTable,
     /// Where a production run's DISCARDED write lands (`@FR-H-WriteLocked`): scratch that
     /// nothing reads, grown to the widest discarded write.  The store's own, so no other
     /// thread writes it (`@FR-C-Own`).
@@ -1489,7 +1487,6 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1698,7 +1695,6 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1818,7 +1814,6 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1944,7 +1939,6 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3768,7 +3762,6 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3870,7 +3863,6 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3948,7 +3940,6 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
-            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]

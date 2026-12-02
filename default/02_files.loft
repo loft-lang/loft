@@ -1349,7 +1349,7 @@ fn OpWalkStep(vec: vector, walk: integer) -> integer;
 #rust"s.walk_step(&@vec, @walk)"
 fn OpWalkEnd(walk: integer);
 #cold
-#rust"crate::walks::end(@walk, &s.database.allocations);"
+#rust"crate::walks::end(@walk, &mut s.database.allocations);"
 fn OpWalkIsLast(vec: vector, walk: integer) -> boolean;
 #cold
 #rust"s.walk_is_last(&@vec, @walk)"
