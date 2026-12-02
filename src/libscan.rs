@@ -330,12 +330,31 @@ pub fn scan_type_refs(content: &str) -> Vec<String> {
 }
 
 pub fn scan_type_declarations(content: &str) -> Vec<String> {
+    scan_declarations(content, false)
+}
+
+/// The names a file declares that a type position or a literal can name: its top-level
+/// types ([`scan_type_declarations`]) and every variant of its enums (`Run` in
+/// `enum Mode { Idle, Run { speed: integer } }`).  The auto-`use` type trigger leaves each
+/// alone — a script's own variant `Run { speed: 9 }` must not load a library whose public
+/// struct is also `Run` (`@FR-F-Order`: the enum may be declared below the literal).
+#[must_use]
+pub fn scan_declared_type_names(content: &str) -> Vec<String> {
+    scan_declarations(content, true)
+}
+
+fn scan_declarations(content: &str, variants: bool) -> Vec<String> {
     let b = content.as_bytes();
     let n = b.len();
     let mut names: Vec<String> = Vec::new();
     let mut i = 0usize;
     let mut depth = 0usize;
     let mut keyword_pending = false;
+    // `enum Name … {` seen at the top level: the body opens at depth 1, and an identifier
+    // there right after its `{` or a `,` is a variant's name.
+    let mut enum_head = false;
+    let mut in_enum_body = false;
+    let mut prev_sig = 0u8;
     while i < n {
         let c = b[i];
         if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
@@ -383,8 +402,19 @@ pub fn scan_type_declarations(content: &str) -> Vec<String> {
             }
         }
         match c {
-            b'{' => depth += 1,
-            b'}' => depth = depth.saturating_sub(1),
+            b'{' => {
+                depth += 1;
+                if enum_head && depth == 1 {
+                    in_enum_body = true;
+                }
+                enum_head = false;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    in_enum_body = false;
+                }
+            }
             _ => {}
         }
         if is_ident_start(c) {
@@ -393,18 +423,27 @@ pub fn scan_type_declarations(content: &str) -> Vec<String> {
                 i += 1;
             }
             let word = &content[start..i];
+            let variant = variants && in_enum_body && depth == 1 && matches!(prev_sig, b'{' | b',');
+            if (keyword_pending || variant)
+                && word.as_bytes()[0].is_ascii_uppercase()
+                && !names.iter().any(|w| w == word)
+            {
+                names.push(word.to_string());
+            }
             if keyword_pending {
-                if word.as_bytes()[0].is_ascii_uppercase() && !names.iter().any(|w| w == word) {
-                    names.push(word.to_string());
-                }
                 keyword_pending = false;
             } else {
                 keyword_pending = depth == 0 && matches!(word, "struct" | "enum" | "type");
+                if depth == 0 && word == "enum" {
+                    enum_head = true;
+                }
             }
+            prev_sig = b'a';
             continue;
         }
         if !c.is_ascii_whitespace() {
             keyword_pending = false;
+            prev_sig = c;
         }
         i += 1;
     }
@@ -620,6 +659,17 @@ mod tests {
         assert_eq!(
             scan_type_declarations(src),
             vec!["File", "Format", "Meters"]
+        );
+    }
+
+    #[test]
+    fn declared_type_names_add_every_enum_variant() {
+        let src = "fn f() -> Mode { Run { speed: 1 } }\nenum Mode { Idle, Run { speed: integer = 3 } }\n\
+                   enum Box<T> { Full { v: T }, Nil }\nstruct Unit { m: Mode = Idle }\n";
+        assert_eq!(scan_type_declarations(src), vec!["Mode", "Box", "Unit"]);
+        assert_eq!(
+            scan_declared_type_names(src),
+            vec!["Mode", "Idle", "Run", "Box", "Full", "Nil", "Unit"]
         );
     }
 
