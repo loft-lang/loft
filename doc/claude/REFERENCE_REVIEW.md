@@ -833,7 +833,7 @@ differently and only a cell could ever have caught the claim.
 
 | chapter source | reviewed through | commit |
 |---|---|---|
-| `default` | 2026-11-30 | `9b4bfd893d` |
+| `default` | 2026-12-02 | `8aaa6531a9` |
 | `doc/00-vs-python.html` | 2026-11-30 | `9b4bfd893d` |
 | `doc/00-vs-rust.html` | 2026-12-02 | `0526fcd0e2` |
 | `doc/install.html` | 2026-12-02 | `4a3d42baab` |
