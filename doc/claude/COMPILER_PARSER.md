@@ -580,7 +580,7 @@ is not blocked. `v#remove` is explicitly allowed, filtered loop or not — it is
 **Empty-body stubs (`parse_function`, `def_code` in `state.rs`):**
 A function whose body is an empty block `{ }` AND whose first parameter is named `self` is
 treated as an intentional polymorphic stub. Two effects:
-- `parse_function` skips the `test_used` call that would emit "Parameter self is never read".
+- no `never-read` warning for `self`: a receiver never warns, stub or not (its name is what makes the method).  `parse_function` also skips the `test_used` call.
 - `def_code` detects the empty `Value::Block` case, performs normal argument claiming (so that
   owned references like Text/Reference get their lifecycle managed correctly), then emits only
   `OpReturn` — the stub silently returns null for its declared return type.

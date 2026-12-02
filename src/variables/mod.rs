@@ -5506,9 +5506,14 @@ impl Function {
             {
                 Self::report_unread_last_write(lexer, var, spelled);
             }
+            // A method's receiver is exempt: the name `self` is what makes the function a
+            // method, so the lint's cures (drop it, name it `_self`) both turn the method into
+            // a free function and break every `x.m()` call.  A dispatch default or an
+            // interface implementation that answers without its receiver is correct as written.
             if var.reads() == 0
                 && !var.captured
                 && !var.incoming_reported
+                && !(var.argument && spelled == "self")
                 && data.def_nr(spelled) == u32::MAX
             {
                 lexer.to(var.source);
