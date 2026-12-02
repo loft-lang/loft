@@ -725,6 +725,17 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   if e.first_pass {
     rd = build_closure_record(e, vars, rec_nm, caps, body, written);
     e.b.data.definitions[d].closure_record = rd;
+    if rd >= 0 && e.context >= 0 {
+      cur_ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+      if !(cur_ret is TyOptional) {
+        match cur_ret {
+          TyFunction { args, result: c_res, dep: _, consts } => {
+            el::set_returned(e, e.context, ir::TyFunction { args: args, result: c_res, dep: [65534], consts: consts });
+          },
+          _ => {}
+        }
+      }
+    }
     return ex(ir::NdNull, lambda_value_type(e, d));
   }
   rd = el::def_nr(e, rec_nm);

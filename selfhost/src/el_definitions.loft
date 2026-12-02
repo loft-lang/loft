@@ -2957,6 +2957,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
   // the body and records that, the second finds it on the definition.
+  entry_rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
   if infers && !e.first_pass {
     rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
@@ -3181,12 +3182,14 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
       }
     }
     // A body answering a function value is typed as the declared function type: the closure
-    // slot its value names is the result's dep (`callee_frame1`), not the block's.
+    // slot its value names is the result's dep (`callee_frame1`), not the block's; pass 2 keeps
+    // pass 1's `callee_frame_seen` (`65534`) note on the block (`@FR-O-Borrow-Final`).
     if el_types::base(rt) is TyFunction {
       match code {
         NdBlock { block } => {
           bl = block[0];
-          bl.result = [el_types::without_deps(rt)];
+          keep_cf = [for d0 in el_types::deps(entry_rt) if d0 == 65534 { d0 }];
+          bl.result = [el_types::with_deps(el_types::without_deps(rt), keep_cf)];
           code = ir::NdBlock { block: [bl] };
         },
         _ => {}

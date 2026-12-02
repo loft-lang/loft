@@ -667,7 +667,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
 
 // `x#index` of a loop variable: the loop's own counter (the `x#index` local its `for` made).
 // The other attributes (`#first`, `#remove`, `#break`, a file's `#read`…) are refused by name.
-pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?) -> Ex {
+pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?, at: integer = -1) -> Ex {
   // (A `name#attr` read is a mention of `name`, loft#1834's `mark_user_named`.)
   mv = el_vars::var(vars, var);
   if mv >= 0 && el_vars::name_of(vars, mv) == var {
@@ -763,6 +763,9 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       kl = vars.key_loops[kl_at]!;
       el_vars::in_use(vars, kl.iter, true);
       kl_node = if kl.cv >= 0 { ir::NdVar { n: kl.cv } } else if kl.fie >= 0 { el_ex_assign::expression(e, vars, kl.fie).code } else { ir::NdNull };
+      if at >= 0 && (kl.fie >= 0 || el_types::holds_generator(e, elem, [])) {
+        _ = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3));
+      }
       return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
     }
     // (A walk of an ORDERED keyed collection — `sorted`, `index` — removes through the walk's state:
@@ -783,8 +786,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         // (An index names its own store type, a sorted one its record's.)
         karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
         krem = el_ir::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
+        kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
+        step_rm = if at >= 0 && (kfield || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
+          el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
+        } else {
+          lv
+        };
         if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
-          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: lv });
+          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
           if kfrel != null {
             return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
           }

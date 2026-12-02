@@ -829,7 +829,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SMatch { subject, arms } => el_ex_match::match_expr(e, vars, subject, arms, node: n),
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
-    SVarAttr { var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp),
+    SVarAttr { at, var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp, at: at),
     SJump { kind, e: je } => el_ex_null::jump(e, vars, kind, je),
     SIndex { at, e: ie, keys, range, inclusive, hi, limit, spatial } => {
       if range && limit == null && !spatial && len(keys) <= 1 && len(hi) <= 1 {

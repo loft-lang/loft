@@ -180,6 +180,7 @@ pub struct Vars {
   // The `x#count` counter a body asked of an open loop (`Function::loop_count_of`), by its loop
   // variable.
   pub loop_counts: vector<LoopCounter>,
+  pub loop_steps: vector<LoopCounter> = [],
   // The `while` loops open: loops of their own in `#break`'s count, which `active_loops` (the
   // `for` loops) does not hold.
   pub whiles: integer = 0,
@@ -1617,6 +1618,53 @@ pub fn pop_loop(v: Vars) -> integer {
     if c.lv == lv {
       v.loop_counts = [for k in v.loop_counts if k.lv != lv { k }];
       return c.count;
+    }
+  }
+  -1
+}
+
+// `Variables::ensure_loop_step_var` (`@FR-I-Item`): mint or reuse `{lv}`'s loop-step view.
+pub fn ensure_loop_step_var(v: Vars, lv: integer, pos: ir::Position) -> integer {
+  if !v.active_loops.contains(lv) {
+    return lv;
+  }
+  for s in v.loop_steps {
+    if s.lv == lv {
+      return s.count;
+    }
+  }
+  t = tp(v, lv);
+  tb = el_types::base(t);
+  has_heap = match tb {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyHash { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  };
+  if !has_heap || tb is TyRefVar {
+    return lv;
+  }
+  nm = "__cur_{name_of(v, lv)}#@{pos.line}:{pos.pos}";
+  step = add_variable(v, nm, t);
+  set_defined(v, step);
+  set_skip_free(v, step, "ensure_loop_step_var");
+  if !v.loop_vars.contains(step) {
+    v.loop_vars += [step];
+  }
+  v.loop_steps += [LoopCounter { lv: lv, count: step }];
+  step
+}
+
+pub fn take_loop_step_var(v: Vars, lv: integer) -> integer {
+  for s in v.loop_steps {
+    if s.lv == lv {
+      v.loop_steps = [for k in v.loop_steps if k.lv != lv { k }];
+      return s.count;
     }
   }
   -1

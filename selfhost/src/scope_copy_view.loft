@@ -169,7 +169,9 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
   }
   rd = -1;
   if shape.plain >= 0 {
-    rd = owned_record(f, t);
+    if !own::is_loop_step_view(f, shape.plain) {
+      rd = owned_record(f, t);
+    }
   } else {
     tt = scope_fn::tp(f, t);
     if record_of(tt) >= 0 {
@@ -928,8 +930,11 @@ fn walk_cands(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, cands: vector
     return;
   }
   match n {
-    NdSet { var: t, inner } => if scope_fn::unspan(inner) is NdVar && walk_record(scope_fn::tp(f, t)) >= 0 && !scope_fn::has(cands, t) {
-      cands += [t];
+    NdSet { var: t, inner } => match scope_fn::unspan(inner) {
+      NdVar { n: a } => if !own::is_loop_step_view(f, a) && walk_record(scope_fn::tp(f, t)) >= 0 && !scope_fn::has(cands, t) {
+        cands += [t];
+      },
+      _ => {}
     },
     _ => {}
   }
