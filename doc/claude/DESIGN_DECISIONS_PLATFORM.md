@@ -619,36 +619,39 @@ Decided 2026-11-25 (owner).
 order](PACKAGES.md#resolution-order) and § Developing a library you use; guards
 `tests/lib_flag_override.rs` and `tests/loft_develop.rs`.
 
-## C178 — A unit's held-header checks are decided when the program is built, never by a runtime test
+## C178 — Every loader walks what it loads, so no access tests a length; a write tests a lock only where a lock set at run time can reach it
 
-**Decision.** A unit (a program built whole) that reaches no source of an unwalked store writes
-its accesses through held headers without the room (`@FR-R-Header`, THE SOUND UNIT); one that
-reaches no source of a locked store writes through them without the lock test
-(`@FR-H-WriteLocked-Unit`); an element write at a counter proven in `[0, len)` is the proven
-write (`@FR-R-Base`'s counter clause).  A unit that reaches a source keeps the checks.  Code
-built apart from its callers (a hosted or precompiled library) is written twice, like a generic
-instantiated per kind of store, and each call site takes the instance its arguments' stores are
-proven to allow when the program is built; a call site that proves nothing takes the checked
-instance.  No version is ever picked by a test at run time.
-**Why.** The checks guard only stores loaded without the walk (`@FR-S-Sound`) or locked, which
-most programs never have, yet every access paid for them, through register pressure more than through their own instructions.  Decided when the
-program is built, they are exact where they can fire and absent where they cannot; a version
-picked at run time would put a test back.
-**Risk.** The two source lists in the rules are the whole safety argument.  A loader, mapped
-file or foreign byte source that can produce an unwalked store and is missing from its list lets
-a header that claims more than its record holds reach code written without the room: reads and
-writes outside the store's memory, a crash or a silent overwrite rather than a wrong value.  A
-lock source missing from its list turns a refused write into a silent successful one.  So every
-operation that can produce an unwalked or a locked store is classified in the rules when it
-lands, before it ships, and a guard compares the lists with the operations the standard library
-defines.
-**Revisit when.** A source cannot be classified when the program is built, or the two instances
-of a library function cost more code than their speed is worth.
-Decided 2026-12-02 (owner) — [record](DESIGN_DECISIONS-history.md#c178--a-units-held-header-checks-are-decided-when-the-program-is-built-never-by-a-runtime-test).
-**Holds at:** `@C178` — [rewrites.md](formal/rewrites.md) `(R-Header)` THE SOUND UNIT and
-`(R-Base)`'s counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Unit)`; guard
-`tests/store_image_sound.rs` (a unit that reaches `store_load` keeps the room on every route,
-the proven ones included).  Not built yet: the C writer keeps every check.  Owed with the build:
-the reachability predicate in the C writer, the two instances for separately built units, cells
-for `#lock`, `file_map`, a written constant and a library function called with a loaded store,
-and the guard that compares the source lists with the standard library.
+**Decision.** Every loader runs `@FR-S-Sound`'s walk on what it binds before anything reads it —
+`store_load`, `store_load_untrusted`, both URL loaders, and the lazy and paged loaders for each
+record they bring in — and refuses an image that fails.  So no vector's length ever claims more
+than its record holds, and an access through a held header is held to the length alone
+(`@FR-R-Header` THE ROOM); the room check is gone from every program.  A constant and data the
+program does not own are never written (refused when the program is built; a constant handed to
+a writing parameter is a copy), so a write through a held header tests the lock only where its
+store can be one a `#lock = true` reaches (`@FR-H-WriteLocked-Static`).  An element write at a
+counter proven in `[0, len)` is the proven write (`@FR-R-Base`'s counter clause).  Nothing is
+decided per program: no line elsewhere in a program changes the code a loop is written with.
+**Why.** The checks guarded only bytes loaded without the walk and stores locked at run time,
+yet every access in every program paid for them.  Paying instead at the load — once, in
+proportion to the data, by the code that loads — keeps the program itself quick: a program
+feels quick by its loops, not by its loads.  A switch over the whole program (one `store_load`
+anywhere making every loop slower) was proposed and rejected for exactly that.
+**Risk.** The every-load walk is the whole argument for the room.  A way for bytes from outside
+to enter a store without the walk — a new loader, a mapped file, a native library's bytes —
+lets a length that lies reach code that trusts it: reads and writes outside the store's memory,
+a crash or a silent overwrite rather than a wrong value.  Each such entry point runs the walk
+before anything reads what it bound, and its guard loads a changed image and expects the
+refusal.  On the lock side, a new way for a store to become read-only at run time joins
+`#lock`, or a refused write becomes a silent successful one.
+**Revisit when.** A loader's walk costs more than the owner's bound (a load up to 20 % slower),
+or a source of outside bytes cannot be walked before it is read.
+Decided 2026-12-02 (owner) — [record](DESIGN_DECISIONS-history.md#c178--every-loader-walks-what-it-loads-so-no-access-tests-a-length-a-write-tests-a-lock-only-where-a-lock-set-at-run-time-can-reach-it).
+**Holds at:** `@C178` — [structures.md](formal/structures.md) `(S-Sound)` (the walk at every
+load, and the risk), [rewrites.md](formal/rewrites.md) `(R-Header)` THE ROOM and `(R-Base)`'s
+counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Static)`; guard
+`tests/store_image_sound.rs`.  Not built yet: `store_load` and the trusted, lazy and paged
+loaders skip the walk, and every access still tests the room and the lock.  Owed with the
+build: the walk in those loaders, the room and lock tests removed from the accessors, the lock
+test kept where a `#lock` reaches, proven counter writes, and guards — a changed image refused
+by each loader, a `#lock`ed store's write still refused, and a guard that every loader the
+standard library defines walks.

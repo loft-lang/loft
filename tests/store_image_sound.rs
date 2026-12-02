@@ -438,7 +438,7 @@ fn a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-// `@C178` — this unit reaches `store_load`, so it keeps the room (THE SOUND UNIT does not apply).
+// `@C178` — the same, for the checked and long routes: the room until the load walks.
 // `@FR-R-Header` — a loop that holds a vector's header takes its length once and reads and
 // writes elements through a raw base.  The length comes from the record's own word, so in a
 // store loaded with a plain `store_load` (no walk) a word that claims more than the record
@@ -540,8 +540,10 @@ fn a_hoisted_loop_reads_no_further_than_the_record_holds() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-// `@C178` — this unit reaches `store_load`, a source of an unwalked store, so every route below
-// keeps the room: a build that elides the room here reads outside the store and fails.
+// `@C178` — a changed image must never be read outside its store.  Today `store_load` skips the
+// walk and the room holds every route below inside the record; once every loader walks
+// (`@FR-S-Sound`), the load refuses this image instead.  A build that drops the room before the
+// walk is in place reads outside the store and fails here.
 // `@FR-R-Header`, THE ROOM, on the PROVEN routes: a counter over `len(v)` reads through the
 // proven-index accessor, and an element walk over a vector of records through the held
 // element and its address.  Their index is inside the length word, so a changed word is all

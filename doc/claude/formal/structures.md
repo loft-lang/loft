@@ -230,11 +230,23 @@ it may place blocks differently, but it must write each kind of block the same w
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
               records, a hash's table and entries, an array's and an ordered's elements, an
               index's nodes and records, a spatial's and a trie's nodes and records, and a
-              stored reference.  It runs when the
-              program asks: store_verify answers it for a value, and the loaders for a file
-              from elsewhere — store_load_untrusted and the URL loaders — ask it before
-              anything else reads the image, and refuse (S-Gate's answer) when it fails.
-              store_load does not run it.
+              stored reference.  It runs at EVERY LOAD (@C178): store_load,
+              store_load_untrusted, store_load_url and store_load_url_trusted run it on
+              the image before anything else reads it, and the lazy and paged loaders
+              (store_bind_lazy, store_load_key and the other key, prefix, box and range
+              loaders) on each record they bring in, before it is read; each refuses
+              (S-Gate's answer) when it fails.  store_verify answers it for a value.  So
+              no store a program holds has a number that does not hold — in particular no
+              vector, sorted vector, array or text claims more than its block holds — and
+              code reading one never tests for it (R-Header).  THE RISK: that sentence is
+              the whole argument.  A way for bytes from outside to enter a store without
+              this walk — a new loader, a mapped file, a native library's bytes — lets a
+              length that lies reach code that trusts it, which reads and writes outside
+              the store's memory: a crash or a silent overwrite, not a wrong value.  Every
+              such entry point runs the walk before anything reads what it bound, and its
+              guard loads a changed image and expects the refusal.  Not built yet: today
+              store_load and the trusted, lazy and paged loaders skip the walk, and
+              (R-Header)'s accesses still test the room.
   (S-Guard)   beside an image at <path> may lie its GUARD <path>.guard, UTF-8 lines:
                 LOFT-GUARD v1
                 image=<SHA-256 of the image's bytes, 64 hex digits>
