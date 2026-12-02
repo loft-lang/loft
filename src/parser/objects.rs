@@ -8231,7 +8231,8 @@ impl Parser {
             match base_tp.base() {
                 Type::Enum(e, true, _) => *e == td_nr,
                 Type::Reference(v, _) => {
-                    self.data.def_type(*v) == DefType::EnumValue && self.data.def(*v).parent == td_nr
+                    self.data.def_type(*v) == DefType::EnumValue
+                        && self.data.def(*v).parent == td_nr
                 }
                 _ => false,
             }
