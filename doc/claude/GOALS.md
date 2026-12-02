@@ -229,7 +229,11 @@ library function and no construct makes a program markedly slower somewhere else
 from the hot code must not change that code's speed — loading a settings file, one `#lock`,
 an unrelated import.  What a feature costs is paid where it is used (a loader pays for checking
 what it loads) or decided per value by the data's own flow, never by whether the program
-contains it anywhere (`@C178`).
+contains it anywhere (`@C178`).  Nor does loft ask the programmer to learn optimisation idioms:
+the plain spelling is the fast one.  `s += part` in a loop builds the text in place, where
+Python taught a generation to collect parts in a list and `join` them, and C to manage the
+buffer by hand.  A spelling that is slower than a less obvious equivalent is a defect of the
+compiler or the stdlib, fixed there — never a pattern for the programmer to memorise.
 
 ### Fixable end to end — the open-source lesson
 
