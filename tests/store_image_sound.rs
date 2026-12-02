@@ -587,7 +587,10 @@ fn a_proven_index_and_an_element_walk_read_no_further_than_the_record_holds() {
     assert_eq!(u32_at(&image, rs * 8 + 4), 3, "the records' length");
     let held_v = (u32_at(&image, v * 8) as usize * 8 - 8) / 8;
     let held_r = (u32_at(&image, rs * 8) as usize * 8 - 8) / 16;
-    assert!((3..1000).contains(&held_v) && (3..1000).contains(&held_r), "{held_v} {held_r}");
+    assert!(
+        (3..1000).contains(&held_v) && (3..1000).contains(&held_r),
+        "{held_v} {held_r}"
+    );
     let mut changed = image.clone();
     changed[v * 8 + 4..v * 8 + 8].copy_from_slice(&1_000_000u32.to_le_bytes());
     changed[rs * 8 + 4..rs * 8 + 8].copy_from_slice(&1_000_000u32.to_le_bytes());
