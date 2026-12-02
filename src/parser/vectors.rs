@@ -7180,6 +7180,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 || (self.data.width32() && matches!(in_t.base(), Type::Integer(s) if s.is_wide()))
             {
                 self.expected = in_t.base().clone();
+            } else if let Some(instance) = self.literal_context(in_t) {
+                // loft#2731 — a generic literal as an element builds the declared element's
+                // instance (`xs: vector<Idx<Tag>> = [Idx { n: 1 }]`).
+                self.expected = instance;
             }
             let item_pos = *self.lexer.peek_pos();
             let parsed = self.parse_operators(&in_t.clone(), &mut p, &mut parent_tp, 0);
