@@ -42,4 +42,5 @@ rules/rewrites/R-DeferredCopy/a-deferred-copy-is-taken-before-every-disturbance-
 rules/rewrites/R-DeferredCopy/a-reference-derived-from-a-deferred-copy-moves-with-the-copy.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/rewrites/R-RefillText/a-kept-elements-text-write-blocks-the-mint-hoist-and-reads-stay-right.loft	LOFT_NO_WORK_BUFFER_POOL	CLEAN
 rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	CLEAN
+rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft	LOFT_NO_INSTANCE_ELEM_ORIGIN	CLEAN
 rules/types/N-Shape/a-record-local-reassigned-after-a-literal-build-releases-what-it-displaces.loft	LOFT_NO_OWNER_WITNESS	STATIC
