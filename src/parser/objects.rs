@@ -3085,6 +3085,11 @@ impl Parser {
             t = self.data.def(d_nr).returned().clone();
             if self.data.def_type(d_nr) == DefType::Function {
                 t = Type::Routine(d_nr);
+            } else if self.is_whole_enum_copy(d_nr) {
+                let tp = self.parse_object(d_nr, code);
+                if tp != Type::Unknown(0) {
+                    return tp;
+                }
             } else if matches!(
                 self.data.def_type(d_nr),
                 DefType::Struct | DefType::EnumValue
@@ -7431,6 +7436,12 @@ impl Parser {
             }
             _ => None,
         };
+        // `@FR-B-Copy` — `E { ..base }` on a struct-enum is the whole-value copy, the update
+        // road with no named fields (loft#2728).
+        if self.data.def_type(td_nr) == DefType::Enum {
+            self.lexer.revert(link);
+            return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
+        }
         // Pass 1 met this literal's `..base` after its fields; pass 2 takes the update road
         // here, before the roads below mint a work reference for a record the update never
         // builds.
@@ -8021,6 +8032,26 @@ impl Parser {
         clippy::too_many_lines,
         reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
     )]
+    /// `E {` followed by `..` (or a `field:`): the whole-value copy of a struct-enum (`@FR-B-Copy`,
+    /// loft#2728).  Looked ahead so an `E {` that is not one — a block after a type name —
+    /// parses as it did.
+    fn is_whole_enum_copy(&mut self, d_nr: u32) -> bool {
+        if self.data.def_type(d_nr) != DefType::Enum
+            || !matches!(self.data.def(d_nr).returned(), Type::Enum(_, true, _))
+            || !self.lexer.peek_token("{")
+        {
+            return false;
+        }
+        // `E { ..base }`, or `E { f: …` — a field named where the copy names none, which the
+        // update refuses with its cure.
+        let link = self.lexer.link();
+        self.lexer.cont();
+        let copy = self.lexer.peek_token("..")
+            || (self.lexer.has_identifier().is_some() && self.lexer.peek_token(":"));
+        self.lexer.revert(link);
+        copy
+    }
+
     fn parse_object_update(
         &mut self,
         td_nr: u32,
@@ -8034,7 +8065,11 @@ impl Parser {
         self.lexer.token("{");
         let name = self.data.def(td_nr).name().to_string();
         let variant = self.data.def_type(td_nr) == DefType::EnumValue;
-        if !variant && self.data.def_type(td_nr) != DefType::Struct {
+        // `E { ..base }`: a copy of a whole struct-enum, which names no fields — which variant
+        // the base holds is a runtime fact, and the copy carries its tag (loft#2728).
+        let whole_enum = self.data.def_type(td_nr) == DefType::Enum
+            && matches!(self.data.def(td_nr).returned(), Type::Enum(_, true, _));
+        if !variant && !whole_enum && self.data.def_type(td_nr) != DefType::Struct {
             if !self.first_pass {
                 self.lexer.pos_diagnostic(
                     Level::Error,
@@ -8060,7 +8095,9 @@ impl Parser {
             Some(v) => (v, false),
             None => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
         };
-        if !self.first_pass && self.vars.tp(dest).is_unknown() {
+        // A whole-enum copy types its destination as the enum in both passes: a pass-1 bind
+        // from a variant base would type it as the variant.
+        if (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
             self.change_var_type(dest, &ret);
         }
         let parent_tp = Type::Reference(td_nr, crate::data::Deps::none()).depending(dest);
@@ -8070,6 +8107,20 @@ impl Parser {
         loop {
             if self.lexer.peek_token("..") {
                 break;
+            }
+            if whole_enum {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`{name} {{ ..base }}` copies a whole `{name}` and names no fields — to \
+                         change a field, name the variant: `V {{ f: e, ..(base as V) }}` inside \
+                         `if base is V`"
+                    );
+                }
+                self.skip_object_body();
+                *code = Value::Null;
+                return Type::Never;
             }
             let field_link = self.lexer.link();
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
@@ -8175,7 +8226,18 @@ impl Parser {
         // Both passes judge the base; pass 2 says so.  A pass-1 bind of a base of another type
         // would type `dest` as that type, and pass 2 then reported the mismatch in the
         // assignment's words instead of these.
-        let is_same = matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr);
+        let is_same = if whole_enum {
+            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
+            match base_tp.base() {
+                Type::Enum(e, true, _) => *e == td_nr,
+                Type::Reference(v, _) => {
+                    self.data.def_type(*v) == DefType::EnumValue && self.data.def(*v).parent == td_nr
+                }
+                _ => false,
+            }
+        } else {
+            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
+        };
         let absent = is_same && matches!(base_tp, Type::Optional(_));
         // A variant literal over a base typed as its ENUM: which variant the base holds is a
         // runtime fact, and the update makes no runtime check (loft-lang/plans#202 P2b) — the
@@ -8214,7 +8276,13 @@ impl Parser {
                     ),
                 );
             } else if !absent && !self.first_pass {
-                let kind = if variant { "variant" } else { "type" };
+                let kind = if variant {
+                    "variant"
+                } else if whole_enum {
+                    "enum or one of its variants"
+                } else {
+                    "type"
+                };
                 self.lexer.pos_diagnostic(
                     Level::Error,
                     &base_pos,
@@ -8353,17 +8421,21 @@ impl Parser {
             ops.push(bind);
         }
         ops.append(&mut writes);
+        // The literal's value is the record it names: a struct or a variant, or a whole enum.
+        let value_tp = |deps| {
+            if whole_enum {
+                Type::Enum(td_nr, true, deps)
+            } else {
+                Type::Reference(td_nr, deps)
+            }
+        };
         if fresh {
             ops.push(Value::Var(dest));
-            *code = v_block(
-                ops,
-                Type::Reference(td_nr, crate::data::Deps::frame1(dest)),
-                "Object",
-            );
-            Type::Reference(td_nr, crate::data::Deps::none())
+            *code = v_block(ops, value_tp(crate::data::Deps::frame1(dest)), "Object");
+            value_tp(crate::data::Deps::none())
         } else {
             *code = Value::Insert(ops);
-            Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())))
+            Type::Rewritten(Box::new(value_tp(crate::data::Deps::none())))
         }
     }
 

@@ -417,7 +417,12 @@ the same way when the base's type IS that variant: a `Bin` local, parameter, fie
 result, or the checked cast `..(n as Bin)` inside `if n is Bin`.  The copy carries the tag, so no
 check runs when the program does.  A base typed as the enum (`n: Node`) may hold any of its
 variants and is refused, naming that cast; a generic enum's variant has no type of its own, so
-there `match` on the base and build the variant from its fields.
+there `match` on the base and build the variant from its fields.  A whole **struct-enum** is
+copied by naming the enum: `saved = Ty { ..st.expect }` copies whichever variant the base holds,
+tag and fields, and names no fields of its own (`(B-Copy)`).  It is the copy to take before a call
+that may change the place, which a plain `saved = st.expect` — a view of the place — does not
+survive.  A generic enum's copy names its instance on the binding, `t: Tr<integer> = Tr { ..h.t }`,
+as a generic struct's does.
 
 **A nullable STRUCT-enum (`Shape?`) works** as a local, a parameter, a return, a struct FIELD and
 a `vector<Shape?>` element — `= null`, `== null`, truthiness, `??`, `match` and reassignment in

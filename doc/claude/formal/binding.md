@@ -181,7 +181,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   whatever shape `b` has (a view of a place is held, then copied).  A
                   variant literal `V { …, ..b }` takes `b` only when its static type IS
                   `V`, so the copy carries the tag and no runtime check is made; a `b`
-                  typed as V's enum is refused.  For a type that
+                  typed as V's enum is refused.  A whole struct-enum is copied by naming
+                  the enum, `E { ..b }` with `b` an `E` or one of its variants: the copy
+                  carries whichever tag `b` holds, and names no fields (loft#2728) — so
+                  every record type spells its whole-value copy `T { ..b }`.  For a type that
                   owns a droppable without `OpCopy`, such a bind is a compile-time error on
                   its own line, whatever follows it ([heap.md](heap.md) H-Copy-Refuse); with
                   `OpCopy` it takes a second lease (H-Copy-Lease).

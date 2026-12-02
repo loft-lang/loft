@@ -17,7 +17,7 @@ Literals, closures, string literals and string formatting.  Part of the language
 | Boolean          | `true`, `false`                     |
 | Null             | `null`                              |
 | String           | `"hello world"`                     |
-| Record / variant | `Pt { x: 1, y: 2 }`, `Pt { x, y }`, `Pt { x, ..base }` (`@FR-E-Record`) |
+| Record / variant | `Pt { x: 1, y: 2 }`, `Pt { x, y }`, `Pt { x, ..base }`, a whole struct-enum `Ty { ..base }` (`@FR-E-Record`, `@FR-B-Copy`) |
 | Function ref     | `double_score` (the bare name)      |
 | Lambda (long)    | `fn(x: integer) -> integer { x * 2 }` |
 | Lambda (short)   | `\|x\| { x * 2 }`                    |

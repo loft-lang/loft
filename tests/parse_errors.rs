@@ -1519,7 +1519,7 @@ fn an_optional_enum_variant_payload_may_hold_its_enum() {
         "enum CycE { Leaf, Branch { n: CycE? } }
 fn test() {
     e = Branch { n: null };
-    assert(\"{e}\" == \"{{n:null}}\", \"an absent child renders null\");
+    assert(\"{e}\" == \"Branch {{n:null}}\", \"an absent child renders null\");
 }"
     );
 }
