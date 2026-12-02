@@ -732,7 +732,7 @@ impl Run<'_> {
         let join_base = self.join_witness(node, x, val);
         let call_fresh = minted_at(val.unspan()).or_else(|| minted_at(tail));
         let is_fn = matches!(
-            self.data.def(self.d_nr).variables.tp(x),
+            self.data.def(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Function(..)
         );
         // A reassignment whose lowering stashes the old store and frees it after the value,
@@ -907,7 +907,9 @@ impl Run<'_> {
                 .def(self.d_nr)
                 .attributes()
                 .get(i)
-                .is_some_and(|a| !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_)))
+                .is_some_and(|a| {
+                    !a.hidden && !matches!(a.typedef.base(), crate::data::Type::RefVar(_))
+                })
         })
     }
 

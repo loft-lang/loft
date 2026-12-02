@@ -581,9 +581,13 @@ impl Parser {
         if missing.0 == 0 {
             return;
         }
-        let fresh = matches!(code.unspan(), Value::Call(d, _)
-            if matches!(self.data.def_type(*d), crate::data::DefType::Function)
-                && matches!(self.data.def(*d).returned().base(), Type::Iterator(..)));
+        let fresh = match code.unspan() {
+            Value::Call(d, _) => {
+                matches!(self.data.def_type(*d), crate::data::DefType::Function)
+                    && matches!(self.data.def(*d).returned().base(), Type::Iterator(..))
+            }
+            _ => false,
+        };
         if fresh {
             if missing.has(crate::data::CursorKeeps::COUNT) {
                 let made = std::mem::replace(code, Value::Null);
