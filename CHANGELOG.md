@@ -78,6 +78,15 @@ rest of `t` from `c` onward.  Code that added the slice start back by hand (`t[a
 now write `t[c#index..]` directly; code that wanted the 0-based character pass count uses
 `c#count`.
 
+**A `for` over a cursor variable steps the cursor.**  `for x in c` with `c` a cursor walked a
+copy, so `c` was where it started after the loop; it now steps `c` itself, and a function handed
+`c` inside the loop sees its position.  To walk a copy, write `d = c; for x in d`.
+
+**Sorting or reversing a vector inside a loop over it is refused.**  `for x in v { v.sort(); }`
+compiled and skipped or repeated elements; the compiler now refuses a reorder of the collection
+a loop is walking, unless a `break` or `return` follows it.  A reorder reached through a cursor
+the compiler cannot see halts the program instead.
+
 **A text of one NUL character is a text, not `null`.**  Absence used to be spelled as the text
 `"\0"`, so a lone NUL — from input, `text_from_bytes([0])`, a slice of a longer text — read as
 `null`, and any text built from it went `null` too.  Now `null` is no text at all, and `""` and
