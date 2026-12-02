@@ -9134,6 +9134,7 @@ impl State {
                 match a.typedef.base() {
                     Type::Float => st.put_stack(f64::from_bits(arg.scalar as u64)),
                     Type::Boolean => st.put_stack(arg.scalar != 0),
+                    Type::Enum(_, false, _) => st.put_stack(arg.scalar as u8),
                     Type::Text(_) if arg.text_len == crate::host_abi::TEXT_NULL_LEN => {
                         st.put_stack(Str::null());
                     }

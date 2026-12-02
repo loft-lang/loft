@@ -53,6 +53,17 @@ session: `const game = new Game(); game.start(files); game.resume_frame()` in pl
 one page no longer share a session.  A page of your own that imports the old names needs these
 lines changed; the gallery and the documentation pages are.
 
+**A struct-enum variant prints its name wherever it is held.**  `c = NdInt { n: 7 }; "{c}"`
+printed `{n:7}`, while the same value in a `Node` local, field or parameter printed
+`NdInt {n:7}`.  It now prints `NdInt {n:7}` everywhere, so adding a type annotation or passing
+the value to a function no longer changes its text.  Output that relied on the bare `{n:7}` for a
+variant-typed value changes; `:j` is as it was.
+
+**An enum's own `operator to_text` is used.**  It was ignored without a word, and `"{c}"` printed
+the built-in text.  Now a plain enum or a struct-enum with its own `operator to_text` prints
+through it, as a struct's does: in a hole, by `as text`, as a field or element, with its spec.
+`:j` still writes the built-in form.
+
 **A format hole with a spec checks its name like any other hole.**  `"{qx:.6}"` is read exactly as
 `"{qx}"` is: a name nobody declared is reported as unknown, and a name bound inside a block that
 has ended is reported as out of scope.  Before, the `:` of the spec let such a hole slip past both

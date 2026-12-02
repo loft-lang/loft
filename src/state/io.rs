@@ -920,6 +920,15 @@ impl State {
     fn call_display_override(&mut self, o: u32, db: DbRef) -> String {
         let mut this = crate::host_abi::LibArg::ZERO;
         this.dbref = db;
+        // A plain enum is a byte, not a record: its override takes the value the walk met.
+        if self.data_ptr.get().is_some_and(|d| {
+            matches!(
+                d.def(o).attributes().first().map(|a| &a.typedef),
+                Some(crate::data::Type::Enum(_, false, _))
+            )
+        }) {
+            this.scalar = i64::from(self.database.store(&db).get_byte(db.rec, db.pos, 0) as u8);
+        }
         let mut spec = crate::host_abi::LibArg::ZERO;
         spec.text_ptr = "".as_ptr();
         spec.text_len = 0;
