@@ -20,6 +20,7 @@ loft-suite/rules/binding/B-Disturb/2433-a-write-through-a-view-or-link-ends-the-
 loft-suite/rules/binding/B-Disturb/an-element-view-read-before-an-element-first-append-is-not-moved.loft
 loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft
 loft-suite/rules/binding/B-Ref-Alias/2195-a-by-value-parameter-keeps-the-record-a-ref-rebind-displaced.loft
+loft-suite/rules/binding/B-Ref-Alias/a-null-written-to-a-collection-reaches-every-name-for-it.loft
 loft-suite/rules/binding/B-Ref-Intro/1372-a-reference-links-a-nullable-slot.loft
 loft-suite/rules/binding/B-Ref-Lvalue/a-generator-parameter-or-local-is-a-place-a-link-names.loft
 loft-suite/rules/binding/B-Ref-Repoint/157-link-repoint.loft
@@ -99,6 +100,7 @@ loft-suite/rules/closures/L-Apply/a-fn-field-read-off-a-call-runs-the-call-once.
 loft-suite/rules/closures/L-Apply/a-fn-ref-call-binds-a-link-parameter.loft
 loft-suite/rules/closures/L-Apply/a-fn-ref-call-forwards-a-link-parameter.loft
 loft-suite/rules/closures/L-Apply/a-function-value-that-returns-a-function-compiles-natively.loft
+loft-suite/rules/closures/L-CapHeap/1715-a-null-that-arrived-as-a-value-shares-its-backing-with-a-closure.loft
 loft-suite/rules/closures/L-CapKeep/2272-a-fn-ref-bound-in-every-arm-keeps-the-arm-that-ran.loft
 loft-suite/rules/closures/L-CapKeep/2273-a-fn-ref-copied-out-of-a-field-is-a-copy.loft
 loft-suite/rules/closures/L-CapOne/2281-the-record-that-leaves-on-this-run-owns-the-capture.loft
@@ -219,6 +221,7 @@ loft-suite/rules/heap/H-Drop/1582-a-vector-rebind-releases-what-it-displaces-aft
 loft-suite/rules/heap/H-Drop/1588-a-tuple-releases-at-its-own-turn.loft
 loft-suite/rules/heap/H-Drop/1594-a-tuple-member-is-released-once.loft
 loft-suite/rules/heap/H-Drop/1596-a-vector-rebound-from-a-call-result-releases-it.loft
+loft-suite/rules/heap/H-Drop/1597-a-vector-of-vectors-releases-its-inner-elements.loft
 loft-suite/rules/heap/H-Drop/1600-a-local-bound-inside-an-if-arm-is-released-at-the-arms-end.loft
 loft-suite/rules/heap/H-Drop/1607-a-vector-bound-in-both-arms-is-released-at-its-arms-end.loft
 loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft
@@ -748,6 +751,7 @@ loft-suite/rules/types/N-Road/1993-a-nullable-record-parameter-crosses-as-its-fi
 loft-suite/rules/types/N-Road/every-shape-takes-the-same-road-in-both-spellings.loft
 loft-suite/rules/types/N-Shape/1493-a-branch-arm-yielding-a-locals-field-delivers-a-copy.loft
 loft-suite/rules/types/N-Shape/1616-a-text-local-promoted-to-the-return-buffer-keeps-its-question-mark.loft
+loft-suite/rules/types/N-Shape/1739-a-null-inner-vector-element-is-absent-on-every-route.loft
 loft-suite/rules/types/N-Shape/1948-a-par-worker-may-answer-null.loft
 loft-suite/rules/types/N-Shape/2316-a-condition-that-is-an-if-answering-a-nullable-boolean-is-tested-as-one.loft
 loft-suite/rules/types/N-Shape/2317-a-destination-passed-text-native-fills-a-nullable-text-local.loft
@@ -762,6 +766,7 @@ loft-suite/rules/types/P-Cap-Ty/a-pattern-capture-takes-the-type-its-pattern-mat
 loft-suite/rules/types/P-Opt-Ty/a-full-width-narrow-capture-keeps-its-top-value.loft
 loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft
 loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft
+loft-suite/rules/types/T-Chk-Lam/a-lambda-body-converts-into-its-expected-return.loft
 loft-suite/rules/types/T-Chk/2337-an-empty-literal-arm-builds-its-fields-collection.loft
 loft-suite/rules/types/T-Sub/1932-a-declared-integer-local-takes-an-enum-tag.loft
 loft-suite/rules/types/T-Syn/a-struct-literal-inside-sizeof-or-type-name-synthesises-its-type.loft
@@ -954,6 +959,7 @@ tests/scripts/49-init-fields.loft
 tests/scripts/50-tuples.loft
 tests/scripts/501-map-filter-literal-receiver.loft
 tests/scripts/503-vector-reference-alias.loft
+tests/scripts/505-collection-capture.loft
 tests/scripts/507-par-vector-fnref.loft
 tests/scripts/508-empty-arm-real-empty-vector.loft
 tests/scripts/51-coroutines.loft
@@ -994,6 +1000,7 @@ tests/scripts/890-consumed-lift-double-free.loft
 tests/scripts/899-unbound-file-read-only-vector.loft
 tests/scripts/899-unbound-file-read-temp.loft
 tests/scripts/915-loop-variable-per-loop.loft
+tests/scripts/923-nullable-vector-element-schema.loft
 tests/scripts/927-trie-spatial-linked-group.loft
 tests/scripts/953-call-result-into-nested-vector.loft
 tests/scripts/974-accessor-returned-record-borrows-its-container.loft

@@ -42,6 +42,7 @@ use el_ex_name;
 use el_ex_bind;
 use el_ex_into;
 use el_ex_proof;
+use scope_handles;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -2788,6 +2789,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       x = ex(x.code, el_types::with_deps(x.tp, []));
     }
   }
+  if op == "=" && v >= 0 && el_types::base(x.tp) is TyIterator && scope_handles::handle_rhs_kinds(e.b, x.code)[0]! {
+    el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
+  }
   // A tuple local holding a heap member, bound whole, is copied member by member
   // (`tuple_whole_bind_copy`).
   if op == "=" {
@@ -2926,7 +2930,19 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         vars.field_link_syn[fl] = fsyn;
       }
     }
-    return ex(el_ir::v_set(v, x.code), ir::TyVoid);
+    kset = el_ir::v_set(v, x.code);
+    if !e.first_pass {
+      match el_ir::unspan(x.code) {
+        NdVar { n: klsrc } => {
+          klslot = el_ex_closure::null_local_slot(e, vars, klsrc);
+          if len(klslot) > 0 {
+            return ex(ir::NdInsert { items: klslot + [kset] }, ir::TyVoid);
+          }
+        },
+        _ => {}
+      }
+    }
+    return ex(kset, ir::TyVoid);
   }
   kg: vector<ir::Node> = [];
   if !e.first_pass && keyed_kind(el_types::base(kcur)) && !(el_types::base(kcur) is TyVector) && !(kcur is TyRefVar) && keyed_kind(el_types::base(x.tp)) && !(x.code is NdInsert) && !(x.code is NdNull) {
@@ -3290,7 +3306,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       kclear = el_ir::cl(e, "OpClearKeyed", [vv, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(cb)) }]);
       return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [kclear, mark] }), ir::TyVoid);
     }
-    if vars.amp_vectors.contains(v) {
+    if vars.amp_vectors.contains(v) || vars.vec_links.contains(v) {
       return ex(el_ir::v_if(test, ir::NdNull, ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [vv]), mark] }), ir::TyVoid);
     }
     match cb {
@@ -3316,7 +3332,19 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   set_node = el_ir::v_set(v, x.code);
-  ex(if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node }, ir::TyVoid)
+  out_node = if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node };
+  if op == "=" && !e.first_pass && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false } && el_types::is_collection(el_types::base(el_types::peel_link(x.tp))) {
+    match el_ir::unspan(x.code) {
+      NdVar { n: lsrc } => {
+        lslot = el_ex_closure::null_local_slot(e, vars, lsrc);
+        if len(lslot) > 0 {
+          return ex(ir::NdInsert { items: lslot + [out_node] }, ir::TyVoid);
+        }
+      },
+      _ => {}
+    }
+  }
+  ex(out_node, ir::TyVoid)
 }
 
 // `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own

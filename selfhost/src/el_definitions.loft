@@ -1752,6 +1752,10 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
 // another parameter or calls (Rust hoists those into a `__dflt` function) is refused by name.
 fn param_default(e: el::El, init: integer, pt: ir::TypeT) -> ir::Node? {
   vars = el_vars::new_vars("__default", e.file);
+  if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
+    vars.lambda_node = init;
+    vars.lambda_hint = el_types::base(pt);
+  }
   x = el_ex_assign::expression(e, vars, init);
   if x.tp is TyNull {
     return ir::NdNull;
@@ -1779,6 +1783,9 @@ fn param_default(e: el::El, init: integer, pt: ir::TypeT) -> ir::Node? {
   }
   // A text default is the text itself (`convert` of text to text is no conversion).
   if el_types::base(x.tp) is TyText && el_types::base(pt) is TyText {
+    return x.code;
+  }
+  if el_types::base(x.tp) is TyFunction && el_types::base(pt) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(pt)) {
     return x.code;
   }
   c = el_convert::convert(e, vars, x.code, x.tp, pt, false);

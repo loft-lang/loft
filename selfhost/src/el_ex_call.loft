@@ -2759,6 +2759,9 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
     }
   }
   nm = el_types::elem_name(e, inner);
+  if nm == "" && el_ex_base::has_nullable_vec_elem(inner) {
+    nm = el_ex_base::registration_name(e, inner);
+  }
   // The element's `vector<…>` definition may be made later on pass 1; the buffer is minted
   // there all the same, as `add_defaults` mints it, so its number is pass 1's.
   if !(el_types::base(ret) is TyVector) || (!e.first_pass && (nm == "" || el::def_nr(e, "vector<{nm}>") < 0)) {
@@ -3604,16 +3607,32 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       // element's plain vector too, `vector<vector<integer>>` for a `vector<vector<integer>?>` —
       // then refused: register, then refuse.)
       pin = match inner { TyOptional { inner: oi } => oi, _ => ir::TyVoid };
-      pvn = if fbn != "" { fbn } else if pin is TyVector || pin is TySingle || pin is TyCharacter { el_types::elem_name(e, pin) } else { "" };
+      pvn = if fbn != "" { fbn } else if pin is TyVector { el_ex_base::registration_name(e, pin) } else if pin is TySingle || pin is TyCharacter { el_types::elem_name(e, pin) } else { "" };
       if pvn != "" && el::def_nr(e, "vector<{pvn}>") < 0 {
         // (At the lexer's place past the format string: the placeholder, its `}` and the closing
         // quote read.)
         pvd = el::add_def(e, "vector<{pvn}>", el::pos_at(e, if e.at >= 0 { e.at + 3 } else { 0 }), el::DT_VECTOR);
-        e.b.data.definitions[pvd].returned = [ir::TyVector { inner: el_types::without_deps(pin), dep: [] }];
+        if !(pin is TyVector) {
+          e.b.data.definitions[pvd].returned = [ir::TyVector { inner: el_types::without_deps(pin), dep: [] }];
+        }
         e.b.data.definitions[pvd].parent = el_ex_base::type_def_nr(e, el_types::without_deps(pin));
         if fbn != "" && !e.first_pass {
           el::refuse(e, "a formatted vector of nullable scalars whose plain vector has no definition yet");
           return;
+        }
+      }
+      if el_ex_base::has_nullable_vec_elem(inner) {
+        if nm == "" {
+          nm = el_ex_base::registration_name(e, inner);
+        }
+        if !e.first_pass {
+          vk = el_ex_base::stored_row(e, ir::TyVector { inner: inner, dep: [] });
+          if pin is TyVector && pvn != "" && vk >= 0 {
+            pvd2 = el::def_nr(e, "vector<{pvn}>");
+            if pvd2 >= 0 && el::def(e, pvd2).known_type == el_schema::NO_TYPE {
+              e.b.data.definitions[pvd2].known_type = vk;
+            }
+          }
         }
       }
       // The first pass knows no row of a struct this file declares (`format_vector_row` answers
@@ -4483,7 +4502,7 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
           wds = el_types::deps(el_vars::tp(vars, w));
           bk = if el_vars::tp(vars, w) is TyVector && len(wds) > 0 { wds[0] } else { -1 };
           el_vars::set_var_type(vars, w, el_types::with_deps(el_vars::tp(vars, w), []));
-          if lhs is TyVector && len(el_types::deps(lhs)) == 0 {
+          if el_types::base(lhs) is TyVector && len(el_types::deps(lhs)) == 0 {
             el_vars::set_skip_free(vars, w, "build_null_coalesce_default_inner");
           } else if backed {
             el_vars::mark_inline(vars, w, "build_null_coalesce_default_inner");

@@ -64,13 +64,21 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
         continue;
       }
     }
+    saved_ln = vars.lambda_node;
+    saved_lh = ex(ir::NdNull, vars.lambda_hint);
     if n#index < len(want_elems) && keyed_kind(el_types::base(want_elems[n#index]!)) {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
+    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
+      vars.lambda_node = n;
+      vars.lambda_hint = el_types::base(want_elems[n#index]!);
+    }
     x = el_ex_assign::expression(e, vars, n);
     vars.expect_node = saved_expect_node;
     vars.expect = saved_expect.tp;
+    vars.lambda_node = saved_ln;
+    vars.lambda_hint = saved_lh.tp;
     if el_types::is_unknown(x.tp) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -177,9 +185,14 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [pmn])];
       continue;
     }
-    if !(is_scalar(x.tp) || x.tp is TyText || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec) {
+    if !(is_scalar(x.tp) || x.tp is TyText || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec) {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if !e.first_pass && el_types::base(x.tp) is TyFunction {
+      items += [el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp))];
+      tps += [x.tp];
+      continue;
     }
     // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
     if x.tp is TyText && !in_boxed_tail {
