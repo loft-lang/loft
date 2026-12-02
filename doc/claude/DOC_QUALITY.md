@@ -64,18 +64,10 @@ short is the goal — not long and simple.
 
 ### Earn trust, do not ask for it
 
-Public text — the release notes, CHANGELOG.md, user docs, a post — earns a programmer's trust
-with facts the reader can check, and never asks for trust.
-
-- Say what changed and what a program now does.  A speed claim names the benchmark that
-  measures it (`bench/22_expr`, a performance-portal routine), so a reader can run it.
-- Compare against loft's own previous release, never against another language.  No
-  superlatives ("ahead of", "the first", "unlike Rust").
-- Comparisons with other languages live in the places built for them, each claim with its
-  check: [VS_RUST.md](VS_RUST.md) and the programs in `tests/comparisons/`.
-
-Behaviour people verify themselves builds trust; claims and comparisons read as marketing and
-cost it.
+A guideline for public text — the release notes, CHANGELOG.md, user docs, a post: earn a
+programmer's trust with facts the reader can check, rather than asking for it.  Say what
+changed and what a program now does, and keep superlatives out ("ahead of", "the first").  A
+measured comparison is fine when it names what it measured; a sweeping claim is not.
 
 ---
 
