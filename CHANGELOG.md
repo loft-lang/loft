@@ -302,7 +302,10 @@ it.  Every vector and slice walk, comprehension, `map`, `filter`, `reduce`, and 
 cursor now keeps its place across insertions, removals, slices (`v[a..b]` moves its end too) and
 `clear`, while plain read-only loops pay zero overhead; reordering (`sort`, `reverse`) under an
 active walk is refused at compile time where visible and halted at run time through an opaque
-cursor.
+cursor.  The walk follows a change made through any other name for the same vector too: a `&`
+link to it (`bv = &buf`, `bi = &h.items`, `hr = &h`), or a second parameter given the same
+vector (`g(buf, buf)`, `g(h.items, h)`), which used to leave the loop variable on the element that
+shifted into its slot.  Walks inside `par` workers follow their elements the same way.
 
 **A loop variable keeps its value when its collection changes, and a walk keeps the collection it started with.**
 Removing, inserting or replacing records in a `vector`, slice, `sorted`, `index` or `hash` during a
