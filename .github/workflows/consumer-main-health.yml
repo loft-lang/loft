@@ -26,8 +26,9 @@
 # ⚠ `loft test --native` attributes a file's failure to every test in it (loft#1649), so a
 # native red names the FILE; the interpreter leg names the test.
 #
-# The private consumer (Moros-Economy-Development) needs `secrets.CONSUMER_TOKEN` with read
-# access; without it that consumer is SKIPPED with a notice rather than reported green.
+# The private consumers (Moros-Economy-Development, zero-trust-shared-files) need
+# `secrets.CONSUMER_TOKEN` with read access; without it each is SKIPPED with a notice rather
+# than reported green.
 #
 # Also a REUSABLE workflow: `release.yml` calls it on the tag's commit, so a release is
 # proven against the programs built with loft — both backends, every package — and not
@@ -130,7 +131,7 @@ jobs:
             repo: jjstwerff/zero-trust-shared-files
             ref: main
             packages: 'lib/* protocol/* plugins/* client/* server/* tools/*'
-            private: false
+            private: true
     steps:
       - name: Selected?
         id: sel
