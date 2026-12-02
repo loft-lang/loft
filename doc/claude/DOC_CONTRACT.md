@@ -46,7 +46,7 @@ PR gate that refuses a NEW stamp, history or two-h1 finding or a doc crossing 10
 24. Every `make` target or flag named in prose resolves. — RELEASE § 0d · report: `doc_review.py`
 25. A comparison claim is a program in `tests/comparisons/`; its rationale is a link, never a restatement. — [SUBJECTS](SUBJECTS.md) · gate: `wrap::comparisons`
 26. A library ships a guide, `docs/01-getting-started.loft`, whose numbers are measured. — [LIBRARY_AUTHORING](LIBRARY_AUTHORING.md) § 2c
-27. CHANGELOG.md is plain language under `## YYYY-MM`; CHANGELOG_TECHNICAL.md records every change. — DEVELOPMENT § Documentation updates
+27. CHANGELOG.md is plain language under `## YYYY-MM`; CHANGELOG_TECHNICAL.md records every change.  Release text earns trust: it says what changed and how to check it, with no superlative and no comparison with another language. — DEVELOPMENT § Documentation updates, DOC_QUALITY § Earn trust, do not ask for it
 28. Every section of LOFT.md / STDLIB.md carries something in the repo that would MOVE when the language does — a sourced sample (rule 22), the `@FR-`/`(Rule)` or `@F` it restates, a signature table the stdlib source resolves, a guard path or a `loft#N`; a section with none is prose nothing would contradict when it goes stale, and a signature row must name a routine `default/*.loft` declares. — `tests/reference/README.md` · gate: `rule_tags.py sections --gate` in `make ci` (@PLN176 phase 3)
 
 ## Maintainer docs (`doc/claude/`, CLAUDE.md, skills)
