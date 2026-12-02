@@ -85,7 +85,7 @@ row whose skill was deleted.
 | `engineering-rigor` | 2026-12-02 | `aa342568fb` |
 | `formal-rules` | 2026-12-02 | `aa342568fb` |
 | `loft-codegen` | 2026-12-02 | `aa342568fb` |
-| `loft-debug` | 2026-12-02 | `aba12afc99` |
+| `loft-debug` | 2026-12-02 | `8aaa6531a9` |
 | `loft-library` | 2026-12-02 | `0526fcd0e2` |
 | `loft-optimize` | 2026-11-30 | `9b4bfd893d` |
 | `loft-plan-workflow` | 2026-12-02 | `aba12afc99` |
