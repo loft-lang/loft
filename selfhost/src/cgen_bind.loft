@@ -125,16 +125,22 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     TyTrie { n: _, key: _, dep: _ } => true,
     _ => false,
   };
-  if !record && !collection {
+  iterator = inner is TyIterator;
+  if !record && !collection && !iterator {
     refuse(w, "a rebind of a & parameter of another kind");
     return;
   }
   owned = own::ownership_of(b, x.ops, w.index, value) is Owned;
   releases = binds::link_write_releases(f, var);
+  iter_displaces = iterator && releases;
   displaces = (owned || record) && releases;
-  e = cgen_fn::expr(x, w, value, ind);
   r = temp(w, "ref");
-  line(w, ind, "{r} = {as_ref(w, e)};");
+  if loop_shape::unspan(value) == NdNull {
+    line(w, ind, "{r} = loft_ref_null(cx);");
+  } else {
+    e = cgen_fn::expr(x, w, value, ind);
+    line(w, ind, "{r} = {as_ref(w, e)};");
+  }
   // @PLN219 `@FR-F-ParamRef` — a slot cell: the field write when it names a field (an owned
   // value given up there), the write-back otherwise.  A field-naming cell is the same before
   // and after, so the displaced-store release finds nothing to free.
@@ -160,7 +166,12 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     return;
   }
   name = w.names[var]!;
-  if displaces {
+  if iter_displaces {
+    old = temp(w, "ref");
+    line(w, ind, "{old} = {name};");
+    line(w, ind, "{name} = {r};");
+    line(w, ind, "loft_free_ref(cx, {old});");
+  } else if displaces {
     old = temp(w, "ref");
     line(w, ind, "{old} = {name};");
     line(w, ind, "{name} = {r};");

@@ -94,23 +94,6 @@ interface method signatures do not warn.
 
 ### New
 
-**`next` read inline is the consumer's.**  `next(g).k` leaked the advanced record, one per
-evaluation; `(next(it) ?? o.m).k` ran `o.m`'s drop hook a second time; and
-`(next(a) ?? next(b) ?? mk(5)).k` freed the default twice.  Each now releases what it read
-once, on every kind of cursor.
-
-**Drop hooks at a scope's end run in reverse binding order for `??` locals too.**
-`a = f() ?? d; b = g() ?? d` ran `a`'s hook before `b`'s; plain locals already ran `b`'s first.
-
-**Returning a local bound to a `??` runs its drop hook once.**  `first = pk() ?? B; first`
-copied the record into the return value, so a record with an `OpDrop` ran it twice: once in
-the function, once in the caller.  Returning the `??` directly was not affected.
-
-**A `??` on an exhausted generator no longer frees its default twice.**  Read inline,
-`(next(it) ?? P { k: "-" }).k` printed `-` and then halted with "a store was freed twice", and
-`(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable
-first was not affected.
-
 **An enum variant you declare is no longer replaced by a library's type of the same name.**  A
 program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library
 directory (`LOFT_LIB` or `--lib`) held a package with a `pub struct Run`: the package was loaded
@@ -311,6 +294,45 @@ Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spati
 `map(xs, f)`, and fold into any accumulator type (`xs.reduce("", |acc, x| { … })`).
 
 ### Bug fixes
+
+**`next` read inline is the consumer's.**  `next(g).k` leaked the advanced record, one per
+evaluation; `(next(it) ?? o.m).k` ran `o.m`'s drop hook a second time; and
+`(next(a) ?? next(b) ?? mk(5)).k` freed the default twice.  Each now releases what it read
+once, on every kind of cursor.
+
+**Drop hooks at a scope's end run in reverse binding order for `??` locals too.**
+`a = f() ?? d; b = g() ?? d` ran `a`'s hook before `b`'s; plain locals already ran `b`'s first.
+
+**Returning a local bound to a `??` runs its drop hook once.**  `first = pk() ?? B; first`
+copied the record into the return value, so a record with an `OpDrop` ran it twice: once in
+the function, once in the caller.  Returning the `??` directly was not affected.
+
+**A `??` on an exhausted generator no longer frees its default twice.**  Read inline,
+`(next(it) ?? P { k: "-" }).k` printed `-` and then halted with "a store was freed twice", and
+`(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable
+first was not affected.
+
+**A method that does not read `self` compiles without a warning.**  A dispatch default
+(`fn area(self: Shape) -> float { 0.0 }`), a variant stub or an interface method that answers
+without its receiver warned "Parameter self is never read", and the suggested cure (`_self`)
+turned the method into a free function and broke every `s.area()` call.  Another unread
+parameter still warns.
+
+**A null test proves a generic value present.**  Inside `fn keep<T>(…)`, `a = v[i]; if a !=
+null { out += [a]; }` warned that a `T?` "becomes null" in the `T` slot, on exactly the code
+the warning asks for — every guard form (`!=`, an early return on `== null`, `&&`, `||`,
+`assert`, a truthy `if a`), and for an interface's `C.Item?` too.
+
+**A width pads a type with its own `to_text`, and the rest of the spec reaches it.**  With
+`operator to_text(self: A)`, `"{a:9}"` was refused ("this format hole does not close here"),
+and a two-parameter `to_text(self, spec: text)` received only a one-word spec.  The front of
+a spec — a fill, an alignment `<` `>` `^`, a width — now pads whatever `to_text` returns, on
+every type; the rest is passed to `to_text` exactly as written (`{dt:>12%Y-%m}` is
+`to_text(dt, "%Y-%m")` right-aligned in 12).
+
+**Clearer messages for indexing a number and assigning to `null`.**  `x = 5; x[0]` says that
+a value of type integer cannot be indexed, where it suggested a keyed-collection constructor;
+`null = "x"` says the left side is not a place.
 
 **A loop or cursor over a vector or slice follows its elements while the vector changes.**
 Removing, inserting or clearing elements in the loop body, in a helper, or through a `&` link used
