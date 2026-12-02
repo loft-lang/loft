@@ -346,12 +346,18 @@ and a candidate the early `return` of another store frees, as its dense twin is 
 loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out
 another store leaves the one it minted owned by nobody.  Guards
 `loft-suite/rules/ownership/O-Buffer/2727-…`.
-A call to a generic given a nullable record field binds its type variable to `S?`, the
-author's spelling of the field's `__nullable<S>` storage (`@FR-L-Null`, `@FR-G-Mono`,
-loft#2729, `Parser::resolve_type_var`); **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the
-wrapper again, so the call's answer is a wrapper record the caller never releases, and a `T?`
-template or a `Box<T>` built from it is refused.  Guards
-`loft-suite/rules/interfaces/G-Mono/2729-…`.
+A call to a generic given a nullable record VALUE (a field, an element read) binds its type
+variable to `S?`, the author's spelling of the `__nullable<S>` storage (`@FR-L-Null`,
+`@FR-G-Mono`, loft#2729, `Parser::resolve_type_var`); inside a collection's type the wrapper is
+the element's own storage and stays bound, so an instance's `vector<T?>` is its twin's
+`vector<__nullable<S>>`.  **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the wrapper for a value
+too, so the call's answer is a wrapper record the caller never releases, and a `T?` template
+or a `Box<T>` built from it is refused.  Guards `loft-suite/rules/interfaces/G-Mono/2729-…`.
+A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
+is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
+`typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
+source, the stdlib's, so the element stays dense and a stored `null` reads back present.
+Guards `loft-suite/rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->

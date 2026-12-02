@@ -1375,12 +1375,26 @@ impl Parser {
         tv_nr: u32,
         concrete_tp: &Type,
     ) -> Type {
+        Self::resolve_type_var_in(data, template_tp, tv_nr, concrete_tp, true)
+    }
+
+    /// [`Parser::resolve_type_var`], told whether `concrete_tp` is a VALUE's type (a call's
+    /// argument, a field value) or a part of one (an element, a member), where the storage
+    /// spelling of a nullable record is the type's own: an instance's `vector<T?>` must name
+    /// the `vector<__nullable<S>>` its twin declares.
+    fn resolve_type_var_in(
+        data: &Data,
+        template_tp: &Type,
+        tv_nr: u32,
+        concrete_tp: &Type,
+        value: bool,
+    ) -> Type {
         // `Rewritten(T)` is a value-construction marker (e.g. `P { v: 99 }`
         // becoming an Insert sequence) that should not propagate into the
         // bound T — the type variable describes the data shape, not how
         // a particular argument got assembled.  Strip it before unifying.
         if let Type::Rewritten(inner) = concrete_tp {
-            return Self::resolve_type_var(data, template_tp, tv_nr, inner);
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, inner, value);
         }
         // A `&` link is the same category as the `Rewritten` marker above: it records how
         // the argument is REACHED, not what it IS, and a type variable is bound to the data
@@ -1391,7 +1405,7 @@ impl Parser {
         // parameter from argument type" for `sum` / `min_of` / `max_of` and for EVERY
         // user-written generic over a collection.
         if let Type::RefVar(inner) = concrete_tp {
-            return Self::resolve_type_var(data, template_tp, tv_nr, inner);
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, inner, value);
         }
         // `@FR-L-Null` — the synthetic `__nullable<S>` a nullable record field is stored as is
         // that field's STORAGE spelling of `S?`, and a type variable is bound to what the
@@ -1399,7 +1413,8 @@ impl Parser {
         // instance whose answer the caller read the payload of and never released — one
         // store per call — where the twin `keep(x: S?)` is clean (`@FR-G-Mono`, loft#2729).
         // `LOFT_NO_NULLABLE_WRAPPER_BIND=1` binds the wrapper again.
-        if matches!(concrete_tp, Type::Enum(_, true, _))
+        if value
+            && matches!(concrete_tp, Type::Enum(_, true, _))
             && data.is_nullable_wrapper(concrete_tp)
             && let Some(payload) = data.nullable_struct_payload(concrete_tp)
             && !crate::env_once!(std::env::var_os("LOFT_NO_NULLABLE_WRAPPER_BIND").is_some())
@@ -1408,17 +1423,19 @@ impl Parser {
                 payload,
                 crate::data::Deps::none(),
             )));
-            return Self::resolve_type_var(data, template_tp, tv_nr, &spelled);
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, &spelled, value);
         }
         // @FR-F-ParamRef / @FR-G-Mono — a `&` parameter (`a: &T`, `v: &vector<T>`, `s: &T?`)
         // takes a place of the referent type, so the call argument arrives as `τ` while the
         // template parameter is `RefVar(…T…)`.  Peel the parameter's `&` link just like an
         // already-linked argument's above so `T` binds to the referent's data shape.
         if let Type::RefVar(inner) = template_tp.base() {
-            return Self::resolve_type_var(data, inner, tv_nr, concrete_tp);
+            return Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp, value);
         }
         match template_tp {
-            Type::RefVar(inner) => Self::resolve_type_var(data, inner, tv_nr, concrete_tp),
+            Type::RefVar(inner) => {
+                Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp, value)
+            }
             // Same principle as the `Rewritten` strip above: the call-site
             // argument's dep list records what THAT expression borrows in the
             // CALLER's frame — not part of the data shape.  Bound verbatim, it
@@ -1450,7 +1467,7 @@ impl Parser {
             // template and unify against the base; the nullability of the binding is
             // the template's to state, not the argument's to carry.
             Type::Optional(inner) if !matches!(concrete_tp, Type::Optional(_)) => {
-                Self::resolve_type_var(data, inner, tv_nr, concrete_tp.base())
+                Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp.base(), value)
             }
             // An OPEN instance (@PLN165 D5) against an instance of the same template pairs
             // their recorded arguments: `Box<T>` against `Box<integer>` binds `T` to
@@ -1474,7 +1491,7 @@ impl Parser {
                     .instance_args
                     .iter()
                     .zip(&members)
-                    .map(|(t, a)| Self::resolve_type_var(data, t, tv_nr, a))
+                    .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
             }
@@ -1491,7 +1508,7 @@ impl Parser {
                     .instance_args
                     .iter()
                     .zip(&data.def(*c).instance_args)
-                    .map(|(t, a)| Self::resolve_type_var(data, t, tv_nr, a))
+                    .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
             }
@@ -1502,7 +1519,7 @@ impl Parser {
             _ => match template_tp.zip_children(concrete_tp) {
                 Some(pairs) => pairs
                     .into_iter()
-                    .map(|(t, c)| Self::resolve_type_var(data, t, tv_nr, c))
+                    .map(|(t, c)| Self::resolve_type_var_in(data, t, tv_nr, c, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0)),
                 None => Type::Unknown(0),
