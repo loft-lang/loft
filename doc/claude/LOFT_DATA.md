@@ -566,9 +566,11 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   (a row addressed by column NAME takes a `text`).  `x[i]` on a program's type is refused naming
   that cure ([INTERFACES.md § Indexing](INTERFACES.md#indexing--a-library-type-reads-through-a-named-method)).
 - **Formatting** — define `operator to_text(self: T, spec: text) -> text`.  Then `"{x}"` calls it with
-  `spec == ""` and `"{x:anything}"` passes `"anything"` raw — the type owns its whole spec
+  `spec == ""` and `"{x:anything}"` passes `"anything"` as written — the type owns its spec
   vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
-  which is the data form below and never reaches it.
+  which is the data form below and never reaches it, and a field-shaping front (a fill,
+  `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
 
   ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
   `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your

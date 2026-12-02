@@ -25,6 +25,19 @@ pub(crate) struct GroupMember {
 /// because a field's ops are order-sensitive against the record-creation
 /// prelude (`Set(x, Null)` + `OpDatabase`), and the field parse does not know
 /// where that prelude ends.
+/// A spec a type owns, split by `Parser::field_shape`: the field-shaping part every type's
+/// spec has, and the rest, which the type's `operator to_text(self, spec)` receives.
+struct FieldShape {
+    /// The pad character, when one is written before the alignment.
+    fill: Option<char>,
+    /// `<` −1, `^` 0, `>` 1; `None` keeps the default alignment.
+    dir: Option<i32>,
+    /// The minimum field width, 0 for none.
+    width: i32,
+    /// What is left — the type's own spec, as written.
+    rest: String,
+}
+
 #[derive(Default)]
 pub(crate) struct FieldSinks {
     /// #330 — a field initialiser that READS the in-place target, lifted into a
@@ -3817,42 +3830,62 @@ impl Parser {
             let mut state = OUTPUT_DEFAULT;
             let mut token = "0".to_string();
             let mut spec_string = String::new();
-            // @PLN99 Arc B — a value whose type defines its own `to_text` owns its
-            // `{x:spec}` DSL: read the spec RAW (v1: one identifier/token) instead
-            // of the numeric width/radix grammar (which rejects `date`/`dollars`
-            // as an "Unknown variable" width expression). Pass-stable: the
-            // `t_<len><Type>_to_text` def is collected in both parser passes, so
-            // both take this branch.  `@FR-N-Shape` — a nullable value (`D?`, a keyed
-            // element's field) owns the same DSL: the shape is asked of the peeled type,
-            // and an absent value renders `null` before the hook would run
-            // (`append_user_text_unless_null`).
-            let custom_fmt = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.base() {
+            // @PLN99 Arc B — a value whose type has an `operator to_text(self, spec: text)`
+            // owns the RENDERING part of its `{x:spec}`: that part reaches the operator as the
+            // author wrote it, character for character (`date`, `yyyy-mm`, `.2`, `0.00`), and
+            // is not read by the numeric width/radix grammar.  `@FR-F-Spec` — the
+            // field-shaping part (fill, alignment, width) shapes ⟦v⟧ for EVERY type, so it is
+            // split off the front and pads what the operator returns.  `@FR-F-Spec-Exec` — a
+            // `to_text(self)` with no spec parameter owns no spec vocabulary: its hole reads
+            // the built-in grammar, its width pads, and any part it cannot execute is refused
+            // rather than dropped.  Pass-stable: the `t_<len><Type>_to_text` def is collected
+            // in both parser passes, so both take the same branch.  `@FR-N-Shape` — a
+            // nullable value (`D?`, a keyed element's field) owns the same DSL: the shape is
+            // asked of the peeled type, and an absent value renders `null` before the hook
+            // would run (`append_user_text_unless_null`).  `peel_link` reads through the
+            // marker a struct or variant literal carries on the first pass too, so both
+            // passes read one spec grammar for `{B { x: 7 }:>9q}`.
+            let owns_spec = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.peel_link() {
                 // An enum's own `to_text` owns its spec as a struct's does; a variant held as
                 // itself takes its enum's.
                 let fd = &self.data.display_owner(*fd);
                 matches!(self.data.def_type(*fd), DefType::Struct | DefType::Enum) && {
                     let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                     // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
-                    m != u32::MAX && self.data.def(m).operator_form()
+                    m != u32::MAX
+                        && self.data.def(m).operator_form()
+                        && (1..self.data.attributes(m))
+                            .any(|a| matches!(self.data.attr_type(m, a), Type::Text(_)))
                 }
             } else {
                 false
             };
             let had_spec = self.lexer.has_token(":");
-            // `@C177`, `(F-Mode)` — `:j` is the DATA form: the built-in JSON at every depth,
-            // never the type's own `operator to_text`, whose text is for a reader.
-            let custom_fmt = custom_fmt && !(had_spec && self.spec_is_data());
+            let owned = if had_spec && owns_spec {
+                let raw = self.owned_spec_text();
+                let shape = Self::field_shape(&raw);
+                // `@C177`, `(F-Mode)` — `:j` is the DATA form: the built-in JSON at every
+                // depth, never the type's own `operator to_text`, whose text is for a reader.
+                // The built-in grammar reads it, field-shaping included.
+                (!Self::spec_is_data(&shape.rest)).then_some(shape)
+            } else {
+                None
+            };
             if had_spec {
-                if custom_fmt {
-                    let spec = match &self.lexer.peek().has {
-                        LexItem::Token(t) => Some((*t).to_string()),
-                        LexItem::Identifier(t) => Some(t.clone()),
-                        _ => None,
-                    };
-                    if let Some(spec) = spec {
-                        spec_string = spec;
-                        self.lexer.cont();
+                if let Some(shape) = owned {
+                    self.skip_owned_spec();
+                    if let Some(fill) = shape.fill {
+                        token.clear();
+                        token.push(fill);
+                        state.token = &token;
                     }
+                    if let Some(dir) = shape.dir {
+                        state.dir = dir;
+                    }
+                    if shape.width > 0 {
+                        state.width = Value::Int(shape.width);
+                    }
+                    spec_string = shape.rest;
                 } else {
                     if let LexResult {
                         has: LexItem::Token(t),
@@ -4383,6 +4416,126 @@ impl Parser {
             if !consumed {
                 return;
             }
+        }
+    }
+
+    /// The spec of a `{x:spec}` hole whose type owns its spec, as the author wrote it — the
+    /// characters from the token ahead (the first after the `:`) up to the `}` that closes the
+    /// hole.  Reads the source line and consumes nothing.  A hole closes on its own line
+    /// (`@FR-F-Escape`), so the line holds the whole spec.  Where the lexer can no longer name
+    /// the line, the tokens' own spellings stand in — exact for a word, a mark or a plain
+    /// number.
+    fn owned_spec_text(&mut self) -> String {
+        if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None)
+            || self.lexer.peek_token("}")
+        {
+            return String::new();
+        }
+        let at = self.lexer.peek().position;
+        if let Some(line) = self.lexer.source_line(&at) {
+            let start = (at.pos as usize).saturating_sub(1);
+            let mut chars = line.chars().skip(start.saturating_sub(1));
+            // The character before the spec is the `:` just read — the check that the line
+            // and the column are the ones the token came from.
+            if start > 0 && chars.next() == Some(':') {
+                let spec: String = chars.take_while(|c| *c != '}').collect();
+                if !spec.is_empty() {
+                    return spec;
+                }
+            }
+        }
+        let link = self.lexer.link();
+        let mut spec = String::new();
+        loop {
+            if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None)
+                || self.lexer.peek_token("}")
+            {
+                break;
+            }
+            match &self.lexer.peek().has {
+                LexItem::Token(t) => spec += t,
+                LexItem::Identifier(t) => spec += t,
+                LexItem::Integer(n, lead) => {
+                    if *lead {
+                        spec.push('0');
+                    }
+                    spec += &n.to_string();
+                }
+                LexItem::Float(f, _) => spec += &f.to_string(),
+                _ => {}
+            }
+            self.lexer.cont();
+        }
+        self.lexer.revert(link);
+        spec
+    }
+
+    /// Step over an owned spec's tokens to the `}` that closes its hole, leaving the lexer on
+    /// the rest of the text.  The tokens may have been scanned as code by a look-ahead
+    /// (`skip_format_spec_ahead` reads a width that way), where the `}` is a token of its own;
+    /// `set_mode` exchanges it for the text it resumes, as it does after a width.
+    fn skip_owned_spec(&mut self) {
+        loop {
+            if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None) {
+                return;
+            }
+            if self.lexer.peek_token("}") {
+                self.lexer.set_mode(Mode::Formatting);
+                return;
+            }
+            self.lexer.cont();
+        }
+    }
+
+    /// `@FR-F-Spec`, `@FR-F-Spec-Fill` — split an owned spec into the FIELD-SHAPING part a
+    /// spec has for every type, which pads the rendering, and the rest, which chooses the
+    /// rendering and so belongs to the type's `operator to_text`.  The shaping part is an
+    /// optional fill (one character that is not a digit, and only before an alignment), an
+    /// optional `<` `>` `^`, and an optional width — digits not starting with `0`.  A leading
+    /// `0` is the zero pad, which fills a NUMBER (`@FR-F-Spec-Zero`): it is no field-shaping,
+    /// so it stays with the rest (`0.00` is the type's).
+    fn field_shape(spec: &str) -> FieldShape {
+        let chars: Vec<char> = spec.chars().collect();
+        let align = |c: char| match c {
+            '<' => Some(-1),
+            '^' => Some(0),
+            '>' => Some(1),
+            _ => None,
+        };
+        let mut at = 0;
+        let mut fill = None;
+        let mut dir = None;
+        if chars.len() >= 2
+            && !chars[0].is_ascii_digit()
+            && let Some(d) = align(chars[1])
+        {
+            fill = Some(chars[0]);
+            dir = Some(d);
+            at = 2;
+        } else if let Some(d) = chars.first().and_then(|c| align(*c)) {
+            dir = Some(d);
+            at = 1;
+        }
+        let digits = chars[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        let mut width = 0;
+        if digits > 0
+            && chars[at] != '0'
+            && let Ok(w) = chars[at..at + digits]
+                .iter()
+                .collect::<String>()
+                .parse::<i32>()
+        {
+            width = w;
+            at += digits;
+        }
+        FieldShape {
+            fill,
+            dir,
+            width,
+            rest: chars[at..].iter().collect(),
         }
     }
 

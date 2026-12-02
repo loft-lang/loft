@@ -275,6 +275,13 @@ the literal it was written as, which is why `2.675` with two decimals is `2.67`.
              asks for no padding — the renderers reach one by subtracting a sign or a
              radix marker they emitted first.
              The flags may be written in any ORDER (`+<8.3` and `<+8.3` are the same spec).
+             A type with an `operator to_text(self, spec: text)` OWNS the rest of its spec:
+             the field-shaping front — a fill before an alignment, `<` `>` `^`, a width
+             (digits not starting with `0`) — pads what the operator returns, and the rest
+             reaches the operator as written: `{dt:>12date}` is `to_text(dt, "date")`
+             right-aligned in 12, `{m:0.00}` is `to_text(m, "0.00")`.  A rest of `j` or `#j`
+             is the DATA form (F-Mode).  A `to_text(self)` owns no spec: its hole takes the
+             grammar above, a width pads its text, and any other part is refused (F-Spec-Exec).
   (F-Spec-Zero)  the `0N` pad fills the NUMBER, so anything the renderer emitted ahead of
                  the digits stays in front of the zeros: `{-1:04}` is `-001` and
                  `{255:#06x}` is `0x00ff`.  Every OTHER pad character shapes the rendering
