@@ -224,6 +224,13 @@ question no static fact can answer; and a check that already exists to buy an op
 store compare that saves an allocation per loop pass) is kept for that saving, never widened
 into a correctness guard that every program then pays for.
 
+And loft hands the programmer **no gun to shoot themselves in the foot with**: no switch, no
+library function and no construct makes a program markedly slower somewhere else.  A line far
+from the hot code must not change that code's speed — loading a settings file, one `#lock`,
+an unrelated import.  What a feature costs is paid where it is used (a loader pays for checking
+what it loads) or decided per value by the data's own flow, never by whether the program
+contains it anywhere (`@C178`).
+
 ### Fixable end to end — the open-source lesson
 
 A production lesson sits under the whole distribution: **almost no tool or library
