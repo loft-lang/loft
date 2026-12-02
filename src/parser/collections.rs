@@ -9940,7 +9940,7 @@ impl Parser {
         let def = data.def(d);
         def.name().starts_with("Op")
             || !def.attributes.iter().all(|a| {
-                crate::data::is_scalar(&a.typedef) || matches!(a.typedef, Type::Text(_))
+                crate::data::is_scalar(&a.typedef) || matches!(a.typedef.base(), Type::Text(_))
             })
     }
 
