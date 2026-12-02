@@ -248,8 +248,7 @@ it may place blocks differently, but it must write each kind of block the same w
               the store's memory: a crash or a silent overwrite, not a wrong value.  Every
               such entry point runs the walk before anything reads what it bound, and its
               guard loads a changed image and expects the refusal
-              (`tests/store_image_sound.rs`).  Not built yet: (R-Header)'s accesses still
-              test the room.
+              (`tests/store_image_sound.rs`).
   (S-Guard)   beside an image at <path> may lie its GUARD <path>.guard, UTF-8 lines:
                 LOFT-GUARD v1
                 image=<SHA-256 of the image's bytes, 64 hex digits>

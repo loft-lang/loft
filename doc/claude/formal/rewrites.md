@@ -230,7 +230,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardFree)` | `R-GuardFree` c |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
-| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c · THE ROOM held to the length: unbuilt (@C178) |
+| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
 | `(R-HostStore)` | `R-HostStore` ir |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
@@ -777,8 +777,7 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  and every loader walks an image before anything reads it (S-Sound) — so
                  an element access through the header is held to the LENGTH alone and the
                  header carries no room.  The safety of this rests on (S-Sound)'s every-load
-                 walk; its RISK is stated there.  Not built yet: the header still carries
-                 the room, and every access through it tests that room.
+                 walk; its RISK is stated there.
                  A rebind of P's root
                  inside the body removes P; a nested loop's prelude skips a path an
                  outer one already holds.

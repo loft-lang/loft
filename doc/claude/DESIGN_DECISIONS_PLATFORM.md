@@ -651,7 +651,8 @@ Decided 2026-12-02 (owner) — [record](DESIGN_DECISIONS-history.md#c178--every-
 load, and the risk), [rewrites.md](formal/rewrites.md) `(R-Header)` THE ROOM and `(R-Base)`'s
 counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Static)`; guard
 `tests/store_image_sound.rs` (a changed image refused by `store_load` on every backend).  Built:
-every loader walks, `store_load_untrusted` is gone.  Not built yet: every access still tests the
-room and the lock.  Owed: the room and lock tests removed from the accessors, the lock test kept
-where a `#lock` reaches, proven counter writes, a `#lock`ed store's write still refused, a
-guard that every loader the standard library defines walks, and a cheaper walk.
+every loader walks, `store_load_untrusted` is gone; a held header carries no room and no access
+tests one (`src/c/loft_rt.h` `LOFT_VH_LEN`).  Not built yet: every write through a held header
+still tests the lock.  Owed: the lock test kept only where a `#lock` reaches, proven counter
+writes, a `#lock`ed store's write still refused, a guard that every loader the standard
+library defines walks, and a cheaper walk.

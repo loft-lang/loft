@@ -220,7 +220,7 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
       return verdict;
     }
     h = "h{len(w.decls) + 1}";
-    w.decls += ["loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"];
+    w.decls += ["loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"];
     line(w, ind, "{h} = loft_vh_of(cx, {as_ref(w, e)});");
     if pending_grown.contains(v.path) {
       w.grown_headers += [h];
@@ -498,7 +498,7 @@ pub fn bind_view_header(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: in
     _ => return,
   }
   h = "h{len(w.decls) + 1}";
-  w.decls += ["loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"];
+  w.decls += ["loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"];
   if source != "" {
     line(w, ind, "{h} = {source};");
   } else {
