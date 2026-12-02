@@ -17,6 +17,7 @@ rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	CLEAN
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_OWNER_WITNESS	STATIC
+rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	CLEAN
 rules/heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built.loft	LOFT_NO_SCALAR_VECTOR_EXEMPT	CLEAN
 rules/heap/H-Free/an-early-exit-frees-what-the-frame-owns-whoever-would-fill-it-later.loft	LOFT_NO_RET_SRC_OWNS	CLEAN
 rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	LOFT_NO_CLEAR_RELEASE	MISS

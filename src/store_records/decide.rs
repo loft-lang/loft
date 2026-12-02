@@ -161,7 +161,7 @@ impl Run<'_> {
                     .filter(|(_, p)| {
                         p.iter().any(|q| {
                             matches!(q, Pt::Store(k)
-                                if self.advance_of.get(&k.site) == Some(g))
+                                if self.sites[k.site as usize].advances == Some(*g))
                         })
                     })
                     .map(|(v, p)| (*v, p.clone()))
@@ -171,7 +171,7 @@ impl Run<'_> {
                         .into_iter()
                         .filter(|q| {
                             !matches!(q, Pt::Store(k)
-                                if self.advance_of.get(&k.site) == Some(g))
+                                if self.sites[k.site as usize].advances == Some(*g))
                         })
                         .collect();
                     to.insert(Pt::Null);

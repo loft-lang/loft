@@ -948,6 +948,9 @@ struct SiteRec {
     holders: BTreeSet<u16>,
     uses: BTreeSet<String>,
     ends: BTreeSet<String>,
+    /// The cursor an ADVANCE site (`OpCoroutineNext`) steps: `OpCoroutineExhausted(g)` says
+    /// its latest answer was null (`decide`).
+    advances: Option<u16>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1058,9 +1061,6 @@ struct Run<'a> {
     /// Creation site per IR node address: stable while the body is not rewritten.
     site_of: BTreeMap<usize, u32>,
     sites: Vec<SiteRec>,
-    /// The cursor each ADVANCE site (`OpCoroutineNext`) steps: `OpCoroutineExhausted(g)`
-    /// says its latest answer was null (`decide`).
-    advance_of: BTreeMap<u32, u16>,
     /// Each finding with the source line of the statement where it was first seen (0: before
     /// any line marker).  The line is no part of the finding's identity, so a finding seen again
     /// on a later pass or path stays one.
@@ -1463,7 +1463,6 @@ fn run_fn<'a>(
         d_nr,
         site_of: BTreeMap::new(),
         sites: Vec::new(),
-        advance_of: BTreeMap::new(),
         findings: BTreeMap::new(),
         line: 0,
         end_lines: BTreeMap::new(),

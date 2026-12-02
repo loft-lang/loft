@@ -1452,9 +1452,7 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
         {
             let site = self.site(node, Origin::Call(d));
-            if let Some(g) = Self::first_var(args, 0) {
-                self.advance_of.insert(site, g);
-            }
+            self.sites[site as usize].advances = Self::first_var(args, 0);
             let k = Self::fresh(&mut s, site);
             return Some((
                 s,

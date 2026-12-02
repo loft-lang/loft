@@ -23,7 +23,7 @@ All notable changes to the loft language and interpreter.
   scope's end run in reverse binding order (`@FR-H-Drop`).  `LOFT_NO_NCC_BINDING_TURN=1` keeps
   them at the hoisted null-inits.
 - The store records read an advance of a record as a fresh store or null (`Origin::Call`,
-  `Run::advance_of`); `OpCoroutineExhausted(g)` narrows what an advance of `g` answered to null
+  `SiteRec::advances`); `OpCoroutineExhausted(g)` narrows what an advance of `g` answered to null
   on its true arm.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as before (no store).  The shape
   graphs split a bind of a call's fresh answer the records say may be null into a graph where it
   is the store and one where it is null (`shapes_bind`), so a test of it reaches both arms and

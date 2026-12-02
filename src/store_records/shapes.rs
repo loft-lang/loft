@@ -884,70 +884,89 @@ impl Run<'_> {
             let absent = (null_answer && call_fresh.is_some()).then(|| (g.clone(), true));
             let mut out = Vec::new();
             for (mut g, null) in std::iter::once((g, false)).chain(absent) {
-            let adopted = match (join_base, g.get(RESULT)) {
-                (Some(b), Tgt::Node(n))
-                    if b == u16::MAX || same(&g, Tgt::Node(n), g.get(b)) == Some(false) =>
+                let Some(t) = run.bind_target(&mut g, fresh, join_base, val, is_fn, call_fresh, null)
+                else {
+                    continue;
+                };
+                let t = allowed.reduce(&g, t);
+                let old = g.get(x);
+                // A parameter's store is released by the stashed free only where the records said
+                // the local named it alone before the bind, as they judge it.
+                if stash
+                    && matches!(old, Tgt::Node(n) if g.nodes[n as usize].param == u16::MAX
+                        || (Some(g.nodes[n as usize].param) == alone_before
+                            && run.visible_param(g.nodes[n as usize].param)))
+                    && matches!(t, Tgt::Node(_) | Tgt::Null)
+                    && old != t
                 {
-                    Some(Tgt::Node(n))
+                    let cause = run.rebind_cause(&g, x);
+                    run.shape.subject = Some(xname.clone());
+                    run.shape_free(
+                        &mut g,
+                        old,
+                        &format!("the stashed free of `{xname}`"),
+                        &cause,
+                    );
+                    run.shape.subject = None;
                 }
-                _ => None,
-            };
-            let mut by_call = false;
-            let t = match (fresh, adopted) {
-                (Some(_), Some(t)) => t,
-                (Some(site), None) => run.mint(&mut g, site),
-                (None, _) => match (run.rhs(&g, val, is_fn), g.get(RESULT), call_fresh) {
-                    (Tgt::Unknown, Tgt::Unknown, Some(site)) => {
-                        by_call = true;
-                        if null { Tgt::Null } else { run.mint(&mut g, site) }
-                    }
-                    (Tgt::Unknown, r, _) => r,
-                    (t, _, _) => t,
-                },
-            };
-            if null && !(by_call && null_answer) {
-                continue;
-            }
-            let t = allowed.reduce(&g, t);
-            let old = g.get(x);
-            // A parameter's store is released by the stashed free only where the records said
-            // the local named it alone before the bind, as they judge it.
-            if stash
-                && matches!(old, Tgt::Node(n) if g.nodes[n as usize].param == u16::MAX
-                    || (Some(g.nodes[n as usize].param) == alone_before
-                        && run.visible_param(g.nodes[n as usize].param)))
-                && matches!(t, Tgt::Node(_) | Tgt::Null)
-                && old != t
-            {
-                let cause = run.rebind_cause(&g, x);
-                run.shape.subject = Some(xname.clone());
-                run.shape_free(
-                    &mut g,
-                    old,
-                    &format!("the stashed free of `{xname}`"),
-                    &cause,
-                );
-                run.shape.subject = None;
-            }
-            g.names.insert(x, t);
-            g.names.remove(&RESULT);
-            let minted_here = fresh.is_some()
-                || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);
-            let hold = run.bind_hold(&g, x, t, verdict, minted_here, view_type);
-            g.meta.kind.insert(x, hold);
-            run.facts_bind(&mut g, x, t, old);
-            run.facts_walk(&g, x);
-            if run.shape.explain {
-                let xn = run.var_name(x);
-                let main = run.source_local(x) && matches!(t, Tgt::Node(_));
-                run.note(&mut g, main, |run, g| {
-                    format!("`{xn}` = {}", run.label(g, t))
-                });
-            }
-            out.push(g);
+                g.names.insert(x, t);
+                g.names.remove(&RESULT);
+                let minted_here = fresh.is_some()
+                    || matches!((t, call_fresh), (Tgt::Node(n), Some(site)) if g.nodes[n as usize].site == site);
+                let hold = run.bind_hold(&g, x, t, verdict, minted_here, view_type);
+                g.meta.kind.insert(x, hold);
+                run.facts_bind(&mut g, x, t, old);
+                run.facts_walk(&g, x);
+                if run.shape.explain {
+                    let xn = run.var_name(x);
+                    let main = run.source_local(x) && matches!(t, Tgt::Node(_));
+                    run.note(&mut g, main, |run, g| {
+                        format!("`{xn}` = {}", run.label(g, t))
+                    });
+                }
+                out.push(g);
             }
             out
         });
+    }
+
+    /// The target a bind gives its local in `g`: the store minted at the bind, the join's
+    /// adopted store, or the value's.  In the `null` graph of a call's fresh answer
+    /// (`shapes_bind`) it is null; `None` where that graph does not arise (the value is no
+    /// such answer).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the bind's inputs, read once per graph"
+    )]
+    fn bind_target(
+        &self,
+        g: &mut Graph,
+        fresh: Option<u32>,
+        join_base: Option<u16>,
+        val: &Value,
+        is_fn: bool,
+        call_fresh: Option<u32>,
+        null: bool,
+    ) -> Option<Tgt> {
+        let adopted = match (join_base, g.get(RESULT)) {
+            (Some(b), Tgt::Node(n))
+                if b == u16::MAX || same(g, Tgt::Node(n), g.get(b)) == Some(false) =>
+            {
+                Some(Tgt::Node(n))
+            }
+            _ => None,
+        };
+        let t = match (fresh, adopted) {
+            (Some(_), Some(t)) => t,
+            (Some(site), None) => self.mint(g, site),
+            (None, _) => match (self.rhs(g, val, is_fn), g.get(RESULT), call_fresh) {
+                (Tgt::Unknown, Tgt::Unknown, Some(_)) if null => return Some(Tgt::Null),
+                (Tgt::Unknown, Tgt::Unknown, Some(site)) => self.mint(g, site),
+                (Tgt::Unknown, r, _) => r,
+                (t, _, _) => t,
+            },
+        };
+        (!null).then_some(t)
     }
 
     /// A reassignment whose lowering frees the old store before the value is built
