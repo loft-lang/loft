@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 > the harness is built, the positive controls are live pairs, and the gate runs in
 > `cargo test` (`tests/ownership_fuzz_gate.rs`); see § Done criteria for the recorded
 > budget and the explicitly-open expansions. **This is wide-release gate 1** (the floor that does not betray you,
-> [GOALS.md § The deeper aim](../../GOALS.md); the bar lives in
+> [GOALS_PURPOSE.md § The deeper aim](../../GOALS_PURPOSE.md#the-deeper-aim--software-you-can-trust-and-forget-about); the bar lives in
 > [STABILITY_ROADMAP.md § the wide-release bar](../../STABILITY_ROADMAP.md)). Written as a
 > `design-protocol` hypothesis: the fuzz-proof is the **falsification instrument** for the
 > claim "the store-lifetime class is closed," designed to BREAK the invariant, not confirm it.

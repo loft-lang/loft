@@ -113,7 +113,7 @@ holding a bug fix (same rule as `lint_comments.sh` — advisory, never fails CI)
 ### Goal E — Predictable memory — `[review]` (+ `[auto]` guard where applicable)
 - [ ] No store-lifetime surprises: heap values freed at scope end, no hidden retention. `[auto]` via `LOFT_STORE_GUARD` for store-managing libs; `[review]` that the API doesn't leak ownership the caller can't reason about.
 
-### Goal G — Performance — `[review]` (see [GOALS.md § Goal G](GOALS.md))
+### Goal G — Performance — `[review]` (see [GOALS_PERFORMANCE.md § Goal G](GOALS_PERFORMANCE.md#goal-g--performance-every-routine-pulls-its-weight))
 - [ ] **Performance lane** — the library carries a `bench/` with a Rust reference twin per judged routine that produces the same hash, and a recorded native-vs-reference ratio table (`python3 bench/stats.py --tsv`). Every judged row is within the `(Perf-Weight)` bar — 3× per routine, 2× at the median ([formal/performance.md](formal/performance.md)) — and any row over it is named with its reason. `drawing` is the first entry.
 
 ### Goal C — Capability via dogfood — `[review]`

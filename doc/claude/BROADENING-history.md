@@ -21,7 +21,7 @@ crate; since then it is C (`#c`, a `[c] shim`) and `[native] crate` is refused.
    roulette.  So "Python has an ecosystem" cuts *both* ways — Python inherits C's
    libraries **and** C's crash surface; loft inherits Rust's libraries **minus**
    that instability.  This is the
-   [GOALS § Purpose](GOALS.md#purpose--what-loft-is-for) "software that does not
+   [GOALS_PURPOSE.md § Purpose](GOALS_PURPOSE.md#purpose--what-loft-is-for) "software that does not
    fall over" aim **extended to the whole dependency surface** — which is *why* the
    crates must be **well-grounded** (the reliability filter: you inherit stability
    only from crates that have it) and bound **one per real need**, the dogfood way,

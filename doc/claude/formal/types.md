@@ -775,7 +775,7 @@ construction and loft holds by having **one integer type, no special index type*
 (runtime, or the common path). And it coexists with the spreadsheet model: a narrowing that
 overflows *at runtime* yields **null and keeps running** (operational.md `E-Uncomp`, @C80) —
 `as` is compile-time intent, null is runtime keep-going. See
-[GOALS.md § the wrong moment](../GOALS.md) and [DESIGN_DECISIONS.md @C79/@C80](../DESIGN_DECISIONS.md).
+[GOALS_PURPOSE.md § the wrong moment](../GOALS_PURPOSE.md#the-deeper-aim--software-you-can-trust-and-forget-about) and [DESIGN_DECISIONS.md @C79/@C80](../DESIGN_DECISIONS.md).
 
 ### The 32-bit regime — which range a width-neutral name denotes
 
