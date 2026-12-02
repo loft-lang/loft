@@ -3855,7 +3855,7 @@ impl Parser {
                     m != u32::MAX
                         && self.data.def(m).operator_form()
                         && (1..self.data.attributes(m))
-                            .any(|a| matches!(self.data.attr_type(m, a), Type::Text(_)))
+                            .any(|a| matches!(self.data.attr_type(m, a).base(), Type::Text(_)))
                 }
             } else {
                 false
