@@ -1867,6 +1867,91 @@ typedef void (*loft_par_adopt)(loft_cx *cx, void *ctx, int64_t lo, int64_t hi, u
  * (`loft_par_run`): where `loft_par_move_rows` puts the stores it takes, and grows. */
 
 
+/* ── `@FR-I-Remove` — eager cursor `#remove` over vector, slice and keyed cursors ── */
+typedef struct loft_rem_kv_pack {
+    loft_kv kv[8];
+    loft_text own[8];
+} loft_rem_kv_pack;
+
+static void loft_free_rem_kv_pack(loft_cx *cx, void *p) {
+    loft_rem_kv_pack *pk = (loft_rem_kv_pack *) p;
+    for (int i = 0; i < 8; i++) loft_text_free(cx, &pk->own[i]);
+}
+
+static void loft_cursor_stage_vec_rem(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint32_t size,
+                                      uint8_t vec_kind, loft_ref v, loft_int walk) {
+    loft_gen_slot *g = loft_active_gen(cx);
+    if (!g) return;
+    loft_gen_clear_rem(cx, &g->pending_rem);
+    loft_int at = loft_walk_item_at(cx, walk);
+    loft_int item_w = loft_walk_begin_item(cx, v, loft_int_wide(at), g->uid);
+    g->pending_rem.kind = vec_kind;
+    g->pending_rem.etp = tp;
+    g->pending_rem.size = size;
+    g->pending_rem.item_walk = item_w;
+    g->pending_rem.coll = v;
+    g->pending_rem.tdesc = T;
+}
+
+static void loft_cursor_stage_keyed_rem(loft_cx *cx, const loft_tdesc *T, uint16_t etp, uint8_t keyed_kind,
+                                        const loft_key *keys, uint8_t nk, uint32_t size,
+                                        loft_ref coll, loft_ref elem) {
+    loft_gen_slot *g = loft_active_gen(cx);
+    if (!g || elem.store_nr == 0xFFFF || elem.rec == 0) return;
+    loft_gen_clear_rem(cx, &g->pending_rem);
+    loft_rem_kv_pack *pk = (loft_rem_kv_pack *) calloc(1, sizeof *pk);
+    if (!pk) { fputs("loft: out of memory\n", stderr); abort(); }
+    int n = (int) nk < 8 ? (int) nk : 8;
+    loft_store_t *es = loft_store_of(cx, elem);
+    for (int i = 0; i < n; i++) {
+        pk->kv[i] = loft_key_get(cx, es, elem.rec, elem.pos, &keys[i]);
+        if (pk->kv[i].kind == LOFT_KV_TEXT) {
+            loft_text_set(cx, &pk->own[i], pk->kv[i].s);
+            pk->kv[i].s = loft_view(cx, &pk->own[i]);
+        }
+    }
+    g->pending_rem.kind = 4;
+    g->pending_rem.keyed_kind = keyed_kind;
+    g->pending_rem.nk = nk;
+    g->pending_rem.n_extracted = (uint8_t) n;
+    g->pending_rem.etp = etp;
+    g->pending_rem.size = size;
+    g->pending_rem.coll = coll;
+    g->pending_rem.tdesc = T;
+    g->pending_rem.keys = keys;
+    g->pending_rem.kv_owned = pk;
+    g->pending_rem.free_kv = loft_free_rem_kv_pack;
+}
+
+static void loft_cursor_remove(loft_cx *cx, loft_ref gen) {
+    loft_gen_slot *g = loft_gen_of(cx, gen);
+    if (!g || !g->taken_rem.kind) return;
+    loft_gen_rem r = g->taken_rem;
+    memset(&g->taken_rem, 0, sizeof g->taken_rem);
+    if (r.kind >= 1 && r.kind <= 3) {
+        loft_int at = loft_walk_item_at(cx, r.item_walk);
+        loft_ref holder = loft_walk_vec(cx, r.coll, r.item_walk);
+        loft_walk_end(cx, r.item_walk);
+        r.item_walk = 0;
+        if (at >= 0) {
+            if (r.kind == 1) (void) loft_vec_remove(cx, holder, r.size, loft_int_wide(at));
+            else if (r.kind == 2) (void) loft_vec_remove_at(cx, (const loft_tdesc *) r.tdesc, r.etp, holder, loft_int_wide(at));
+            else (void) loft_vec_remove_linked(cx, (const loft_tdesc *) r.tdesc, r.etp, holder, loft_int_wide(at));
+        }
+    } else if (r.kind == 4 && r.coll.store_nr != 0xFFFF && r.coll.rec != 0) {
+        if (!LOFT_WRITE_REFUSED(loft_store_of(cx, r.coll))) {
+            loft_rem_kv_pack *pk = (loft_rem_kv_pack *) r.kv_owned;
+            loft_ref existing = loft_keyed_find(cx, r.coll, (int) r.keyed_kind, r.size,
+                                                (const loft_key *) r.keys, (int) r.nk, pk->kv, (int) r.n_extracted);
+            if (existing.rec != 0) {
+                loft_keyed_remove_at(cx, (const loft_tdesc *) r.tdesc, r.etp, r.coll, existing,
+                                     (int) r.keyed_kind, (const loft_key *) r.keys, (int) r.nk, r.size);
+            }
+        }
+    }
+    loft_gen_clear_rem(cx, &r);
+}
+
 /* Everything a context holds besides its store table, released when its thread ends (a `par`
  * worker, a hosted unit's context for an interpreter thread): the frames, the held texts, the
  * queues and stacks its walks grew, the text pool's cached blocks, the transient arena's spill

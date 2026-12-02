@@ -4877,8 +4877,8 @@ impl Parser {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "{written}is not an attribute a cursor keeps — write `#count`, `#last` \
-                     or `#break` between the brackets"
+                    "{written}is not an attribute a cursor keeps — write `#count`, `#last`, \
+                     `#remove` or `#break` between the brackets"
                 );
                 while !self.lexer.peek_token("]")
                     && !self.lexer.peek_token(">")

@@ -89,6 +89,8 @@ fn read_op(name: &str) -> bool {
                 | "OpWalkStep"
                 | "OpWalkIsLast"
                 | "OpWalkReordered"
+                | "OpCursorStageVecRemove"
+                | "OpCursorStageKeyedRemove"
         )
 }
 

@@ -6158,7 +6158,7 @@ impl Parser {
                         && !ctp.is_unknown()
                         && !matches!(ctp.base(), Type::Never | Type::Null);
                     // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
-                    let cursor = self.cursor_cast(code, cast_src, &tp);
+                    let cursor = self.cursor_cast(code, cast_src, &mut tp);
                     let by_operator = if cursor.is_some() {
                         // Made, or refused with its own message: nothing more to say.
                         Some(true)

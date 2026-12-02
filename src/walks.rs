@@ -45,6 +45,9 @@ pub const OPEN_HI: i64 = i64::MAX;
 pub enum Owner {
     Frame(u32),
     Coroutine(u64),
+    /// `@FR-I-Remove` — single-item tracking slot for a yielded vector cursor item, kept alive
+    /// across peek-driven coroutine exhaustion until `OpCursorRemove` or cursor drop.
+    CursorItem(u64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -406,6 +409,75 @@ pub fn end_coroutine(coro_uid: u64, stores: &[Store]) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for i in 0..t.slots.len() {
         if t.slots[i].live && t.slots[i].owner == Owner::Coroutine(coro_uid) {
+            free_slot(&mut t, &wt.live, i);
+        }
+    }
+}
+
+/// Register a single-item tracking slot at index `at` in `db` for `OpCursorStageVecRemove`
+/// (`@FR-I-Remove`), so intermediate shifts before `it#remove` keep `item_at` and `holder` exact.
+pub fn begin_item(db: &DbRef, at: i64, coro_uid: u64, stores: &[Store]) -> i64 {
+    if at < 0 {
+        return EXHAUSTED;
+    }
+    let Some(wt) = table_of(stores) else {
+        return EXHAUSTED;
+    };
+    let (vec_rec, _) = vec_rec_and_len(db, stores);
+    let mut t = wt
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let idx = if let Some(i) = t.free.pop() {
+        i as usize
+    } else {
+        t.slots.push(Slot {
+            store_nr: u16::MAX,
+            vec_rec: 0,
+            holder: DbRef::NULL,
+            place: -1,
+            item_at: -1,
+            lo: 0,
+            hi: OPEN_HI,
+            rev: false,
+            owner: Owner::CursorItem(coro_uid),
+            site: 0,
+            generation: 0,
+            live: false,
+        });
+        t.slots.len() - 1
+    };
+    let generation = t.slots[idx].generation.wrapping_add(1) & 0x3FFF;
+    let generation = if generation == 0 { 1 } else { generation };
+    t.slots[idx] = Slot {
+        store_nr: db.store_nr,
+        vec_rec,
+        holder: *db,
+        place: at,
+        item_at: at,
+        lo: 0,
+        hi: OPEN_HI,
+        rev: false,
+        owner: Owner::CursorItem(coro_uid),
+        site: 0,
+        generation,
+        live: true,
+    };
+    wt.live.fetch_add(1, Ordering::Relaxed);
+    handle(idx as u32, generation)
+}
+
+/// End all `CursorItem` tracking slots for `coro_uid` when its last cursor holder is freed.
+pub fn end_cursor_items(coro_uid: u64, stores: &[Store]) {
+    let Some(wt) = live_table_of(stores) else {
+        return;
+    };
+    let mut t = wt
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for i in 0..t.slots.len() {
+        if t.slots[i].live && t.slots[i].owner == Owner::CursorItem(coro_uid) {
             free_slot(&mut t, &wt.live, i);
         }
     }

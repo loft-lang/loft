@@ -7,8 +7,8 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **1** — D-iter-23, opened 2026-12-01 with the rules under *Writes while a walk runs*
-(below, with its issue; D-iter-20, D-iter-21, D-iter-22 and D-iter-24 closed 2026-12-01).  Before
+OPEN: **0** — D-iter-20, D-iter-21, D-iter-22, D-iter-23 and D-iter-24 opened 2026-12-01 with the
+rules under *Writes while a walk runs* and closed 2026-12-01 / 2026-12-02 (below, with their issues).  Before
 them the count was 0, and that zero was new, not the one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
 TYPE (`tests/scripts/1074-combinators-over-tuple-elements.loft`) but never varies what the
@@ -93,15 +93,21 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 > `loft-suite/rules/iteration/I-Position/a-reorder-under-a-visible-walk-is-refused.loft`,
 > `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 
-### D-iter-23 — OPEN (2026-12-01, loft#2724): `x#remove` is refused in a slice walk, and a cursor has no `#remove`
-- **Violates:** `(I-Remove)`.
-- **Where:** the `#remove` check (`src/parser/collections.rs`, "only valid on a loop iteration
-  variable"); a cursor made by `as` has no remove request.
-- **Effect:** `for x in v[1..4] { x#remove; }` is refused, with a message that says `x` is not a
-  loop variable.  `it#remove` does not exist.  Probe `full/f10`.
-- **Status:** OPEN — § S4 (slice), § S8 (cursor).
-- **Removal:** a slice's `#remove` lowers to `OpRemove` and moves the slice's end back by one; a
-  cursor's is a request its generator's own loop runs at its next resume.
+> **D-iter-23 — OPENED AND CLOSED (2026-12-01 / 2026-12-02, loft#2724). `x#remove` was refused in
+> a slice walk, and cursors had no `#remove`.**  `(I-Remove)`, `(I-Keep)`: `x#remove` in a walk over
+> `v[a..b]` or `rev(v[a..b])` removes `x` and moves the slice's end back by one; `it#remove` on a
+> cursor made by `as` over a mutable collection (`vector`, `rev(v)`, `v[a..b]`, `rev(v[a..b])`,
+> `sorted`, `index`, `hash`, `spatial`, `trie`), and `x#remove` in `for x in it`, removes the item
+> last taken immediately at the statement that asks, while non-collection and `const` cursors are
+> refused.  **Fix.**  Wired slice walks into `set_loop` / `set_loop_state_var` (`collections.rs`)
+> where `walk_position.rs` shifts the active walk's `end` on `OpRemove`; added `CursorKeeps::REMOVE`
+> (`#remove`, granted on mutable collection `as` casts and subsumed across parameters/fields) plus
+> `OpCursorStageVecRemove`, `OpCursorStageKeyedRemove`, and `OpCursorRemove` (`walks.rs`
+> `Owner::CursorItem` / `LOFT_WALK_ITEM`, `state/mod.rs` `cursor_removes`, `loft_rt.h`
+> `loft_gen_rem`, `loft_keyed.h`) promoting staged removal identity on `next(it)` (kept across
+> `peek(it)` / `it#last` lookahead).  Guards
+> `loft-suite/rules/iteration/I-Remove/remove-in-a-slice-walk-and-on-a-cursor.loft`,
+> `loft-suite/rules/iteration/I-Remove/remove-on-a-non-collection-cursor-is-refused.loft`.
 
 > **D-iter-11 — OPENED AND CLOSED (2026-09-29). A comprehension that yields a tuple element
 > itself read the element's reference as its members.**  `(I-Comp)`: `[for x in v { x }]` is a

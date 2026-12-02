@@ -707,6 +707,7 @@ fn places_named_by(
 /// reader built on it silently sees no removals at all.  Measured — loft#1460's key filter
 /// spared nothing until both sides asked this.
 pub(super) fn named_place(arg: &Value, data: &Data) -> Option<(u16, u32)> {
+    let arg = super::places::peel_walk_vec(arg, data);
     match arg.unspan() {
         Value::Var(c) => Some((*c, ANY_FIELD)),
         other => base_container_place(other, data),
@@ -738,7 +739,7 @@ fn removed_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
             "OpRemove" => args.get(1),
             _ => return,
         };
-        if let Some(Value::Var(slot)) = arg.map(Value::unspan)
+        if let Some(Value::Var(slot)) = arg.map(|a| super::places::peel_walk_vec(a, data).unspan())
             && let Some(a) = def.attributes.get(usize::from(*slot))
             && matches!(a.typedef, Type::RefVar(_))
         {

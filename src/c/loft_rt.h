@@ -2422,6 +2422,7 @@ LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) 
 #define LOFT_WALK_OPEN_HI ((loft_word) INT64_MAX)
 #define LOFT_WALK_FRAME 0u
 #define LOFT_WALK_CORO 1u
+#define LOFT_WALK_ITEM 2u
 
 typedef struct loft_walk_slot {
     uint16_t store_nr;
@@ -2627,6 +2628,56 @@ static void loft_walk_end_coro(loft_cx *cx, uint64_t uid) {
     }
 }
 
+static void loft_walk_end_coro_items(loft_cx *cx, uint64_t uid) {
+    if (!cx->nlive_walks || !uid) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        if (cx->walks[i].live && cx->walks[i].owner_kind == LOFT_WALK_ITEM
+            && cx->walks[i].owner_id == uid) {
+            loft_walk_free_slot(cx, i);
+        }
+    }
+}
+
+static loft_int loft_walk_begin_item(loft_cx *cx, loft_ref v, loft_word at, uint64_t uid) {
+    if (at < 0) return LOFT_WALK_EXHAUSTED;
+    uint32_t v_rec = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &v_rec, &len);
+    uint32_t free_idx = UINT32_MAX;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        if (!cx->walks[i].live) { free_idx = i; break; }
+    }
+    if (free_idx == UINT32_MAX) {
+        if (cx->nwalks == cx->capwalks) {
+            uint32_t cap = cx->capwalks ? cx->capwalks * 2 : 16;
+            loft_walk_slot *w = (loft_walk_slot *) realloc(cx->walks, cap * sizeof *w);
+            if (!w) { fputs("loft: out of memory\n", stderr); abort(); }
+            memset(w + cx->capwalks, 0, (cap - cx->capwalks) * sizeof *w);
+            cx->walks = w;
+            cx->capwalks = cap;
+        }
+        free_idx = cx->nwalks++;
+    }
+    uint32_t gen = (cx->walks[free_idx].generation + 1u) & 0x3FFFu;
+    if (gen == 0) gen = 1u;
+    loft_walk_slot *s = &cx->walks[free_idx];
+    s->store_nr = v.store_nr;
+    s->site = 0;
+    s->vec_rec = v_rec;
+    s->holder = v;
+    s->place = at;
+    s->item_at = at;
+    s->lo = 0;
+    s->hi = LOFT_WALK_OPEN_HI;
+    s->owner_id = uid;
+    s->generation = gen;
+    s->rev = 0;
+    s->owner_kind = LOFT_WALK_ITEM;
+    s->live = 1;
+    cx->nlive_walks++;
+    return (loft_int) (((uint32_t) gen << 16) | (free_idx & 0xFFFFu));
+}
+
 static inline void loft_walk_allocated(loft_cx *cx, loft_ref v, uint32_t new_rec) {
     if (!cx->nlive_walks || new_rec == 0 || v.store_nr == 0xFFFF) return;
     for (uint32_t i = 0; i < cx->nwalks; i++) {
@@ -2802,10 +2853,43 @@ typedef struct { int32_t state; int32_t done; } loft_gen_head;
 /* `holds`: the holders that share the frame (`(G-Hold)`) — a release by one of several gives its
  * hold back, and the last one releases the frame.  `counted` / `taken` (`@FR-I-Keep`): a generator
  * made to keep its count, and the items any holder took from it since. */
+typedef struct loft_gen_rem {
+    uint8_t kind;        /* 0 none, 1 vec plain, 2 vec heap, 3 vec linked, 4 keyed */
+    uint8_t keyed_kind;
+    uint8_t nk;
+    uint8_t n_extracted;
+    uint16_t etp;
+    uint32_t size;
+    loft_int item_walk;
+    loft_ref coll;
+    const void *tdesc;
+    const void *keys;
+    void *kv_owned;
+    void (*free_kv)(loft_cx *cx, void *kv_owned);
+} loft_gen_rem;
+
+static void loft_gen_clear_rem(loft_cx *cx, loft_gen_rem *r) {
+    if (r->kind >= 1 && r->kind <= 3 && r->item_walk > 0) loft_walk_end(cx, r->item_walk);
+    if (r->kv_owned) {
+        if (r->free_kv) r->free_kv(cx, r->kv_owned);
+        free(r->kv_owned);
+    }
+    memset(r, 0, sizeof *r);
+}
+
 typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; uint32_t counted; loft_int taken; uint64_t uid;
     /* `@FR-I-Peek` — the item a peek saw, kept for the step that takes it: `stash_state` 0 none,
      * 1 an item in `stash` (`stash_size` bytes, a `loft_text` when `stash_text`), 2 the end. */
-    void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text; } loft_gen_slot;
+    void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text;
+    loft_gen_rem pending_rem; loft_gen_rem taken_rem; } loft_gen_slot;
+
+static loft_gen_slot *loft_active_gen(loft_cx *cx) {
+    if (!cx->active_gen_uid) return 0;
+    for (uint32_t i = 0; i < cx->ngens; i++) {
+        if (cx->gens[i].frame && cx->gens[i].uid == cx->active_gen_uid) return &cx->gens[i];
+    }
+    return 0;
+}
 
 static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *, void *, void *), void (*release)(loft_cx *, void *)) {
     uint32_t i = 0;
@@ -2829,6 +2913,8 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].stash_size = 0;
     cx->gens[i].stash_state = 0;
     cx->gens[i].stash_text = 0;
+    memset(&cx->gens[i].pending_rem, 0, sizeof cx->gens[i].pending_rem);
+    memset(&cx->gens[i].taken_rem, 0, sizeof cx->gens[i].taken_rem);
     loft_ref r = {0};
     r.store_nr = 0xFFFE;
     r.rec = i + 1;
@@ -2853,13 +2939,20 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
         s->stash = 0;
         s->stash_state = 0;
         if (s->counted) s->taken++;
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        s->taken_rem = s->pending_rem;
+        memset(&s->pending_rem, 0, sizeof s->pending_rem);
         return;
     }
     if (s->stash_state == 2) {
         s->stash_state = 0;
+        loft_gen_clear_rem(cx, &s->taken_rem);
         return;
     }
-    if (((loft_gen_head *) s->frame)->done) return;
+    if (((loft_gen_head *) s->frame)->done) {
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        return;
+    }
     uint64_t prev_uid = cx->active_gen_uid;
     uint64_t uid = s->uid;
     cx->active_gen_uid = uid;
@@ -2868,8 +2961,15 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
     /* The resume may make generators and move the table: find the slot again.  A step that
      * leaves the generator live handed out an item (`@FR-I-Keep`). */
     s = loft_gen_of(cx, g);
-    if (s && ((loft_gen_head *) s->frame)->done) loft_walk_end_coro(cx, uid);
-    else if (s && s->counted) s->taken++;
+    if (s && ((loft_gen_head *) s->frame)->done) {
+        loft_walk_end_coro(cx, uid);
+        loft_gen_clear_rem(cx, &s->taken_rem);
+    } else if (s) {
+        if (s->counted) s->taken++;
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        s->taken_rem = s->pending_rem;
+        memset(&s->pending_rem, 0, sizeof s->pending_rem);
+    }
 }
 
 /* OpCursorPeek (`@FR-I-Peek`): the item the next step gives, left in the generator.  `out` holds
@@ -2974,6 +3074,9 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
     }
     s->stash = 0;
     s->stash_state = 0;
+    loft_gen_clear_rem(cx, &s->pending_rem);
+    loft_gen_clear_rem(cx, &s->taken_rem);
+    loft_walk_end_coro_items(cx, s->uid);
     loft_walk_end_coro(cx, s->uid);
     s->release(cx, s->frame);
     s->frame = 0;

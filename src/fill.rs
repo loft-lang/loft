@@ -404,6 +404,9 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     walk_item_at::<false>,
     walk_end_frame::<false>,
     walk_reordered::<false>,
+    cursor_stage_vec_remove::<false>,
+    cursor_stage_keyed_remove::<false>,
+    cursor_remove::<false>,
 ];
 
 /// [`OPERATORS`] with the direct stack path compiled in (`@FR-R-FastTable`): valid
@@ -790,6 +793,9 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     walk_item_at::<true>,
     walk_end_frame::<true>,
     walk_reordered::<true>,
+    cursor_stage_vec_remove::<true>,
+    cursor_stage_keyed_remove::<true>,
+    cursor_remove::<true>,
 ];
 
 /// [`OPERATORS_FAST`] with the bytecode position and the stack top passed in and
@@ -1176,6 +1182,9 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     walk_item_at_r,
     walk_end_frame_r,
     walk_reordered_r,
+    cursor_stage_vec_remove_r,
+    cursor_stage_keyed_remove_r,
+    cursor_remove_r,
 ];
 
 // The slot names and class sizes these tables are laid out by: `op_layout`.
@@ -7352,6 +7361,48 @@ fn walk_reordered<const F: bool>(s: &mut State) {
 fn walk_reordered_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     walk_reordered::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_stage_vec_remove<const F: bool>(s: &mut State) {
+    let operands = s.operands(2);
+    let v_db_tp = operands.get::<u16>(0);
+    let v_walk = s.get_stack_m::<F, i64>();
+    let v_vec = s.get_stack_m::<F, DbRef>();
+    s.cursor_stage_vec_remove(v_vec, v_walk, v_db_tp);
+}
+
+fn cursor_stage_vec_remove_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_stage_vec_remove::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_stage_keyed_remove<const F: bool>(s: &mut State) {
+    let operands = s.operands(2);
+    let v_db_tp = operands.get::<u16>(0);
+    let v_elem = s.get_stack_m::<F, DbRef>();
+    let v_coll = s.get_stack_m::<F, DbRef>();
+    s.cursor_stage_keyed_remove(v_coll, v_elem, v_db_tp);
+}
+
+fn cursor_stage_keyed_remove_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_stage_keyed_remove::<true>(s);
+    s.regs_out()
+}
+
+#[inline(always)]
+fn cursor_remove<const F: bool>(s: &mut State) {
+    let v_cur = s.get_stack_m::<F, DbRef>();
+    s.cursor_remove(v_cur);
+}
+
+fn cursor_remove_r(s: &mut State, r: Regs) -> Regs {
+    s.regs_in(r);
+    cursor_remove::<true>(s);
     s.regs_out()
 }
 

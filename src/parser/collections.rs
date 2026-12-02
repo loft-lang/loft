@@ -2653,6 +2653,49 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Remove` — validate and lower `it#remove` (or `x#remove` in `for x in it`) on cursor
+    /// variable `cursor`.
+    fn emit_cursor_remove_op(&mut self, written: &str, cursor: u16) -> Value {
+        if !self.first_pass && self.vars.is_value_const(cursor) {
+            let cname = self.vars.written_name(cursor);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Cannot remove with '{written}#remove': cursor '{cname}' is const"
+            );
+            return Value::Null;
+        }
+        match self.vars.tp(cursor).peel_link().base() {
+            Type::Iterator(_, _, keeps) if keeps.has(crate::data::CursorKeeps::REMOVE) => {
+                self.cl("OpCursorRemove", &[Value::Var(cursor)])
+            }
+            Type::Iterator(..) => {
+                if !self.first_pass {
+                    let tp = self.vars.tp(cursor).source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`{written}#remove` removes from the collection the cursor walks, and `{tp}` \
+                         keeps no `#remove` — make it by `as` over a mutable collection, or \
+                         declare a parameter `iterator<…[#remove]>`"
+                    );
+                }
+                Value::Null
+            }
+            _ => {
+                if !self.first_pass {
+                    let tp = self.vars.tp(cursor).source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`{written}#remove` requires a cursor over a mutable collection, not `{tp}`"
+                    );
+                }
+                Value::Null
+            }
+        }
+    }
+
     /// `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, and
     /// `x#first`, that count against 0.
     pub(crate) fn iter_op_count_or_first(
@@ -2919,22 +2962,35 @@ use #count instead"
                     *code = Value::Boolean(false);
                 }
             }
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "remove")
+            && let Some(cursor) = self.break_cursor(name)
+        {
+            // `@FR-I-Remove` — `it#remove` on a CURSOR: removes the item `it` gave last.
+            self.lexer.has_keyword("remove");
+            *t = Type::Void;
+            *code = self.emit_cursor_remove_op(name, cursor);
         } else if self.lexer.has_keyword("count") {
             self.iter_op_count_or_first(code, name, t, false, index_var);
         } else if self.lexer.has_keyword("first") {
             self.iter_op_count_or_first(code, name, t, true, index_var);
         } else if self.lexer.has_keyword("remove") {
-            // CO1.5c: #remove on generator iterators is already rejected by the
-            // loop_value == Null check below — coroutine for-loops never call set_loop.
-            if !self.first_pass && *self.vars.loop_value(index_var) == Value::Null {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}')",
-                    name,
-                    name,
-                    name
-                );
+            if *self.vars.loop_value(index_var) == Value::Null {
+                let loop_cur = self.vars.loop_cursor_of_var(index_var);
+                if loop_cur != u16::MAX {
+                    *t = Type::Void;
+                    *code = self.emit_cursor_remove_op(name, loop_cur);
+                    return;
+                }
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}')",
+                        name,
+                        name,
+                        name
+                    );
+                }
                 *t = Type::Void;
                 return;
             }
@@ -4203,6 +4259,8 @@ use #count instead"
             Value::Null
         };
         let mut create_iter = expr;
+        let slice_spec = crate::parser::convert::slice_iter_ivar(&create_iter)
+            .and_then(|iv| self.slice_cursors.remove(&(self.context, iv)));
         // `@FR-I-Index` — a SLICE walk (`for x in v[a..b]`, `rev(v[..-1])`) counts with its own
         // range counter, which holds each element's position in `v` — what `x#index` is for a
         // walk over `v` itself, and what `v[x#index]` needs to read `x`.  The counter is renamed
@@ -4220,6 +4278,30 @@ use #count instead"
         let outer_by_key = std::mem::replace(&mut self.walk_by_key, true);
         let iter_next = self.iterator(&mut create_iter, in_type, &it, iter_var, pre_var);
         self.walk_by_key = outer_by_key;
+        self.last_slice_subject = None;
+        if let Some(spec) = slice_spec {
+            if !self.first_pass {
+                let gvn = self.data.def_nr("OpGetVectorNullable");
+                let vrn = self.data.def_nr("OpVectorRefNullable");
+                let vec_expr =
+                    find_vec_coll(&iter_next, gvn, vrn).unwrap_or_else(|| spec.subject.clone());
+                let vec_tp = self.data.type_def_nr(&spec.elm_tp);
+                let loop_db_tp = self
+                    .data
+                    .vector_element_type(&spec.elm_tp, &mut self.database)
+                    .unwrap_or_else(|| {
+                        if vec_tp != u32::MAX {
+                            self.data.def(vec_tp).known_type()
+                        } else {
+                            u16::MAX
+                        }
+                    });
+                self.vars
+                    .set_loop(if spec.rev { 64 } else { 0 }, loop_db_tp, &vec_expr);
+                self.vars.set_loop_state_var(iter_var);
+            }
+            self.last_slice_subject = Some(spec.subject);
+        }
         Self::destructure_into_filter(&mut if_step, &mut destructure_setup);
         // Handed to the caller last, so a loop in the filter or the iterable cannot take it.
         self.loop_spelling = spelling;
@@ -4991,9 +5073,14 @@ use #count instead"
                     destructure_names.as_deref(),
                 );
             let walk_keep = std::mem::take(&mut self.walk_keep);
+            let slice_subj = self.last_slice_subject.take();
             self.bind_loop_variable(&iterable_fact, for_var);
             // loft#1540 — a loop variable over a value-const value's elements is a view of it.
-            self.mark_const_view(for_var, &orig_coll_expr, true);
+            self.mark_const_view(
+                for_var,
+                slice_subj.as_ref().unwrap_or(&orig_coll_expr),
+                true,
+            );
             // loft#762 — `_` names THIS loop's binding while its body is parsed, and
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.
@@ -5115,6 +5202,9 @@ use #count instead"
                 u16::MAX
             };
             let is_coroutine_loop = gen_var != u16::MAX;
+            if gen_var != u16::MAX && self.vars.loop_cursor_of_var(for_var) == u16::MAX {
+                self.vars.set_loop_cursor(gen_var);
+            }
             // #481 (the #306-message half): a heap-ref coroutine yield is a
             // DbRef INTO the generator's state store — both for yielded views
             // of generator locals AND for records constructed in the
@@ -5255,7 +5345,7 @@ use #count instead"
                 &in_type,
                 is_coroutine_loop,
                 existing_step,
-                &[&orig_coll_expr],
+                &[slice_subj.as_ref().unwrap_or(&orig_coll_expr)],
                 &mut for_next,
                 &[&block, &if_step],
             );

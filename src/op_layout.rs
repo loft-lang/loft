@@ -390,6 +390,9 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "OpWalkItemAt",
     "OpWalkEndFrame",
     "OpWalkReordered",
+    "OpCursorStageVecRemove",
+    "OpCursorStageKeyedRemove",
+    "OpCursorRemove",
 ];
 
 /// How many operators are `#hot` (slots `0..OP_HOT`, all one-byte opcodes): the lean

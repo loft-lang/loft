@@ -4431,7 +4431,10 @@ fn vector_shift_sites_notify_active_walks() {
         ("src/c/loft_rt.h", "static void loft_vec_reserve("),
         ("src/c/loft_rt.h", "static void loft_vec_keep_range("),
         ("src/c/loft_rt.h", "static int loft_vec_remove("),
-        ("src/c/loft_rt.h", "static void loft_vec_clear_release_body("),
+        (
+            "src/c/loft_rt.h",
+            "static void loft_vec_clear_release_body(",
+        ),
         ("src/c/loft_rt.h", "static void loft_vec_set_size("),
         ("src/c/loft_rt.h", "static void loft_vec_add("),
         ("src/c/loft_rt.h", "static uint8_t loft_vec_prepend("),

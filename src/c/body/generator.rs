@@ -256,7 +256,11 @@ impl FnWriter<'_> {
                 let v = self.expr(v, ind)?;
                 let w = self.expr(w, ind)?;
                 Ok(Some(E::new(
-                    format!("loft_walk_is_last(cx, {}, {})", as_ref(v)?, super::as_int(w)?),
+                    format!(
+                        "loft_walk_is_last(cx, {}, {})",
+                        as_ref(v)?,
+                        super::as_int(w)?
+                    ),
                     K::Bool,
                 )))
             }

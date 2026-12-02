@@ -1688,11 +1688,13 @@ impl CursorKeeps {
     pub const COUNT: u8 = 1;
     pub const LAST: u8 = 2;
     pub const BREAK: u8 = 4;
+    pub const REMOVE: u8 = 8;
     /// The attribute names in their written order, with their bit.
-    pub const NAMES: [(&'static str, u8); 3] = [
+    pub const NAMES: [(&'static str, u8); 4] = [
         ("count", Self::COUNT),
         ("last", Self::LAST),
         ("break", Self::BREAK),
+        ("remove", Self::REMOVE),
     ];
 
     #[must_use]
@@ -1705,12 +1707,12 @@ impl CursorKeeps {
         CursorKeeps(self.0 | bit)
     }
 
-    /// The kept attributes `self` lacks that `asked` needs — only `#count`, which is state: a
-    /// `#break` is the parameter's, and a `#last` looks ahead when read (`@FR-I-Peek`), so any
-    /// cursor can be declared to answer it.
+    /// The kept attributes `self` lacks that `asked` needs: `#count` (state kept from creation) and
+    /// `#remove` (capability granted only by `as` over a mutable collection).  `#break` is the
+    /// parameter's, and `#last` looks ahead when read (`@FR-I-Peek`).
     #[must_use]
     pub fn missing_for(self, asked: CursorKeeps) -> CursorKeeps {
-        CursorKeeps(asked.0 & !self.0 & Self::COUNT)
+        CursorKeeps(asked.0 & !self.0 & (Self::COUNT | Self::REMOVE))
     }
 
     /// `[#count, #last]`, or the empty text when nothing is kept.

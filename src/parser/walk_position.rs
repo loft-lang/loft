@@ -15,7 +15,9 @@ use super::walk_replace::{
     CAPTURE_SLOT_BIT, PlaceStep, ReplacePlace, collect_closure_builds, collect_fnref_targets,
     collect_local_links, push_unique, resolve_place_links,
 };
-use super::{Data, DefType, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set};
+use super::{
+    Data, DefType, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
+};
 use crate::database::Stores;
 use crate::fxhash::FxHashMap as HashMap;
 
@@ -53,6 +55,8 @@ struct WalkOpIds {
     get_v: u32,
     ref_v: u32,
     op_remove: u32,
+    stage_vec_rem: u32,
+    cursor_rem: u32,
 }
 
 impl WalkOpIds {
@@ -76,6 +80,8 @@ impl WalkOpIds {
             get_v: data.def_nr("OpGetVector"),
             ref_v: data.def_nr("OpVectorRef"),
             op_remove: data.def_nr("OpRemove"),
+            stage_vec_rem: data.def_nr("OpCursorStageVecRemove"),
+            cursor_rem: data.def_nr("OpCursorRemove"),
         })
     }
 }
@@ -84,6 +90,7 @@ struct FnWalkEnv<'a> {
     d_nr: u32,
     is_coroutine: bool,
     is_default_file: bool,
+    cursor_elem_db_tp: Option<u16>,
     def_name: String,
     file: crate::lexer::FileName,
     decl_line: u32,
@@ -139,11 +146,34 @@ impl Parser {
                 || file_str.starts_with("default\\")
                 || file_str.contains("/default/")
                 || file_str.contains("\\default\\");
+            let def_name = def.name().to_string();
+            let cursor_elem_db_tp = if is_coroutine
+                && (def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
+                && let Some(&v_arg) = def.variables.arguments().first()
+                && let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone()
+            {
+                let vec_tp = self.data.type_def_nr(&vtp);
+                Some(
+                    self.data
+                        .vector_element_type(&vtp, &mut self.database)
+                        .unwrap_or_else(|| {
+                            if vec_tp != u32::MAX {
+                                self.data.def(vec_tp).known_type()
+                            } else {
+                                u16::MAX
+                            }
+                        }),
+                )
+            } else {
+                None
+            };
+            let def = self.data.def(d_nr);
             let mut env = FnWalkEnv {
                 d_nr,
                 is_coroutine,
                 is_default_file,
-                def_name: def.name().to_string(),
+                cursor_elem_db_tp,
+                def_name,
                 file: def.position.file,
                 decl_line: def.position.line,
                 links,
@@ -422,16 +452,9 @@ impl Parser {
                         push_unique(moves, p);
                     }
                 }
-                "OpInsertVector"
-                | "OpRemoveVector"
-                | "OpClearVector"
-                | "OpClear"
-                | "OpKeepRange"
-                | "OpKeepVectorRange"
-                | "OpPrependVector"
-                | "OpHashRemove"
-                | "OpClearKeyed"
-                | "OpSetKeyed" => {
+                "OpInsertVector" | "OpRemoveVector" | "OpClearVector" | "OpClear"
+                | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove"
+                | "OpClearKeyed" | "OpSetKeyed" => {
                     if let Some(arg0) = args.first()
                         && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
                     {
@@ -465,7 +488,10 @@ impl Parser {
         });
     }
 
-    #[expect(clippy::too_many_arguments, reason = "interprocedural effect propagation across calls and closures")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "interprocedural effect propagation across calls and closures"
+    )]
     fn collect_call_effects(
         &self,
         d_nr: u32,
@@ -562,7 +588,10 @@ impl Parser {
         (cr, cm, cg)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "maps one callee's parameter and capture effects to caller places")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "maps one callee's parameter and capture effects to caller places"
+    )]
     fn map_callee_effects(
         &self,
         callee: u32,
@@ -584,7 +613,8 @@ impl Parser {
                     && let Some(cap_places) = clos_builds.get(&clos_var)
                     && let Some(cap_base) = cap_places.get(&off)
                 {
-                    let composed = resolve_full_place(&cap_base.with_suffix_slice(steps), links, aliases);
+                    let composed =
+                        resolve_full_place(&cap_base.with_suffix_slice(steps), links, aliases);
                     push_unique(out, composed);
                 }
             } else if let Some(arg) = args.get(*slot as usize)
@@ -847,21 +877,14 @@ impl Parser {
         Some((lo_var?, hi_var?))
     }
 
-    fn walk_source_places(
-        &self,
-        kind: &VecWalkKind,
-        env: &FnWalkEnv<'_>,
-    ) -> Vec<ReplacePlace> {
+    fn walk_source_places(&self, kind: &VecWalkKind, env: &FnWalkEnv<'_>) -> Vec<ReplacePlace> {
         let vec_expr = match kind {
             VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => vec_expr,
         };
         let mut out = Vec::new();
         if let Some(raw) = self.replace_place_of(vec_expr) {
             push_unique(&mut out, resolve_place_links(&raw, &env.links));
-            push_unique(
-                &mut out,
-                resolve_full_place(&raw, &env.links, &env.aliases),
-            );
+            push_unique(&mut out, resolve_full_place(&raw, &env.links, &env.aliases));
         }
         out
     }
@@ -897,7 +920,10 @@ impl Parser {
         refused
     }
 
-    #[expect(clippy::too_many_arguments, reason = "tracks loop depth, tail-exit reachability, and line numbers together")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "tracks loop depth, tail-exit reachability, and line numbers together"
+    )]
     fn scan_seq_reorders(
         &self,
         stmts: &[Value],
@@ -928,7 +954,10 @@ impl Parser {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "recursive companion to scan_seq_reorders")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "recursive companion to scan_seq_reorders"
+    )]
     fn scan_node_reorders(
         &self,
         node: &Value,
@@ -1090,14 +1119,13 @@ impl Parser {
         let body_stmts = &lp.operators[1..];
         let mut has_yield = false;
         let mut has_opaque_callref = false;
+        let mut has_cursor_remove = false;
         for s in body_stmts {
             s.walk(&mut |n| match n {
                 Value::Yield(_) => has_yield = true,
+                Value::Call(d, _) if *d == env.op_ids.cursor_rem => has_cursor_remove = true,
                 Value::CallRef(fn_var, args) => {
-                    let resolved = env
-                        .fnref_targets
-                        .get(fn_var)
-                        .is_some_and(|t| !t.is_empty());
+                    let resolved = env.fnref_targets.get(fn_var).is_some_and(|t| !t.is_empty());
                     if !resolved && self.callref_can_reach_source(*fn_var, args, src_places, env) {
                         has_opaque_callref = true;
                     }
@@ -1111,6 +1139,9 @@ impl Parser {
         if has_opaque_callref {
             return Some("call_ref");
         }
+        if has_cursor_remove {
+            return Some("move");
+        }
         if src_places.is_empty() {
             return None;
         }
@@ -1120,9 +1151,9 @@ impl Parser {
         };
         let is_slice = matches!(kind, VecWalkKind::Slice { .. });
         let has_whole_last = !is_slice
-            && body_stmts.iter().any(|s| {
-                s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids))
-            });
+            && body_stmts
+                .iter()
+                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
 
         let mut direct_reorders = Vec::new();
         let mut direct_moves = Vec::new();
@@ -1178,7 +1209,10 @@ impl Parser {
         None
     }
 
-    #[expect(clippy::too_many_arguments, reason = "filters direct body effects for own-walk #remove and terminal reorders")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "filters direct body effects for own-walk #remove and terminal reorders"
+    )]
     fn collect_direct_node_effects_filtered(
         &self,
         stmt: &Value,
@@ -1271,13 +1305,9 @@ impl Parser {
         env: &FnWalkEnv<'_>,
     ) -> Value {
         let (vec_expr, lo, hi, rev, open_hi) = match kind {
-            VecWalkKind::Whole { vec_expr, rev, .. } => (
-                vec_expr.clone(),
-                Value::Int(0),
-                Value::Int(0),
-                *rev,
-                true,
-            ),
+            VecWalkKind::Whole { vec_expr, rev, .. } => {
+                (vec_expr.clone(), Value::Int(0), Value::Int(0), *rev, true)
+            }
             VecWalkKind::Slice {
                 vec_expr,
                 lo_var,
@@ -1306,12 +1336,21 @@ impl Parser {
             walk_var,
             Value::Call(
                 env.op_ids.begin,
-                vec![vec_expr, lo, hi, Value::Int(flags), Value::Int(i32::from(site))],
+                vec![
+                    vec_expr,
+                    lo,
+                    hi,
+                    Value::Int(flags),
+                    Value::Int(i32::from(site)),
+                ],
             ),
         )
     }
 
-    #[expect(clippy::too_many_arguments, reason = "rewrites header, #last, #remove, and terminal reorders in one pass")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "rewrites header, #last, #remove, and terminal reorders in one pass"
+    )]
     fn patch_registered_walk_loop(
         &mut self,
         loop_node: &mut Value,
@@ -1340,19 +1379,13 @@ impl Parser {
                 ..
             } => (vec_expr.clone(), *iter_var, Some((*lo_var, *hi_var))),
         };
-        let live_vec = Value::Call(
-            env.op_ids.vec,
-            vec![vec_expr.clone(), Value::Var(walk_var)],
-        );
+        let live_vec = Value::Call(env.op_ids.vec, vec![vec_expr.clone(), Value::Var(walk_var)]);
         let step_call = Value::Call(
             env.op_ids.step,
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
         let break_on_exhausted = v_if(
-            Value::Call(
-                env.op_ids.lt_int,
-                vec![Value::Var(iter_var), Value::Int(0)],
-            ),
+            Value::Call(env.op_ids.lt_int, vec![Value::Var(iter_var), Value::Int(0)]),
             v_block(vec![Value::Break(0)], Type::Void, "break"),
             Value::Null,
         );
@@ -1401,6 +1434,18 @@ impl Parser {
                 &mut rem_var,
                 env.op_ids,
             );
+            if let Some(elem_db_tp) = env.cursor_elem_db_tp
+                && elem_db_tp != u16::MAX
+                && env.op_ids.stage_vec_rem != u32::MAX
+            {
+                inject_vec_stage_before_yield(
+                    stmt,
+                    env.op_ids.stage_vec_rem,
+                    &live_vec,
+                    walk_var,
+                    elem_db_tp,
+                );
+            }
         }
 
         if has_terminal_reorder {
@@ -1415,7 +1460,10 @@ impl Parser {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "rewrites own-walk OpRemove without nested-loop confusion")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "rewrites own-walk OpRemove without nested-loop confusion"
+    )]
     fn rewrite_walk_remove_in_body(
         &mut self,
         node: &mut Value,
@@ -1593,8 +1641,22 @@ impl Parser {
                 );
             }
             Value::If(_, t, e) => {
-                self.wrap_terminal_reorder_node(t, loop_depth, exits_after, walk_var, src_places, env);
-                self.wrap_terminal_reorder_node(e, loop_depth, exits_after, walk_var, src_places, env);
+                self.wrap_terminal_reorder_node(
+                    t,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+                self.wrap_terminal_reorder_node(
+                    e,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
             }
             _ if exits_after => {
                 let reordered = self.stmt_reordered_places(node, env);
@@ -1810,7 +1872,8 @@ fn has_rev_init_for(iter_var: u16, preceding: &[Value], len_vec_op: u32) -> bool
             if let Value::Set(v, rhs) = n
                 && *v == iter_var
             {
-                hit = Some(rhs.any_node(&mut |r| matches!(r, Value::Call(d, _) if *d == len_vec_op)));
+                hit =
+                    Some(rhs.any_node(&mut |r| matches!(r, Value::Call(d, _) if *d == len_vec_op)));
                 return true;
             }
             false
@@ -2217,8 +2280,7 @@ fn is_whole_walk_last_expr(node: &Value, iter_var: u16, ids: WalkOpIds) -> bool 
     if !matches!(eargs[0].unspan(), Value::Call(ld, _) if *ld == ids.len_vec) {
         return false;
     }
-    cargs[0] == eargs[1]
-        && cargs[0].any_node(&mut |n| matches!(n, Value::Var(v) if *v == iter_var))
+    cargs[0] == eargs[1] && cargs[0].any_node(&mut |n| matches!(n, Value::Var(v) if *v == iter_var))
 }
 
 fn is_slice_walk_last_expr(
@@ -2247,4 +2309,33 @@ fn is_slice_walk_last_expr(
         return true;
     }
     false
+}
+
+fn inject_vec_stage_before_yield(
+    node: &mut Value,
+    op_stage: u32,
+    live_vec: &Value,
+    walk_var: u16,
+    elem_db_tp: u16,
+) {
+    match node {
+        Value::Span(bx) => {
+            inject_vec_stage_before_yield(&mut bx.1, op_stage, live_vec, walk_var, elem_db_tp);
+        }
+        Value::Yield(_) => {
+            let orig = std::mem::replace(node, Value::Null);
+            let stage = Value::Call(
+                op_stage,
+                vec![
+                    live_vec.clone(),
+                    Value::Var(walk_var),
+                    Value::Int(i32::from(elem_db_tp)),
+                ],
+            );
+            *node = Value::Insert(vec![stage, orig]);
+        }
+        other => other.for_each_child_mut(&mut |child| {
+            inject_vec_stage_before_yield(child, op_stage, live_vec, walk_var, elem_db_tp);
+        }),
+    }
 }

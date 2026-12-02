@@ -313,7 +313,7 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         end); a type with `operator next` is looked into as `c as
                                         iterator<T[#last]>`.
   (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
-                                        `#count`, `#index`, `#last`, `#break`.  `#count` is KEPT by the cursor:
+                                        `#count`, `#index`, `#last`, `#break`, `#remove`.  `#count` is KEPT by the cursor:
                                         `it#count` is the items taken from it by any holder since
                                         it was made, read only through a type that keeps it.
                                         `#index` is KEPT the same way on a cursor made by `as` from
@@ -321,12 +321,18 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         `it#index` is the position of the item last TAKEN (never a
                                         peeked one, I-Peek), and on a text cursor `it#next` is the
                                         byte offset past that codepoint (`it#index + width`, I-Text).
+                                        `#remove` is KEPT on a cursor made by `as` from a mutable
+                                        collection (vector, slice, sorted, index, hash, spatial,
+                                        trie): `it#remove` and `x#remove` in `for x in it` remove
+                                        the item last TAKEN immediately at the statement that asks
+                                        (I-Remove), and are refused on a read-only (`const`) or
+                                        non-collection cursor.
                                         A generator is made by a call — the generator's return
                                         type, a binding's declared type or `gen() as
                                         iterator<T[#count]>` may say it keeps the count there;
                                         any other cursor arriving where more is kept than it
-                                        keeps is refused (a count cannot be made up), and a
-                                        cursor keeping more passes where less is asked.
+                                        keeps is refused (a count or remove capability cannot be
+                                        made up), and a cursor keeping more passes where less is asked.
                                         `#break` is the parameter's declaration (I-Break): no
                                         state, no part in that order, and a function type agrees
                                         on it exactly.  `#last` keeps no state either — it looks
@@ -449,11 +455,8 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 1.**  Each in full, and the record of the closed entries, is in the companion
+**OPEN: 0.**  The record of the closed entries is in the companion
 [iteration-history.md](iteration-history.md).
-
-- **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
-  `#remove` (`(I-Remove)`).
 
 ## Conformance
 

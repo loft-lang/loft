@@ -419,15 +419,20 @@ impl Parser {
     /// same items in the same order — a vector's elements, a text's characters, a type with
     /// `operator next` (stepped in place: a cursor is a place).  `Some(true)` made, `Some(false)`
     /// refused with its own message, `None` for a cast this is not.
-    pub(crate) fn cursor_cast(&mut self, code: &mut Value, from: &Type, to: &Type) -> Option<bool> {
+    pub(crate) fn cursor_cast(
+        &mut self,
+        code: &mut Value,
+        from: &Type,
+        to: &mut Type,
+    ) -> Option<bool> {
         let rev_pending = std::mem::take(&mut self.rev_cursor_pending);
-        let Type::Iterator(want, _, _) = to.base() else {
+        let Type::Iterator(want, _, _) = to.base().clone() else {
             return None;
         };
-        if let Some(made) = self.keyed_cursor_cast(code, from, to, want, rev_pending) {
+        if let Some(made) = self.keyed_cursor_cast(code, from, to, &want, rev_pending) {
             return Some(made);
         }
-        if let Some(made) = self.slice_cursor_cast(code, to, want) {
+        if let Some(made) = self.slice_cursor_cast(code, to, &want) {
             return Some(made);
         }
         let mut from_val = from.unrewritten();
@@ -486,7 +491,7 @@ impl Parser {
                 return None;
             }
         };
-        if !item.is_equal(want) && !want.is_unknown() {
+        if !item.is_equal(&want) && !want.is_unknown() {
             if !self.first_pass {
                 let f = from_val.source_name(&self.data);
                 let i = item.source_name(&self.data);
@@ -501,7 +506,13 @@ impl Parser {
         let pos = *self.lexer.peek_pos();
         let arg = std::mem::replace(code, Value::Null);
         let arg_for_replace = arg.clone();
-        let made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
+        let can_remove = matches!(name, "__cursor_vector" | "__cursor_vector_rev")
+            && self.const_view_place(&arg_for_replace, true).is_none();
+        let mut made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
+        if can_remove {
+            made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);
+            *to = with_cursor_keep(to, crate::data::CursorKeeps::REMOVE);
+        }
         if matches!(name, "__cursor_vector" | "__cursor_vector_rev")
             && let Value::Call(cursor_dnr, _) = code.unspan()
         {
@@ -515,7 +526,7 @@ impl Parser {
     /// `@FR-I-Cursor` — `v[a..b] as iterator<T>` (including `rev(v[a..b])`): rewrite the raw slice
     /// `Value::Iter` recorded by `parse_vector_index` into `__cursor_slice(v, from, till,
     /// inclusive, open_end, rev)`.
-    fn slice_cursor_cast(&mut self, code: &mut Value, to: &Type, want: &Type) -> Option<bool> {
+    fn slice_cursor_cast(&mut self, code: &mut Value, to: &mut Type, want: &Type) -> Option<bool> {
         let ivar = slice_iter_ivar(code)?;
         let spec = self.slice_cursors.remove(&(self.context, ivar))?;
         if !spec.elm_tp.is_equal(want) && !want.is_unknown() && !spec.elm_tp.is_unknown() {
@@ -534,6 +545,7 @@ impl Parser {
         let pos = *self.lexer.peek_pos();
         let subj_for_replace = spec.subject.clone();
         let subj_tp_for_replace = spec.subject_tp.clone();
+        let can_remove = self.const_view_place(&subj_for_replace, true).is_none();
         let args = [
             spec.subject,
             spec.from,
@@ -551,7 +563,7 @@ impl Parser {
             Type::Boolean,
         ];
         let positions = [pos; 6];
-        let made = self.call(
+        let mut made = self.call(
             code,
             u16::MAX,
             "__cursor_slice",
@@ -561,6 +573,10 @@ impl Parser {
             &positions,
             &pos,
         );
+        if can_remove {
+            made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);
+            *to = with_cursor_keep(to, crate::data::CursorKeeps::REMOVE);
+        }
         if let Value::Call(cursor_dnr, _) = code.unspan() {
             self.record_cursor_replace(&subj_for_replace, &subj_tp_for_replace, *cursor_dnr);
         }
@@ -580,7 +596,7 @@ impl Parser {
         &mut self,
         code: &mut Value,
         from: &Type,
-        to: &Type,
+        to: &mut Type,
         want: &Type,
         rev_pending: bool,
     ) -> Option<bool> {
@@ -635,7 +651,7 @@ impl Parser {
                 None
             };
         };
-        if !item.is_equal(want) && !want.is_unknown() {
+        if !item.is_equal(&want) && !want.is_unknown() {
             if !self.first_pass {
                 let f = from.source_name(&self.data);
                 let i = item.source_name(&self.data);
@@ -650,17 +666,43 @@ impl Parser {
         if d == u32::MAX {
             return Some(false);
         }
-        let made = Type::Iterator(
+        let arg = std::mem::replace(code, Value::Null);
+        let can_remove = self.const_view_place(&arg, true).is_none();
+        if !self.first_pass {
+            self.stage_keyed_cursor_lambda_remove(d, from.peel_link());
+        }
+        let mut made = Type::Iterator(
             Box::new(item),
             Box::new(Type::Null),
             crate::data::CursorKeeps::NONE,
         );
-        let arg = std::mem::replace(code, Value::Null);
+        if can_remove {
+            made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);
+            *to = with_cursor_keep(to, crate::data::CursorKeeps::REMOVE);
+        }
         self.record_cursor_replace(&arg, from, d);
         *code = Value::Call(d, vec![arg]);
         // A fresh generator: what `to` keeps is kept from here (`@FR-I-Keep`).
         self.convert_cursor_keeps(code, &made, to);
         Some(true)
+    }
+
+    fn stage_keyed_cursor_lambda_remove(&mut self, d: u32, source: &Type) {
+        let op_stage = self.data.def_nr("OpCursorStageKeyedRemove");
+        if op_stage == u32::MAX {
+            return;
+        }
+        let Some(&c_var) = self.data.def(d).variables.arguments().first() else {
+            return;
+        };
+        let coll_tp = source.without_deps();
+        let coll_db_tp = self.get_type(&coll_tp);
+        if coll_db_tp == u16::MAX {
+            return;
+        }
+        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        inject_keyed_stage_before_yield(&mut code, op_stage, c_var, coll_db_tp);
+        self.data.definitions[d as usize].code = code;
     }
 
     /// The generator lambda [`Self::keyed_cursor_cast`] calls: parsed from its source by a lexer
@@ -716,6 +758,19 @@ impl Parser {
         };
         let missing = have.missing_for(*want);
         if missing.0 == 0 {
+            return;
+        }
+        if missing.has(crate::data::CursorKeeps::REMOVE) {
+            if !self.first_pass {
+                let tp = is_type.source_name(&self.data);
+                let asked = should.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{asked}` asks for `#remove`, which only a cursor made by `as` over a \
+                     mutable collection supports — `{tp}` cannot remove from a collection"
+                );
+            }
             return;
         }
         let fresh = matches!(code.unspan(), Value::Call(d, _)
@@ -2353,4 +2408,38 @@ impl Parser {
 fn slice_leaf_borrows_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var("LOFT_NO_SLICE_LEAF_BORROWS").is_ok_and(|v| v != "0"))
+}
+
+pub(crate) fn with_cursor_keep(tp: &Type, bit: u8) -> Type {
+    match tp {
+        Type::Optional(inner) => Type::Optional(Box::new(with_cursor_keep(inner, bit))),
+        Type::RefVar(inner) => Type::RefVar(Box::new(with_cursor_keep(inner, bit))),
+        Type::Rewritten(inner) => Type::Rewritten(Box::new(with_cursor_keep(inner, bit))),
+        Type::Iterator(step, state, keeps) => {
+            Type::Iterator(step.clone(), state.clone(), keeps.with(bit))
+        }
+        other => other.clone(),
+    }
+}
+
+fn inject_keyed_stage_before_yield(node: &mut Value, op_stage: u32, c_var: u16, coll_db_tp: u16) {
+    match node {
+        Value::Span(bx) => inject_keyed_stage_before_yield(&mut bx.1, op_stage, c_var, coll_db_tp),
+        Value::Yield(inner) => {
+            let elem_expr = (**inner).clone();
+            let orig = std::mem::replace(node, Value::Null);
+            let stage = Value::Call(
+                op_stage,
+                vec![
+                    Value::Var(c_var),
+                    elem_expr,
+                    Value::Int(i32::from(coll_db_tp)),
+                ],
+            );
+            *node = Value::Insert(vec![stage, orig]);
+        }
+        other => other.for_each_child_mut(&mut |child| {
+            inject_keyed_stage_before_yield(child, op_stage, c_var, coll_db_tp);
+        }),
+    }
 }

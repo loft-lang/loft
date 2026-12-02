@@ -1362,6 +1362,15 @@ fn OpWalkEndFrame();
 fn OpWalkReordered(vec: vector);
 #cold
 #rust"crate::walks::reordered(&@vec, &s.database.allocations);"
+fn OpCursorStageVecRemove(vec: vector, walk: integer, db_tp: const u16);
+#cold
+#rust"s.cursor_stage_vec_remove(@vec, @walk, @db_tp);"
+fn OpCursorStageKeyedRemove(coll: reference, elem: reference, db_tp: const u16);
+#cold
+#rust"s.cursor_stage_keyed_remove(@coll, @elem, @db_tp);"
+fn OpCursorRemove(cur: reference);
+#cold
+#rust"s.cursor_remove(@cur);"
 
 // --- Path helpers ---
 

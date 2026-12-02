@@ -136,6 +136,8 @@ pub(crate) fn value_reader_ops(data: &Data) -> HashSet<u32> {
             "OpWalkStep",
             "OpWalkIsLast",
             "OpWalkReordered",
+            "OpCursorStageVecRemove",
+            "OpCursorStageKeyedRemove",
         ],
     )
 }
