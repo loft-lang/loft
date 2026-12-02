@@ -87,6 +87,11 @@ interface method signatures do not warn.
 
 ### New
 
+**A `??` on an exhausted generator no longer frees its default twice.**  Read inline,
+`(next(it) ?? P { k: "-" }).k` printed `-` and then halted with "a store was freed twice", and
+`(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable
+first was not affected.
+
 **An enum variant you declare is no longer replaced by a library's type of the same name.**  A
 program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library
 directory (`LOFT_LIB` or `--lib`) held a package with a `pub struct Run`: the package was loaded
