@@ -94,16 +94,49 @@ impl FnWriter<'_> {
             }
             ("OpWalkEnd", [w]) => {
                 let w = self.expr(w, ind)?;
-                Ok(E::new(format!("loft_walk_end(cx, {})", as_int(w)?), K::Void))
+                Ok(E::new(
+                    format!("loft_walk_end(cx, {})", as_int(w)?),
+                    K::Void,
+                ))
             }
-            ("OpWalkEndFrame", []) => Ok(E::new(
-                "loft_walk_end_frame(cx, cx->walk_depth)",
-                K::Void,
-            )),
+            ("OpWalkEndFrame", []) => {
+                Ok(E::new("loft_walk_end_frame(cx, cx->walk_depth)", K::Void))
+            }
             ("OpWalkReordered", [v]) => {
                 let v = self.expr(v, ind)?;
                 Ok(E::new(
                     format!("loft_walk_reordered(cx, {})", as_ref(v)?),
+                    K::Void,
+                ))
+            }
+            ("OpCursorStageVecRemove", [v, w, tp]) => {
+                let tp = u16::try_from(Self::literal(tp, "element type")?)
+                    .map_err(|_| "an element type out of range")?;
+                let (v, w) = self.two(name, &[v, w], ind)?;
+                let (vec_kind, size, tdesc) = if self.cx.stores.is_linked(tp) {
+                    self.cx.name_types();
+                    self.cx.describe_type(tp);
+                    (3u8, 4u16, "loft_types")
+                } else if self.cx.stores.type_owns_heap(tp) {
+                    self.cx.name_types();
+                    self.cx.describe_type(tp);
+                    (2u8, self.cx.stores.size(tp), "loft_types")
+                } else {
+                    (1u8, self.cx.stores.size(tp), "0")
+                };
+                Ok(E::new(
+                    format!(
+                        "loft_cursor_stage_vec_rem(cx, {tdesc}, {tp}, {size}, {vec_kind}, {}, {})",
+                        as_ref(v)?,
+                        as_int(w)?
+                    ),
+                    K::Void,
+                ))
+            }
+            ("OpCursorRemove", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(E::new(
+                    format!("loft_cursor_remove(cx, {})", as_ref(g)?),
                     K::Void,
                 ))
             }

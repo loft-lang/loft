@@ -1824,6 +1824,20 @@ impl Function {
         }
     }
 
+    /// `@FR-I-Remove` — the cursor variable stepped by the enclosing loop whose binder is
+    /// `for_var`, or `u16::MAX` when `for_var` does not walk a cursor.
+    #[must_use]
+    pub fn loop_cursor_of_var(&self, for_var: u16) -> u16 {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == for_var {
+                return self.loops[c as usize].cursor;
+            }
+            c = self.loops[c as usize].inside;
+        }
+        u16::MAX
+    }
+
     /// The break level of the nearest enclosing loop that steps cursor `v`, or `None`.
     #[must_use]
     pub fn loop_of_cursor(&self, v: u16) -> Option<u16> {

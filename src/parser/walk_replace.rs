@@ -444,7 +444,13 @@ impl Parser {
             let links = fn_links.get(&d_nr).unwrap_or(&empty_links);
             for ev in &wr.writes {
                 let resolved = resolve_place_links(&ev.place, links);
-                record_param_or_capture_replace(d_nr, &resolved, &def.variables, max_steps, &mut out);
+                record_param_or_capture_replace(
+                    d_nr,
+                    &resolved,
+                    &def.variables,
+                    max_steps,
+                    &mut out,
+                );
             }
         }
 

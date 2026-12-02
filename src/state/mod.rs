@@ -325,6 +325,34 @@ pub enum CoroutineStatus {
     Exhausted,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum StagedKeyAtom {
+    Long(i64),
+    Single(f32),
+    Float(f64),
+    Text(String),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum StagedRemove {
+    Vec {
+        vec: DbRef,
+        item_walk: i64,
+        db_tp: u16,
+    },
+    Keyed {
+        coll: DbRef,
+        db_tp: u16,
+        key: Vec<StagedKeyAtom>,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CursorRemoveSlot {
+    pub pending: Option<StagedRemove>,
+    pub taken: Option<StagedRemove>,
+}
+
 /// @PLN63 RX1 — a checkpoint of the execution-mutable [`State`] for the reverse-step ring: the
 /// heap ([`HeapSnapshot`](crate::database::HeapSnapshot)) plus every register a step moves.  The
 /// compile-time maps (`bytecode`, `vars`, `calls`, `line_numbers`, `const_refs`, …) are
@@ -758,6 +786,8 @@ pub struct State {
     /// (`None`: the end was peeked).  The bytes are the value as a step delivers it; no resume
     /// runs while it is held, so a text it views stays valid.
     pub(crate) cursor_stash: std::collections::HashMap<(u16, u32, u32), Option<(Vec<u8>, u32)>>,
+    /// `@FR-I-Remove` — staged `(pending, taken)` removal descriptors per cursor handle.
+    pub(crate) cursor_removes: std::collections::HashMap<(u16, u32, u32), CursorRemoveSlot>,
     /// `@FR-I-Resume` — `OpStepKey`'s scratch: the walk's key list, its kept key and its end
     /// bound, refilled each step so a step allocates nothing once warm.
     pub(crate) walk_scratch: (
@@ -1147,6 +1177,7 @@ impl State {
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
+            cursor_removes: std::collections::HashMap::new(),
             walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),
@@ -2523,6 +2554,9 @@ impl State {
         {
             if stash.is_some() {
                 self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+                self.promote_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+            } else {
+                self.clear_cursor_taken_remove(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
             }
             self.push_stashed(stash, packed_size);
             return;
@@ -2606,6 +2640,7 @@ impl State {
         // the same answer for the same reason: this handle's frame is gone, and whatever
         // now occupies the slot belongs to somebody else.
         if !self.coroutine_slot_matches(&gen_ref) {
+            self.clear_cursor_taken_remove(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
             self.push_null_value(packed_size);
             return;
         }
@@ -2613,6 +2648,7 @@ impl State {
 
         match status {
             CoroutineStatus::Exhausted => {
+                self.clear_cursor_taken_remove(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
                 self.push_null_value(packed_size);
             }
             CoroutineStatus::Running => {
@@ -2932,14 +2968,17 @@ impl State {
     /// (`(G-Own)`), so an untaken record, vector or struct-enum — a 12-byte `DbRef` — is
     /// released with it; a text views the frame and owns nothing of its own.
     pub(crate) fn release_cursor_stash(&mut self, gen_ref: &DbRef) {
-        if self.cursor_stash.is_empty() {
-            return;
-        }
         let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
         let last = !self.coroutine_slot_matches(gen_ref)
             || self.coroutines[gen_ref.rec as usize]
                 .as_ref()
                 .is_none_or(|f| f.holds <= 1);
+        if last {
+            self.release_cursor_remove(key);
+        }
+        if self.cursor_stash.is_empty() {
+            return;
+        }
         if last
             && let Some(Some((bytes, size))) = self.cursor_stash.remove(&key)
             && (size & 0xFF) as usize == std::mem::size_of::<DbRef>()
@@ -2949,6 +2988,170 @@ impl State {
             let db: DbRef = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<DbRef>()) };
             if db.rec != 0 {
                 self.free_ref_db(db);
+            }
+        }
+    }
+
+    fn drop_staged_remove(&self, rem: Option<StagedRemove>) {
+        if let Some(StagedRemove::Vec { item_walk, .. }) = rem {
+            crate::walks::end(item_walk, &self.database.allocations);
+        }
+    }
+
+    fn promote_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
+        if self.cursor_removes.is_empty() {
+            return;
+        }
+        let key = (store_nr, rec, generation);
+        let old = if let Some(slot) = self.cursor_removes.get_mut(&key) {
+            let next_taken = slot.pending.take();
+            std::mem::replace(&mut slot.taken, next_taken)
+        } else {
+            None
+        };
+        self.drop_staged_remove(old);
+    }
+
+    fn clear_cursor_taken_remove(&mut self, store_nr: u16, rec: u32, generation: u32) {
+        if self.cursor_removes.is_empty() {
+            return;
+        }
+        let key = (store_nr, rec, generation);
+        let old = self
+            .cursor_removes
+            .get_mut(&key)
+            .and_then(|slot| slot.taken.take());
+        self.drop_staged_remove(old);
+    }
+
+    fn release_cursor_remove(&mut self, key: (u16, u32, u32)) {
+        if let Some(slot) = self.cursor_removes.remove(&key) {
+            self.drop_staged_remove(slot.pending);
+            self.drop_staged_remove(slot.taken);
+        }
+        if key.0 == COROUTINE_STORE {
+            let coro_uid = (u64::from(key.2) << 32) | u64::from(key.1);
+            crate::walks::end_cursor_items(coro_uid, &self.database.allocations);
+        }
+    }
+
+    /// `OpCursorStageVecRemove` (`@FR-I-Remove`) — stage the yielded vector item on the active
+    /// coroutine so `next` promotes it to `taken` without `peek` clobbering `taken`.
+    pub fn cursor_stage_vec_remove(&mut self, vec: DbRef, walk: i64, db_tp: u16) {
+        let Some(&idx) = self.active_coroutines.last() else {
+            return;
+        };
+        let Some(Some(frame)) = self.coroutines.get(idx) else {
+            return;
+        };
+        let generation = frame.generation;
+        let coro_uid = (u64::from(generation) << 32) | (idx as u64);
+        let at = crate::walks::item_at(walk, &self.database.allocations);
+        let item_walk = crate::walks::begin_item(&vec, at, coro_uid, &self.database.allocations);
+        let key = (COROUTINE_STORE, idx as u32, generation);
+        let prev = self
+            .cursor_removes
+            .entry(key)
+            .or_default()
+            .pending
+            .replace(StagedRemove::Vec {
+                vec,
+                item_walk,
+                db_tp,
+            });
+        self.drop_staged_remove(prev);
+    }
+
+    /// `OpCursorStageKeyedRemove` (`@FR-I-Remove`) — stage the yielded keyed item's owned key on
+    /// the active coroutine.
+    pub fn cursor_stage_keyed_remove(&mut self, coll: DbRef, elem: DbRef, db_tp: u16) {
+        let Some(&idx) = self.active_coroutines.last() else {
+            return;
+        };
+        let Some(Some(frame)) = self.coroutines.get(idx) else {
+            return;
+        };
+        let generation = frame.generation;
+        if elem.is_null() || elem.rec == 0 || (db_tp as usize) >= self.database.types.len() {
+            return;
+        }
+        let raw_key = crate::keys::get_key(
+            &elem,
+            &self.database.allocations,
+            &self.database.types[db_tp as usize].keys,
+        );
+        let owned_key: Vec<StagedKeyAtom> = raw_key
+            .into_iter()
+            .map(|c| match c {
+                crate::keys::Content::Long(v) => StagedKeyAtom::Long(v),
+                crate::keys::Content::Single(v) => StagedKeyAtom::Single(v),
+                crate::keys::Content::Float(v) => StagedKeyAtom::Float(v),
+                crate::keys::Content::Str(s) => StagedKeyAtom::Text((*s).to_owned()),
+            })
+            .collect();
+        let key = (COROUTINE_STORE, idx as u32, generation);
+        let prev =
+            self.cursor_removes
+                .entry(key)
+                .or_default()
+                .pending
+                .replace(StagedRemove::Keyed {
+                    coll,
+                    db_tp,
+                    key: owned_key,
+                });
+        self.drop_staged_remove(prev);
+    }
+
+    /// `OpCursorRemove` (`@FR-I-Remove`) — eagerly remove the item `gen_ref` gave last.
+    pub fn cursor_remove(&mut self, gen_ref: DbRef) {
+        let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
+        let Some(taken) = self
+            .cursor_removes
+            .get_mut(&key)
+            .and_then(|slot| slot.taken.take())
+        else {
+            return;
+        };
+        match taken {
+            StagedRemove::Vec {
+                vec,
+                item_walk,
+                db_tp,
+            } => {
+                let at = crate::walks::item_at(item_walk, &self.database.allocations);
+                let holder = crate::walks::holder_of(item_walk, vec, &self.database.allocations);
+                crate::walks::end(item_walk, &self.database.allocations);
+                if at >= 0 {
+                    let _ = self.database.remove_vector_at(&holder, db_tp, at);
+                }
+            }
+            StagedRemove::Keyed {
+                coll,
+                db_tp,
+                key: atoms,
+            } => {
+                let sub: Vec<crate::keys::Content> = atoms
+                    .iter()
+                    .map(|a| match a {
+                        StagedKeyAtom::Long(v) => crate::keys::Content::Long(*v),
+                        StagedKeyAtom::Single(v) => crate::keys::Content::Single(*v),
+                        StagedKeyAtom::Float(v) => crate::keys::Content::Float(*v),
+                        StagedKeyAtom::Text(s) => {
+                            crate::keys::Content::Str(crate::keys::Str::new(s.as_str()))
+                        }
+                    })
+                    .collect();
+                if coll.rec != 0 && self.database.store(&coll).is_locked() {
+                    self.database
+                        .store(&coll)
+                        .refuse_locked_write(coll.rec, coll.pos);
+                    return;
+                }
+                let existing = self.database.find(&coll, db_tp, &sub);
+                if existing.rec != 0 {
+                    self.database.remove_owned(&coll, &existing, db_tp);
+                }
             }
         }
     }
@@ -3104,8 +3307,11 @@ impl State {
         let generation = self.coroutine_frame_mut(idx).generation;
         let key = (COROUTINE_STORE, idx as u32, generation);
         let peeked = !self.peek_pending.is_empty() && self.peek_pending.remove(&key);
-        if !peeked && !self.cursor_counts.is_empty() {
-            self.count_cursor_step(COROUTINE_STORE, idx as u32, generation);
+        if !peeked {
+            if !self.cursor_counts.is_empty() {
+                self.count_cursor_step(COROUTINE_STORE, idx as u32, generation);
+            }
+            self.promote_cursor_step(COROUTINE_STORE, idx as u32, generation);
         }
 
         // Compute regions.
@@ -3234,17 +3440,14 @@ impl State {
             .last()
             .expect("OpCoroutineReturn outside active coroutine");
         // `@FR-I-Peek` — a peek that reaches the end keeps the end.
-        if !self.peek_pending.is_empty() {
-            let key = (
-                COROUTINE_STORE,
-                idx as u32,
-                self.coroutine_frame_mut(idx).generation,
-            );
-            if self.peek_pending.remove(&key) {
-                self.cursor_stash.insert(key, None);
-            }
+        let frame_gen = self.coroutine_frame_mut(idx).generation;
+        let key = (COROUTINE_STORE, idx as u32, frame_gen);
+        if !self.peek_pending.is_empty() && self.peek_pending.remove(&key) {
+            self.cursor_stash.insert(key, None);
+        } else {
+            self.clear_cursor_taken_remove(COROUTINE_STORE, idx as u32, frame_gen);
         }
-        let coro_uid = (u64::from(self.coroutine_frame_mut(idx).generation) << 32) | (idx as u64);
+        let coro_uid = (u64::from(frame_gen) << 32) | (idx as u64);
         crate::walks::end_coroutine(coro_uid, &self.database.allocations);
         let frame = self.coroutine_frame_mut(idx);
 
@@ -9775,6 +9978,7 @@ impl State {
             cursor_counts: std::collections::HashMap::new(),
             render_table: None,
             cursor_stash: std::collections::HashMap::new(),
+            cursor_removes: std::collections::HashMap::new(),
             walk_scratch: (Vec::new(), Vec::new(), Vec::new()),
             peek_pending: std::collections::HashSet::new(),
             active_coroutines: Vec::new(),

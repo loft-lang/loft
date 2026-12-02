@@ -426,6 +426,19 @@ pub fn add_offset(base: u32, inner: u32) -> u32 {
     }
 }
 
+/// Peel any `OpWalkVec(inner, _)` holder-tracking wrapper so container-place queries see the
+/// underlying variable or field projection (`@FR-I-Position`, `@FR-I-Remove`).
+pub(super) fn peel_walk_vec<'a>(mut arg: &'a Value, data: &Data) -> &'a Value {
+    while let Value::Call(d, args) = arg.unspan()
+        && (*d as usize) < data.definitions.len()
+        && data.def(*d).name() == "OpWalkVec"
+        && let Some(inner) = args.first()
+    {
+        arg = inner;
+    }
+    arg
+}
+
 /// The CONTAINER an op argument names, with the number of element reads between it and its
 /// root variable — [`named_place`] with the depth `(B-Disturb)` needs to tell a container
 /// INSIDE an element (`vv[0] += …`, depth 1) from the root one (`vv += …`, depth 0).
@@ -433,6 +446,7 @@ pub fn add_offset(base: u32, inner: u32) -> u32 {
 /// A bare variable is the whole of itself at depth 0; anything else is the one resolver's
 /// answer, so a growth and the views it ends cannot disagree about what a place is.
 pub fn named_place_depth(arg: &Value, data: &Data) -> Option<((u16, u32), u8)> {
+    let arg = peel_walk_vec(arg, data);
     match arg.unspan() {
         Value::Var(c) => Some(((*c, ANY_FIELD), 0)),
         other => crate::use_analysis::projection_place_depth(data, other),

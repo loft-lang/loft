@@ -4050,11 +4050,26 @@ fn projection_walk_depth(
             return None;
         };
         let name = data.def(*d).name();
-        if name == "OpWalkVec"
-            && let Some(inner) = args.first()
-        {
-            cur = inner;
-            continue;
+        if name == "OpWalkVec" {
+            match args
+                .first()
+                .map(|a| discharged_variable(a).unwrap_or(a.unspan()))
+            {
+                Some(Value::Var(c)) if elems > 0 || field != ANY_FIELD => {
+                    return Some((
+                        *c,
+                        field,
+                        elems,
+                        root_index.map(|i| (run_since_elem, i)),
+                        nearest,
+                    ));
+                }
+                Some(Value::Var(_)) | None => return None,
+                Some(inner) => {
+                    cur = inner;
+                    continue;
+                }
+            }
         }
         // Peel `OpRefFromChildRec` around an out-of-line `-> &Tree?` call (`returned_ref`), and
         // `OpSlotTag` around a non-null field projection; plain `OpRefFromChildRec(OpGetField(...))`

@@ -34,16 +34,16 @@ pub interface Steps {
 // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, which
 // steps the same items in the same order, because it IS that `for`.  The compiler calls these
 // for the cast; they are not a program's API.
-fn __cursor_vector<T>(v: vector<T>) -> iterator<T> {
+fn __cursor_vector<T>(v: const vector<T>) -> iterator<T> {
   for e in v { yield e; }
 }
 
-fn __cursor_vector_rev<T>(v: vector<T>) -> iterator<T> {
+fn __cursor_vector_rev<T>(v: const vector<T>) -> iterator<T> {
   for e in rev(v) { yield e; }
 }
 
 fn __cursor_slice<T>(
-  v: vector<T>,
+  v: const vector<T>,
   from: integer?,
   till: integer?,
   inclusive: boolean,
@@ -71,7 +71,7 @@ fn __cursor_slice<T>(
   }
 }
 
-fn __cursor_text(t: text) -> iterator<character> {
+fn __cursor_text(t: const text) -> iterator<character> {
   for c in t { yield c; }
 }
 
