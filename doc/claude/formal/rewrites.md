@@ -312,7 +312,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-View)` | `R-View` c |
 | `(R-WalkPlain)` | `R-WalkPlain` parse |
 | `(R-WorkBuffer)` | `R-WorkBuffer` parse · `/onward` parse · `/result` parse |
-| `(R-WorkPark)` | `R-WorkPark` c |
+| `(R-WorkPark)` | `R-WorkPark` c · `/bind` c |
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
 | `(R-WorkerLean)` | not counted — executor: par workers on the lean loop |
 | `(R-Wrapper)` | `R-Wrapper` ir |
@@ -4437,7 +4437,10 @@ reads such a `main` as a possible leak, and it is a working set.
                  parked there at each release in place of the free.  A taken text is an
                  empty text, as a fresh one is; taking empties the slot, so a recursive
                  frame takes nothing.  Nothing is parked on a `par` worker, whose thread
-                 ends with its job.
+                 ends with its job.  THE BIND CLAUSE: a frame local that takes a work
+                 text's buffer at (R-BufferReturn)'s bind holds that room for the frame,
+                 and its release parks it in the work text's slot in place of the free —
+                 the local dies there, and a parked text is only taken back empty.
 ```
 
 **(R-FnRefBuffer), in words.**  zttext's layout takes its style
@@ -4480,6 +4483,14 @@ ends with the job and the job runs on its own store table.  Measured on `flow_la
 hand: the work park −6.8 % instructions; the frame clause 88.7 → 78.5 M instructions a run (gcc).
 Switches `LOFT_NO_FNREF_PARK`, `LOFT_NO_WORK_PARK`.  Sites: `FnWriter::loop_stmt`,
 `FnWriter::park_work_texts`, `loft_park_*` / `loft_wpark_*` in the C runtime.
+
+**The bind clause, in words.**  `(R-BufferReturn)`'s bind hands the work text's buffer to the
+local the call's result is assigned to — a move, cheaper than the copy it replaced — and the
+local's release freed it, so the slot got back an empty text and every call grew its result
+from nothing again: the crawler's `lit_float_body` (`out = out + "{v:.9}"`, hundreds of KB a
+call) ran 49 % slower than 2026.11, most of it `realloc` and the kernel's `mmap`.  The local now
+parks what it took.  Priced by hand on the C: copying out instead (2026.11's form) 5.64 → 3.89 M
+ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-WorkPark/bind`.
 
 ### A frame no registrant can reach carries no buffer guard
 

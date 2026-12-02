@@ -9763,3 +9763,84 @@ fn main() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-WorkPark`'s bind clause: a local that takes a work text's buffer at
+/// `@FR-R-BufferReturn`'s bind (`out = body(n)`, `body` answering its work buffer) parks that
+/// buffer at its release instead of freeing it, so the next call does not grow the text again
+/// from nothing.  The values are the same either way — three calls of different lengths, the
+/// shorter after the longer.
+#[test]
+fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("bind_park");
+    let file = dir.join("bind.loft");
+    fa::write(
+        &file,
+        "fn body(n: integer) -> text {\n\
+           out = \"\";\n\
+           for i in 0..n { out = out + \"{i}\"; }\n\
+           out\n\
+         }\n\
+         fn count_of(n: integer) -> integer {\n\
+           out = body(n);\n\
+           size(out)\n\
+         }\n\
+         fn main() { println(\"{count_of(5)} {count_of(12)} {count_of(3)}\"); }\n",
+    )
+    .expect("write program");
+    let c = dir.join("bind.c");
+    let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the C");
+    let mut at = None;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        if line.contains(" n_count_of__fr(") && line.trim_end().ends_with('{') {
+            at = Some(pos);
+            break;
+        }
+        pos += line.len();
+    }
+    let at = at.expect("n_count_of has no body");
+    let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+    let body = &text[at..end];
+    let bound = |l: &&str| l.contains("_out);") && !l.contains("__work");
+    assert!(
+        body.lines().filter(bound).any(|l| l.contains("loft_wpark_put(cx, &loft_wp_n_count_of_")),
+        "the bound local parks the work text's buffer:\n{body}"
+    );
+    assert!(
+        !body.lines().filter(bound).any(|l| l.contains("loft_text_free(")),
+        "the bound local is never freed:\n{body}"
+    );
+    let exe = dir.join("bind");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 14 3\n");
+}

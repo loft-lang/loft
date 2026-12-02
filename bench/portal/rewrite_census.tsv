@@ -665,6 +665,7 @@
 17_consumer_moros_dryopea	-	c	R-View	15
 17_consumer_moros_dryopea	-	c	R-WalkPlain	26
 17_consumer_moros_dryopea	-	c	R-WorkPark	24
+17_consumer_moros_dryopea	-	c	R-WorkPark/bind	1
 17_consumer_moros_dryopea	-	c	R-Wrapper	35
 17_consumer_moros_dryopea	-	c	R-ZeroCount	8
 18_consumer_crawler	-	c	H-ClearRelease/plain	18
@@ -742,6 +743,7 @@
 18_consumer_crawler	-	c	R-WorkBuffer/onward	2
 18_consumer_crawler	-	c	R-WorkBuffer/result	5
 18_consumer_crawler	-	c	R-WorkPark	21
+18_consumer_crawler	-	c	R-WorkPark/bind	2
 18_consumer_crawler	-	c	R-Wrapper	29
 18_consumer_crawler	-	c	R-ZeroCount	8
 19_stdlib_par	-	c	H-ClearRelease/plain	2
@@ -914,6 +916,7 @@
 22_expr	-	c	R-StickySum	5
 22_expr	-	c	R-TextBorrow	15
 22_expr	-	c	R-WorkPark	18
+22_expr	-	c	R-WorkPark/bind	1
 22_expr	-	c	R-Wrapper	10
 22_expr	-	c	R-ZeroCount	8
 23_lru	-	c	R-Base	1
@@ -1220,6 +1223,7 @@ crypto	276986c27	c	R-WorkBuffer	4
 crypto	276986c27	c	R-WorkBuffer/onward	36
 crypto	276986c27	c	R-WorkBuffer/result	1
 crypto	276986c27	c	R-WorkPark	17
+crypto	276986c27	c	R-WorkPark/bind	2
 crypto	276986c27	c	R-Wrapper	27
 crypto	276986c27	c	R-ZeroCount	8
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	H-ClearRelease/plain	57
@@ -1327,6 +1331,7 @@ drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-WorkB
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-WorkBuffer/onward	109
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-WorkBuffer/result	2
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-WorkPark	18
+drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-WorkPark/bind	2
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-Wrapper	229
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-ZeroCount	8
 fixstep	6554fcd90	c	H-ClearRelease/plain	4
@@ -1493,6 +1498,7 @@ glb	525567521+mesh3d@0.1.5	c	R-View	20
 glb	525567521+mesh3d@0.1.5	c	R-WorkBuffer	1
 glb	525567521+mesh3d@0.1.5	c	R-WorkBuffer/onward	1
 glb	525567521+mesh3d@0.1.5	c	R-WorkPark	92
+glb	525567521+mesh3d@0.1.5	c	R-WorkPark/bind	7
 glb	525567521+mesh3d@0.1.5	c	R-Wrapper	44
 glb	525567521+mesh3d@0.1.5	c	R-ZeroCount	8
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	H-ClearRelease/plain	8
@@ -1720,6 +1726,7 @@ hex_body	da81b94ad	c	R-View	2
 hex_body	da81b94ad	c	R-WorkBuffer	15
 hex_body	da81b94ad	c	R-WorkBuffer/onward	60
 hex_body	da81b94ad	c	R-WorkPark	41
+hex_body	da81b94ad	c	R-WorkPark/bind	3
 hex_body	da81b94ad	c	R-Wrapper	36
 hex_body	da81b94ad	c	R-ZeroCount	8
 hex_draw	da81b94ad	c	H-ClearRelease/plain	42
@@ -1942,6 +1949,7 @@ hex_field	da81b94ad	c	R-View	2
 hex_field	da81b94ad	c	R-WorkBuffer	6
 hex_field	da81b94ad	c	R-WorkBuffer/onward	12
 hex_field	da81b94ad	c	R-WorkPark	7
+hex_field	da81b94ad	c	R-WorkPark/bind	1
 hex_field	da81b94ad	c	R-Wrapper	31
 hex_field	da81b94ad	c	R-ZeroCount	8
 hex_fit	da81b94ad	c	H-ClearRelease/plain	4
@@ -2087,6 +2095,7 @@ hex_form	da81b94ad	c	R-View	4
 hex_form	da81b94ad	c	R-WorkBuffer	13
 hex_form	da81b94ad	c	R-WorkBuffer/onward	11
 hex_form	da81b94ad	c	R-WorkPark	21
+hex_form	da81b94ad	c	R-WorkPark/bind	3
 hex_form	da81b94ad	c	R-Wrapper	70
 hex_form	da81b94ad	c	R-ZeroCount	8
 hex_grid	da81b94ad	c	R-Base	1
@@ -2295,6 +2304,7 @@ hex_recover	da81b94ad	c	R-WorkBuffer	16
 hex_recover	da81b94ad	c	R-WorkBuffer/onward	26
 hex_recover	da81b94ad	c	R-WorkBuffer/result	3
 hex_recover	da81b94ad	c	R-WorkPark	18
+hex_recover	da81b94ad	c	R-WorkPark/bind	5
 hex_recover	da81b94ad	c	R-Wrapper	114
 hex_recover	da81b94ad	c	R-ZeroCount	8
 hex_roof	da81b94ad	c	H-ClearRelease/plain	4
@@ -2695,6 +2705,7 @@ markdown	cce32e415	c	R-StickySum	56
 markdown	cce32e415	c	R-TextBorrow	75
 markdown	cce32e415	c	R-View	1
 markdown	cce32e415	c	R-WorkPark	263
+markdown	cce32e415	c	R-WorkPark/bind	56
 markdown	cce32e415	c	R-Wrapper	11
 markdown	cce32e415	c	R-ZeroCount	24
 mesh3d	525567521	c	H-ClearRelease/plain	5
@@ -2844,6 +2855,7 @@ pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkBuffer	4
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkBuffer/onward	43
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkBuffer/result	1
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkPark	35
+pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-WorkPark/bind	1
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-Wrapper	40
 pluginabi	3e7c4dab3+cbor@0.1.15+crypto@0.5.2	c	R-ZeroCount	8
 random	276986c27	c	H-ClearRelease/plain	9
@@ -3011,6 +3023,7 @@ ssh	ab1806d13	c	R-ValueRecord	4
 ssh	ab1806d13	c	R-View	1
 ssh	ab1806d13	c	R-WorkBuffer	1
 ssh	ab1806d13	c	R-WorkPark	5
+ssh	ab1806d13	c	R-WorkPark/bind	2
 ssh	ab1806d13	c	R-Wrapper	11
 ssh	ab1806d13	c	R-ZeroCount	8
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	H-ClearRelease/plain	8
@@ -3178,6 +3191,7 @@ text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-WorkBuffer	11
 text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-WorkBuffer/onward	53
 text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-WorkBuffer/result	3
 text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-WorkPark	24
+text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-WorkPark/bind	1
 text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-Wrapper	142
 text2d	30b80cb99+glb@0.1.8+graphics@0.9.12+mesh3d@0.1.5	c	R-ZeroCount	8
 time	6554fcd90	c	R-Base	9
@@ -3224,6 +3238,7 @@ time	6554fcd90	c	R-TextBorrow	22
 time	6554fcd90	c	R-ValueRecord	34
 time	6554fcd90	c	R-WalkPlain	1
 time	6554fcd90	c	R-WorkPark	8
+time	6554fcd90	c	R-WorkPark/bind	2
 time	6554fcd90	c	R-Wrapper	10
 time	6554fcd90	c	R-ZeroCount	8
 tween	30b80cb99	c	H-ClearRelease/plain	6
@@ -3329,6 +3344,7 @@ web	ab1806d13	c	R-ValueRecord	4
 web	ab1806d13	c	R-View	2
 web	ab1806d13	c	R-WorkBuffer	1
 web	ab1806d13	c	R-WorkPark	3
+web	ab1806d13	c	R-WorkPark/bind	1
 web	ab1806d13	c	R-Wrapper	13
 web	ab1806d13	c	R-ZeroCount	10
 zttext	276986c27	c	H-ClearRelease/plain	14
@@ -3419,5 +3435,6 @@ zttext	276986c27	c	R-WorkBuffer	5
 zttext	276986c27	c	R-WorkBuffer/onward	86
 zttext	276986c27	c	R-WorkBuffer/result	10
 zttext	276986c27	c	R-WorkPark	31
+zttext	276986c27	c	R-WorkPark/bind	5
 zttext	276986c27	c	R-Wrapper	114
 zttext	276986c27	c	R-ZeroCount	9
