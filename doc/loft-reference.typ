@@ -8297,7 +8297,7 @@ Types that format in `"{x}"` and convert with `x as text`. Every scalar, `text`,
 
 == Math
 
-Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — choose single for speed, float for precision.
+Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — `single` stores a value in half the space, `float` keeps the precision.
 
 ```rust
 pub fn abs(self: integer) -> integer
@@ -8822,7 +8822,6 @@ pub fn starts_with_at(self: text, pos: integer, prefix: text) -> boolean
 ```
 
 Functions for searching, transforming, and classifying text and character values. Character classification functions return true only if every character in the text satisfies the condition. The single-character variants test one code point. Returns true if self contains `prefix` starting at byte position `pos`.  Sugar over `self\[pos..pos + prefix.size()\] == prefix` for the common "is this token at this offset?" pattern in scanners / parsers.  Returns false (not an error) when pos + prefix.size() exceeds self.size() — same shape as `starts\_with` for the "prefix too long for input" case.
-Faster than comparing characters one at a time for a known prefix at `pos`.
 
 ```rust
 pub fn char_slice(self: text, from: integer, to: integer) -> text
@@ -9880,7 +9879,7 @@ Joins parts with sep between each consecutive pair. Returns "" for an empty vect
 pub fn byte_at(self: text, i: integer) -> integer
 ```
 
-Return the BYTE at position `i` (0 up to `size()`) as integer 0-255, or 0 for out-of-bounds; a negative `i` counts from the end, as a slice bound does (`byte\_at(-1)` is the last byte).  Unlike `text\[i\]` which decodes the UTF-8 codepoint containing byte `i` (walking back through continuation bytes), `byte\_at(i)` is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.  ~5-10× faster than `text\[i\]` for pure-ASCII checks.
+Return the BYTE at position `i` (0 up to `size()`) as integer 0-255, or 0 for out-of-bounds; a negative `i` counts from the end, as a slice bound does (`byte\_at(-1)` is the last byte).  Unlike `text\[i\]` which decodes the UTF-8 codepoint containing byte `i` (walking back through continuation bytes), `byte\_at(i)` is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.
 
 ```rust
 pub fn text_from_bytes(bytes: const vector<u8>) -> text

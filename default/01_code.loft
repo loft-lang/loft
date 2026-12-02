@@ -209,7 +209,7 @@ fn OpNot(v1: boolean) -> boolean;
 /// Functions for numeric computation.
 /// All trigonometric functions work in radians.
 /// Both single and float variants exist for every floating-point function —
-/// choose single for speed, float for precision.
+/// `single` stores a value in half the space, `float` keeps the precision.
 
 // Integer operations
 // The declared-RANGE guard, applied to the VALUE at a store into a slot that

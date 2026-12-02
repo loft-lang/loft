@@ -61,7 +61,7 @@ Use the sized subtypes in struct fields to reduce memory usage. They behave as `
 
 Functions for numeric computation. All trigonometric functions work in radians.
 
-In the tables below, **N** = `integer | single | float` for general functions, and **F** = `single | float` for float-only functions. Use `single` for speed, `float` for precision.
+In the tables below, **N** = `integer | single | float` for general functions, and **F** = `single | float` for float-only functions. `single` stores a value in half the space, `float` keeps the precision.
 
 ### Constants
 
@@ -235,7 +235,7 @@ routes between the two views.
 | Function | Description |
 |----------|-------------|
 | `char_slice(self: text, from: integer, to: integer) -> text` | The characters `[from, to)` — a slice that counts CHARACTERS where `self[a..b]` counts BYTES. ⚠ **The cure for the commonest text bug in this stack**: a count computed from `len` and applied as a byte range fits FEWER characters than it measured, and loft snaps the cut outward, so the text comes back SHORT rather than corrupt — silently, and only when it is not ASCII. `"héllo"[0..4]` is `"hél"`; `"héllo".char_slice(0, 4)` is `"héll"`. Use it wherever a character count becomes a cut (fitting a label, wrapping, a caret or selection, truncating); use `self[a..b]` only when the numbers came from `find` / `size` / `byte_at`. Negative bounds count from the end as a byte slice's do; both ends clamp; a reversed range is `""`. |
-| `byte_at(self: text, i: integer) -> integer` | The raw BYTE at byte offset `i` as 0–255, `0` out of bounds. A pure O(1) read — unlike `text[i]`, no UTF-8 decode — for ASCII-heavy scanning (tokenisers, regex-like loops), ~5–10× faster there. |
+| `byte_at(self: text, i: integer) -> integer` | The raw BYTE at byte offset `i` as 0–255, `0` out of bounds. A pure O(1) read — unlike `text[i]`, no UTF-8 decode — for ASCII-heavy scanning (tokenisers, regex-like loops). |
 | `text_from_byte_range(bytes: vector<u8>, lo: integer, hi: integer) -> text` | The text of the byte range `lo..hi`, read in place — a decoder that has found a text's span writes this instead of `text_from_bytes(bytes[lo..hi])`, whose slice is a fresh vector built only to be read once. Bounds clamp to the buffer as a slice's do; a reversed or empty range is `""`. |
 | `text_from_bytes(bytes: vector<u8>) -> text` | Build a text from raw UTF-8 bytes — the inverse of `byte_at`. For binary decoders that assemble a buffer and need text back. Bytes that are not valid UTF-8 yield `""` (never a crash), so validate first if you must tell "empty input" from "invalid bytes". Carries an embedded NUL. |
 | `chr(cp: integer) -> text` | Build a one-character text from a Unicode CODE POINT — the inverse of the `ch as integer` that iteration gives. `chr(65)` → `"A"`, `chr(20013)` → `"中"`, `chr(128512)` → `"😀"`. For decoding an escape (`\u{…}`, an HTML entity) or reassembling text a code point at a time. |
@@ -331,11 +331,10 @@ reserve(cache, expected_rows);
 for row in rows { cache += Entry { key: row.id, value: row.value }; }
 ```
 
-Filling a million-entry hash rebuilds the table 18 times without it. Measured on
-a `--ship` build, 1M `integer` keys: **240 → ~120 ms**, and the finished
-table is **a third smaller** (11.5 MB → 8.0 MB) — the growth ladder doubles *past* the
-trigger and lands at load 0.35, while a reserved table sits at the 0.5 it asked for. So
-it buys time and memory at once.
+A reserved hash is **a third smaller** when filled (1M `integer` keys: 11.5 MB → 8.0 MB) —
+the growth ladder doubles *past* the trigger and lands at load 0.35, while a reserved table
+sits at the 0.5 it asked for.  Filling one without it is as fast: the growth is the runtime's
+work, and its cost does not show in the fill.
 
 Same contract as the vector form: capacity only. It never changes `len(h)`, the
 records, or which keys are found; an `n` the table already covers does nothing;
